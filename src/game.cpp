@@ -241,7 +241,7 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
     // S15: settlements are built where players enter the finest surface tier,
     // not 14 metres from their starting point in a microscopic game.
     if(read)load();
-    rifleLoaded=std::min(rifleLoaded,int(bag[PulseRounds]/FullBlock));
+    rifleLoaded=std::min({rifleLoaded,magazineCapacity(),int(bag[PulseRounds]/FullBlock)});
     if(modernWorld && world.seed){
         // Pre-territory saves used different goblin indices. Keep the original
         // world and materials, but regenerate guards whose old positions would
@@ -759,7 +759,7 @@ void Game::purchaseNorth(){
 void Game::reloadRifle(){
     if(!armed || weapon!=PulseRifle)return;
     if(rifleReloadRemaining>0)return;
-    if(rifleLoaded>=RifleMagazineCapacity){message("Rifle magazine already full");return;}
+    if(rifleLoaded>=magazineCapacity()){message("Rifle magazine already full");return;}
     if(int(bag[PulseRounds]/FullBlock)<=rifleLoaded){message("No spare pulse rounds. Craft more at a Prism Press.");return;}
     rifleReloadRemaining=0.85;
     message("Reloading pulse rifle...");
@@ -1167,10 +1167,11 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
     if(!paused && rifleReloadRemaining>0){
         rifleReloadRemaining=std::max(0.0,rifleReloadRemaining-dt);
         if(rifleReloadRemaining==0){
-            rifleLoaded=std::min(RifleMagazineCapacity,int(bag[PulseRounds]/FullBlock));
-            message("Pulse rifle reloaded  |  "+std::to_string(rifleLoaded)+"/"+std::to_string(RifleMagazineCapacity));
+            rifleLoaded=std::min(magazineCapacity(),int(bag[PulseRounds]/FullBlock));
+            message("Pulse rifle reloaded  |  "+std::to_string(rifleLoaded)+"/"+std::to_string(magazineCapacity()));
         }
     }
+    fireCooldown=std::max(0.,fireCooldown-dt);
     statusTime=std::max(0.0,statusTime-dt);
     if(portalZoom && (!ownsWeapon() || (level<0?entrance()<0:length(innerFeet-micro::Descent)>3.1)))
         portalZoom=false;
@@ -1193,6 +1194,9 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
             }
         }else if(level>=0)focus();
         aiming=armed && controls.aim && !controls.crouch && wantsCapture();
+        if(autoFireEnabled && armed && controls.fire && wantsCapture() &&
+           fireCooldown<=0 && rifleLoaded>0 && rifleReloadRemaining<=0 &&
+           bag[PulseRounds]>=FullBlock)fire();
         updateExpedition(dt);
         updateMicroDistrict();
         updateGoblin(dt);
@@ -2402,7 +2406,7 @@ void Game::drawHud(){
         renderer.rect(xx+13*s,yy+34*s,225*s*health/100,5*s,{0.82f,0.29f,0.24f});
         if(armed){
             const int total=int(bag[PulseRounds]/FullBlock);
-            const std::string ammo="Rifle "+std::to_string(rifleLoaded)+"/"+std::to_string(RifleMagazineCapacity)+
+            const std::string ammo="Rifle "+std::to_string(rifleLoaded)+"/"+std::to_string(magazineCapacity())+
                 "  |  "+std::to_string(std::max(0,total-rifleLoaded))+" reserve";
             renderer.text(xx+13*s,yy+47*s,rifleReloadRemaining>0?"Rifle  |  RELOADING":ammo,white,0.67f*s);
         }
@@ -2704,6 +2708,7 @@ bool Game::save() const {
     out<<"solarclock "<<solarClock<<"\n";
     out<<"pickuses "<<pickUses<<"\n";
     out<<"delbert "<<health<<" "<<battery<<" "<<armed<<" "<<(weapon==PulseRifle)<<" "<<weapon<<"\n";
+    out<<"riflemods "<<magazineLevel<<" "<<damageLevel<<" "<<autoFireEnabled<<"\n";
     out<<"rifleloaded "<<rifleLoaded<<"\n";
     for(int i=0;i<int(guards.size());i++)if(guards[i].ready){
         const auto& guard=guards[i];
@@ -2810,8 +2815,15 @@ void Game::load(){
                 armed=equipped!=0;sightOn=optic!=0;
                 int model;if(entry>>model && model==PulseRifle)weapon=PulseRifle;
             }
+        }else if(key=="riflemods"){
+            int mag,damage,automatic;
+            if(entry>>mag>>damage>>automatic){
+                magazineLevel=std::clamp(mag,0,3);
+                damageLevel=std::clamp(damage,0,4);
+                autoFireEnabled=automatic!=0;
+            }
         }else if(key=="rifleloaded"){
-            int loaded;if(entry>>loaded)rifleLoaded=std::clamp(loaded,0,RifleMagazineCapacity);
+            int loaded;if(entry>>loaded)rifleLoaded=std::clamp(loaded,0,magazineCapacity());
         }else if(key=="goblin"){
             int index,health,alert,looted;
             Vec point;
@@ -2958,7 +2970,7 @@ void Game::load(){
     bag[PulsePistol]=0;weapon=PulseRifle;
     armed=armed && bag[PulseRifle]>=FullBlock;
     sightOn=armed && weapon==PulseRifle; // ignore old detachable-optic save flag
-    rifleLoaded=std::min(rifleLoaded,int(bag[PulseRounds]/FullBlock));
+    rifleLoaded=std::min({rifleLoaded,magazineCapacity(),int(bag[PulseRounds]/FullBlock)});
     rifleReloadRemaining=0;
     if(!complete){
         message("Recovered part of an incomplete save. Original kept intact.");
