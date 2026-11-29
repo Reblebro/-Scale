@@ -7,7 +7,7 @@
 
 class Controller {
     SDL_GameController* pad{};
-    std::array<bool,17> previous{},current{};
+    std::array<bool,18> previous{},current{};
     SDL_GameController* open(){
         for(int i=0;i<SDL_NumJoysticks();i++)
             if(SDL_IsGameController(i))if(auto* device=SDL_GameControllerOpen(i))return device;
@@ -16,7 +16,7 @@ class Controller {
 public:
     enum Button {
         Jump=0,Back=1,Context=2,Weapon=3,View=4,Start=6,Sprint=7,Crouch=8,
-        Grow=9,Shrink=10,DUp=11,DDown=12,DLeft=13,DRight=14,Aim=15,Fire=16
+        Grow=9,Shrink=10,DUp=11,DDown=12,DLeft=13,DRight=14,Aim=15,Fire=16,Touchpad=17
     };
     Controller(){if(SDL_InitSubSystem(0x2000)==0)pad=open();}
     ~Controller(){if(pad)SDL_GameControllerClose(pad);}
@@ -41,6 +41,9 @@ public:
         for(int i=0;i<15;i++)current[i]=SDL_GameControllerGetButton(pad,i)!=0;
         current[Aim]=axis(4)>0.28;
         current[Fire]=axis(5)>0.28;
+        // SDL2: button 20 is the DualSense/PS4 touchpad CLICK, not touch contact.
+        // Xbox returns false; edge detection avoids repeated day/night skips.
+        current[Touchpad]=SDL_GameControllerGetButton(pad,20)!=0;
     }
     bool held(Button button) const{return current[button];}
     bool pressed(Button button) const{return current[button] && !previous[button];}
