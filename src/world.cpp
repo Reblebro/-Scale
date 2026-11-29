@@ -9,6 +9,7 @@
 #include <utility>
 #include <unordered_set>
 #include <chrono>
+#include <tuple>
 
 namespace {
 constexpr std::uint64_t allChildren=~std::uint64_t{};
@@ -73,14 +74,21 @@ TerrainTile World::generateTile(const std::filesystem::path& data,int x,int z,
     std::ifstream input(row,std::ios::binary);
     // Keep the shipped 64-high row files byte-for-byte compatible. Expand
     // each column into the taller runtime tile, leaving new cells as air.
-    std::array<std::uint8_t,32*32*ArchiveHeight> archived{};
-    input.seekg(std::streamoff(x+64)*archived.size());
-    if (!input.read(reinterpret_cast<char*>(archived.data()),archived.size()))
-        throw std::runtime_error("Could not read terrain row "+row.string()+". Extract the full ZIP again.");
-    if (std::any_of(archived.begin(),archived.end(),[](int value){return value>Bedrock;}))
-        throw std::runtime_error("Terrain row "+row.string()+" contains invalid block data. Extract the full ZIP again.");
-    for(int col=0;col<32*32;++col)
-        std::copy_n(archived.begin()+col*ArchiveHeight,ArchiveHeight,incoming.material.begin()+col*ForestWorldHeight);
+    if(seed && sculptedTerrain){
+        // Modern procedural terrain replaces every archived block above bedrock.
+        // Avoid reading and copying 64 KiB of soon-discarded world data PER tile.
+        // The archive itself is still verified by World::validAssets().
+        for(int col=0;col<32*32;++col)incoming.material[col*ForestWorldHeight]=Bedrock;
+    }else{
+        std::array<std::uint8_t,32*32*ArchiveHeight> archived{};
+        input.seekg(std::streamoff(x+64)*archived.size());
+        if (!input.read(reinterpret_cast<char*>(archived.data()),archived.size()))
+            throw std::runtime_error("Could not read terrain row "+row.string()+". Extract the full ZIP again.");
+        if (std::any_of(archived.begin(),archived.end(),[](int value){return value>Bedrock;}))
+            throw std::runtime_error("Terrain row "+row.string()+" contains invalid block data. Extract the full ZIP again.");
+        for(int col=0;col<32*32;++col)
+            std::copy_n(archived.begin()+col*ArchiveHeight,ArchiveHeight,incoming.material.begin()+col*ForestWorldHeight);
+    }
     // Modern seeded worlds no longer inherit *any* of the 1 GiB archive's
     // authored starter camp, quarry trail, pillars, bridges or resource rows.
     // Each column (including the original camp) is rebuilt from continuous,
@@ -364,7 +372,7 @@ void World::stream(Cell center,int radius) {
     streamedRadius=radius;
 }
 
-void World::streamInteractive(Cell center,int radius){
+void World::streamInteractive(Cell center,int radius,Vec heading){
     if(!seed || !sculptedTerrain || generated){stream(center,radius);return;}
     auto tile=parent(center,32);tile.y=0;
     // Publish completed tiles on the main thread only. Never expose half-built
@@ -381,17 +389,33 @@ void World::streamInteractive(Cell center,int radius){
     std::erase_if(tiles,[&](const auto& pair){
         return std::abs(pair.first.x-tile.x)>radius+1 || std::abs(pair.first.z-tile.z)>radius+1;
     });
-    // Two CPU workers maximum on the laptop. Nearest missing tiles first.
-    for(int ring=2;ring<=radius+1 && pendingTiles.size()<2;++ring)
-        for(int dz=-ring;dz<=ring && pendingTiles.size()<2;++dz)
-            for(int dx=-ring;dx<=ring && pendingTiles.size()<2;++dx){
-                if(std::max(std::abs(dx),std::abs(dz))!=ring)continue;
-                const Cell key{tile.x+dx,0,tile.z+dz};
-                if(tileReady(key.x,key.z) || pendingTiles.contains(key))continue;
-                pendingTiles.emplace(key,std::async(std::launch::async,[path=data,key,seed=seed,sculpt=sculptedTerrain]{
-                    return generateTile(path,key.x,key.z,seed,sculpt);
-                }));
-            }
+    // Frame-friendly prefetch: use a small bounded worker pool and prefer
+    // the tiles ahead of travel, then close side tiles. Avoid a new wave of
+    // synchronous generation just as the player crosses a chunk boundary.
+    struct Candidate { Cell cell;double score; };
+    std::vector<Candidate> next;
+    const double hx=std::clamp(heading.x,-1.0,1.0);
+    const double hz=std::clamp(heading.z,-1.0,1.0);
+    for(int dz=-(radius+1);dz<=radius+1;++dz)
+        for(int dx=-(radius+1);dx<=radius+1;++dx){
+            if(std::max(std::abs(dx),std::abs(dz))<=1)continue;
+            const Cell key{tile.x+dx,0,tile.z+dz};
+            if(tileReady(key.x,key.z) || pendingTiles.contains(key))continue;
+            // Squared distance from two tiles ahead beats scan-order bias.
+            next.push_back({key,std::pow(dx-2*hx,2)+std::pow(dz-2*hz,2)});
+        }
+    std::sort(next.begin(),next.end(),[](const Candidate& a,const Candidate& b){
+        return a.score==b.score?
+            std::tie(a.cell.x,a.cell.z)<std::tie(b.cell.x,b.cell.z):a.score<b.score;
+    });
+    // Three background tasks on a four-core laptop leaves a core for frames.
+    for(const auto& candidate:next){
+        if(pendingTiles.size()>=3)break;
+        const Cell key=candidate.cell;
+        pendingTiles.emplace(key,std::async(std::launch::async,[path=data,key,seed=seed,sculpt=sculptedTerrain]{
+            return generateTile(path,key.x,key.z,seed,sculpt);
+        }));
+    }
     streamedTile=tile;streamedRadius=1;
 }
 

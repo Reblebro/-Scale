@@ -1152,7 +1152,7 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
             static_cast<void>(visited.emplace(here,true));
             // At microscopic scales only the immediate macro context is needed.
             // Streaming a 7x7 forest tile grid adds work without visible benefit.
-            world.streamInteractive(floorCell(feet),precision>=6?1:3);
+            world.streamInteractive(floorCell(feet),precision>=6?1:3,{std::sin(yaw),0,-std::cos(yaw)});
             if(wantsCapture())descend(false);
             focus();
             if(!crawled && feet.x>=72 && feet.x<=82 && feet.y<20 && feet.z>=20 && feet.z<=29){
@@ -1977,7 +1977,7 @@ void Game::drawField(){
                std::abs(pair.first.z-current.z)>residentRadius;
     });
     const int drawRadius=precision>=6?1:view.fog>64?3:2;
-    if(drawRadius==3)world.streamInteractive(floorCell(feet),drawRadius);
+    if(drawRadius==3)world.streamInteractive(floorCell(feet),drawRadius,{std::sin(yaw),0,-std::cos(yaw)});
     const double aspect=double(fieldWidth)/fieldHeight;
     const auto inView=[&](Cell tile){
         const Vec corner{tile.x*32.0,0,tile.z*32.0};
