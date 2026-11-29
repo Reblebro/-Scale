@@ -60,7 +60,7 @@ class ReleaseCompatibilityTests(unittest.TestCase):
         result=updater.update(self.root,'linux',get=lambda:self.release(False),fetch=self.fetch,force=True)
         self.assertEqual(result,'staged v0.8.18')
         self.assertEqual(updater.activate_pending(self.root,'linux'),'activated v0.8.18')
-        self.assertEqual(updater.installed(self.root,'linux')[1],(0,8,17))
+        self.assertEqual(updater.installed(self.root,'linux')[1],(0,8,18))
         self.assertEqual(updater.rollback_failed_launch(self.root,'linux','v0.8.18'),'rolled-back v0.8.18')
         self.assertEqual(updater.installed(self.root,'linux')[1],(0,7,20))
         self.assertEqual(updater.update(self.root,'linux',get=lambda:self.release(False),fetch=self.fetch,force=True),'blocked-release')
