@@ -734,7 +734,8 @@ int main(int argc,char* argv[]) {
             controller.sample(focused);
             using Pad=Controller;
             if(picker || (game && game->navigating())){
-                // Xbox A confirms, B backs out, and the D-pad navigates.
+                // SDL gamepad slots: Xbox A/B/X/Y = PS5 Cross/Circle/Square/Triangle.
+                // The D-pad navigates menus on both controller families.
                 const auto menuKey=[&](int key){if(picker)picker->key(key);else game->key(key);};
                 if(controller.pressed(Pad::DUp))menuKey(platform::Up);
                 if(controller.pressed(Pad::DDown))menuKey(platform::Down);
@@ -759,9 +760,11 @@ int main(int argc,char* argv[]) {
                     if(controller.pressed(Pad::DUp))game->key(platform::M);
                     if(controller.pressed(Pad::DLeft))game->key(platform::LeftBracket);
                     if(controller.pressed(Pad::DRight))game->key(platform::RightBracket);
-                    // Two-stick-click shortcut to deliberately skip day/night.
-                    if(controller.held(Pad::Sprint) && controller.held(Pad::Crouch) &&
-                       (controller.pressed(Pad::Sprint) || controller.pressed(Pad::Crouch)))
+                    // DualSense touchpad click toggles daytime; Xbox retains L3+R3.
+                    // Do not use PS/Home: the OS reserves that button.
+                    const bool sticksTime=controller.held(Pad::Sprint) && controller.held(Pad::Crouch) &&
+                        (controller.pressed(Pad::Sprint) || controller.pressed(Pad::Crouch));
+                    if(controller.pressed(Pad::Touchpad) || sticksTime)
                         game->key(platform::P);
                 }
             }

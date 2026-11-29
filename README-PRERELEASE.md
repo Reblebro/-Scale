@@ -1,6 +1,6 @@
-# !Scale v0.8.17 | Stable Latest release
+# !Scale v0.8.19 | Stable Latest release
 
-!Scale v0.8.17 is a stable-release update candidate. It will be published as a new **GitHub Latest stable** release only when both Linux and Windows CI build, installer and archive checks succeed.
+!Scale v0.8.19 is a stable-release update candidate. It will be published as a new **GitHub Latest stable** release only when both Linux and Windows CI build, installer and archive checks succeed.
 
 ## Auto-updates are on by default
 
@@ -15,3 +15,7 @@
 This version is a **new stable tag** and replaces the value of GitHub Latest when published. Earlier tags and assets are not modified, and no prerelease is created. Complete Linux and Windows ZIPs and SHA-256-verified assets are mandatory for stable publication.
 
 Experimental DX11/DX12 geometry previews are separate from the OpenGL full-game renderer.
+
+## Xbox and PlayStation 5 controller support
+
+See [the dual-controller layout](CONTROLLER-LAYOUT.md). PS5 DualSense touchpad **click** changes day/night in gameplay. Xbox continues using L3+R3; both controllers retain the same jump, weapon, reload/crafting, scale, flashlight and map controls.
