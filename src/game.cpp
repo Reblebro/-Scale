@@ -3330,7 +3330,8 @@ void Game::previewRay(const std::filesystem::path& path){
     // scene. This checks the same mesh uploads, draw, depth and HUD code
     // used by gameplay, rather than just the standalone Vulkan shader.
     renderer.graphics().preset(0);
-    renderer.graphics().resolution=100;
+    // Both fixture variants use the same offscreen path and ray pixel grid.
+    renderer.graphics().resolution=50;
     renderer.graphics().shadows=0;
     renderer.graphics().aa=0;
     renderer.graphics().bloom=0;
@@ -3356,6 +3357,7 @@ void Game::previewRay(const std::filesystem::path& path){
         throw std::runtime_error("RT fixture did not composite shadow data");
     std::cout<<"RT fixture hits="<<renderer.experimentalRayHits()<<" shadow="<<renderer.experimentalRayOccluded()<<"\n";
     // Now use the real seeded game world, camera, streamed meshes and HUD.
+    renderer.graphics().resolution=100;
     feet={0.5,29,14.7};yaw=Pi;pitch=-.08;
     level=family=-1;zoom=goalZoom=0;precision=0;
     solarClock=solarcycle::CycleSeconds*.5;night=false;witness.active=false;

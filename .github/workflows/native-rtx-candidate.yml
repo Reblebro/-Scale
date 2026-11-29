@@ -51,7 +51,9 @@ jobs:
           sh experiments/rtx/build-game.sh
           ./scale-frontier-rt-experimental --version
       - name: Exercise real gameplay RTX composition
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p world
           cc -O3 src/worldgen.c -lm -o /tmp/scale-worldgen
           /tmp/scale-worldgen
@@ -68,6 +70,19 @@ jobs:
             /tmp/rt-*.ppm
             /tmp/rt.log
           if-no-files-found: ignore
+      - name: Package isolated Linux RTX test overlay
+        run: |
+          mkdir -p /tmp/rtx-overlay/experiments/rtx
+          cp scale-frontier-rt-experimental /tmp/rtx-overlay/
+          cp experiments/rtx/game-shadow.spv /tmp/rtx-overlay/experiments/rtx/
+          cp Play-Scale-RTX-experimental.sh /tmp/rtx-overlay/
+          chmod +x /tmp/rtx-overlay/Play-Scale-RTX-experimental.sh /tmp/rtx-overlay/scale-frontier-rt-experimental
+          tar -C /tmp/rtx-overlay -czf /tmp/Scale-RTX-Linux-experimental.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Scale-RTX-Linux-experimental
+          path: /tmp/Scale-RTX-Linux-experimental.tar.gz
+          if-no-files-found: error
   ngx-sdk-compile:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
