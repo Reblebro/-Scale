@@ -113,7 +113,7 @@ int main(){
     assert(pad.swipe()==Swipe::Day && !pad.touchpadClicked());
     frame();assert(!pad.touchpadClicked());
     // Switch into menu mode. The first transition cannot leak a held gesture.
-    frame(true,false);
+    pad.sample(true,false,true);
     pad.beginFrame();
     pad.touchEvent(event(platform::ControllerTouchpadDown,42,0,.8f,.5f));
     pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.4f,.5f));
@@ -121,13 +121,13 @@ int main(){
     pad.sample(true,false,true);
     assert(pad.swipe()==Swipe::PreviousMaterial);
     // Same-frame physical button down/up remains a menu confirm.
-    frame(true,false);
+    pad.sample(true,false,true);
     pad.beginFrame();
     pad.buttonEvent(click(platform::ControllerButtonDown,42));
     pad.buttonEvent(click(platform::ControllerButtonUp,42));
     pad.sample(true,false,true);
     assert(pad.touchpadClicked());
-    frame(true,false);assert(!pad.touchpadClicked());
+    pad.sample(true,false,true);assert(!pad.touchpadClicked());
     // Focus loss cancels all pending menu gestures.
     pad.beginFrame();
     pad.touchEvent(event(platform::ControllerTouchpadDown,42,0,.5f,.8f));
