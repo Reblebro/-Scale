@@ -5,6 +5,9 @@ on:
     branches:
       - main
       - release/v0.8.18-controller
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
