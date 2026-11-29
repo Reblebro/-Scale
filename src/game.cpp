@@ -4169,6 +4169,21 @@ void Game::verifySession(const std::filesystem::path& data){
     aim(northCell.v()+Vec{0.5,1.36,0.5});
     button(3);
     check(northTerminal && !machineConsole && devices.contains(northCell),"North interaction opens armory terminal");
+    // Real North purchases consume inventory and survive world serialization.
+    bag[Iron]+=50LL*FullBlock;bag[Copper]+=25LL*FullBlock;bag[Quartz]+=20LL*FullBlock;
+    const auto ironBeforeUpgrade=bag[Iron],copperBeforeUpgrade=bag[Copper];
+    northShopRow=0;key(Enter);
+    check(magazineLevel==1 && magazineCapacity()==16 &&
+          bag[Iron]==ironBeforeUpgrade-4*FullBlock &&
+          bag[Copper]==copperBeforeUpgrade-2*FullBlock,
+          "North magazine purchase spends real resources and adds four slots");
+    northShopRow=1;key(Enter);
+    check(damageLevel==1,"North upgrades rifle damage");
+    northShopRow=2;key(Enter);
+    check(autoFireEnabled,"North unlocks automatic fire");
+    const auto roundsBeforeNorth=bag[PulseRounds];
+    northShopRow=3;key(Enter);
+    check(bag[PulseRounds]==roundsBeforeNorth+12*FullBlock,"North sells a dozen real rounds");
     key(Escape);check(!northTerminal,"North terminal closes with Escape");
     feet={0.5,29.001,15.15};
     aim(wellCell.v()+Vec{0.5,0.44,0.5});
@@ -4195,6 +4210,8 @@ void Game::verifySession(const std::filesystem::path& data){
             "Quarry pause, energy and fixed budget survive reload");
         check(restored.devices.contains(northCell) && well.closed && well.material==Quartz && std::abs(well.energy-0.4)<1e-7,
             "North location and resource production settings survive reload");
+        check(restored.magazineLevel==1 && restored.damageLevel==1 && restored.autoFireEnabled &&
+              restored.magazineCapacity()==16,"North rifle upgrades survive reload");
     }
     saveFile.clear();
     {
