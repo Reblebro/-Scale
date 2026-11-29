@@ -12,7 +12,8 @@ permissions:
 
 concurrency:
   group: stable-v0.8.16-${{ github.ref }}
-  cancel-in-progress: false
+  # Supersede obsolete candidate runs without interrupting publication on main.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   linux:
