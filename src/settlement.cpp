@@ -53,7 +53,8 @@ void Territories::installRoad(World& world,std::uint64_t seed,int village,Vec fo
         const double t=double(step)/steps;
         const Vec p=roadPoint(village,t,seed,focus);
         const Vec ahead=roadPoint(village,std::min(1.,t+.001),seed,focus);
-        Vec dir=ahead-p;const double length=std::hypot(dir.x,dir.z);
+        const Vec behind=roadPoint(village,std::max(0.,t-.001),seed,focus);
+        Vec dir=ahead-behind;const double length=std::hypot(dir.x,dir.z);
         if(length<1e-12)continue;
         const Vec sideways{dir.z/length,0,-dir.x/length};
         for(int width=-2;width<=2;width++){
@@ -106,7 +107,8 @@ bool Territories::installRoadSlice(World& world,std::uint64_t seed,int village,V
         const double t=double(step)/steps;
         const Vec p=roadPoint(village,t,seed,focus);
         const Vec ahead=roadPoint(village,std::min(1.,t+.001),seed,focus);
-        const Vec direction=ahead-p;
+        const Vec behind=roadPoint(village,std::max(0.,t-.001),seed,focus);
+        const Vec direction=ahead-behind;
         const double length=std::hypot(direction.x,direction.z);
         if(length<1e-12)continue;
         const Vec side{direction.z/length,0,-direction.x/length};

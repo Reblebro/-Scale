@@ -224,6 +224,17 @@ struct Territories {
     static int faction(int village){return village/VillagesPerFaction;}
     static bool enemies(int first,int second){return faction(first)!=faction(second);}
     static int district(int village){return village%VillagesPerFaction;}
+    // A faction becomes usable before the next one starts. Stage counts are
+    // completion counts, including road stages; village IDs stay unchanged.
+    static constexpr bool roadStage(int stage){return stage%5==2 || stage%5==4;}
+    static constexpr int stageVillage(int stage){
+        constexpr int order[]{0,1,1,2,2};
+        return stage/5*VillagesPerFaction+order[stage%5];
+    }
+    static constexpr int completedVillages(int stage){
+        constexpr int done[]{0,1,2,2,3};
+        return stage>=Factions*5?VillageCount:stage<=0?0:stage/5*VillagesPerFaction+done[stage%5];
+    }
     static Vec capital(int group,std::uint64_t seed,Vec focus=NoFocus){
         if(localRegion(focus)){
             // All four clans are within one discoverable fine-scale district.

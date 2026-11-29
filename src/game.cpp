@@ -2000,8 +2000,13 @@ void Game::drawField(){
                 ready=ready && world.tileReady(tile.x+ax,tile.z+az);
         // No synchronous far-chunk generation from the draw thread. Rebuild
         // at most the frame budget, including edits at shared tile corners.
-        if(remake && ready && rebuilds<rebuildBudget){
-            terrainMesh(mesh,tile,depth,outer);rebuilds++;
+        const auto now=std::chrono::steady_clock::now();
+        const bool building=modernWorld && precision==FineDepth && territoryReady &&
+            territoryBuildStage<settlement::Territories::VillageCount+8;
+        const bool defer=building && edited && mesh.depth>=0 && !outer && !mesh.proxyOnly &&
+            depth+4>=mesh.depth && now-mesh.lastUpload<std::chrono::milliseconds(250);
+        if(remake && ready && rebuilds<rebuildBudget && !defer){
+            terrainMesh(mesh,tile,depth,outer);mesh.lastUpload=std::chrono::steady_clock::now();rebuilds++;
         }
         if(mesh.depth<0 || (!radius && !inView(tile)))continue;
         const double nearX=std::max({0.0,tile.x*32.0-eye.x,eye.x-(tile.x+1)*32.0});
@@ -2286,8 +2291,7 @@ void Game::drawHud(){
             // outpost may be behind the camera while the citadel is visible.
             int closest=0;double best=1e30;
             const Vec forward{std::sin(yaw),0,-std::cos(yaw)};
-            for(int village=0;village<std::min(territoryBuildStage,
-                    settlement::Territories::VillageCount);village++){
+            for(int village=0;village<settlement::Territories::completedVillages(territoryBuildStage);village++){
                 const Vec d=settlement::Territories::chest(village,*world.seed,territoryFocus)-feet;
                 const double distance=std::hypot(d.x,d.z);
                 const double score=distance*(d.x*forward.x+d.z*forward.z<0?3.25:1.0);

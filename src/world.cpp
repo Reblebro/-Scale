@@ -706,10 +706,10 @@ MatterVolume World::apply(Edit edit,bool record) {
     changedRoots[root]=revision_;
     auto& tierVersions=changedRootLevels[root];
     for(int tier=edit.level;tier<=FineDepth;++tier)tierVersions[tier]=revision_;
-    // The coarse (meter-sized) forest mesh cannot represent changes to a
-    // 1/65,536-meter fortress voxel. Leave its cached trees, terrain and
-    // shadows alone; only the matching detailed tier needs invalidation.
-    if(edit.level<=3){
+    // A coarse tile also owns mesh.exact, which contains refined leaves
+    // including microscopic settlements. Invalidate that tile on every edit;
+    // tree/shadow invalidation remains restricted to coarse changes.
+    {
         changedTiles[{tile.x,0,tile.z}]=revision_;
         // Face meshes share edges; tile seams need their diagonal owner.
         const int lx=root.x-tile.x*32,lz=root.z-tile.z*32;
@@ -717,7 +717,7 @@ MatterVolume World::apply(Edit edit,bool record) {
         if(lz==0 || lz==31)changedTiles[{tile.x,0,tile.z+(lz==0?-1:1)}]=revision_;
         if((lx==0 || lx==31) && (lz==0 || lz==31))
             changedTiles[{tile.x+(lx==0?-1:1),0,tile.z+(lz==0?-1:1)}]=revision_;
-        if(naturalTree(root)){
+        if(edit.level<=3 && naturalTree(root)){
             for(int dz=(lz==0?-1:0);dz<=(lz==31?1:0);++dz)
                 for(int dx=(lx==0?-1:0);dx<=(lx==31?1:0);++dx)
                     changedTreeTiles[{tile.x+dx,0,tile.z+dz}]=revision_;
@@ -1101,6 +1101,22 @@ void overworldFortressTests(const std::filesystem::path& path){
     settlement::Fortress::install(game,seed);
     const auto at=[&](int x,int y,int z){return game.sample(FineDepth,origin+Cell{x,y,z}).id;};
     const auto check=[](bool ok,const char* why){if(!ok)throw std::runtime_error(why);};
+    // Independent synthetic cache regression: an exact fine leaf needs its
+    // owning coarse tile refreshed, without dirtying unrelated trees.
+    {
+        World cache([](Cell){return int(Air);});
+        const Cell tile{0,0,0};
+        const auto old=cache.meshVersion(tile),tree=cache.treeVersion(tile);
+        cache.apply({FineDepth,{12,2*n+8,12},Stone},false);
+        check(cache.meshVersion(tile)>old,"fine architecture left exact tile mesh stale");
+        check(cache.treeVersion(tile)==tree,"fine architecture dirtied tree mesh");
+    }
+    check(settlement::Territories::completedVillages(2)==2 &&
+          settlement::Territories::roadStage(2) &&
+          settlement::Territories::stageVillage(2)==1 &&
+          settlement::Territories::completedVillages(3)==2 &&
+          settlement::Territories::completedVillages(20)==12,
+          "district stage order delayed roads or activated unbuilt villages");
     check(game.sample(0,{8,30,-1}).id==before,"fortress overwrote top-tier terrain");
     check(at(20,0,17)!=Air,"tier-eight courtyard floor missing");
     check(at(0,3,8)==Stone,"tier-eight curtain wall missing");

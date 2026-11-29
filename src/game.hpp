@@ -43,6 +43,7 @@ struct Chunks {
     std::uint64_t version=0,treeVersion=0;
     bool treeReady=false,treeDetail=false;
     int depth=-1;
+    std::chrono::steady_clock::time_point lastUpload{};
 };
 struct DetailMesh {
     Bounds area;

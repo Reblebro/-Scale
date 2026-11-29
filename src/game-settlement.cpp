@@ -275,12 +275,11 @@ void Game::updateMicroDistrict(){
     // Bound each stage to at most 80 village cells, independently of CPU
     // speed. This prevents one unusually expensive edit from snowballing.
     for(int batch=0;batch<10;batch++){
-        if(stage<settlement::Territories::VillageCount){
+        const int village=settlement::Territories::stageVillage(stage);
+        if(!settlement::Territories::roadStage(stage)){
             done=settlement::Territories::installVillageSlice(
-                world,*world.seed,stage,territoryFocus,territoryBuildCursor,8);
+                world,*world.seed,village,territoryFocus,territoryBuildCursor,8);
         }else{
-            const int road=stage-settlement::Territories::VillageCount;
-            const int village=(road/2)*settlement::Territories::VillagesPerFaction+1+(road%2);
             done=settlement::Territories::installRoadSlice(
                 world,*world.seed,village,territoryFocus,territoryBuildCursor,4);
         }
@@ -295,7 +294,7 @@ void Game::updateGoblin(double dt){
     }
     const int previous=activeGoblinVillage;
     if(!territoryReady)return;
-    for(int village=0;village<std::min(territoryBuildStage,settlement::Territories::VillageCount);village++){
+    for(int village=0;village<settlement::Territories::completedVillages(territoryBuildStage);village++){
         if(!settlement::Territories::near(feet,village,*world.seed,95,territoryFocus))continue;
         activeGoblinVillage=village;
         updateGoblinVillage(dt);
@@ -547,8 +546,8 @@ std::array<Vec,2> Game::goblinFootTargets(settlement::Guard& guard){
 void Game::drawGoblin(const View& view){
     if(level>=0 || !modernWorld || !world.seed){drawGoblinVillage(view);return;}
     const int previous=activeGoblinVillage;
-    if(!territoryReady)return;
-    for(int village=0;village<std::min(territoryBuildStage,settlement::Territories::VillageCount);village++){
+    if(!territoryReady || precision<FineDepth-2)return;
+    for(int village=0;village<settlement::Territories::completedVillages(territoryBuildStage);village++){
         if(!settlement::Territories::near(view.camera,village,*world.seed,135,territoryFocus))continue;
         activeGoblinVillage=village;
         drawGoblinVillage(view);
