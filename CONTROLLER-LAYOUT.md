@@ -19,7 +19,11 @@ SDL2 maps the Xbox and DualSense face-button positions to the same game commands
 | Inventory | View | Create |
 | Pause | Menu | Options |
 | Skip day/night | Click both sticks L3 + R3 | **Click the touchpad** (both sticks also work) |
+| Set noon / midnight | Same L3+R3 toggle | **One-finger swipe up / down** |
+| Previous / next material | D-pad left / right | **One-finger swipe left / right** |
+| Open map / flashlight | D-pad up / down | **Two-finger swipe up / down** |
+| Scrub time | Not applicable | **Two-finger horizontal drag** (30-minute steps, 12 hours across pad) |
 
-The **touchpad click** on DualSense is SDL2's button 20 (`SDL_CONTROLLER_BUTTON_TOUCHPAD`). It responds to a press edge, not a finger tap or swipe. Xbox reports no touchpad button, retaining its separate L3+R3 shortcut. The PS button remains system-reserved; no attempt is made to capture the PlayStation Home button.
+The **touchpad click** on DualSense is SDL2's button 20 (`SDL_CONTROLLER_BUTTON_TOUCHPAD`). It responds to release as a physical click; finger gestures are separate and never double-trigger. Xbox reports no touchpad button, retaining its separate L3+R3 shortcut. The PS button remains system-reserved; no attempt is made to capture the PlayStation Home button.
 
-**Platform note:** Steam Input configured to present a virtual Xbox/XInput pad may not forward the DualSense's physical touchpad click to SDL2. All ordinary gameplay buttons still work; special touchpad support requires the click to be passed through as SDL2 gamepad button 20. USB and Bluetooth physical controller behavior hasn't been certified on a real DualSense yet. Adaptive trigger resistance, haptic feedback, touch gestures, motion sensors, and the built-in speaker are not implemented.
+**Platform note:** Steam Input configured to present a virtual Xbox/XInput pad may not forward the DualSense's physical touchpad click to SDL2. All ordinary gameplay buttons still work; special touchpad support requires the click to be passed through as SDL2 gamepad button 20. USB and Bluetooth physical controller behavior hasn't been certified on a real DualSense yet. Touch gestures are supported with dead zones, directional checks, menu/focus cancellation and safe reconnects. Adaptive trigger resistance, haptic feedback, gyro aiming and the built-in speaker are not implemented.

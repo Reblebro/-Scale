@@ -45,6 +45,10 @@ void SDL_GameControllerClose(SDL_GameController*);
 int SDL_GameControllerGetAttached(SDL_GameController*);
 std::int16_t SDL_GameControllerGetAxis(SDL_GameController*,int);
 Uint8 SDL_GameControllerGetButton(SDL_GameController*,int);
+// SDL2 2.0.14+ touch-surface API (DualSense/DS4, not Xbox).
+int SDL_GameControllerGetNumTouchpads(SDL_GameController*);
+int SDL_GameControllerGetNumTouchpadFingers(SDL_GameController*,int);
+int SDL_GameControllerGetTouchpadFinger(SDL_GameController*,int,int,Uint8*,float*,float*,float*);
 int SDL_InitSubSystem(Uint32);
 Uint32 SDL_OpenAudioDevice(const char*,int,const SDL_AudioSpec*,SDL_AudioSpec*,int);
 void SDL_PauseAudioDevice(Uint32,int);

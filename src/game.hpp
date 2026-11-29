@@ -380,6 +380,8 @@ public:
     void key(int key);
     void controllerContextAction();
     void controllerInteractOrAscend();
+    void setDaytime(bool daytime);
+    void shiftSolarTime(int halfHours);
     void button(int button,bool crouchOverride=false);
     void useBindings(input::Bindings& active){bindings=&active;}
     bool remapping() const {return bindingCapture;}

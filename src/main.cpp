@@ -731,7 +731,7 @@ int main(int argc,char* argv[]) {
                 }
                 }
             }
-            controller.sample(focused);
+            controller.sample(focused,game && captured && !game->navigating());
             using Pad=Controller;
             if(picker || (game && game->navigating())){
                 // SDL gamepad slots: Xbox A/B/X/Y = PS5 Cross/Circle/Square/Triangle.
@@ -760,12 +760,20 @@ int main(int argc,char* argv[]) {
                     if(controller.pressed(Pad::DUp))game->key(platform::M);
                     if(controller.pressed(Pad::DLeft))game->key(platform::LeftBracket);
                     if(controller.pressed(Pad::DRight))game->key(platform::RightBracket);
-                    // DualSense touchpad click toggles daytime; Xbox retains L3+R3.
-                    // Do not use PS/Home: the OS reserves that button.
+                    switch(controller.swipe()){
+                        case Pad::Swipe::Day:game->setDaytime(true);break;
+                        case Pad::Swipe::Night:game->setDaytime(false);break;
+                        case Pad::Swipe::PreviousMaterial:game->key(platform::LeftBracket);break;
+                        case Pad::Swipe::NextMaterial:game->key(platform::RightBracket);break;
+                        case Pad::Swipe::Map:game->key(platform::M);break;
+                        case Pad::Swipe::Flashlight:game->key(platform::F);break;
+                        case Pad::Swipe::None:break;
+                    }
+                    if(controller.scrubSteps()!=0)game->shiftSolarTime(controller.scrubSteps());
+                    // Click on release; no click action after swipes. Xbox L3+R3 still toggles.
                     const bool sticksTime=controller.held(Pad::Sprint) && controller.held(Pad::Crouch) &&
                         (controller.pressed(Pad::Sprint) || controller.pressed(Pad::Crouch));
-                    if(controller.pressed(Pad::Touchpad) || sticksTime)
-                        game->key(platform::P);
+                    if(controller.touchpadClicked() || sticksTime)game->key(platform::P);
                 }
             }
             if(!running || (picker && picker->finished()) || (game && game->finished()))break;
