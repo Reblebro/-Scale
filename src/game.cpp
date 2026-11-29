@@ -3399,6 +3399,7 @@ void Game::previewRay(const std::filesystem::path& path){
     };
     auto first=motionFrame({});if(!first.second)throw std::runtime_error("first motion frame did not reset");
     auto stable=motionFrame({});if(stable.second)throw std::runtime_error("stable motion history reset");
+    for(float x:stable.first)if(std::abs(x)>.01f)throw std::runtime_error("stationary scene produced motion");
     v.camera.x=.1;
     auto moving=motionFrame({.1,0,0});
     size_t positive=0,zero=0;

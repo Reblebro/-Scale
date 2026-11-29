@@ -805,6 +805,7 @@ in vec2 screen;
 out vec4 pixel;
 uniform sampler2D scene,sceneDepth,rayMask;
 uniform int rayShadowActive;
+uniform vec2 rayJitter;
 uniform vec2 texel;
 uniform int aa,bloom,occlusion,logDepth,hdr,bloomQuality;
 uniform float exposure,bloomThreshold;
@@ -897,7 +898,7 @@ void main(){
     }
     if(occlusion>0)result*=1.-ambientOcclusion(uv);
     if(rayShadowActive!=0){
-        vec2 ray=texture(rayMask,uv).rg;
+        vec2 ray=texture(rayMask,clamp(uv-rayJitter,vec2(0),vec2(1))).rg;
         float z=depthAt(uv);
         // Only composite where the ray tracer and raster depth agree.
         // Protects clipped geometry, HUD-less weapon overlays and sky.
@@ -1648,7 +1649,7 @@ void Renderer::beginScene(){
     auto plan=graphicsbackend::planTargets(width_,height_,graphics_.resolution,
         maxTextureSize,maxRenderbufferSize,maxSamples,graphics_.aa);
 #ifdef SCALE_EXPERIMENTAL_DLSS
-    dlssFrame=false;dlssJitter={};
+    dlssFrame=false;dlssJitter={};rayInputMask.clear();dlssShadowPixels=0;
     dlssRequested=std::getenv("SCALE_DLSS_PROJECT")!=nullptr;
     if(dlssRequested&&!dlssFailed&&view.detailBody>=.25){
         dlssgame::Size in;std::string error;
@@ -1768,7 +1769,7 @@ void Renderer::beginScene(){
         glFramebufferTexture2D(Framebuffer,ColorAttachment+1,Texture,dlssVelocity,0);
         if(glCheckFramebufferStatus(Framebuffer)!=Complete){
             dlssFailed=true;dlssFrame=false;
-            glFramebufferTexture2D(Framebuffer,ColorAttachment+1,Texture,0,0);
+            glFramebufferTexture2D(Framebuffer,ColorAttachment+1,Texture,0,0);glDrawBuffer(ColorAttachment);
         }else{
             const U targets[]={ColorAttachment,ColorAttachment+1};glDrawBuffers(2,targets);
         }
@@ -1811,6 +1812,9 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
         auto now=std::chrono::steady_clock::now();
         dlssDelta=std::clamp(float(std::chrono::duration<double,std::milli>(now-dlssLast).count()),1.f,500.f);dlssLast=now;
         dlssCurrent={{v.camera,v.forward,v.right,v.up,v.fov,v.near},{sceneWidth,sceneHeight},{width,height},dlssPrevious.frame+1,0,0,v.detailBody,false};
+        // Test frames have deterministic simulated timing: shader JIT or CI scheduling
+        // is not a simulated camera cut. Real gameplay still resets after long stalls.
+        if(dlssMotionTest)dlssDelta=16.667f;
         dlssReset=!dlssHistoryValid||temporal::reset(dlssPrevious,dlssCurrent)||dlssDelta>=500;
         dlssHistory.begin();
     }else{dlssHistory.clear();dlssHistoryValid=false;}
@@ -2130,9 +2134,6 @@ void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const 
     glBindVertexArray(mesh.vao);
 #ifdef SCALE_EXPERIMENTAL_RT
     if(rayShader&&!rayFailed&&scaledScene&&view.detailBody>=.25&&view.sun.y>.04
-#ifdef SCALE_EXPERIMENTAL_DLSS
-        &&!dlssFrame
-#endif
         &&!cut&&!rayOverlay&&!rayWeapon&&!rayTranslucent&&!mesh.twoSidedLeaf&&emissive<=0)
         captureRayMesh(mesh,origin,scale,angle,pitch,gait);
 #endif
@@ -2163,6 +2164,9 @@ bool Renderer::finishRayMask(){
         rayFailed=true;std::cerr<<"!Scale experimental ray shadows disabled: "<<error<<"\n";return false;
     }
     for(std::size_t i=0;i<mask.size();i+=2){rayHits+=mask[i]>0;rayOccluded+=mask[i+1]==1;}
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    if(dlssFrame)rayInputMask=mask;
+#endif
     if(!rayMask)glGenTextures(1,&rayMask);
     glActiveTexture(0x84c7);glBindTexture(Texture,rayMask);
     glTexImage2D(Texture,0,0x8230,rtbridge::Width,rtbridge::Height,0,0x8227,Float,mask.data());
@@ -2247,7 +2251,9 @@ std::vector<float> Renderer::readDLSSMotion(bool& reset){
     // Large unknown regions (streaming, mesh deformation) invalidate history.
     // Small disoccluded regions retain zero velocity; not a full deformation solution.
     const bool ambiguous=dlssHistory.finish();
-    reset=dlssReset||ambiguous||invalid>dlssgame::pixels(in)/20;
+    const auto error=glGetError();
+    reset=dlssReset||ambiguous||invalid>dlssgame::pixels(in)/20||error!=0;
+    if(dlssMotionTest)std::cout<<"DLSS motion: frame="<<dlssCurrent.frame<<" cameraReset="<<dlssReset<<" ambiguous="<<ambiguous<<" invalid="<<invalid<<" total="<<dlssgame::pixels(in)<<" GLerror="<<error<<"\n";
     dlssPrevious=dlssCurrent;dlssHistoryValid=true;
     return motion;
 }
@@ -2260,6 +2266,8 @@ bool Renderer::finishDLSS(){
     glReadPixels(0,0,in.width,in.height,0x1902,Float,depth.data());
     if(glGetError()!=0){dlssFailed=true;return false;}
     dlssgame::flipRows(color,in,4);dlssgame::flipRows(depth,in,1);
+    if(!rayInputMask.empty())dlssShadowPixels=dlssgame::applyRayShadows(color,depth,in,rayInputMask,
+        {int(rtbridge::Width),int(rtbridge::Height)},dlssJitter,view.near,view.far,logarithmicDepth);
     for(auto& z:depth)z=dlssgame::normalizedDepth(z,view.near,view.far,logarithmicDepth);
     std::vector<uint16_t> resolved;std::string error;
     bool reset=false;auto motion=readDLSSMotion(reset);
@@ -2274,7 +2282,7 @@ bool Renderer::finishDLSS(){
     glTexParameteri(Texture,WrapS,Edge);glTexParameteri(Texture,WrapT,Edge);
     glBindTexture(Texture,0);glActiveTexture(0x84c0);
     if(glGetError()!=0){dlssFailed=true;return false;}
-    if(!dlssLogged){std::cout<<"!Scale: genuine NGX gameplay evaluation active (motion history candidate) "<<in.width<<"x"<<in.height<<" -> "<<out.width<<"x"<<out.height<<"\n";dlssLogged=true;}
+    if(!dlssLogged){std::cout<<"!Scale: genuine NGX gameplay evaluation active (motion history candidate) "<<in.width<<"x"<<in.height<<" -> "<<out.width<<"x"<<out.height<<" rayShadowPixels="<<dlssShadowPixels<<"\n";dlssLogged=true;}
     return true;
 }
 #endif
@@ -2286,16 +2294,16 @@ void Renderer::finishHud() {
         }
         bool rayActive=false,dlssActive=false;
         unsigned compositedColor=sceneColor;
+#ifdef SCALE_EXPERIMENTAL_RT
+        rayActive=finishRayMask();
+#endif
 #ifdef SCALE_EXPERIMENTAL_DLSS
         dlssActive=finishDLSS();
-        if(dlssActive)compositedColor=dlssTexture;
-#endif
-#ifdef SCALE_EXPERIMENTAL_RT
-        // The ray mask is unjittered; do not combine until projections agree.
-#ifdef SCALE_EXPERIMENTAL_DLSS
-        if(!dlssFrame)
-#endif
-            rayActive=finishRayMask();
+        if(dlssActive){
+            compositedColor=dlssTexture;
+            // Already applied to the jittered input. Never darken twice.
+            rayActive=false;
+        }
 #endif
         if(dlssActive || rayActive || graphics_.aa || graphics_.bloom || graphics_.occlusion || graphics_.hdr || graphics_.resolution!=100){
             glBindFramebuffer(Framebuffer,0);glViewport(0,0,width_,height_);
@@ -2304,6 +2312,11 @@ void Renderer::finishHud() {
             glUniform1i(uni(postProgram,"scene"),5);
             glUniform1i(uni(postProgram,"rayShadowActive"),rayActive);
             glUniform1i(uni(postProgram,"rayMask"),7);
+#ifdef SCALE_EXPERIMENTAL_DLSS
+            glUniform2f(uni(postProgram,"rayJitter"),dlssFrame?dlssJitter[0]/sceneWidth:0,dlssFrame?-dlssJitter[1]/sceneHeight:0);
+#else
+            glUniform2f(uni(postProgram,"rayJitter"),0,0);
+#endif
             glActiveTexture(0x84c6);glBindTexture(Texture,sceneDepth);
             glUniform1i(uni(postProgram,"sceneDepth"),6);
             glUniform1i(uni(postProgram,"occlusion"),dlssActive?0:graphics_.occlusion);
@@ -2319,7 +2332,7 @@ void Renderer::finishHud() {
             glUniform1i(uni(postProgram,"aa"),dlssActive?0:(!msActive && graphics_.aa>=2?1:graphics_.aa));glUniform1i(uni(postProgram,"bloom"),graphics_.bloom);
             glBindVertexArray(hudVao);glDrawArrays(Triangles,0,3);
 #ifdef SCALE_EXPERIMENTAL_RT
-            if(rayActive){glActiveTexture(0x84c7);glBindTexture(Texture,0);glActiveTexture(0x84c6);}
+            if(rayComposited){glActiveTexture(0x84c7);glBindTexture(Texture,0);glActiveTexture(0x84c6);}
 #endif
             glBindTexture(Texture,0);glActiveTexture(0x84c5);glBindTexture(Texture,0);glActiveTexture(0x84c0);
         }else{

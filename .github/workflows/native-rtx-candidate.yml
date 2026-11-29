@@ -18,6 +18,7 @@ jobs:
           g++ -std=c++20 -O2 tests/dlss-contract-smoke.cpp -o /tmp/dlss && /tmp/dlss
           g++ -std=c++20 -O2 tests/dlss-game-frame-smoke.cpp -o /tmp/dlss-game && /tmp/dlss-game
           g++ -std=c++20 -O2 tests/dlss-motion-history-smoke.cpp -o /tmp/motion-history && /tmp/motion-history
+          g++ -std=c++20 -O2 tests/dlss-ray-compose-smoke.cpp -o /tmp/ray-compose && /tmp/ray-compose
       - name: Compile and validate native ray-query shader and executable
         run: |
           glslangValidator --target-env vulkan1.2 -V experiments/rtx/ray-query.comp -o /tmp/ray.spv
@@ -114,3 +115,16 @@ jobs:
           /tmp/scale-worldgen
           SCALE_RT_SHADER="$PWD/experiments/rtx/game-shadow.spv" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./scale-frontier-dlss-experimental --preview-rt /tmp/rt-motion --no-save 2>&1 | tee /tmp/motion.log
           grep -F 'PASS live motion attachment:' /tmp/motion.log
+      - name: Package separate experimental graphics executable
+        run: |
+          mkdir -p /tmp/dlss-overlay/experiments/rtx
+          cp scale-frontier-dlss-experimental /tmp/dlss-overlay/
+          cp experiments/rtx/game-shadow.spv /tmp/dlss-overlay/experiments/rtx/
+          cp Play-Scale-DLSS-experimental.sh /tmp/dlss-overlay/
+          chmod +x /tmp/dlss-overlay/Play-Scale-DLSS-experimental.sh
+          tar -C /tmp/dlss-overlay -czf /tmp/Scale-DLSS-Linux-experimental.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Scale-DLSS-Linux-experimental
+          path: /tmp/Scale-DLSS-Linux-experimental.tar.gz
+          if-no-files-found: error

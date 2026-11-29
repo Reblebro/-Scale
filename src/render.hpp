@@ -109,6 +109,8 @@ class Renderer {
     unsigned dlssTexture{},dlssFrameId{};
     std::array<float,2> dlssJitter{};
     bool finishDLSS();
+    std::vector<float> rayInputMask;
+    std::size_t dlssShadowPixels{};
     unsigned dlssVelocity{};
     int velocityWidth{},velocityHeight{};
     dlssmotion::History dlssHistory;
