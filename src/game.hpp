@@ -17,7 +17,7 @@
 #include <string>
 #include <set>
 
-struct Motion { double ahead{},across{},rise{}; bool crouch{},jump{},brisk{},aim{}; };
+struct Motion { double ahead{},across{},rise{}; bool crouch{},jump{},brisk{},aim{},fire{}; };
 struct Device {
     int id{};
     bool closed=true;
@@ -89,7 +89,7 @@ class Game {
     std::array<Mesh,4> elfModels;
     struct GroveMesh {Mesh full,proxy;};
     std::array<GroveMesh,4> villageGrove;
-    Mesh hostileModel,hostileProxy,villagePath,sidearm,rifle,sightModel,rifleGlow,rifleLens,roundModel,flashModel,parentScenery;
+    Mesh hostileModel,hostileProxy,villagePath,rifle,sightModel,rifleGlow,rifleLens,roundModel,flashModel,parentScenery,northScreen;
     std::array<Mesh,2> northModels;
     std::array<northart::Rig,2> northRigs;
     Geometry northPosed;
@@ -128,12 +128,13 @@ class Game {
     // leaving the previous district by hundreds of microcells.
     Vec territoryFocus=settlement::Territories::NoFocus;
     int territoryBuildStage=0;
+    std::array<int,settlement::Territories::VillageCount> territoryOrder{{0,1,2,3,4,5,6,7,8,9,10,11}};
     std::size_t territoryBuildCursor=0; // Resume within a village/road, not one whole site per frame.
     bool territoryReady=false;
     void updateMicroDistrict();
     std::array<settlement::Guard,GuardSites*settlement::GuardClasses> guards;
     // The predator can be defeated, but returns after a concealed cooldown.
-    static constexpr int WitnessMaxHealth=200;
+    static constexpr int WitnessMaxHealth=1800;
     int witnessHealth=WitnessMaxHealth;
     // Death-to-respawn seconds; world-independent, advanced only by simulation dt.
     double witnessRespawnLeft=0, witnessRespawnRetry=0;
@@ -245,10 +246,13 @@ class Game {
     double footstepDistance{};
     unsigned footstepAlternation{};
     Vec smoothInput{};
-    int weapon=PulsePistol;
+    int weapon=PulseRifle;
     static constexpr int RifleMagazineCapacity=12;
+    int magazineLevel=0,damageLevel=0;
+    bool autoFireEnabled=false;
     int rifleLoaded=RifleMagazineCapacity;
-    double rifleReloadRemaining{};
+    int magazineCapacity() const{return RifleMagazineCapacity+4*magazineLevel;}
+    double rifleReloadRemaining{},fireCooldown{};
     bool armed{},sightOn{},crouched{},aiming{},portalZoom{},combatEnabled=true;
     struct Bolt { Vec from{},to{};double age=1;bool absorbed{};double scale=1;int family=-2,level=-2; };
     std::array<Bolt,12> bolts{};
@@ -277,17 +281,19 @@ class Game {
     double yaw=Pi,pitch=-0.16,zoom{},goalZoom{},playTime{},fileTimer{};
     double solarClock=solarcycle::InitialClock;
     mobility::Vertical vertical;
-    int precision{},lesson{},recipe{},selected{},picker{};
-    bool grounded{},built{},wired{},crawled{},paused{},crafting{},materials{},electrical{},map{},night{},debug{};
+    int precision{},lesson{},recipe{},selected{},picker{},northShopRow{};
+    bool grounded{},built{},wired{},crawled{},paused{},crafting{},materials{},electrical{},map{},night{},debug{},northTerminal{};
     bool previousJump{},dirtyGrid=true,done{};
     int fieldWidth=1280,fieldHeight=720;
     int usedTurns=0, pickUses=96;
-    double sensitivity=1.0;
+    double sensitivity=1.0,joystickSensitivity=1.0;
+    int settingsRow=0;
     input::Bindings defaultBindings;
     input::Bindings* bindings=&defaultBindings;
     int settingsPage{},bindingRow{},graphicsRow{};
     bool bindingCapture{};
     bool toggleFullscreenFromMenu{};
+    bool touchSurfaceConnected{};
     float menuMouseX=-1,menuMouseY=-1;
 
     void drawSettings(float scale);
@@ -326,6 +332,8 @@ class Game {
     void drawWeapon();
     void fire();
     void reloadRifle();
+    void purchaseNorth();
+    void drawNorthTerminal(float s);
     void makeExpeditionModels();
     void makeParentScenery();
     void moveInput(double dt,Vec wish);
@@ -375,7 +383,7 @@ public:
     bool flashlight{},inventory{},legacyRig=true;
     Game(Renderer& renderer,std::filesystem::path data,std::filesystem::path save,bool load=true,bool modern=false);
     ~Game();
-    void look(double x,double y);
+    void look(double x,double y,bool controller=false);
     void wheel(double amount);
     void key(int key);
     void controllerContextAction();
@@ -384,8 +392,9 @@ public:
     void shiftSolarTime(int halfHours);
     void button(int button,bool crouchOverride=false);
     void useBindings(input::Bindings& active){bindings=&active;}
+    void setTouchpadAvailable(bool available){touchSurfaceConnected=available;}
     bool remapping() const {return bindingCapture;}
-    bool navigating() const {return paused || inventory || crafting || materials || electrical || map || machineConsole;}
+    bool navigating() const {return paused || inventory || crafting || materials || electrical || map || machineConsole || northTerminal;}
     void bindInput(int physical);
     void settingsClick(float x,float y,int width,int height);
     void menuHover(float x,float y){menuMouseX=x;menuMouseY=y;}

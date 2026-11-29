@@ -258,6 +258,15 @@ void Game::updateMicroDistrict(){
         territoryBuildStage=0;
         territoryBuildCursor=0;
         activeGoblinVillage=0;
+        // A nearby citadel is visible early instead of waiting for the
+        // entire world to finish its fixed-order distant village pass.
+        std::sort(territoryOrder.begin(),territoryOrder.end(),[&](int a,int b){
+            const Vec pa=settlement::Territories::chest(a,*world.seed,territoryFocus);
+            const Vec pb=settlement::Territories::chest(b,*world.seed,territoryFocus);
+            const double da=std::hypot(pa.x-feet.x,pa.z-feet.z);
+            const double db=std::hypot(pb.x-feet.x,pb.z-feet.z);
+            return da==db?a<b:da<db;
+        });
         // Recycle guard slots only when moving to a genuinely new region.
         // Their independent patrol positions are stable inside that region.
         for(int role=0;role<settlement::GuardClasses;role++)
@@ -277,7 +286,7 @@ void Game::updateMicroDistrict(){
     for(int batch=0;batch<10;batch++){
         if(stage<settlement::Territories::VillageCount){
             done=settlement::Territories::installVillageSlice(
-                world,*world.seed,stage,territoryFocus,territoryBuildCursor,8);
+                world,*world.seed,territoryOrder[stage],territoryFocus,territoryBuildCursor,8);
         }else{
             const int road=stage-settlement::Territories::VillageCount;
             const int village=(road/2)*settlement::Territories::VillagesPerFaction+1+(road%2);
@@ -295,7 +304,8 @@ void Game::updateGoblin(double dt){
     }
     const int previous=activeGoblinVillage;
     if(!territoryReady)return;
-    for(int village=0;village<std::min(territoryBuildStage,settlement::Territories::VillageCount);village++){
+    for(int stage=0;stage<std::min(territoryBuildStage,settlement::Territories::VillageCount);stage++){
+        const int village=territoryOrder[stage];
         if(!settlement::Territories::near(feet,village,*world.seed,95,territoryFocus))continue;
         activeGoblinVillage=village;
         updateGoblinVillage(dt);
@@ -548,7 +558,8 @@ void Game::drawGoblin(const View& view){
     if(level>=0 || !modernWorld || !world.seed){drawGoblinVillage(view);return;}
     const int previous=activeGoblinVillage;
     if(!territoryReady)return;
-    for(int village=0;village<std::min(territoryBuildStage,settlement::Territories::VillageCount);village++){
+    for(int stage=0;stage<std::min(territoryBuildStage,settlement::Territories::VillageCount);stage++){
+        const int village=territoryOrder[stage];
         if(!settlement::Territories::near(view.camera,village,*world.seed,135,territoryFocus))continue;
         activeGoblinVillage=village;
         drawGoblinVillage(view);

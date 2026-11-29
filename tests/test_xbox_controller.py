@@ -33,5 +33,5 @@ class XboxTests(unittest.TestCase):
                   'if(key==R && armed && weapon==PulseRifle){reloadRifle();return;}'):
             self.assertIn(x,s)
         self.assertIn('if(rifleLoaded<=0)',e)
-        self.assertIn('if(weapon==PulseRifle)--rifleLoaded;',e)
+        self.assertIn('--rifleLoaded;',e)
 if __name__=='__main__':unittest.main()

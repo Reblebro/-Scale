@@ -75,7 +75,15 @@ bool Territories::installVillageSlice(World& world,std::uint64_t seed,int villag
                                       std::size_t& cursor,std::size_t maxCells){
     if(village<0 || village>=VillageCount)return true;
     const int n=subdivisions(FineDepth);
-    const Cell start=floorCell(origin(village,seed,focus)*n);
+    // The anchor depends on terrain noise; compute once per village stage,
+    // not for every tiny 8-voxel slice in a frame.
+    struct AnchorCache {std::uint64_t seed=0;int village=-1;Vec focus{};Cell start{};};
+    static thread_local AnchorCache cache;
+    if(cache.village!=village || cache.seed!=seed ||
+       cache.focus.x!=focus.x || cache.focus.y!=focus.y || cache.focus.z!=focus.z){
+        cache={seed,village,focus,floorCell(origin(village,seed,focus)*n)};
+    }
+    const Cell start=cache.start;
     const bool major=district(village)==0;
     const int w=major?Fortress::width:outpostWidth;
     const int d=major?Fortress::depth:outpostDepth;
@@ -104,13 +112,22 @@ bool Territories::installRoadSlice(World& world,std::uint64_t seed,int village,V
     for(;cursor<end;++cursor){
         const int step=int(cursor/5),width=int(cursor%5)-2;
         const double t=double(step)/steps;
-        const Vec p=roadPoint(village,t,seed,focus);
-        const Vec ahead=roadPoint(village,std::min(1.,t+.001),seed,focus);
-        const Vec direction=ahead-p;
-        const double length=std::hypot(direction.x,direction.z);
-        if(length<1e-12)continue;
-        const Vec side{direction.z/length,0,-direction.x/length};
-        const Cell cell=floorCell((p+side*(width*Fortress::cell)+Vec{0,.1*Fortress::cell,0})*n);
+        // Every step covers five adjacent road cells. Cache the costly
+        // terrain-dependent curve tangent across all five width samples and
+        // across frame-budget slices without changing the generated blocks.
+        struct StepCache {std::uint64_t seed=0;int village=-1,step=-1;Vec focus{},point{},side{};bool valid=false;};
+        static thread_local StepCache cache;
+        if(cache.village!=village || cache.seed!=seed || cache.step!=step ||
+           cache.focus.x!=focus.x || cache.focus.y!=focus.y || cache.focus.z!=focus.z){
+            const Vec p=roadPoint(village,t,seed,focus);
+            const Vec ahead=roadPoint(village,std::min(1.,t+.001),seed,focus);
+            const Vec dir=ahead-p;
+            const double length=std::hypot(dir.x,dir.z);
+            cache={seed,village,step,focus,p,length<1e-12?Vec{}:Vec{dir.z/length,0,-dir.x/length},
+                   length>=1e-12};
+        }
+        if(!cache.valid)continue;
+        const Cell cell=floorCell((cache.point+cache.side*(width*Fortress::cell)+Vec{0,.1*Fortress::cell,0})*n);
         const Cell foundation{cell.x,cell.y-1,cell.z};
         if(world.sample(FineDepth,foundation).id==Air)
             world.apply({FineDepth,foundation,Stone},false);

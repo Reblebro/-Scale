@@ -1,6 +1,6 @@
-# !Scale v0.8.20 | Stable Latest release
+# !Scale v0.8.21 | Stable Latest release
 
-!Scale v0.8.20 is a stable-release update candidate. It will be published as a new **GitHub Latest stable** release only when both Linux and Windows CI build, installer and archive checks succeed.
+!Scale v0.8.21 is a stable-release update candidate. It will be published as a new **GitHub Latest stable** release only when both Linux and Windows CI build, installer and archive checks succeed.
 
 ## Auto-updates are on by default
 
@@ -15,6 +15,14 @@
 This version is a **new stable tag** and replaces the value of GitHub Latest when published. Earlier tags and assets are not modified, and no prerelease is created. Complete Linux and Windows ZIPs and SHA-256-verified assets are mandatory for stable publication.
 
 Experimental DX11/DX12 geometry previews are separate from the OpenGL full-game renderer.
+
+## Gameplay and performance
+- Sprint is press-to-activate, releases automatically after neutral movement, never toggles off from repeated sprint presses.
+- Separate, saved joystick aiming sensitivity in the Settings home panel.
+- Modern-world terrain uses directional asynchronous prefetch with fewer archived bytes read, while forts construct nearby-first with cached geometry.
+- North has an interactable home-block console to buy rounds and rifle modifications.
+- Rifle starts with a 12-round magazine; the retired pistol item ID is preserved for safe migration.
+- The predator now withstands many more rifle hits than before.
 
 ## Xbox and PlayStation 5 controller support
 
