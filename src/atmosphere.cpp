@@ -1,4 +1,5 @@
 #include "atmosphere.hpp"
+#include "witness-eye-light.hpp"
 #include "north-art.hpp"
 #include "platform.hpp"
 #include "world.hpp"
@@ -48,8 +49,8 @@ constexpr std::array<Section,12> skullSections={{{SkullBottom,0,.164,.164},
     {-.199,.071,.220,.057},{-.180,.093,.242,-.045},
     {-.145,.110,.250,-.105},{-.102,.151,.233,-.177},
     {-.040,.200,.226,-.215},{.050,.211,.241,-.241},
-    {.130,.196,.221,-.214},{.205,.202,.204,-.200},
-    {.277,.181,.171,-.166},{.334,.128,.113,-.109},
+    {.130,.207,.226,-.224},{.205,.220,.213,-.212},
+    {.277,.205,.182,-.178},{.334,.152,.125,-.119},
     {SkullTop,0,-.034,-.034}}};
 double ease(double a,double b,double x){double t=std::clamp((x-a)/(b-a),0.0,1.0);return t*t*(3-2*t);}
 double profile(double y,int field){
@@ -146,11 +147,13 @@ double frontDepth(double x,double y,double z,double facing){
     const double brow=.031*mound(x,y,-.096,.157-.28*(x+.101),.089,.026)+
                       .030*mound(x,y,.101,.143+.30*(x-.105),.086,.024)
         +.028*mound(x,y,-.039,.147,.029,.037)+.024*mound(x,y,.044,.137,.029,.035);
-    const double zygoma=.038*mound(x,y,-.158,.012+.32*(x+.158),.060,.021)+
-        .035*mound(x,y,.155,-.006-.32*(x-.155),.060,.021);
-    const double bridge=.036*mound(x,y,.005,.057,.025,.099);
+    // Swept zygomatic arches make the middle skull recognizably bony,
+    // projecting below the deep orbits rather than a soft mask-like cheek.
+    const double zygoma=.061*mound(x,y,-.161,.008+.28*(x+.161),.066,.020)+
+        .058*mound(x,y,.159,-.005-.28*(x-.159),.064,.021);
+    const double bridge=.043*mound(x,y,.005,.057,.025,.099);
     const double temple=.064*(mound(x,y,-.198,.122,.047,.13)+mound(x,y,.198,.100,.050,.12));
-    const double cheek=.090*(mound(x,y,-.140,-.110,.053,.067)+mound(x,y,.137,-.124,.049,.069));
+    const double cheek=.105*(mound(x,y,-.140,-.110,.053,.067)+mound(x,y,.137,-.124,.049,.069));
     const double septum=.026*mound(x,y,.009+.09*(y+.044),-.064,.010,.046);
     const double orbitChip=.035*mound(x,y,-.162,.166,.018,.016);
     // Flattened frontal plates separated by weathered seams. Broad angular
@@ -174,7 +177,7 @@ double frontDepth(double x,double y,double z,double facing){
         -.022*(mound(x,y,-.096,-.114,.024,.051)+mound(x,y,.092,-.114,.022,.053));
     return z+ease(.12,.78,facing)*(brow+zygoma+bridge-temple-cheek+suture-orbitChip+alveolar+frontal-erosion+chips
         +.010*(rim(l)+rim(r))+septum+infra+maxilla+outerBar
-        -.078*orbitalBowl(l)-.073*orbitalBowl(r)-.142*recess(nose));
+        -.097*orbitalBowl(l)-.094*orbitalBowl(r)-.154*recess(nose));
 }
 Vec skullPoint(double latitude,double longitude){
     const double y=SkullMid+SkullHalf*std::sin(latitude);
@@ -227,23 +230,41 @@ Color skullColor(Vec p,double facing){
     return {float(std::lerp(.68*bone,.016,fill)),float(std::lerp(.64*bone,.013,fill)),
             float(std::lerp(.57*bone,.010,fill))};
 }
-// Actual flattened, tapered crowns, not shiny round pegs. Each tooth has a
-// different height, tilt and tint. Back surfaces stay inside the oral recess.
+// S9 dental sculpt: a true crown/neck/point profile rather than ten round
+// tapered pegs. The two lateral enamel ridges remain legible in silhouette;
+// posterior teeth have broader bases and a short hooked cutting edge.
 void tooth(Geometry& shape,Vec root,Vec tip,double width,double depth,Color color){
-    const Vec axis=unit(tip-root),side=unit(cross(axis,{0,0,1})),front=unit(cross(side,axis));
-    std::array<Vec,8> a{},b{},c{};
-    for(int i=0;i<8;i++){
-        const double angle=2*Pi*i/8;
-        const Vec d=side*(std::cos(angle)*width)+front*(std::sin(angle)*depth);
-        a[i]=root+d*.82;b[i]=root+(tip-root)*.58+d;
-        c[i]=tip+d*.68-axis*(.002*(i%3));
+    constexpr int slices=12,sections=7;
+    const Vec axis=unit(tip-root);
+    const Vec side=unit(cross(axis,{0,0,1}));
+    const Vec front=unit(cross(side,axis));
+    const double lengthTooth=length(tip-root);
+    const Vec sweep=front*(lengthTooth*.145)+side*(lengthTooth*.055);
+    std::array<std::array<Vec,slices>,sections> rings{};
+    constexpr std::array<double,sections> h{0,.12,.26,.47,.67,.84,.96};
+    constexpr std::array<double,sections> w{.83,1.0,.91,.72,.50,.23,.058};
+    for(int j=0;j<sections;j++)for(int i=0;i<slices;i++){
+        const double a=2*Pi*i/slices;
+        // Paired vertical enamel flutes and gentle asymmetry give each tooth
+        // facets and an asymmetric canine cross section, not a shiny cylinder.
+        const double ridge=1.0+.13*std::cos(a*2)+.035*std::sin(a*5);
+        const Vec ellipse=side*(width*std::cos(a))+
+            front*(depth*std::sin(a));
+        rings[j][i]=root+(tip-root)*h[j]+sweep*h[j]*h[j]+
+            ellipse*(w[j]*ridge);
     }
-    for(int i=0;i<8;i++){
-        const int j=(i+1)%8;
-        shape.quad(a[i],b[i],b[j],a[j],WitnessToothTexture,color);
-        shape.quad(b[i],c[i],c[j],b[j],WitnessToothTexture,color);
-        shape.triangle(c[i],tip,c[j],WitnessToothTexture,color);
-        shape.triangle(root,a[i],a[j],WitnessToothTexture,color);
+    for(int j=0;j<sections-1;j++)for(int i=0;i<slices;i++){
+        const int next=(i+1)%slices;
+        const double darkness=.69+.31*double(j)/double(sections-1);
+        shape.quad(rings[j][i],rings[j][next],rings[j+1][next],rings[j+1][i],
+            WitnessToothTexture,{float(color.r*darkness),float(color.g*darkness),
+                                 float(color.b*darkness)});
+    }
+    for(int i=0;i<slices;i++){
+        shape.triangle(rings[sections-1][i],rings[sections-1][(i+1)%slices],
+            tip+sweep,WitnessToothTexture,color);
+        shape.triangle(root,rings[0][(i+1)%slices],rings[0][i],
+            WitnessToothTexture,{color.r*.56f,color.g*.51f,color.b*.46f});
     }
 }
 struct JawNode {Vec p;double width,depth;};
@@ -328,7 +349,7 @@ Vec witnessSocket(int side){
         for(int i=0;i<2;++i){const Vec c=eyeCenter(i?1:-1);
             // Seat the spherical eye in the bowl. Only its front cap should
             // be exposed: the globe must not sit on top of the orbital rim.
-            result[i]=frontPoint(c.x,c.y)+Vec{0,0,i?.008:.012};}
+            result[i]=frontPoint(c.x,c.y)+Vec{0,0,i?.003:.006};}
         return result;
     }();
     return sockets[side<0?0:1];
@@ -398,35 +419,75 @@ void witnessHead(Geometry& shape,Geometry* movingJaw){
         fasciaTri(dry[j][i],dry[j][i+1],dry[j+1][i+1]);
         fasciaTri(dry[j][i],dry[j+1][i+1],dry[j+1][i]);
     }
-    // A short upper dental arch and a visibly lower, displaced mandible.
-    // Teeth emerge from the walls of the cavity, never float in front of it.
-    for(int row:{-1,1})for(int i=0;i<9;i++){
-        const double x=-.079+i*.0185;
+    // S9: tightly spaced upper and lower cutting arches. Fifteen enamel
+    // crowns per row, with true anterior incisors, longer opposing canines,
+    // worn intermediate teeth and broad cheek premolars. Keep each tooth in
+    // the same transformed jaw mesh to preserve the existing hinge animation.
+    for(int row:{-1,1})for(int i=0;i<15;i++){
+        const double x=(i-7)*.0137;
         const auto key=mix(0x97a2u+unsigned(i)*173u+unsigned(row+1)*467u);
-        if((row<0 && i==2) || (row>0 && i==6))continue;
-        const double arc=std::abs(x)/.08;
-        const double xx=row<0?x*.73-.009:x-.004;
+        const double distance=std::abs(x)/.096;
+        const double xx=row<0?x*.70-.009:x-.004;
         Vec base;
         if(row>0){
-            const double y=-.181-.006*arc*arc+.006*std::sin(i*1.23);
-            base=frontPoint(xx,y)+Vec{0,.006,-.004};
+            const double y=-.175-.012*distance*distance+.0028*std::sin(i*1.23);
+            base=frontPoint(xx,y)+Vec{0,.005,-.004};
         }else{
-            // Embed each tooth root in the upper edge of the actual jaw
-            // sweep, following its displaced dental arc.
-            const int segment=xx<-.013?4:5;
+            int segment=xx<-.013?4:5;
+            if(xx<mandible[4].p.x)segment=3;
+            if(xx>mandible[6].p.x)segment=6;
             double lo=0,hi=1;
-            // For the arch endpoints choose the neighboring ramus segment.
-            int seg=segment;
-            if(xx<mandible[4].p.x)seg=3;
-            if(xx>mandible[6].p.x)seg=6;
-            for(int j=0;j<22;++j){const double mid=(lo+hi)*.5;
-                if(jawCurve(seg,mid).x<xx)lo=mid;else hi=mid;}
-            base=jawCurve(seg,(lo+hi)*.5)+Vec{0,.016,.003};
+            for(int j=0;j<22;j++){
+                const double mid=(lo+hi)*.5;
+                if(jawCurve(segment,mid).x<xx)lo=mid;else hi=mid;
+            }
+            base=jawCurve(segment,(lo+hi)*.5)+Vec{0,.014,.003};
         }
-        const double tall=.023+.016*double(key&15)/15.0+(row>0&&(i==1||i==7)?.012:0);
-        const Vec tip=base+Vec{.003*std::sin(i*3.1),-row*tall,-.004-.008*arc};
-        const float tone=.53f+.18f*float((key>>16)&15)/15.f;
-        tooth(row<0?jaw:shape,base,tip,.0085-.0014*arc,.008,{tone,tone*.93f,tone*.76f});
+        const bool canine=i==3 || i==11;
+        const bool premolar=i<3 || i>11;
+        const double length=canine?(row>0?.064:.054):
+            premolar?.031+.005*double((key>>8)&7)/7.0:
+                     .028+.010*double(key&15)/15.0;
+        const Vec tip=base+Vec{.0028*std::sin(i*2.7),-row*length,
+                               -.007-.013*distance-.002*std::cos(i*.7)};
+        const float bone=.68f+.14f*float((key>>16)&15)/15.f;
+        tooth(row<0?jaw:shape,base,tip,
+              canine?.0072:premolar?.0069:.0057,
+              canine?.0086:premolar?.0081:.0067,
+              {bone,bone*.95f,bone*.85f});
+    }
+    // Behind the canine, two tucked premolars on either cheek lend real
+    // depth to the bite when the head turns side-on.
+    for(int side:{-1,1})for(int n=0;n<3;n++){
+        const double x=side*(.119+n*.016);
+        const double y=-.135+n*.025;
+        const Vec base=frontPoint(x,y)+Vec{0,0,.003};
+        const double length=.028-.003*n;
+        tooth(shape,base,base+Vec{side*.005,-length,-.006-n*.003},
+              .0070,.0080,{.68f,.63f,.53f});
+    }
+    // Anterior bone ridges describe the tooth sockets: subtle, dark-edged
+    // alveolar shelves are attached to their respective meshes, not a
+    // separate static mouth that would stay behind when the jaw opens.
+    for(int i=0;i<10;i++){
+        const double x=-.083+i*.0184;
+        const Vec a=frontPoint(x,-.174)+Vec{0,.003,.002};
+        const Vec b=frontPoint(x+.016,-.173)+Vec{0,.003,.002};
+        shape.tube(a,b,.006,WitnessBoneTexture,{.39f,.35f,.28f},6);
+        const Vec c=jawCurve(4+i/5,(i%5)*.2);
+        const Vec d=jawCurve(4+i/5,(i%5)*.2+.13);
+        jaw.tube(c+Vec{0,.011,.008},d+Vec{0,.011,.008},.005,
+                 WitnessBoneTexture,{.41f,.37f,.30f},5);
+    }
+    // Carved cheekbone continuations and nasal spine build depth around the
+    // orbits without placing flat black decals over the existing sockets.
+    for(int side:{-1,1}){
+        shape.tube(frontPoint(side*.158,.002)+Vec{0,0,.008},
+                   frontPoint(side*.136,-.070)+Vec{0,0,.014},.012,
+                   WitnessBoneTexture,{.46f,.41f,.33f},9);
+        shape.tube(frontPoint(side*.051,-.038)+Vec{0,0,.013},
+                   frontPoint(side*.026,-.105)+Vec{0,0,.011},.007,
+                   WitnessBoneTexture,{.45f,.40f,.33f},8);
     }
     // Shorten the long muzzle and jaw as a single sculptural transformation.
     // Teeth, skin and the mandible keep their relative positions. The orbit
@@ -959,11 +1020,17 @@ void witnessEye(Geometry& eye,bool clouded){
         const Color pale{.29f*cloud,.32f*cloud,.25f*cloud};
         const Color dark{.065f+.015f*grain,.066f+.011f*grain,.048f+.010f*grain};
         const Color iris=clouded?pale:dark;
+        const float white=witnesseye::milkWhite(theta,clouded);
         const Color sclera=clouded?Color{.065f,.067f,.052f}:Color{.028f,.027f,.024f};
         const float fade=irisFade*(1-pin);
         Color c{.009f*pin+iris.r*fade+sclera.r*(1-irisFade)*(1-pin),
             .009f*pin+iris.g*fade+sclera.g*(1-irisFade)*(1-pin),
             .008f*pin+iris.b*fade+sclera.b*(1-irisFade)*(1-pin)};
+        // A low, neutral-white luminance inside the socket, not a shining
+        // external disk. Keep the pin-black pupil and shaded orbital rim.
+        c.r=std::lerp(c.r,.77f,white);
+        c.g=std::lerp(c.g,.80f,white);
+        c.b=std::lerp(c.b,.83f,white);
         return P{n*r,n,c};
     };
     const auto triangle=[&](P a,P b,P c){
@@ -988,7 +1055,7 @@ struct ForestMixer {
     std::uint64_t samples{};
     double wind{},gain{},target{},voiceTime=10,voicePan{},voiceStrength{};
     struct Clip {std::vector<float> data;std::size_t position{};int channels=1;};
-    std::array<Clip,2> clips;
+    std::array<Clip,4> clips; // North, "god.", footsteps, tuxedo kitten
     int identity{};
     bool imitation{},dark{},speech{};
     std::array<std::vector<float>,4> words;
@@ -1082,4 +1149,70 @@ void creatureVoice(int identity,bool imitation,double pan,double strength,bool s
     forestMixer.voicePan=std::clamp(pan,-1.,1.);forestMixer.voiceStrength=std::clamp(strength,0.,1.);
     forestMixer.voiceTime=0;
     forestMixer.fill();
+}
+
+
+void tuxedoKittenMeow(){
+    // A tiny articulated two-syllable "mrr-MEOW". Original procedural signal;
+    // no copyrighted samples, external libraries or network required.
+    constexpr int rate=24000,frames=rate*62/100;
+    std::vector<float> clip(frames);
+    double phase=0;
+    for(int i=0;i<frames;i++){
+        const double t=double(i)/rate;
+        const bool second=t>.18;
+        const double local=second?t-.18:t;
+        const double pitch=second?(725.-390.*std::clamp(local/.39,0.,1.)):
+                                  (360.+220.*std::clamp(local/.18,0.,1.));
+        phase+=2*Pi*pitch/rate;
+        const double attack=std::min(1.,local*65);
+        const double release=second?std::exp(-local*5.0):std::exp(-local*7.0);
+        const double envelope=attack*release*(second?1.:.46);
+        const double voice=std::sin(phase)+.33*std::sin(phase*2.0)+.14*std::sin(phase*3.0);
+        clip[i]=float(std::clamp(.17*envelope*voice,-.35,.35));
+    }
+    queueHorrorClip(3,std::move(clip),1);
+}
+
+void footstepSound(int material,double strength,unsigned alternation){
+    // The menu and game share a single queue-based audio mixer, never an SDL
+    // device per step. Deterministic variations prevent harsh identical ticks.
+    if(strength<=0)return;
+    enum Surface {Earth,SoftGrass,Rock,Wood,Metal,SandGrain,ShallowWater};
+    Surface surface=Earth;
+    switch(material){
+        case Grass:case Leaves:surface=SoftGrass;break;
+        case Stone:case Quartz:case Bedrock:case CampTile:case RoofTile:
+        case SlopedTile:surface=Rock;break;
+        case Timber:case Plank:case SlopedPlank:case Door:case OpenDoor:
+        case Seat:surface=Wood;break;
+        case Steel:case Iron:case Copper:
+        case Generator:case Fabricator:surface=Metal;break;
+        case Sand:surface=SandGrain;break;
+        case Water:surface=ShallowWater;break;
+        default:surface=Earth;break;
+    }
+    constexpr int rate=24000,frames=rate/8;
+    std::vector<float> clip(frames);
+    std::uint32_t random=0x94817231u+alternation*0x9e3779b9u+
+        unsigned(surface)*0x165667b1u;
+    double low=0,grain=0;
+    const double midHz=surface==Metal?460:surface==Wood?115:surface==Rock?178:surface==ShallowWater?62:94;
+    const double noiseGain=surface==SoftGrass?.018:surface==SandGrain?.030:
+        surface==Rock?.025:surface==Metal?.016:surface==Wood?.015:surface==ShallowWater?.025:.014;
+    const double lowGain=surface==Metal?.018:surface==Wood?.024:surface==ShallowWater?.007:.013;
+    const double fade=surface==ShallowWater?19:surface==SoftGrass?32:surface==SandGrain?26:38;
+    for(int i=0;i<frames;i++){
+        const double t=double(i)/rate;
+        random=random*1664525u+1013904223u;
+        const double white=double(random>>16)/32768.-1.;
+        low=low*.91+white*.09;
+        grain=grain*.61+white*.39;
+        const double transient=std::min(1.,t*500)*std::exp(-t*fade);
+        const double tone=std::sin(2*Pi*midHz*t*(1.-t*.5));
+        const double grit=surface==SoftGrass?low:surface==ShallowWater?low*.8+grain*.2:grain;
+        const double output=(lowGain*tone+noiseGain*grit)*transient;
+        clip[i]=float(std::clamp(output*strength,-.08,.08));
+    }
+    queueHorrorClip(2,std::move(clip),1);
 }

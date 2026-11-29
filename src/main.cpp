@@ -2,6 +2,11 @@
 #include "controller.hpp"
 #include "platform.hpp"
 #include "world-picker.hpp"
+#include "scale-version.hpp"
+#include "vulkan-capabilities.hpp"
+#include "dlss-integration.hpp"
+#include "native-backend-probe.hpp"
+#include "dx-native.hpp"
 #include <chrono>
 #include <charconv>
 #include <cstdlib>
@@ -19,6 +24,16 @@
 #endif
 #include <stdexcept>
 #include <thread>
+#include <filesystem>
+#include <string>
+#include <memory>
+#include <algorithm>
+#include <cctype>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <sys/types.h>
+#endif
 
 namespace {
 std::filesystem::path executableDirectory(){
@@ -32,16 +47,123 @@ std::filesystem::path executableDirectory(){
     return std::filesystem::canonical("/proc/self/exe").parent_path();
 #endif
 }
+// Menu-only update discovery. A different process may download and validate
+// published STABLE releases. It must never activate a new executable or
+// snapshot saves while this process is running (including at the menu).
+void checkStableReleasesAtMenu(const std::filesystem::path& executableBase) {
+    if(std::getenv("SCALE_DISABLE_UPDATE_CHECKS") || std::getenv("SteamAppId") ||
+       std::getenv("SteamGameId"))return;
+    auto root=executableBase;
+    if(root.parent_path().filename()=="versions" &&
+       root.parent_path().parent_path().filename()==".scale-updates")
+        root=root.parent_path().parent_path().parent_path();
+#ifdef _WIN32
+    auto script=executableBase/"updater"/"Scale-Updater.ps1";
+    if(!std::filesystem::exists(script))script=root/"updater"/"Scale-Updater.ps1";
+    if(!std::filesystem::exists(script))return;
+    // CreateProcessW avoids shell interpolation and never waits for network.
+    std::wstring command=L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""+
+        script.wstring()+L"\" -Root \""+root.wstring()+L"\" -BackgroundCheck -MenuCheck";
+    STARTUPINFOW startup{};startup.cb=sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if(CreateProcessW(nullptr,command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,
+                      nullptr,root.c_str(),&startup,&process)){
+        CloseHandle(process.hThread);CloseHandle(process.hProcess);
+    }
+#else
+    auto script=executableBase/"updater"/"scale_update.py";
+    if(!std::filesystem::exists(script))script=root/"updater"/"scale_update.py";
+    if(!std::filesystem::exists(script))return;
+    // Double-fork; no zombies and no inherited terminal pipes.
+    const pid_t child=fork();
+    if(child<0)return;
+    if(child==0){
+        const pid_t worker=fork();
+        if(worker<0)_exit(127);
+        if(worker>0)_exit(0);
+        setsid();
+        const int devnull=open("/dev/null",O_RDWR);
+        if(devnull>=0){dup2(devnull,STDIN_FILENO);dup2(devnull,STDOUT_FILENO);
+            dup2(devnull,STDERR_FILENO);if(devnull>2)close(devnull);}
+        const auto s=script.string(),r=root.string();
+        execlp("python3","python3",s.c_str(),"--root",r.c_str(),"--menu-check",static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    int result=0;
+    while(waitpid(child,&result,0)<0 && errno==EINTR){}
+#endif
+}
+
+// Backends are selected before any GL context is created. Until native GPU
+// command encoders are ported, only OpenGL and Linux Mesa's Vulkan/Zink GL
+// driver can actually render this scene. Never claim this uses native Vulkan,
+// RTX, or DLSS; Zink translates OpenGL to Vulkan below our engine.
+enum class BackendRequest { OpenGL, VulkanZink, D3D11, D3D12 };
+BackendRequest parseBackend(std::string_view name){
+    if(name=="opengl" || name=="gl")return BackendRequest::OpenGL;
+    if(name=="vulkan" || name=="zink")return BackendRequest::VulkanZink;
+    if(name=="d3d11" || name=="dx11")return BackendRequest::D3D11;
+    if(name=="d3d12" || name=="dx12")return BackendRequest::D3D12;
+    throw std::runtime_error("Unknown renderer. Choices: opengl, vulkan, d3d11, d3d12.");
+}
+void reportRenderers(std::ostream& out){
+    out<<"OpenGL 3.3: ready (native scene renderer)\n";
+#ifdef __linux__
+    out<<"Vulkan: experimental via Mesa Zink (OpenGL translated to Vulkan); requires driver support\n";
+#else
+    out<<"Vulkan: native scene renderer not yet implemented\n";
+#endif
+    out<<"D3D11: native Windows geometry preview available (--dx-preview d3d11); full game still uses OpenGL\n";
+    out<<"D3D12: native Windows geometry preview available (--dx-preview d3d12); full game still uses OpenGL\n";
+    out<<"DLSS / hardware RTX: not active in any current !Scale renderer\n";
+}
+#ifndef _WIN32
+struct MesaEnvironment {
+    struct Entry {const char* name;bool existed;std::string previous;};
+    std::array<Entry,3> entries{};
+    bool active=false;
+    void start(){
+        if(active)return;
+        int index=0;
+        for(const char* key: {"GALLIUM_DRIVER","MESA_LOADER_DRIVER_OVERRIDE","__GLX_VENDOR_LIBRARY_NAME"}){
+            const char* old=std::getenv(key);
+            entries[index++]={key,old!=nullptr,old?old:""};
+        }
+        setenv("GALLIUM_DRIVER","zink",1);
+        setenv("MESA_LOADER_DRIVER_OVERRIDE","zink",1);
+        setenv("__GLX_VENDOR_LIBRARY_NAME","mesa",1);
+        active=true;
+    }
+    void restore(){
+        if(!active)return;
+        for(const auto& item:entries){
+            if(item.existed)setenv(item.name,item.previous.c_str(),1);
+            else unsetenv(item.name);
+        }
+        active=false;
+    }
+    ~MesaEnvironment(){restore();}
+};
+bool isZinkContext(){
+    using GetString=const unsigned char*(*)(unsigned);
+    const auto get=reinterpret_cast<GetString>(SDL_GL_GetProcAddress("glGetString"));
+    if(!get)return false;
+    const auto* bytes=get(0x1f01); // GL_RENDERER
+    if(!bytes)return false;
+    std::string name(reinterpret_cast<const char*>(bytes));
+    std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c){return std::tolower(c);});
+    return name.find("zink")!=std::string::npos;
+}
+#endif
+
 struct Window {
     SDL_Window* handle{};
     SDL_GLContext context{};
     bool fullscreen=false,offscreen=false;
     explicit Window(bool windowed,bool hidden,bool capture) {
         std::vector<const char*> choices{nullptr};
-#ifdef __linux__
         if(!hidden && !std::getenv("SDL_VIDEODRIVER") && std::getenv("DISPLAY") && std::getenv("WAYLAND_DISPLAY"))
             choices={"x11","wayland"};
-#endif
         std::string why;
         for(const char* name:choices){
             if(name)SDL_SetHint("SDL_VIDEODRIVER",name);
@@ -56,7 +178,7 @@ struct Window {
                     offscreen=std::string_view(SDL_GetCurrentVideoDriver())=="offscreen";
                     fullscreen=!hidden && !offscreen && !windowed && SDL_SetWindowFullscreen(handle,platform::Fullscreen)==0;
                     SDL_GL_SetSwapInterval(hidden?0:1);
-                    std::cout<<"!Scale v0.7.0 using "<<SDL_GetCurrentVideoDriver()<<" graphics.\n";
+                    std::cout<<"!Scale "<<scaleversion::Current<<" using "<<SDL_GetCurrentVideoDriver()<<" graphics.\n";
                     return;
                 }
             }
@@ -140,7 +262,7 @@ void reportLaunchError(const std::string& error,bool interactive) {
             const auto file=folder/"launch-error.log";
             std::ofstream out(file);
             if(out){
-                out<<"!Scale v0.7.0: "<<error<<"\n";
+                out<<"!Scale "<<scaleversion::Current<<": "<<error<<"\n";
                 message+="\n\nDetails saved to "+file.string();
             }
         }
@@ -179,6 +301,57 @@ std::filesystem::path defaultSave() {
 }
 
 int main(int argc,char* argv[]) {
+    for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--version"){
+        std::cout << "!Scale " << scaleversion::Current << '\n';
+        return 0;
+    }
+    for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--dx-scene-report")
+        return dxnative::reportScene(std::cout);
+    for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--dlss-readiness"){
+        dlss::reportReadiness(std::cout);
+        return 0;
+    }
+    for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--list-renderers"){
+        reportRenderers(std::cout);
+        nativebackend::report(std::cout);
+        return 0;
+    }
+    // The native DirectX experiment is isolated from world load: it renders
+    // real HLSL-driven geometry to a real DXGI swapchain, without claiming
+    // that the complex OpenGL world renderer has been ported yet.
+    for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--dx-preview"){
+        if(i+1>=argc){std::cerr<<"--dx-preview requires d3d11 or d3d12\n";return 2;}
+        dxnative::Options options;
+        const std::string_view api=argv[++i];
+        if(api=="d3d11" || api=="dx11")options.api=dxlifecycle::Api::D3D11;
+        else if(api=="d3d12" || api=="dx12")options.api=dxlifecycle::Api::D3D12;
+        else {std::cerr<<"Unknown DirectX preview API; choose d3d11 or d3d12.\n";return 2;}
+        for(int j=1;j<argc;++j){
+            const std::string_view v=argv[j];
+            if(v=="--dx-warp")options.warp=true;
+            if(v=="--dx-hidden")options.hidden=true;
+            if(v=="--dx-frames"){
+                if(j+1>=argc){std::cerr<<"Missing --dx-frames count\n";return 2;}
+                unsigned count=0;const std::string_view value=argv[++j];
+                const auto parsed=std::from_chars(value.data(),value.data()+value.size(),count);
+                if(parsed.ec!=std::errc{} || parsed.ptr!=value.data()+value.size() || count<1 || count>10000){
+                    std::cerr<<"--dx-frames must be 1..10000\n";return 2;
+                }
+                options.frames=count;
+            }
+        }
+        return dxnative::runPreview(options,std::cout);
+    }
+    for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--graphics-report"){
+        reportRenderers(std::cout);
+        nativebackend::report(std::cout);
+        graphicsbackend::reportCapabilities(std::cout);
+        return 0;
+    }
+    for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--rtx-capabilities"){
+        graphicsbackend::reportCapabilities(std::cout);
+        return 0;
+    }
 #ifdef _WIN32
     SDL_SetMainReady();
 #endif
@@ -188,16 +361,23 @@ int main(int argc,char* argv[]) {
         auto data=base/"world",save=defaultSave();
         std::filesystem::path smoke;
         int renderPercent=100;bool explicitRenderScale=false;
-        bool windowed=false,verify=false,playTest=false,noSave=false,installation=false,startup=false,benchmark=false,explicitSave=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,northPreview=false,realmPreview=false,fortressVerify=false;
+        bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
+        bool windowed=false,verify=false,animationTest=false,patrolTest=false,playTest=false,noSave=false,installation=false,startup=false,benchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
         for(int i=1;i<argc;i++) {
             std::string_view arg=argv[i];
             if(arg=="--windowed")windowed=true;
             else if(arg=="--no-save")noSave=true;
             else if(arg=="--self-test")verify=true;
             else if(arg=="--play-test")playTest=true;
+            else if(arg=="--verify-goblin-ai")patrolTest=true;
+            else if(arg=="--verify-goblin-animation")animationTest=true;
             else if(arg=="--check-install")installation=true;
             else if(arg=="--startup-test")startup=true;
             else if(arg=="--benchmark")benchmark=true;
+            else if(arg=="--renderer" && i+1<argc){
+                requestedBackend=parseBackend(argv[++i]);
+                explicitBackend=true;
+            }
             else if(arg=="--render-scale" && i+1<argc){
                 explicitRenderScale=true;
                 const std::string_view value=argv[++i];
@@ -215,52 +395,123 @@ int main(int argc,char* argv[]) {
             else if(arg=="--world" && i+1<argc)data=argv[++i];
             else if(arg=="--save" && i+1<argc){save=argv[++i];explicitSave=true;}
             else if(arg=="--smoke" && i+1<argc)smoke=argv[++i];
-            else if(arg=="--verify-fortress" && i+1<argc){smoke=argv[++i];modernPreview=fortressVerify=true;}
+            else if(arg=="--preview-menu" && i+1<argc){smoke=argv[++i];menuPreview=true;}
             else if(arg=="--verify-horror" && i+1<argc){smoke=argv[++i];modernPreview=horrorVerify=true;}
             else if(arg=="--preview-realms" && i+1<argc){smoke=argv[++i];modernPreview=realmPreview=true;}
             else if(arg=="--preview-north" && i+1<argc){smoke=argv[++i];modernPreview=northPreview=true;}
             else if(arg=="--preview-goblin" && i+1<argc){smoke=argv[++i];modernPreview=goblinPreview=true;}
+            else if(arg=="--preview-fortress" && i+1<argc){smoke=argv[++i];modernPreview=fortressPreview=true;}
+            else if(arg=="--preview-district" && i+1<argc){smoke=argv[++i];modernPreview=districtPreview=true;}
             else if(arg=="--preview-witness" && i+1<argc){smoke=argv[++i];modernPreview=witnessPreview=true;}
             else if(arg=="--preview-modern" && i+1<argc){smoke=argv[++i];modernPreview=true;}
             else if(arg=="--preview-graphics" && i+1<argc){smoke=argv[++i];modernPreview=graphicsPreview=true;}
             else if(arg=="--help"){
-                std::cout<<"!Scale v0.7.0\n  --windowed     Start in a window\n  --software     Use the Mesa software renderer\n  --check-install  Check all bundle files without a display\n  --no-save      Play a temporary session\n"
+                std::cout<<"!Scale "<<scaleversion::Current<<"\n  --windowed     Start in a window\n  --software     Use the Mesa software renderer\n  --check-install  Check all bundle files without a display\n  --no-save      Play a temporary session\n"
                     "  --world PATH   Read terrain files from PATH\n  --save PATH    Open this save directly\n"
-                    "  --self-test    Verify the game model without opening a display\n"
+                    "  --self-test    Verify the game model and fortress geometry\n"
+                    "  --verify-goblin-ai  Test goblin roaming and collision in the overworld\n"
+                    "  --verify-goblin-animation  Test 20/30 Hz animation and indexed geometry\n"
                     "  --play-test    Exercise the tutorial, shrinking and expedition in a hidden context\n"
                     "  --benchmark    Report frame times in the surface, quarry and Elderbough\n"
                     "  --render-scale 25-200  Set 3D render resolution without scaling the HUD\n"
+                    "  --renderer opengl|vulkan|d3d11|d3d12  Select API (unported APIs run OpenGL fallback)\n"
+                    "  --list-renderers  Show available renderer choices and fallbacks\n"
+                    "  --dx-preview d3d11|d3d12  Launch real native Windows geometry + swapchain test\n"
+                    "  --dx-warp --dx-hidden --dx-frames N  Preview options (WARP is software)\n"
+                    "  --dx-scene-report  Validate DirectX scene packets and frustum culling without a GPU\n"
+                    "  --graphics-report  Inspect Vulkan queues, swapchain, RTX extension prerequisites\n"
+                    "  --preview-menu PREFIX  Capture menu scene animation and test world selection\n"
                     "  --preview-realms PREFIX  Render all seven hidden realms in a temporary world\n"
                     "  --preview-graphics PREFIX  Render modern trail and graphics settings test images\n"
-                    "  --verify-fortress PREFIX  Test final-scale fortress, brood growth and Witness combat\n"
                     "  --verify-horror PREFIX  Test Witness encounters, rewards and persistence in a temporary world\n"
                     "  --preview-goblin PREFIX  Render the articulated goblin in a temporary world\n"
+                    "  --preview-fortress PREFIX  Render the micro fortress and its patrols\n"
+                    "  --preview-district PREFIX  Render a populated territory near an arbitrary finest-scale zoom point\n"
                     "  --preview-witness FILE  Render the Witness and verify sight obstruction\n";
                 return 0;
             }else throw std::runtime_error("Unknown option: "+std::string(arg));
         }
-        const bool hidden=!smoke.empty() || playTest || startup || benchmark;
+        const bool hidden=!smoke.empty() || playTest || patrolTest || startup || benchmark;
         interactive=!hidden && !verify && !installation;
-        if(verify){modelTests(data);terrainStressTests(data);worldLibraryTests();return 0;}
+        if(verify){modelTests(data);terrainStressTests(data);worldLibraryTests();overworldFortressTests(data);return 0;}
+        // Unsupported native APIs must report accurately even if an asset ZIP
+        // is not installed yet. Do not silently label OpenGL as Direct3D.
+        // Requested backends are retained as development selections; only
+        // supported backends may become ACTIVE, never silently mislabel GL.
         checkBundle(base,data);
+        if(animationTest){settlement::goblinAnimationTests();return 0;}
         if(installation){
-            std::cout<<"!Scale v0.7.0 installation OK. Font and 128 terrain rows found.\n";
+            std::cout<<"!Scale "<<scaleversion::Current<<" installation OK. Font and 128 terrain rows found.\n";
             return 0;
         }
-        Window window(windowed,hidden,!smoke.empty() && !startup);
-        Renderer renderer(base/"assets");
+        // Backend selection must precede SDL_Init and SDL_GL_CreateContext.
+        // Graphics settings v1/v2 remain readable and default to OpenGL.
+        const auto graphicsFile=noSave || save.empty()?std::filesystem::path{}:save.parent_path()/"graphics.txt";
+        GraphicsOptions savedGraphics;
+        if(!hidden && !graphicsFile.empty())savedGraphics.load(graphicsFile);
+        if(!explicitBackend)requestedBackend=static_cast<BackendRequest>(savedGraphics.backend);
+        if(requestedBackend==BackendRequest::D3D11 || requestedBackend==BackendRequest::D3D12){
+            std::cerr<<"!Scale: Direct3D "<<(requestedBackend==BackendRequest::D3D11?"11":"12")
+                     <<" selected but native scene commands are still in development; using OpenGL 3.3 for this launch.\n";
+        }
+        std::unique_ptr<Window> activeWindow;
+        std::unique_ptr<Renderer> activeRenderer;
+        bool zinkActive=false;
+#ifndef _WIN32
+        MesaEnvironment mesa;
+        if(requestedBackend==BackendRequest::VulkanZink){
+            try{
+                mesa.start();
+                auto attempt=std::make_unique<Window>(windowed,hidden,!smoke.empty() && !startup);
+                if(!isZinkContext())throw std::runtime_error("Mesa Zink OpenGL-to-Vulkan driver not active");
+                auto gpu=std::make_unique<Renderer>(base/"assets");
+                activeRenderer=std::move(gpu);
+                activeWindow=std::move(attempt);
+                zinkActive=true;
+                std::cout<<"!Scale renderer: OpenGL 3.3 through Mesa Zink (Vulkan translation; NOT native Vulkan/DLSS/RTX).\n";
+            }catch(const std::exception& error){
+                mesa.restore();
+                std::cerr<<"!Scale: Vulkan/Zink start failed ("<<error.what()<<"). Falling back to native OpenGL.\n";
+                // Keep the requested Vulkan backend in settings. The GL
+                // fallback gets the player back into the game, and a later
+                // driver/install update can make Zink usable without losing
+                // the player's original choice.
+            }
+        }
+#else
+        if(requestedBackend==BackendRequest::VulkanZink)
+            std::cerr<<"!Scale: native Vulkan drawing on Windows is not ready; using OpenGL 3.3 for this launch.\n";
+#endif
+        if(!activeRenderer){
+            auto attempt=std::make_unique<Window>(windowed,hidden,!smoke.empty() && !startup);
+            auto gpu=std::make_unique<Renderer>(base/"assets");
+            activeRenderer=std::move(gpu);
+            activeWindow=std::move(attempt);
+        }
+        Window& window=*activeWindow;
+        Renderer& renderer=*activeRenderer;
         loadCreatureVoices(base/"assets");
-        renderer.renderScale(renderPercent);
+        renderer.graphics()=savedGraphics;
+        // Keep the player's REQUESTED backend independent of the API drawing
+        // this frame. This allows DX11/12 to be refined in later updates.
+        renderer.graphics().backend=explicitBackend?int(requestedBackend):savedGraphics.backend;
+        renderer.activeBackend(zinkActive?1:0);
+        // Preserve the player's saved resolution. --render-scale is applied
+        // below only when explicitly requested, never on every launch.
         SDL_StopTextInput();
         if(hidden){
+            if(menuPreview){worldPickerPlayTests(renderer,smoke);return 0;}
+            if(patrolTest){
+                Game patrol(renderer,data,{},false,true);
+                patrol.verifyGoblinPatrol();return 0;
+            }
             Game game(renderer,data,startup&&!noSave?save:std::filesystem::path{},startup&&!noSave,modernPreview || benchmark);
             if(playTest){
                 game.verifySession(data);
                 worldPickerPlayTests(renderer);
                 Game modern(renderer,data,{},false,true);
                 modern.verifyModern(data);
-            }else if(fortressVerify)game.verifyFortress(smoke);
-            else if(horrorVerify)game.verifyHorror(smoke);
+            }else if(horrorVerify)game.verifyHorror(smoke);
             else if(benchmark)game.benchmark();
             else if(startup){
                 game.readOnly();
@@ -269,6 +520,8 @@ int main(int argc,char* argv[]) {
                 std::cout<<"Loaded the save and rendered initial gameplay.\n";
             }else if(realmPreview)game.previewRealms(smoke);
             else if(northPreview)game.previewNorth(smoke);
+            else if(fortressPreview)game.previewFortress(smoke);
+            else if(districtPreview)game.previewMicroDistrict(smoke);
             else if(goblinPreview)game.previewGoblin(smoke);
             else if(witnessPreview)game.previewWitness(smoke);
             else if(graphicsPreview)game.previewGraphics(smoke);
@@ -281,8 +534,6 @@ int main(int argc,char* argv[]) {
             return 0;
         }
         const auto sharedControls=save.parent_path()/"controls";
-        const auto graphicsFile=noSave || save.empty()?std::filesystem::path{}:save.parent_path()/"graphics.txt";
-        if(!graphicsFile.empty())renderer.graphics().load(graphicsFile);
         if(explicitRenderScale)renderer.renderScale(renderPercent);
         auto appliedGraphics=renderer.graphics();
         SDL_GL_SetSwapInterval(appliedGraphics.vsync);
@@ -309,7 +560,11 @@ int main(int argc,char* argv[]) {
             lock=std::move(owned);
             game=std::move(next);
         };
-        if(selectWorld)picker=std::make_unique<WorldPicker>(renderer,save);
+        if(selectWorld){
+            picker=std::make_unique<WorldPicker>(renderer,save);
+            picker->setUpdaterRoot(base);
+            if(!hidden)checkStableReleasesAtMenu(base);
+        }
         else openWorld(noSave?std::filesystem::path{}:save);
 
         Controller controller;
@@ -359,6 +614,13 @@ int main(int argc,char* argv[]) {
                     break;
                 case platform::Motion:
                     if(captured){motionX+=event.motion.xrel;motionY+=event.motion.yrel;mouseMoved=true;}
+                    else if(game && game->navigating()){
+                        int logicalW,logicalH,w,h;
+                        SDL_GetWindowSize(window.handle,&logicalW,&logicalH);
+                        SDL_GL_GetDrawableSize(window.handle,&w,&h);
+                        if(logicalW>0 && logicalH>0 && w>0 && h>0)
+                            game->menuHover(float(event.motion.x)*w/logicalW,float(event.motion.y)*h/logicalH);
+                    }
                     break;
                 case ButtonDown:{
                     const int code=input::FirstMouse+event.button.button;
@@ -370,7 +632,10 @@ int main(int argc,char* argv[]) {
                         if(logicalW>0 && logicalH>0 && w>0 && h>0){
                             const float x=float(event.button.x)*w/logicalW,y=float(event.button.y)*h/logicalH;
                             if(picker)picker->click(x,y,w,h);
-                            else game->settingsClick(x,y,w,h);
+                            else{
+                                game->settingsClick(x,y,w,h);
+                                if(game->consumeFullscreenMenuToggle())gameInput(platform::F11);
+                            }
                         }
                     }else if(captured)gameInput(bindings.logical(code));
                     break;
@@ -382,6 +647,9 @@ int main(int argc,char* argv[]) {
                     double amount=event.wheel.preciseY?event.wheel.preciseY:event.wheel.y;
                     if(event.wheel.direction==1)amount=-amount;
                     if(picker)picker->wheel(amount);
+                    else if(game && game->pauseMenuVisible() && amount!=0){
+                        game->menuScroll(amount>0?1:-1);
+                    }
                     else if(amount!=0){
                         const int code=amount>0?input::WheelUp:input::WheelDown;
                         if(game->remapping())game->bindInput(code);
@@ -459,6 +727,8 @@ int main(int argc,char* argv[]) {
                 game.reset();
                 lock.reset();
                 picker=std::make_unique<WorldPicker>(renderer,save,activeSave);
+                picker->setUpdaterRoot(base);
+                checkStableReleasesAtMenu(base);
             }
             const bool next=game && focused && game->wantsCapture();
             if(next!=captured){captured=next;window.capture(captured);motionX=motionY=0;mouseMoved=false;}

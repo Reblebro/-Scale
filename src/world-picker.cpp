@@ -1,6 +1,11 @@
 #include <random>
 #include <charconv>
 #include "world-picker.hpp"
+#include "scale-version.hpp"
+#include "menu-hit-test.hpp"
+#include "atmosphere.hpp"
+#include "god-identity.hpp"
+#include "lantern-art.hpp"
 #include "platform.hpp"
 #include "world.hpp"
 #include <charconv>
@@ -13,9 +18,7 @@
 #include <iostream>
 #include <stdexcept>
 #ifdef _WIN32
-#ifndef NOMINMAX
 #define NOMINMAX
-#endif
 #include <windows.h>
 #undef near
 #undef far
@@ -65,7 +68,7 @@ std::string playedDate(const fs::path& save){
     std::error_code problem;
     const auto when=fs::last_write_time(save,problem);
     if(problem)return {};
-#ifdef _MSC_VER
+#ifdef _WIN32
     const auto timestamp=std::chrono::system_clock::to_time_t(std::chrono::clock_cast<std::chrono::system_clock>(when));
 #else
     const auto timestamp=std::chrono::system_clock::to_time_t(std::chrono::file_clock::to_sys(when));
@@ -81,14 +84,16 @@ std::string playedDate(const fs::path& save){
     return text.data();
 }
 struct Layout {
-    float s,x,y,w,h,buttonY,rowY,rowH;
+    float s,x,y,w,h,buttonY,rowY,rowH,baseX,baseY;
     explicit Layout(int width,int height){
-        s=std::min(width/1080.f,height/660.f);
-        x=(width-892*s)*0.5f;
-        y=(height-540*s)*0.5f;
-        w=439*s;h=524*s;
-        rowY=y+106*s;rowH=61*s;
-        buttonY=y+432*s;
+        // All hitboxes and pixels share one aspect-preserving logical canvas.
+        s=std::max(.35f,std::min(width/1280.f,height/720.f));
+        baseX=(width-1280*s)*.5f;
+        baseY=(height-720*s)*.5f;
+        x=baseX+48*s;y=baseY+100*s;
+        w=474*s;h=545*s;
+        rowY=y+105*s;rowH=58*s;
+        buttonY=y+412*s;
     }
 };
 struct Area {
@@ -99,34 +104,147 @@ struct Area {
 std::size_t firstRow(std::size_t cursor,std::size_t total){
     return cursor<VisibleRows?0:std::min(cursor-VisibleRows+1,total-VisibleRows);
 }
-constexpr Color gold{0.96f,0.77f,0.47f},pale{0.99f,0.89f,0.74f},
-    matte{0.19f,0.115f,0.073f},subtle{0.34f,0.245f,0.17f},rule{0.58f,0.36f,0.19f},
-    lightRule{0.78f,0.54f,0.29f},rust{0.48f,0.18f,0.10f};
+constexpr Color gold{0.91f,0.75f,0.50f},pale{0.93f,0.92f,0.83f},
+    subtle{0.47f,0.48f,0.48f},rule{0.22f,0.27f,0.29f},
+    lightRule{0.41f,0.35f,0.29f},rust{0.79f,0.27f,0.23f};
 void frame(Renderer& r,const Area& box,float s){
     const auto [x,y,w,h]=box;
-    r.vellum(x,y,w,h,{0.87f,0.71f,0.52f,0.94f});
-    for(auto inset:{0.f,3.f,8.f}){
-        const float d=inset*s,stroke=std::max(0.8f,s);
-        const Color color=inset==3?lightRule:rule;
-        r.line(x+d,y+d,w-2*d,stroke,color);
-        r.line(x+d,y+h-d,w-2*d,stroke,color);
-        r.line(x+d,y+d,stroke,h-2*d,color);
-        r.line(x+w-d,y+d,stroke,h-2*d,color);
+    r.rect(x,y,w,h,{.020f,.027f,.032f,.94f});
+    r.rect(x,y,3*s,h,{.51f,.19f,.16f,.95f});
+    r.line(x,y,w,1.2f*s,rule);
+    r.line(x,y+h-1.2f*s,w,1.2f*s,rule);
+    r.line(x+w-1.2f*s,y,1.2f*s,h,rule);
+    r.line(x+15*s,y+15*s,23*s,1.1f*s,gold);
+    r.line(x+15*s,y+15*s,1.1f*s,23*s,gold);
+    r.line(x+w-38*s,y+h-15*s,23*s,1.1f*s,lightRule);
+}
+void button(Renderer& r,Area a,float s,std::string_view title,bool primary){
+    const Color dark{.063f,.083f,.091f,.96f},active{.44f,.16f,.16f,.96f};
+    r.rect(a.x,a.y,a.w,a.h,primary?active:dark);
+    r.rect(a.x,a.y,3*s,a.h,primary?gold:rule);
+    r.line(a.x,a.y+a.h-1.2f*s,a.w,1.2f*s,primary?rust:rule);
+    const float font=.81f*s;
+    r.text(a.x+(a.w-r.textWidth(title,font))*.5f,a.y+8*s,title,primary?pale:gold,font);
+}
+double pickerGroundHeight(double x,double z){
+    const double ridge=.12+.065*std::sin(x*1.16-z*.28)+.07*std::cos(z*.80+x*.33);
+    const double bowl=std::max(0.,1.-std::hypot(x*.45,z*.48)/3.45);
+    const double path=.055*std::exp(-x*x*.7)*std::exp(-(z+.4)*(z+.4)*.18);
+    return ridge+.17*bowl-path;
+}
+struct MenuHaunt {
+    Vec location{};
+    double heading{},gait{},pitch{},alert{};
+    bool still{};
+};
+// This is a scene-director spline, not the full expedition AI or a game world.
+// Every position stays inside the fixed 9x7-meter stage.
+MenuHaunt pickerHaunt(double time,double attention){
+    const double t=std::fmod(time,44.0);
+    constexpr std::array<std::array<double,2>,4> stops{{
+        {{1.57,1.08}},{{-1.40,.64}},{{-.35,-1.23}},{{1.54,-.70}}
+    }};
+    const auto stage=[&](int a,int b,double begin,double finish){
+        const double r=std::clamp((t-begin)/(finish-begin),0.,1.);
+        const double smooth=r*r*(3.-2.*r);
+        return Vec{std::lerp(stops[a][0],stops[b][0],smooth),0.,
+                   std::lerp(stops[a][1],stops[b][1],smooth)};
+    };
+    MenuHaunt h;
+    Vec position{},tangent{};
+    if(t<10){position=stage(0,1,0,10);tangent=Vec{stops[1][0]-stops[0][0],0,stops[1][1]-stops[0][1]};}
+    else if(t<14){position=stage(0,1,0,10);h.still=true;}
+    else if(t<22){position=stage(1,2,14,22);tangent=Vec{stops[2][0]-stops[1][0],0,stops[2][1]-stops[1][1]};}
+    else if(t<26){position=stage(1,2,14,22);h.still=true;}
+    else if(t<35){position=stage(2,3,26,35);tangent=Vec{stops[3][0]-stops[2][0],0,stops[3][1]-stops[2][1]};}
+    else if(t<41){position=stage(3,0,35,41);tangent=Vec{stops[0][0]-stops[3][0],0,stops[0][1]-stops[3][1]};}
+    else {position=stage(3,0,35,41);h.still=true;}
+    position.y=pickerGroundHeight(position.x,position.z);
+    // Face the actual walking tangent. The previous authored yaw table made
+    // the creature slide sideways along the ground during some patrol beats.
+    // Listening beats face along the trail, never directly into the camera.
+    const auto yaw=[&](int a,int b){return std::atan2(stops[b][0]-stops[a][0],stops[b][1]-stops[a][1]);};
+    const auto turn=[&](double from,double to,double fraction){
+        const double t=std::clamp(fraction,0.,1.);
+        return from+std::remainder(to-from,2*Pi)*t*t*(3.-2.*t);
+    };
+    double direction=h.still?0.:std::atan2(tangent.x,tangent.z);
+    // Each listening beat turns inward and back to the next path before
+    // locomotion resumes. No 90-degree yaw snap at the segment boundaries.
+    if(t>=10 && t<14)direction=t<12?turn(yaw(0,1),yaw(0,1)+.30,(t-10.)/2.):
+        turn(yaw(0,1)+.30,yaw(1,2),(t-12.)/2.);
+    if(t>=22 && t<26)direction=t<24?turn(yaw(1,2),yaw(1,2)-.29,(t-22.)/2.):
+        turn(yaw(1,2)-.29,yaw(2,3),(t-24.)/2.);
+    if(t>=34.0 && t<36.0)direction=turn(yaw(2,3),yaw(3,0),(t-34.)/2.);
+    if(t>=41)direction=turn(yaw(3,0),yaw(0,1),(t-41.)/3.);
+    h.location=position;
+    // Exactly one two-second stare opportunity every six minutes (0.56% of
+    // menu time). Clicking a world cannot force eye contact with the player.
+    const double rare=std::fmod(std::max(0.,time),360.0);
+    const auto ease=[](double t){t=std::clamp(t,0.,1.);return t*t*(3.-2.*t);};
+    h.alert=ease((rare-301.5)/.50)*ease((304.0-rare)/.50);
+    (void)attention; // clicks are activity, not a command for eye contact
+    h.heading=std::remainder(direction,2*Pi);
+    h.gait=h.still?0.:.05*std::sin(time*5.25);
+    h.pitch=.025*std::sin(time*.77)-h.alert*.030;
+    return h;
+}
+contact::Queries pickerGroundQueries(){
+    contact::Queries queries;
+    queries.cast=[](Vec from,Vec direction,double reach)->std::optional<contact::Surface>{
+        if(direction.y>=-.001 || reach<=0)return {};
+        // Only downward contacts exist in this miniature. No world physics.
+        const double distance=(pickerGroundHeight(from.x,from.z)-from.y)/direction.y;
+        if(distance<0 || distance>reach)return {};
+        Vec hit=from+direction*distance;
+        hit.y=pickerGroundHeight(hit.x,hit.z);
+        return contact::Surface{hit,{0,1,0},{}};
+    };
+    queries.follow=[](contact::Surface& point){
+        point.point.y=pickerGroundHeight(point.point.x,point.point.z);
+        return true;
+    };
+    return queries;
+}
+// The gameplay contact solver may jump to a different legal contact when the
+// creature turns. Blend in WORLD space (not body local space), then re-solve
+// the knees and elbows so their bone lengths remain anatomically valid. This
+// is menu-only presentation filtering: expedition collision/AI is unchanged.
+contact::Pose smoothMenuPose(const contact::Pose& previous,const contact::Frame& before,
+                            const contact::Pose& requested,const contact::Frame& after,
+                            const contact::Anatomy& anatomy,double dt){
+    const double k=1.-std::exp(-13.5*std::clamp(dt,0.,.10));
+    const auto point=[&](Vec a,Vec b){
+        return after.local(before.point(a)*(1-k)+after.point(b)*k);
+    };
+    contact::Pose out=requested;
+    out.pelvis=point(previous.pelvis,requested.pelvis);
+    out.chest=point(previous.chest,requested.chest);
+    out.neck=point(previous.neck,requested.neck);
+    for(int group=0;group<2;++group){
+        for(int i=0;i<2;++i){
+            const auto& old=group?previous.arms[i]:previous.legs[i];
+            const auto& fresh=group?requested.arms[i]:requested.legs[i];
+            auto& c=group?out.arms[i]:out.legs[i];
+            const Vec root=point(old.root,fresh.root);
+            const Vec tip=point(old.tip,fresh.tip);
+            const Vec knee=point(old.joint,fresh.joint);
+            const auto solved=contact::solveChain(root,tip,knee-root,group?anatomy.arm:anatomy.leg);
+            c.root=root;c.joint=solved.joint;c.tip=solved.tip;
+            c.pad=fresh.pad;c.grip=old.grip*(1-k)+fresh.grip*k;
+        }
     }
-    for(float px:{x+8*s,x+w-8*s})for(float py:{y+8*s,y+h-8*s}){
-        r.diamond(px,py,5.5f*s,5.5f*s,rule);
-        r.diamond(px,py,2.5f*s,2.5f*s,gold);
-    }
+    return out;
 }
-void button(Renderer& r,Area a,float s,std::string_view text,bool primary){
-    r.rect(a.x,a.y,a.w,a.h,primary?matte:Color{0.73f,0.54f,0.34f});
-    r.line(a.x,a.y,a.w,1.3f*s,lightRule);
-    r.line(a.x,a.y+a.h-1.3f*s,a.w,1.3f*s,rule);
-    const float font=0.88f*s;
-    r.text(a.x+(a.w-r.textWidth(text,font))*0.5f,a.y+5*s,text,primary?pale:matte,font);
+Vec pickerTurn(Vec v,double heading){
+    const double c=std::cos(heading),s=std::sin(heading);
+    return {v.x*c+v.z*s,v.y,-v.x*s+v.z*c};
+}
+Vec pickerLook(Vec v,double heading,double pitch){
+    const double c=std::cos(pitch),s=std::sin(pitch);
+    return pickerTurn({v.x,v.y*c-v.z*s,v.y*s+v.z*c},heading);
 }
 }
-
 std::vector<WorldEntry> WorldLibrary::list() const {
     std::vector<WorldEntry> result;
     if(original.empty())return result;
@@ -294,41 +412,124 @@ SaveLock::~SaveLock(){
 WorldPicker::WorldPicker(Renderer& draw,const fs::path& original,const fs::path& recent)
     :renderer(draw),library(original),entries(library.list()){
     for(std::size_t i=0;i<entries.size();i++)if(entries[i].save==recent)cursor=i;
-    Geometry land,accent;
-    const auto height=[](int x,int z){
-        return 0.20+0.17*std::cos(x*0.94+std::sin(z*0.99))+0.13*std::sin(z*1.22-x*0.46);
-    };
-    for(int z=-5;z<=5;z++)for(int x=-5;x<=5;x++){
-        const double radius=std::hypot(double(x),double(z));
-        if(radius>5.2+0.3*std::sin(x*2.0+z))continue;
-        const double y=height(x,z);
-        const Vec center{x*0.49,y,z*0.49};
-        const double thick=0.35+(1-radius/5.80)*0.94;
-        land.box(center+Vec{-0.246,-thick,-0.246},center+Vec{0.246,-0.076,0.246},Stone,{0.66f,0.75f,0.79f});
-        land.box(center+Vec{-0.246,-0.079,-0.246},center+Vec{0.246,0,0.246},Grass,{0.89f,1.04f,0.83f});
-        if((x==-3 && z>-3 && z<4)||(z==2 && x>=-3 && x<=2))
-            land.box(center+Vec{-0.246,0,-0.246},center+Vec{0.246,0.023,0.246},CampTile,{0.91f,0.96f,0.98f});
-        if((x*x+z*z)>5 && (x*x+z*z)<22 && (x*7+z*11)%17==0){
-            land.tube(center,center+Vec{0,0.65,0},0.058,Timber,{1,0.9f,0.76f},6);
-            land.stone(center+Vec{0,0.73,0},0.37,Leaves,{0.82f,1.10f,0.86f},5,7);
+    Geometry land,lamps,skull,jaw;
+    const auto ground=[](double x,double z){return pickerGroundHeight(x,z);};
+    // Fixed-size diorama: all geometry is generated once when the menu opens.
+    // No chunks, gameplay structures, enemies or saved-world data are loaded.
+    for(int z=-10;z<=10;z++)for(int x=-12;x<=12;x++){
+        const double px=x*.36,pz=z*.36;
+        const double radius=std::hypot(px*.84,pz*1.04);
+        if(radius>3.58+.12*std::sin(x*.63+z*.87))continue;
+        const double y=ground(px,pz);
+        const Vec cell{px,y,pz};
+        const double thick=.32+.55*std::max(0.,1.-radius/3.8);
+        land.box(cell+Vec{-.18,-thick,-.18},cell+Vec{.18,-.048,.18},Stone,{.25f,.28f,.29f});
+        const double worn=std::exp(-px*px*1.8)*std::exp(-(pz+.21)*(pz+.21)*.22);
+        const bool ash=(x*37+z*19)%7<2;
+        land.box(cell+Vec{-.18,-.05,-.18},cell+Vec{.18,-.008,.18},
+            worn>.35?CampTile:Stone,
+            worn>.35?Color{.31f,.28f,.25f}:ash?Color{.21f,.23f,.22f}:Color{.22f,.24f,.24f});
+        if(radius>1.5 && (x*17+z*13)%23==0){
+            land.stone(cell+Vec{0,.045,0},.10+.045*std::abs(std::sin(x*3.1-z)),
+                       Stone,{.42f,.39f,.33f},4,6);
         }
     }
-    const Vec base{0.0,0.72,-0.42};
-    for(int i=0;i<12;i++){
-        const auto p=[&](int k){return base+Vec{0.63*std::cos(k*Pi/6),0.63*std::sin(k*Pi/6),0};};
-        land.tube(p(i),p(i+1),0.055,BrassTexture,{0.94f,0.90f,0.74f},6);
-        accent.tube(p(i),p(i+1),0.022,FluxTexture,{0.69f,0.99f,1.02f},5);
+    // A collapsed outpost: two towers, an arch, a broken retaining wall.
+    for(double x:{-2.35,-.77}){
+        const double y=ground(x,-1.86);
+        land.box({x-.18,y-.1,-2.06},{x+.18,y+1.75,-1.68},Stone,{.42f,.43f,.41f});
+        land.box({x-.29,y+1.42,-2.13},{x+.29,y+1.73,-1.62},Stone,{.47f,.46f,.43f});
     }
-    for(double x:{-1.3,0.6,1.45})
-        land.stone({x,-0.77,std::sin(x)*0.54},0.19,Quartz,{0.85f,0.88f,1.06f},4,7);
-    accent.stone({0.0,1.48,-0.42},0.10,FluxTexture,{0.74f,1.04f,1.14f},5,8);
-    island.upload(land);beacon.upload(accent);
+    land.box({-2.42,1.63,-2.06},{-.70,1.92,-1.60},RoofingTexture,{.31f,.34f,.32f});
+    for(int i=0;i<5;i++){
+        const double x=-2.8+i*.65,z=-2.25+std::sin(double(i)*2.2)*.16;
+        const double y=ground(x,z);
+        land.box({x-.29,y-.02,z-.11},{x+.13,y+.24+.14*(i%3),z+.17},Stone,{.33f,.35f,.34f});
+    }
+    // Burned forest outlines and tangled branches frame the animal.
+    for(int i=0;i<23;i++){
+        const double a=2.*Pi*(i+.23)/23.;
+        const double radius=2.85+.22*std::sin(i*5.31);
+        const double x=radius*std::cos(a)*1.18,z=radius*std::sin(a)*.98;
+        if(z>.10 && std::abs(x)<2.30)continue;
+        if(x>2.0 && z>0.3)continue;
+        const double y=ground(x,z);
+        const Vec root{x,y,z};
+        const double height=1.35+.52*(.5+.5*std::sin(i*8.4));
+        const Vec tip=root+Vec{.20*std::sin(i*2.9),height,.19*std::cos(i*1.1)};
+        land.tube(root,tip,.056+.017*(i%3),Timber,{.34f,.29f,.27f},6);
+        for(int branch=0;branch<3;branch++){
+            const double theta=i*.77+branch*2.5;
+            const Vec junction=root+(tip-root)*(.53+branch*.11);
+            const Vec end=junction+Vec{std::cos(theta)*(.30+.12*branch),.36+.18*branch,std::sin(theta)*(.30+.11*branch)};
+            land.tube(junction,end,.025,Timber,{.29f,.25f,.23f},5);
+        }
+    }
+    // Splintered fencing and scattered tools anchor the vignette to a camp.
+    for(int i=0;i<6;i++){
+        const double x=-2.55+i*.60,z=2.20+std::sin(double(i)*1.3)*.23;
+        const Vec p{x,ground(x,z),z};
+        land.tube(p,p+Vec{-.05,.55,0},.043,Timber,{.45f,.33f,.28f},5);
+        if(i<5){
+            const double xx=x+.57,zz=2.20+std::sin(double(i+1)*1.3)*.23;
+            land.tube(p+Vec{0,.36,0},{xx,ground(xx,zz)+.29,zz},.027,Timber,{.40f,.30f,.26f},5);
+        }
+    }
+    // Subtle blue-cold stone markers contrast the warm lanterns.
+    for(double x:{-2.15,1.90,2.67}){
+        const double z=x>0?-1.84:.58,y=ground(x,z);
+        land.stone({x,y+.02,z},.22,Quartz,{.43f,.48f,.52f},5,8);
+    }
+    // Ornate timber-and-bronze posts with curved brackets, individually framed
+    // amber glass panes and suspended eight-sided lanterns. The miniature
+    // holds only three lamps, so their geometry is built just once.
+    const auto lamp=[&](double x,double z,double h,int direction){
+        lanternart::post(land,lamps,{x,ground(x,z),z},h,direction);
+    };
+    lamp(-2.0,.86,1.03,1);
+    lamp(1.79,-1.35,1.18,-1);
+    lamp(2.82,.63,.93,-1);
+    // Small illuminated fissures in the stone, never full-screen VFX.
+    for(int i=0;i<8;i++){
+        const double x=-1.82+i*.46,z=-.62+std::sin(i*1.26)*.24;
+        const double y=ground(x,z);
+        land.tube({x,y+.012,z},{x+.21,y+.013,z+.10},.014,FluxTexture,{.43f,.62f,.56f},4);
+    }
+    // The same articulated body used in gameplay is posed by the menu-only
+    // contact rig. Do not substitute cylinders or a low-detail proxy puppet.
+    menuSkin.build(false);
+    const auto initial=pickerHaunt(0,0);
+    menuRig.update({initial.location,1.0,initial.heading},true,false,false,{},5.1,0,pickerGroundQueries());
+    menuVisualPose=menuRig.pose;
+    menuVisualFrame=menuRig.frame;
+    menuVisualReady=true;
+    // Keep skull and jaw as independent parts for eye movement and breathing.
+    witnessHead(skull,&jaw);
+    // Preserve the same cranial color palette and proportions as gameplay;
+    // exaggerated brightness made the old head read like a plastic mask.
+    for(auto* geo:{&skull,&jaw})for(auto& vertex:geo->points){
+        vertex.r=std::min(1.f,vertex.r*1.01f);
+        vertex.g=std::min(1.f,vertex.g*1.00f);
+        vertex.b=std::min(1.f,vertex.b*1.01f);
+    }
+    scene.upload(land);
+    sceneGlow.upload(lamps);
+    predatorHead.upload(skull);
+    predatorJaw.upload(jaw);
+    for(int i=0;i<2;i++){
+        Geometry eye;
+        witnessEye(eye,i==0);
+        predatorEyes[i].upload(eye);
+    }
+    // The first body upload happens in draw() once the renderer is ready.
+    poseDirty=true;
+
 }
 WorldPicker::~WorldPicker(){if(editing)SDL_StopTextInput();}
 void WorldPicker::setEditing(bool value){
     editing=value;
     notice.clear();
-    if(editing){name.clear();seed.clear();editingSeed=false;SDL_StartTextInput();}
+    if(editing){name.clear();seed.clear();editingSeed=false;attention=2.6;SDL_StartTextInput();}
     else SDL_StopTextInput();
 }
 void WorldPicker::requestDelete(bool all){
@@ -358,7 +559,9 @@ void WorldPicker::activate(){
 }
 void WorldPicker::move(int delta){
     if(editing || deleteMode)return;
+    const auto previous=cursor;
     cursor=std::size_t(std::clamp(int(cursor)+delta,0,int(entries.size())));
+    if(cursor!=previous)attention=2.6;
     notice.clear();
 }
 void WorldPicker::key(int code){
@@ -373,6 +576,9 @@ void WorldPicker::key(int code){
         else leave=true;
         return;
     }
+    // SDL scancode 76 is Delete. Keep deletion behind the confirmation view,
+    // even for the keyboard shortcut, and never act on the New World row.
+    if(!editing && code==76){requestDelete(false);return;}
     if(code==Enter){activate();return;}
     if(editing){
         if(code==Tab){editingSeed=!editingSeed;return;}
@@ -384,7 +590,7 @@ void WorldPicker::key(int code){
     if(code==Down || code==S)move(1);
     if(code==Home)move(-MaxSlots-1);
     if(code==End)move(MaxSlots+1);
-    if(code==N){cursor=entries.size();setEditing(true);}
+    if(code==N){cursor=entries.size();setEditing(true);attention=2.6;}
 }
 void WorldPicker::text(std::string_view input){
     if(!editing)return;
@@ -397,117 +603,292 @@ void WorldPicker::wheel(double amount){if(amount!=0)move(amount>0?-1:1);}
 void WorldPicker::click(float x,float y,int width,int height){
     const Layout l(width,height);
     const float s=l.s;
-    const Area primary{l.x+26*s,l.buttonY,216*s,42*s};
-    const Area secondary{l.x+253*s,l.buttonY,160*s,42*s};
+    // These rectangles must match the actual rendered button rectangles.
+    // Previously the confirm/cancel hitboxes were subtly different, and the
+    // normal delete actions were text-only, easy to mistake for disabled labels.
+    const Area primary{l.x+18*s,l.buttonY,254*s,44*s};
+    const Area secondary{l.x+281*s,l.buttonY,175*s,44*s};
+    const Area deleteSelected{l.x+19*s,l.y+495*s,163*s,38*s};
+    const Area deleteAll{l.x+194*s,l.y+495*s,235*s,38*s};
+    // Available from the home page, outside world creation/deletion dialogs.
+    const auto desktop=menuui::homeDesktop(width,height);
+    if(!deleteMode && !editing && desktop.contains(x,y)){
+        key(platform::Escape);return;
+    }
     if(deleteMode){
         if(primary.contains(x,y))confirmDelete();
         else if(secondary.contains(x,y)){deleteMode=0;notice.clear();}
         return;
     }
-    if(!editing && Area{l.x+515*s,l.y+334*s,284*s,38*s}.contains(x,y)){requestDelete(false);return;}
-    if(!editing && Area{l.x+515*s,l.y+382*s,284*s,38*s}.contains(x,y)){requestDelete(true);return;}
+    if(!editing && deleteSelected.contains(x,y)){
+        requestDelete(false);return;
+    }
+    if(!editing && deleteAll.contains(x,y)){
+        requestDelete(true);return;
+    }
     if(primary.contains(x,y)){activate();return;}
     if(secondary.contains(x,y) && (editing || cursor<entries.size())){
         if(editing)setEditing(false);
-        else{cursor=entries.size();setEditing(true);}
+        else{cursor=entries.size();setEditing(true);attention=3.0;}
         return;
     }
     if(editing){
-        if(y>=l.y+142*s && y<l.y+190*s)editingSeed=false;
-        if(y>=l.y+240*s && y<l.y+288*s)editingSeed=true;
+        if(y>=l.y+148*s && y<l.y+198*s)editingSeed=false;
+        if(y>=l.y+244*s && y<l.y+294*s)editingSeed=true;
         return;
     }
     const auto first=firstRow(cursor,entries.size()+1);
     for(std::size_t row=0;row<VisibleRows && first+row<=entries.size();row++){
-        const Area area{l.x+25*s,l.rowY+row*l.rowH,l.w-50*s,l.rowH-7*s};
+        const Area area{l.x+19*s,l.rowY+row*l.rowH,l.w-38*s,l.rowH-6*s};
         if(!area.contains(x,y))continue;
         if(cursor==first+row)activate();
-        else{cursor=first+row;notice.clear();}
+        else{cursor=first+row;notice.clear();attention=2.3;}
         return;
     }
 }
-void WorldPicker::update(double dt){angle=std::fmod(angle+dt*0.20,2*Pi);}
+void WorldPicker::update(double dt){
+    if(!updaterStatusPath.empty()){
+        updaterPoll-=dt;
+        if(updaterPoll<=0){
+            updaterPoll=1.0;
+            std::ifstream in(updaterStatusPath);
+            std::string result;
+            if(in && std::getline(in,result) && result.size()<=80){
+                if(result=="checking")updaterDisplay="UPDATE  /  CHECKING GITHUB";
+                else if(result.starts_with("downloading v"))updaterDisplay="UPDATE  /  DOWNLOADING "+result.substr(12);
+                else if(result.starts_with("verifying v"))updaterDisplay="UPDATE  /  VERIFYING "+result.substr(10);
+                else if(result.starts_with("staged v"))updaterDisplay="UPDATE READY  /  RESTART VIA LAUNCHER "+result.substr(7);
+                else if(result.starts_with("activated v"))updaterDisplay="UPDATE INSTALLED  /  "+result.substr(10);
+                else if(result.starts_with("installed v"))updaterDisplay="UPDATE VERIFIED  /  "+result.substr(10);
+                else if(result.starts_with("rolled-back v"))updaterDisplay="UPDATE ROLLED BACK  /  "+result.substr(12);
+                else if(result=="up-to-date")updaterDisplay="UPDATE  /  CURRENT STABLE";
+                else if(result=="offline")updaterDisplay="UPDATE  /  GITHUB OFFLINE";
+                else if(result=="update-failed" || result=="activation-failed")updaterDisplay="UPDATE  /  FAILED SAFELY";
+                else if(result=="no-compatible-asset")updaterDisplay="UPDATE  /  NO COMPATIBLE ASSET";
+                else if(result=="blocked-release")updaterDisplay="UPDATE  /  BAD RELEASE BLOCKED";
+                else if(result=="development-build-newer")updaterDisplay="UPDATE  /  DEVELOPMENT BUILD";
+                else updaterDisplay.clear();
+            }
+        }
+    }
+    if(!(dt>0) || !std::isfinite(dt))return;
+    const double step=std::min(dt,.1);
+    angle=std::fmod(angle+step,4096.0);
+    attention=std::max(0.,attention-step);
+    const auto haunt=pickerHaunt(angle,attention);
+    menuRig.update({haunt.location,1.0,haunt.heading},true,false,false,{},5.1,
+                   step,pickerGroundQueries());
+    if(menuVisualReady){
+        menuVisualPose=smoothMenuPose(menuVisualPose,menuVisualFrame,menuRig.pose,
+                                     menuRig.frame,menuRig.anatomy,step);
+    }else{menuVisualPose=menuRig.pose;menuVisualReady=true;}
+    menuVisualFrame=menuRig.frame;
+    poseAge+=step;
+    // 30 Hz maximum mesh refresh, with 60 Hz world-space contact filtering.
+    // The old 20 Hz geometry upload amplified sudden rig contact corrections.
+    constexpr double PosePeriod=1./30.;
+    if(poseAge>=PosePeriod){poseAge=std::fmod(poseAge,PosePeriod);poseDirty=true;}
+}
 std::optional<fs::path> WorldPicker::selection(){return std::exchange(chosen,std::nullopt);}
 
 void WorldPicker::draw(int width,int height){
     const Layout l(width,height);
     const float s=l.s;
-    const Vec eye{6.6,4.9,10.2},dir=unit(Vec{0,0,-0.05}-eye);
-    const auto right=unit(cross(dir,{0,1,0}));
+    const auto px=[&](float value){return l.baseX+value*s;};
+    const auto py=[&](float value){return l.baseY+value*s;};
+    // The camera never lunges at the player when the menu changes. A nearly
+    // imperceptible push is reserved for the genuinely rare gaze event.
+    const auto haunt=pickerHaunt(angle,attention);
+    const double push=.035*haunt.alert;
+    const Vec eye{7.4+std::sin(angle*.13)*.20-push*1.9,
+                  4.0-push*.62,12.5+std::cos(angle*.12)*.18-push*3.4};
+    const Vec focus{.25+.09*std::sin(angle*.19)+push*haunt.location.x*.54,
+                    .72+push*.44,push*haunt.location.z*.24};
+    const Vec dir=unit(focus-eye),right=unit(cross(dir,{0,1,0}));
     View view{eye,dir,right,cross(right,dir)};
-    view.sky={0.047f,0.075f,0.086f};view.ambient=0.94f;view.near=0.15;view.far=80;view.fog=65;view.fov=1.25;
-    renderer.start(view,width,height);
-    const auto vista=right*6.8+Vec{0,-0.43,0};
-    renderer.draw(island,vista,1.87,angle);
-    renderer.draw(beacon,vista,1.87,angle,nullptr,1.38f);
+    view.sky={.027f,.039f,.048f};view.ambient=.72f;
+    view.near=.1;view.far=80;view.fog=42;view.fov=1.17;
+    view.effectTime=angle;
+    const auto stage=right*7.5+Vec{0,-.46,0};
+    const double scale=2.42;
+    std::array<Light,8> lights{};
+    const float flicker=float(.93+.06*std::sin(angle*11.3)+.03*std::sin(angle*19.7));
+    lights[0]={stage+lanternart::hangingCenter({-2.0,pickerGroundHeight(-2.0,.86),.86},1.03,1)*scale,
+               2.6f*flicker,true};
+    lights[1]={stage+lanternart::hangingCenter({1.79,pickerGroundHeight(1.79,-1.35),-1.35},1.18,-1)*scale,
+               2.4f*flicker,true};
+    lights[2]={stage+lanternart::hangingCenter({2.82,pickerGroundHeight(2.82,.63),.63},.93,-1)*scale,
+               2.2f*flicker,true};
+    renderer.start(view,width,height,lights);
+    renderer.draw(scene,stage,scale,0);
+    renderer.draw(sceneGlow,stage,scale,0,nullptr,1.4f+.12f*flicker);
+    const Vec origin=stage+haunt.location*scale;
+    // Own rig and meshes: world selection never spawns the gameplay entity.
+    if(poseDirty){
+        Geometry articulated;
+        menuSkin.pose(articulated,menuVisualPose);
+        predator.upload(articulated,true);
+        poseDirty=false;
+    }
+    // Detail is visible from the world-list camera, without requiring a
+    // second high-poly preview actor or building an entire background world.
+    const double monsterScale=scale*.72;
+    // No additive bob: IK pads already follow the terrain, and moving the
+    // entire mesh vertically made supposedly planted hands and feet skate.
+    const Vec root=origin;
+    renderer.setNorthTexture();
+    renderer.draw(predator,root,monsterScale,haunt.heading);
+    const Vec skullCenter=root+pickerTurn(menuVisualPose.neck*monsterScale,haunt.heading);
+    const double interestedTurn=std::remainder(-haunt.heading,2*Pi)*haunt.alert;
+    const double gaze=haunt.heading+interestedTurn+.08*std::sin(angle*.36);
+    const double pitch=haunt.pitch+.025*std::sin(angle*.9);
+    const double headScale=monsterScale*1.17;
+    renderer.draw(predatorHead,skullCenter,headScale,gaze,nullptr,0,0,0,false,pitch);
+    // Keep the jaw hinged at the same cranial pivot rather than rotating
+    // an entire merged head mesh through the neck.
+    const double jawOpening=.055+.125*haunt.alert+.045*std::pow(.5+.5*std::sin(angle*.77),6.0);
+    const Vec hinge{0,-.039,-.070};
+    const Vec jawOrigin=skullCenter+(pickerLook(hinge,gaze,pitch)-
+        pickerLook(hinge,gaze,pitch-jawOpening))*headScale;
+    renderer.draw(predatorJaw,jawOrigin,headScale,gaze,nullptr,0,0,0,false,pitch-jawOpening);
+    for(int i=0;i<2;i++){
+        const Vec socket=witnessSocket(i?1:-1);
+        const Vec eyeCenter=skullCenter+pickerLook(socket,gaze,pitch)*headScale;
+        renderer.draw(predatorEyes[i],eyeCenter,headScale,gaze,nullptr,
+                      float(.06+.08*haunt.alert),0,0,false,pitch);
+    }
+    // HUD: a restrained, modern panel over a real-time 3D miniature.
+    // No animation or world generation occurs within the HUD renderer.
+    renderer.rect(0,0,width,py(70),{.016f,.022f,.027f,.94f});
+    renderer.line(0,py(69),width,1*s,{.38f,.18f,.16f,.85f});
+    renderer.title(px(49),py(12),"!Scale",gold,1.76f*s);
+    renderer.text(px(263),py(23),"THE WORLD IS LISTENING",subtle,.79f*s);
+    renderer.text(px(1040),py(25),std::string("v")+scaleversion::Current,gold,.80f*s);
+    renderer.text(px(1118),py(25),"REBLEBRO4200",subtle,.64f*s);
     frame(renderer,{l.x,l.y,l.w,l.h},s);
-    renderer.rect(l.x+9*s,l.y+9*s,l.w-18*s,71*s,matte);
-    renderer.title(l.x+26*s,l.y+15*s,deleteMode?"Delete worlds?":editing?"New World":"Choose a World",gold,1.31f*s);
-    renderer.line(l.x+24*s,l.y+66*s,l.w-48*s,s,lightRule);
-
+    renderer.text(l.x+21*s,l.y+22*s,"EXPEDITIONS  /  SELECT YOUR WORLD",subtle,.65f*s);
+    renderer.title(l.x+21*s,l.y+47*s,deleteMode?"Erase a World":editing?"Create a World":"Choose a World",pale,1.22f*s);
+    renderer.line(l.x+21*s,l.y+96*s,l.w-42*s,1*s,rule);
     if(deleteMode){
-        renderer.text(l.x+26*s,l.y+115*s,deleteMode==2?"Clear ALL saved worlds?":"Delete selected world?",rust,1.03f*s);
-        renderer.text(l.x+26*s,l.y+165*s,deleteMode==2?std::to_string(entries.size())+" worlds will be deleted":entries[cursor].name,matte,.94f*s);
-        renderer.text(l.x+26*s,l.y+216*s,"This permanently removes progress.",matte,.80f*s);
-        renderer.text(l.x+26*s,l.y+251*s,"Settings and game assets are kept.",matte,.80f*s);
-        renderer.text(l.x+26*s,l.y+294*s,"Close any other open world first.",subtle,.78f*s);
-        button(renderer,{l.x+26*s,l.buttonY,216*s,42*s},s,deleteMode==2?"Clear all worlds":"Delete world",true);
-        button(renderer,{l.x+253*s,l.buttonY,160*s,42*s},s,"Cancel",false);
-        renderer.text(l.x+26*s,l.y+485*s,"ENTER confirm   |   ESC cancel",subtle,.78f*s);
+        renderer.rect(l.x+19*s,l.y+115*s,l.w-38*s,224*s,{.24f,.060f,.064f,.85f});
+        renderer.text(l.x+34*s,l.y+135*s,deleteMode==2?"DELETE ALL SAVED WORLDS":"DELETE SELECTED WORLD",rust,.94f*s);
+        renderer.text(l.x+34*s,l.y+191*s,
+            deleteMode==2?std::to_string(entries.size())+" world(s) will be erased":entries[cursor].name,
+            pale,.86f*s);
+        renderer.text(l.x+34*s,l.y+243*s,"Your progress cannot be recovered here.",gold,.73f*s);
+        renderer.text(l.x+34*s,l.y+276*s,"Game settings and assets remain safe.",subtle,.72f*s);
+        renderer.text(l.x+20*s,l.y+372*s,"THIS ACTION CANNOT BE UNDONE",rust,.73f*s);
+        button(renderer,{l.x+18*s,l.buttonY,254*s,44*s},s,"CONFIRM DELETE",true);
+        button(renderer,{l.x+281*s,l.buttonY,175*s,44*s},s,"CANCEL",false);
+        renderer.text(l.x+25*s,l.y+490*s,"ENTER  CONFIRM       ESC  BACK",subtle,.70f*s);
     }else if(editing){
-        renderer.text(l.x+26*s,l.y+106*s,"World name",matte,0.9f*s);
-        renderer.rect(l.x+26*s,l.y+142*s,l.w-52*s,48*s,matte);
-        renderer.text(l.x+40*s,l.y+150*s,name.empty()?"Leave blank for a default name":name,name.empty()?gold:pale,0.94f*s);
-        if(!editingSeed && !name.empty() && std::sin(angle*30)>0)
-            renderer.rect(l.x+42*s+renderer.textWidth(name,0.94f*s),l.y+153*s,2*s,21*s,gold);
-        renderer.text(l.x+26*s,l.y+205*s,"World seed",matte,0.90f*s);
-        renderer.rect(l.x+26*s,l.y+240*s,l.w-52*s,48*s,matte);
-        renderer.text(l.x+40*s,l.y+249*s,seed.empty()?"Random when blank":seed,editingSeed?gold:pale,0.94f*s);
-        renderer.text(l.x+26*s,l.y+304*s,"TAB switches between name and seed",subtle,0.80f*s);
-        button(renderer, {l.x+26*s,l.buttonY,216*s,42*s},s,"Create world",true);
-        button(renderer, {l.x+253*s,l.buttonY,160*s,42*s},s,"Cancel",false);
-        renderer.text(l.x+26*s,l.y+485*s,"ENTER create   |   ESC cancel",subtle,0.78f*s);
+        renderer.text(l.x+23*s,l.y+115*s,"WORLD NAME",gold,.76f*s);
+        renderer.rect(l.x+21*s,l.y+148*s,l.w-42*s,50*s,{.075f,.092f,.10f,.96f});
+        renderer.line(l.x+21*s,l.y+148*s,2*s,50*s,editingSeed?rule:rust);
+        renderer.text(l.x+36*s,l.y+159*s,name.empty()?"Name your expedition":name,
+            name.empty()?subtle:pale,.88f*s);
+        if(!editingSeed && std::fmod(angle,1.)<.5 && !name.empty())
+            renderer.rect(l.x+36*s+renderer.textWidth(name,.88f*s),l.y+162*s,2*s,22*s,gold);
+        renderer.text(l.x+23*s,l.y+213*s,"WORLD SEED  /  OPTIONAL",gold,.76f*s);
+        renderer.rect(l.x+21*s,l.y+244*s,l.w-42*s,50*s,{.075f,.092f,.10f,.96f});
+        renderer.line(l.x+21*s,l.y+244*s,2*s,50*s,editingSeed?rust:rule);
+        renderer.text(l.x+36*s,l.y+255*s,seed.empty()?"Random when left blank":seed,
+            seed.empty()?subtle:pale,.85f*s);
+        renderer.text(l.x+24*s,l.y+337*s,"Each world has a separate campaign save.",subtle,.73f*s);
+        renderer.text(l.x+24*s,l.y+373*s,"TAB SWITCHES FIELDS",gold,.68f*s);
+        button(renderer,{l.x+18*s,l.buttonY,254*s,44*s},s,"CREATE WORLD",true);
+        button(renderer,{l.x+281*s,l.buttonY,175*s,44*s},s,"CANCEL",false);
+        renderer.text(l.x+25*s,l.y+491*s,"ENTER  CREATE       ESC  BACK",subtle,.69f*s);
     }else{
         const auto first=firstRow(cursor,entries.size()+1);
         for(std::size_t row=0;row<VisibleRows && first+row<=entries.size();row++){
             const auto index=first+row;
-            const bool active=index==cursor,isNew=index==entries.size();
+            const bool chosen=index==cursor,isNew=index==entries.size();
             const float top=l.rowY+row*l.rowH;
-            renderer.rect(l.x+25*s,top,l.w-50*s,l.rowH-7*s,active?Color{0.31f,0.18f,0.106f}:Color{0.74f,0.57f,0.39f,0.55f});
-            if(active)renderer.rect(l.x+25*s,top,3*s,l.rowH-7*s,gold);
-            renderer.text(l.x+39*s,top+3*s,isNew?"+ New world":entries[index].name,active?pale:matte,0.95f*s);
-            const std::string detail=isNew?"Start a separate save":!entries[index].saved?"Ready to start":
-                entries[index].played.empty()?"Saved progress":"Last saved "+entries[index].played;
-            renderer.text(l.x+39*s,top+29*s,detail,active?gold:subtle,0.70f*s);
+            renderer.rect(l.x+20*s,top,l.w-40*s,l.rowH-5*s,
+                chosen?Color{.18f,.13f,.13f,.97f}:Color{.069f,.084f,.091f,.92f});
+            if(chosen){
+                renderer.rect(l.x+20*s,top,4*s,l.rowH-5*s,rust);
+                renderer.line(l.x+24*s,top,l.w-44*s,1*s,{.38f,.25f,.22f});
+            }
+            const std::string indexLabel=isNew?"+":(index<9?"0":"")+std::to_string(index+1);
+            renderer.text(l.x+35*s,top+6*s,indexLabel,chosen?gold:subtle,.70f*s);
+            renderer.text(l.x+80*s,top+4*s,isNew?"New World":entries[index].name,
+                chosen?pale:Color{.72f,.74f,.73f},.84f*s);
+            const std::string detail=isNew?"CREATE A NEW EXPEDITION":!entries[index].saved?"NOT YET EXPLORED":
+                entries[index].played.empty()?"SAVED CAMPAIGN":"LAST SAVED  "+entries[index].played;
+            renderer.text(l.x+80*s,top+27*s,detail,chosen?gold:subtle,.63f*s);
+        }
+        if(entries.size()+1<=3){
+            const bool newSlot=cursor>=entries.size();
+            renderer.rect(l.x+20*s,l.y+302*s,l.w-40*s,92*s,{.048f,.064f,.070f,.95f});
+            renderer.line(l.x+20*s,l.y+302*s,l.w-40*s,1*s,rule);
+            renderer.text(l.x+34*s,l.y+310*s,"SELECTED EXPEDITION",gold,.64f*s);
+            const auto nameLabel=newSlot?std::string("Uncharted World"):entries[cursor].name;
+            renderer.text(l.x+34*s,l.y+336*s,nameLabel,pale,.85f*s);
+            const std::string hint=newSlot?"A new story waits in the dark":
+                entries[cursor].saved?"Progress preserved in a local save":"Ready for the first expedition";
+            renderer.text(l.x+34*s,l.y+364*s,hint,subtle,.68f*s);
         }
         if(entries.size()+1>VisibleRows){
-            const float span=VisibleRows*l.rowH-7*s;
+            const float span=VisibleRows*l.rowH-5*s;
             const float grip=span*VisibleRows/(entries.size()+1);
             const float top=l.rowY+(span-grip)*first/(entries.size()+1-VisibleRows);
-            renderer.rect(l.x+l.w-18*s,l.rowY,2*s,span,rule);
-            renderer.rect(l.x+l.w-19*s,top,4*s,grip,lightRule);
+            renderer.rect(l.x+l.w-13*s,l.rowY,2*s,span,rule);
+            renderer.rect(l.x+l.w-14*s,top,4*s,grip,rust);
         }
-        button(renderer,{l.x+26*s,l.buttonY,216*s,42*s},s,cursor<entries.size()?"Play world":"Create world",true);
-        if(cursor<entries.size())button(renderer,{l.x+253*s,l.buttonY,160*s,42*s},s,"New world",false);
-        renderer.text(l.x+26*s,l.y+485*s,"UP / DOWN select    ENTER open    ESC quit",subtle,0.69f*s);
+        button(renderer,{l.x+18*s,l.buttonY,254*s,44*s},s,
+            cursor<entries.size()?"ENTER WORLD":"CREATE WORLD",true);
+        if(cursor<entries.size())button(renderer,{l.x+281*s,l.buttonY,175*s,44*s},s,"NEW WORLD",false);
+        renderer.line(l.x+20*s,l.y+487*s,l.w-40*s,1*s,rule);
+        // Actual buttons with generous hit targets. Never delete a new-world
+        // placeholder, but keep the clear-all action available when populated.
+        if(cursor<entries.size()){
+            renderer.rect(l.x+19*s,l.y+495*s,163*s,38*s,{.20f,.070f,.074f,.98f});
+            renderer.line(l.x+19*s,l.y+495*s,3*s,38*s,rust);
+            renderer.text(l.x+32*s,l.y+502*s,"DELETE SELECTED",pale,.67f*s);
+        }else{
+            renderer.rect(l.x+19*s,l.y+495*s,163*s,38*s,{.047f,.055f,.061f,.90f});
+            renderer.text(l.x+32*s,l.y+502*s,"DELETE SELECTED",rule,.67f*s);
+        }
+        if(!entries.empty()){
+            renderer.rect(l.x+194*s,l.y+495*s,235*s,38*s,{.10f,.071f,.070f,.97f});
+            renderer.line(l.x+194*s,l.y+495*s,3*s,38*s,rust);
+            renderer.text(l.x+212*s,l.y+502*s,"CLEAR ALL WORLDS",gold,.66f*s);
+        }
     }
     if(!notice.empty()){
-        const auto show=notice.substr(0,42);
-        renderer.rect(l.x+25*s,l.buttonY-32*s,l.w-50*s,29*s,{0.88f,0.67f,0.46f});
-        renderer.text(l.x+34*s,l.buttonY-30*s,show,rust,0.71f*s);
+        renderer.rect(l.x+20*s,l.y+377*s,l.w-40*s,27*s,{.19f,.11f,.10f,.99f});
+        renderer.text(l.x+26*s,l.y+379*s,notice.substr(0,44),rust,.67f*s);
     }
-    renderer.title(l.x+589*s,l.y+39*s,"!Scale",gold,1.62f*s);
-    const std::string_view sub=(!editing && cursor<entries.size())
-        ?std::string_view(entries[cursor].name):std::string_view("A fresh expedition");
-    const float titleCenter=l.x+657*s;
-    renderer.text(titleCenter-renderer.textWidth(sub,0.94f*s)*0.5f,l.y+100*s,sub,pale,0.94f*s);
-    if(!editing && !deleteMode && !entries.empty()){
-        if(cursor<entries.size())button(renderer,{l.x+515*s,l.y+334*s,284*s,38*s},s,"Delete selected world",false);
-        button(renderer,{l.x+515*s,l.y+382*s,284*s,38*s},s,"Clear all worlds",false);
+    // Cinematic vignette captions never cover the world-list hitboxes.
+    renderer.text(px(583),py(105),"THE LAST LIGHT  /  MENU SCENE",gold,.72f*s);
+    renderer.title(px(1017),py(103),god::OfficialName,pale,.77f*s);
+    renderer.line(px(583),py(143),540*s,1*s,{.32f,.33f,.32f,.40f});
+    const std::string_view mood=haunt.alert>.6?"IT HEARD YOU":
+       haunt.still?"SOMETHING IS WATCHING":"SOMETHING IS MOVING";
+    renderer.text(px(790),py(602),mood,pale,.80f*s);
+    renderer.text(px(759),py(636),"IT DOES NOT BELONG TO ANY WORLD",subtle,.68f*s);
+    renderer.line(px(575),py(670),620*s,1*s,{.33f,.29f,.28f,.51f});
+    // A real Desktop button on the home page, using exactly the same hitbox
+    // as WorldPicker::click. Cancel/create/delete dialogs retain ESC Back.
+    if(!editing && !deleteMode)
+    {
+        const auto desktop=menuui::homeDesktop(width,height);
+        button(renderer,{desktop.x,desktop.y,desktop.w,desktop.h},s,"DESKTOP",false);
     }
-    renderer.text(l.x+602*s,l.y+440*s,"v0.7.0",gold,0.84f*s);
-    renderer.text(l.x+602*s,l.y+475*s,"Reblebro4200",pale,0.78f*s);
+    renderer.text(px(216),py(678),"MOUSE SELECT  /  ENTER CONFIRM",subtle,.67f*s);
+    if(!updaterDisplay.empty())
+        renderer.text(px(580),py(679),updaterDisplay,gold,.62f*s);
+    renderer.text(px(1060),py(679),"BY REBLEBRO4200",subtle,.62f*s);
     renderer.finishHud();
+}
+void WorldPicker::setUpdaterRoot(fs::path base){
+    if(base.parent_path().filename()=="versions" &&
+       base.parent_path().parent_path().filename()==".scale-updates")
+        base=base.parent_path().parent_path().parent_path();
+    updaterStatusPath=base/".scale-updates"/"status.txt";
+    updaterPoll=0;
 }
 
 void WorldPicker::verify(){
@@ -581,13 +962,75 @@ void worldLibraryTests(){
 }
 
 void worldPickerPlayTests(Renderer& renderer,const fs::path& preview){
+    const auto firstPose=pickerHaunt(3.,0),secondPose=pickerHaunt(18.,0),
+        watching=pickerHaunt(302.5,0),disturbed=pickerHaunt(18.,2.8);
+    if(length(firstPose.location-secondPose.location)<.35 ||
+       watching.alert<.95 || disturbed.alert>.001 || pickerHaunt(23.,0).alert>.001)
+        throw std::runtime_error("Menu creature scene director stopped changing behaviors");
+    for(int i=0;i<4400;i++){
+        const double t=double(i)*.01;
+        const auto pose=pickerHaunt(t,0),next=pickerHaunt(t+.01,0);
+        if(!std::isfinite(pose.location.x) || !std::isfinite(pose.location.y) ||
+           !std::isfinite(pose.location.z) ||
+           std::abs(pose.location.x)>3.2 || std::abs(pose.location.z)>3.2)
+            throw std::runtime_error("Menu \"god.\" left its self-contained scene");
+        // Even at a segment boundary or the 44-second loop seam the body
+        // must not snap to a new heading or teleport across the stage.
+        if(std::abs(std::remainder(next.heading-pose.heading,2*Pi))>.14 ||
+           length(next.location-pose.location)>.12)
+            throw std::runtime_error("Menu \"god.\" patrol seam snapped");
+    }
+    // Every regular click is harmless: zero forced stares during ordinary
+    // menu navigation, and the rare look cannot last more than 2.5 seconds.
+    int gazeSamples=0;
+    for(int i=0;i<3600;i++)if(pickerHaunt(i*.1,2.8).alert>.01)++gazeSamples;
+    if(gazeSamples>26 || gazeSamples<8)
+        throw std::runtime_error("Menu creature stared too often");
+    // Regression: the raw contact solver can legally re-anchor a hand by
+    // more than one metre in a single frame. The menu render layer must
+    // conceal those discontinuities while keeping each joint finite.
+    contact::Rig testRig;
+    contact::Pose filtered{};
+    contact::Frame previousFrame{};
+    std::array<Vec,4> beforeRaw{},beforeSmooth{};
+    double maxRaw=0.,maxSmooth=0.;
+    for(int tick=0;tick<44*60;++tick){
+        const auto haunt=pickerHaunt(double(tick)/60.,0);
+        testRig.update({haunt.location,1.0,haunt.heading},true,false,false,{},5.1,
+                       1./60.,pickerGroundQueries());
+        if(tick)filtered=smoothMenuPose(filtered,previousFrame,testRig.pose,testRig.frame,
+                                         testRig.anatomy,1./60.);
+        else filtered=testRig.pose;
+        const auto limb=[&](const contact::Pose& pose,int i)->const contact::Chain&{
+            return i<2?pose.legs[i]:pose.arms[i-2];
+        };
+        for(int i=0;i<4;++i){
+            const Vec raw=testRig.frame.point(limb(testRig.pose,i).tip);
+            const Vec smooth=testRig.frame.point(limb(filtered,i).tip);
+            if(!std::isfinite(smooth.x)||!std::isfinite(smooth.y)||!std::isfinite(smooth.z))
+                throw std::runtime_error("Menu foot stabilization generated a non-finite pose");
+            if(tick){
+                maxRaw=std::max(maxRaw,length(raw-beforeRaw[i]));
+                maxSmooth=std::max(maxSmooth,length(smooth-beforeSmooth[i]));
+            }
+            beforeRaw[i]=raw;beforeSmooth[i]=smooth;
+        }
+        previousFrame=testRig.frame;
+    }
+    if(maxRaw<.5 || maxSmooth>std::min(.30,maxRaw*.55))
+        throw std::runtime_error("Menu locomotion still has abrupt limb jumps");
+    std::cout<<"Menu IK frame-jump maximum: "<<maxRaw<<" -> "<<maxSmooth<<" world units\n";
     TestFolder cleanup("scale-picker-");
     const auto save=cleanup.folder/"world.save";
     std::ofstream(save)<<"FRONTIER 3\nend\n";
     WorldPicker picker(renderer,save);
     if(!preview.empty()){
+        for(int i=0;i<1008;i++)picker.update(1.0/60);
         picker.draw(1280,720);
         renderer.screenshot(preview.string()+"-world-picker.ppm");
+        for(int i=0;i<450;i++)picker.update(1.0/60);
+        picker.draw(1280,720);
+        renderer.screenshot(preview.string()+"-watcher-stares.ppm");
         picker.key(platform::N);
         picker.text("Delbert's Second");
         picker.draw(1280,720);
@@ -595,17 +1038,51 @@ void worldPickerPlayTests(Renderer& renderer,const fs::path& preview){
         picker.key(platform::Escape);picker.key(Home);
     }
     picker.verify();
-    // Exercise the actual confirmation buttons, not only the storage API.
+    // Test the exact visible, scaled hitboxes, and confirm that deleting a
+    // selected world never destroys the other saved world.
     const Layout l(1280,720);
-    picker.click(l.x+650*l.s,l.y+400*l.s,1280,720);
+    picker.key(Home); // Select the original World, not New World.
+    picker.click(l.x+40*l.s,l.y+511*l.s,1280,720);
+    picker.key(platform::Escape); // Cancel must preserve both worlds.
+    if(WorldLibrary(save).list().size()!=2)
+        throw std::runtime_error("Cancel selected-world deletion lost a save");
+    picker.key(76); // SDL Delete shortcut, must only open confirmation.
+    if(WorldLibrary(save).list().size()!=2)
+        throw std::runtime_error("Delete shortcut removed a world before confirmation");
+    picker.click(l.x+76*l.s,l.buttonY+12*l.s,1280,720);
+    const auto afterSelected=WorldLibrary(save).list();
+    if(afterSelected.size()!=1 || afterSelected.front().save==save)
+        throw std::runtime_error("Selected-world deletion damaged the wrong save");
+    // Test the other visible button after a successful single-world delete.
+    picker.click(l.x+220*l.s,l.y+512*l.s,1280,720);
     picker.key(platform::Escape);
-    if(WorldLibrary(save).list().size()!=2)throw std::runtime_error("Cancel deleted worlds");
-    picker.click(l.x+650*l.s,l.y+400*l.s,1280,720);
+    if(WorldLibrary(save).list().size()!=1)
+        throw std::runtime_error("Cancel clear-all deleted the remaining save");
+    picker.click(l.x+220*l.s,l.y+512*l.s,1280,720);
     if(!preview.empty()){
         picker.draw(1280,720);
         renderer.screenshot(preview.string()+"-clear-worlds.ppm");
     }
     picker.click(l.x+100*l.s,l.buttonY+10*l.s,1280,720);
-    if(!WorldLibrary(save).list().empty())throw std::runtime_error("Clear worlds button did not clear library");
-    std::cout<<"Verified world picker selection, separate named saves and confirmed world deletion.\n";
+    if(!WorldLibrary(save).list().empty())throw std::runtime_error("Clear-all button did not clear library");
+    // The menu layout is scaled on a high-DPI Steam window. Hitboxes must
+    // transform with pixels and remain aligned with their rendered controls.
+    const auto hidpiSave=cleanup.folder/"hi-dpi"/"world.save";
+    fs::create_directories(hidpiSave.parent_path());
+    std::ofstream(hidpiSave)<<"FRONTIER 3\nend\n";
+    WorldPicker bigPicker(renderer,hidpiSave);
+    const Layout hi(1649,928);
+    bigPicker.click(hi.x+100*hi.s,hi.y+512*hi.s,1649,928);
+    if(!fs::exists(hidpiSave))throw std::runtime_error("Hi-DPI delete activated before confirmation");
+    bigPicker.key(platform::Enter);
+    if(fs::exists(hidpiSave))throw std::runtime_error("Hi-DPI delete button did not hit selected world");
+    WorldPicker home(renderer,save);
+    const Layout homeLayout(1280,720);
+    home.click(homeLayout.baseX+120*homeLayout.s,homeLayout.baseY+675*homeLayout.s,1280,720);
+    if(!home.finished())throw std::runtime_error("Home-screen Desktop mouse button failed to exit");
+    WorldPicker homeHidpi(renderer,save);
+    const Layout layout2(1649,928);
+    homeHidpi.click(layout2.baseX+120*layout2.s,layout2.baseY+675*layout2.s,1649,928);
+    if(!homeHidpi.finished())throw std::runtime_error("Hi-DPI Desktop button hitbox missed");
+    std::cout<<"Verified world deletion, ESC cancellation, Desktop click-to-exit at two DPIs and smooth menu IK.\n";
 }

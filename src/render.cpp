@@ -4,6 +4,7 @@
 #include "natural-world.hpp"
 #include <array>
 #include <fstream>
+#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -31,7 +32,7 @@ using U64=std::uint64_t;
     X(I,GetUniformLocation,U,const char*) X(void,Uniform1i,I,I) X(void,Uniform1f,I,F) \
     X(void,Uniform2f,I,F,F) X(void,Uniform3f,I,F,F,F) X(void,Uniform4fv,I,I,const F*) \
     X(void,ActiveTexture,U) X(void,GenTextures,I,U*) X(void,BindTexture,U,U) \
-    X(void,GetIntegerv,U,I*) X(void,GetFloatv,U,F*) X(const B*,GetStringi,U,U) X(void,TexParameterf,U,U,F) X(void,TexParameteri,U,U,I) X(void,PixelStorei,U,I) X(void,GenerateMipmap,U) \
+    X(void,GetIntegerv,U,I*) X(void,GetFloatv,U,F*) X(U,GetError) X(const B*,GetStringi,U,U) X(void,TexParameterf,U,U,F) X(void,TexParameteri,U,U,I) X(void,PixelStorei,U,I) X(void,GenerateMipmap,U) \
     X(void,TexImage2D,U,I,I,I,I,I,U,U,const void*) X(void,TexImage3D,U,I,I,I,I,I,I,U,U,const void*) \
     X(void,DeleteTextures,I,const U*) X(void,GenFramebuffers,I,U*) X(void,BindFramebuffer,U,U) \
     X(void,DeleteFramebuffers,I,const U*) X(U,CheckFramebufferStatus,U) \
@@ -256,7 +257,8 @@ void main() {
     distanceToEye=d;
 }
 )GLSL";
-constexpr const char* fieldFragment=R"GLSL(#version 330 core
+const std::string fieldFragmentStorage =
+    std::string(R"GLSL(#version 330 core
 in vec3 surface,terrainPosition,n,sunlight;
 flat in vec3 tint;
 in vec3 skinTint;
@@ -414,7 +416,8 @@ vec3 materialNormal(vec3 p,vec3 normal,float height,float strength){
     vec3 a=cross(dy,normal),b=cross(normal,dx);
     float det=dot(dx,a);
     float footprint=max(length(dx),length(dy));
-    if(abs(det)<1e-12)return normal;
+    if(abs(det)<1e-12)return )GLSL") +
+    std::string(R"GLSL(normal;
     vec3 gradient=sign(det)*(dFdx(height)*a+dFdy(height)*b);
     float fade=1.0-smoothstep(.028,.22,footprint);
     vec3 slope=strength*fade*gradient/max(abs(det),1e-12);
@@ -551,7 +554,8 @@ void main() {
         if(layer==57){float weave=sin(tex.x*430.)*sin(tex.y*330.);weave*=1.-smoothstep(.05,.15,max(length(dFdx(tex)),length(dFdy(tex))));albedo=tint*(.72+.30*broad+.11*weave);}
     }else if(layer>=62 && layer<=68){
         vec3 p=vec3(tex,tex.x*.31-tex.y*.19);
-        float coarse=texture(geology,p*.52).r,grain=texture(geology,p*3.2).r,fine=texture(geology,p*11.7).r;
+        float coarse=texture(geology,p*.52).r,grain=texture(geology,p*3.2).r,fine)GLSL") +
+    std::string(R"GLSL(=texture(geology,p*11.7).r;
         albedo=tint*(.61+.43*coarse+.20*grain+.09*fine);
         if(layer==62){
             float fissure=smoothstep(.76,.90,texture(geology,p*vec3(2.,7.,3.)).r);
@@ -703,7 +707,8 @@ void main() {
         float rim=pow(1.-abs(dot(N,V)),3.);
         lit+=albedo*rim*ambient*.12;
         for(int i=0;i<lightCount;i++){
-            vec3 delta=lamps[i].xyz-surface;float d2=dot(delta,delta);
+           )GLSL") +
+    std::string(R"GLSL( vec3 delta=lamps[i].xyz-surface;float d2=dot(delta,delta);
             if(d2<.0001 || d2>trailRadius*trailRadius)continue;
             vec3 H=normalize(V+delta/sqrt(d2));float spec=pow(max(dot(N,H),0.),26.);
             float power=lamps[i].w<0.?-lamps[i].w*pow(max(0.,1.-d2/(trailRadius*trailRadius)),2.):max(0.,lamps[i].w)/(1.+d2*.4);
@@ -751,7 +756,8 @@ void main() {
     }
     pixel=vec4(color,1.0);
 }
-)GLSL";
+)GLSL");
+const char* fieldFragment=fieldFragmentStorage.c_str();
 constexpr const char* skyVertex=R"GLSL(#version 330 core
 out vec2 screen;
 void main(){
@@ -822,6 +828,20 @@ void main(){
         vec2 d=outputTexel*.25;
         result=.25*(texture(scene,uv+vec2(d.x,d.y)).rgb+texture(scene,uv+vec2(-d.x,d.y)).rgb+
             texture(scene,uv+vec2(d.x,-d.y)).rgb+texture(scene,uv-d).rgb);
+    }
+    // Edge-aware spatial sharpening for the OpenGL resolution scaler.
+    // This is NOT NVIDIA DLSS: no neural inference or motion-history inputs.
+    if(outputTexel.x<texel.x*.999){
+        vec3 n=texture(scene,uv+vec2(0.,texel.y)).rgb;
+        vec3 s=texture(scene,uv-vec2(0.,texel.y)).rgb;
+        vec3 e=texture(scene,uv+vec2(texel.x,0.)).rgb;
+        vec3 w=texture(scene,uv-vec2(texel.x,0.)).rgb;
+        vec3 average=(n+s+e+w)*.25;
+        float gradient=max(max(abs(luma(e)-luma(w)),abs(luma(n)-luma(s))),.0001);
+        float contrast=clamp((gradient-.015)*5.,0.,1.);
+        vec3 lo=min(min(n,s),min(e,w));lo=min(lo,center);
+        vec3 hi=max(max(n,s),max(e,w));hi=max(hi,center);
+        result=clamp(center+(center-average)*(.22*contrast),lo,hi);
     }
     if(aa==1 || aa==5){
         vec3 nw=texture(scene,uv+texel*vec2(-1,1)).rgb;
@@ -1215,9 +1235,9 @@ void Geometry::stone(Vec position,double radius,int material,Color shade,int rin
         quad(p(y,x),p(y+1,x),p(y+1,x+1),p(y,x+1),material,shade,float(0.7/radius));
     }
 }
-Mesh::Mesh(Mesh&& other) noexcept:vao(std::exchange(other.vao,0)),buffer(std::exchange(other.buffer,0)),indexBuffer(std::exchange(other.indexBuffer,0)),vertices(other.vertices),terrainSurface(other.terrainSurface),twoSidedLeaf(other.twoSidedLeaf) {}
+Mesh::Mesh(Mesh&& other) noexcept:vao(std::exchange(other.vao,0)),buffer(std::exchange(other.buffer,0)),indexBuffer(std::exchange(other.indexBuffer,0)),vertices(other.vertices),localSphere(other.localSphere),terrainSurface(other.terrainSurface),twoSidedLeaf(other.twoSidedLeaf) {}
 Mesh& Mesh::operator=(Mesh&& other) noexcept {
-    if(this!=&other){ clear();vao=std::exchange(other.vao,0);buffer=std::exchange(other.buffer,0);indexBuffer=std::exchange(other.indexBuffer,0);vertices=other.vertices;terrainSurface=other.terrainSurface;twoSidedLeaf=other.twoSidedLeaf; }
+    if(this!=&other){ clear();vao=std::exchange(other.vao,0);buffer=std::exchange(other.buffer,0);indexBuffer=std::exchange(other.indexBuffer,0);vertices=other.vertices;localSphere=other.localSphere;other.localSphere={};terrainSurface=other.terrainSurface;twoSidedLeaf=other.twoSidedLeaf; }
     return *this;
 }
 Mesh::~Mesh(){clear();}
@@ -1225,7 +1245,7 @@ void Mesh::clear() {
     if(indexBuffer)glDeleteBuffers(1,&indexBuffer);
     if(buffer)glDeleteBuffers(1,&buffer);
     if(vao)glDeleteVertexArrays(1,&vao);
-    indexBuffer=buffer=vao=0;vertices=0;
+    indexBuffer=buffer=vao=0;vertices=0;localSphere={};
 }
 void Mesh::uploadTerrain(Geometry& data){
     // Clipped shovel patches and adjoining materials have separate triangles.
@@ -1259,6 +1279,7 @@ void Mesh::upload(const Geometry& data,bool stream) {
     const bool fresh=!vao;
     if(fresh){glGenVertexArrays(1,&vao);glGenBuffers(1,&buffer);}
     vertices=int(data.points.size());
+    localSphere=viewvisibility::enclose(data.points);
     glBindVertexArray(vao);glBindBuffer(ArrayBuffer,buffer);
     glBufferData(ArrayBuffer,data.points.size()*sizeof(Vertex),data.points.data(),stream?Stream:Static);
     if(!fresh)return;
@@ -1280,6 +1301,7 @@ void Mesh::uploadIndexed(const Geometry& data,const std::vector<unsigned>& indic
         glBufferData(0x8893,indices.size()*sizeof(unsigned),indices.data(),Static);
     }
     vertices=int(indices.size());
+    localSphere=viewvisibility::enclose(data.points);
     if(fresh){attribute(0,3,sizeof(Vertex),0);attribute(1,3,sizeof(Vertex),3*sizeof(float));
         attribute(2,2,sizeof(Vertex),6*sizeof(float));attribute(3,1,sizeof(Vertex),8*sizeof(float));attribute(4,3,sizeof(Vertex),9*sizeof(float));}
 }
@@ -1290,14 +1312,15 @@ constexpr std::array<int GraphicsOptions::*,GraphicsOptions::Count> options={
     &GraphicsOptions::shadows,&GraphicsOptions::rays,&GraphicsOptions::distance,
     &GraphicsOptions::detail,&GraphicsOptions::foliage,&GraphicsOptions::vsync,&GraphicsOptions::fps,
     &GraphicsOptions::occlusion,&GraphicsOptions::shadowRange,&GraphicsOptions::anisotropy,
-    &GraphicsOptions::shadowFilter,&GraphicsOptions::hdr,&GraphicsOptions::exposure,&GraphicsOptions::bloomThreshold,&GraphicsOptions::bloomQuality};
-constexpr std::array<int,GraphicsOptions::Count> low={25,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},high={200,5,3,5,4,3,3,3,1,4,4,3,4,3,1,4,4,2};
+    &GraphicsOptions::shadowFilter,&GraphicsOptions::hdr,&GraphicsOptions::exposure,&GraphicsOptions::bloomThreshold,&GraphicsOptions::bloomQuality, &GraphicsOptions::backend};
+constexpr std::array<int,GraphicsOptions::Count> low={25,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},high={200,5,3,5,4,3,3,3,1,4,4,3,4,3,1,4,4,2,3};
 constexpr std::array<const char*,4> quality={"Off","Low","Standard","High"};
 }
 int GraphicsOptions::value(int row) const{return this->*options.at(row);}
 void GraphicsOptions::adjust(int row,int direction){
     if(row<0 || row>=Count)return;
-    auto& v=this->*options[row];v=std::clamp(v+direction*(row==0?10:1),low[row],high[row]);
+    auto& v=this->*options[row];
+    v=std::clamp(v+direction*(row==0?10:1),low[row],high[row]);
 }
 std::string GraphicsOptions::label(int row) const{
     const int v=value(row);
@@ -1318,20 +1341,25 @@ std::string GraphicsOptions::label(int row) const{
         case 15:return std::array<const char*,5>{"0.65x","0.8x","1.0x","1.25x","1.5x"}[v];
         case 16:return std::array<const char*,5>{"0.40","0.53","0.66","0.80","1.00"}[v];
         case 17:return std::array<const char*,3>{"Low","Standard","High"}[v];
+        case 18:return std::array<const char*,4>{
+            "OpenGL 3.3","Vulkan/Zink","DX11 (preview)","DX12 (preview)"}[v];
     }
     return {};
 }
 void GraphicsOptions::preset(int level){
+    // Presets affect picture quality, never the requested rendering API.
+    const int savedBackend=backend;
     *this=GraphicsOptions{};
+    backend=savedBackend;
     if(level==0){resolution=70;shadows=1;rays=0;distance=1;detail=1;foliage=1;fps=1;shadowRange=1;shadowFilter=0;}
     if(level==2){aa=1;bloom=1;occlusion=1;shadows=3;rays=2;detail=3;anisotropy=3;shadowFilter=2;fps=3;}
     if(level==3){resolution=100;aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=3;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;fps=3;}
 }
 void GraphicsOptions::load(const std::filesystem::path& file){
     std::ifstream input(file);std::string magic;int version=0;
-    if(!(input>>magic>>version) || magic!="SCALE_GRAPHICS" || (version!=1 && version!=2))return;
+    if(!(input>>magic>>version) || magic!="SCALE_GRAPHICS" || (version!=1 && version!=2 && version!=3 && version!=4))return;
     GraphicsOptions candidate;
-    for(int i=0;i<(version==1?12:Count);i++){
+    for(int i=0;i<(version==1?12:version==2?18:Count);i++){
         int v;if(!(input>>v))return;
         candidate.*options[i]=std::clamp(v,low[i],high[i]);
     }
@@ -1343,13 +1371,15 @@ void GraphicsOptions::save(const std::filesystem::path& file) const{
     if(error)return;
     auto temp=file;temp+=".tmp";
     std::ofstream out(temp,std::ios::trunc);
-    out<<"SCALE_GRAPHICS 2\n";for(int i=0;i<Count;i++)out<<value(i)<<' ';out<<'\n';out.close();
+    out<<"SCALE_GRAPHICS 4\n";for(int i=0;i<Count;i++)out<<value(i)<<' ';out<<'\n';out.close();
     if(out){std::filesystem::rename(temp,file,error);if(error)std::filesystem::remove(temp,error);}
 }
 
 Renderer::Renderer(const std::filesystem::path& assets) {
     loadGL();
     glGetIntegerv(0x8d57,&maxSamples); // GL_MAX_SAMPLES
+    glGetIntegerv(0x0d33,&maxTextureSize); // GL_MAX_TEXTURE_SIZE
+    glGetIntegerv(0x84e8,&maxRenderbufferSize); // GL_MAX_RENDERBUFFER_SIZE
     int extensions=0;glGetIntegerv(0x821d,&extensions);
     for(int i=0;i<extensions;++i){
         const auto* ext=glGetStringi(0x1f03,unsigned(i));
@@ -1501,11 +1531,25 @@ std::string Renderer::graphicsLabel(int row) const{
 }
 
 void Renderer::beginScene(){
-    const int width=std::max(1,width_*graphics_.resolution/100);
-    const int height=std::max(1,height_*graphics_.resolution/100);
+    const auto plan=graphicsbackend::planTargets(width_,height_,graphics_.resolution,
+        maxTextureSize,maxRenderbufferSize,maxSamples,graphics_.aa);
+    const int width=plan.width,height=plan.height;
+    effectiveResolutionPercent_=plan.effectivePercent;
+    limitedByDriver_=plan.driverLimited;
     scaledScene=graphics_.resolution!=100 || graphics_.aa || graphics_.bloom || graphics_.occlusion || graphics_.hdr;
-    msActive=false;
     if(!scaledScene){
+        limitedByDriver_=false;
+        effectiveResolutionPercent_=graphics_.resolution;
+    }
+    msActive=false;
+    postprocessingUnavailable_=false;
+    const graphicsbackend::TargetKey key{width_,height_,graphics_.resolution,
+        graphics_.aa,graphics_.bloom,graphics_.occlusion,graphics_.hdr};
+    // A previously failed allocation is not retried 60+ times a second.
+    // Resizing or changing relevant graphics options allows a fresh attempt.
+    if(!scaledScene || failedTargets_.blocked(key)){
+        if(scaledScene)postprocessingUnavailable_=true;
+        scaledScene=false;
         glBindFramebuffer(Framebuffer,0);
         glViewport(0,0,width_,height_);
         return;
@@ -1517,6 +1561,9 @@ void Renderer::beginScene(){
     }
     glBindFramebuffer(Framebuffer,sceneTarget);
     if(width!=sceneWidth || height!=sceneHeight || sceneHDR!=graphics_.hdr){
+        // Only examine GL errors produced by the allocation itself.
+        // A prior draw error must not poison framebuffer recovery.
+        for(int i=0;i<16 && glGetError()!=0;i++){}
         glActiveTexture(0x84c5);glBindTexture(Texture,sceneColor);
         glTexImage2D(Texture,0,graphics_.hdr?0x881a:0x8058,width,height,0,0x1908,graphics_.hdr?Float:Byte,nullptr);
         glTexParameteri(Texture,FilterMin,Linear);glTexParameteri(Texture,FilterMag,Linear);
@@ -1529,22 +1576,26 @@ void Renderer::beginScene(){
         glTexParameteri(Texture,WrapS,Edge);glTexParameteri(Texture,WrapT,Edge);
         glFramebufferTexture2D(Framebuffer,DepthAttachment,Texture,sceneDepth,0);
         glBindTexture(Texture,0);glActiveTexture(0x84c0);
-        if(glCheckFramebufferStatus(Framebuffer)!=Complete){
-            graphics_.resolution=100;graphics_.aa=graphics_.bloom=graphics_.occlusion=graphics_.hdr=0;
-            beginScene();
+        const auto sceneStatus=glCheckFramebufferStatus(Framebuffer);
+        const auto sceneError=glGetError();
+        if(sceneStatus!=Complete || sceneError!=0){
+            failedTargets_.fail(key);
+            postprocessingUnavailable_=true;
+            scaledScene=false;
+            std::cerr<<"!Scale renderer: offscreen color/depth target unavailable; using direct OpenGL for this configuration (saved quality settings preserved).\n";
+            glBindFramebuffer(Framebuffer,0);
+            glViewport(0,0,width_,height_);
             return;
         }
         sceneWidth=width;sceneHeight=height;sceneHDR=graphics_.hdr;
     }
-    const int wanted=graphics_.aa==2?2:graphics_.aa==3 || graphics_.aa==5?4:graphics_.aa==4?8:1;
-    int samples=1;for(int n:{2,4,8})if(n<=wanted && n<=maxSamples)samples=n;
-    // Avoid enormous multisample buffers at high supersampling factors.
-    // Supersampling remains independently available at full resolution.
-    while(samples>1 && std::int64_t(width)*height*samples>40'000'000)samples/=2;
-    if(samples>1){
+    failedTargets_.reset();
+    const int samples=plan.samples;
+    if(samples>1 && !failedMsTargets_.blocked(key)){
         if(!msTarget){glGenFramebuffers(1,&msTarget);glGenRenderbuffers(1,&msColor);glGenRenderbuffers(1,&msDepth);}
         glBindFramebuffer(Framebuffer,msTarget);
         if(msWidth!=width || msHeight!=height || msSamples!=samples || msHDR!=graphics_.hdr){
+            for(int i=0;i<16 && glGetError()!=0;i++){}
             glBindRenderbuffer(Renderbuffer,msColor);
             glRenderbufferStorageMultisample(Renderbuffer,samples,graphics_.hdr?0x881a:0x8058,width,height);
             glFramebufferRenderbuffer(Framebuffer,ColorAttachment,Renderbuffer,msColor);
@@ -1554,8 +1605,14 @@ void Renderer::beginScene(){
             glBindRenderbuffer(Renderbuffer,0);
             msWidth=width;msHeight=height;msSamples=samples;msHDR=graphics_.hdr;
         }
-        msActive=glCheckFramebufferStatus(Framebuffer)==Complete;
-        if(!msActive)glBindFramebuffer(Framebuffer,sceneTarget);
+        const auto msStatus=glCheckFramebufferStatus(Framebuffer);
+        const auto msError=glGetError();
+        msActive=msStatus==Complete && msError==0;
+        if(!msActive){
+            failedMsTargets_.fail(key);
+            std::cerr<<"!Scale renderer: multisample target unavailable; using FXAA fallback without changing requested antialiasing.\n";
+            glBindFramebuffer(Framebuffer,sceneTarget);
+        }else failedMsTargets_.reset();
     }
     glViewport(0,0,width,height);
 }
@@ -1800,6 +1857,12 @@ void Renderer::configureField(unsigned shader){
 void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const Cut* cut,float emissive,
                     float cellGrid,float lodBias,bool insideCut,double pitch,double gait){
     if(!mesh.vertices)return;
+    // This only suppresses an off-camera draw. GPU buffers, gameplay, and
+    // the separate canopy/creature shadow passes remain unchanged.
+    if(!cut && width_>0 && height_>0 && mesh.localSphere.valid &&
+       !viewvisibility::visible(viewvisibility::placed(mesh.localSphere,origin,scale,angle,pitch,gait),
+           view.camera,view.forward,view.right,view.up,view.fov,
+           double(width_)/height_,view.near,view.far,view.detailBody))return;
     const int index=(logarithmicDepth?2:0)+(cut?1:0);
     const unsigned shader=worldPrograms[index];
     auto& state=fieldState[index];
@@ -1910,7 +1973,7 @@ void Renderer::finishHud() {
             glBindFramebuffer(ReadFramebuffer,msTarget);glBindFramebuffer(DrawFramebuffer,sceneTarget);
             glBlitFramebuffer(0,0,sceneWidth,sceneHeight,0,0,sceneWidth,sceneHeight,0x4000|0x0100,0x2600);
         }
-        if(graphics_.aa || graphics_.bloom || graphics_.occlusion || graphics_.hdr || graphics_.resolution>100){
+        if(graphics_.aa || graphics_.bloom || graphics_.occlusion || graphics_.hdr || graphics_.resolution!=100){
             glBindFramebuffer(Framebuffer,0);glViewport(0,0,width_,height_);
             glDisable(Depth);glDisable(Blend);glDisable(CullFace);glUseProgram(postProgram);
             glActiveTexture(0x84c5);glBindTexture(Texture,sceneColor);

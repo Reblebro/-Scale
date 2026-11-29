@@ -1,47 +1,85 @@
-param([Parameter(Mandatory=$true)][string]$LinuxZip,
-      [string]$Output = (Join-Path $PWD '!Scale-v0.7.0-Windows-x64.zip'))
-
+# Builds a Windows x64 development game executable and candidate ZIP assets.
+# Run from the x64 Native Tools Command Prompt for Visual Studio on Windows.
+param(
+    [Parameter(Mandatory=$true)][string]$LinuxZip,
+    [string]$OutputDirectory = (Join-Path $PWD 'release-v0.8.16-candidate'),
+    [string]$WorldReferenceZip = '',
+    [switch]$RunDirectXValidation
+)
 $ErrorActionPreference = 'Stop'
+$Release = 'v0.8.16'
+# This packager creates files only. Promotion to Latest requires verified release gates on real Windows hardware.
 $LinuxZip = (Resolve-Path -LiteralPath $LinuxZip).Path
-$Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
+if ($WorldReferenceZip) { $WorldReferenceZip = (Resolve-Path -LiteralPath $WorldReferenceZip).Path }
+$OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
+[IO.Directory]::CreateDirectory($OutputDirectory) | Out-Null
 if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue) -or $env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
-    throw 'Run this script in an x64 Native Tools Command Prompt for Visual Studio with the Desktop development with C++ workload installed.'
+    throw 'Install Visual Studio Desktop development with C++ and open its x64 Native Tools Command Prompt.'
 }
-$work = Join-Path ([IO.Path]::GetTempPath()) ('scale-' + [guid]::NewGuid())
-New-Item -ItemType Directory -Path $work | Out-Null
+$python = Get-Command python.exe -ErrorAction SilentlyContinue
+if (-not $python) { throw 'Python 3 is required to produce validated GitHub release archives.' }
+$work = Join-Path ([IO.Path]::GetTempPath()) ('scale-win-release-' + [guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory($work) | Out-Null
 Push-Location $work
 try {
+    # Pin SDL2 SDK and verify its vendor-provided archive before building.
     $sdl = '2.32.10'
-    Invoke-WebRequest -UseBasicParsing "https://github.com/libsdl-org/SDL/releases/download/release-$sdl/SDL2-devel-$sdl-VC.zip" -OutFile sdl.zip
-    if ((Get-FileHash -LiteralPath sdl.zip -Algorithm SHA256).Hash -ne "af347939395a58b365846aaea27391e69f9ec9d4dd650d6ac40802159b418a6e") {
-        throw "The SDL2 SDK checksum did not match."
+    $sdkUrl = "https://github.com/libsdl-org/SDL/releases/download/release-$sdl/SDL2-devel-$sdl-VC.zip"
+    Invoke-WebRequest -UseBasicParsing $sdkUrl -OutFile 'sdl.zip'
+    if ((Get-FileHash -LiteralPath 'sdl.zip' -Algorithm SHA256).Hash.ToLowerInvariant() -ne
+        'af347939395a58b365846aaea27391e69f9ec9d4dd650d6ac40802159b418a6e') {
+        throw 'SDL2 developer ZIP checksum mismatch. No release produced.'
     }
-    Expand-Archive -LiteralPath sdl.zip -DestinationPath .
+    Expand-Archive -LiteralPath 'sdl.zip' -DestinationPath '.'
     $sdk = Join-Path $work "SDL2-$sdl"
     $lib = Join-Path $sdk 'lib/x64'
-    $package = Join-Path $work 'package'
+    $package = Join-Path $work 'raw-package'
     Expand-Archive -LiteralPath $LinuxZip -DestinationPath $package
-    Remove-Item -LiteralPath (Join-Path $package 'scale-frontier'), (Join-Path $package 'Play-!Scale.sh')
-    $sources = @('main', 'contact-rig', 'world-picker', 'world', 'shovel', 'render', 'game', 'micro', 'expedition',
-                 'game-expedition', 'terrain-tests', 'atmosphere', 'settlement', 'game-settlement') |
-        ForEach-Object { Join-Path $PSScriptRoot "src/$_.cpp" }
+    Remove-Item -LiteralPath (Join-Path $package 'scale-frontier') -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $package 'Play-!Scale.sh') -ErrorAction SilentlyContinue
+    $units = @('dx-native','main','contact-rig','world-picker','world','shovel','render','game','micro',
+        'expedition','game-expedition','terrain-tests','atmosphere','settlement','game-settlement')
+    $sources = @($units | ForEach-Object { Join-Path $PSScriptRoot "src/$_.cpp" })
     $exe = Join-Path $package '!Scale.exe'
-    & cl.exe /nologo /std:c++20 /permissive- /EHsc /O2 /MT /utf-8 @sources "/Fe:$exe" /link /MACHINE:X64 (Join-Path $lib 'SDL2.lib') user32.lib
-    if ($LASTEXITCODE) { throw 'The Windows build failed.' }
+    & cl.exe /nologo /std:c++20 /permissive- /EHsc /O2 /MT /utf-8 @sources "/Fe:$exe" /link /MACHINE:X64 (Join-Path $lib 'SDL2.lib') user32.lib d3d11.lib d3d12.lib dxgi.lib d3dcompiler.lib
+    if ($LASTEXITCODE -ne 0) { throw 'Windows compiler/linker failed.' }
     Copy-Item -LiteralPath (Join-Path $lib 'SDL2.dll') -Destination $package
     Copy-Item -LiteralPath (Join-Path $sdk 'LICENSE.txt') -Destination (Join-Path $package 'SDL2-LICENSE.txt')
-    @'
-Extract the entire ZIP, then double-click !Scale.exe.
-This build requires 64-bit Windows and a graphics driver that supports OpenGL 3.3.
-Saves and launch-error.log are stored in %LOCALAPPDATA%\scale-frontier.
-For windowed mode, run .\!Scale.exe --windowed from PowerShell.
-'@ | Set-Content -LiteralPath (Join-Path $package 'README.txt')
-    Remove-Item -LiteralPath (Join-Path $package 'README.md')
+    "!Scale $Release`r`nWindows x64 stable candidate. Latest promotion requires validated Windows gameplay and updater." |
+        Set-Content -LiteralPath (Join-Path $package 'README.txt')
     & $exe --check-install
-    if ($LASTEXITCODE) { throw 'The Windows bundle failed its installation check.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Windows executable failed installation verification.' }
+    $identity = (& $exe --version | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $identity -cne '!Scale 0.8.16') { throw 'Unexpected executable identity; stopping release.' }
     & $exe --self-test
-    if ($LASTEXITCODE) { throw 'The Windows game model tests failed.' }
-    Compress-Archive -Path (Join-Path $package '*') -DestinationPath $Output -Force
+    if ($LASTEXITCODE -ne 0) { throw 'Windows model/terrain self-tests failed.' }
+    # Portable DirectX scene validation before touching the Windows GPU API.
+    & $exe --dx-scene-report
+    if ($LASTEXITCODE -ne 0) { throw 'Native DirectX scene-packet preparation failed.' }
+    if ($RunDirectXValidation) {
+        # Real native DXGI+shader+GPU submissions. WARP avoids dependence on
+        # GPU passthrough in a build VM. These are not full scene tests.
+        & $exe --dx-preview d3d11 --dx-warp --dx-hidden --dx-frames 6
+        if ($LASTEXITCODE -ne 0) { throw 'Native D3D11 software-adapter smoke test failed.' }
+        & $exe --dx-preview d3d12 --dx-warp --dx-hidden --dx-frames 6
+        if ($LASTEXITCODE -ne 0) { throw 'Native D3D12 software-adapter smoke test failed.' }
+    }
+    $raw = Join-Path $work 'game-unwrapped.zip'
+    Compress-Archive -Path (Join-Path $package '*') -DestinationPath $raw -Force
+    $full = Join-Path $OutputDirectory "Scale-$Release-Windows-x64.zip"
+    & $python.Source (Join-Path $PSScriptRoot 'package_release.py') --input $raw --output $full --platform windows --version $Release --kind bootstrap
+    if ($LASTEXITCODE -ne 0) { throw 'Full GitHub release packaging failed.' }
+    # A compact inherited-world asset is only allowed when the supplied baseline
+    # proves identical terrain rows. Otherwise, the full ZIP is the update asset.
+    if ($WorldReferenceZip) {
+        $small = Join-Path $OutputDirectory "Scale-$Release-Windows-x64-update.zip"
+        & $python.Source (Join-Path $PSScriptRoot 'package_release.py') --input $raw --output $small --platform windows --version $Release --kind update --reuse-world --world-reference $WorldReferenceZip
+        if ($LASTEXITCODE -ne 0) { throw 'Small update failed terrain equality check; do not publish it.' }
+    }
+    Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.zip' |
+        Get-FileHash -Algorithm SHA256 |
+        ForEach-Object { Write-Host ($_.Hash.ToLowerInvariant() + '  ' + $_.Path) }
+    Write-Host "Windows $Release local build prepared. NOT YET PUBLISHED: run Windows gameplay and update rollback tests before Latest promotion."
 } finally {
     Pop-Location
     Remove-Item -Recurse -Force -LiteralPath $work

@@ -1,3 +1,4 @@
+#include <iostream>
 #include "world.hpp"
 #include "settlement.hpp"
 #include "natural-world.hpp"
@@ -218,6 +219,10 @@ TerrainTile World::generateTile(const std::filesystem::path& data,int x,int z,
             // generated pole-trunks, or above-roof resource deposits survive.
             // Bedrock y=0 remains exactly as in the original world data.
         }
+        // The goblin fortress is NOT assembled out of metre-sized blocks.
+        // Its tier-8 physical construction is installed by Fortress::install
+        // before save edits load, so player mining can override its blocks.
+
     }else{
         if(seed){
             const auto hash=[&](int x,int z,std::uint32_t salt){
@@ -611,7 +616,7 @@ MatterVolume World::write(Node& current,int layer,const Edit& edit,bool profile)
     return current.amount-previous;
 }
 
-void World::clearEdits() { disturbed.clear(); modified.clear(); changes.clear(); changedTiles.clear(); changedTreeTiles.clear(); changedRoots.clear(); revision_++; }
+void World::clearEdits() { disturbed.clear(); modified.clear(); changes.clear(); changedTiles.clear(); changedTreeTiles.clear(); changedRoots.clear(); changedRootLevels.clear(); revision_++; }
 
 std::map<Cell,std::vector<Edit>> World::saveChunks() const {
     std::map<Cell,std::vector<Edit>> result;
@@ -655,8 +660,8 @@ std::uint64_t World::detailVersion(Bounds area,int level) const {
         std::uint64_t version=0;
         for(int z=rootLo.z;z<=rootHi.z;++z)for(int y=rootLo.y;y<=rootHi.y;++y)
             for(int x=rootLo.x;x<=rootHi.x;++x){
-                auto found=changedRoots.find({x,y,z});
-                if(found!=changedRoots.end())version=std::max(version,found->second);
+                auto found=changedRootLevels.find({x,y,z});
+                if(found!=changedRootLevels.end())version=std::max(version,found->second[std::clamp(level,0,FineDepth)]);
             }
         return version;
     }
@@ -699,20 +704,24 @@ MatterVolume World::apply(Edit edit,bool record) {
     if (record) changes.push_back(edit);
     revision_++;
     changedRoots[root]=revision_;
-    changedTiles[{tile.x,0,tile.z}]=revision_;
-    // Face meshes share edges. Distant height samples also average the four
-    // columns straddling a tile corner, so their diagonal owner must rebuild.
-    const int lx=root.x-tile.x*32,lz=root.z-tile.z*32;
-    if(lx==0 || lx==31)changedTiles[{tile.x+(lx==0?-1:1),0,tile.z}]=revision_;
-    if(lz==0 || lz==31)changedTiles[{tile.x,0,tile.z+(lz==0?-1:1)}]=revision_;
-    if((lx==0 || lx==31) && (lz==0 || lz==31))
-        changedTiles[{tile.x+(lx==0?-1:1),0,tile.z+(lz==0?-1:1)}]=revision_;
-    // Tree dual meshes sample one cell beyond each tile. Ordinary soil edits
-    // leave these immutable; a natural wood/leaf edit invalidates its owners.
-    if(naturalTree(root)){
-        for(int dz=(lz==0?-1:0);dz<=(lz==31?1:0);++dz)
-            for(int dx=(lx==0?-1:0);dx<=(lx==31?1:0);++dx)
-                changedTreeTiles[{tile.x+dx,0,tile.z+dz}]=revision_;
+    auto& tierVersions=changedRootLevels[root];
+    for(int tier=edit.level;tier<=FineDepth;++tier)tierVersions[tier]=revision_;
+    // The coarse (meter-sized) forest mesh cannot represent changes to a
+    // 1/65,536-meter fortress voxel. Leave its cached trees, terrain and
+    // shadows alone; only the matching detailed tier needs invalidation.
+    if(edit.level<=3){
+        changedTiles[{tile.x,0,tile.z}]=revision_;
+        // Face meshes share edges; tile seams need their diagonal owner.
+        const int lx=root.x-tile.x*32,lz=root.z-tile.z*32;
+        if(lx==0 || lx==31)changedTiles[{tile.x+(lx==0?-1:1),0,tile.z}]=revision_;
+        if(lz==0 || lz==31)changedTiles[{tile.x,0,tile.z+(lz==0?-1:1)}]=revision_;
+        if((lx==0 || lx==31) && (lz==0 || lz==31))
+            changedTiles[{tile.x+(lx==0?-1:1),0,tile.z+(lz==0?-1:1)}]=revision_;
+        if(naturalTree(root)){
+            for(int dz=(lz==0?-1:0);dz<=(lz==31?1:0);++dz)
+                for(int dx=(lx==0?-1:0);dx<=(lx==31?1:0);++dx)
+                    changedTreeTiles[{tile.x+dx,0,tile.z+dz}]=revision_;
+        }
     }
     return delta;
 }
@@ -1077,4 +1086,132 @@ std::vector<Bounds> detailBounds(Vec point,int depth) {
         result.push_back(box);
     }
     return result;
+}
+
+// Deterministic S10 regression: physical fortification and openings must be
+// present in the same World that streams the player's overworld.
+void overworldFortressTests(const std::filesystem::path& path){
+    World game(path);constexpr std::uint64_t seed=62108432;
+    game.setSeed(seed);game.sculptedTerrain=true;
+    const auto a=settlement::Fortress::origin(seed);
+    const auto n=subdivisions(FineDepth);
+    const Cell origin=floorCell(a*n);
+    game.require(0,0);
+    const int before=game.sample(0,{8,30,-1}).id;
+    settlement::Fortress::install(game,seed);
+    const auto at=[&](int x,int y,int z){return game.sample(FineDepth,origin+Cell{x,y,z}).id;};
+    const auto check=[](bool ok,const char* why){if(!ok)throw std::runtime_error(why);};
+    check(game.sample(0,{8,30,-1}).id==before,"fortress overwrote top-tier terrain");
+    check(at(20,0,17)!=Air,"tier-eight courtyard floor missing");
+    check(at(0,3,8)==Stone,"tier-eight curtain wall missing");
+    check(at(0,3,16)==Air,"west gate has no passable arch");
+    check(at(20,4,33)==Air,"north gate has no passable arch");
+    check(at(25,2,12)==Stone,"keep wall missing");
+    check(at(25,2,17)==Air,"keep door blocked");
+    check(at(29,12,17)==Timber,"tiered keep roof missing");
+    check(at(4,12,4)==Stone,"bastion parapet missing");
+    const auto start=settlement::Fortress::point(20,1.01,17,seed);
+    check(!game.overlaps(start,1.45*settlement::Fortress::cell,1.44),
+          "micro citadel goblin spawn overlaps a wall");
+    const auto approach=settlement::Fortress::passage(
+        settlement::Fortress::point(-6,1,16,seed),
+        settlement::Fortress::point(20,1,16,seed),seed);
+    check(settlement::Fortress::local(approach,seed).z>12 &&
+          settlement::Fortress::local(approach,seed).z<21,
+          "goblins did not route through west gate");
+    check(settlement::site(6)==nullptr,"miniature fortress remains in hidden realm");
+    // No generated fixture edits appear in the campaign save by default.
+    check(game.edits().empty(),"generated fortress leaked into player edits");
+    // Full S14 generation: all four factions get a real stronghold and two
+    // populated outposts. Roads are physical fine-tier Dirt blocks, not merely
+    // visual lines, and no road is generated between rival groups.
+    settlement::Territories::install(game,seed);
+    int fortressCount=0,roadCount=0;
+    for(int village=0;village<settlement::Territories::VillageCount;village++){
+        const Vec center=settlement::Territories::origin(village,seed);
+        const Cell base=floorCell(center*n);
+        const auto atSite=[&](int x,int y,int z){return game.sample(FineDepth,base+Cell{x,y,z}).id;};
+        check(atSite(12,0,11)!=Air,"goblin village has no walkable courtyard");
+        if(settlement::Territories::district(village)==0){
+            check(atSite(0,4,7)==Stone,"faction citadel curtain wall missing");
+        }else{
+            check(atSite(0,3,6)==Stone || atSite(0,3,6)==Clay,"faction outpost defensive wall missing");
+            for(double t:{.1,.3,.5,.7,.9}){
+                const Vec road=settlement::Territories::roadPoint(village,t,seed);
+                const Cell cell=floorCell((road+Vec{0,.1*settlement::Fortress::cell,0})*n);
+                check(game.sample(FineDepth,cell).id==Dirt,"allied dirt road has a gap");
+                ++roadCount;
+            }
+        }
+        ++fortressCount;
+    }
+    check(fortressCount==12 && roadCount==40,"territory layout count changed");
+    // S16 budgeted generation must produce identical blocks to the old
+    // immediate generator, regardless of how often the frame budget stops.
+    {
+        World staged(path);staged.setSeed(seed);staged.sculptedTerrain=true;
+        std::size_t cursor=0;int steps=0;
+        while(!settlement::Territories::installVillageSlice(staged,seed,1,
+                       settlement::Territories::NoFocus,cursor,37)){
+            if(++steps>3000)throw std::runtime_error("Budgeted village never finished");
+        }
+        const Cell base=floorCell(settlement::Territories::origin(1,seed)*n);
+        for(int x:{0,4,12,17,23})for(int z:{0,6,11,18,22})for(int y:{0,3,6,10}){
+            const Cell cell=base+Cell{x,y,z};
+            check(staged.sample(FineDepth,cell).id==game.sample(FineDepth,cell).id,
+                  "Budgeted village differs from full-generation geometry");
+        }
+        cursor=0;steps=0;
+        while(!settlement::Territories::installRoadSlice(staged,seed,1,
+                       settlement::Territories::NoFocus,cursor,13)){
+            if(++steps>500)throw std::runtime_error("Budgeted road never finished");
+        }
+        for(double t:{.1,.3,.5,.7,.9}){
+            const auto road=settlement::Territories::roadPoint(1,t,seed);
+            const Cell cell=floorCell((road+Vec{0,.1*settlement::Fortress::cell,0})*n);
+            check(staged.sample(FineDepth,cell).id==Dirt,
+                  "Budgeted road has gaps compared with full generation");
+        }
+    }
+    for(int a=0;a<settlement::Territories::VillageCount;a++)
+      for(int b=0;b<settlement::Territories::VillageCount;b++){
+        if(settlement::Territories::faction(a)==settlement::Territories::faction(b))continue;
+        const Vec q=settlement::Territories::origin(a,seed)-settlement::Territories::origin(b,seed);
+        check(std::hypot(q.x,q.z)>2.0,"enemy faction settlements overlap");
+      }
+    check(game.edits().empty(),"territory generation leaked into campaign save edits");
+    // S15 regression: a microscopic settlement cluster must be visible and
+    // navigable near any zoom entry, not only at a fixed overworld coordinate.
+    World localWorld(path);localWorld.setSeed(seed);localWorld.sculptedTerrain=true;
+    const Vec entry{.5,0,-7.1};
+    const Vec focus=entry+Vec{0,0,-78*settlement::Fortress::cell};
+    const auto capital=settlement::Territories::chest(0,seed,focus);
+    check(std::hypot(capital.x-entry.x,capital.z-entry.z)<110*settlement::Fortress::cell,
+          "local citadel not discoverable after shrinking");
+    for(int i=0;i<settlement::Territories::VillageCount;i++)
+        for(int j=i+1;j<settlement::Territories::VillageCount;j++){
+            const Vec a=settlement::Territories::origin(i,seed,focus),
+                      b=settlement::Territories::origin(j,seed,focus);
+            if(settlement::Territories::faction(i)!=settlement::Territories::faction(j))
+                check(std::hypot(a.x-b.x,a.z-b.z)>175*settlement::Fortress::cell,
+                      "hostile micro factions overlap");
+        }
+    settlement::Territories::installVillage(localWorld,seed,0,focus);
+    settlement::Territories::installVillage(localWorld,seed,1,focus);
+    settlement::Territories::installRoad(localWorld,seed,1,focus);
+    const Cell miniature=floorCell(settlement::Territories::origin(0,seed,focus)*n);
+    check(localWorld.sample(FineDepth,miniature+Cell{0,4,7}).id==Stone,
+          "local micro citadel wall not generated");
+    const Cell outpost=floorCell(settlement::Territories::origin(1,seed,focus)*n);
+    check(localWorld.sample(FineDepth,outpost+Cell{0,3,6}).id!=Air,
+          "local goblin outpost not generated");
+    for(double t:{.08,.25,.5,.75,.92}){
+        const Vec r=settlement::Territories::roadPoint(1,t,seed,focus);
+        const Cell q=floorCell((r+Vec{0,.1*settlement::Fortress::cell,0})*n);
+        check(localWorld.sample(FineDepth,q).id==Dirt,"local allied road has a gap");
+    }
+    check(localWorld.edits().empty(),"local generated structures were saved as player edits");
+    std::cout<<"PASS: S15 local citadel within 110 microcells, allied road, four separated factions\n";
+    std::cout<<"PASS: 12 physical villages, 4 isolated factions, 8 joined dirt roads, no save pollution\n";
+    std::cout<<"PASS: physically collidable tier-eight citadel, gates, bastions, keep and intact top-tier forest\\n";
 }

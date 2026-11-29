@@ -1,5 +1,7 @@
 #pragma once
 #include "math.hpp"
+#include "render-target-policy.hpp"
+#include "view-visibility.hpp"
 #include <filesystem>
 #include <string_view>
 #include <string>
@@ -21,6 +23,7 @@ public:
 struct Mesh {
     unsigned vao{},buffer{},indexBuffer{};
     int vertices{};
+    viewvisibility::Sphere localSphere{};
     bool terrainSurface{},twoSidedLeaf{};
     Mesh()=default;
     Mesh(const Mesh&)=delete;
@@ -55,9 +58,9 @@ struct View {
 };
 // User-selectable graphics settings, independent of saves and simulation.
 struct GraphicsOptions {
-    int resolution=100, aa=0, bloom=0, shadows=2, rays=2, distance=2, detail=2, foliage=2, vsync=1, fps=3, occlusion=0, shadowRange=2, anisotropy=0, shadowFilter=1, hdr=0, exposure=2, bloomThreshold=2, bloomQuality=1;
+    int resolution=100, aa=0, bloom=0, shadows=2, rays=2, distance=2, detail=2, foliage=2, vsync=1, fps=3, occlusion=0, shadowRange=2, anisotropy=0, shadowFilter=1, hdr=0, exposure=2, bloomThreshold=2, bloomQuality=1, backend=0; // requested: 0 OpenGL, 1 Vulkan/Zink, 2 Direct3D 11, 3 Direct3D 12 (requires restart; fallback while incomplete)
     bool operator==(const GraphicsOptions&) const=default;
-    static constexpr int Count=18;
+    static constexpr int Count=19;
     int value(int row) const;
     void adjust(int row,int direction);
     void preset(int level);
@@ -76,7 +79,14 @@ class Renderer {
     int msWidth{},msHeight{},msSamples{},maxSamples=1,sceneHDR=-1,msHDR=-1;
     int appliedAnisotropy=-1; float maxAnisotropy=1;
     bool msActive=false;
+    // Hardware capabilities and effective frame-path health are separate
+    // from saved player settings and never serialized.
+    int maxTextureSize=2048,maxRenderbufferSize=2048;
+    int effectiveResolutionPercent_=100;
+    bool limitedByDriver_=false,postprocessingUnavailable_=false;
+    graphicsbackend::TargetFailureLatch failedTargets_,failedMsTargets_;
     GraphicsOptions graphics_{};
+    int activeBackend_=0; // the engine actually running, never conflated with requested backend
     unsigned postProgram{};
     int shadowSize=768;
     double shadowRadius=58.0;
@@ -114,6 +124,8 @@ class Renderer {
     std::size_t frameIndex{};
     void glyph(float x,float y,float w,float h,int character,Color tint,bool menu=false);
 public:
+    void activeBackend(int backend){activeBackend_=backend;}
+    int activeBackend() const{return activeBackend_;}
     explicit Renderer(const std::filesystem::path& assets);
     ~Renderer();
     void start(const View& v,int width,int height,const std::array<Light,8>& lights={});
@@ -144,6 +156,9 @@ public:
     int activeSamples() const{return msActive?msSamples:1;}
     std::string graphicsLabel(int row) const;
     int renderScale() const {return graphics_.resolution;}
+    int effectiveRenderScale() const {return effectiveResolutionPercent_;}
+    bool postprocessingUnavailable() const {return postprocessingUnavailable_;}
+    bool renderScaleLimitedByDriver() const {return limitedByDriver_;}
     GraphicsOptions& graphics(){return graphics_;}
     const GraphicsOptions& graphics() const{return graphics_;}
     void settle();

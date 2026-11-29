@@ -1,4 +1,5 @@
 #include "expedition.hpp"
+#include "lantern-art.hpp"
 #include <limits>
 
 namespace expedition {
@@ -324,11 +325,7 @@ void decoration(Geometry& g,int id,Vec p,bool folded){
         g.tube(p+Vec{0.225,0.817,0.79},p+Vec{0.50,0.868,0.82},0.047,Timber,rim,8);
         g.tube(p+Vec{0.50,0.868,0.82},p+Vec{0.774,0.817,0.79},0.047,Timber,rim,8);
     }else if(id==Lantern){
-        box({0.30,0.02,0.30},{0.70,0.13,0.70},Steel,rim);
-        box({0.34,0.13,0.34},{0.66,0.46,0.66},Lamp,{1.30f,1.04f,0.68f});
-        for(double x:{0.31,0.64})for(double z:{0.31,0.64})box({x,0.10,z},{x+0.05,0.48,z+0.05},Steel,rim);
-        box({0.29,0.45,0.29},{0.71,0.50,0.71},Steel,rim);
-        g.stone(p+Vec{0.5,0.5,0.5},0.19,Steel,rim,3,7);
+        lanternart::portable(g,p);
     }else{
         const bool roof=id==RoofTile;
         const int strips=roof?6:3;
