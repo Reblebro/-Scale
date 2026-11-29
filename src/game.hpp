@@ -380,6 +380,7 @@ public:
     void key(int key);
     void controllerContextAction();
     void controllerInteractOrAscend();
+    void setDaytime(bool daytime); // DualSense swipe: explicitly choose noon or midnight.
     void button(int button,bool crouchOverride=false);
     void useBindings(input::Bindings& active){bindings=&active;}
     bool remapping() const {return bindingCapture;}

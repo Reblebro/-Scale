@@ -17,13 +17,18 @@ handles physical face buttons through the same action layer as Xbox controllers.
 | Options | Pause / menu |
 | D-pad Up / Down | Map / Flashlight in gameplay; menu navigation |
 | D-pad Left / Right | Previous / next material in gameplay; menu navigation |
-| Touchpad **click** | Skip to next day/night phase in active gameplay |
+| Touchpad **swipe up** | Set bright daytime (noon) |
+| Touchpad **swipe down** | Set nighttime (midnight) |
+| Touchpad **click** | Toggle day/night (on release) |
 | L3 + R3 together | Alternative day/night shortcut |
 
-Touchpad click requires SDL2 2.0.14+ and a controller/mapping that exposes
-`SDL_CONTROLLER_BUTTON_TOUCHPAD` (index 20). It is a **click**, not a swipe or
-touch-surface gesture. Unsupported controllers return an unpressed button,
-preserving their existing behavior.
+Touchpad swipes use SDL2 2.0.14+'s touch-finger API. A one-finger vertical
+movement of at least 28% of the pad selects the target time once per contact.
+Diagonal movement, multi-touch, and small motions are ignored. Finger tracking
+is reset by focus loss, opening menus, or reconnecting the controller. A click
+is recognized on release, and clicking during a swipe does not double-trigger.
+Touchpad click uses SDL_CONTROLLER_BUTTON_TOUCHPAD (index 20). Games or
+controllers without a touch surface retain their other bindings.
 
 The shortcut is ignored when the game lacks focus, is on the world picker,
 or is navigating menus. Steam Input remapping and individual controller drivers

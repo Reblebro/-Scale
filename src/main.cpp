@@ -731,7 +731,7 @@ int main(int argc,char* argv[]) {
                 }
                 }
             }
-            controller.sample(focused);
+            controller.sample(focused,game && captured && !game->navigating());
             using Pad=Controller;
             if(picker || (game && game->navigating())){
                 // Xbox A / PlayStation Cross confirms, B / Circle backs out; D-pad navigates.
@@ -759,11 +759,14 @@ int main(int argc,char* argv[]) {
                     if(controller.pressed(Pad::DUp))game->key(platform::M);
                     if(controller.pressed(Pad::DLeft))game->key(platform::LeftBracket);
                     if(controller.pressed(Pad::DRight))game->key(platform::RightBracket);
-                    // DualSense/DS4 touchpad click skips day/night only during active gameplay.
-                    if(controller.pressed(Pad::Touchpad))game->key(platform::P);
-                    // Keep the two-stick-click shortcut for Xbox and other controllers.
-                    if(controller.held(Pad::Sprint) && controller.held(Pad::Crouch) &&
-                       (controller.pressed(Pad::Sprint) || controller.pressed(Pad::Crouch)))
+                    // One-finger swipe up chooses daytime, down chooses nighttime.
+                    // Tap-click remains the toggle; Xbox two-stick click is unchanged.
+                    // At most one day/night command can occur in a frame.
+                    if(controller.swipe()!=Pad::Swipe::None)
+                        game->setDaytime(controller.swipe()==Pad::Swipe::Day);
+                    else if(controller.touchpadClicked())game->key(platform::P);
+                    else if(controller.held(Pad::Sprint) && controller.held(Pad::Crouch) &&
+                            (controller.pressed(Pad::Sprint) || controller.pressed(Pad::Crouch)))
                         game->key(platform::P);
                 }
             }

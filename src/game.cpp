@@ -849,6 +849,13 @@ void Game::rollLoot(){
     awardLoot(8);
 }
 
+void Game::setDaytime(bool daytime) {
+    if(navigating())return;
+    if(modernWorld)solarClock=daytime?solarcycle::CycleSeconds*.5:0;
+    night=!daytime;
+    refreshGrid();
+}
+
 void Game::key(int key) {
     using namespace platform;
     if(bindingCapture){bindInput(key);return;}
@@ -1001,11 +1008,7 @@ void Game::key(int key) {
         else if(atGenerator())electrical=true;
     }
     if(key==M && level<0)map=true;
-    if(key==P){
-        if(modernWorld){solarClock=night?solarcycle::CycleSeconds*.5:0;night=solarcycle::at(solarClock).night;}
-        else night=!night;
-        refreshGrid();
-    }
+    if(key==P)setDaytime(night);
 }
 bool Game::interact(bool directKey){
     focus();
