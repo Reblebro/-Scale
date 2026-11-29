@@ -3439,12 +3439,38 @@ void Game::previewRay(const std::filesystem::path& path){
             <<" builds="<<renderer.experimentalRayStats().builds
             <<" reuses="<<renderer.experimentalRayStats().reuses
             <<" blockBuilds="<<renderer.experimentalRayStats().blockBuilds
-            <<" blockReuses="<<renderer.experimentalRayStats().blockReuses<<"\n";
+            <<" blockReuses="<<renderer.experimentalRayStats().blockReuses
+            <<" pipelineBuilds="<<renderer.experimentalRayStats().pipelineBuilds<<"\n";
     }
     capture(path.string()+"-world-on.ppm");
     if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits())
         throw std::runtime_error("RT did not reach real gameplay");
     std::cout<<"PASS: real gameplay ray-shadow composite\n";
+    // Build a temporary micro terrain patch in the real editable World.
+    // The camera is above the solid floor, aimed at the added fine wall.
+    const double cell=1.0/subdivisions(FineDepth);
+    const Cell base{21,58,-14};
+    world.stream(floorCell(base.v()),2);
+    world.apply({0,base,Stone});
+    const Vec surface=base.v()+Vec{.5,1,.5};
+    const Cell micro=floorCell(surface/cell);
+    for(int dz=-6;dz<=6;++dz)for(int dx=-6;dx<=6;++dx)
+        world.apply({FineDepth,micro+Cell{dx,0,dz},Stone});
+    for(int dx=-2;dx<=2;++dx)for(int dy=1;dy<=4;++dy)
+        world.apply({FineDepth,micro+Cell{dx,dy,4},Stone});
+    zoom=goalZoom=FineDepth;precision=FineDepth;
+    feet=surface+Vec{0,1.01*cell,-5*cell};yaw=Pi;pitch=-.15;
+    renderer.experimentalRayEnabled(false);
+    for(int i=0;i<FineDepth+4;++i)draw(640,360);
+    renderer.settle();capture(path.string()+"-streamed-micro-off.ppm");
+    renderer.experimentalRayEnabled(true);
+    draw(640,360);renderer.settle();capture(path.string()+"-streamed-micro-on.ppm");
+    if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits())
+        throw std::runtime_error("RTX did not reach streamed micro terrain");
+    std::cout<<"PASS streamed micro terrain ray trace: tier="<<FineDepth<<" vertices="<<renderer.experimentalRayVertices()
+        <<" hits="<<renderer.experimentalRayHits()<<" shadows="<<renderer.experimentalRayOccluded()<<"\n";
+    zoom=goalZoom=0;precision=0;
+    if(std::getenv("SCALE_RT_REQUIRE_NVIDIA"))std::cout<<"PASS: NVIDIA hardware selected and actual gameplay ray shadows rendered\n";
 #ifdef SCALE_EXPERIMENTAL_DLSS
     renderer.experimentalRayEnabled(false);
     renderer.experimentalMotionTest(true);

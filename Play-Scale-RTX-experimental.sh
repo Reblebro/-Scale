@@ -11,4 +11,11 @@ if [ ! -f ./assets/font.gray ] || [ ! -d ./world ]; then
     exit 1
 fi
 export SCALE_RT_SHADER="$PWD/experiments/rtx/game-shadow.spv"
+if [ "${1:-}" = --verify-hardware ]; then
+    shift
+    export SCALE_RT_REQUIRE_NVIDIA=1
+    state="${XDG_STATE_HOME:-$HOME/.local/state}/scale-rtx"
+    mkdir -p -- "$state"
+    exec ./scale-frontier-rt-experimental --no-save --preview-rt "$state/rtx" "$@"
+fi
 exec ./scale-frontier-rt-experimental --no-save --windowed "$@"

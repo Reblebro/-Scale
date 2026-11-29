@@ -89,7 +89,7 @@ int main(int argc,char** argv){
     if(!rtbridge::shadows(r,argv[1],second,error,&before)||second!=out)return 1;
     for(size_t i=18;i<r.vertices.size();i+=3)r.vertices[i]+=1;
     if(!rtbridge::shadows(r,argv[1],second,error,&after)||second==out||
-       after.blockBuilds!=before.blockBuilds+1||after.blockReuses!=before.blockReuses+1)return 1;
+       after.blockBuilds!=before.blockBuilds+1||after.blockReuses!=before.blockReuses+1||after.pipelineBuilds!=before.pipelineBuilds)return 1;
     // Compare segmented geometry with a single-BLAS representation.
     auto segmented=second;
     r.ends.clear();
@@ -153,5 +153,7 @@ int main(int argc,char** argv){
     std::cout<<"PASS raster-owner cut clipping conserves area and respects half-open bounds\n";
     std::cout<<"PASS independent BLAS reuse: changing wall rebuilds only wall, matches full scene\n";
     std::cout<<"PASS game ray-shadow bridge: independent geometric oracle and zero ground self-shadows\n";
+    if(after.pipelineBuilds!=1)return 1;
+    std::cout<<"PASS persistent ray compute pipeline: builds="<<after.pipelineBuilds<<"\n";
     std::cout<<"PASS ray scene cache builds="<<after.builds<<" reuses="<<after.reuses<<" camera changes and geometry invalidation\n";
 }

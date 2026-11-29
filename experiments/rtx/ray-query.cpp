@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <string>
 #include <memory>
+#include <cstdlib>
 #include "../../src/rt-shadow-bridge.hpp"
 void check(VkResult r,const char* what){if(r!=VK_SUCCESS)throw std::runtime_error(std::string(what)+": "+std::to_string(r));}
 struct Probe{
@@ -76,18 +77,21 @@ struct Probe{
         for(auto b:block.memory){if(b.handle)vkDestroyBuffer(dev,b.handle,nullptr);if(b.mem)vkFreeMemory(dev,b.mem,nullptr);}
         block.as={};block.memory.clear();
     }
-    void clearFrame(){
+    void clearFrame(bool keepPipeline=false){
         if(dev){vkDeviceWaitIdle(dev);
-            if(pipeline)vkDestroyPipeline(dev,pipeline,nullptr);
-            if(shader)vkDestroyShaderModule(dev,shader,nullptr);
-            if(pipelineLayout)vkDestroyPipelineLayout(dev,pipelineLayout,nullptr);
             if(descriptors)vkDestroyDescriptorPool(dev,descriptors,nullptr);
-            if(layout)vkDestroyDescriptorSetLayout(dev,layout,nullptr);
+            descriptors={};
+            if(!keepPipeline){
+                if(pipeline)vkDestroyPipeline(dev,pipeline,nullptr);
+                if(shader)vkDestroyShaderModule(dev,shader,nullptr);
+                if(pipelineLayout)vkDestroyPipelineLayout(dev,pipelineLayout,nullptr);
+                if(layout)vkDestroyDescriptorSetLayout(dev,layout,nullptr);
+                pipeline={};shader={};pipelineLayout={};layout={};
+            }
             if(pool)vkResetCommandPool(dev,pool,0);
             for(auto it=structures.rbegin();it!=structures.rend();++it)destroyAS(dev,*it,nullptr);
             for(auto b:buffers){if(b.handle)vkDestroyBuffer(dev,b.handle,nullptr);if(b.mem)vkFreeMemory(dev,b.mem,nullptr);}
             structures.clear();buffers.clear();cachedVertices.clear();cachedEnds.clear();cachedTransforms.clear();cachedShader.clear();cachedOutput={};cachedSet={};
-            pipeline={};shader={};pipelineLayout={};descriptors={};layout={};
         }
     }
     ~Probe(){
@@ -102,8 +106,10 @@ struct Probe{
         uint32_t n=0;check(vkEnumeratePhysicalDevices(instance,&n,nullptr),"device count");
         std::vector<VkPhysicalDevice> devices(n);if(n)check(vkEnumeratePhysicalDevices(instance,&n,devices.data()),"devices");
         const std::array<const char*,3> needed={VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,VK_KHR_RAY_QUERY_EXTENSION_NAME,VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
+        const bool requireNvidia=std::getenv("SCALE_RT_REQUIRE_NVIDIA")!=nullptr;
         for(auto p:devices){
             VkPhysicalDeviceProperties prop{};vkGetPhysicalDeviceProperties(p,&prop);
+            if(requireNvidia&&(prop.vendorID!=0x10de||prop.deviceType==VK_PHYSICAL_DEVICE_TYPE_CPU))continue;
             if(prop.apiVersion<VK_API_VERSION_1_2)continue;
             uint32_t e=0;check(vkEnumerateDeviceExtensionProperties(p,nullptr,&e,nullptr),"extensions");
             std::vector<VkExtensionProperties> ex(e);if(e)check(vkEnumerateDeviceExtensionProperties(p,nullptr,&e,ex.data()),"extension list");
@@ -203,7 +209,7 @@ struct Probe{
         if(request&&cachedSet&&cachedShader==path&&cachedVertices==request->vertices&&cachedEnds==request->ends&&cachedTransforms==request->transforms){
             dispatchCached(*request,*mask);return;
         }
-        if(cachedSet)clearFrame();
+        if(cachedSet)clearFrame(cachedShader==path);
         constexpr auto host=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
         constexpr auto input=VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
         const float triangle[]={-1,-1,0,1,-1,0,0,1,0};
@@ -243,18 +249,21 @@ struct Probe{
         const VkDeviceSize outputBytes=result.size()*sizeof(uint32_t);
         auto output=buffer(outputBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,host,result.data());
         VkDescriptorSetLayoutBinding bindings[2]={{0,VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},{1,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr}};
-        VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};lc.bindingCount=2;lc.pBindings=bindings;check(vkCreateDescriptorSetLayout(dev,&lc,nullptr,&layout),"layout");
+        VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};lc.bindingCount=2;lc.pBindings=bindings;if(!layout)check(vkCreateDescriptorSetLayout(dev,&lc,nullptr,&layout),"layout");
         VkDescriptorPoolSize counts[2]={{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1}};
         VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};dp.maxSets=1;dp.poolSizeCount=2;dp.pPoolSizes=counts;check(vkCreateDescriptorPool(dev,&dp,nullptr,&descriptors),"pool");
         VkDescriptorSetAllocateInfo da{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};da.descriptorPool=descriptors;da.descriptorSetCount=1;da.pSetLayouts=&layout;VkDescriptorSet set{};check(vkAllocateDescriptorSets(dev,&da,&set),"set");
         VkWriteDescriptorSetAccelerationStructureKHR aw{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};aw.accelerationStructureCount=1;aw.pAccelerationStructures=&tlas;
         VkDescriptorBufferInfo db{output.handle,0,outputBytes};
         VkWriteDescriptorSet writes[2]{};for(uint32_t i=0;i<2;i++){writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;writes[i].dstSet=set;writes[i].dstBinding=i;writes[i].descriptorCount=1;}writes[0].descriptorType=VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;writes[0].pNext=&aw;writes[1].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;writes[1].pBufferInfo=&db;vkUpdateDescriptorSets(dev,2,writes,0,nullptr);
+        if(!pipeline){
         VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};pl.setLayoutCount=1;pl.pSetLayouts=&layout;check(vkCreatePipelineLayout(dev,&pl,nullptr,&pipelineLayout),"pipeline layout");
         std::ifstream file(path,std::ios::binary|std::ios::ate);if(!file)throw std::runtime_error("shader file missing");auto bytes=file.tellg();if(bytes<=0||bytes>1024*1024||bytes%4)throw std::runtime_error("bad shader size");
         std::vector<uint32_t> words(size_t(bytes)/4);file.seekg(0);if(!file.read(reinterpret_cast<char*>(words.data()),bytes))throw std::runtime_error("shader read");
         VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};sm.codeSize=size_t(bytes);sm.pCode=words.data();check(vkCreateShaderModule(dev,&sm,nullptr,&shader),"shader");
         VkComputePipelineCreateInfo cp{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};cp.layout=pipelineLayout;cp.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;cp.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT;cp.stage.module=shader;cp.stage.pName="main";check(vkCreateComputePipelines(dev,VK_NULL_HANDLE,1,&cp,nullptr,&pipeline),"compute pipeline");
+        ++stats.pipelineBuilds;
+        }
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipelineLayout,0,1,&set,0,nullptr);vkCmdDispatch(cmd,(imagePath||request)?(width+7)/8:1,(imagePath||request)?(height+7)/8:1,1);
         barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
         submit();
