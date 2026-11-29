@@ -7,7 +7,7 @@ class XboxTests(unittest.TestCase):
         s=(R/'src/controller.hpp').read_text()
         for name,idx in {'Jump':0,'Back':1,'Context':2,'Weapon':3,'View':4,'Start':6,
                          'Sprint':7,'Crouch':8,'Grow':9,'Shrink':10,'DUp':11,'DDown':12,
-                         'DLeft':13,'DRight':14,'Aim':15,'Fire':16}.items():
+                         'DLeft':13,'DRight':14,'Aim':15,'Fire':16,'Touchpad':17}.items():
             self.assertRegex(s,rf'\b{name}={idx}\b')
     def test_gameplay_menu_separation(self):
         s=(R/'src/main.cpp').read_text()
