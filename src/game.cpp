@@ -49,7 +49,7 @@ bool machineRecipe(int id){
         id==Switch || id==Fabricator || id==PrismPress || id==HouseBuilder || id==PowerPack;
 }
 bool prismRecipe(int id){
-    return id==PulseCrystal || id==PulseRounds || id==PulsePistol || id==PulseRifle;
+    return id==PulseCrystal || id==PulseRounds || id==PulseRifle;
 }
 bool terrainEditsAllowed(int id) {
     return id==Air || sculptable(id);
@@ -75,7 +75,7 @@ const auto recipes=std::to_array<Recipe>({
     {"Quarry",Quarry,1,true,true,{{Iron,100}}},
     {"North",North,1,true,true,{{Iron,6},{Quartz,2}}},
     {"Prism press",PrismPress,1,true,true,{{Iron,4},{Quartz,2},{Timber,3}}},
-    {"Pulse pistol",PulsePistol,1,true,true,{{Iron,5},{Copper,2},{Quartz,1}}},
+    {"Retired pistol (legacy ID)",PulsePistol,0,false,false,{}},
     {"Pulse crystal",PulseCrystal,1,true,true,{{Quartz,1},{Copper,1}}},
     {"Pulse rounds (five)",PulseRounds,5,true,true,{{Iron,1},{PulseCrystal,1}}},
     // Retain the old recipe index for existing tests and saved item IDs.
@@ -234,7 +234,7 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
         if(!read || saveFile.empty() || !std::filesystem::exists(saveFile)){
             devices.emplace(Cell{-2,29,-4},Device{North});
             bag[PulseRifle]=FullBlock;
-            bag[PulseRounds]=6*FullBlock;
+            bag[PulseRounds]=12*FullBlock;
             weapon=PulseRifle;
         }
     }
@@ -705,7 +705,7 @@ double Game::housePower(Cell position) const {
 
 bool Game::visibleRecipe(int index) const {
     const auto& plan=recipes[index];
-    if(plan.makes==QuartzSight)return false; // permanently built into rifles
+    if(plan.makes==QuartzSight || plan.makes==PulsePistol)return false; // reserve retired item IDs only for save migration
     if(plan.power && !built)return false;
     switch(workshop){
         case Workshop::Machine:return machineRecipe(plan.makes);
@@ -726,7 +726,7 @@ void Game::openWorkshop(Workshop station,std::optional<Cell> position){
     message("Build a generator first");
 }
 
-bool Game::ownsWeapon() const {return bag[PulsePistol]>=FullBlock || bag[PulseRifle]>=FullBlock;}
+bool Game::ownsWeapon() const {return bag[PulseRifle]>=FullBlock;}
 
 void Game::reloadRifle(){
     if(!armed || weapon!=PulseRifle)return;
@@ -818,7 +818,7 @@ int Game::awardLoot(int maxCount){
     // Include all player items, but exclude terrain internals and duplicate uniques.
     constexpr auto items=std::to_array<int>({Dirt,Stone,Timber,Clay,CopperOre,IronOre,Coal,Lodestone,Sand,Quartz,
         CampTile,Pick,Kiln,Copper,Iron,Coil,Crank,Magnet,Cable,Lamp,Switch,IronPick,Quarry,North,Fabricator,
-        PulsePistol,PulseRounds,PowerPack,Door,Seat,Lantern,Plank,RoofTile,PrismPress,
+        PulseRounds,PowerPack,Door,Seat,Lantern,Plank,RoofTile,PrismPress,
         PulseCrystal,PulseRifle,ResourceWell,HouseBuilder,MeadowGate,QuartzGate,CrankGenerator,SolarPanel});
     const auto draw=[&]{
         std::uint64_t v=(lootState+=0x9e3779b97f4a7c15ULL);
@@ -830,7 +830,7 @@ int Game::awardLoot(int maxCount){
         const int item=items[draw()%items.size()];
         if(item==North && std::any_of(devices.begin(),devices.end(),[](const auto& d){return d.second.id==North;}))continue;
         if((item==MeadowGate && gates[0]) || (item==QuartzGate && gates[1]))continue;
-        const bool unique=item==North || item==MeadowGate || item==QuartzGate || item==PulsePistol ||
+        const bool unique=item==North || item==MeadowGate || item==QuartzGate ||
             item==PulseRifle || item==Pick || item==IronPick || item==Kiln || item==PowerPack;
         if(unique && bag[item])continue;
         const auto count=unique?1:1+draw()%maxCount;
@@ -987,10 +987,8 @@ void Game::key(int key) {
     }
     if(key==X){
         if(!ownsWeapon()){message("Craft a weapon at the Prism Press");return;}
-        if(!armed)weapon=bag[PulsePistol]?PulsePistol:PulseRifle;
-        else if(weapon==PulsePistol && bag[PulseRifle])weapon=PulseRifle;
-        else {armed=false;sightOn=false;aiming=false;message("Weapon holstered");return;}
-        armed=true;sightOn=weapon==PulseRifle;message(std::string(materialName(weapon))+" equipped");return;
+        if(armed){armed=false;sightOn=false;aiming=false;message("Weapon holstered");return;}
+        weapon=PulseRifle;armed=true;sightOn=true;message("Pulse Rifle equipped");return;
     }
     if(key==Z){
         message(armed && weapon==PulseRifle?"Rifle optic is permanently installed":"Equip a rifle to use its integrated optic");
@@ -2331,7 +2329,7 @@ void Game::drawHud(){
     if(wantsCapture()){
         // The integral amber optic is the only aiming reticle for the rifle.
         // Preserve the interaction cursor when holstered or using a pistol.
-        if(!(armed && weapon==PulseRifle)){
+        if(!armed){
             renderer.line(cx-10*s,cy,7*s,1.5*s,white);renderer.line(cx+4*s,cy,7*s,1.5*s,white);
             renderer.line(cx,cy-10*s,1.5*s,7*s,white);renderer.line(cx,cy+4*s,1.5*s,7*s,white);
         }
@@ -2369,10 +2367,8 @@ void Game::drawHud(){
         renderer.rect(xx+13*s,yy+34*s,225*s*health/100,5*s,{0.82f,0.29f,0.24f});
         if(armed){
             const int total=int(bag[PulseRounds]/FullBlock);
-            const std::string ammo=weapon==PulseRifle?
-                "Rifle "+std::to_string(rifleLoaded)+"/"+std::to_string(RifleMagazineCapacity)+
-                "  |  "+std::to_string(std::max(0,total-rifleLoaded))+" reserve":
-                "Pistol "+std::to_string(total)+" rounds";
+            const std::string ammo="Rifle "+std::to_string(rifleLoaded)+"/"+std::to_string(RifleMagazineCapacity)+
+                "  |  "+std::to_string(std::max(0,total-rifleLoaded))+" reserve";
             renderer.text(xx+13*s,yy+47*s,rifleReloadRemaining>0?"Rifle  |  RELOADING":ammo,white,0.67f*s);
         }
 
@@ -2691,6 +2687,7 @@ bool Game::save() const {
     if(rememberedVoice>=0)out<<"witnessvoice "<<rememberedVoice<<"\n";
     if(learnedVoices.any())out<<"witnessvoices "<<learnedVoices.to_ulong()<<"\n";
     out<<"witnesshealth "<<witnessHealth<<"\n";
+    out<<"witnesshpv2 "<<witnessHealth<<"\n";
     out<<"witnessrespawn "<<(witnessHealth<=0?(witnessRespawnPending?witnessRespawnLeft:60.):0.)<<"\n";
     out<<"witnessai "<<witnessCaution<<" "<<witnessCuriosity<<"\n";
     for(int set=0;set<2;set++)for(int depth=0;depth<micro::Count;depth++)
@@ -2806,6 +2803,8 @@ void Game::load(){
         }else if(key=="witnessvoices"){
             unsigned long bits;if(entry>>bits && bits<64)learnedVoices|=std::bitset<6>(bits);
         }else if(key=="witnesshealth"){
+            int hp;if(entry>>hp)witnessHealth=std::clamp(hp<=200?hp*9:hp,0,WitnessMaxHealth);
+        }else if(key=="witnesshpv2"){
             int hp;if(entry>>hp)witnessHealth=std::clamp(hp,0,WitnessMaxHealth);
         }else if(key=="witnessrespawn"){
             double seconds;
@@ -2919,8 +2918,10 @@ void Game::load(){
         std::erase_if(devices,[&](const auto& item){return item.second.id==North && item.first!=*north;});
         bag[North]=0;
     }else bag[North]=std::min<std::int64_t>(bag[North],FullBlock);
-    if(!bag[weapon])weapon=bag[PulseRifle]?PulseRifle:PulsePistol;
-    armed=armed && bag[weapon]>=FullBlock;
+    // Preserve historical inventory ID numbering, but remove all playable pistols.
+    if(bag[PulsePistol]>=FullBlock && bag[PulseRifle]<FullBlock)bag[PulseRifle]=FullBlock;
+    bag[PulsePistol]=0;weapon=PulseRifle;
+    armed=armed && bag[PulseRifle]>=FullBlock;
     sightOn=armed && weapon==PulseRifle; // ignore old detachable-optic save flag
     rifleLoaded=std::min(rifleLoaded,int(bag[PulseRounds]/FullBlock));
     rifleReloadRemaining=0;
