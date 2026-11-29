@@ -642,7 +642,7 @@ void Game::toggleSwitch(){
         selectMachineMaterial(machine,materialsList[(std::size_t(i-materialsList.begin())+1)%materialsList.size()]);
         return;
     }
-    if(found->second.id==North){northSound();return;}
+    if(found->second.id==North){northSound();northShopRow=0;northTerminal=true;return;}
     if(found->second.id==Fabricator || found->second.id==PrismPress || found->second.id==HouseBuilder){
         const int id=found->second.id;
         openWorkshop(id==PrismPress?Workshop::Press:id==HouseBuilder?Workshop::House:Workshop::Machine,found->first);
@@ -726,7 +726,35 @@ void Game::openWorkshop(Workshop station,std::optional<Cell> position){
     message("Build a generator first");
 }
 
+namespace {
+struct NorthOffer {const char* name;int iron,copper,quartz;bool maxed;};
+NorthOffer northOffer(int row,int magazine,int damage,bool automatic){
+    switch(row){
+        case 0:return {"Magazine +4",4+3*magazine,2+2*magazine,0,magazine>=3};
+        case 1:return {"Rifle damage +25",5+3*damage,0,2+damage,damage>=4};
+        case 2:return {"Unlock full-auto",10,0,4,automatic};
+        default:return {"Buy 12 pulse rounds",2,1,0,false};
+    }
+}
+}
 bool Game::ownsWeapon() const {return bag[PulseRifle]>=FullBlock;}
+void Game::purchaseNorth(){
+    const auto offer=northOffer(northShopRow,magazineLevel,damageLevel,autoFireEnabled);
+    if(offer.maxed){message("Upgrade already at maximum");return;}
+    if(bag[Iron]<std::int64_t(offer.iron)*FullBlock ||
+       bag[Copper]<std::int64_t(offer.copper)*FullBlock ||
+       bag[Quartz]<std::int64_t(offer.quartz)*FullBlock){
+        message("North requires more iron, copper or quartz");return;
+    }
+    bag[Iron]-=std::int64_t(offer.iron)*FullBlock;
+    bag[Copper]-=std::int64_t(offer.copper)*FullBlock;
+    bag[Quartz]-=std::int64_t(offer.quartz)*FullBlock;
+    if(northShopRow==0)++magazineLevel;
+    else if(northShopRow==1)++damageLevel;
+    else if(northShopRow==2)autoFireEnabled=true;
+    else bag[PulseRounds]+=12*FullBlock;
+    message(std::string("North installed: ")+offer.name);
+}
 
 void Game::reloadRifle(){
     if(!armed || weapon!=PulseRifle)return;
@@ -866,6 +894,13 @@ void Game::shiftSolarTime(int halfHours){
 }
 void Game::key(int key) {
     using namespace platform;
+    if(northTerminal){
+        if(key==Escape || key==E)northTerminal=false;
+        else if(key==Up)northShopRow=std::max(0,northShopRow-1);
+        else if(key==Down)northShopRow=std::min(3,northShopRow+1);
+        else if(key==Enter)purchaseNorth();
+        return;
+    }
     if(bindingCapture){bindInput(key);return;}
     if(settingsPage){
         if(key==Escape){settingsPage=settingsPage==1?0:1;return;}
@@ -2445,7 +2480,7 @@ void Game::drawHud(){
 void Game::menuInput(int physical,int logical){
     using namespace platform;
     if(settingsPage || paused){key(physical);return;}
-    const int close=inventory?Tab:crafting?C:materials?H:electrical?R:map?M:machineConsole?E:0;
+    const int close=inventory?Tab:crafting?C:materials?H:electrical?R:map?M:machineConsole||northTerminal?E:0;
     if(logical && (logical==close || (electrical && (logical==I || logical==M)))){key(logical);return;}
     if(electrical && (physical==I || physical==M) && bindings->physical(physical)!=physical)return;
     if(physical==close && bindings->physical(close)!=close)return;
