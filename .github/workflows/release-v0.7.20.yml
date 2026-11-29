@@ -104,7 +104,6 @@ jobs:
         run: |
           $zip = Get-ChildItem release -Filter '*Windows-x64.zip' | Select-Object -First 1
           if (-not $zip) { throw 'No Windows release asset' }
-          Expand-Archive -LiteralPath $zip.FullName -DestinationPath '$env:TEMP' -Force
           $folder = Join-Path $env:RUNNER_TEMP 'scale-launcher-smoke'
           New-Item -ItemType Directory -Force -Path $folder | Out-Null
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath $folder -Force
