@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <memory>
+#include "../../src/rt-shadow-bridge.hpp"
 void check(VkResult r,const char* what){if(r!=VK_SUCCESS)throw std::runtime_error(std::string(what)+": "+std::to_string(r));}
 struct Probe{
     VkInstance instance{};VkDevice dev{};VkPhysicalDevice gpu{};VkQueue queue{};uint32_t family{};
@@ -21,17 +23,23 @@ struct Probe{
     struct Buffer{VkBuffer handle{};VkDeviceMemory mem{};VkDeviceAddress address{};};
     std::vector<Buffer> buffers;std::vector<VkAccelerationStructureKHR> structures;
     VkDeviceSize scratchAlignment=1;
-    ~Probe(){
+    void clearFrame(){
         if(dev){vkDeviceWaitIdle(dev);
             if(pipeline)vkDestroyPipeline(dev,pipeline,nullptr);
             if(shader)vkDestroyShaderModule(dev,shader,nullptr);
             if(pipelineLayout)vkDestroyPipelineLayout(dev,pipelineLayout,nullptr);
             if(descriptors)vkDestroyDescriptorPool(dev,descriptors,nullptr);
             if(layout)vkDestroyDescriptorSetLayout(dev,layout,nullptr);
-            if(pool)vkDestroyCommandPool(dev,pool,nullptr);
+            if(pool)vkResetCommandPool(dev,pool,0);
             for(auto a:structures)destroyAS(dev,a,nullptr);
             for(auto b:buffers){if(b.handle)vkDestroyBuffer(dev,b.handle,nullptr);if(b.mem)vkFreeMemory(dev,b.mem,nullptr);}
-            vkDestroyDevice(dev,nullptr);}
+            structures.clear();buffers.clear();
+            pipeline={};shader={};pipelineLayout={};descriptors={};layout={};
+        }
+    }
+    ~Probe(){
+        clearFrame();
+        if(dev){if(pool)vkDestroyCommandPool(dev,pool,nullptr);vkDestroyDevice(dev,nullptr);}
         if(instance)vkDestroyInstance(instance,nullptr);
     }
     bool init(){
@@ -113,15 +121,16 @@ struct Probe{
         VkAccelerationStructureBuildRangeInfoKHR range{};range.primitiveCount=count;const VkAccelerationStructureBuildRangeInfoKHR* ranges[]={&range};buildAS(cmd,1,&info,ranges);
         return as;
     }
-    void execute(const char* path,const char* imagePath=nullptr){
+    void execute(const char* path,const char* imagePath=nullptr,const rtbridge::Request* request=nullptr,std::vector<float>* mask=nullptr){
         constexpr auto host=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
         constexpr auto input=VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
         const float triangle[]={-1,-1,0,1,-1,0,0,1,0};
         // Two ground triangles and two wall triangles, shared by primary and shadow queries.
         const float scene[]={-12,0,-2,12,0,-2,12,0,15, -12,0,-2,12,0,15,-12,0,15,
             -.8f,0,4,.8f,0,4,.8f,2,4, -.8f,0,4,.8f,2,4,-.8f,2,4};
-        const uint32_t triangles=imagePath?4:1;
-        auto vertex=buffer(imagePath?sizeof(scene):sizeof(triangle),input,host,imagePath?scene:triangle);
+        const uint32_t triangles=request?static_cast<uint32_t>(request->vertices.size()/9):(imagePath?4:1);
+        const void* vertices=request?static_cast<const void*>(request->vertices.data()):static_cast<const void*>(imagePath?scene:triangle);
+        auto vertex=buffer(request?request->vertices.size()*sizeof(float):(imagePath?sizeof(scene):sizeof(triangle)),input,host,vertices);
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;check(vkBeginCommandBuffer(cmd,&begin),"begin");
         VkAccelerationStructureGeometryKHR geom{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};geom.geometryType=VK_GEOMETRY_TYPE_TRIANGLES_KHR;geom.flags=VK_GEOMETRY_OPAQUE_BIT_KHR;
         auto& tr=geom.geometry.triangles;tr.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;tr.vertexFormat=VK_FORMAT_R32G32B32_SFLOAT;tr.vertexData.deviceAddress=vertex.address;tr.vertexStride=12;tr.maxVertex=triangles*3-1;tr.indexType=VK_INDEX_TYPE_NONE_KHR;
@@ -133,8 +142,9 @@ struct Probe{
         VkAccelerationStructureGeometryKHR ig{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};ig.geometryType=VK_GEOMETRY_TYPE_INSTANCES_KHR;ig.geometry.instances.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;ig.geometry.instances.data.deviceAddress=instanceData.address;
         auto tlas=build(VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,ig);
         barrier(VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
-        constexpr uint32_t width=320,height=180;
-        std::vector<uint32_t> result(imagePath?width*height:2,0xdeadbeefu);
+        const uint32_t width=request?rtbridge::Width:320,height=request?rtbridge::Height:180;
+        std::vector<uint32_t> result(request?16+width*height*2:(imagePath?width*height:2),0xdeadbeefu);
+        if(request)std::memcpy(result.data(),request->camera.data(),16*sizeof(float));
         const VkDeviceSize outputBytes=result.size()*sizeof(uint32_t);
         auto output=buffer(outputBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,host,result.data());
         VkDescriptorSetLayoutBinding bindings[2]={{0,VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},{1,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr}};
@@ -150,10 +160,18 @@ struct Probe{
         std::vector<uint32_t> words(size_t(bytes)/4);file.seekg(0);if(!file.read(reinterpret_cast<char*>(words.data()),bytes))throw std::runtime_error("shader read");
         VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};sm.codeSize=size_t(bytes);sm.pCode=words.data();check(vkCreateShaderModule(dev,&sm,nullptr,&shader),"shader");
         VkComputePipelineCreateInfo cp{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};cp.layout=pipelineLayout;cp.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;cp.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT;cp.stage.module=shader;cp.stage.pName="main";check(vkCreateComputePipelines(dev,VK_NULL_HANDLE,1,&cp,nullptr,&pipeline),"compute pipeline");
-        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipelineLayout,0,1,&set,0,nullptr);vkCmdDispatch(cmd,imagePath?(width+7)/8:1,imagePath?(height+7)/8:1,1);
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipelineLayout,0,1,&set,0,nullptr);vkCmdDispatch(cmd,(imagePath||request)?(width+7)/8:1,(imagePath||request)?(height+7)/8:1,1);
         barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
         check(vkEndCommandBuffer(cmd),"end");VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;check(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE),"submit");check(vkQueueWaitIdle(queue),"wait");
         void* map{};check(vkMapMemory(dev,output.mem,0,outputBytes,0,&map),"readback");std::memcpy(result.data(),map,size_t(outputBytes));vkUnmapMemory(dev,output.mem);
+        if(request){
+            mask->resize(width*height*2);
+            std::memcpy(mask->data(),result.data()+16,mask->size()*sizeof(float));
+            for(size_t i=0;i<mask->size();i+=2)
+                if(!std::isfinite((*mask)[i])||(*mask)[i]<0||
+                    ((*mask)[i+1]!=0.f&&(*mask)[i+1]!=1.f))throw std::runtime_error("invalid shadow readback");
+            return;
+        }
         if(!imagePath){
             if(result[0]!=1||result[1]!=0)throw std::runtime_error("ray hit/miss oracle mismatch");
             std::cout<<"PASS: native Vulkan BLAS/TLAS ray query GPU/ICD dispatch hit=1 miss=0 (not gameplay RTX)\n";
@@ -169,8 +187,25 @@ struct Probe{
         std::cout<<"PASS: native ray image sky="<<sky<<" lit="<<lit<<" shadow="<<shadow<<" wall="<<wall<<"\n";
     }
 };
+namespace rtbridge {
+bool shadows(const Request& request,const char* path,std::vector<float>& result,std::string& error){
+    if(!valid(request)||!path||!*path){error="invalid ray frame";return false;}
+    // Called only from the render thread. Device survives frames; transient
+    // resources are released after the synchronous diagnostic submission.
+    static std::unique_ptr<Probe> device;
+    try{
+        if(!device){auto candidate=std::make_unique<Probe>();if(!candidate->init()){error="no ray-query Vulkan device";return false;}device=std::move(candidate);}
+        device->execute(path,nullptr,&request,&result);
+        device->clearFrame();
+        return true;
+    }catch(const std::exception& e){error=e.what();device.reset();result.clear();return false;}
+}
+}
+#ifndef SCALE_RT_LIBRARY
 int main(int argc,char** argv){
     if(argc!=2&&argc!=3){std::cerr<<"usage: scale-ray-proof shader.spv [ray-image.ppm]\n";return 2;}
     try{Probe p;if(!p.init()){std::cout<<"SKIP: no Vulkan 1.2 device with acceleration structure, ray query and buffer address features\n";return 77;}p.execute(argv[1],argc==3?argv[2]:nullptr);return 0;}
     catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;}
 }
+
+#endif

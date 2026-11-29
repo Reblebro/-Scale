@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools
+      - run: sudo apt-get update && sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools libsdl2-dev
       - name: Temporal motion and existing DLSS contract
         run: |
           g++ -std=c++20 -O2 tests/temporal-motion-smoke.cpp -o /tmp/temporal && /tmp/temporal
@@ -36,3 +36,17 @@ jobs:
           name: native-ray-image
           path: /tmp/ray-image.ppm
           if-no-files-found: ignore
+      - name: Compile game shadow shader and exercise reusable bridge
+        run: |
+          glslangValidator --target-env vulkan1.2 -V experiments/rtx/game-shadow.comp -o /tmp/game-shadow.spv
+          spirv-val --target-env vulkan1.2 /tmp/game-shadow.spv
+          g++ -std=c++20 -O2 -DSCALE_RT_LIBRARY tests/rt-shadow-bridge-smoke.cpp experiments/rtx/ray-query.cpp -lvulkan -o /tmp/shadow-smoke
+          set +e
+          /tmp/shadow-smoke /tmp/game-shadow.spv
+          code=$?
+          set -e
+          if [ "$code" = 77 ]; then echo 'Ray runtime unsupported; compile only'; elif [ "$code" != 0 ]; then exit "$code"; fi
+      - name: Build opt-in game executable
+        run: |
+          sh experiments/rtx/build-game.sh
+          ./scale-frontier-rt-experimental --version

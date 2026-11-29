@@ -1,0 +1,31 @@
+#version 460
+#extension GL_EXT_ray_query : require
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0) uniform accelerationStructureEXT scene;
+layout(set=0,binding=1,std430) buffer Frame { vec4 camera[4]; vec2 pixels[]; } frame;
+const uvec2 size=uvec2(320,180);
+bool query(vec3 o,vec3 d,float tmin,float tmax,out float t){
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q,scene,gl_RayFlagsOpaqueEXT,0xff,o,tmin,d,tmax);
+    while(rayQueryProceedEXT(q)){}
+    if(rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionTriangleEXT)return false;
+    t=rayQueryGetIntersectionTEXT(q,true);return true;
+}
+void main(){
+    uvec2 id=gl_GlobalInvocationID.xy;
+    if(any(greaterThanEqual(id,size)))return;
+    // OpenGL texture convention: y=0 at bottom.
+    vec2 ndc=(vec2(id)+.5)/vec2(size)*2.-1.;
+    vec3 forward=frame.camera[0].xyz,right=frame.camera[1].xyz,up=frame.camera[2].xyz;
+    float nearPlane=frame.camera[0].w,focal=frame.camera[1].w,aspect=frame.camera[2].w,farPlane=frame.camera[3].w;
+    vec3 d=normalize(forward+right*ndc.x*aspect/focal+up*ndc.y/focal);
+    float along=max(dot(d,forward),.001),t=0.,shade=0.,z=0.;
+    if(query(vec3(0),d,nearPlane/along,farPlane/along,t)){
+        z=t*along;
+        vec3 sun=normalize(frame.camera[3].xyz);
+        float epsilon=max(.002,z*.0001),other;
+        // Offset toward the light and toward the viewer to avoid self-hit.
+        shade=query(d*t+sun*epsilon-d*epsilon,sun,epsilon,farPlane,other)?1.:0.;
+    }
+    frame.pixels[id.y*size.x+id.x]=vec2(z,shade);
+}

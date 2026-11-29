@@ -6,6 +6,9 @@
 #include <string_view>
 #include <string>
 #include <vector>
+#ifdef SCALE_EXPERIMENTAL_RT
+#include "rt-shadow-bridge.hpp"
+#endif
 
 enum SurfaceTexture { SkinTexture=32,ClothTexture,LeatherTexture,BrassTexture,FluxTexture,RoofingTexture,TextureCount,NorthSkinTexture=TextureCount,WitnessSkinTexture,WitnessBoneTexture,WitnessToothTexture,TrailSurfaceTexture,WitnessEyeTexture,WitnessMantleTexture,RifleMetalTexture,RifleGlowTexture,RifleGripTexture,RifleLensTexture,SuitWeaveTexture,SuitArmorTexture,SuitRubberTexture,SuitLightTexture,GoblinSkinTexture,GoblinHairTexture,GoblinLeatherTexture,GoblinBronzeTexture,GoblinClothTexture,GoblinAmberTexture,GoblinEyeTexture,DeerFurTexture,FeedingBloodTexture,NorthMaskTexture,NorthMetalTexture,NorthClothTexture,NorthGlowTexture,GateStoneTexture,GateEnergyTexture,GateRuneTexture };
 struct Color { float r,g,b,a=1; };
@@ -88,6 +91,14 @@ class Renderer {
     GraphicsOptions graphics_{};
     int activeBackend_=0; // the engine actually running, never conflated with requested backend
     unsigned postProgram{};
+#ifdef SCALE_EXPERIMENTAL_RT
+    rtbridge::Request rayFrame;
+    const char* rayShader{};
+    unsigned rayMask{};
+    bool rayFailed{},rayOverlay{},rayTranslucent{},rayLogged{};
+    void captureRayMesh(const Mesh&,Vec,double,double,double,double);
+    bool finishRayMask();
+#endif
     int shadowSize=768;
     double shadowRadius=58.0;
     bool scaledScene=false;

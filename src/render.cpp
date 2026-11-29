@@ -9,6 +9,10 @@
 #include <string>
 #include <utility>
 #include <unordered_map>
+#include <cstdlib>
+#ifdef SCALE_EXPERIMENTAL_RT
+#include "rt-shadow-bridge.hpp"
+#endif
 
 namespace {
 using U=unsigned;
@@ -27,7 +31,7 @@ using U64=std::uint64_t;
     X(void,GetProgramInfoLog,U,I,I*,char*) X(void,DeleteProgram,U) X(void,UseProgram,U) \
     X(void,GenVertexArrays,I,U*) X(void,BindVertexArray,U) X(void,DeleteVertexArrays,I,const U*) \
     X(void,GenBuffers,I,U*) X(void,BindBuffer,U,U) X(void,BufferData,U,P,const void*,U) \
-    X(void,BufferSubData,U,P,P,const void*) X(void,DeleteBuffers,I,const U*) X(void,EnableVertexAttribArray,U) \
+    X(void,GetBufferSubData,U,P,P,void*) X(void,BufferSubData,U,P,P,const void*) X(void,DeleteBuffers,I,const U*) X(void,EnableVertexAttribArray,U) \
     X(void,VertexAttribPointer,U,I,U,B,I,const void*) X(void,DrawArrays,U,I,I) X(void,DrawElements,U,I,U,const void*) \
     X(I,GetUniformLocation,U,const char*) X(void,Uniform1i,I,I) X(void,Uniform1f,I,F) \
     X(void,Uniform2f,I,F,F) X(void,Uniform3f,I,F,F,F) X(void,Uniform4fv,I,I,const F*) \
@@ -768,7 +772,8 @@ void main(){
 constexpr const char* postFragment=R"GLSL(#version 330 core
 in vec2 screen;
 out vec4 pixel;
-uniform sampler2D scene,sceneDepth;
+uniform sampler2D scene,sceneDepth,rayMask;
+uniform int rayShadowActive;
 uniform vec2 texel;
 uniform int aa,bloom,occlusion,logDepth,hdr,bloomQuality;
 uniform float exposure,bloomThreshold;
@@ -860,6 +865,14 @@ void main(){
         }
     }
     if(occlusion>0)result*=1.-ambientOcclusion(uv);
+    if(rayShadowActive!=0){
+        vec2 ray=texture(rayMask,uv).rg;
+        float z=depthAt(uv);
+        // Only composite where the ray tracer and raster depth agree.
+        // Protects clipped geometry, HUD-less weapon overlays and sky.
+        if(ray.x>0. && z<farPlane*.999 && abs(ray.x-z)<max(.015,z*.012))
+            result*=1.-ray.y*.30;
+    }
     if(bloom>0){
         vec3 glow=vec3(0);float total=0.;
         // Fixed, bounded screen-space glow; no motion history or blur of the scene.
@@ -1481,6 +1494,9 @@ Renderer::Renderer(const std::filesystem::path& assets) {
     settle();
 }
 Renderer::~Renderer() {
+#ifdef SCALE_EXPERIMENTAL_RT
+    if(rayMask)glDeleteTextures(1,&rayMask);
+#endif
     glDeleteTextures(1,&geology);
     glDeleteTextures(1,&canopyDepth);glDeleteFramebuffers(1,&canopyTarget);
     glDeleteTextures(1,&creatureDepth);glDeleteFramebuffers(1,&creatureTarget);
@@ -1537,6 +1553,9 @@ void Renderer::beginScene(){
     effectiveResolutionPercent_=plan.effectivePercent;
     limitedByDriver_=plan.driverLimited;
     scaledScene=graphics_.resolution!=100 || graphics_.aa || graphics_.bloom || graphics_.occlusion || graphics_.hdr;
+#ifdef SCALE_EXPERIMENTAL_RT
+    if(rayShader&&!rayFailed&&view.detailBody>=.25)scaledScene=true;
+#endif
     if(!scaledScene){
         limitedByDriver_=false;
         effectiveResolutionPercent_=graphics_.resolution;
@@ -1627,6 +1646,14 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
         fence=nullptr;
     }
     view=v;width_=width;height_=height;hud.clear();
+#ifdef SCALE_EXPERIMENTAL_RT
+    rayShader=std::getenv("SCALE_RT_SHADER");
+    rayFrame.vertices.clear();rayOverlay=false;rayTranslucent=false;
+    const auto f=v.forward,r=v.right,u=v.up,s=unit(v.sun);
+    rayFrame.camera={float(f.x),float(f.y),float(f.z),float(v.near),
+        float(r.x),float(r.y),float(r.z),v.fov,float(u.x),float(u.y),float(u.z),
+        float(double(width)/std::max(1,height)),float(s.x),float(s.y),float(s.z),float(v.far)};
+#endif
     canopyActive=false;creatureActive=false;
     beginScene();glClearColor(v.sky.r,v.sky.g,v.sky.b,1);
     glClear(0x4000|0x0100);glEnable(Depth);glDisable(Blend);
@@ -1914,9 +1941,46 @@ void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const 
     }
     state.hasPose=true;
     glBindVertexArray(mesh.vao);
+#ifdef SCALE_EXPERIMENTAL_RT
+    if(rayShader&&!rayFailed&&scaledScene&&view.detailBody>=.25&&!cut&&!rayOverlay&&!rayTranslucent&&!mesh.twoSidedLeaf&&emissive<=0)
+        captureRayMesh(mesh,origin,scale,angle,pitch,gait);
+#endif
     if(mesh.indexBuffer)glDrawElements(Triangles,mesh.vertices,0x1405,nullptr);
     else glDrawArrays(Triangles,0,mesh.vertices);
 }
+#ifdef SCALE_EXPERIMENTAL_RT
+void Renderer::captureRayMesh(const Mesh& mesh,Vec origin,double scale,double yaw,double pitch,double gait){
+    // Initial diagnostic path: only non-indexed opaque draws. No GPU readback
+    // or allocation when the opt-in shader path is absent.
+    if(mesh.indexBuffer||mesh.vertices<=0||mesh.vertices%3||
+       size_t(mesh.vertices)>rtbridge::MaxVertices-rayFrame.vertices.size()/3)return;
+    std::vector<Vertex> local(size_t(mesh.vertices));
+    glBindBuffer(ArrayBuffer,mesh.buffer);
+    glGetBufferSubData(ArrayBuffer,0,P(local.size()*sizeof(Vertex)),local.data());
+    if(glGetError()!=0){rayFailed=true;return;}
+    const Vec relative=origin-view.camera;
+    for(const auto& v:local){
+        const auto p=rtbridge::transform({v.x,v.y,v.z},relative,scale,yaw,pitch,gait);
+        rayFrame.vertices.insert(rayFrame.vertices.end(),{float(p.x),float(p.y),float(p.z)});
+    }
+}
+bool Renderer::finishRayMask(){
+    if(!rayShader||rayFailed||view.detailBody<.25||rayFrame.vertices.empty())return false;
+    std::vector<float> mask;std::string error;
+    if(!rtbridge::shadows(rayFrame,rayShader,mask,error)){
+        rayFailed=true;std::cerr<<"!Scale experimental ray shadows disabled: "<<error<<"\n";return false;
+    }
+    if(!rayMask)glGenTextures(1,&rayMask);
+    glActiveTexture(0x84c7);glBindTexture(Texture,rayMask);
+    glTexImage2D(Texture,0,0x8230,rtbridge::Width,rtbridge::Height,0,0x8227,Float,mask.data());
+    glTexParameteri(Texture,FilterMin,0x2600);glTexParameteri(Texture,FilterMag,0x2600);
+    glTexParameteri(Texture,WrapS,Edge);glTexParameteri(Texture,WrapT,Edge);
+    glActiveTexture(0x84c0);
+    if(glGetError()!=0){rayFailed=true;return false;}
+    if(!rayLogged){std::cerr<<"!Scale: experimental Vulkan ray-shadow composite active (device type in Vulkan log).\n";rayLogged=true;}
+    return true;
+}
+#endif
 void Renderer::glyph(float x,float y,float w,float h,int character,Color tint,bool menu) {
     const int c=std::clamp(character-32,0,95);
     const float u=float(c%16)/16,v=float(c/16)/6;
@@ -1929,10 +1993,17 @@ void Renderer::glyph(float x,float y,float w,float h,int character,Color tint,bo
 }
 void Renderer::rect(float x,float y,float w,float h,Color color){glyph(x,y,w,h,0,color);}
 void Renderer::translucent(bool enabled){
+#ifdef SCALE_EXPERIMENTAL_RT
+    rayTranslucent=enabled;
+#endif
     if(enabled){glEnable(Blend);glBlendFunc(0x0302,0x0303);glDepthMask(0);}
     else {glDepthMask(1);glDisable(Blend);}
 }
-void Renderer::overlay(bool enabled){if(enabled)glDisable(Depth);else glEnable(Depth);}
+void Renderer::overlay(bool enabled){
+#ifdef SCALE_EXPERIMENTAL_RT
+    rayOverlay=enabled;
+#endif
+    if(enabled)glDisable(Depth);else glEnable(Depth);}
 void Renderer::faceCulling(bool enabled){if(enabled)glEnable(CullFace);else glDisable(CullFace);}
 void Renderer::distanceFog(double distance){viewFog=distance;}
 void Renderer::vellum(float x,float y,float w,float h,Color color){
@@ -1973,11 +2044,17 @@ void Renderer::finishHud() {
             glBindFramebuffer(ReadFramebuffer,msTarget);glBindFramebuffer(DrawFramebuffer,sceneTarget);
             glBlitFramebuffer(0,0,sceneWidth,sceneHeight,0,0,sceneWidth,sceneHeight,0x4000|0x0100,0x2600);
         }
-        if(graphics_.aa || graphics_.bloom || graphics_.occlusion || graphics_.hdr || graphics_.resolution!=100){
+        bool rayActive=false;
+#ifdef SCALE_EXPERIMENTAL_RT
+        rayActive=finishRayMask();
+#endif
+        if(rayActive || graphics_.aa || graphics_.bloom || graphics_.occlusion || graphics_.hdr || graphics_.resolution!=100){
             glBindFramebuffer(Framebuffer,0);glViewport(0,0,width_,height_);
             glDisable(Depth);glDisable(Blend);glDisable(CullFace);glUseProgram(postProgram);
             glActiveTexture(0x84c5);glBindTexture(Texture,sceneColor);
             glUniform1i(uni(postProgram,"scene"),5);
+            glUniform1i(uni(postProgram,"rayShadowActive"),rayActive);
+            glUniform1i(uni(postProgram,"rayMask"),7);
             glActiveTexture(0x84c6);glBindTexture(Texture,sceneDepth);
             glUniform1i(uni(postProgram,"sceneDepth"),6);
             glUniform1i(uni(postProgram,"occlusion"),graphics_.occlusion);
@@ -1992,6 +2069,9 @@ void Renderer::finishHud() {
             glUniform1f(uni(postProgram,"bloomThreshold"),std::array<float,5>{.40f,.53f,.66f,.80f,1.f}[graphics_.bloomThreshold]);
             glUniform1i(uni(postProgram,"aa"),!msActive && graphics_.aa>=2?1:graphics_.aa);glUniform1i(uni(postProgram,"bloom"),graphics_.bloom);
             glBindVertexArray(hudVao);glDrawArrays(Triangles,0,3);
+#ifdef SCALE_EXPERIMENTAL_RT
+            if(rayActive){glActiveTexture(0x84c7);glBindTexture(Texture,0);glActiveTexture(0x84c6);}
+#endif
             glBindTexture(Texture,0);glActiveTexture(0x84c5);glBindTexture(Texture,0);glActiveTexture(0x84c0);
         }else{
             glBindFramebuffer(ReadFramebuffer,sceneTarget);
