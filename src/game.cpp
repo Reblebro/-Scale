@@ -3392,8 +3392,16 @@ void Game::previewRay(const std::filesystem::path& path){
     renderer.experimentalMotionTest(true);
     renderer.graphics().resolution=50;
     v.camera={0,2,-5};
+    v.forestLighting=true;
+    renderer.graphics().shadows=2;
+    unsigned borrowedPasses=0;
     auto motionFrame=[&](Vec shift){
-        renderer.start(v,640,360);renderer.faceCulling(false);renderer.draw(f);renderer.draw(w,shift);
+        renderer.start(v,640,360);
+        if(!renderer.beginCanopy(++borrowedPasses))throw std::runtime_error("motion fixture canopy pass unavailable");
+        renderer.shadowTree(w,shift);renderer.endCanopy();
+        if(!renderer.beginCreatureShadow({0,0,4},4))throw std::runtime_error("motion fixture creature pass unavailable");
+        renderer.shadowCreature(w,shift,1,0,0);renderer.endCreatureShadow();
+        renderer.faceCulling(false);renderer.draw(f);renderer.draw(w,shift);
         bool reset=false;auto mv=renderer.experimentalMotionPixels(reset);
         renderer.finishHud();return std::pair{std::move(mv),reset};
     };
@@ -3406,7 +3414,13 @@ void Game::previewRay(const std::filesystem::path& path){
     for(size_t i=0;i<moving.first.size();i+=2){positive+=moving.first[i]>.1f;zero+=std::abs(moving.first[i])<.001f;}
     if(moving.second||!positive||!zero)throw std::runtime_error("camera and object motion did not separate");
     std::cout<<"PASS live motion attachment: camera-moving pixels="<<positive<<" zero pixels="<<zero<<"\n";
-    renderer.experimentalMotionTest(false);
+    std::cout<<"PASS motion attachment survives "<<borrowedPasses*2<<" borrowed shadow passes\n";
+    renderer.experimentalRayEnabled(true);
+    renderer.start(v,640,360);renderer.faceCulling(false);renderer.draw(f);renderer.draw(w);
+    const auto combined=renderer.experimentalCombinedInput();
+    if(!combined)throw std::runtime_error("combined ray and DLSS input had no verified shadow pixels");
+    std::cout<<"PASS real combined input: shadow pixels="<<combined<<"\n";
+    renderer.finishHud();renderer.experimentalMotionTest(false);
 #endif
 }
 #endif

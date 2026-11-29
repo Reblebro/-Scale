@@ -135,6 +135,7 @@ class Renderer {
     double shadowRadius=58.0;
     bool scaledScene=false;
     void beginScene();
+    void restoreScene();
     View view;
     std::array<Light,8> fieldLights{};
     double viewFog{};
@@ -170,6 +171,7 @@ public:
 #ifdef SCALE_EXPERIMENTAL_DLSS
     void experimentalMotionTest(bool enabled){dlssMotionTest=enabled;dlssHistory.clear();dlssHistoryValid=false;}
     std::vector<float> experimentalMotionPixels(bool& reset){return readDLSSMotion(reset);}
+    std::size_t experimentalCombinedInput();
 #endif
 #ifdef SCALE_EXPERIMENTAL_RT
     void experimentalRayEnabled(bool enabled){rayEnabled=enabled;}

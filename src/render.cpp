@@ -1650,7 +1650,7 @@ void Renderer::beginScene(){
         maxTextureSize,maxRenderbufferSize,maxSamples,graphics_.aa);
 #ifdef SCALE_EXPERIMENTAL_DLSS
     dlssFrame=false;dlssJitter={};rayInputMask.clear();dlssShadowPixels=0;
-    dlssRequested=std::getenv("SCALE_DLSS_PROJECT")!=nullptr;
+    dlssRequested=!dlssMotionTest&&std::getenv("SCALE_DLSS_PROJECT")!=nullptr;
     if(dlssRequested&&!dlssFailed&&view.detailBody>=.25){
         dlssgame::Size in;std::string error;
         if(dlssgame::prepare({width_,height_},graphics_.hdr!=0,in,error)&&in.width<=maxTextureSize&&in.height<=maxTextureSize){
@@ -1698,6 +1698,11 @@ void Renderer::beginScene(){
         glGenTextures(1,&sceneDepth);
     }
     glBindFramebuffer(Framebuffer,sceneTarget);
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    // Detach old velocity before changing dimensions or testing completeness.
+    glDrawBuffer(ColorAttachment);
+    glFramebufferTexture2D(Framebuffer,ColorAttachment+1,Texture,0,0);
+#endif
     if(width!=sceneWidth || height!=sceneHeight || sceneHDR!=graphics_.hdr){
         // Only examine GL errors produced by the allocation itself.
         // A prior draw error must not poison framebuffer recovery.
@@ -1761,10 +1766,10 @@ void Renderer::beginScene(){
         glBindFramebuffer(Framebuffer,sceneTarget);
         if(!dlssVelocity)glGenTextures(1,&dlssVelocity);
         if(velocityWidth!=width||velocityHeight!=height){
-            glBindTexture(Texture,dlssVelocity);
+            glActiveTexture(0x84c5);glBindTexture(Texture,dlssVelocity);
             glTexImage2D(Texture,0,0x8814,width,height,0,0x1908,Float,nullptr);
             glTexParameteri(Texture,FilterMin,0x2600);glTexParameteri(Texture,FilterMag,0x2600);
-            glBindTexture(Texture,0);velocityWidth=width;velocityHeight=height;
+            glBindTexture(Texture,0);glActiveTexture(0x84c0);velocityWidth=width;velocityHeight=height;
         }
         glFramebufferTexture2D(Framebuffer,ColorAttachment+1,Texture,dlssVelocity,0);
         if(glCheckFramebufferStatus(Framebuffer)!=Complete){
@@ -1780,6 +1785,21 @@ void Renderer::beginScene(){
     }
 #endif
     glViewport(0,0,width,height);
+}
+
+// Shadow passes only borrow the framebuffer. Do not reallocate targets,
+// negotiate NGX, clear velocity history, or advance the jitter sequence.
+void Renderer::restoreScene(){
+    if(!scaledScene){
+        glBindFramebuffer(Framebuffer,0);glViewport(0,0,width_,height_);return;
+    }
+    glBindFramebuffer(Framebuffer,msActive?msTarget:sceneTarget);
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    if(dlssFrame&&!msActive){
+        const U targets[]={ColorAttachment,ColorAttachment+1};glDrawBuffers(2,targets);
+    }else glDrawBuffer(ColorAttachment);
+#endif
+    glViewport(0,0,sceneWidth,sceneHeight);
 }
 
 void Renderer::start(const View& v,int width,int height,const std::array<Light,8>& lights) {
@@ -1882,7 +1902,7 @@ void Renderer::shadowTree(const Mesh& mesh,Vec origin){
 }
 void Renderer::endCanopy(){
     canopyValid=true;
-    beginScene();
+    restoreScene();
     glActiveTexture(0x84c4);glBindTexture(Texture,canopyDepth);
     glActiveTexture(0x84c0);
     activeField=0;fieldState={};
@@ -1914,7 +1934,7 @@ void Renderer::shadowCreature(const Mesh& mesh,Vec origin,double scale,double he
     else glDrawArrays(Triangles,0,mesh.vertices);
 }
 void Renderer::endCreatureShadow(){
-    beginScene();glActiveTexture(0x84c7);glBindTexture(Texture,creatureDepth);glActiveTexture(0x84c0);
+    restoreScene();glActiveTexture(0x84c7);glBindTexture(Texture,creatureDepth);glActiveTexture(0x84c0);
     activeField=0;fieldState={};
 }
 void Renderer::configureCanopy(unsigned shader){
@@ -2256,6 +2276,18 @@ std::vector<float> Renderer::readDLSSMotion(bool& reset){
     if(dlssMotionTest)std::cout<<"DLSS motion: frame="<<dlssCurrent.frame<<" cameraReset="<<dlssReset<<" ambiguous="<<ambiguous<<" invalid="<<invalid<<" total="<<dlssgame::pixels(in)<<" GLerror="<<error<<"\n";
     dlssPrevious=dlssCurrent;dlssHistoryValid=true;
     return motion;
+}
+std::size_t Renderer::experimentalCombinedInput(){
+    if(!dlssMotionTest||!dlssFrame||!scaledScene||!finishRayMask())return 0;
+    const dlssgame::Size in{sceneWidth,sceneHeight};
+    std::vector<float> color(dlssgame::pixels(in)*4),depth(dlssgame::pixels(in));
+    glBindFramebuffer(ReadFramebuffer,sceneTarget);glReadBuffer(ColorAttachment);
+    glReadPixels(0,0,in.width,in.height,0x1908,Float,color.data());
+    glReadPixels(0,0,in.width,in.height,0x1902,Float,depth.data());
+    if(glGetError()!=0)throw std::runtime_error("combined input read failed");
+    dlssgame::flipRows(color,in,4);dlssgame::flipRows(depth,in,1);
+    return dlssgame::applyRayShadows(color,depth,in,rayInputMask,
+        {int(rtbridge::Width),int(rtbridge::Height)},dlssJitter,view.near,view.far,logarithmicDepth);
 }
 bool Renderer::finishDLSS(){
     if(!dlssFrame||dlssFailed||!scaledScene||dlssMotionTest)return false;

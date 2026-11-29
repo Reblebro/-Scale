@@ -115,6 +115,8 @@ jobs:
           /tmp/scale-worldgen
           SCALE_RT_SHADER="$PWD/experiments/rtx/game-shadow.spv" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./scale-frontier-dlss-experimental --preview-rt /tmp/rt-motion --no-save 2>&1 | tee /tmp/motion.log
           grep -F 'PASS live motion attachment:' /tmp/motion.log
+          grep -F 'PASS motion attachment survives' /tmp/motion.log
+          grep -F 'PASS real combined input:' /tmp/motion.log
       - name: Package separate experimental graphics executable
         run: |
           mkdir -p /tmp/dlss-overlay/experiments/rtx
