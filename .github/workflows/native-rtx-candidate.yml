@@ -93,8 +93,10 @@ jobs:
         run: |
           git init /tmp/scale-ngx
           git -C /tmp/scale-ngx remote add origin https://github.com/NVIDIA/DLSS.git
-          git -C /tmp/scale-ngx sparse-checkout set include
+          git -C /tmp/scale-ngx sparse-checkout set --no-cone '/include/' '/lib/Linux_x86_64/libnvsdk_ngx.a'
           git -C /tmp/scale-ngx fetch --depth=1 --filter=blob:none origin 9981c6350dc58c0ce21f024fd65e31e851c31689
           git -C /tmp/scale-ngx checkout --detach FETCH_HEAD
       - name: Compile real NGX call sites
         run: g++ -std=c++20 -I/tmp/scale-ngx/include -c tests/ngx-sr-compile.cpp -o /tmp/ngx-sr.o
+      - name: Link actual NVIDIA DLSS hardware probe (not executed on CPU CI)
+        run: g++ -std=c++20 -O2 -I/tmp/scale-ngx/include experiments/dlss/ngx-proof.cpp /tmp/scale-ngx/lib/Linux_x86_64/libnvsdk_ngx.a -lvulkan -ldl -pthread -o /tmp/ngx-proof
