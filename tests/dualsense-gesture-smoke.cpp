@@ -128,6 +128,15 @@ int main(){
     pad.sample(true,false,true);
     assert(pad.touchpadClicked());
     pad.sample(true,false,true);assert(!pad.touchpadClicked());
+    // Some drivers delay updating SDL_GetButton until the frame AFTER
+    // the SDL_CONTROLLERBUTTONUP event. Do not confirm twice.
+    buttons[20]=1;pad.sample(true,false,true);
+    pad.beginFrame();
+    pad.buttonEvent(click(platform::ControllerButtonUp,42));
+    pad.sample(true,false,true);
+    assert(pad.touchpadClicked());
+    buttons[20]=0;pad.sample(true,false,true);
+    assert(!pad.touchpadClicked());
     // Focus loss cancels all pending menu gestures.
     pad.beginFrame();
     pad.touchEvent(event(platform::ControllerTouchpadDown,42,0,.5f,.8f));
