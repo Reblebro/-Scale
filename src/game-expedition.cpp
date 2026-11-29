@@ -136,6 +136,7 @@ void Game::fire(){
     const auto terrain=witnessRay(eye,ray,reach);
     if(terrain)obstacle=terrain->distance;
     if(weapon!=PulseRifle)return;
+    if(fireCooldown>0)return;
     if(rifleReloadRemaining>0){message("Rifle is reloading");return;}
     if(rifleLoaded<=0){message("Rifle empty  |  R / Square/X to reload");return;}
     if(bag[PulseRounds]<FullBlock){
@@ -144,6 +145,7 @@ void Game::fire(){
     }
     bag[PulseRounds]-=FullBlock;
     --rifleLoaded;
+    fireCooldown=autoFireEnabled?0.15:0.10;
     recoil=1;
     const double intercept=witnessHit(eye,ray,obstacle);
     const bool absorbed=intercept<obstacle;
@@ -156,7 +158,7 @@ void Game::fire(){
     }
     double guardStop;const int guardID=goblinTarget(eye,ray,obstacle,guardStop);
     double stop=guardStop;
-    const int damage=85;
+    const int damage=85+25*damageLevel;
     if(level>=0 && wildlife(family,level).hit(eye,ray,guardStop,stop,damage))message("Crawler down");
     else if(guardID>=0 && guardStop<obstacle){
         auto& guard=guards[guardID];
@@ -196,6 +198,14 @@ void Game::makeExpeditionModels(){
     rifleart::build(longGun,rifleOptic,accent,lens);
     sightModel.upload(rifleOptic);rifleGlow.upload(accent);rifleLens.upload(lens);
     rifle.upload(longGun);
+    // Physical North terminal monitor, permanently mounted on the home block.
+    Geometry terminal;
+    terminal.box({-.34,0,-.08},{.34,.55,.08},NorthMetalTexture,{.10f,.08f,.15f});
+    terminal.box({-.29,.07,-.102},{.29,.48,-.082},NorthGlowTexture,{.35f,.07f,.62f});
+    for(int i=0;i<4;++i)
+        terminal.box({-.25+i*.14,.02,-.115},{-.18+i*.14,.048,-.09},
+                     NorthGlowTexture,{.77f,.20f,.97f});
+    northScreen.upload(terminal);
     witnessHead(witnessFace.geometry,&witnessJaw.geometry);
     for(auto* part:{&witnessFace,&witnessJaw})for(auto& v:part->geometry.points){
         const auto p=cranialCant({v.x,v.y,v.z}),n=cranialCant({v.nx,v.ny,v.nz});
@@ -1241,6 +1251,7 @@ void Game::drawNorth(const View& view){
         // Never turn North into a camera-facing card, even during state refresh.
         const double heading=northHome && *northHome==cell?northHeading:0.0;
         renderer.draw(northModels[lod],here,1,heading);
+        renderer.draw(northScreen,cell.v()+Vec{.5,1.02,.5},1,0);
     }
 }
 
