@@ -1,6 +1,6 @@
-# !Scale gamepad controls | Xbox and PS5 DualSense (v0.8.20)
+# !Scale gamepad controls | Xbox and PS5 DualSense (v0.8.21)
 
-SDL2 maps the Xbox and DualSense face-button positions to the same game commands.
+SDL2 maps the Xbox and DualSense face-button positions to the same game commands. Sprint (Control/L3) arms on a press and automatically disengages when movement stops. Repeated sprint presses while moving do not disable it. Joystick look sensitivity is independently adjustable in Settings.
 
 | Gameplay | Xbox controller | PS5 DualSense |
 |---|---|---|
