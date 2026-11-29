@@ -1,0 +1,30 @@
+name: Native RTX and temporal candidate
+on:
+  push:
+    branches: [seth-main/native-rtx-dlss]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools
+      - name: Temporal motion and existing DLSS contract
+        run: |
+          g++ -std=c++20 -O2 tests/temporal-motion-smoke.cpp -o /tmp/temporal && /tmp/temporal
+          g++ -std=c++20 -O2 tests/dlss-contract-smoke.cpp -o /tmp/dlss && /tmp/dlss
+      - name: Compile and validate native ray-query shader and executable
+        run: |
+          glslangValidator --target-env vulkan1.2 -V experiments/rtx/ray-query.comp -o /tmp/ray.spv
+          spirv-val --target-env vulkan1.2 /tmp/ray.spv
+          g++ -std=c++20 -O2 experiments/rtx/ray-query.cpp -lvulkan -o /tmp/ray-proof
+      - name: Dispatch on available Vulkan ICD
+        run: |
+          set +e
+          /tmp/ray-proof /tmp/ray.spv
+          code=$?
+          set -e
+          if [ "$code" = 77 ]; then echo 'No RT-capable ICD: runtime test skipped, compile verified'; elif [ "$code" != 0 ]; then exit "$code"; fi
