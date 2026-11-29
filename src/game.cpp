@@ -2289,10 +2289,11 @@ void Game::drawHud(){
         if(territoryReady){
             // Prioritize settlements in front of the player. The very nearest
             // outpost may be behind the camera while the citadel is visible.
-            int closest=0;double best=1e30;
+            int closest=territoryOrder[0];double best=1e30;
             const Vec forward{std::sin(yaw),0,-std::cos(yaw)};
-            for(int village=0;village<std::min(territoryBuildStage,
-                    settlement::Territories::VillageCount);village++){
+            for(int stage=0;stage<std::min(territoryBuildStage,
+                    settlement::Territories::VillageCount);stage++){
+                const int village=territoryOrder[stage];
                 const Vec d=settlement::Territories::chest(village,*world.seed,territoryFocus)-feet;
                 const double distance=std::hypot(d.x,d.z);
                 const double score=distance*(d.x*forward.x+d.z*forward.z<0?3.25:1.0);
