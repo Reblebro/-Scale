@@ -100,27 +100,32 @@ struct Probe{
     void barrier(VkPipelineStageFlags src,VkAccessFlags write,VkPipelineStageFlags dst,VkAccessFlags read){
         VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};b.srcAccessMask=write;b.dstAccessMask=read;vkCmdPipelineBarrier(cmd,src,dst,0,1,&b,0,nullptr,0,nullptr);
     }
-    VkAccelerationStructureKHR build(VkAccelerationStructureTypeKHR type,const VkAccelerationStructureGeometryKHR& geom){
+    VkAccelerationStructureKHR build(VkAccelerationStructureTypeKHR type,const VkAccelerationStructureGeometryKHR& geom,uint32_t count=1){
         VkAccelerationStructureBuildGeometryInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
         info.type=type;info.flags=VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;info.mode=VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;info.geometryCount=1;info.pGeometries=&geom;
-        uint32_t count=1;VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+        VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
         sizesAS(dev,VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,&info,&count,&sizes);
         auto backing=buffer(sizes.accelerationStructureSize,VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         VkAccelerationStructureCreateInfoKHR ci{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};ci.buffer=backing.handle;ci.size=sizes.accelerationStructureSize;ci.type=type;
         VkAccelerationStructureKHR as{};check(createAS(dev,&ci,nullptr,&as),"create AS");structures.push_back(as);
         auto scratch=buffer(sizes.buildScratchSize+scratchAlignment,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         info.dstAccelerationStructure=as;info.scratchData.deviceAddress=(scratch.address+scratchAlignment-1)&~(scratchAlignment-1);
-        VkAccelerationStructureBuildRangeInfoKHR range{};range.primitiveCount=1;const VkAccelerationStructureBuildRangeInfoKHR* ranges[]={&range};buildAS(cmd,1,&info,ranges);
+        VkAccelerationStructureBuildRangeInfoKHR range{};range.primitiveCount=count;const VkAccelerationStructureBuildRangeInfoKHR* ranges[]={&range};buildAS(cmd,1,&info,ranges);
         return as;
     }
-    void execute(const char* path){
+    void execute(const char* path,const char* imagePath=nullptr){
         constexpr auto host=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
         constexpr auto input=VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-        const float triangle[]={-1,-1,0,1,-1,0,0,1,0};auto vertex=buffer(sizeof(triangle),input,host,triangle);
+        const float triangle[]={-1,-1,0,1,-1,0,0,1,0};
+        // Two ground triangles and two wall triangles, shared by primary and shadow queries.
+        const float scene[]={-12,0,-2,12,0,-2,12,0,15, -12,0,-2,12,0,15,-12,0,15,
+            -.8f,0,4,.8f,0,4,.8f,2,4, -.8f,0,4,.8f,2,4,-.8f,2,4};
+        const uint32_t triangles=imagePath?4:1;
+        auto vertex=buffer(imagePath?sizeof(scene):sizeof(triangle),input,host,imagePath?scene:triangle);
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;check(vkBeginCommandBuffer(cmd,&begin),"begin");
         VkAccelerationStructureGeometryKHR geom{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};geom.geometryType=VK_GEOMETRY_TYPE_TRIANGLES_KHR;geom.flags=VK_GEOMETRY_OPAQUE_BIT_KHR;
-        auto& tr=geom.geometry.triangles;tr.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;tr.vertexFormat=VK_FORMAT_R32G32B32_SFLOAT;tr.vertexData.deviceAddress=vertex.address;tr.vertexStride=12;tr.maxVertex=2;tr.indexType=VK_INDEX_TYPE_NONE_KHR;
-        auto blas=build(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,geom);
+        auto& tr=geom.geometry.triangles;tr.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;tr.vertexFormat=VK_FORMAT_R32G32B32_SFLOAT;tr.vertexData.deviceAddress=vertex.address;tr.vertexStride=12;tr.maxVertex=triangles*3-1;tr.indexType=VK_INDEX_TYPE_NONE_KHR;
+        auto blas=build(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,geom,triangles);
         barrier(VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
         VkAccelerationStructureDeviceAddressInfoKHR ai{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};ai.accelerationStructure=blas;
         VkAccelerationStructureInstanceKHR inst{};inst.transform.matrix[0][0]=inst.transform.matrix[1][1]=inst.transform.matrix[2][2]=1;inst.mask=0xff;inst.flags=VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;inst.accelerationStructureReference=addressAS(dev,&ai);
@@ -128,30 +133,44 @@ struct Probe{
         VkAccelerationStructureGeometryKHR ig{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};ig.geometryType=VK_GEOMETRY_TYPE_INSTANCES_KHR;ig.geometry.instances.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;ig.geometry.instances.data.deviceAddress=instanceData.address;
         auto tlas=build(VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,ig);
         barrier(VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
-        const uint32_t sentinel[]={99,99};auto output=buffer(sizeof(sentinel),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,host,sentinel);
+        constexpr uint32_t width=320,height=180;
+        std::vector<uint32_t> result(imagePath?width*height:2,0xdeadbeefu);
+        const VkDeviceSize outputBytes=result.size()*sizeof(uint32_t);
+        auto output=buffer(outputBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,host,result.data());
         VkDescriptorSetLayoutBinding bindings[2]={{0,VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},{1,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr}};
         VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};lc.bindingCount=2;lc.pBindings=bindings;check(vkCreateDescriptorSetLayout(dev,&lc,nullptr,&layout),"layout");
         VkDescriptorPoolSize counts[2]={{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1}};
         VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};dp.maxSets=1;dp.poolSizeCount=2;dp.pPoolSizes=counts;check(vkCreateDescriptorPool(dev,&dp,nullptr,&descriptors),"pool");
         VkDescriptorSetAllocateInfo da{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};da.descriptorPool=descriptors;da.descriptorSetCount=1;da.pSetLayouts=&layout;VkDescriptorSet set{};check(vkAllocateDescriptorSets(dev,&da,&set),"set");
         VkWriteDescriptorSetAccelerationStructureKHR aw{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};aw.accelerationStructureCount=1;aw.pAccelerationStructures=&tlas;
-        VkDescriptorBufferInfo db{output.handle,0,sizeof(sentinel)};
+        VkDescriptorBufferInfo db{output.handle,0,outputBytes};
         VkWriteDescriptorSet writes[2]{};for(uint32_t i=0;i<2;i++){writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;writes[i].dstSet=set;writes[i].dstBinding=i;writes[i].descriptorCount=1;}writes[0].descriptorType=VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;writes[0].pNext=&aw;writes[1].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;writes[1].pBufferInfo=&db;vkUpdateDescriptorSets(dev,2,writes,0,nullptr);
         VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};pl.setLayoutCount=1;pl.pSetLayouts=&layout;check(vkCreatePipelineLayout(dev,&pl,nullptr,&pipelineLayout),"pipeline layout");
         std::ifstream file(path,std::ios::binary|std::ios::ate);if(!file)throw std::runtime_error("shader file missing");auto bytes=file.tellg();if(bytes<=0||bytes>1024*1024||bytes%4)throw std::runtime_error("bad shader size");
         std::vector<uint32_t> words(size_t(bytes)/4);file.seekg(0);if(!file.read(reinterpret_cast<char*>(words.data()),bytes))throw std::runtime_error("shader read");
         VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};sm.codeSize=size_t(bytes);sm.pCode=words.data();check(vkCreateShaderModule(dev,&sm,nullptr,&shader),"shader");
         VkComputePipelineCreateInfo cp{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};cp.layout=pipelineLayout;cp.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;cp.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT;cp.stage.module=shader;cp.stage.pName="main";check(vkCreateComputePipelines(dev,VK_NULL_HANDLE,1,&cp,nullptr,&pipeline),"compute pipeline");
-        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipelineLayout,0,1,&set,0,nullptr);vkCmdDispatch(cmd,1,1,1);
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipelineLayout,0,1,&set,0,nullptr);vkCmdDispatch(cmd,imagePath?(width+7)/8:1,imagePath?(height+7)/8:1,1);
         barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
         check(vkEndCommandBuffer(cmd),"end");VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;check(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE),"submit");check(vkQueueWaitIdle(queue),"wait");
-        void* map{};check(vkMapMemory(dev,output.mem,0,sizeof(sentinel),0,&map),"readback");uint32_t result[2];std::memcpy(result,map,sizeof(result));vkUnmapMemory(dev,output.mem);
-        if(result[0]!=1||result[1]!=0)throw std::runtime_error("ray hit/miss oracle mismatch");
-        std::cout<<"PASS: native Vulkan BLAS/TLAS ray query GPU/ICD dispatch hit=1 miss=0 (not gameplay RTX)\n";
+        void* map{};check(vkMapMemory(dev,output.mem,0,outputBytes,0,&map),"readback");std::memcpy(result.data(),map,size_t(outputBytes));vkUnmapMemory(dev,output.mem);
+        if(!imagePath){
+            if(result[0]!=1||result[1]!=0)throw std::runtime_error("ray hit/miss oracle mismatch");
+            std::cout<<"PASS: native Vulkan BLAS/TLAS ray query GPU/ICD dispatch hit=1 miss=0 (not gameplay RTX)\n";
+            return;
+        }
+        const auto count=[&](uint32_t c){return std::count(result.begin(),result.end(),c);};
+        auto sky=count(0x799dc9u),lit=count(0x75a645u),shadow=count(0x283818u),wall=count(0xb99b81u);
+        if(sky==0||lit==0||shadow==0||wall==0||sky+lit+shadow+wall!=result.size())
+            throw std::runtime_error("ray image lacks expected primary/shadow categories");
+        std::ofstream ppm(imagePath,std::ios::binary);ppm<<"P6\n"<<width<<" "<<height<<"\n255\n";
+        for(uint32_t color:result){const unsigned char bytes[]={static_cast<unsigned char>(color>>16),static_cast<unsigned char>(color>>8),static_cast<unsigned char>(color)};ppm.write(reinterpret_cast<const char*>(bytes),3);}
+        if(!ppm)throw std::runtime_error("image write failed");
+        std::cout<<"PASS: native ray image sky="<<sky<<" lit="<<lit<<" shadow="<<shadow<<" wall="<<wall<<"\n";
     }
 };
 int main(int argc,char** argv){
-    if(argc!=2){std::cerr<<"usage: scale-ray-proof shader.spv\n";return 2;}
-    try{Probe p;if(!p.init()){std::cout<<"SKIP: no Vulkan 1.2 device with acceleration structure, ray query and buffer address features\n";return 77;}p.execute(argv[1]);return 0;}
+    if(argc!=2&&argc!=3){std::cerr<<"usage: scale-ray-proof shader.spv [ray-image.ppm]\n";return 2;}
+    try{Probe p;if(!p.init()){std::cout<<"SKIP: no Vulkan 1.2 device with acceleration structure, ray query and buffer address features\n";return 77;}p.execute(argv[1],argc==3?argv[2]:nullptr);return 0;}
     catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;}
 }

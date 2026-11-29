@@ -20,6 +20,8 @@ jobs:
         run: |
           glslangValidator --target-env vulkan1.2 -V experiments/rtx/ray-query.comp -o /tmp/ray.spv
           spirv-val --target-env vulkan1.2 /tmp/ray.spv
+          glslangValidator --target-env vulkan1.2 -V experiments/rtx/ray-image.comp -o /tmp/image.spv
+          spirv-val --target-env vulkan1.2 /tmp/image.spv
           g++ -std=c++20 -O2 experiments/rtx/ray-query.cpp -lvulkan -o /tmp/ray-proof
       - name: Dispatch on available Vulkan ICD
         run: |
@@ -27,4 +29,10 @@ jobs:
           /tmp/ray-proof /tmp/ray.spv
           code=$?
           set -e
-          if [ "$code" = 77 ]; then echo 'No RT-capable ICD: runtime test skipped, compile verified'; elif [ "$code" != 0 ]; then exit "$code"; fi
+          if [ "$code" = 77 ]; then echo 'No RT-capable ICD: runtime test skipped, compile verified'; elif [ "$code" != 0 ]; then exit "$code"; else /tmp/ray-proof /tmp/image.spv /tmp/ray-image.ppm; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-ray-image
+          path: /tmp/ray-image.ppm
+          if-no-files-found: ignore
