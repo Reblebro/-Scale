@@ -89,7 +89,7 @@ class Game {
     std::array<Mesh,4> elfModels;
     struct GroveMesh {Mesh full,proxy;};
     std::array<GroveMesh,4> villageGrove;
-    Mesh hostileModel,hostileProxy,villagePath,sidearm,rifle,sightModel,rifleGlow,rifleLens,roundModel,flashModel,parentScenery;
+    Mesh hostileModel,hostileProxy,villagePath,rifle,sightModel,rifleGlow,rifleLens,roundModel,flashModel,parentScenery;
     std::array<Mesh,2> northModels;
     std::array<northart::Rig,2> northRigs;
     Geometry northPosed;
@@ -134,7 +134,7 @@ class Game {
     void updateMicroDistrict();
     std::array<settlement::Guard,GuardSites*settlement::GuardClasses> guards;
     // The predator can be defeated, but returns after a concealed cooldown.
-    static constexpr int WitnessMaxHealth=200;
+    static constexpr int WitnessMaxHealth=1800;
     int witnessHealth=WitnessMaxHealth;
     // Death-to-respawn seconds; world-independent, advanced only by simulation dt.
     double witnessRespawnLeft=0, witnessRespawnRetry=0;
@@ -246,7 +246,7 @@ class Game {
     double footstepDistance{};
     unsigned footstepAlternation{};
     Vec smoothInput{};
-    int weapon=PulsePistol;
+    int weapon=PulseRifle;
     static constexpr int RifleMagazineCapacity=12;
     int rifleLoaded=RifleMagazineCapacity;
     double rifleReloadRemaining{};
