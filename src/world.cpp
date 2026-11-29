@@ -17,7 +17,7 @@ constexpr std::array names={"Air","Grass","Dirt","Stone","Copper ore","Iron ore"
     "Timber","Leaves","Clay","Camp tile","Sand","Quartz","Water","Barrier","Stone pick","Kiln",
     "Copper","Iron","Coil","Crank","Magnet","Generator","Cable","Lamp","Switch","Terminal",
     "Enamel","Steel","Copper crystal","Iron crystal","Iron pick","Quarry","North","Machine Crafter",
-    "Pulse Pistol","Pulse Rounds","Quartz Sight","Wearable Battery","Door","Chair","Lantern","Plank","Roof Tile",
+    "Retired Pistol","Pulse Rounds","Quartz Sight","Wearable Battery","Door","Chair","Lantern","Plank","Roof Tile",
     "Open Door","Sloped Plank","Sloped Tile","Prism Press","Pulse Crystal","Pick Tempering","Pulse Rifle","Resource Generator","House Builder","Meadow Gate","Quartz Gate","Crank Generator","Solar Panel"};
 int address(Cell c) { c=c-parent(c)*4; return c.x+4*(c.y+4*c.z); }
 }
