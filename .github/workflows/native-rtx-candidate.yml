@@ -50,3 +50,18 @@ jobs:
         run: |
           sh experiments/rtx/build-game.sh
           ./scale-frontier-rt-experimental --version
+  ngx-sdk-compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libvulkan-dev
+      - name: Fetch pinned official NVIDIA SDK headers only
+        run: |
+          git init /tmp/scale-ngx
+          git -C /tmp/scale-ngx remote add origin https://github.com/NVIDIA/DLSS.git
+          git -C /tmp/scale-ngx sparse-checkout set include
+          git -C /tmp/scale-ngx fetch --depth=1 --filter=blob:none origin 9981c6350dc58c0ce21f024fd65e31e851c31689
+          git -C /tmp/scale-ngx checkout --detach FETCH_HEAD
+      - name: Compile real NGX call sites
+        run: g++ -std=c++20 -I/tmp/scale-ngx/include -c tests/ngx-sr-compile.cpp -o /tmp/ngx-sr.o
