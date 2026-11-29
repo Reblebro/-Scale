@@ -10,6 +10,8 @@ class GameplayUpgradeContracts(unittest.TestCase):
         self.assertIn("bag[PulsePistol]=0;weapon=PulseRifle;",game)
         self.assertIn("bag[PulseRounds]=12*FullBlock;",game)
         self.assertNotIn("sidearm.upload(",view)
+        self.assertNotIn("pulseSidearm",get("src/expedition.cpp"))
+        self.assertIn("pulseProjectile(round,flash)",view)
         self.assertNotIn("renderer.draw(rifleEquipped?rifle:sidearm",view)
     def test_boss_survival_and_rifle_upgrades(self):
         header=get("src/game.hpp");game=get("src/game.cpp");shoot=get("src/game-expedition.cpp")

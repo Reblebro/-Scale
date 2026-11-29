@@ -179,7 +179,7 @@ void Game::fire(){
 
 void Game::makeExpeditionModels(){
     makeHorrorModels();
-    Geometry enemy,proxy,weapon,optic,round,flash,longGun;
+    Geometry enemy,proxy,round,flash,longGun;
     expedition::humanoid(enemy,false,0);hostileModel.upload(enemy);
     proxy.box({-0.23,0.41,-0.17},{0.23,1.19,0.16},ClothTexture,{0.43f,0.32f,0.56f});
     proxy.stone({0,1.43,0.03},0.17,SkinTexture,{0.73f,0.80f,0.53f},3,6);
@@ -192,7 +192,7 @@ void Game::makeExpeditionModels(){
     for(int i=0;i<int(elfModels.size());i++){
         Geometry elf;expedition::humanoid(elf,true,i);elfModels[i].upload(elf);
     }
-    expedition::pulseSidearm(weapon,optic,round,flash);
+    expedition::pulseProjectile(round,flash);
     // The integrated optic is a permanent part of the rifle view model.
     Geometry rifleOptic,accent,lens;
     rifleart::build(longGun,rifleOptic,accent,lens);
@@ -218,7 +218,7 @@ void Game::makeExpeditionModels(){
         witnessSkins[i].build(i!=0);
         northRigs[i].build(i!=0);northRigs[i].pose(northPosed,0,0,0,true,true);northModels[i].uploadIndexed(northPosed,northRigs[i].indices);
     }
-    // Legacy helper still supplies projectile meshes, not a playable pistol.
+    // Only a projectile and muzzle flash are built. No pistol geometry remains.
     roundModel.upload(round);flashModel.upload(flash);
 }
 
