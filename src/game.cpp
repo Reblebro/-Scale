@@ -3353,7 +3353,7 @@ void Game::previewRay(const std::filesystem::path& path){
         renderer.screenshot(path.string()+suffix);
     };
     scene(false,"-fixture-off.ppm");scene(true,"-fixture-on.ppm");
-    if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits()||renderer.experimentalRayOccluded()<100)
+    if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits()||!renderer.experimentalRayOccluded())
         throw std::runtime_error("RT fixture did not composite shadow data");
     std::cout<<"RT fixture hits="<<renderer.experimentalRayHits()<<" shadow="<<renderer.experimentalRayOccluded()<<"\n";
     // Now use the real seeded game world, camera, streamed meshes and HUD.

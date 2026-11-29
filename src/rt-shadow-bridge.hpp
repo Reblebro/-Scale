@@ -23,5 +23,6 @@ inline Vec transform(Vec local,Vec relative,double scale,double yaw,double pitch
     Vec tilted{local.x,cp*local.y+sp*local.z,-sp*local.y+cp*local.z};
     return relative+Vec{cy*tilted.x+sy*tilted.z,tilted.y,-sy*tilted.x+cy*tilted.z}*scale;
 }
-bool shadows(const Request&,const char* shader,std::vector<float>& result,std::string& error);
+struct Stats {std::uint64_t builds{},reuses{};};
+bool shadows(const Request&,const char* shader,std::vector<float>& result,std::string& error,Stats* stats=nullptr);
 }
