@@ -47,6 +47,47 @@ std::filesystem::path executableDirectory(){
     return std::filesystem::canonical("/proc/self/exe").parent_path();
 #endif
 }
+// Normal double-click startup is update-aware on both platforms, even when
+// the player opens the executable instead of the Play-!Scale launcher.
+// Test/diagnostic CLI invocations keep working directly with no network.
+// The launcher sets SCALE_UPDATER_LAUNCHER while running the chosen game;
+// that marker prevents recursion and keeps all activation outside the game.
+int delegateDefaultLaunchToUpdater(int argc) {
+    if(argc!=1 || std::getenv("SCALE_UPDATER_LAUNCHER") ||
+       std::getenv("SCALE_DISABLE_UPDATE_CHECKS") ||
+       std::getenv("SteamAppId") || std::getenv("SteamGameId"))return -1;
+    auto root=executableDirectory();
+    if(root.parent_path().filename()=="versions" &&
+       root.parent_path().parent_path().filename()==".scale-updates")
+        root=root.parent_path().parent_path().parent_path();
+#ifdef _WIN32
+    const auto script=root/"updater"/"Scale-Updater.ps1";
+    if(!std::filesystem::is_regular_file(script))return -1;
+    // File paths on Windows cannot contain literal double quotes. Avoid cmd.exe
+    // and shell interpolation; keep the PowerShell runner hidden on double-click.
+    std::wstring command=L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""+
+        script.wstring()+L"\" -Root \""+root.wstring()+L"\" -Launch";
+    STARTUPINFOW startup{};startup.cb=sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if(!CreateProcessW(nullptr,command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,
+                       nullptr,root.c_str(),&startup,&process))return -1;
+    CloseHandle(process.hThread);
+    const DWORD waited=WaitForSingleObject(process.hProcess,INFINITE);
+    DWORD code=1;
+    if(waited!=WAIT_OBJECT_0 || !GetExitCodeProcess(process.hProcess,&code))code=1;
+    CloseHandle(process.hProcess);
+    return static_cast<int>(code);
+#else
+    const auto script=root/"Play-!Scale.sh";
+    if(!std::filesystem::is_regular_file(script))return -1;
+    // exec preserves the original process lifetime and sends normal launches
+    // through the stable-only updater. The launcher holds the save/session lock.
+    const auto path=script.string();
+    execl("/bin/sh","sh",path.c_str(),static_cast<char*>(nullptr));
+    return -1;  // No launcher or exec failure: never prevent local gameplay.
+#endif
+}
+
 // Menu-only update discovery. A different process may download and validate
 // published STABLE releases. It must never activate a new executable or
 // snapshot saves while this process is running (including at the menu).
@@ -301,6 +342,10 @@ std::filesystem::path defaultSave() {
 }
 
 int main(int argc,char* argv[]) {
+    if(argc==1){
+        const int delegated=delegateDefaultLaunchToUpdater(argc);
+        if(delegated>=0)return delegated;
+    }
     for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--version"){
         std::cout << "!Scale " << scaleversion::Current << '\n';
         return 0;

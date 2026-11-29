@@ -78,7 +78,7 @@ cd -- "$ROOT"
 # Keep the launcher alive only to detect a quick failure in a freshly
 # activated version. The game itself never waits for network or extraction.
 START_TIME=$(date +%s)
-if "$GAME" "$@" 9>&-; then
+if SCALE_UPDATER_LAUNCHER=1 "$GAME" "$@" 9>&-; then
     RESULT=0
 else
     RESULT=$?
