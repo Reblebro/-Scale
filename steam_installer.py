@@ -163,7 +163,8 @@ def inspect_zip(archive: Path, platform: str, expected_tag: str | None) -> str:
             p = PurePosixPath(name)
             parts = name.split('/')
             if (not name or name.startswith('/') or '\\' in name or '\x00' in name
-                    or any(part in ('', '.', '..') for part in parts[:-1])
+                    or any(part in ('.', '..') or (part == '' and pos != len(parts) - 1)
+                           for pos, part in enumerate(parts))
                     or any(':' in part or part.endswith((' ', '.')) for part in p.parts)
                     or (len(p.parts) == 1 and p.parts[0].endswith((':', ' ')))):
                 raise InstallError('Unsafe archive member: ' + name)
