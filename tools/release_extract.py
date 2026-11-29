@@ -72,6 +72,28 @@ def main() -> None:
     source = source[:start] + field + source[stop:]
     shader_file.write_text(source, encoding="utf-8")
 
+    # GitHub normalizes leading punctuation in uploaded Release asset names.
+    # Keep support for legacy !Scale names, but prefer the actual Scale names.
+    windows_updater = ROOT / "updater/Scale-Updater.ps1"
+    win = windows_updater.read_text(encoding="utf-8")
+    old_win = '$names = @("!Scale-$tag-Windows-x64-update.zip", "!Scale-$tag-Windows-x64.zip")'
+    new_win = ('$names = @("Scale-$tag-Windows-x64-update.zip", "Scale-$tag-Windows-x64.zip", '
+               '"!Scale-$tag-Windows-x64-update.zip", "!Scale-$tag-Windows-x64.zip")')
+    if win.count(old_win) != 1:
+        raise SystemExit("Unexpected Windows updater asset matching code")
+    windows_updater.write_text(win.replace(old_win, new_win), encoding="utf-8")
+
+    linux_updater = ROOT / "updater/scale_update.py"
+    lin = linux_updater.read_text(encoding="utf-8")
+    old_lin = '    expected = (platform_asset(latest, platform, "-update"), platform_asset(latest, platform))'
+    new_lin = (
+        '    legacy_names = (platform_asset(latest, platform, "-update"), platform_asset(latest, platform))\n'
+        '    expected = tuple(name.removeprefix("!") for name in legacy_names) + legacy_names'
+    )
+    if lin.count(old_lin) != 1:
+        raise SystemExit("Unexpected Python updater asset matching code")
+    linux_updater.write_text(lin.replace(old_lin, new_lin), encoding="utf-8")
+
     version_text = (ROOT / "src/scale-version.hpp").read_text(encoding="utf-8")
     if "0.7.20" not in version_text:
         raise SystemExit("Game version header does not identify v0.7.20")
