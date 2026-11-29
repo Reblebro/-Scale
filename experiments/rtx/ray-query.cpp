@@ -26,6 +26,9 @@ struct Probe{
     // Retain an exact geometry snapshot and the bound output for repeated
     // frames. The camera constants may change without rebuilding the scene.
     std::vector<float> cachedVertices;
+    std::vector<size_t> cachedEnds;
+    struct Block {std::vector<float> vertices;std::vector<Buffer> memory;VkAccelerationStructureKHR as{};bool used{};};
+    std::vector<Block> blocks;
     std::string cachedShader;
     Buffer cachedOutput{};
     VkDescriptorSet cachedSet{};
@@ -67,6 +70,11 @@ struct Probe{
         barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
         submit();readMask(cachedOutput,mask);++stats.reuses;
     }
+    void freeBlock(Block& block){
+        if(block.as)destroyAS(dev,block.as,nullptr);
+        for(auto b:block.memory){if(b.handle)vkDestroyBuffer(dev,b.handle,nullptr);if(b.mem)vkFreeMemory(dev,b.mem,nullptr);}
+        block.as={};block.memory.clear();
+    }
     void clearFrame(){
         if(dev){vkDeviceWaitIdle(dev);
             if(pipeline)vkDestroyPipeline(dev,pipeline,nullptr);
@@ -77,13 +85,13 @@ struct Probe{
             if(pool)vkResetCommandPool(dev,pool,0);
             for(auto it=structures.rbegin();it!=structures.rend();++it)destroyAS(dev,*it,nullptr);
             for(auto b:buffers){if(b.handle)vkDestroyBuffer(dev,b.handle,nullptr);if(b.mem)vkFreeMemory(dev,b.mem,nullptr);}
-            structures.clear();buffers.clear();cachedVertices.clear();cachedShader.clear();cachedOutput={};cachedSet={};
+            structures.clear();buffers.clear();cachedVertices.clear();cachedEnds.clear();cachedShader.clear();cachedOutput={};cachedSet={};
             pipeline={};shader={};pipelineLayout={};descriptors={};layout={};
         }
     }
     ~Probe(){
         clearFrame();
-        if(dev){if(pool)vkDestroyCommandPool(dev,pool,nullptr);vkDestroyDevice(dev,nullptr);}
+        if(dev){for(auto& b:blocks)freeBlock(b);blocks.clear();if(pool)vkDestroyCommandPool(dev,pool,nullptr);vkDestroyDevice(dev,nullptr);}
         if(instance)vkDestroyInstance(instance,nullptr);
     }
     bool init(){
@@ -165,8 +173,33 @@ struct Probe{
         VkAccelerationStructureBuildRangeInfoKHR range{};range.primitiveCount=count;const VkAccelerationStructureBuildRangeInfoKHR* ranges[]={&range};buildAS(cmd,1,&info,ranges);
         return as;
     }
+    VkAccelerationStructureKHR makeBlock(const float* vertices,size_t count,bool cache){
+        constexpr auto host=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        constexpr auto input=VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        if(cache){
+            for(auto& b:blocks)if(b.vertices.size()==count&&std::equal(b.vertices.begin(),b.vertices.end(),vertices)){
+                b.used=true;++stats.blockReuses;return b.as;
+            }
+        }
+        // Vertex, AS backing and scratch remain owned by the frame until
+        // successfully transferred into a cache record.
+        const size_t first=buffers.size();
+        auto vertex=buffer(count*sizeof(float),input,host,vertices);
+        VkAccelerationStructureGeometryKHR geom{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+        geom.geometryType=VK_GEOMETRY_TYPE_TRIANGLES_KHR;geom.flags=VK_GEOMETRY_OPAQUE_BIT_KHR;
+        auto& tr=geom.geometry.triangles;tr.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+        tr.vertexFormat=VK_FORMAT_R32G32B32_SFLOAT;tr.vertexData.deviceAddress=vertex.address;tr.vertexStride=12;
+        tr.maxVertex=static_cast<uint32_t>(count/3-1);tr.indexType=VK_INDEX_TYPE_NONE_KHR;
+        auto as=build(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,geom,static_cast<uint32_t>(count/9));
+        if(cache){
+            Block block;block.vertices.assign(vertices,vertices+count);
+            block.memory.assign(buffers.begin()+first,buffers.end());block.as=as;block.used=true;
+            blocks.push_back(std::move(block));buffers.resize(first);structures.pop_back();++stats.blockBuilds;
+        }
+        return as;
+    }
     void execute(const char* path,const char* imagePath=nullptr,const rtbridge::Request* request=nullptr,std::vector<float>* mask=nullptr){
-        if(request&&cachedSet&&cachedShader==path&&cachedVertices==request->vertices){
+        if(request&&cachedSet&&cachedShader==path&&cachedVertices==request->vertices&&cachedEnds==request->ends){
             dispatchCached(*request,*mask);return;
         }
         if(cachedSet)clearFrame();
@@ -176,19 +209,29 @@ struct Probe{
         // Two ground triangles and two wall triangles, shared by primary and shadow queries.
         const float scene[]={-12,0,-2,12,0,-2,12,0,15, -12,0,-2,12,0,15,-12,0,15,
             -.8f,0,4,.8f,0,4,.8f,2,4, -.8f,0,4,.8f,2,4,-.8f,2,4};
-        const uint32_t triangles=request?static_cast<uint32_t>(request->vertices.size()/9):(imagePath?4:1);
-        const void* vertices=request?static_cast<const void*>(request->vertices.data()):static_cast<const void*>(imagePath?scene:triangle);
-        auto vertex=buffer(request?request->vertices.size()*sizeof(float):(imagePath?sizeof(scene):sizeof(triangle)),input,host,vertices);
         begin();
-        VkAccelerationStructureGeometryKHR geom{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};geom.geometryType=VK_GEOMETRY_TYPE_TRIANGLES_KHR;geom.flags=VK_GEOMETRY_OPAQUE_BIT_KHR;
-        auto& tr=geom.geometry.triangles;tr.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;tr.vertexFormat=VK_FORMAT_R32G32B32_SFLOAT;tr.vertexData.deviceAddress=vertex.address;tr.vertexStride=12;tr.maxVertex=triangles*3-1;tr.indexType=VK_INDEX_TYPE_NONE_KHR;
-        auto blas=build(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,geom,triangles);
+        for(auto& block:blocks)block.used=false;
+        std::vector<VkAccelerationStructureInstanceKHR> instances;
+        auto add=[&](const float* vertices,size_t count){
+            auto blas=makeBlock(vertices,count,request!=nullptr);
+            VkAccelerationStructureDeviceAddressInfoKHR ai{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};ai.accelerationStructure=blas;
+            VkAccelerationStructureInstanceKHR inst{};
+            inst.transform.matrix[0][0]=inst.transform.matrix[1][1]=inst.transform.matrix[2][2]=1;
+            inst.mask=0xff;inst.instanceCustomIndex=static_cast<uint32_t>(instances.size());
+            inst.flags=VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+            inst.accelerationStructureReference=addressAS(dev,&ai);instances.push_back(inst);
+        };
+        if(request){
+            size_t start=0;
+            if(request->ends.empty())add(request->vertices.data(),request->vertices.size());
+            else for(size_t end:request->ends){add(request->vertices.data()+start,end-start);start=end;}
+        }else add(imagePath?scene:triangle,imagePath?sizeof(scene)/sizeof(float):sizeof(triangle)/sizeof(float));
+        // All new BLAS writes (and prior retained BLAS writes) are available
+        // before the top-level structure reads them.
         barrier(VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
-        VkAccelerationStructureDeviceAddressInfoKHR ai{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};ai.accelerationStructure=blas;
-        VkAccelerationStructureInstanceKHR inst{};inst.transform.matrix[0][0]=inst.transform.matrix[1][1]=inst.transform.matrix[2][2]=1;inst.mask=0xff;inst.flags=VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;inst.accelerationStructureReference=addressAS(dev,&ai);
-        auto instanceData=buffer(sizeof(inst),input,host,&inst);
+        auto instanceData=buffer(instances.size()*sizeof(instances[0]),input,host,instances.data());
         VkAccelerationStructureGeometryKHR ig{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};ig.geometryType=VK_GEOMETRY_TYPE_INSTANCES_KHR;ig.geometry.instances.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;ig.geometry.instances.data.deviceAddress=instanceData.address;
-        auto tlas=build(VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,ig);
+        auto tlas=build(VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,ig,static_cast<uint32_t>(instances.size()));
         barrier(VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
         const uint32_t width=request?rtbridge::Width:320,height=request?rtbridge::Height:180;
         std::vector<uint32_t> result(request?20+width*height*2:(imagePath?width*height:2),0xdeadbeefu);
@@ -213,7 +256,18 @@ struct Probe{
         submit();
         if(request){
             readMask(output,*mask);
-            cachedVertices=request->vertices;cachedShader=path;cachedOutput=output;cachedSet=set;++stats.builds;
+            // Old TLAS was destroyed before recording. Queue completion
+            // guarantees unused BLAS can be released safely now.
+            for(auto& b:blocks)if(!b.used)freeBlock(b);
+            std::erase_if(blocks,[](const Block& b){return !b.used;});
+            // A BLAS only needs its backing allocation after build completes.
+            for(auto& b:blocks)if(b.memory.size()==3){
+                for(size_t idx:{size_t(0),size_t(2)}){
+                    auto x=b.memory[idx];vkDestroyBuffer(dev,x.handle,nullptr);vkFreeMemory(dev,x.mem,nullptr);
+                }
+                b.memory={b.memory[1]};
+            }
+            cachedVertices=request->vertices;cachedEnds=request->ends;cachedShader=path;cachedOutput=output;cachedSet=set;++stats.builds;
             return;
         }
         void* map{};check(vkMapMemory(dev,output.mem,0,outputBytes,0,&map),"readback");std::memcpy(result.data(),map,size_t(outputBytes));vkUnmapMemory(dev,output.mem);

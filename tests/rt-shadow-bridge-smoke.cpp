@@ -83,6 +83,20 @@ int main(int argc,char** argv){
     r.vertices.resize(18);
     if(!rtbridge::shadows(r,argv[1],second,error,&after)||after.builds!=before.builds+2)return 1;
     for(size_t i=1;i<second.size();i+=2)if(second[i]!=0)return 1;
+    // Split a ground and wall into independently reusable BLAS objects.
+    r.vertices.insert(r.vertices.end(),{-.8f,-2,9,.8f,-2,9,.8f,0,9, -.8f,-2,9,.8f,0,9,-.8f,0,9});
+    r.ends={18,36};
+    if(!rtbridge::shadows(r,argv[1],second,error,&before)||second!=out)return 1;
+    for(size_t i=18;i<r.vertices.size();i+=3)r.vertices[i]+=1;
+    if(!rtbridge::shadows(r,argv[1],second,error,&after)||second==out||
+       after.blockBuilds!=before.blockBuilds+1||after.blockReuses!=before.blockReuses+1)return 1;
+    // Compare segmented geometry with a single-BLAS representation.
+    auto segmented=second;
+    r.ends.clear();
+    if(!rtbridge::shadows(r,argv[1],second,error,&after))return 1;
+    for(size_t i=0;i<second.size();++i)if(std::abs(second[i]-segmented[i])>.0001f)return 1;
+    r.ends={17,36};if(rtbridge::valid(r))return 1;
+    std::cout<<"PASS independent BLAS reuse: changing wall rebuilds only wall, matches full scene\n";
     std::cout<<"PASS game ray-shadow bridge: independent geometric oracle and zero ground self-shadows\n";
     std::cout<<"PASS ray scene cache builds="<<after.builds<<" reuses="<<after.reuses<<" camera changes and geometry invalidation\n";
 }

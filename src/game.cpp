@@ -3358,10 +3358,17 @@ void Game::previewRay(const std::filesystem::path& path){
     std::cout<<"RT fixture hits="<<renderer.experimentalRayHits()<<" shadow="<<renderer.experimentalRayOccluded()<<"\n";
     // Now use the real seeded game world, camera, streamed meshes and HUD.
     renderer.graphics().resolution=100;
-    feet={0.5,29,14.7};yaw=Pi;pitch=-.08;
+    const auto seed=*world.seed;
+    double z=44;
+    while(z<100&&(!natural::trailLand(0,z,seed)||!natural::trailLand(0,z+12,seed)))z+=2;
+    if(z>=100)throw std::runtime_error("RT preview: no suitable trail");
+    const double x=natural::trailX(0,z,seed);
+    world.stream(floorCell({x,30,z}),2);
+    feet={x,natural::surfaceHeight(x,z,seed)+.01,z};
+    if(const auto* roof=world.roof(floorCell(feet)))feet.y=roof->height(x-std::floor(x),z-std::floor(z))+.01;
+    yaw=std::atan2(natural::trailX(0,z+18,seed)-x,-18.0);pitch=-.12;
     level=family=-1;zoom=goalZoom=0;precision=0;
     solarClock=solarcycle::CycleSeconds*.5;night=false;witness.active=false;
-    world.stream(floorCell(feet),2);
     renderer.experimentalRayEnabled(false);
     for(int i=0;i<12;++i)draw(640,360);
     renderer.settle();capture(path.string()+"-world-off.ppm");
@@ -3372,7 +3379,9 @@ void Game::previewRay(const std::filesystem::path& path){
             <<" vertices="<<renderer.experimentalRayVertices()<<" hits="<<renderer.experimentalRayHits()
             <<" shadows="<<renderer.experimentalRayOccluded()
             <<" builds="<<renderer.experimentalRayStats().builds
-            <<" reuses="<<renderer.experimentalRayStats().reuses<<"\n";
+            <<" reuses="<<renderer.experimentalRayStats().reuses
+            <<" blockBuilds="<<renderer.experimentalRayStats().blockBuilds
+            <<" blockReuses="<<renderer.experimentalRayStats().blockReuses<<"\n";
     }
     capture(path.string()+"-world-on.ppm");
     if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits())

@@ -1693,7 +1693,7 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
     view=v;width_=width;height_=height;hud.clear();
 #ifdef SCALE_EXPERIMENTAL_RT
     rayShader=rayEnabled?std::getenv("SCALE_RT_SHADER"):nullptr;
-    rayFrame.vertices.clear();rayOverlay=false;rayWeapon=false;rayTranslucent=false;rayComposited=false;rayHits=rayOccluded=0;
+    rayFrame.vertices.clear();rayFrame.ends.clear();rayOverlay=false;rayWeapon=false;rayTranslucent=false;rayComposited=false;rayHits=rayOccluded=0;
     rayAnchor=rtbridge::sceneAnchor(v.camera);
     const Vec eye=v.camera-rayAnchor;
     const auto f=v.forward,r=v.right,u=v.up,s=unit(v.sun);
@@ -2010,6 +2010,8 @@ void Renderer::captureRayMesh(const Mesh& mesh,Vec origin,double scale,double ya
         const Vec p=relative+Vec{cy*t.x+sy*t.z,t.y,-sy*t.x+cy*t.z}*scale;
         rayFrame.vertices.insert(rayFrame.vertices.end(),{float(p.x),float(p.y),float(p.z)});
     }
+    if(rayFrame.ends.size()<rtbridge::MaxBlocks)rayFrame.ends.push_back(rayFrame.vertices.size());
+    else rayFrame.ends.back()=rayFrame.vertices.size();
 }
 bool Renderer::finishRayMask(){
     if(!rayShader||rayFailed||view.detailBody<.25||rayFrame.vertices.empty())return false;
