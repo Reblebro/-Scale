@@ -650,11 +650,17 @@ int main(int argc,char* argv[]) {
                     if(captured && clickCount<clicks.size())clicks[clickCount++]=code-input::FirstMouse;
                 }else if(code && code<input::FirstMouse)game->key(code);
             };
+            controller.beginFrame();
             while(SDL_PollEvent(&event)){
                 using namespace platform;
                 switch(event.type){
                 case Quit:running=false;break;
-                case 0x653:case 0x654:controller.reconnect();break;
+                case ControllerAdded:case ControllerRemoved:case ControllerRemapped:
+                    controller.reconnect();break;
+                case ControllerTouchpadDown:case ControllerTouchpadMotion:case ControllerTouchpadUp:
+                    controller.touchEvent(event.ctouchpad);break;
+                case ControllerButtonDown:case ControllerButtonUp:
+                    controller.buttonEvent(event.cbutton);break;
                 case platform::Window:
                     if(event.window.event==12)focused=true;
                     if(event.window.event==13)focused=false;
@@ -733,7 +739,8 @@ int main(int argc,char* argv[]) {
                 }
                 }
             }
-            controller.sample(focused,game && captured && !game->navigating());
+            controller.sample(focused,game && captured && !game->navigating(),
+                picker || (game && game->navigating()));
             if(game)game->setTouchpadAvailable(controller.hasTouchSurface());
             using Pad=Controller;
             if(picker || (game && game->navigating())){
@@ -747,6 +754,16 @@ int main(int argc,char* argv[]) {
                 if(controller.pressed(Pad::Jump))menuKey(platform::Enter);
                 if(controller.pressed(Pad::Back) || controller.pressed(Pad::Start))menuKey(platform::Escape);
                 if(game && controller.pressed(Pad::View))menuKey(platform::Tab);
+                // One-finger swipes navigate menus like the D-pad.
+                // A physical touchpad click confirms the selected item.
+                switch(controller.swipe()){
+                    case Pad::Swipe::Day:menuKey(platform::Up);break;
+                    case Pad::Swipe::Night:menuKey(platform::Down);break;
+                    case Pad::Swipe::PreviousMaterial:menuKey(platform::Left);break;
+                    case Pad::Swipe::NextMaterial:menuKey(platform::Right);break;
+                    default:break;
+                }
+                if(controller.touchpadClicked())menuKey(platform::Enter);
             }else if(game && focused){
                 if(controller.pressed(Pad::Start))game->key(platform::Escape);
                 else if(controller.pressed(Pad::View))game->key(platform::Tab);
