@@ -241,6 +241,7 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
     // S15: settlements are built where players enter the finest surface tier,
     // not 14 metres from their starting point in a microscopic game.
     if(read)load();
+    rifleLoaded=std::min(rifleLoaded,int(bag[PulseRounds]/FullBlock));
     if(modernWorld && world.seed){
         // Pre-territory saves used different goblin indices. Keep the original
         // world and materials, but regenerate guards whose old positions would
@@ -730,7 +731,7 @@ void Game::reloadRifle(){
     if(!armed || weapon!=PulseRifle)return;
     if(rifleReloadRemaining>0)return;
     if(rifleLoaded>=RifleMagazineCapacity){message("Rifle magazine already full");return;}
-    if(bag[PulseRounds]<FullBlock){message("No pulse rounds. Craft more at a Prism Press.");return;}
+    if(int(bag[PulseRounds]/FullBlock)<=rifleLoaded){message("No spare pulse rounds. Craft more at a Prism Press.");return;}
     rifleReloadRemaining=0.85;
     message("Reloading pulse rifle...");
 }
@@ -2900,6 +2901,8 @@ void Game::load(){
     if(!bag[weapon])weapon=bag[PulseRifle]?PulseRifle:PulsePistol;
     armed=armed && bag[weapon]>=FullBlock;
     sightOn=armed && weapon==PulseRifle; // ignore old detachable-optic save flag
+    rifleLoaded=std::min(rifleLoaded,int(bag[PulseRounds]/FullBlock));
+    rifleReloadRemaining=0;
     if(!complete){
         message("Recovered part of an incomplete save. Original kept intact.");
         readOnly();
@@ -3288,6 +3291,8 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(!bag[QuartzSight] && !visibleRecipe(19),"starter does not require a separate sight");
     key(X);check(armed && weapon==PulseRifle && sightOn,"starter rifle has an integrated sight");
     key(Z);check(sightOn,"permanent sight cannot be removed");
+    check(rifleLoaded==std::min(RifleMagazineCapacity,int(bag[PulseRounds]/FullBlock)),
+          "starter rifle magazine does not claim more loaded rounds than inventory");
     const auto testAmmo=bag[PulseRounds];
     const int testLoaded=rifleLoaded;
     rifleLoaded=0;
