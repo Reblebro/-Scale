@@ -734,6 +734,7 @@ int main(int argc,char* argv[]) {
                 }
             }
             controller.sample(focused,game && captured && !game->navigating());
+            if(game)game->setTouchpadAvailable(controller.hasTouchSurface());
             using Pad=Controller;
             if(picker || (game && game->navigating())){
                 // SDL gamepad slots: Xbox A/B/X/Y = PS5 Cross/Circle/Square/Triangle.
