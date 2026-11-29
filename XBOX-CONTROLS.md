@@ -21,3 +21,5 @@ Menus: A confirm; B back; D-pad navigate; View close inventory.
 The pulse rifle has a 12-shot magazine. Reload draws from actual pulse-round inventory, consumes no extra rounds, and does not modify existing save formats. Magazine count is saved in an optional `rifleloaded` field. Keyboard and mouse controls are unchanged.
 
 This version must pass both Linux and Windows release validation to publish as a *new Latest stable* release, not a prerelease.
+
+Keyboard and mouse: **R reloads the equipped rifle**, and retains its existing machine-control function while not carrying the rifle.

@@ -29,7 +29,8 @@ class XboxTests(unittest.TestCase):
                   'void Game::controllerContextAction()',
                   'if(armed && weapon==PulseRifle){reloadRifle();return;}',
                   'out<<"rifleloaded "<<rifleLoaded',
-                  'key=="rifleloaded"','check(crafting,"controller X opens camp crafting'):
+                  'key=="rifleloaded"','check(crafting,"controller X opens camp crafting',
+                  'if(key==R && armed && weapon==PulseRifle){reloadRifle();return;}'):
             self.assertIn(x,s)
         self.assertIn('if(rifleLoaded<=0)',e)
         self.assertIn('if(weapon==PulseRifle)--rifleLoaded;',e)

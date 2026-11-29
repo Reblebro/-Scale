@@ -991,6 +991,9 @@ void Game::key(int key) {
     }
     if(key==Tab)inventory=true;
     if(key==G)rollLoot();
+    // Keyboard players must also be able to reload the new rifle magazine.
+    // Unarmed R retains its existing generator and machine-control action.
+    if(key==R && armed && weapon==PulseRifle){reloadRifle();return;}
     if(key==R){
         if(deviceTarget==CampStation && !devices.contains(CampStation))openWorkshop(Workshop::Machine,CampStation);
         else if(deviceTarget)toggleSwitch();
