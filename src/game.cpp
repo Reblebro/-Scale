@@ -3339,11 +3339,11 @@ void Game::previewRay(const std::filesystem::path& path){
     renderer.graphics().hdr=0;
     Geometry floor,wall;
     floor.quad({-12,0,-2},{-12,0,15},{12,0,15},{12,0,-2},Stone,{.8f,.8f,.8f});
-    wall.quad({-.8,0,4},{.8,0,4},{.8,2,4},{-.8,2,4},Stone,{.8f,.8f,.8f});
+    wall.box({-.8,0,3.8},{.8,2,4.2},Stone,{.8f,.8f,.8f});
     Mesh f,w;f.upload(floor);w.upload(wall);
     View v;
     v.camera={0,2,-5};v.forward={0,0,1};v.right={1,0,0};v.up={0,1,0};
-    v.near=.01;v.far=100;v.fog=100;v.sun=unit({-.65,.8,-.4});v.dayCycle=true;
+    v.near=.01;v.far=100;v.fog=100;v.sun=unit({-1,.65,.35});v.dayCycle=true;
     const auto scene=[&](bool rt,const char* suffix){
         renderer.experimentalRayEnabled(rt);
         renderer.start(v,640,360);
@@ -3353,7 +3353,7 @@ void Game::previewRay(const std::filesystem::path& path){
         renderer.screenshot(path.string()+suffix);
     };
     scene(false,"-fixture-off.ppm");scene(true,"-fixture-on.ppm");
-    if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits()||!renderer.experimentalRayOccluded())
+    if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits()||renderer.experimentalRayOccluded()<100)
         throw std::runtime_error("RT fixture did not composite shadow data");
     std::cout<<"RT fixture hits="<<renderer.experimentalRayHits()<<" shadow="<<renderer.experimentalRayOccluded()<<"\n";
     // Now use the real seeded game world, camera, streamed meshes and HUD.

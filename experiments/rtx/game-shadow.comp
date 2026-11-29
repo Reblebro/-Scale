@@ -4,12 +4,24 @@ layout(local_size_x=8,local_size_y=8) in;
 layout(set=0,binding=0) uniform accelerationStructureEXT scene;
 layout(set=0,binding=1,std430) buffer Frame { vec4 camera[4]; vec2 pixels[]; } frame;
 const uvec2 size=uvec2(320,180);
-bool query(vec3 o,vec3 d,float tmin,float tmax,out float t){
+bool query(vec3 o,vec3 d,float tmin,float tmax,out float t,out int primitive){
     rayQueryEXT q;
     rayQueryInitializeEXT(q,scene,gl_RayFlagsOpaqueEXT,0xff,o,tmin,d,tmax);
     while(rayQueryProceedEXT(q)){}
     if(rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionTriangleEXT)return false;
-    t=rayQueryGetIntersectionTEXT(q,true);return true;
+    t=rayQueryGetIntersectionTEXT(q,true);primitive=rayQueryGetIntersectionPrimitiveIndexEXT(q,true);return true;
+}
+bool blocked(vec3 o,vec3 d,float epsilon,float reach,int receiver){
+    rayQueryEXT q;
+    // NoOpaque forces candidate reporting even for opaque BLAS geometry.
+    // Ignore the original triangle; other triangles remain valid occluders.
+    rayQueryInitializeEXT(q,scene,gl_RayFlagsNoOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT,0xff,o,epsilon,d,reach);
+    while(rayQueryProceedEXT(q)){
+        if(rayQueryGetIntersectionTypeEXT(q,false)==gl_RayQueryCandidateIntersectionTriangleEXT &&
+           rayQueryGetIntersectionPrimitiveIndexEXT(q,false)!=receiver)
+            rayQueryConfirmIntersectionEXT(q);
+    }
+    return rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionTriangleEXT;
 }
 void main(){
     uvec2 id=gl_GlobalInvocationID.xy;
@@ -20,12 +32,14 @@ void main(){
     float nearPlane=frame.camera[0].w,focal=frame.camera[1].w,aspect=frame.camera[2].w,farPlane=frame.camera[3].w;
     vec3 d=normalize(forward+right*ndc.x*aspect/focal+up*ndc.y/focal);
     float along=max(dot(d,forward),.001),t=0.,shade=0.,z=0.;
-    if(query(vec3(0),d,nearPlane/along,farPlane/along,t)){
+    int receiver=-1;
+    if(query(vec3(0),d,nearPlane/along,farPlane/along,t,receiver)){
         z=t*along;
         vec3 sun=normalize(frame.camera[3].xyz);
-        float epsilon=max(.002,z*.0001),other;
-        // Offset toward the light and toward the viewer to avoid self-hit.
-        shade=query(d*t+sun*epsilon-d*epsilon,sun,epsilon,farPlane,other)?1.:0.;
+        // A viewer-directed bias can push back-facing terrain into itself.
+        // Move only along the outgoing ray; explicitly reject receiver ID.
+        float epsilon=max(nearPlane*.02,abs(t)*.00001);
+        shade=blocked(d*t+sun*epsilon,sun,epsilon,farPlane,receiver)?1.:0.;
     }
     frame.pixels[id.y*size.x+id.x]=vec2(z,shade);
 }
