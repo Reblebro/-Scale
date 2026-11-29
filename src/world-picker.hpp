@@ -1,5 +1,6 @@
 #pragma once
 #include "render.hpp"
+#include "atmosphere.hpp"
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -42,13 +43,25 @@ class WorldPicker {
     std::string seed;
     bool editingSeed{};
     std::string name,notice;
+    std::filesystem::path updaterStatusPath;
+    std::string updaterDisplay;
+    double updaterPoll{};
     std::size_t cursor{};
     bool editing{},leave{};
     int deleteMode{}; // 0 normal, 1 selected, 2 all
     void requestDelete(bool all);
     void confirmDelete();
     double angle{};
-    Mesh island,beacon;
+    double attention{}; // Brief interest in the menu after world selection changes.
+    Mesh scene,sceneGlow,predator,predatorHead,predatorJaw;
+    std::array<Mesh,2> predatorEyes;
+    WitnessSkin menuSkin;
+    contact::Rig menuRig;
+    contact::Pose menuVisualPose{};  // World-space stabilized menu-only render pose.
+    contact::Frame menuVisualFrame{};
+    bool menuVisualReady{};
+    double poseAge{};
+    bool poseDirty{true};
     std::optional<std::filesystem::path> chosen;
     void activate();
     void setEditing(bool value);
@@ -63,6 +76,7 @@ public:
     void update(double dt);
     void draw(int width,int height);
     void error(std::string message){notice=std::move(message);}
+    void setUpdaterRoot(std::filesystem::path base);
     std::optional<std::filesystem::path> selection();
     bool finished() const {return leave;}
     void verify();

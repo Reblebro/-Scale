@@ -1,0 +1,63 @@
+#pragma once
+// Renderer-independent sizing and failure policy for the OpenGL composition
+// targets.  A driver failure changes the *effective* path for a frame, never
+// the player's persisted GraphicsOptions.  This can also be used when native
+// Vulkan / Direct3D render targets are implemented later.
+#include <algorithm>
+#include <cstdint>
+
+namespace graphicsbackend {
+struct TargetPlan {
+    int width=1, height=1;
+    int samples=1;
+    int requestedPercent=100;
+    int effectivePercent=100;
+    bool driverLimited=false;
+};
+
+inline TargetPlan planTargets(int outputWidth,int outputHeight,int requestedPercent,
+                              int maxTextureSize,int maxRenderbufferSize,
+                              int maxSamples,int aa) {
+    const auto dw=std::max(1,outputWidth),dh=std::max(1,outputHeight);
+    const auto pct=std::clamp(requestedPercent,25,200);
+    const auto wantedW=std::max<std::int64_t>(1,std::int64_t(dw)*pct/100);
+    const auto wantedH=std::max<std::int64_t>(1,std::int64_t(dh)*pct/100);
+    // Only restrict to actual driver-advertised dimensions.  Fit both axes
+    // by the same ratio; clipping only the larger axis distorts the image.
+    const auto limit=std::max(1,maxTextureSize);
+    const double factor=std::min({1.0,double(limit)/wantedW,double(limit)/wantedH});
+    TargetPlan result;
+    result.width=std::max(1,int(double(wantedW)*factor));
+    result.height=std::max(1,int(double(wantedH)*factor));
+    result.requestedPercent=pct;
+    result.effectivePercent=std::max(1,int(double(result.width)*100.0/dw));
+    result.driverLimited=factor<1.0;
+    const int wanted=aa==2?2:(aa==3 || aa==5)?4:aa==4?8:1;
+    const int rbLimit=std::max(1,maxRenderbufferSize);
+    // A driver may support a large texture but smaller MSAA renderbuffers.
+    if(result.width<=rbLimit && result.height<=rbLimit){
+        for(int count:{2,4,8})
+            if(count<=wanted && count<=maxSamples)result.samples=count;
+        // Keep bounded supersampling + MSAA allocations; fall back to FXAA
+        // rather than generating huge multisampled buffers.
+        while(result.samples>1 && std::int64_t(result.width)*result.height*result.samples>40'000'000)
+            result.samples/=2;
+    }
+    return result;
+}
+
+struct TargetKey {
+    int outputWidth=0,outputHeight=0,requestedPercent=100;
+    int aa=0,bloom=0,occlusion=0,hdr=0;
+    bool operator==(const TargetKey&) const=default;
+};
+
+class TargetFailureLatch {
+    TargetKey failed_{};
+    bool valid_=false;
+public:
+    bool blocked(const TargetKey& key) const {return valid_ && failed_==key;}
+    void fail(const TargetKey& key){failed_=key;valid_=true;}
+    void reset(){valid_=false;}
+};
+} // namespace graphicsbackend

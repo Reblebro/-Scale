@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "witness-eye-light.hpp"
 #include "deer-art.hpp"
 #include "atmosphere.hpp"
 #include "natural-world.hpp"
@@ -82,7 +83,7 @@ void Game::updateExpedition(double dt){
         battery=std::max(0.0,battery-3.0*dt);
         if(battery==0)message("Quartz sight battery is empty");
     }
-    if(level<0 || inFortress() || !wantsCapture() || !combatEnabled)return;
+    if(level<0 || !wantsCapture() || !combatEnabled)return;
     auto& room=layer(family,level);
     auto& area=wildlife(family,level);
     const bool predator=modernWorld && witness.active && witness.family==family && witness.level==level && witness.scale>=.5;
@@ -152,16 +153,17 @@ void Game::fire(){
     double guardStop;const int guardID=goblinTarget(eye,ray,obstacle,guardStop);
     double stop=guardStop;
     const int damage=weapon==PulseRifle?85:60;
-    if(level>=0 && !inFortress() && wildlife(family,level).hit(eye,ray,guardStop,stop,damage))message("Crawler down");
+    if(level>=0 && wildlife(family,level).hit(eye,ray,guardStop,stop,damage))message("Crawler down");
     else if(guardID>=0 && guardStop<obstacle){
         auto& guard=guards[guardID];
         guard.health=std::max(0,guard.health-damage);
-        if(guard.health==0)guard.beginCollapse(dot(ray,{std::cos(guard.yaw),0,-std::sin(guard.yaw)}));
+        if(guard.health==0)guard.beginCollapse();
         guard.alert=true;
         message(guard.health>0?"The goblin is wounded":"The goblin is down");
     }
     const bool reachedWitness=absorbed && stop==intercept && guardStop==intercept;
     if(reachedWitness){
+        damageWitness(damage);
         const int item=dread::reward(bag,lootState);
         message(item==Air?"Round returned. Material storage full.":std::string("Round returned  |  +1 ")+materialName(item));
     }
@@ -207,7 +209,6 @@ void Game::makeExpeditionModels(){
 
 void Game::makeParentScenery(){
     Geometry exterior;
-    if(inFortress()){parentScenery.clear();sceneryFamily=family;sceneryLevel=level;return;}
     const auto entry=micro::Arrival;
     const bool surface=level==0;
     const Vec anchor=surface?gateAnchor(family):micro::anchor(family,level);
@@ -229,7 +230,6 @@ void Game::makeParentScenery(){
 }
 
 void Game::drawExpedition(const View& view,double aspect){
-    if(inFortress())return;
     auto& animals=wildlife(family,level);
     const auto eye=camera();
     for(int i=0;i<expedition::Hostiles;i++){
@@ -333,8 +333,43 @@ std::optional<Hit> Game::witnessRay(Vec from,Vec dir,double reach){
     return terrain;
 }
 
+void Game::damageWitness(int amount){
+    if(!witness.active || witnessHealth<=0 || amount<=0)return;
+    witnessHealth=std::max(0,witnessHealth-amount);
+    witness.rage=std::min(1.0,witness.rage+.12);
+    witnessCaution=std::clamp(witnessCaution+.10,0.,1.);
+    if(witnessHealth==0){
+        witness.active=false;
+        witnessRespawnPending=true;
+        witnessRespawnLeft=60.;
+        witnessRespawnRetry=0.;
+        witness.horror.finish(8.0);
+    }
+}
+
 void Game::updateWitness(double dt){
-    if(witnessHealth<=0){witness.active=false;return;}
+    if(witnessHealth<=0){
+        witness.active=false;
+        if(!witnessRespawnPending){
+            witnessRespawnPending=true;witnessRespawnLeft=60.;witnessRespawnRetry=0;
+        }
+        witnessRespawnLeft=std::max(0.,witnessRespawnLeft-std::max(0.,dt));
+        if(witnessRespawnLeft>0 || !wantsCapture() || !combatEnabled)return;
+        // Reappearance is eligible at 60s, never forced at an exposed site.
+        witnessRespawnRetry-=std::max(0.,dt);
+        if(witnessRespawnRetry>0)return;
+        witnessRespawnRetry=.35;
+        witness.wait=0;
+        moveWitness(0);
+        if(witness.active){
+            witnessHealth=WitnessMaxHealth;witnessRespawnPending=false;
+            witnessRespawnLeft=witnessRespawnRetry=0;
+            // Clear transient hunting/prey state, retain the adaptive profile.
+            witness.horror.finish(8.0);
+            updateWitnessRig(0);
+        }
+        return;
+    }
     if(modernWorld && !wantsCapture() && witness.horror.mode!=dread::Mode::Watch)return;
     moveWitness(dt);
     if(witness.active)updateWitnessRig(dt);
@@ -363,6 +398,20 @@ void Game::moveWitness(double dt){
             const double depth=dot(forward,delta);
             if(depth>0 && std::abs(dot(right,delta))<depth*aspect+scale*.6 &&
                 std::abs(dot(cross(right,forward),delta))<depth+scale*.6 && !obstructed(eye,part))return true;
+        }
+        return false;
+    };
+    // Conservative full-silhouette screen/LOS check, exclusively for spawns.
+    // A single visible limb-height sample rejects the candidate.
+    const auto spawnExposed=[&](Vec position){
+        const Vec up=unit(cross(right,forward));
+        for(double height:{.18,.65,1.15,1.85,3.3,4.65})for(double lateral:{-.8,0.,.8}){
+            const Vec probe=position+right*(lateral*scale)+Vec{0,height*scale,0};
+            const Vec offset=probe-eye;
+            const double depth=dot(forward,offset);
+            if(depth<=0 || std::abs(dot(right,offset))>depth*aspect+1.5*scale ||
+                std::abs(dot(up,offset))>depth+1.5*scale)continue;
+            if(!obstructed(eye,probe))return true;
         }
         return false;
     };
@@ -410,6 +459,9 @@ void Game::moveWitness(double dt){
     witness.step=0;
     witness.dreadPhase+=dt*(1+1.65*witness.rage);
     witness.rage=std::max(0.,witness.rage-dt*.008);
+    // Notice player surveillance and remember it across future encounters.
+    witnessCaution=std::clamp(witnessCaution-dt*.0007,0.,1.);
+    witnessCuriosity=std::clamp(witnessCuriosity-dt*.001,0.,1.);
     // Deterministic posture timers run in real seconds, independent of frame rate.
     witness.uprightCooldown=std::max(0.0,witness.uprightCooldown-dt);
     witness.uprightTime=std::max(0.0,witness.uprightTime-dt);
@@ -434,7 +486,7 @@ void Game::moveWitness(double dt){
             const double theta=yaw+0.65+attempt*2.399963;
             const auto candidate=grounded(player+Vec{std::sin(theta),0,std::cos(theta)}*(scale*(12+attempt%4)));
             const bool low=!fits(candidate,5);
-            if((low && !fits(candidate,2.25)) || seen(candidate,low))continue;
+            if((low && !fits(candidate,2.25)) || seen(candidate,low) || spawnExposed(candidate))continue;
             if(wedged && fits(candidate-Vec{0,scale*0.1,0},2.25))continue;
             witness.feet=candidate;
             witness.heading=std::atan2(player.x-candidate.x,player.z-candidate.z);
@@ -470,6 +522,7 @@ void Game::moveWitness(double dt){
     const bool special=modernWorld && combatEnabled && wantsCapture() && scale>=.25 &&
         horrorPlan(dt,watched,hasLine,eye,head,fits,grounded,obstructed);
     if(watched){
+        witnessCaution=std::clamp(witnessCaution+dt*.018,0.,1.);
         witness.observed=true;
         const double prior=witness.stareTime;
         witness.stareTime=std::min(1.0,prior+dt);
@@ -498,8 +551,10 @@ void Game::moveWitness(double dt){
     // Long stalking passes followed by an abrupt, short approach, then a retreat.
     // The existing world collision sweeps and contact solver still own every step.
     const double rhythm=.5+.5*std::sin(witness.dreadPhase*.73+std::sin(witness.dreadPhase*.19)*1.7);
-    const double pressure=modernWorld && !watched?std::pow(rhythm,7.0)*.65:0.0;
-    Vec goal=unit(toPlayer*(range>20?1.0:range<10?-0.85:.08+pressure)+tangent*(range>20?.08:.82));
+    // Repeated observation changes the predator's tactics, not its collision model.
+    const double pressure=modernWorld && !watched?std::pow(rhythm,7.0)*(.65+.23*witnessCuriosity):0.0;
+    Vec goal=unit(toPlayer*(range>20?1.0:range<10?-0.85:.08+pressure)+
+        tangent*(range>20?.08:.82+.32*witnessCaution));
     if(modernWorld && !special){
         witness.coverRetry=std::max(0.0,witness.coverRetry-dt);
         // Cover is a committed destination, not an action cancelled merely
@@ -517,7 +572,8 @@ void Game::moveWitness(double dt){
             witness.seekingCover=false;witness.coverRetry=0;
         }
         if(range<=20 && range>=4 && !witness.climbing && !witness.falling && !witness.seekingCover && witness.coverRetry<=0){
-            witness.coverRetry=2.6;
+            // A repeatedly observed predator surveys new cover more frequently.
+            witness.coverRetry=2.6-1.1*witnessCaution;
             witness.holdingCover=false;witness.coverLean={};
             if(auto here=peek(witness.feet);here && !relocate){
                 witness.holdingCover=true;witness.coverLean=here->offset;
@@ -610,6 +666,21 @@ void Game::moveWitness(double dt){
             return;
         }
         goal=unit(delta);
+    }
+    // The surface-tier-eight citadel has real collidable archways. A crawler
+    // of that scale can select gate approaches before trying to climb a wall.
+    // The main-scale predator ignores this microscopic structure entirely.
+    if(surface && world.seed && world.sculptedTerrain && scale<=settlement::Fortress::cell*2.0 &&
+       length(goal)>.01){
+        const int village=settlement::Territories::nearest(witness.feet,*world.seed,territoryFocus);
+        const Vec desired=special?witness.horror.goal:
+            witness.seekingCover?witness.coverGoal:player;
+        const Vec gate=settlement::Territories::near(witness.feet,village,*world.seed,75,territoryFocus)?
+            settlement::Territories::passage(witness.feet,desired,village,*world.seed,territoryFocus):desired;
+        if(length(gate-desired)>.05*settlement::Fortress::cell){
+            const Vec delta{gate.x-witness.feet.x,0,gate.z-witness.feet.z};
+            if(dread::horizontal(delta)>.2*settlement::Fortress::cell)goal=unit(delta);
+        }
     }
     const Vec direction=length(witness.travelDirection)>0.5 &&
         dot(witness.travelDirection,goal)>-0.9?
@@ -832,17 +903,15 @@ void Game::updateWitnessRig(double dt){
     const int eaten=dread::eaten(event.age);
     witness.rig.feeding=event.mode==dread::Mode::Feed && event.age>=dread::FallDuration &&
         eaten<dread::Pieces && !witness.climbing && !witness.falling;
-    witness.rig.feedingEffort=0.;
     if(witness.rig.feeding){
         const Vec morsel=preyPiecePosition(eaten);
         const double p=dread::bitePhase(event.age);
         witness.rig.feedingGrip=dread::grasp(p)*(1-dread::soft((p-.74)/.14));
-        witness.rig.feedingEffort=.70*dread::feedPull(p)+.30*dread::feedSwallow(p);
         // Reach and lift toward the side of the jaw. IK remains in charge.
         // Relative to the current posed neck rather than a fixed height.
         // The side clearance lets the IK solver keep the arm outside the skull.
         const Vec neck=witness.rig.pose.neck;
-        const Vec nearMouth=frame.point(neck+Vec{.52,-.20,.38});
+        const Vec nearMouth=frame.point(neck+Vec{.56,-.16,.32});
         const Vec rest=frame.point({.82,.24,1.32});
         const Vec reach=morsel+Vec{0,.10*witness.scale,0};
         const Vec pick=rest+(reach-rest)*dread::soft(p/.18);
@@ -967,13 +1036,20 @@ std::array<Game::WitnessPart,5> Game::witnessPose() const{
              {&witnessEyes[1],socket(1),witness.eyeYaw,witness.eyePitch}}};
 }
 
-void Game::drawWitness(){
+void Game::drawWitness(const View& view){
     if(!witness.active || !witness.rig.ready || level!=witness.level || family!=witness.family)return;
+    // The pose/AI keep updating out of view. Skip the costly streamed body
+    // upload and every color draw only when the entire creature is outside
+    // the conservative gameplay/hit-test envelope.
+    const double s=std::max(0.0,witness.scale);
+    if(!view.sees({witness.feet-Vec{5,3,5}*s,
+                   witness.feet+Vec{5,7,5}*s},
+                  double(fieldWidth)/std::max(1,fieldHeight),view.far))return;
     renderer.setNorthTexture();
     witnessBody.upload(true);
     for(const auto& part:witnessPose())
         renderer.draw(part.mesh->render,part.origin,witness.scale,part.heading,nullptr,
-            (part.mesh==&witnessEyes[0] || part.mesh==&witnessEyes[1])?.12f:0.f,0,0,false,part.tilt);
+            (part.mesh==&witnessEyes[0] || part.mesh==&witnessEyes[1])?witnesseye::emissive(false):0.f,0,0,false,part.tilt);
 }
 
 double Game::witnessHit(Vec eye,Vec direction,double reach) const{
@@ -1024,57 +1100,126 @@ Vec Game::northOrigin(Cell cell) const{
     }
     return here;
 }
-// The mounted device remains North's unique persistent identity.
+// North belongs to the placed block and the structures around it, never to the player.
 void Game::updateNorth(double dt){
     if(northHome){const auto it=devices.find(*northHome);
-        if(it==devices.end() || it->second.id!=North){northHome.reset();northMoving=false;northWalk=northStride=0;}}
+        if(it==devices.end() || it->second.id!=North){
+            northHome.reset();northMoving=false;northWalk=northStride=0;
+            northSites.clear();northCampScan=northIdle=northStuck=0;
+            northPatrolIndex=0;
+        }}
     if(!northHome){
         for(const auto& [cell,device]:devices)if(device.id==North){
-            northFeet=northOrigin(cell);northHome=cell;northHeading=0;northStepClock=0;break;
+            northFeet=northOrigin(cell);northHome=cell;northHeading=0;northStepClock=0;
+            northCampScan=0;northIdle=0;northStuck=0;northMoving=false;northSites.clear();
+            break;
         }
     }
     if(!northHome || level>=0 || body()<.25 || !wantsCapture())return;
     northStepClock+=std::clamp(dt,0.,.1);
     if(northStepClock<.05)return;
     const double step=std::min(.10,northStepClock);northStepClock=0;
-    const Vec delta{feet.x-northFeet.x,0,feet.z-northFeet.z};
-    const double distance=length(delta);
-    if(distance>4.2)northMoving=true;
-    if(distance<2.8)northMoving=false;
+    const Cell home=*northHome;
+    const Vec anchor=home.v()+Vec{.5,0,.5};
+    northCampScan-=step;
+    if(northCampScan<=0){
+        northCampScan=4.0;
+        northSites.clear();northSites.push_back(anchor);
+        // Nearby fixtures are camp POIs. Ignore wiring, which is not living space.
+        for(const auto& [cell,device]:devices){
+            if(cell==home || device.id==Cable || device.id==Switch)continue;
+            const Vec at=cell.v()+Vec{.5,0,.5};
+            if(std::hypot(at.x-anchor.x,at.z-anchor.z)<=14.0 &&
+                std::abs(at.y-anchor.y)<=4.0 && northSites.size()<112)northSites.push_back(at);
+        }
+        // Pick up walkable camp construction without mistaking natural terrain
+        // for houses. Two-block sampling keeps this scan inexpensive.
+        for(int dz=-14;dz<=14;dz+=2)for(int dx=-14;dx<=14;dx+=2){
+            if(dx*dx+dz*dz>14*14 || northSites.size()>=112)continue;
+            const int x=home.x+dx,z=home.z+dz;
+            if(!world.tileReady(divFloor(x,32),divFloor(z,32)))continue;
+            for(int dy=-2;dy<=3;++dy){
+                const Cell c{x,home.y+dy,z};
+                const int id=world.sample(0,c).id;
+                if(id==CampTile || id==Plank || id==RoofTile){
+                    northSites.push_back({x+.5,home.y+.0,z+.5});break;
+                }
+            }
+        }
+        // Built-in camp fixtures also count if North is placed near them.
+        for(const Cell c:{CampStation,CraftTable}){
+            if(std::hypot(double(c.x-home.x),double(c.z-home.z))<=14)
+                northSites.push_back(c.v()+Vec{.5,0,.5});
+        }
+        // Map iteration order must not change a saved world's patrol route.
+        std::sort(northSites.begin()+1,northSites.end(),[](Vec a,Vec b){
+            if(a.x!=b.x)return a.x<b.x;
+            if(a.z!=b.z)return a.z<b.z;
+            return a.y<b.y;
+        });
+        northSites.erase(std::unique(northSites.begin()+1,northSites.end(),[](Vec a,Vec b){
+            return std::abs(a.x-b.x)<.02 && std::abs(a.z-b.z)<.02;
+        }),northSites.end());
+    }
+    if(northIdle>0)northIdle=std::max(0.,northIdle-step);
+    auto horizontal=[](Vec v){v.y=0;return length(v);};
+    double distance=horizontal(northTarget-northFeet);
+    if(northMoving && (distance<.85 || northStuck>=1.7)){
+        northMoving=false;
+        northIdle=northStuck>=1.7?.20:1.1+double(northPatrolIndex%6)*.39;
+        northStuck=0;
+    }
+    if(!northMoving && northIdle<=0){
+        // Patrol structure-associated positions. A lone North has a small yard.
+        const std::uint32_t seq=++northPatrolIndex;
+        const std::uint32_t hash=std::uint32_t(CellHash{}(home)) ^ (seq*0x9e3779b9u);
+        const Vec site=northSites[hash%northSites.size()];
+        const double angle=double((hash>>9)&1023u)*2*Pi/1024.;
+        const double radius=northSites.size()>1?.85:2.4;
+        const Vec destination=site+Vec{std::cos(angle)*radius,0,std::sin(angle)*radius};
+        if(horizontal(destination-anchor)<=15.5){
+            northTarget=destination;northMoving=true;
+        }else northIdle=.35;
+    }
     double traveled=0;
-    if(northMoving && distance>2.8){
-        const Vec direction=unit(delta);
-        const double speed=std::min(4.1,1.55+std::max(0.,distance-5)*.20);
-        const double advance=std::min(distance-2.65,speed*step);
-        const auto walk=[&](Vec d)->std::optional<Vec>{
-            Vec next=northFeet+d*advance;
-            const auto cell=floorCell(next);
-            if(!world.tileReady(divFloor(cell.x,32),divFloor(cell.z,32)))return {};
-            constexpr double size=1.6,height=1.46;
-            Vec lifted=northFeet+Vec{0,.42,0};
-            if(overlapsField(lifted,size,height))return {};
-            for(int axis:{0,2}){
-                const double amount=next[axis]-lifted[axis];
-                if(std::abs(sweepField(lifted,size,axis,amount,height)-amount)>1e-5)return {};
-                lifted[axis]+=amount;
+    if(northMoving){
+        const Vec delta{northTarget.x-northFeet.x,0,northTarget.z-northFeet.z};
+        distance=length(delta);
+        if(distance>.15){
+            const Vec direction=unit(delta);
+            const double advance=std::min(distance,1.65*step);
+            const auto walk=[&](Vec d)->std::optional<Vec>{
+                Vec next=northFeet+d*advance;
+                if(horizontal(next-anchor)>15.5)return {};
+                const auto cell=floorCell(next);
+                if(!world.tileReady(divFloor(cell.x,32),divFloor(cell.z,32)))return {};
+                constexpr double size=1.6,height=1.46;
+                Vec lifted=northFeet+Vec{0,.42,0};
+                if(overlapsField(lifted,size,height))return {};
+                for(int axis:{0,2}){
+                    const double amount=next[axis]-lifted[axis];
+                    if(std::abs(sweepField(lifted,size,axis,amount,height)-amount)>1e-5)return {};
+                    lifted[axis]+=amount;
+                }
+                const double down=sweepField(lifted,size,1,-1.10,height);
+                if(down<=-1.099)return {};
+                next=lifted+Vec{0,down+.008,0};
+                if(overlapsField(next,size,height) || world.sample(0,floorCell(next+Vec{0,.1,0})).id==Water)return {};
+                return next;
+            };
+            for(double angle:{0.,.45,-.45,.95,-.95,1.45,-1.45}){
+                const Vec d=direction*std::cos(angle)+Vec{direction.z,0,-direction.x}*std::sin(angle);
+                if(auto next=walk(d)){
+                    traveled=horizontal(*next-northFeet);northFeet=*next;break;
+                }
             }
-            const double down=sweepField(lifted,size,1,-1.10,height);
-            if(down<=-1.099)return {};
-            next=lifted+Vec{0,down+.008,0};
-            if(overlapsField(next,size,height) || world.sample(0,floorCell(next+Vec{0,.1,0})).id==Water)return {};
-            return next;
-        };
-        for(double angle:{0.,.55,-.55,1.05,-1.05,1.52,-1.52}){
-            const Vec d=direction*std::cos(angle)+Vec{direction.z,0,-direction.x}*std::sin(angle);
-            if(auto next=walk(d)){
-                traveled=length(Vec{next->x-northFeet.x,0,next->z-northFeet.z});northFeet=*next;break;
-            }
+            northStuck=traveled<.003?northStuck+step:std::max(0.,northStuck-step*2);
+            const double desired=std::atan2(delta.x,delta.z);
+            northHeading+=std::remainder(desired-northHeading,2*Pi)*(1-std::exp(-step*5));
         }
     }
     northStride=std::fmod(northStride+traveled*9.0,2*Pi);
     northWalk=std::lerp(northWalk,std::clamp(traveled/(step*1.55),0.,1.),1-std::exp(-step*10));
-    if(distance>.05){const double desired=std::atan2(delta.x,delta.z);
-        northHeading+=std::remainder(desired-northHeading,2*Pi)*(1-std::exp(-step*6));}
 }
 int Game::prepareNorth(double range){
     const int lod=range>17?1:0;
@@ -1089,7 +1234,8 @@ void Game::drawNorth(const View& view){
         const Vec here=northOrigin(cell);
         if(!view.sees({here-Vec{0.75,0.20,0.70},here+Vec{0.75,2.5,0.70}},double(fieldWidth)/fieldHeight,view.fog))continue;
         const int lod=prepareNorth(length(here-view.camera));
-        const double heading=northHome && *northHome==cell?northHeading:std::atan2(view.camera.x-here.x,view.camera.z-here.z);
+        // Never turn North into a camera-facing card, even during state refresh.
+        const double heading=northHome && *northHome==cell?northHeading:0.0;
         renderer.draw(northModels[lod],here,1,heading);
     }
 }
@@ -1246,8 +1392,10 @@ bool Game::refreshPrey(dread::Prey& p){
             p.feet=it->second.feet;p.yaw=it->second.heading;return true;
         }
         case dread::Kind::Goblin:{
-            if(!modernWorld || !settlement::site(level) || p.index<0 || p.index>=int(guards.size()) || !guardHere(p.index))return false;
-            auto& guard=goblin(localGuard(p.index));if(guard.health<=0)return false;
+            if(!modernWorld || !settlement::site(level) || p.index<0 || p.index>=int(guards.size()) ||
+                (level>=0?p.index%GuardSites!=goblinSlot():p.index%GuardSites>=settlement::Territories::VillageCount) ||
+                p.index/GuardSites>=guardCount())return false;
+            auto& guard=guards[p.index];if(!guard.ready || guard.health<=0)return false;
             p.feet=guard.feet;p.yaw=guard.yaw;return true;
         }
         case dread::Kind::Crawler:
@@ -1271,17 +1419,21 @@ std::optional<dread::Prey> Game::findPrey(Vec head,bool goblinsOnly){
     const Vec player=level<0?feet:innerFeet;
     const auto consider=[&](dread::Prey p){
         if(!refreshPrey(p))return;
-        const Vec to=p.feet+Vec{0,p.kind==dread::Kind::Goblin?1.25:.9,0}-head;const double distance=length(to);
+        const Vec to=p.feet+Vec{0,p.kind==dread::Kind::Goblin?1.25*goblinScale():.9,0}-head;const double distance=length(to);
         const bool guard=p.kind==dread::Kind::Goblin;
         if(distance>score || length(p.feet-player)>(guard?30:23)*witness.scale || (!guard && length(p.feet-player)<2.5*witness.scale))return;
         if(distance>1e-6 && witnessRay(head,unit(to),std::max(0.,distance-.25)))return;
         score=distance;best=p;
     };
     if(modernWorld && settlement::site(level)){
-        for(int role=0;role<guardCount();role++)consider({dread::Kind::Goblin,{},guardId(role)});
+        const int count=level<0?settlement::Territories::VillageCount:1;
+        for(int village=0;village<count;village++)for(int role=0;role<guardCount();role++){
+            const int index=(level<0?village:goblinSlot())+role*GuardSites;
+            if(guards[index].ready)consider({dread::Kind::Goblin,{},index});
+        }
         if(best)return best;
     }
-    if(goblinsOnly || inFortress())return {};
+    if(goblinsOnly)return {};
     if(level<0){for(const auto& [id,deer]:forestDeer)consider({dread::Kind::Deer,id,-1,deer.feet,deer.heading});}
     else{
         auto& a=wildlife(family,level);
@@ -1297,7 +1449,7 @@ bool Game::consumePrey(dread::Prey& p){
     if(p.kind==dread::Kind::Deer){consumedDeer.insert(p.tile);forestDeer.erase(p.tile);}
     else if(p.kind==dread::Kind::Elf)wildlife(family,level).missingElves.set(p.index);
     else if(p.kind==dread::Kind::Crawler)wildlife(family,level).defeated.set(p.index);
-    else if(p.kind==dread::Kind::Goblin){auto& guard=guards[p.index];guard.health=0;guard.beginCollapse(dot(unit(guard.feet-witness.feet),{std::cos(guard.yaw),0,-std::sin(guard.yaw)}));guard.fallenToWitness=true;}
+    else if(p.kind==dread::Kind::Goblin){auto& guard=guards[p.index];guard.health=0;guard.beginCollapse();guard.fallenToWitness=true;}
     else return false;
     witness.stain=std::min(1.,witness.stain+.21);
     rememberedVoice=p.voice();learnedVoices.set(rememberedVoice);
@@ -1312,6 +1464,7 @@ void Game::noticeWitness(Vec point){
     const Vec ray=point-head;
     if(length(ray)>witness.scale && witnessRay(head,unit(ray),std::max(0.,length(ray)-.6*witness.scale)))return;
     witness.horror.notice(point);
+    witnessCuriosity=std::min(1.,witnessCuriosity+.15);
 }
 
 bool Game::horrorPlan(double dt,bool watched,bool hasLine,Vec eye,Vec head,
@@ -1361,6 +1514,13 @@ bool Game::horrorPlan(double dt,bool watched,bool hasLine,Vec eye,Vec head,
         if(scale>=.5){if(auto p=findPrey(head,true);p && (h.cooldown<=0 || (h.cooldown>12 && dread::horizontal(p->feet-witness.feet)<5*scale))){
             h.prey=*p;begin(Mode::Hunt,p->feet);return true;
         }}
+        // Repeated world changes can overcome ordinary hunting cooldowns:
+        // curiosity takes priority, but never over prey or safety constraints.
+        if(witnessCuriosity>.34 && h.interesting() && range>=4 && range<=24 &&
+            length(h.interest-witness.feet)<18*scale && length(h.interest-eye)>3.2*scale){
+            h.interestKnown=false;witnessCuriosity=std::max(0.,witnessCuriosity-.14);
+            begin(Mode::Inspect,h.interest);return true;
+        }
         if(h.cooldown>0 || range>24 || range<4)return false;
         h.scan=2.5;
         if(auto p=(scale>=.5)?findPrey(head):std::optional<dread::Prey>{};p){
@@ -1369,7 +1529,7 @@ bool Game::horrorPlan(double dt,bool watched,bool hasLine,Vec eye,Vec head,
         if(h.interesting() && length(h.interest-witness.feet)<18*scale && length(h.interest-eye)>3.2*scale){
             h.interestKnown=false;begin(Mode::Inspect,h.interest);return true;
         }
-        if(watched && witness.stareTime>.65){
+        if(watched && witness.stareTime>.65-.20*witnessCaution){
             if(auto p=retreatSite(true)){h.retreatOrigin=witness.feet;begin(Mode::Retreat,*p);return true;}
         }
         return false;
@@ -1444,7 +1604,7 @@ void Game::updateHorrorAudio(double dt){
             for(const auto& [id,deer]:forestDeer){
                 const Vec to=deer.feet-camera();if(length(to)<24){creatureVoice(4,false,dot(unit(to),right),.28);break;}
             }
-        }else if(!inFortress()){
+        }else{
             const auto& a=wildlife(family,level);
             int id=-1;Vec nearest{};double distance=14;
             if(level==expedition::Village)for(int i=0;i<4;i++)if(!a.missingElves[i]){
@@ -1457,14 +1617,14 @@ void Game::updateHorrorAudio(double dt){
         }
     }
 }
-Vec Game::preyPiecePosition(int part,std::optional<Vec> bodyBase){
+Vec Game::preyPiecePosition(int part) const{
     const auto& h=witness.horror;
     const double angle=h.prey.yaw+part*2.3999632297;
     if(h.prey.kind!=dread::Kind::Goblin)return h.prey.feet+Vec{std::sin(angle)*(.15+.075*part),.13,std::cos(angle)*(.15+.075*part)};
-    const int role=guardClassForId(h.prey.index);
+    const int role=std::clamp(h.prey.index/GuardSites,0,2);
     constexpr std::array<int,dread::Pieces> order{2,3,4,5,1,0};
-    const Vec base=rotatePart(guardianPieceCenter[role][order[part]],h.prey.yaw)*settlement::GuardScale;
-    return (bodyBase?*bodyBase:goblinCorpseBase(h.prey.feet,h.prey.yaw,role,1.))+base;
+    const Vec base=rotatePart(guardianPieceCenter[role][order[part]],h.prey.yaw)*goblinScale();
+    return h.prey.feet+base;
 }
 void Game::drawHorror(const View& view){
     if(!modernWorld)return;
@@ -1476,16 +1636,22 @@ void Game::drawHorror(const View& view){
     if(!witness.active || !witness.rig.ready || witness.family!=family || witness.level!=level || witness.horror.mode!=dread::Mode::Feed)return;
     const auto& h=witness.horror;
     const bool guard=h.prey.kind==dread::Kind::Goblin;
-    const int role=guard?guardClassForId(h.prey.index):0;
+    const int role=guard?std::clamp(h.prey.index/GuardSites,0,2):0;
     const int kind=h.prey.kind==dread::Kind::Deer?0:h.prey.kind==dread::Kind::Crawler?1:guard?6:2+std::clamp(h.prey.index,0,3);
     const int lod=length(view.camera-h.prey.feet)>(renderer.graphics().detail<2?5.5:9.)?1:0;
     if(h.age<dread::FallDuration && (guard || kind==0)){
         const double t=std::clamp(h.age/dread::FallDuration,0.,1.);
         const int frame=std::clamp(int(std::round(t*(FallFrames-1))),0,FallFrames-1);
-        const double size=guard?settlement::GuardScale:1.;
+        const double size=guard?goblinScale():1.;
         if(guard){
             if(!view.sees({h.prey.feet-Vec{3,1,3},h.prey.feet+Vec{3,3,3}},double(fieldWidth)/fieldHeight,view.fog))return;
-            drawGoblinCollapse(guards[h.prey.index],h.prey.feet,h.prey.yaw,role*2+lod,t);
+            // Evaluate the full continuous timeline instead of seven discrete poses.
+            const auto& victim=guards[h.prey.index];
+            goblinRigs[role*2+lod].pose(fallPose,victim.deathPhase,victim.deathMotion,victim.deathIdle,t,victim.deathLook,victim.deathAttack);
+            const double angle=dread::fallAngle(t);
+            const double support=dread::supportHeight(fallPose.points,angle);
+            fallingGoblin.upload(fallPose,true);
+            renderer.draw(fallingGoblin,h.prey.feet+Vec{0,support*size+.005,0},size,h.prey.yaw,nullptr,0,0,0,false,angle);
         }else{
             const double angle=dread::fallAngle(double(frame)/(FallFrames-1));
             const double support=fallenDeerFloor[frame];
@@ -1514,23 +1680,22 @@ void Game::drawHorror(const View& view){
             if(pos.y>drop.to.y+.025*witness.scale)renderer.draw(bloodDrop,pos,(.65+.2*(j%3))*witness.scale,b);
         }
     }
-    const auto bodyBase=guard?std::optional<Vec>{goblinCorpseBase(h.prey.feet,h.prey.yaw,role,1.)}:std::nullopt;
     for(int i=done;i<dread::Pieces;i++){
         const double angle=h.prey.yaw+i*2.3999632297;
-        Vec at=preyPiecePosition(i,bodyBase);
-        double size=guard?settlement::GuardScale:1.;
+        Vec at=preyPiecePosition(i);
+        double size=guard?goblinScale():1.;
         if(i==done){
             const double p=dread::bitePhase(h.age);
             const Vec hand=witness.rig.frame.point(witness.rig.pose.arms[1].tip);
             const double grab=dread::grasp(p);
             at=at+(hand-at)*grab;
             // Keep the piece with the solved hand until the jaw closes.
-            at=at+(mouth-at)*dread::soft((p-.55)/.15);
-            size*=1-dread::swallow(p);
-            if(p>=.85)continue;
+            at=at+(mouth-at)*dread::soft((p-.55)/.12);
+            size*=1-.96*dread::swallow(p);
+            if(p>=.82)continue;
         }
         constexpr std::array<int,dread::Pieces> order{2,3,4,5,1,0};
-        renderer.draw(guard?guardianPieces[role*2+lod][order[i]]:preyPieces[kind][i],at,size,guard?h.prey.yaw:angle,nullptr,0,0,0,false,i==done?.65*dread::lift(dread::bitePhase(h.age))+.16*dread::feedPull(dread::bitePhase(h.age))-.24*dread::swallow(dread::bitePhase(h.age)):0.);
+        renderer.draw(guard?guardianPieces[role*2+lod][order[i]]:preyPieces[kind][i],at,size,guard?h.prey.yaw:angle,nullptr,0,0,0,false,i==done?.65*dread::lift(dread::bitePhase(h.age))+.18*std::sin(dread::bitePhase(h.age)*Pi*4)*dread::grasp(dread::bitePhase(h.age)):0.);
     }
 }
 void Game::flashLight(std::array<Light,8>& lights) const{

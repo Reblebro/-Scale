@@ -2,20 +2,21 @@
 
 #include "math.hpp"
 #include "world.hpp"
+#include "natural-world.hpp"
 
 class Geometry;
 
 namespace settlement {
 struct Site { Vec chest,guard; const char* name; };
-inline constexpr Site Surface{{15.5,29,0.5},{11.3,29,2.5},"Reedwatch camp"};
+inline constexpr Site Surface{{15.5,29,0.5},{11.3,29,2.5},"Reedwatch fortress"};
 inline constexpr Site Pocket{{38.5,5,16.5},{30.5,5,17.5},"Thimble camp"};
 inline constexpr Site Vault{{42.5,2,35.5},{34.5,2,23.5},"Buried Goblin Hold"};
 
 inline const Site* site(int layer){
     if(layer<0)return &Surface;
     if(layer==0 || layer==2 || layer==5)return &Pocket;
-    if(layer==6)return &Vault;
-    if(layer==7){static constexpr Site fort{{24.5,5.01,31.5},{10.5,8.01,16.5},"The Marrowkeep"};return &fort;}
+    // The old pocket-sized goblin keep no longer occupies the deepest realm.
+    // Its goblin stronghold now has a physical overworld footprint.
     return nullptr;
 }
 
@@ -38,24 +39,6 @@ void surfaceColumn(int x,int z,Write write){
 template<class Write>
 void hiddenSite(int layer,Write write){
     if(!site(layer) || layer<0)return;
-    if(layer==6){
-        for(int z=12;z<=43;z++)for(int x=30;x<=46;x++){
-            const bool gate=x==30 && z>=14 && z<=17;
-            const bool edge=x==30 || x==46 || z==12 || z==43;
-            write(Cell{x,1,z},Stone);
-            for(int y=2;y<=6;y++){
-                const bool column=(x==37 || x==44) && z%10==0;
-                const bool divider=x==37 && z>=22 && z<=40 && (z<26 || z>29) && (z<35 || z>37);
-                const bool alcove=x<=35 && z==33 && x!=33;
-                write(Cell{x,y,z},(edge && !gate) || column || divider || alcove?Stone:y==6?Lodestone:Air);
-            }
-        }
-        for(int z=14;z<=17;z++)for(int x=26;x<=31;x++){
-            const int floor=x<=27?4:x==28?3:x==29?2:1;
-            for(int y=2;y<8;y++)write(Cell{x,y,z},y<=floor?Stone:Air);
-        }
-        return;
-    }
     for(int z=12;z<=22;z++)for(int x=27;x<=43;x++){
         write(Cell{x,4,z},Stone);
         for(int y=5;y<=13;y++)write(Cell{x,y,z},Air);
@@ -71,54 +54,355 @@ void hiddenSite(int layer,Write write){
     }
 }
 
-// Coordinates in the dedicated final-scale room. The four spear slots
-// are fixed tower sentries; the other slots are mobile courtyard troops.
-inline constexpr int FortressGuards=15;
-inline constexpr std::array<Vec,FortressGuards> FortressPosts={{{10.5,8.01,16.5},{37.5,8.01,16.5},{10.5,8.01,41.5},{37.5,8.01,41.5},
-    {20.5,5.01,17.5},{28.5,5.01,17.5},{15.5,5.01,22.5},{33.5,5.01,22.5},{24.5,5.01,29.5},
-    {12.5,5.01,20.5},{35.5,5.01,20.5},{12.5,5.01,30.5},{35.5,5.01,30.5},{16.5,5.01,39.5},{32.5,5.01,39.5}}};
-inline constexpr std::array<Vec,2> Campfires={{{17.5,5,27.5},{31.5,5,27.5}}};
-inline constexpr std::array<Vec,2> Defenses={{{20.5,7.3,15.5},{28.5,7.3,15.5}}};
-inline constexpr Vec BroodCradle{24.5,5.40,38.5}, BroodExit{24.5,5.01,33.0};
-inline constexpr double BroodDuration=120.;
-inline constexpr int fortressClass(int slot){return slot<4?0:slot<9?2:1;}
-inline constexpr std::array<int,6> GrowthOrder={1,4,5,2,3,0};
-struct Brood {int slot=-1;double age{},clock{};std::array<double,2> defenseWait{};};
 
-template<class Write> void fortressTerrain(Write write){
-    // Solid masonry and walkable platforms, not visual-only walls.
-    for(int z=14;z<=44;z++)for(int x=8;x<=39;x++){
-        const bool edge=x==8 || x==39 || z==14 || z==44;
-        const bool gate=z==14 && x>=22 && x<=26;
-        if(edge && !gate){for(int y=5;y<=7;y++)write(Cell{x,y,z},y==6?Stone:IronOre);
-            if((x+z)%2==0)write(Cell{x,8,z},Stone);}
-        if(gate){write(Cell{x,8,z},Timber);write(Cell{x,9,z},Stone);}
+// Reedwatch Citadel is built in the *eighth* surface subdivision, not in
+// the surface's metre-sized terrain and not in a separate portal dimension.
+// One citadel unit is precisely one world leaf at FineDepth.
+struct Fortress {
+    static constexpr int width=40,depth=34,height=17;
+    static constexpr int floorY=0;
+    static constexpr double cell=1.0/subdivisions(FineDepth);
+    static constexpr double x0=14.5,z0=2.5;
+    static Vec origin(std::uint64_t seed){
+        // The streaming surface is a pair of triangles over sampled corner
+        // elevations, not the continuous height function between corners.
+        // Match its float-quantized vertex heights exactly, then take the
+        // highest point under the miniature keep's entire footprint.
+        TerrainRoof roof;
+        roof.elevation={{
+            float(natural::surfaceHeight(14,2,seed)),
+            float(natural::surfaceHeight(15,2,seed)),
+            float(natural::surfaceHeight(15,3,seed)),
+            float(natural::surfaceHeight(14,3,seed))}};
+        double high=-1e20;
+        for(double dx:{0.,width*cell})for(double dz:{0.,depth*cell})
+            high=std::max(high,roof.height(.5+dx,.5+dz));
+        // Two leaves of clearance plus a four-leaf foundation, so neither
+        // triangulation rounding nor minute slopes can bury the gateway.
+        return {x0,std::ceil(high/cell+2.)*cell,z0};
     }
-    for(int cx:{10,37})for(int cz:{16,41}){
-        for(int z=cz-1;z<=cz+1;z++)for(int x=cx-1;x<=cx+1;x++){
-            for(int y=5;y<=7;y++)write(Cell{x,y,z},y==7?Timber:Stone);
-            const bool outer=(cx==10?x==cx-1:x==cx+1) || (cz==16?z==cz-1:z==cz+1);
-            if(outer){write(Cell{x,8,z},Timber);if((x+z)%2==0)write(Cell{x,9,z},Timber);}
-            // Inner side open so a tower spear has a real line of fire.
+    static Vec point(double x,double y,double z,std::uint64_t seed){
+        return origin(seed)+Vec{x*cell,y*cell,z*cell};
+    }
+    static Vec local(Vec p,std::uint64_t seed){return (p-origin(seed))/cell;}
+    static bool interior(Vec p,std::uint64_t seed){
+        const Vec q=local(p,seed);
+        return q.x>1.8 && q.x<width-1.8 && q.z>1.8 && q.z<depth-1.8;
+    }
+    static bool westGate(int x,int z){return x<=1 && z>=13 && z<=20;}
+    static bool northGate(int x,int z){return z>=depth-2 && x>=17 && x<=23;}
+    static bool keep(int x,int z){return x>=25 && x<=36 && z>=8 && z<=26;}
+    static bool door(int x,int z){return x<=26 && z>=15 && z<=19;}
+    static bool turret(int x,int z){
+        for(int cx:{4,width-5})for(int cz:{4,depth-5}){
+            const int dx=std::abs(x-cx),dz=std::abs(z-cz);
+            if(std::max(dx,dz)<=5 && dx+dz<=8)return true;
         }
+        return false;
     }
-    // Raised bolt-launcher mounts flanking the entry, with clear firing arcs.
-    for(int x:{20,28})for(int y=5;y<=6;y++)write(Cell{x,y,15},Stone);
-    // Brood hut: open doorway, stone footings, timber walls, stepped roof.
-    for(int z=34;z<=41;z++)for(int x=19;x<=29;x++){
-        const bool edge=x==19 || x==29 || z==34 || z==41;
-        const bool door=z==34 && x>=23 && x<=25;
-        if(edge && !door)for(int y=5;y<=8;y++){
-            if(y==7 && (x==19 || x==29) && (z==36 || z==39))continue;
-            write(Cell{x,y,z},y==5?Stone:Timber);
+    static int material(int x,int y,int z){
+        if(x<0 || x>=width || z<0 || z>=depth || y<0 || y>=height)return Air;
+        // Individually laid courtyard stones and a contrasting central road.
+        if(y==0){
+            if((x>=2 && x<=23 && z>=15 && z<=19) || (x>=17 && x<=22 && z>=19))
+                return (x%4==0 && z%3==0)?Clay:Stone;
+            return ((x/3+z/3)%7==0)?Clay:Stone;
         }
-        if(door)write(Cell{x,8,z},Timber);
-        const int roof=9+(5-std::abs(x-24))/2;
-        write(Cell{x,roof,z},Clay);
-        if(z==34 || z==41)for(int y=9;y<roof;y++)write(Cell{x,y,z},Timber);
+        const bool wall=(x<2||x>=width-2||z<2||z>=depth-2);
+        const bool entry=westGate(x,z)||northGate(x,z);
+        // Each entrance has a real 6-cell-tall walkable arch, arch voussoirs,
+        // a contrasting keystone and machicolation above its lintel.
+        if(wall){
+            if(entry){
+                if(y<=6)return Air;
+                if(y==7)return (x+z)%3==0?Clay:Stone;
+            }else if(y<=9){
+                if(y==4 && ((x+z)%11==0))return Clay;
+                return (y==8 && (x+z)%6==0)?Timber:Stone;
+            }
+            if(y==10 && (x+z)%3!=0)return Stone;
+            if(y==11 && (x+z)%3==0)return Stone;
+        }
+        // Heavy octagonal corner bastions: hollow interiors, stepped caps,
+        // crenellated upper rings and narrow defensive arrow slits.
+        if(turret(x,z)){
+            const int dx=std::min(std::abs(x-4),std::abs(x-(width-5)));
+            const int dz=std::min(std::abs(z-4),std::abs(z-(depth-5)));
+            const bool ring=(dx>=3||dz>=3||dx+dz>=6);
+            if(y<=11 && ring){
+                if(y==5 && dx==4 && dz<=1)return Air;
+                return (y%5==0 && (x+z)%3==0)?Clay:Stone;
+            }
+            if(y==12)return Stone;
+            if(y==13 && ((x+z)%2==0))return Stone;
+            if(y==14 && ring && ((x+z)%3==0))return Stone;
+        }
+        // Two-level stone keep with projecting corner piers, a reachable
+        // western entry, mullioned windows, and a tiered dark roof.
+        if(keep(x,z)){
+            const bool edge=x<=26||x>=35||z<=9||z>=25;
+            const bool window=(y==5 || y==6) &&
+                ((x==35 && (z==13||z==21)) || (z==25 && (x==29||x==33)));
+            if(edge && y<=10){
+                if(door(x,z) && y<=6)return Air;
+                if(window)return Air;
+                if(y==3 && (x+z)%5==0)return Clay;
+                return Stone;
+            }
+            if(y==11 || (y==12 && x>=27 && x<=34 && z>=10 && z<=24))return Timber;
+            if(y==13 && x>=28 && x<=33 && z>=11 && z<=23)return Timber;
+            if(y==14 && x>=29 && x<=32 && z>=13 && z<=21)return Clay;
+            if((x==27||x==34) && (z==10||z==24) && y<=12)return Stone;
+        }
+        // Pillared covered walkways and iron-bearing ornament at the gate.
+        if((x==11||x==14||x==18) && (z==5||z==28)){
+            if(y<=4)return (y==4)?Clay:Timber;
+        }
+        if((x==4 || x==7) && (z==11 || z==22) && y<=4)
+            return y==4?Quartz:Timber;
+        if((x==3||x==6) && z==13 && y<=3)return Timber;
+        return Air;
     }
-}
-void fortressArt(Geometry& architecture,Geometry& fireBase,Geometry& flame);
+    static Vec passage(Vec from,Vec target,std::uint64_t seed){
+        Vec f=local(from,seed),t=local(target,seed);
+        // Do not direct a far-away, metre-scale predator to a microscopic fort.
+        if(std::hypot(f.x-20.,f.z-17.)>95 ||
+           std::hypot(t.x-20.,t.z-17.)>95)return target;
+        const auto within=[](Vec p){return p.x>2 && p.x<width-2 && p.z>2 && p.z<depth-2;};
+        const bool a=within(f),b=within(t);
+        const auto inKeep=[](Vec p){return p.x>26 && p.x<35 && p.z>9 && p.z<25;};
+        if(a && b && inKeep(f)!=inKeep(t)){
+            const Vec enter{24,1,17};
+            if(inKeep(f))return point(f.x<28.5?24:28,1,17,seed);
+            return point(std::hypot(f.x-enter.x,f.z-enter.z)>2?24:28,1,17,seed);
+        }
+        if(a==b)return target;
+        const Vec west{.5,1,16.5},north{20,1,depth-1.5};
+        const auto cost=[&](Vec g){return std::hypot(f.x-g.x,f.z-g.z)+
+                    .55*std::hypot(t.x-g.x,t.z-g.z);};
+        const bool useWest=cost(west)<cost(north);
+        Vec before=useWest?Vec{a?4.0:-2.8,1,16.5}:Vec{20,1,a?depth-4.:depth+2.8};
+        if(std::hypot(f.x-before.x,f.z-before.z)>1.5)return point(before.x,before.y,before.z,seed);
+        const Vec after=useWest?Vec{a?-2.8:4.0,1,16.5}:Vec{20,1,a?depth+2.8:depth-4.};
+        return point(after.x,after.y,after.z,seed);
+    }
+    static void install(World& world,std::uint64_t seed);
+};
+
+// Surface-goblin geography: four rival factions, each with a citadel and
+// two villages. The roads form separate same-faction components by design.
+// Coordinates are stable for a world seed and never depend on spawn order.
+struct Territories {
+    static constexpr int Factions=4, VillagesPerFaction=3, VillageCount=12;
+    static constexpr int outpostWidth=24,outpostDepth=23;
+    // Runtime focus is explicit and belongs to the Game instance. No global
+    // player-following origin, shared mutable world state or unstable RNG.
+    static constexpr Vec NoFocus{1e99,0,0};
+    static bool localRegion(Vec focus){return focus.x<1e90;}
+    static double terrainY(double x,double z,std::uint64_t seed){
+        const int ix=int(std::floor(x)),iz=int(std::floor(z));
+        TerrainRoof roof;
+        roof.elevation={{float(natural::surfaceHeight(ix,iz,seed)),
+            float(natural::surfaceHeight(ix+1,iz,seed)),
+            float(natural::surfaceHeight(ix+1,iz+1,seed)),
+            float(natural::surfaceHeight(ix,iz+1,seed))}};
+        return roof.height(x-ix,z-iz);
+    }
+    static Vec elevated(Vec xz,std::uint64_t seed){
+        const double u=Fortress::cell;
+        // Use the triangulated surface, not a smooth approximation.
+        double high=-1e20;
+        for(double dx:{0.,Fortress::width*u})
+            for(double dz:{0.,Fortress::depth*u})
+                high=std::max(high,terrainY(xz.x+dx,xz.z+dz,seed));
+        return {xz.x,std::ceil(high/u+3.0)*u,xz.z};
+    }
+    static constexpr std::array<Vec,Factions> capitals{{
+        {14.5,0,2.5},{7.5,0,-4.5},{20.5,0,8.5},{0.5,0,-7.1}}};
+    static constexpr std::array<Vec,VillagesPerFaction> offsets{{
+        {0,0,0},{-240,0,0},{0,0,240}}};
+    static int faction(int village){return village/VillagesPerFaction;}
+    static bool enemies(int first,int second){return faction(first)!=faction(second);}
+    static int district(int village){return village%VillagesPerFaction;}
+    static Vec capital(int group,std::uint64_t seed,Vec focus=NoFocus){
+        if(localRegion(focus)){
+            // All four clans are within one discoverable fine-scale district.
+            // No faction shares a road, spawn cell or territorial footprint.
+            constexpr std::array<Vec,Factions> placement{{
+                {0,0,0},{-355,0,-245},{385,0,-180},{40,0,420}}};
+            Vec c=focus+placement.at(group)*Fortress::cell;
+            if(group){
+                const auto key=mix(std::uint32_t(seed)^std::uint32_t(seed>>32)^
+                                   std::uint32_t(group*0x9e3779b9u)^
+                                   std::uint32_t(std::floor(focus.x/Fortress::cell)));
+                c.x+=(int(key&31u)-16)*Fortress::cell;
+                c.z+=(int((key>>8)&31u)-16)*Fortress::cell;
+            }
+            return elevated(c,seed);
+        }
+        if(group==0)return Fortress::origin(seed);
+        Vec xz=capitals[group];
+        // Seeded offsets create a different regional geography each world.
+        // Group 0 preserves Reedwatch, group 3 remains near the spawn so a
+        // new player can discover tiny goblin villages without walking miles.
+        if(group!=3){
+            const std::uint32_t key=mix(std::uint32_t(seed)^
+                std::uint32_t(seed>>32)^std::uint32_t(group*0x9e3779b9u));
+            const auto signedNoise=[](std::uint32_t bits){
+                return (double(bits&65535)/65535.0-.5)*1.4;
+            };
+            xz.x+=signedNoise(mix(key^0x7e258abdu));
+            xz.z+=signedNoise(mix(key^0x2f20d75au));
+        }
+        const int x=int(std::floor(xz.x)),z=int(std::floor(xz.z));
+        TerrainRoof roof;
+        roof.elevation={{float(natural::surfaceHeight(x,z,seed)),
+            float(natural::surfaceHeight(x+1,z,seed)),
+            float(natural::surfaceHeight(x+1,z+1,seed)),
+            float(natural::surfaceHeight(x,z+1,seed))}};
+        const double high=roof.height(xz.x-x,xz.z-z);
+        return {xz.x,std::ceil(high/Fortress::cell+3.)*Fortress::cell,xz.z};
+    }
+    static Vec origin(int village,std::uint64_t seed,Vec focus=NoFocus){
+        if(localRegion(focus)){
+            const auto capitalPoint=capital(faction(village),seed,focus);
+            // Compact linked camps. A visitor can walk between allied sites.
+            constexpr std::array<Vec,VillagesPerFaction> nearby{{
+                {0,0,0},{-142,0,0},{0,0,152}}};
+            return elevated(capitalPoint+nearby[district(village)]*Fortress::cell,seed);
+        }
+        return capital(faction(village),seed)+offsets[district(village)]*Fortress::cell;
+    }
+    static Vec point(int village,double x,double y,double z,std::uint64_t seed,Vec focus=NoFocus){
+        return origin(village,seed,focus)+Vec{x,y,z}*Fortress::cell;
+    }
+    static Vec local(int village,Vec p,std::uint64_t seed,Vec focus=NoFocus){
+        return (p-origin(village,seed,focus))/Fortress::cell;
+    }
+    static Vec chest(int village,std::uint64_t seed,Vec focus=NoFocus){
+        return district(village)==0?point(village,20,1.05,17,seed,focus):
+            point(village,12,1.05,11.5,seed,focus);
+    }
+    static Vec spawn(int village,int role,std::uint64_t seed,Vec focus=NoFocus){
+        if(localRegion(focus) && role==0){
+            // Scouts patrol OUTSIDE each gate, not only within the courtyard.
+            // This makes inhabited territories obvious when approaching the
+            // smallest scale, even before reaching a fortress entrance.
+            if(district(village)==0)return point(village,-7,1.03,16.5,seed,focus);
+            if(district(village)==1)return point(village,28,1.03,11.5,seed,focus);
+            return point(village,12,1.03,-6,seed,focus);
+        }
+        if(district(village)==0){
+            constexpr std::array<Vec,3> places{{{17,1.03,17},{12,1.03,22},{12,1.03,11}}};
+            const Vec q=places[std::clamp(role,0,2)];
+            return point(village,q.x,q.y,q.z,seed,focus);
+        }
+        constexpr std::array<Vec,3> places{{{11,1.03,11},{9,1.03,16},{17,1.03,8}}};
+        const Vec q=places[std::clamp(role,0,2)];
+        return point(village,q.x,q.y,q.z,seed,focus);
+    }
+    static int nearest(Vec worldPoint,std::uint64_t seed,Vec focus=NoFocus){
+        int chosen=0;double best=1e100;
+        for(int i=0;i<VillageCount;i++){
+            const Vec q=worldPoint-chest(i,seed,focus);
+            const double distance=q.x*q.x+q.z*q.z;
+            if(distance<best){best=distance;chosen=i;}
+        }
+        return chosen;
+    }
+    static bool near(Vec worldPoint,int village,std::uint64_t seed,double cells,Vec focus=NoFocus){
+        const Vec q=worldPoint-chest(village,seed,focus);
+        return q.x*q.x+q.z*q.z<cells*cells*Fortress::cell*Fortress::cell;
+    }
+    // Only two paths per group, to the same group's capital. No cross-faction
+    // segments, and no accidental path join at faction boundaries.
+    static Vec roadPoint(int village,double t,std::uint64_t seed,Vec focus=NoFocus){
+        const int districtId=district(village);
+        if(localRegion(focus) && districtId!=0){
+            const int base=faction(village)*VillagesPerFaction;
+            const Vec from=origin(village,seed,focus);
+            const Vec to=origin(base,seed,focus);
+            const double c=Fortress::cell;
+            // Outposts exit via their gates and reach the citadel's gateways.
+            Vec a=from+Vec{districtId==1?27.:12.,1, districtId==1?11.5:-4.}*c;
+            Vec b=to+Vec{districtId==1?-3.:20.,1,districtId==1?16.5:37.}*c;
+            t=std::clamp(t,0.,1.);
+            Vec v=a+(b-a)*t;
+            const double bend=6*c*std::sin(Pi*t);
+            v+=districtId==1?Vec{0,0,bend}:Vec{bend,0,0};
+            const double roof=terrainY(v.x,v.z,seed);
+            v.y=std::ceil(roof/c+1.)*c;
+            return v;
+        }
+        if(districtId==0)return origin(village,seed);
+        const Vec start=districtId==1?Vec{-215,0,11.5}:Vec{12,0,237};
+        const Vec end=districtId==1?Vec{-4,0,16.5}:Vec{20,0,36.5};
+        const Vec p=start+(end-start)*t;
+        const double bend=std::sin(Pi*t)*(districtId==1?6.0:-5.0);
+        const Vec q=districtId==1?p+Vec{0,0,bend}:p+Vec{bend,0,0};
+        return capital(faction(village),seed)+q*Fortress::cell;
+    }
+    static int villageMaterial(int village,int x,int y,int z){
+        if(x<0||x>=outpostWidth||z<0||z>=outpostDepth||y<0||y>=13)return Air;
+        if(y==0)return (x+z)%11==0?Plank:Dirt;
+        const bool wall=x<=1||x>=outpostWidth-2||z<=1||z>=outpostDepth-2;
+        const bool gate=district(village)==1?(x>=outpostWidth-2 && z>=9 && z<=14):
+            (z<=1 && x>=9 && x<=14);
+        if(wall){
+            if(gate && y<=4)return Air;
+            if(y<=5)return (x+z+y)%9==0?Clay:Stone;
+            if(y==6 && (x+z)%3==0)return Stone;
+        }
+        // Watch hut, open arch door, storage shed and lookout posts.
+        if(x>=14 && x<=21 && z>=3 && z<=10){
+            const bool edge=x==14||x==21||z==3||z==10;
+            if(edge && y<=6){
+                if(x==14 && z>=5 && z<=7 && y<=3)return Air;
+                return (x+z)%7==0?Clay:Timber;
+            }
+            if(y==7)return Timber;
+        }
+        if((x==3||x==5) && (z==4||z==18) && y<=5)return Timber;
+        return Air;
+    }
+    static Vec passage(Vec from,Vec target,int village,std::uint64_t seed,Vec focus=NoFocus){
+        const Vec anchor=origin(village,seed,focus);
+        if(district(village)==0){
+            const Vec delta=anchor-Fortress::origin(seed);
+            return Fortress::passage(from-delta,target-delta,seed)+delta;
+        }
+        const Vec f=local(village,from,seed,focus),t=local(village,target,seed,focus);
+        if(std::hypot(f.x-12.,f.z-11.)>75 || std::hypot(t.x-12.,t.z-11.)>75)return target;
+        const auto within=[](Vec p){return p.x>2 && p.x<22 && p.z>2 && p.z<20;};
+        if(within(f)==within(t))return target;
+        const Vec gate=district(village)==1?Vec{23.0,1,11.5}:Vec{12,1,0};
+        const Vec before=district(village)==1?Vec{within(f)?20.0:27.0,1,11.5}:
+            Vec{12,1,within(f)?3.0:-4.0};
+        const Vec after=district(village)==1?Vec{within(f)?27.0:20.0,1,11.5}:
+            Vec{12,1,within(f)?-4.0:3.0};
+        (void)gate;
+        if(std::hypot(f.x-before.x,f.z-before.z)>1.2)
+            return point(village,before.x,1,before.z,seed,focus);
+        return point(village,after.x,1,after.z,seed,focus);
+    }
+    static bool exclusive(Vec candidate,int village,std::uint64_t seed,Vec focus=NoFocus){
+        // Keep roaming populations within their own territory, even when an
+        // aggressive target approaches a rival faction's land.
+        for(int i=0;i<VillageCount;i++)if(faction(i)!=faction(village) &&
+            near(candidate,i,seed,80,focus))return false;
+        return true;
+    }
+    static void install(World& world,std::uint64_t seed,Vec focus=NoFocus);
+    static void installVillage(World& world,std::uint64_t seed,int village,Vec focus=NoFocus);
+    static void installRoad(World& world,std::uint64_t seed,int village,Vec focus=NoFocus);
+    // Frame-budgeted incremental construction. cursor is a stable flattened
+    // terrain-cell index; preserve it between ticks until the job completes.
+    static bool installVillageSlice(World& world,std::uint64_t seed,int village,Vec focus,
+                                    std::size_t& cursor,std::size_t maxCells);
+    static bool installRoadSlice(World& world,std::uint64_t seed,int village,Vec focus,
+                                 std::size_t& cursor,std::size_t maxCells);
+};
+
 inline constexpr double GuardScale=1.45;
 inline constexpr int GuardClasses=3;
 inline constexpr double DefenseRange=3.0;
@@ -129,12 +413,24 @@ struct Guard {
     Vec feet{};
     double yaw{},stride{},blockTime{},visualClock{},visualMotion{};
     int health=110;
+    int faction=-1,homeland=-1;
     bool ready{},alert{},looted{},fallenToWitness{},defending{};
     double headTurn{},attackAge=-1,attackWait{},fallSpeed{};
-    double deathPhase{},deathMotion{},deathIdle{},deathLook{},deathAttack=-1,deathImpact{};
-    void beginCollapse(double impact=0){
+    double visualTurn{}; // filtered turn inertia for articulated torso/neck
+    double suspicion{};Vec lastIntruder{}; // watch first, attack only after aggression
+    Vec patrolGoal{},routeGoal{};
+    double patrolWait{},routeCooldown{},alertAge{},wanderPhase{};
+    int patrolIndex{};
+    bool routeActive{};
+    // Runtime-only shoe contacts, never part of world saves. Each foot is
+    // locked while it supports weight and released for its next stride.
+    std::array<Vec,2> footAnchor{};
+    std::array<bool,2> footLocked{};
+    std::array<bool,2> previousStance{};
+    double deathPhase{},deathMotion{},deathIdle{},deathLook{},deathAttack=-1;
+    void beginCollapse(){
         deathPhase=stride;deathMotion=visualMotion;deathIdle=visualClock;
-        deathLook=headTurn;deathAttack=attackAge;deathImpact=std::clamp(impact,-1.,1.);
+        deathLook=headTurn;deathAttack=attackAge;
         visualClock=visualMotion=0;attackAge=-1;
     }
 };

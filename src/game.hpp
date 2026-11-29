@@ -12,6 +12,7 @@
 #include "settlement.hpp"
 #include "goblin-rig.hpp"
 #include "atmosphere.hpp"
+#include <chrono>
 #include <optional>
 #include <string>
 #include <set>
@@ -38,7 +39,7 @@ struct GeneratorState {
 };
 struct Chunks {
     bool proxyOnly=false;
-    Mesh terrain,proxy,exact,contours,trees,leafSprigs,trailPosts,trailFlames;
+    Mesh terrain,proxy,exact,contours,trees,leafSprigs,groundCover,trailPosts,trailFlames;
     std::uint64_t version=0,treeVersion=0;
     bool treeReady=false,treeDetail=false;
     int depth=-1;
@@ -47,6 +48,9 @@ struct DetailMesh {
     Bounds area;
     Mesh geometry;
     std::uint64_t revision=0;
+    // Throttle refresh while thousands of micro-settlement edits stream in.
+    // Collision/voxel state stays immediate; only the visible mesh can lag.
+    std::chrono::steady_clock::time_point lastUpload{};
     bool valid=false;
 };
 class Game {
@@ -79,11 +83,9 @@ class Game {
     };
     std::array<RealmTile,micro::TileCount> realmTiles;
     std::array<DetailMesh,FineDepth> realmDetails;
-    std::array<std::array<std::unique_ptr<micro::Area>,micro::Total>,2> nests;
+    std::array<std::array<std::unique_ptr<micro::Area>,micro::Count>,2> nests;
     int family=-1,level=-1,meshFamily=-1,meshLevel=-1;
-    bool surfaceFortress{}; // final surface shrink tier uses local microscopic coordinates
-    void enterSurfaceFortress();
-    std::array<std::array<std::unique_ptr<expedition::Wildlife>,micro::Total>,2> fauna;
+    std::array<std::array<std::unique_ptr<expedition::Wildlife>,micro::Count>,2> fauna;
     std::array<Mesh,4> elfModels;
     struct GroveMesh {Mesh full,proxy;};
     std::array<GroveMesh,4> villageGrove;
@@ -93,8 +95,11 @@ class Game {
     Geometry northPosed;
     std::array<int,2> northPoseTick{-1,-1};
     std::optional<Cell> northHome;
-    Vec northFeet{};
+    Vec northFeet{},northTarget{};
     double northWalk{},northStride{},northStepClock{},northHeading{};
+    double northCampScan{},northIdle{},northStuck{};
+    std::uint32_t northPatrolIndex{};
+    std::vector<Vec> northSites;
     bool northMoving{};
     void updateNorth(double dt);
     struct WitnessMesh {
@@ -116,21 +121,25 @@ class Game {
         }
     };
     std::array<WitnessSkin,2> witnessSkins;
-    static constexpr int GuardSites=micro::Count*2+1;
-    static constexpr int LegacyGuards=GuardSites*settlement::GuardClasses;
-    std::array<settlement::Guard,LegacyGuards+2*settlement::FortressGuards> guards;
-    std::array<settlement::Brood,2> broods;
-    Mesh fortressArchitecture,fortressFireBase,fortressFlame;
-    std::array<std::array<Mesh,6>,3> broodParts;
-    struct FortPose {Mesh mesh;int id=-1,lod=-1;double tick=-1;};
-    std::array<FortPose,settlement::FortressGuards> fortPoses;
-    bool fortressArtReady{};
-    void drawFortress(const View& view);
-    void updateBrood(double dt);
-    void updateFortressDefenses(double dt);
-    bool strikeWitness(Vec start,double reach,int damage,bool reward);
+    static constexpr int GuardSites=micro::Count*2+settlement::Territories::VillageCount;
+    int activeGoblinVillage=0; // Only selects an independent territory slot, not a player-follow target.
+    // Session-local micro district, anchored where the player actually shrinks.
+    // Structures don't move with the camera. Only a fresh region begins after
+    // leaving the previous district by hundreds of microcells.
+    Vec territoryFocus=settlement::Territories::NoFocus;
+    int territoryBuildStage=0;
+    std::size_t territoryBuildCursor=0; // Resume within a village/road, not one whole site per frame.
+    bool territoryReady=false;
+    void updateMicroDistrict();
+    std::array<settlement::Guard,GuardSites*settlement::GuardClasses> guards;
+    // The predator can be defeated, but returns after a concealed cooldown.
     static constexpr int WitnessMaxHealth=200;
     int witnessHealth=WitnessMaxHealth;
+    // Death-to-respawn seconds; world-independent, advanced only by simulation dt.
+    double witnessRespawnLeft=0, witnessRespawnRetry=0;
+    bool witnessRespawnPending=false;
+    // Tiny, inspectable behavioral memory. No model runtime or network connection.
+    double witnessCaution=0, witnessCuriosity=0;
     void damageWitness(int amount);
     std::array<Mesh,6> goblinModels;
     std::array<Mesh,2> chestModels;
@@ -142,24 +151,23 @@ class Game {
     std::array<int,6> goblinPoseSlots{-1,-1,-1,-1,-1,-1};
     std::array<double,6> goblinPoseClocks{-1,-1,-1,-1,-1,-1};
     int goblinSlot() const;
+    double goblinScale() const;
     settlement::Guard& goblin(int role=0);
-    bool inFortress() const {return level==micro::Fortress && modernWorld;}
-    int guardCount() const {return inFortress()?settlement::FortressGuards:level<0?settlement::GuardClasses:1;}
-    int guardId(int slot) const {return inFortress()?LegacyGuards+family*settlement::FortressGuards+slot:goblinSlot()+slot*GuardSites;}
-    static int guardClassForId(int id){return id>=LegacyGuards?settlement::fortressClass((id-LegacyGuards)%settlement::FortressGuards):std::clamp(id/GuardSites,0,2);}
-    int guardClass(int slot) const {return guardClassForId(guardId(slot));}
-    int localGuard(int id) const {return inFortress()?id-LegacyGuards-family*settlement::FortressGuards:id>=0 && id<LegacyGuards && id%GuardSites==goblinSlot()?id/GuardSites:-1;}
-    bool guardHere(int id) const {const int slot=localGuard(id);return slot>=0 && slot<guardCount() && guardId(slot)==id;}
-
+    int guardCount() const {return level<0?settlement::GuardClasses:1;}
+    int guardId(int role) const {return goblinSlot()+role*GuardSites;}
     Vec guardChest() const;
     int goblinTarget(Vec eye,Vec ray,double reach,double& hit) const;
     bool goblinStrike(settlement::Guard& guard,int role);
     void updateGoblin(double dt);
+    void updateGoblinVillage(double dt);
+    std::array<Vec,2> goblinFootTargets(settlement::Guard& guard);
     void drawGoblin(const View& view);
-    Vec goblinCorpseBase(Vec feet,double yaw,int kind,double progress);
-    void drawGoblinCollapse(const settlement::Guard& guard,Vec feet,double yaw,int model,double progress);
+    void drawGoblinVillage(const View& view);
     bool useGoblinChest();
+    bool useGoblinChestVillage();
     double goblinHit(Vec eye,Vec ray,double reach) const;
+    Mesh fortressTrim,fortressFlames,hamletTrim,hamletFlames;
+    void makeFortressDetails();
     void makeGoblinModels();
     WitnessMesh witnessBody,witnessFace,witnessJaw;
     std::array<WitnessMesh,2> witnessEyes;
@@ -181,7 +189,6 @@ class Game {
     std::array<Mesh,FallFrames> fallenDeer;
     std::array<Mesh,6> fallenGoblin;
     std::array<double,6> fallenGoblinFloor{};
-    std::array<std::array<Vec,dread::Pieces>,settlement::GuardClasses> fallenGoblinContacts{};
     std::array<double,FallFrames> fallenDeerFloor{};
     Geometry cleanWitnessFace,cleanWitnessJaw;
     int bloodStage=-1;
@@ -195,7 +202,7 @@ class Game {
     void drawHorror(const View& view);
     void noticeWitness(Vec point);
     std::optional<dread::Prey> findPrey(Vec head,bool goblinsOnly=false);
-    Vec preyPiecePosition(int part,std::optional<Vec> bodyBase={});
+    Vec preyPiecePosition(int part) const;
     bool refreshPrey(dread::Prey& prey);
     bool consumePrey(dread::Prey& prey);
     bool horrorPlan(double dt,bool watched,bool hasLine,Vec eye,Vec head,
@@ -223,7 +230,7 @@ class Game {
         contact::Rig rig;
     } witness;
     void updateWitness(double dt);
-    void drawWitness();
+    void drawWitness(const View& view);
     void moveWitness(double dt);
     void updateWitnessRig(double dt);
     int fixtureAt(Cell cell) const;
@@ -235,6 +242,8 @@ class Game {
     int sceneryFamily=-1,sceneryLevel=-1,villageFamily=-1;
     int health=100;
     double hurtCooldown{},battery{},recoil{},walkCycle{},weaponSway{},frameSeconds{};
+    double footstepDistance{};
+    unsigned footstepAlternation{};
     Vec smoothInput{};
     int weapon=PulsePistol;
     bool armed{},sightOn{},crouched{},aiming{},portalZoom{},combatEnabled=true;
@@ -275,6 +284,9 @@ class Game {
     input::Bindings* bindings=&defaultBindings;
     int settingsPage{},bindingRow{},graphicsRow{};
     bool bindingCapture{};
+    bool toggleFullscreenFromMenu{};
+    float menuMouseX=-1,menuMouseY=-1;
+
     void drawSettings(float scale);
     std::string keyName(int action) const {return bindings->name(action);}
     std::string keyHint(int action) const {return " ["+keyName(action)+"]";}
@@ -353,6 +365,9 @@ class Game {
     void drawMatterDetails(const std::array<DetailMesh,FineDepth>& cache,int detail,
                           const std::array<Cut,FineDepth>& cuts);
 public:
+    void verifyGoblinPatrol();
+    void previewFortress(const std::filesystem::path& prefix);
+    void previewMicroDistrict(const std::filesystem::path& prefix);
     bool flashlight{},inventory{},legacyRig=true;
     Game(Renderer& renderer,std::filesystem::path data,std::filesystem::path save,bool load=true,bool modern=false);
     ~Game();
@@ -365,6 +380,10 @@ public:
     bool navigating() const {return paused || inventory || crafting || materials || electrical || map || machineConsole;}
     void bindInput(int physical);
     void settingsClick(float x,float y,int width,int height);
+    void menuHover(float x,float y){menuMouseX=x;menuMouseY=y;}
+    void menuScroll(int steps);
+    bool pauseMenuVisible() const{return paused || settingsPage!=0;}
+    bool consumeFullscreenMenuToggle(){bool requested=toggleFullscreenFromMenu;toggleFullscreenFromMenu=false;return requested;}
     void menuInput(int physical,int logical);
     void renderMessage(std::string text){message(std::move(text));}
     void mouseMode(bool recenter){message(recenter?"Mouse recentering mode [F8]":"Relative mouse mode [F8]");}
@@ -380,7 +399,6 @@ public:
     void verifyModern(const std::filesystem::path& data);
     void previewWitness(const std::filesystem::path& path);
     void previewGoblin(const std::filesystem::path& path);
-    void verifyFortress(const std::filesystem::path& path);
     void previewNorth(const std::filesystem::path& path);
     void verifyHorror(const std::filesystem::path& path);
     void previewRealms(const std::filesystem::path& path);

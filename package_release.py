@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Build !Scale Github Release ZIPs from existing Linux/Windows game packages.
+
+bootstrap:  add persistent update launcher and helper to the full release zip
+update:     versioned game payload; optional explicit world-data reuse
+"""
+import argparse
+import io
+import json
+from pathlib import Path
+import re
+import zipfile
+
+BASE = Path(__file__).resolve().parent
+
+def build(source, output, platform, version, kind, reuse_world, world_reference=None):
+    if platform not in ('linux', 'windows'):
+        raise ValueError('Platform must be linux or windows')
+    if not re.fullmatch(r'v\d+\.\d+\.\d+', version):
+        raise ValueError('Expected vMAJOR.MINOR.PATCH')
+    if source.resolve() == output.resolve():
+        raise ValueError('Output cannot replace input')
+    if kind == 'bootstrap' and reuse_world:
+        raise ValueError('Initial bootstrap ZIP needs the complete world')
+    if reuse_world and world_reference is None:
+        raise ValueError('Inherited-world updates require --world-reference (the prior full game ZIP)')
+    if reuse_world:
+        # ZIP entries carry uncompressed size and CRC32. This is a reproducible
+        # packaging equivalence guard, NOT a cryptographic integrity proof.
+        # SHA-256 of the published release archive is checked at install time.
+        with zipfile.ZipFile(source) as candidate, zipfile.ZipFile(world_reference) as baseline:
+            for n in range(-64,64):
+                name=f'world/row-{n}.bin'
+                try:
+                    a,b=candidate.getinfo(name),baseline.getinfo(name)
+                except KeyError:
+                    raise ValueError('Missing terrain row for inherited-world update: '+name)
+                if a.file_size != 8388608 or b.file_size != 8388608 or a.CRC != b.CRC:
+                    raise ValueError('Terrain data changed, cannot safely inherit: '+name)
+    executable = 'scale-frontier' if platform == 'linux' else '!Scale.exe'
+    launcher = 'Play-!Scale.sh' if platform == 'linux' else 'Play-!Scale.cmd'
+    updater = 'updater/scale_update.py' if platform == 'linux' else 'updater/Scale-Updater.ps1'
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(source) as src, zipfile.ZipFile(output, 'w') as dst:
+        filenames = {i.filename for i in src.infolist()}
+        if executable not in filenames:
+            raise ValueError('Source archive is missing ' + executable)
+        if not any(n.startswith('assets/') and not n.endswith('/') for n in filenames):
+            raise ValueError('Source archive is missing assets/')
+        if kind == 'bootstrap' and not any(n.startswith('world/') and not n.endswith('/') for n in filenames):
+            raise ValueError('Bootstrap needs terrain rows')
+        if platform == 'windows' and 'SDL2.dll' not in filenames:
+            raise ValueError('Windows package must include SDL2.dll')
+        for info in src.infolist():
+            name = info.filename
+            if name == 'scale-update.json' or name.startswith('updater/') or name in {'Play-!Scale.sh', 'Play-!Scale.cmd', 'UPDATER-README.txt','Recover-!Scale.cmd'} or (platform == 'windows' and name == 'Start Here.txt'):
+                continue
+            if kind == 'update' and reuse_world and name.startswith('world/'):
+                continue
+            if name.startswith('/') or '\\' in name or '..' in name.split('/'):
+                raise ValueError('Unsafe input ZIP member: ' + name)
+            with src.open(info) as r, dst.open(info, 'w') as w:
+                while True:
+                    chunk = r.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    w.write(chunk)
+        if kind == 'bootstrap':
+            launch_info = zipfile.ZipInfo(launcher)
+            launch_info.external_attr = 0o100755 << 16 if platform == 'linux' else 0o100644 << 16
+            launch_info.compress_type = zipfile.ZIP_DEFLATED
+            dst.writestr(launch_info, (BASE / launcher).read_bytes())
+            dst.writestr(updater, (BASE / updater).read_bytes())
+            if platform == 'windows':
+                dst.writestr('Recover-!Scale.cmd', (BASE / 'Recover-!Scale.cmd').read_bytes())
+            dst.writestr('scale-update.json',json.dumps({'schema':1,'version':version,'world':'bundled'},sort_keys=True))
+            note = ('!Scale automatic updates\n\n'
+                    + ('Launch with Play-!Scale.sh (or configure Steam to launch it).\n' if platform == 'linux'
+                       else 'Double-click Play-!Scale.cmd instead of !Scale.exe.\n')
+                    + 'Stable GitHub Releases download in the background. No automatic restart.\n'
+                    + 'The verified update becomes active on your next natural launch.\n'
+                    + 'Saves are stored in your usual per-user folder, not in the update cache.\n'
+                    + 'Run the launcher with --skip-update on Linux to bypass checking.\n'
+                    + 'Offline or failed updates leave the current game runnable.\n'
+                    + 'This updater does not override Steam-managed installations.\n')
+            dst.writestr('UPDATER-README.txt', note)
+            if platform == 'windows':
+                dst.writestr('Start Here.txt', '!Scale ' + version + '\n\nDouble-click Play-!Scale.cmd.\nStable-release updates run in the background while you play; changes activate when you next launch.\nLaunching !Scale.exe directly does not run the updater.\nSaves remain in %LOCALAPPDATA%\\scale-frontier.\n')
+        else:
+            # Every game version carries its own updater, allowing the stable
+            # launcher to delegate to newer code on subsequent launches.
+            dst.writestr(updater, (BASE / updater).read_bytes())
+            manifest = {'schema': 1, 'version': version, 'world': 'inherit' if reuse_world else 'bundled'}
+            if reuse_world:
+                manifest['world_format'] = 'terrain-rows-v1'
+            dst.writestr('scale-update.json', json.dumps(manifest, sort_keys=True))
+    print(output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Package an update-enabled !Scale release')
+    parser.add_argument('--input', required=True, type=Path, help='existing full game ZIP')
+    parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--platform', choices=['linux','windows'], required=True)
+    parser.add_argument('--version', required=True)
+    parser.add_argument('--kind', choices=['bootstrap','update'], required=True)
+    parser.add_argument('--reuse-world', action='store_true', help='Reuse old terrain only if every row matches the baseline')
+    parser.add_argument('--world-reference', type=Path, help='Required baseline full ZIP for --reuse-world')
+    parser.add_argument('--no-preflight', action='store_true',
+                        help='development fixtures only; NEVER publish an unverified ZIP')
+    args = parser.parse_args()
+    build(args.input, args.output, args.platform, args.version, args.kind, args.reuse_world,args.world_reference)
+    if not args.no_preflight:
+        from release_gate import inspect
+        try:
+            report = inspect(args.output, args.version, args.platform)
+            print('Release preflight passed:', report)
+        except Exception:
+            args.output.unlink(missing_ok=True)
+            raise
+
+if __name__ == '__main__':
+    main()

@@ -3,8 +3,7 @@
 #include "render.hpp"
 
 namespace micro {
-constexpr int Count=7; // original realms, retained for save compatibility
-constexpr int Fortress=Count, Total=Count+1;
+constexpr int Count=7;
 constexpr int Width=48,Height=22,Depth=58;
 constexpr int TileWidth=12,TilesX=(Width+TileWidth-1)/TileWidth,TilesZ=(Depth+TileWidth-1)/TileWidth;
 constexpr int TileCount=TilesX*TilesZ;

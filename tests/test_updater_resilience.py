@@ -1,0 +1,217 @@
+"""Failure injection for update caching, resume, rollback and release safety."""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+import urllib.error
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'updater'))
+import scale_update as u
+from test_updater import fake_game, make_asset
+
+
+class FakeResponse(io.BytesIO):
+    def __init__(self, data, *, status=200, headers=None, final_url='https://release-assets.githubusercontent.com/ok'):
+        super().__init__(data)
+        self.status = status
+        self.headers = headers or {}
+        self._final_url = final_url
+
+    def geturl(self):
+        return self._final_url
+
+
+class DownloadResilienceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='scale-transfer-')
+        self.directory = Path(self.temp.name)
+        self.archive = self.directory / 'download-v0.7.21.part'
+        self.data = b'!Scale reliable update data' * 1024
+        self.asset = {
+            'size': len(self.data),
+            'digest': 'sha256:' + hashlib.sha256(self.data).hexdigest(),
+            'browser_download_url': 'https://github.com/Reblebro/-Scale/releases/download/v0.7.21/Scale-v0.7.21-Linux-x64-update.zip',
+        }
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_interrupted_download_resumes_using_verified_range(self):
+        prefix = self.data[:1470]
+        with self.assertRaises(u.UpdateError):
+            u.download(self.asset, self.archive, urlopen=lambda *_args, **_kw: FakeResponse(prefix), max_retries=0)
+        self.assertEqual(self.archive.read_bytes(), prefix)
+
+        def resume(req, **_kw):
+            self.assertEqual(req.headers['Range'], f'bytes={len(prefix)}-')
+            return FakeResponse(self.data[len(prefix):], status=206,
+                                headers={'Content-Range': f'bytes {len(prefix)}-{len(self.data)-1}/{len(self.data)}'})
+
+        u.download(self.asset, self.archive, urlopen=resume)
+        self.assertEqual(self.archive.read_bytes(), self.data)
+
+    def test_server_ignores_range_restarts_cleanly(self):
+        self.archive.write_bytes(self.data[:2048])
+        def download(req, **_kw):
+            self.assertIn('Range', req.headers)
+            return FakeResponse(self.data, status=200)
+        u.download(self.asset, self.archive, urlopen=download)
+        self.assertEqual(self.archive.read_bytes(), self.data)
+
+    def test_invalid_range_does_not_append(self):
+        prefix = self.data[:2048]
+        self.archive.write_bytes(prefix)
+        with self.assertRaises(u.UpdateError):
+            u.download(self.asset, self.archive, urlopen=lambda *_a, **_k: FakeResponse(
+                self.data[2048:], status=206,
+                headers={'Content-Range': f'bytes 0-{len(self.data)-1}/{len(self.data)}'}), max_retries=0)
+        self.assertEqual(self.archive.read_bytes(), prefix)
+
+    def test_bad_digest_discards_partial(self):
+        self.asset['digest'] = 'sha256:' + 'e' * 64
+        with self.assertRaises(u.UpdateError):
+            u.download(self.asset, self.archive, urlopen=lambda *_a, **_k: FakeResponse(self.data), max_retries=0)
+        self.assertFalse(self.archive.exists())
+
+    def test_complete_valid_cache_needs_no_network(self):
+        self.archive.write_bytes(self.data)
+        u.download(self.asset, self.archive, urlopen=lambda *_a, **_k: self.fail('Unnecessary download'))
+
+    def test_insecure_redirect_is_rejected(self):
+        with self.assertRaises(u.UpdateError):
+            u.download(self.asset, self.archive, urlopen=lambda *_a, **_k: FakeResponse(
+                self.data, final_url='http://release-assets.githubusercontent.com/ok'))
+        self.assertFalse(self.archive.exists())
+
+    def test_symlink_cache_is_rejected(self):
+        outside = self.directory / 'outside.txt'
+        outside.write_text('keep')
+        self.archive.symlink_to(outside)
+        with self.assertRaises(u.UpdateError):
+            u.download(self.asset, self.archive, urlopen=lambda *_a, **_k: self.fail('Unsafe network access'))
+        self.assertEqual(outside.read_text(), 'keep')
+
+
+class RetryAndRollbackTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='scale-recovery-')
+        self.root = Path(self.temp.name)
+        fake_game(self.root)
+        self.zip = self.root / 'asset.zip'
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def stage(self, tag='v0.7.21'):
+        release, asset = make_asset(self.zip, tag=tag)
+        def fetch(_asset, destination):
+            destination.write_bytes(self.zip.read_bytes())
+        self.assertEqual(u.update(self.root, 'linux', get=lambda:release, fetch=fetch, force=True), f'staged {tag}')
+        return release
+
+    def test_backoff_after_offline_menu_does_not_hammer_github(self):
+        calls = []
+        def offline():
+            calls.append(1)
+            raise OSError('offline')
+        self.assertEqual(u.update(self.root, 'linux', get=offline, menu_check=True), 'offline')
+        self.assertEqual(u.update(self.root, 'linux', get=offline, menu_check=True), 'retry-backoff')
+        self.assertEqual(len(calls), 1)
+        state = json.loads((self.root / '.scale-updates/retry-state.json').read_text())
+        self.assertEqual(state['count'], 1)
+        self.assertGreaterEqual(state['until'], time.time())
+        # A requested force check bypasses the cooldown; success clears it.
+        self.assertEqual(u.update(self.root, 'linux', get=lambda: {
+            'tag_name': 'v0.7.20', 'draft': False, 'prerelease': False, 'assets': []}, force=True), 'no-compatible-asset')
+        self.assertFalse((self.root / '.scale-updates/retry-state.json').exists())
+
+    def test_api_retry_after_is_respected(self):
+        def limited():
+            raise urllib.error.HTTPError('https://api.github.com/', 429, 'rate limited', {'Retry-After': '150'}, None)
+        before = time.time()
+        self.assertEqual(u.update(self.root, 'linux', get=limited), 'offline')
+        state = json.loads((self.root / '.scale-updates/retry-state.json').read_text())
+        self.assertGreaterEqual(state['until'], before + 149)
+
+    def test_no_suffix_development_binary_cannot_be_downgraded(self):
+        game = self.root / 'scale-frontier'
+        game.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then echo "!Scale 0.8.3"; fi\n')
+        game.chmod(0o755)
+        release, asset = make_asset(self.zip, tag='v0.7.20')
+        def reject_fetch(*_args):
+            self.fail('Downgrade must not be downloaded')
+        for is_menu in (False, True):
+            self.assertEqual(u.update(self.root, 'linux', get=lambda:release,
+                                      fetch=reject_fetch, force=True, menu_check=is_menu),
+                             'development-build-newer')
+        self.assertFalse((self.root/'.scale-updates/pending.txt').exists())
+
+    def test_release_asset_cannot_point_at_other_tag(self):
+        release, asset = make_asset(self.zip, tag='v0.7.21')
+        asset['browser_download_url'] = asset['browser_download_url'].replace('/v0.7.21/', '/v0.7.22/')
+        with self.assertRaises(u.UpdateError):
+            u.choose_asset(release, 'linux')
+
+    def test_status_transitions_are_atomic(self):
+        release, asset = make_asset(self.zip, tag='v0.7.21')
+        self.assertEqual(u.update(self.root, 'linux', get=lambda:release,
+                                  fetch=lambda _asset, dest: dest.write_bytes(self.zip.read_bytes()), force=True),
+                         'staged v0.7.21')
+        self.assertEqual((self.root/'.scale-updates/status.txt').read_text().strip(), 'staged v0.7.21')
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        self.assertEqual((self.root/'.scale-updates/status.txt').read_text().strip(), 'activated v0.7.21')
+
+    def test_rollback_after_failed_launch_preserves_base(self):
+        self.stage()
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        self.assertEqual((self.root/'.scale-updates/previous.txt').read_text().strip(), 'root')
+        self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.21'), 'rolled-back v0.7.21')
+        self.assertFalse((self.root/'.scale-updates/current.txt').exists())
+        self.assertEqual((self.root/'.scale-updates/blocked.txt').read_text().strip(), 'v0.7.21')
+        self.assertTrue((self.root/'scale-frontier').exists())
+
+    def test_rollback_rejects_different_version(self):
+        self.stage()
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.22'), 'version-changed')
+        self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 21))
+        self.assertFalse((self.root/'.scale-updates/blocked.txt').exists())
+
+    def test_rollback_to_previous_version(self):
+        self.stage('v0.7.21')
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        self.stage('v0.7.22')
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.22')
+        self.assertEqual((self.root/'.scale-updates/previous.txt').read_text().strip(), 'v0.7.21')
+        self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.22'), 'rolled-back v0.7.22')
+        self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 21))
+
+    def test_linux_launcher_rolls_back_quick_failure(self):
+        self.stage()
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        updater_dir = self.root / 'updater'
+        updater_dir.mkdir()
+        shutil.copy2(Path(__file__).resolve().parents[1] / 'updater/scale_update.py', updater_dir / 'scale_update.py')
+        launcher = self.root / 'Play-!Scale.sh'
+        shutil.copy2(Path(__file__).resolve().parents[1] / 'Play-!Scale.sh', launcher)
+        launcher.chmod(0o755)
+        bad = self.root / '.scale-updates/versions/v0.7.21/scale-frontier'
+        bad.write_text('#!/bin/sh\nexit 37\n')
+        bad.chmod(0o755)
+        # Skip network/activation but still recover after a bad startup.
+        result = subprocess.run([str(launcher), '--skip-update'], cwd=self.root, timeout=8)
+        self.assertEqual(result.returncode, 37)
+        self.assertFalse((self.root/'.scale-updates/current.txt').exists())
+        self.assertEqual((self.root/'.scale-updates/blocked.txt').read_text().strip(), 'v0.7.21')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

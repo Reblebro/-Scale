@@ -1,0 +1,43 @@
+#pragma once
+#include <algorithm>
+// Shared pixel-space menu geometry for drawing, mouse input and smoke tests.
+// Coordinates are drawable pixels; SDL window coordinates must be scaled
+// before being passed here on high-DPI displays.
+namespace menuui {
+struct Rect {float x{},y{},w{},h{};
+    bool contains(float px,float py) const {return px>=x && px<x+w && py>=y && py<y+h;}
+};
+inline float scale(int width,int height){
+    return std::clamp(std::min(width/1280.0f,height/720.0f),0.63f,2.2f);
+}
+inline Rect pauseRow(int row,int width,int height,bool hasWorld){
+    const float s=scale(width,height),w=440*s,h=(hasWorld?300:263)*s;
+    const float x=(width-w)/2,y=(height-h)/2;
+    return {x+17*s,y+(52+35*row)*s,w-34*s,35*s};
+}
+// 0 Resume, 1 Camp, 2 Settings, 3 Fullscreen, 4 Main Menu.
+// For direct-save sessions without a world-picker, row 4 is Desktop instead.
+// -1 means no action. Saving happens before either exit, never in the label.
+inline int hitPause(float x,float y,int width,int height,bool hasWorld){
+    for(int row=0;row<5;++row)
+        if(pauseRow(row,width,height,hasWorld).contains(x,y))return row;
+    return -1;
+}
+// World-select home screen uses a different 1280x720 logical canvas from
+// the in-game pause menu. Keep Desktop rendering and clicks on one hitbox.
+inline Rect homeDesktop(int width,int height){
+    const float s=std::max(.35f,std::min(width/1280.0f,height/720.0f));
+    const float baseX=(width-1280*s)*.5f,baseY=(height-720*s)*.5f;
+    return {baseX+51*s,baseY+657*s,144*s,36*s};
+}
+inline int hitSettingsHome(float x,float y,int width,int height){
+    const float s=scale(width,height),w=596*s,h=258*s;
+    const float left=(width-w)/2,top=(height-h)/2;
+    if(Rect{left+17*s,top+132*s,w-34*s,39*s}.contains(x,y))return 2; // keybinds
+    if(Rect{left+17*s,top+174*s,w-34*s,34*s}.contains(x,y))return 3; // graphics
+    if(Rect{left+17*s,top+211*s,w-34*s,34*s}.contains(x,y))return 4; // kitten
+    if(Rect{left+17*s,top+53*s,w-34*s,36*s}.contains(x,y))return 0; // sensitivity
+    if(Rect{left+17*s,top+90*s,w-34*s,35*s}.contains(x,y))return 1; // resolution
+    return -1;
+}
+} // namespace menuui

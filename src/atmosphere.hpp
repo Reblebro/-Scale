@@ -11,6 +11,10 @@ Vec witnessSocket(int side);
 void witnessEye(Geometry& shape,bool clouded);
 void witnessSound(double pan,double strength);
 void forestAudio(bool enabled,double gain,bool night);
+// Procedural, soft surface footsteps. Uses the existing bounded SDL mixer.
+void footstepSound(int material,double strength,unsigned alternation);
+// Tuxedo kitten Settings button: one short original procedural meow.
+void tuxedoKittenMeow();
 void loadCreatureVoices(const std::filesystem::path& assets);
 void creatureVoice(int identity,bool imitation,double pan,double strength,bool speech=false);
 

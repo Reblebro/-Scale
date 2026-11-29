@@ -8,7 +8,7 @@
 
 namespace micro {
 namespace {
-constexpr std::array<Layer,Total> layers={{
+constexpr std::array<Layer,Count> layers={{
     {"Canopy Floor","Grass stems, seed pods and copper flecks",0.0018,Grass,CopperOre,{0.24f,0.41f,0.27f}},
     {"Root Labyrinth","Branching roots and exposed iron pockets",0.000072,Timber,IronOre,{0.23f,0.14f,0.11f}},
     {"Pore Caves","Open pores, clay bridges and coal nodules",0.0000031,Clay,Coal,{0.24f,0.15f,0.25f}},
@@ -16,7 +16,6 @@ constexpr std::array<Layer,Total> layers={{
     {"Elderbough","Elven homes among ancient trees and quartz roots",0.0000000096,Grass,Quartz,{0.26f,0.32f,0.29f}},
     {"Lattice Galleries","Alternating mineral rows and copper terraces",0.00000000144,IronOre,CopperOre,{0.12f,0.18f,0.29f}},
     {"Atomic Grove","Volumetric atom sites and vacancies",0.000000000361,CopperOre,CopperOre,{0.044f,0.073f,0.127f}},
-    {"The Marrowkeep","The last-scale goblin fortress",0.000000000361/4096.0,Stone,IronOre,{0.13f,0.12f,0.19f}},
 }};
 std::size_t index(Cell c) {return (std::size_t(c.z)*Height+c.y)*Width+c.x;}
 double radius(double x,double z) {return std::hypot(x,z);}
@@ -39,12 +38,6 @@ Area::Area(int source,int tier,std::optional<std::uint64_t> worldSeed,bool inhab
         std::uint32_t(37*source+73*tier)):0;
     const int shiftX=int(variation%12),shiftZ=int((variation>>10)%13);
     const auto write=[&](Cell p,int id){if(within(p))voxels[index(p)]=std::uint8_t(id);};
-    if(tier==Fortress){
-        for(int z=0;z<Depth;z++)for(int x=0;x<Width;x++)for(int y=0;y<=4;y++)
-            write({x,y,z},y==0?Bedrock:y==4 && x>=8 && x<=39 && z>=14 && z<=44?CampTile:Stone);
-        if(inhabited)settlement::fortressTerrain(write);
-        return;
-    }
     std::array<int,Width*Depth> floors{};
     // Use shared corner heights. The portals, central route and existing
     // settlement footprints remain level, with a continuous approach slope.

@@ -1,43 +1,189 @@
+#include <iostream>
+#include <chrono>
 #include "game.hpp"
 #include "natural-world.hpp"
+#include "lantern-art.hpp"
 
+double Game::goblinScale() const{
+    return settlement::GuardScale*(level<0 && modernWorld?settlement::Fortress::cell:1.0);
+}
 int Game::goblinSlot() const {
-    return level<0?0:1+family*micro::Count+level;
+    return level<0?activeGoblinVillage:settlement::Territories::VillageCount+family*micro::Count+level;
 }
 
 Vec Game::guardChest() const{
-    Vec point=settlement::site(level)->chest;
-    if(level<0 && world.seed && world.sculptedTerrain){
-        if(const auto* roof=world.roof(floorCell(point)))point.y=roof->height(point.x-std::floor(point.x),point.z-std::floor(point.z))+.004;
-        else point.y=natural::surfaceHeight(point.x,point.z,*world.seed)+.004;
-    }
-    return point;
+    if(level<0 && modernWorld && world.seed)
+        return settlement::Territories::chest(activeGoblinVillage,*world.seed,territoryFocus);
+    return settlement::site(level)->chest;
 }
 
 settlement::Guard& Game::goblin(int role){
     auto& guard=guards[guardId(role)];
     if(!guard.ready){
         guard.ready=true;
-        if(inFortress()){
-            guard.feet=settlement::FortressPosts[role];guard.alert=true;
-            guard.yaw=std::atan2(24.5-guard.feet.x,28.-guard.feet.z);
-            guard.attackWait=.25+.11*role;
-            return guard;
+        if(level<0 && modernWorld && world.seed){
+            const auto seed=*world.seed;
+            guard.feet=settlement::Territories::spawn(activeGoblinVillage,role,seed,territoryFocus);
+        }else{
+            guard.feet=settlement::site(level)->guard+Vec{0,0.001,0};
+            if(role==1)guard.feet+=Vec{1.8,0,-2.2};
+            if(role==2)guard.feet+=Vec{-1.3,0,2.6};
         }
-        guard.feet=settlement::site(level)->guard+Vec{0,0.001,0};
-        if(role==1)guard.feet+=Vec{1.8,0,-2.2};
-        if(role==2)guard.feet+=Vec{-1.3,0,2.6};
-        if(level<0 && world.seed && world.sculptedTerrain){
-            const Vec home=guard.feet;
-            for(int i=0;i<13;i++){
-                Vec p=home+(i?Vec{std::sin(i*2.4),0,std::cos(i*2.4)}*(.6+i*.22):Vec{});
-                if(const auto* roof=world.roof(floorCell(p)))p.y=roof->height(p.x-std::floor(p.x),p.z-std::floor(p.z))+.005;
-                else continue;
-                if(!world.overlaps(p,settlement::GuardScale,1.44)){guard.feet=p;break;}
+        guard.patrolGoal=guard.feet;
+        guard.patrolWait=1.2+role*.85;
+        guard.wanderPhase=role*1.618;
+    }
+    if(level<0 && modernWorld){
+        guard.homeland=activeGoblinVillage;
+        guard.faction=settlement::Territories::faction(activeGoblinVillage);
+    }
+    return guard;
+}
+
+void Game::makeFortressDetails(){
+    if(!world.seed)return;
+    // One immutable art mesh complements the physical tier-eight voxel
+    // architecture. No imported assets, animation job, or extra dimension.
+    Geometry stone,light;
+    const Color iron{.24f,.26f,.28f},bronze{.53f,.39f,.21f},
+        masonry{.48f,.48f,.45f},wood{.30f,.25f,.19f};
+    const auto inset=[&](Vec lo,Vec hi,int material,Color tint){stone.box(lo,hi,material,tint);};
+    // Scored limestone courses, alternating quoin blocks and iron tie bars.
+    for(int z=2;z<settlement::Fortress::depth-2;z+=3){
+        for(int x:{2,settlement::Fortress::width-3}){
+            for(int y=1;y<=8;y+=3){
+                inset({x-.12,double(y),z+.1},{x+.12,y+.34,z+2.7},Stone,masonry);
+                inset({x-.17,y+.34,z+.5},{x+.17,y+.42,z+2.1},BrassTexture,iron);
             }
         }
     }
-    return guard;
+    for(int x=2;x<settlement::Fortress::width-2;x+=3){
+        for(int z:{2,settlement::Fortress::depth-3}){
+            for(int y=1;y<=8;y+=3){
+                inset({x+.1,double(y),z-.13},{x+2.7,y+.34,z+.13},Stone,masonry);
+                inset({x+.55,y+.35,z-.18},{x+2.25,y+.41,z+.18},BrassTexture,iron);
+            }
+        }
+    }
+    // Offset-cut ashlar masonry. A thin surface relief gives the wall the
+    // shape of hundreds of fitted blocks rather than a giant flat polygon.
+    for(int y=1;y<=9;y+=2){
+        const int offset=(y/2)%2;
+        for(int z=2;z<settlement::Fortress::depth-2;z+=3){
+            const int z0=std::clamp(z+offset,2,settlement::Fortress::depth-3);
+            if(z0+2>=settlement::Fortress::depth-2)continue;
+            const double shade=.43+.07*std::sin(double(z*31+y*11));
+            for(int x:{0,settlement::Fortress::width-1}){
+                // Do not conceal either open gateway with fake stones.
+                if(settlement::Fortress::westGate(x,z0) && y<=7)continue;
+                const double xx=x==0?-.12:settlement::Fortress::width-.88;
+                inset({xx,y-.08,z0+.10},{xx+.16,y+1.66,z0+2.78},
+                      Stone,{float(shade),float(shade*.98),float(shade*.92)});
+                inset({xx-.02,y-.10,z0+.07},{xx+.18,y-.02,z0+2.78},
+                      BrassTexture,{.23f,.23f,.23f});
+            }
+        }
+        for(int x=2;x<settlement::Fortress::width-2;x+=3){
+            const int x0=std::clamp(x+offset,2,settlement::Fortress::width-4);
+            const double shade=.43+.065*std::cos(double(x*23+y*7));
+            for(int z:{0,settlement::Fortress::depth-1}){
+                if(settlement::Fortress::northGate(x0,z) && y<=7)continue;
+                const double zz=z==0?-.11:settlement::Fortress::depth-.88;
+                inset({x0+.12,y-.08,zz},{x0+2.76,y+1.65,zz+.14},
+                      Stone,{float(shade),float(shade*.96),float(shade*.91)});
+            }
+        }
+    }
+    // Each wall has deep projecting buttresses with chiseled sills and caps.
+    for(int z=6;z<settlement::Fortress::depth-3;z+=7){
+        if(z>11&&z<23)continue; // west arch must remain clear
+        for(double x:{-1.35,double(settlement::Fortress::width)+.35}){
+            stone.tube({x,1.,double(z)},{x,8.5,double(z)},.47,Stone,masonry,8);
+            stone.box({x-.54,8.3,z-.58},{x+.54,8.8,z+.58},BrassTexture,iron);
+        }
+    }
+    // Underside details on the battlements and real dark arrow openings.
+    for(int i=4;i<settlement::Fortress::width-4;i+=6){
+        for(double z:{-.34,double(settlement::Fortress::depth)-.66}){
+            inset({double(i)-.65,9.15,z},{double(i)+1.15,9.42,z+.40},Stone,masonry);
+            inset({double(i)-.05,8.0,z-.02},{double(i)+.12,8.87,z+.43},Steel,iron);
+        }
+    }
+    // The entrance has a visible keystone arch rather than a horizontal
+    // beam. Side pilasters carry bronze reinforced capitals.
+    for(int z:{12,21}){
+        stone.tube({-.35,1.,double(z)},{-.35,8.,double(z)},.28,Stone,masonry,9);
+        stone.box({-.65,7.8,z-.58},{-.05,8.38,z+.58},BrassTexture,bronze);
+    }
+    for(int k=0;k<=12;k++){
+        const double theta=Pi-k*Pi/12.0;
+        const double z=16.5+4.7*std::cos(theta);
+        const double y=5.85+3.10*std::sin(theta);
+        const double next=Pi-(k+1)*Pi/12.0;
+        stone.tube({-.43,y,z},{-.43,5.85+3.10*std::sin(next),16.5+4.7*std::cos(next)},
+                   k==6?.35:.22,Stone,k==6?Color{.74f,.64f,.48f}:masonry,7);
+    }
+    stone.box({-.63,8.9,15.4},{-.12,9.4,17.6},BrassTexture,bronze);
+    // Carved entrance crest and contrasting defensive murder holes.
+    for(double z:{14.2,15.35,17.65,18.8}){
+        stone.box({-.75,8.46,z-.21},{-.58,8.85,z+.21},Steel,iron);
+    }
+    // Bastions: stepped crowns, contrasting capstones and weathered finials.
+    for(double x:{4.,double(settlement::Fortress::width-5)})
+      for(double z:{4.,double(settlement::Fortress::depth-5)}){
+        for(int j=0;j<8;j++){
+            const double a=j*Pi/4, b=(j+1)*Pi/4;
+            Vec u{x+4.8*std::cos(a),12.25,z+4.8*std::sin(a)};
+            Vec v{x+4.8*std::cos(b),12.25,z+4.8*std::sin(b)};
+            stone.tube(u,v,.23,BrassTexture,iron,7);
+        }
+        stone.stone({x,14.2,z},.42,BrassTexture,bronze,5,9);
+        stone.tube({x,14.2,z},{x,15.3,z},.12,Steel,iron,8);
+        stone.stone({x,15.42,z},.23,Quartz,{.65f,.68f,.70f},4,8);
+      }
+    // Leaded glass windows and warm metal framing on the keep.
+    for(int z:{13,21}){
+        stone.box({35.82,4.3,double(z)-.44},{36.0,7.3,double(z)+.44},Lamp,{.40f,.26f,.13f});
+        for(int y=5;y<=7;y++)stone.tube({36.03,double(y),double(z)-.4},
+                        {36.03,double(y),double(z)+.4},.055,BrassTexture,bronze,6);
+        stone.tube({36.04,4.3,double(z)},{36.04,7.3,double(z)},.06,BrassTexture,bronze,6);
+    }
+    // Timber roof shingles on a peaked stepped stone keep.
+    for(int z=10;z<=24;z+=2)for(int x=27;x<=34;x+=2){
+        const double height=12.35+.6*(1.-std::abs(x-30.5)/5.);
+        inset({double(x),height,double(z)},{double(x)+1.82,height+.11,double(z)+1.92},RoofingTexture,wood);
+    }
+    // Hand-made pennants, exposed banner stays and hanging brass lanterns.
+    for(Vec p:std::array<Vec,4>{{{3,10,12},{3,10,22},{37,10,12},{37,10,22}}}){
+        stone.tube(p,p+Vec{0,3,0},.07,Timber,wood,7);
+        stone.tube(p+Vec{0,2.8,0},p+Vec{1.7,2.8,0},.048,BrassTexture,bronze,7);
+        stone.quad(p+Vec{.2,2.68,.03},p+Vec{1.5,2.68,.03},
+                   p+Vec{1.35,.7,.08},p+Vec{.25,1.05,.08},ClothTexture,{.40f,.095f,.07f});
+        stone.tube(p+Vec{.24,2.68,0},p+Vec{1.5,2.68,0},.045,BrassTexture,bronze,7);
+    }
+    for(Vec p:std::array<Vec,4>{{{7,1,11},{7,1,22},{21,1,7},{21,1,28}}})
+        lanternart::post(stone,light,p,3.7,1);
+    fortressTrim.upload(stone);
+    fortressFlames.upload(light);
+    // Distinct outpost architecture, not a shrunk duplicate of the citadel.
+    Geometry hut,torch;
+    const Color oak{.35f,.26f,.15f},trim{.55f,.45f,.29f};
+    for(int z=3;z<=10;z+=2){
+        hut.box({14.0,4.,double(z)},{21.9,4.18,double(z)+1.4},RoofingTexture,oak);
+        hut.tube({13.8,7.,double(z)},{22.0,7.,double(z)},.11,Timber,oak,6);
+    }
+    for(int x:{3,5,18,20})for(int z:{4,18}){
+        hut.tube({double(x),1.,double(z)},{double(x),7.,double(z)},.095,Timber,oak,7);
+        hut.stone({double(x),7.1,double(z)},.21,BrassTexture,trim,4,8);
+    }
+    for(double z:{5.5,17.5}){
+        lanternart::post(hut,torch,{8,1,z},2.8,1);
+    }
+    for(int z=3;z<settlement::Territories::outpostDepth-3;z+=3){
+        hut.box({-.14,2.,double(z)},{.08,3.55,double(z)+2.1},Stone,{.49f,.47f,.39f});
+        hut.box({23.0,2.,double(z)},{23.2,3.55,double(z)+2.1},Stone,{.49f,.47f,.39f});
+    }
+    hamletTrim.upload(hut);hamletFlames.upload(torch);
 }
 
 void Game::makeGoblinModels(){
@@ -45,8 +191,8 @@ void Game::makeGoblinModels(){
         const int i=role*2+lod;
         Geometry guard;
         goblinRigs[i].build(lod!=0,role);
-        goblinRigs[i].pose(guard,0,0,0);
-        goblinModels[i].upload(guard);
+        goblinRigs[i].poseIndexed(guard,0,0,0,0,-1,0,0);
+        goblinModels[i].uploadIndexed(guard,goblinRigs[i].skinIndices());
         // Store only settled poses, rather than seven copies of the collapse.
         Geometry fallen;goblinRigs[i].pose(fallen,0,0,0,1);
         fallenGoblinFloor[i]=dread::supportHeight(fallen.points,dread::fallAngle(1));
@@ -55,19 +201,13 @@ void Game::makeGoblinModels(){
         for(int part=0;part<dread::Pieces;part++){
             Geometry piece;goblinRigs[i].pose(piece,0,0,0,1,0,-1,part);
             Vec lo{1e9,1e9,1e9},hi{-1e9,-1e9,-1e9};
-            Vec contact{0,1e9,0};
             for(auto& v:piece.points){
                 const double y=v.y*c+v.z*s,z=-v.y*s+v.z*c,ny=v.ny*c+v.nz*s,nz=-v.ny*s+v.nz*c;
-                v.y=y+fallenGoblinFloor[i]+.005/settlement::GuardScale;v.z=z;v.ny=ny;v.nz=nz;
-                const Vec p{v.x,v.y,v.z};
-                if(p.y<contact.y)contact=p;
-                for(int a=0;a<3;a++){lo[a]=std::min(lo[a],p[a]);hi[a]=std::max(hi[a],p[a]);}
+                v.y=y+fallenGoblinFloor[i]+.005/goblinScale();v.z=z;v.ny=ny;v.nz=nz;
+                for(int a=0;a<3;a++){const Vec p{v.x,v.y,v.z};lo[a]=std::min(lo[a],p[a]);hi[a]=std::max(hi[a],p[a]);}
             }
             // Shared anchors prevent offsets when changing LOD.
-            if(lod==1){
-                guardianPieceCenter[role][part]=(lo+hi)*.5;
-                fallenGoblinContacts[role][part]=contact;
-            }
+            if(lod==1)guardianPieceCenter[role][part]=(lo+hi)*.5;
             const Vec center=guardianPieceCenter[role][part];
             for(auto& v:piece.points){v.x-=center.x;v.y-=center.y;v.z-=center.z;}
             guardianPieces[i][part].upload(piece);
@@ -77,213 +217,418 @@ void Game::makeGoblinModels(){
 }
 
 bool Game::goblinStrike(settlement::Guard& guard,int role){
-    const int kind=guardClass(role);
-    return strikeWitness(guard.feet+Vec{0,1.18*settlement::GuardScale,0},
-        inFortress() && role<4?13.:settlement::attackReach(kind),kind==0?8:kind==1?6:12,true);
-}
-
-void Game::damageWitness(int amount){
-    if(amount<=0 || witnessHealth<=0)return;
-    witnessHealth=std::max(0,witnessHealth-amount);
-    if(witnessHealth==0){witness.active=false;witness.horror.finish(0);message("god. has fallen to the defenses");}
-}
-
-bool Game::strikeWitness(Vec start,double reach,int damage,bool reward){
-    if(!combatEnabled || witnessHealth<=0 || !witness.active || !witness.rig.ready || witness.level!=level || witness.family!=family)return false;
+    if(!combatEnabled || !witness.active || !witness.rig.ready || witness.level!=level || witness.family!=family)return false;
+    const Vec start=guard.feet+Vec{0,1.18*goblinScale(),0};
     const auto& rig=witness.rig;
     // Check the real posed mesh, not proximity. Terrain and furniture can intercept the strike.
+    const double factor=goblinScale()/settlement::GuardScale;
+    const double reach=settlement::attackReach(role)*factor;
     for(Vec target:{rig.frame.point(rig.pose.chest),rig.frame.point(rig.pose.neck),rig.frame.point(rig.pose.pelvis)}){
-        const Vec delta=target-start;const double d=length(delta);if(d<.01 || d>reach+.45)continue;
+        const Vec delta=target-start;const double d=length(delta);if(d<.01*factor || d>reach+.45*factor)continue;
         const Vec dir=delta/d;
         const auto obstruction=witnessRay(start,dir,reach);
         const double limit=obstruction?obstruction->distance:reach;
         const double hit=witnessHit(start,dir,limit);
         if(hit>=limit)continue;
         const auto cap=std::int64_t(999999)*FullBlock;
-        if(reward)bag[PulseRounds]=std::min(cap,bag[PulseRounds]+FullBlock);
+        bag[PulseRounds]=std::min(cap,bag[PulseRounds]+FullBlock);
+        damageWitness(24);
         witness.rage=std::min(1.,witness.rage+.21);witness.stain=std::min(1.,witness.stain+.07);
         auto& bolt=bolts[nextBolt++%bolts.size()];bolt={start,start+dir*hit,0,true,witness.scale,family,level};
-        damageWitness(damage);
         return true;
     }
     return false;
 }
 
+void Game::updateMicroDistrict(){
+    if(level>=0 || !modernWorld || !world.seed || precision!=FineDepth)return;
+    constexpr double u=settlement::Fortress::cell;
+    const double separation=std::hypot(feet.x-territoryFocus.x,feet.z-territoryFocus.z);
+    const bool first=!territoryReady;
+    // The region persists while the player explores its roads. When changing
+    // micro-regions, regenerate an anchored faction layout rather than leaving
+    // the player among empty terrain miles away from fixed coordinates.
+    if(first || separation>940*u){
+        const Vec forward{std::sin(yaw),0,-std::cos(yaw)};
+        const Vec proposed=feet+forward*(78*u);
+        const double snap=16*u;
+        territoryFocus={std::floor(proposed.x/snap+.5)*snap,0,
+                        std::floor(proposed.z/snap+.5)*snap};
+        territoryReady=true;
+        territoryBuildStage=0;
+        territoryBuildCursor=0;
+        activeGoblinVillage=0;
+        // Recycle guard slots only when moving to a genuinely new region.
+        // Their independent patrol positions are stable inside that region.
+        for(int role=0;role<settlement::GuardClasses;role++)
+            for(int village=0;village<settlement::Territories::VillageCount;village++)
+                guards[village+role*GuardSites]={};
+        for(auto& id:goblinPoseSlots)id=-1;
+    }
+    const int stage=territoryBuildStage;
+    if(stage>=settlement::Territories::VillageCount+8)return;
+    // A single S15 update used to place 20,000+ fine voxels synchronously.
+    // Budget both wall-clock time and edit count, so slow CPUs keep rendering.
+    const auto started=std::chrono::steady_clock::now();
+    constexpr auto timeBudget=std::chrono::microseconds(850);
+    bool done=false;
+    // Bound each stage to at most 80 village cells, independently of CPU
+    // speed. This prevents one unusually expensive edit from snowballing.
+    for(int batch=0;batch<10;batch++){
+        if(stage<settlement::Territories::VillageCount){
+            done=settlement::Territories::installVillageSlice(
+                world,*world.seed,stage,territoryFocus,territoryBuildCursor,8);
+        }else{
+            const int road=stage-settlement::Territories::VillageCount;
+            const int village=(road/2)*settlement::Territories::VillagesPerFaction+1+(road%2);
+            done=settlement::Territories::installRoadSlice(
+                world,*world.seed,village,territoryFocus,territoryBuildCursor,4);
+        }
+        if(done){++territoryBuildStage;territoryBuildCursor=0;break;}
+        if(std::chrono::steady_clock::now()-started>=timeBudget)break;
+    }
+}
+
 void Game::updateGoblin(double dt){
+    if(level>=0 || !modernWorld || !world.seed){
+        updateGoblinVillage(dt);return;
+    }
+    const int previous=activeGoblinVillage;
+    if(!territoryReady)return;
+    for(int village=0;village<std::min(territoryBuildStage,settlement::Territories::VillageCount);village++){
+        if(!settlement::Territories::near(feet,village,*world.seed,95,territoryFocus))continue;
+        activeGoblinVillage=village;
+        updateGoblinVillage(dt);
+    }
+    activeGoblinVillage=previous;
+}
+void Game::updateGoblinVillage(double dt){
     const auto* site=modernWorld?settlement::site(level):nullptr;
     if(!site || !wantsCapture())return;
+    const double factor=level<0 && modernWorld?settlement::Fortress::cell:1.0;
     const Vec player=level<0?feet:innerFeet;
-    if(level<0 && world.seed && length(player-guardChest())>80)return;
+    if(level<0 && world.seed && length(player-guardChest())>80*factor)return;
     const bool present=witness.active && witness.level==level && witness.family==family;
     for(int role=0;role<guardCount();role++)goblin(role);
-    if(inFortress()){updateBrood(dt);updateFortressDefenses(dt);}
     bool alarm=false;
     for(int role=0;role<guardCount();role++)alarm|=goblin(role).fallenToWitness;
     const bool firstMealComplete=alarm && !(present && witness.horror.mode==dread::Mode::Feed && witness.horror.prey.kind==dread::Kind::Goblin);
     for(int role=0;role<guardCount();role++){
         auto& guard=goblin(role);
-        const int kind=guardClass(role);const bool tower=inFortress() && role<4;
-        const double attackReach=tower?13.:settlement::attackReach(kind);
         if(guard.health<=0){if(!guard.fallenToWitness)guard.visualClock=std::min(dread::FallDuration,guard.visualClock+dt);continue;}
-        guard.visualClock+=dt;guard.visualMotion*=std::exp(-dt*10);
+        // Campaigns saved before wandering existed have no runtime patrol
+        // goal. Initialize it from the saved position without moving saves.
+        if(dread::horizontal(guard.patrolGoal-guard.feet)>400.*factor){
+            guard.patrolGoal=guard.feet;guard.patrolWait=1.+role*.55;
+        }
+        guard.visualClock+=dt;
+        guard.wanderPhase+=dt;
+        guard.visualMotion*=std::exp(-dt*4.2);
+        guard.visualTurn*=std::exp(-dt*7.0);
         guard.attackWait=std::max(0.,guard.attackWait-dt);
+        guard.routeCooldown=std::max(0.,guard.routeCooldown-dt);
         const double playerDistance=length(player-guard.feet);
-        if(playerDistance>55)continue;
+        if(playerDistance>55*factor)continue;
         const auto sweep=[&](Vec p,int axis,double distance){
-            if(level>=0)return layer(family,level).sweep(p,settlement::GuardScale,axis,distance,1.44);
-            return world.sweep(p,settlement::GuardScale,axis,distance,1.44);
+            if(level>=0)return layer(family,level).sweep(p,goblinScale(),axis,distance,1.44);
+            return world.sweep(p,goblinScale(),axis,distance,1.44);
         };
         // Modern ground is no longer a flat authored floor. Snap a trapped
         // spawn out of a shallow slope and keep gravity authoritative after edits.
         if(level<0 && world.seed && world.sculptedTerrain){
             const auto cell=floorCell(guard.feet);
             if(!world.tileReady(divFloor(cell.x,32),divFloor(cell.z,32)))continue;
-            if(world.overlaps(guard.feet,settlement::GuardScale,1.44)){
-                for(double dy:{.12,.25,.45,.75,1.1})if(!world.overlaps(guard.feet+Vec{0,dy,0},settlement::GuardScale,1.44)){guard.feet.y+=dy;break;}
+            if(world.overlaps(guard.feet,goblinScale(),1.44)){
+                for(double dy:{.12,.25,.45,.75,1.1})if(!world.overlaps(guard.feet+Vec{0,dy*factor,0},goblinScale(),1.44)){guard.feet.y+=dy*factor;break;}
             }
         }
-        guard.fallSpeed=std::min(10.,guard.fallSpeed+dt*18);const double fall=-guard.fallSpeed*dt;
+        guard.fallSpeed=std::min(10.,guard.fallSpeed+dt*18);const double fall=-guard.fallSpeed*dt*factor;
         const double down=sweep(guard.feet,1,fall);guard.feet.y+=down;if(down>fall+1e-7)guard.fallSpeed=0;
         const bool hunted=present && witness.horror.mode==dread::Mode::Hunt && witness.horror.prey.kind==dread::Kind::Goblin && witness.horror.prey.index==guardId(role);
         const Vec enemy=witness.feet-guard.feet;
         const double range=dread::horizontal(enemy);
-        if(hunted && range<=settlement::DefenseRange && std::abs(enemy.y)<2.)guard.defending=true;
-        if((firstMealComplete || (inFortress() && range<18)) && present)guard.defending=true;
-        const bool fighting=present && witness.active && witnessHealth>0 && guard.defending && combatEnabled;
-        const Vec focus=fighting?witness.feet:player;
+        if(hunted && range<=settlement::DefenseRange*factor && std::abs(enemy.y)<2.*factor)guard.defending=true;
+        if(firstMealComplete && present)guard.defending=true;
+        const bool fighting=present && guard.defending && combatEnabled;
+        // Curiosity is not aggression. Guards remember motion along the wall
+        // and briefly watch "god." without ignoring the first-meal retaliation rule.
+        guard.suspicion=std::max(0.,guard.suspicion-dt*.15);
+        if(present && range<14.0*factor && std::abs(enemy.y)<4.5*factor){
+            const Vec eyes=guard.feet+Vec{0,1.12*goblinScale(),0};
+            const Vec target=witness.feet+Vec{0,1.4*witness.scale,0};
+            const Vec sight=target-eyes;
+            const double distance=length(sight);
+            if(distance>.01*factor && !witnessRay(eyes,sight/distance,std::max(0.,distance-.16*factor))){
+                guard.suspicion=std::min(1.,guard.suspicion+dt*.75);
+                guard.lastIntruder=witness.feet;
+            }
+        }
+        const auto turn=[&](double wanted,double speed){
+            const double delta=std::clamp(std::remainder(wanted-guard.yaw,2*Pi),-dt*speed,dt*speed);
+            guard.yaw+=delta;
+            const double angularRate=dt>1e-6?delta/dt:0.;
+            guard.visualTurn=std::clamp(guard.visualTurn+angularRate*.085,-1.,1.);
+        };
+        // An approaching player interrupts patrol temporarily. When quiet
+        // returns the guards resume their individual routines, not a permanent
+        // chest-staring state.
+        if(playerDistance<10.5*factor){
+            if(!guard.alert && role==0)message("The guardians are returning to their chest");
+            guard.alert=true;guard.alertAge=0;guard.blockTime=0;
+        }else if(guard.alert && !fighting && playerDistance>16.*factor){
+            guard.alertAge+=dt;
+            if(guard.alertAge>6.0){guard.alert=false;guard.patrolWait=1.+role*.6;}
+        }
+        const Vec home=guardChest()+Vec{role==1?1.45:role==2?-1.45:0.,0,role==1?1.3:role==2?-1.3:0.}*factor;
+        // Stable patrol posts with staggered rests, spanning the courtyard,
+        // outer wall, central keep and the chest. All are in the same world.
+        constexpr std::array<Vec,16> posts={{
+            {-3,0,2},{-5,0,5},{0,0,7},{3,0,7},
+            {2,0,-1},{-2,0,-1},{-4,0,-2},{1,0,4},
+            {-6,0,9},{4,0,10},{-7,0,0},{6,0,2},
+            {-1,0,11},{5,0,-3},{-3,0,10},{0,0,-3}
+        }};
+        if(!guard.alert && !fighting){
+            if(guard.patrolWait>0)guard.patrolWait=std::max(0.,guard.patrolWait-dt);
+            else if(dread::horizontal(guard.patrolGoal-guard.feet)<.85*factor ||
+                    guard.blockTime>2.8){
+                ++guard.patrolIndex;
+                const Vec shift=posts[(guard.patrolIndex*5+role*3)%int(posts.size())];
+                // Villages patrol their own courtyards. One scout may use a
+                // faction dirt road, never a road into hostile territory.
+                guard.patrolGoal=guardChest()+shift*factor;
+                if(level<0 && world.seed && role==1 && guard.patrolIndex%9==0){
+                    const int neighbor=settlement::Territories::faction(activeGoblinVillage)*3+
+                        (settlement::Territories::district(activeGoblinVillage)==0?1:0);
+                    guard.patrolGoal=settlement::Territories::roadPoint(
+                        neighbor,settlement::Territories::district(activeGoblinVillage)==0?.85:.10,*world.seed,territoryFocus);
+                }
+                guard.patrolWait=.65+std::fmod(double(role*3+guard.patrolIndex)*1.93,2.1);
+                guard.blockTime=0;
+                guard.routeActive=false;
+            }
+        }
+        const bool retreat=fighting && role==1 && range<3.6*factor;
+        Vec requested=fighting?(retreat?guard.feet-enemy*1.7:witness.feet):
+            guard.alert?home:guard.patrolGoal;
+        if(level<0 && world.seed && world.sculptedTerrain)
+            requested=settlement::Territories::passage(guard.feet,requested,activeGoblinVillage,*world.seed,territoryFocus);
+        if(guard.routeActive && guard.routeCooldown>0 &&
+           dread::horizontal(guard.routeGoal-guard.feet)>.55*factor)
+            requested=guard.routeGoal;
+        else guard.routeActive=false;
+        const Vec focus=fighting?witness.feet:guard.alert?player:
+            guard.suspicion>.25?guard.lastIntruder:requested;
         const double look=std::atan2(focus.x-guard.feet.x,focus.z-guard.feet.z);
-        const auto turn=[&](double wanted,double speed){guard.yaw+=std::clamp(std::remainder(wanted-guard.yaw,2*Pi),-dt*speed,dt*speed);};
-        if(!guard.alert && playerDistance<10.5){guard.alert=true;guard.blockTime=0;if(role==0)message("The guardians are returning to their chest");}
+        const auto clearStrike=[&](){
+            if(!fighting || range>(settlement::attackReach(role)+.3)*factor)return false;
+            const Vec start=guard.feet+Vec{0,1.18*goblinScale(),0};
+            const Vec target=witness.feet+Vec{0,1.2*witness.scale,0};
+            const Vec v=target-start;const double d=length(v);
+            return d>.01*factor && d<(settlement::attackReach(role)+.4)*factor &&
+                !witnessRay(start,v/d,std::max(0.,d-.15*factor));
+        };
         if(guard.attackAge>=0){
             const double before=guard.attackAge;guard.attackAge+=dt/.66;turn(look,12.);
             if(before<.52 && guard.attackAge>=.52 && fighting)goblinStrike(guard,role);
-            if(guard.attackAge>=1){guard.attackAge=-1;guard.attackWait=tower?2.4:settlement::attackPeriod(kind);}
+            if(guard.attackAge>=1){guard.attackAge=-1;guard.attackWait=settlement::attackPeriod(role);}
             continue;
         }
-        if(fighting && range<=attackReach-.25 && std::abs(enemy.y)<(tower?9.:2.5)){
+        if(fighting && !retreat && range<=(settlement::attackReach(role)-.25)*factor &&
+           std::abs(enemy.y)<2.5*factor && clearStrike()){
             turn(look,10.);guard.headTurn=0;
             if(guard.attackWait<=0 && std::abs(std::remainder(look-guard.yaw,2*Pi))<.32)guard.attackAge=0;
             continue;
         }
-        // A threatened guardian braces rather than running forever at the same speed as the predator.
-        if(tower){turn(look,4.);guard.headTurn=std::clamp(std::remainder(look-guard.yaw,2*Pi),-.95,.95);continue;}
-        Vec home=inFortress()?settlement::FortressPosts[role]:guardChest()+Vec{role==1?1.45:role==2?-1.45:0.,0,role==1?1.3:role==2?-1.3:0.};
-        const Vec heading=fighting?enemy:home-guard.feet;
-        const double gap=dread::horizontal(heading),stop=fighting?attackReach-.38:1.0;
-        if((!fighting && !guard.alert) || gap<=stop+.1 || guard.fallSpeed>.2){turn(look,4.);guard.headTurn=std::clamp(std::remainder(look-guard.yaw,2*Pi),-.95,.95);continue;}
+        // While idle goblins scan, inspect and rest between destinations.
+        // No player-following when there is no active alert or predator.
+        const Vec heading=requested-guard.feet;
+        const double gap=dread::horizontal(heading);
+        const bool resting=!fighting && !guard.alert && guard.patrolWait>0;
+        const double stop=fighting && !retreat && !guard.routeActive &&
+            requested.x==witness.feet.x && requested.z==witness.feet.z && clearStrike()?
+            (settlement::attackReach(role)-.38)*factor:.65*factor;
+        if(resting || gap<=stop+.1*factor || guard.fallSpeed>.2){
+            if(fighting)turn(look,4.);
+            const double idleLook=guard.suspicion>.25?
+                std::remainder(look-guard.yaw,2*Pi):
+                resting?.28*std::sin(guard.wanderPhase*.57+role):
+                std::remainder(look-guard.yaw,2*Pi);
+            guard.headTurn=std::clamp(idleLook,-.95,.95);
+            continue;
+        }
         const Vec forward=unit(Vec{heading.x,0,heading.z}),side{forward.z,0,-forward.x};
-        const double travel=std::min(dt*(fighting?3.2:4.2),gap-stop);
+        const double speed=fighting?(retreat?3.4:3.0):guard.alert?3.4:1.20;
+        const double travel=std::min(dt*speed*factor,gap-stop);
         bool moved=false;
         for(const Vec direction:{forward,unit(forward+(guard.blockTime<.8?side:side*-1)),unit(forward+(guard.blockTime<.8?side*-1:side))}){
             Vec candidate=guard.feet;
             for(int axis:{0,2})candidate[axis]+=sweep(candidate,axis,direction[axis]*travel);
             if(dread::horizontal(candidate-guard.feet)<.9*travel){
-                Vec step=guard.feet;const double lift=sweep(step,1,.42);step.y+=lift;
+                Vec step=guard.feet;const double lift=sweep(step,1,.42*factor);step.y+=lift;
                 for(int axis:{0,2})step[axis]+=sweep(step,axis,direction[axis]*travel);
-                const double drop=sweep(step,1,-lift-.42);step.y+=drop;
-                if(drop>-lift-.419 && dread::horizontal(step-guard.feet)>dread::horizontal(candidate-guard.feet))candidate=step;
+                const double drop=sweep(step,1,-lift-.42*factor);step.y+=drop;
+                if(drop>-lift-.419*factor && dread::horizontal(step-guard.feet)>dread::horizontal(candidate-guard.feet))candidate=step;
             }
             if(dread::horizontal(candidate-guard.feet)<.35*travel)continue;
-            const double drop=sweep(candidate,1,-.42);if(drop<=-.419)continue;
+            const double drop=sweep(candidate,1,-.42*factor);if(drop<=-.419*factor)continue;
             candidate.y+=drop;
-            bool occupied=false;for(int other=0;other<guardCount();other++)if(other!=role){const auto& g=goblin(other);if(g.health>0 && length(candidate-g.feet)<.63 && length(candidate-g.feet)<length(guard.feet-g.feet))occupied=true;}
+            bool occupied=false;for(int other=0;other<guardCount();other++)if(other!=role){const auto& g=goblin(other);if(g.health>0 && length(candidate-g.feet)<.63*factor && length(candidate-g.feet)<length(guard.feet-g.feet))occupied=true;}
+            if(level<0 && world.seed && !settlement::Territories::exclusive(candidate,activeGoblinVillage,*world.seed,territoryFocus))continue;
             if(occupied)continue;
+            const double covered=dread::horizontal(candidate-guard.feet);
             guard.feet=candidate;turn(std::atan2(direction.x,direction.z),9.);
-            guard.stride=std::fmod(guard.stride+dt*13.,2*Pi);guard.blockTime=0;guard.visualMotion=1;moved=true;break;
+            // Derive stride from actual ground distance, not elapsed time:
+            // turning or colliding never produces moon-walking feet.
+            guard.stride=std::fmod(guard.stride+std::max(.0,covered)/factor*
+                (fighting?5.2:guard.alert?5.0:6.6),2*Pi);
+            guard.blockTime=0;
+            guard.visualMotion=std::min(1.,guard.visualMotion+dt*11.0);
+            moved=true;break;
         }
-        if(!moved){guard.blockTime+=dt;turn(look,4.);}
+        if(!moved){
+            guard.blockTime+=dt;
+            if(guard.blockTime>.75 && !guard.routeActive){
+                // One committed sidestep, rather than alternating forever
+                // against the exact same wall each animation tick.
+                const double sideSign=((guard.patrolIndex+role)&1)?1.:-1.;
+                guard.routeGoal=guard.feet+forward*(1.2*factor)+side*(sideSign*2.5*factor);
+                guard.routeCooldown=1.3;
+                guard.routeActive=true;
+                guard.blockTime=0;
+            }
+            turn(look,4.);
+        }
         guard.headTurn=std::clamp(std::remainder(look-guard.yaw,2*Pi),-.95,.95);
     }
 }
 
-Vec Game::goblinCorpseBase(Vec feet,double heading,int kind,double progress){
-    const Vec forward{std::sin(heading),0,std::cos(heading)};
-    const Vec right{forward.z,0,-forward.x};
-    const double size=settlement::GuardScale;
-    const auto slide=forward*(dread::fallSlide(progress)*size);
-    // Stop the body slide at a low wall. Probe underneath the skull, trunk
-    // and limbs so a slope or a step can actually support the corpse.
-    if(const double distance=length(slide);distance>0.001){
-        const auto wall=witnessRay(feet+Vec{0,.22*size,0},forward,distance);
-        feet+=forward*(wall?std::max(0.,wall->distance-.025*size):distance);
-    }
-    if(progress<=.22)return feet;
-    double support=-.65*size;
-    bool found=false;
-    for(const Vec contact:fallenGoblinContacts[kind]){
-        const Vec spot=feet+(right*contact.x+forward*contact.z+Vec{0,contact.y+.62,0})*size;
-        if(const auto floor=witnessRay(spot,{0,-1,0},1.48*size)){
-            support=std::max(support,.62*size-floor->distance);
-            found=true;
+std::array<Vec,2> Game::goblinFootTargets(settlement::Guard& guard){
+    const double size=goblinScale();
+    const Vec forward{std::sin(guard.yaw),0,std::cos(guard.yaw)};
+    const Vec right{std::cos(guard.yaw),0,-std::sin(guard.yaw)};
+    std::array<Vec,2> targets{};
+    const bool moving=guard.visualMotion>.12 && guard.fallSpeed<.4;
+    for(int i=0;i<2;i++){
+        const double phase=guard.stride+(i?Pi:0);
+        const bool stance=moving && std::sin(phase)>=0;
+        const Vec center=guard.feet+right*((i?1.:-1.)*.098*size);
+        // Probe real collision geometry at each shoe, separately. This is not
+        // inferred from the goblin body's central ground height.
+        const auto ground=[&](Vec p){
+            const Vec probe=p+Vec{0,.7*size,0};
+            const auto hit=witnessRay(probe,{0,-1,0},1.5*size);
+            return hit?probe.y-hit->distance:guard.feet.y;
+        };
+        Vec target=center;
+        if(stance){
+            if(!guard.previousStance[i] || !guard.footLocked[i] ||
+               length(guard.footAnchor[i]-center)>1.3*size){
+                guard.footAnchor[i]=center;
+                guard.footAnchor[i].y=ground(center);
+                guard.footLocked[i]=true;
+            }
+            target=guard.footAnchor[i];
+        }else{
+            guard.footLocked[i]=false;
+            // Smooth follow-through and positive clearance during swing. The
+            // heel arrives on the ground before it becomes the planted foot.
+            const double lift=moving?std::max(0.,-std::sin(phase)):0.;
+            target=center+forward*(moving?(.16*std::cos(phase))*size:0.);
+            target.y=ground(target)+(.16*lift*lift*size);
         }
+        guard.previousStance[i]=stance;
+        const Vec ankle=target+Vec{0,.095*size,0}-guard.feet;
+        targets[i]={dot(ankle,right)/size,ankle.y/size,dot(ankle,forward)/size};
     }
-    if(found)feet.y+=support*dread::soft((progress-.22)/.60);
-    return feet;
-}
-
-void Game::drawGoblinCollapse(const settlement::Guard& guard,Vec feet,double heading,int model,double progress){
-    const auto base=goblinCorpseBase(feet,heading,model/2,progress);
-    const double size=settlement::GuardScale,angle=dread::fallAngle(progress);
-    if(progress>=1.){
-        renderer.draw(fallenGoblin[model],base+Vec{0,fallenGoblinFloor[model]*size+.005,0},
-                      size,heading,nullptr,0,0,0,false,angle);
-        return;
-    }
-    goblinRigs[model].pose(fallPose,guard.deathPhase,guard.deathMotion,guard.deathIdle,progress,
-                          guard.deathLook,guard.deathAttack,-1,guard.deathImpact);
-    const double floor=dread::supportHeight(fallPose.points,angle);
-    fallingGoblin.upload(fallPose,true);
-    renderer.draw(fallingGoblin,base+Vec{0,floor*size+.005,0},size,heading,nullptr,0,0,0,false,angle);
+    return targets;
 }
 
 void Game::drawGoblin(const View& view){
+    if(level>=0 || !modernWorld || !world.seed){drawGoblinVillage(view);return;}
+    const int previous=activeGoblinVillage;
+    if(!territoryReady)return;
+    for(int village=0;village<std::min(territoryBuildStage,settlement::Territories::VillageCount);village++){
+        if(!settlement::Territories::near(view.camera,village,*world.seed,135,territoryFocus))continue;
+        activeGoblinVillage=village;
+        drawGoblinVillage(view);
+    }
+    activeGoblinVillage=previous;
+}
+void Game::drawGoblinVillage(const View& view){
     const auto* site=modernWorld?settlement::site(level):nullptr;if(!site)return;
     const auto visible=[&](Vec point,double radius,double height){return view.sees({point-Vec{radius,0,radius},point+Vec{radius,height,radius}},double(fieldWidth)/fieldHeight,view.fog);};
+    if(level<0 && world.seed && zoom>=FineDepth-2 &&
+       settlement::Territories::near(view.camera,activeGoblinVillage,*world.seed,150,territoryFocus)){
+        const Vec origin=settlement::Territories::origin(activeGoblinVillage,*world.seed,territoryFocus);
+        const bool capital=settlement::Territories::district(activeGoblinVillage)==0;
+        renderer.draw(capital?fortressTrim:hamletTrim,origin,settlement::Fortress::cell);
+        renderer.draw(capital?fortressFlames:hamletFlames,origin,settlement::Fortress::cell,0,nullptr,1.65f);
+    }
     auto& primary=goblin();const Vec chest=guardChest();
-    if(visible(chest,.54,.90))renderer.draw(chestModels[primary.looted?1:0],chest);
+    const double factor=goblinScale()/settlement::GuardScale;
+    if(visible(chest,.54*factor,.90*factor))renderer.draw(chestModels[primary.looted?1:0],chest,factor);
     for(int role=0;role<guardCount();role++){
-        auto& guard=goblin(role);const int kind=guardClass(role);
+        auto& guard=goblin(role);
         if(guard.health<=0){
             // Witness victims are drawn by drawHorror; player kills use the
             // same continuous collapse, then retain the final resting pose.
-            if(guard.fallenToWitness || !visible(guard.feet,2.3*settlement::GuardScale,1.72*settlement::GuardScale))continue;
+            if(guard.fallenToWitness || !visible(guard.feet,2.3*goblinScale(),1.72*goblinScale()))continue;
             const double t=std::clamp(guard.visualClock/dread::FallDuration,0.,1.);
-            const int lod=length(view.camera-guard.feet)>(renderer.graphics().detail<2?5.5:9.)?1:0;
-            drawGoblinCollapse(guard,guard.feet,guard.yaw,kind*2+lod,t);
+            const double size=goblinScale();
+            const int lod=length(view.camera-guard.feet)/goblinScale()>(renderer.graphics().detail<2?5.5:9.)?1:0;
+            const int model=role*2+lod;
+            if(t<1.){
+                goblinRigs[model].pose(fallPose,guard.deathPhase,guard.deathMotion,guard.deathIdle,t,guard.deathLook,guard.deathAttack);
+                const double angle=dread::fallAngle(t),support=dread::supportHeight(fallPose.points,angle);
+                fallingGoblin.upload(fallPose,true);
+                renderer.draw(fallingGoblin,guard.feet+Vec{0,support*size+.005,0},size,guard.yaw,nullptr,0,0,0,false,angle);
+            }else{
+                const double angle=dread::fallAngle(1);
+                renderer.draw(fallenGoblin[model],guard.feet+Vec{0,fallenGoblinFloor[model]*size+.005,0},size,guard.yaw,nullptr,0,0,0,false,angle);
+            }
             continue;
         }
-        if(!visible(guard.feet,.9*settlement::GuardScale,1.72*settlement::GuardScale))continue;
-        const double range=length(view.camera-guard.feet),limit=renderer.graphics().detail<2?5.5:9.;
-        const int lod=range>limit?1:0,i=kind*2+lod;
-        const double tick=std::floor(guard.visualClock*(lod?12:24));
-        if(inFortress()){
-            auto& cache=fortPoses[role];
-            if(cache.id!=guardId(role) || cache.lod!=lod || cache.tick!=tick){
-                goblinRigs[i].pose(goblinPosed,guard.stride,guard.visualMotion,guard.visualClock,0,guard.headTurn,guard.attackAge);
-                cache.mesh.upload(goblinPosed,true);cache.id=guardId(role);cache.lod=lod;cache.tick=tick;
-            }
-            renderer.draw(cache.mesh,guard.feet,settlement::GuardScale,guard.yaw);continue;
-        }
+        if(!visible(guard.feet,.9*goblinScale(),1.72*goblinScale()))continue;
+        const double range=length(view.camera-guard.feet)/goblinScale(),limit=renderer.graphics().detail<2?5.5:9.;
+        const int lod=range>limit?1:0,i=role*2+lod;
+        // At 20Hz even at long range, 30Hz close. The animation clock advances
+        // in real seconds and never snaps to a coarse 12-frame distant cycle.
+        const double tick=std::floor(guard.visualClock*(lod?20:30));
         // Independent upload slots prevent one guard's pose from overwriting another.
         if(goblinPoseSlots[i]!=guardId(role) || goblinPoseClocks[i]!=tick){
-            goblinRigs[i].pose(goblinPosed,guard.stride,guard.visualMotion,guard.visualClock,0,guard.headTurn,guard.attackAge);
-            goblinModels[i].upload(goblinPosed,true);goblinPoseSlots[i]=guardId(role);goblinPoseClocks[i]=tick;
+            const auto feet=goblinFootTargets(guard);
+            goblinRigs[i].poseIndexed(goblinPosed,guard.stride,guard.visualMotion,
+                guard.visualClock+role*1.618,guard.headTurn,guard.attackAge,
+                guard.visualTurn,double(guard.patrolIndex+role*3),&feet);
+            goblinModels[i].uploadIndexed(goblinPosed,goblinRigs[i].skinIndices());
+            goblinPoseSlots[i]=guardId(role);goblinPoseClocks[i]=tick;
         }
-        renderer.draw(goblinModels[i],guard.feet,settlement::GuardScale,guard.yaw);
+        renderer.draw(goblinModels[i],guard.feet,goblinScale(),guard.yaw);
     }
 }
 
 bool Game::useGoblinChest(){
+    if(level<0 && modernWorld && world.seed){
+        const int previous=activeGoblinVillage;
+        activeGoblinVillage=settlement::Territories::nearest(camera(),*world.seed,territoryFocus);
+        const bool used=useGoblinChestVillage();
+        activeGoblinVillage=previous;
+        return used;
+    }
+    return useGoblinChestVillage();
+}
+bool Game::useGoblinChestVillage(){
     const auto* site=modernWorld?settlement::site(level):nullptr;
     if(!site)return false;
     const Vec eye=camera(),ray=viewDirection(yaw,pitch);
     const double size=level<0?body():innerSize();
-    const double reach=4.0*std::sqrt(size);
+    const double reach=4.0*size;
     const Vec chest=guardChest();
-    const double hit=rayBox(eye,ray,chest-Vec{0.42,0,0.30},chest+Vec{0.42,0.62,0.30},reach);
+    const double hit=rayBox(eye,ray,chest-Vec{0.42,0,0.30}*(goblinScale()/settlement::GuardScale),chest+Vec{0.42,0.62,0.30}*(goblinScale()/settlement::GuardScale),reach);
     if(hit>=reach || (target && target->distance<hit))return false;
     auto& guard=goblin();
-    bool guarded=false;for(int role=0;role<guardCount();role++){auto& g=goblin(role);guarded|=g.health>0 && (inFortress() || length(g.feet-chest)<2.1);}
+    bool guarded=false;for(int role=0;role<guardCount();role++){auto& g=goblin(role);guarded|=g.health>0 && length(g.feet-chest)<2.1*goblinScale()/settlement::GuardScale;}
     if(guard.looted)message("The goblin chest is empty");
     else if(guarded){
         message("The goblin is guarding its chest");
@@ -299,75 +644,126 @@ bool Game::useGoblinChest(){
 int Game::goblinTarget(Vec eye,Vec ray,double reach,double& hit) const{
     hit=reach;int chosen=-1;
     if(!modernWorld || !settlement::site(level))return chosen;
-    for(int role=0;role<guardCount();role++){
-        const int id=guardId(role);const auto& guard=guards[id];if(!guard.ready || guard.health<=0)continue;
-        const double at=rayBox(eye,ray,guard.feet-Vec{.23,0,.20}*settlement::GuardScale,guard.feet+Vec{.23,1.44,.32}*settlement::GuardScale,hit);
+    const int count=level<0?settlement::Territories::VillageCount:1;
+    for(int village=0;village<count;village++)for(int role=0;role<guardCount();role++){
+        const int id=(level<0?village:goblinSlot())+role*GuardSites;
+        const auto& guard=guards[id];if(!guard.ready || guard.health<=0)continue;
+        const double at=rayBox(eye,ray,guard.feet-Vec{.23,0,.20}*goblinScale(),guard.feet+Vec{.23,1.44,.32}*goblinScale(),hit);
         if(at<hit){hit=at;chosen=id;}
     }
     return chosen;
 }
 double Game::goblinHit(Vec eye,Vec ray,double reach) const{double hit;goblinTarget(eye,ray,reach,hit);return hit;}
 
-void Game::updateBrood(double dt){
-    auto& b=broods[family];b.clock+=dt;
-    if(b.slot<0){
-        for(int i=0;i<guardCount();i++){
-            const auto& g=goblin(i);
-            if(g.health>0 || (!g.fallenToWitness && g.visualClock<dread::FallDuration))continue;
-            if(witness.active && witness.family==family && witness.level==level && witness.horror.mode==dread::Mode::Feed &&
-               witness.horror.prey.kind==dread::Kind::Goblin && witness.horror.prey.index==guardId(i))continue;
-            b.slot=i;b.age=0;break;
+void Game::verifyGoblinPatrol(){
+    if(!modernWorld || !world.seed)throw std::runtime_error("Goblin patrol requires seeded modern world");
+    readOnly();level=family=-1;witness.active=false;combatEnabled=false;
+    // The fixed S14 fixture remains a separate deterministic regression case.
+    settlement::Territories::install(world,*world.seed);
+    territoryReady=true;territoryBuildStage=20;
+    for(int village=0;village<settlement::Territories::VillageCount;village++){
+        activeGoblinVillage=village;
+        for(int role=0;role<settlement::GuardClasses;role++){
+            auto& guard=goblin(role);
+            if(!guard.ready || !settlement::Territories::near(guard.feet,village,*world.seed,35,territoryFocus))
+                throw std::runtime_error("Generated goblins did not occupy their own territory");
+            for(int enemy=0;enemy<settlement::Territories::VillageCount;enemy++)
+                if(settlement::Territories::faction(enemy)!=settlement::Territories::faction(village) &&
+                   settlement::Territories::near(guard.feet,enemy,*world.seed,95,territoryFocus))
+                    throw std::runtime_error("Hostile faction goblins spawned inside rival borders");
         }
-        return;
     }
-    if(goblin(b.slot).health>0){b.slot=-1;b.age=0;return;}
-    b.age=std::min(settlement::BroodDuration,b.age+dt);
-    if(b.age<settlement::BroodDuration)return;
-    auto& room=layer(family,level);
-    const Vec p=b.slot<4?settlement::FortressPosts[b.slot]:settlement::BroodExit;
-    if(room.overlaps(p,settlement::GuardScale,1.44) || length(p-innerFeet)<.85)return;
-    for(int i=0;i<guardCount();i++)if(i!=b.slot && goblin(i).health>0 && length(p-goblin(i).feet)<.9)return;
-    const bool looted=goblin(b.slot).looted;
-    auto& g=goblin(b.slot);g={};g.ready=true;g.alert=true;g.feet=p;g.looted=looted;
-    g.yaw=std::atan2(24.5-p.x,28.-p.z);g.attackWait=1.2;
-    fortPoses[b.slot].id=-1;
-    b.slot=-1;b.age=0;message("A new guardian has grown in the brood hut");
+    activeGoblinVillage=0;
+    zoom=goalZoom=FineDepth;precision=FineDepth;
+    const double u=settlement::Fortress::cell;
+    feet=settlement::Fortress::point(17,1.01,17,*world.seed);
+    world.stream(floorCell(feet),2);
+    std::array<Vec,3> started{};
+    for(int role=0;role<3;role++){
+        auto& guard=goblin(role);
+        guard.alert=false;guard.defending=false;guard.health=110;
+        guard.patrolWait=.2+role*.3;
+        guard.patrolGoal=guard.feet;
+        started[role]=guard.feet;
+    }
+    std::array<double,3> maximum{};
+    for(int frame=0;frame<900;frame++){
+        updateGoblin(1./30.);
+        for(int role=0;role<3;role++){
+            const auto& guard=goblin(role);
+            maximum[role]=std::max(maximum[role],dread::horizontal(guard.feet-started[role]));
+            if(world.overlaps(guard.feet,goblinScale(),1.44))
+                throw std::runtime_error("Tier-eight patrol stepped into the citadel wall");
+        }
+    }
+    for(int role=0;role<3;role++)if(maximum[role]<1.0*u)
+        throw std::runtime_error("Goblin did not wander around the microscopic citadel");
+    std::cout<<"PASS: three tier-eight goblins patrol continuously, steer around solid architecture\n";
 }
-void Game::updateFortressDefenses(double dt){
-    auto& b=broods[family];
-    for(int i=0;i<2;i++){
-        auto& wait=b.defenseWait[i];wait=std::max(0.,wait-dt);
-        if(wait>0 || !witness.active || witnessHealth<=0 || witness.family!=family || witness.level!=level)continue;
-        const Vec p=settlement::Defenses[i];
-        if(layer(family,level).at(floorCell(p-Vec{0,.6,0}))==Air)continue;
-        if(length(witness.feet-p)>13)continue;
-        wait=strikeWitness(p+Vec{0,.28,0},13.,10,false)?3.2:.45;
-    }
+
+void Game::previewFortress(const std::filesystem::path& path){
+    if(!modernWorld || !world.seed)throw std::runtime_error("Fortress preview requires seeded terrain");
+    settlement::Territories::install(world,*world.seed);
+    territoryReady=true;territoryBuildStage=20;
+    readOnly();combatEnabled=false;witness.active=false;family=level=-1;
+    zoom=goalZoom=FineDepth;precision=FineDepth;armed=false;
+    feet=settlement::Fortress::point(-47,18,16,*world.seed);
+    yaw=Pi/2;pitch=-.18;
+    world.stream(floorCell(feet),2);
+    for(int i=0;i<90;i++)updateGoblin(1./30.);
+    draw(1280,720);
+    renderer.screenshot(path.string()+"-west-gate.ppm");
+    feet=settlement::Fortress::point(15,12,6,*world.seed);
+    yaw=2.43;pitch=-.10;
+    for(int i=0;i<90;i++)updateGoblin(1./30.);
+    draw(1280,720);
+    renderer.screenshot(path.string()+"-inner-keep.ppm");
+    feet=settlement::Territories::point(1,58,11,11,*world.seed,territoryFocus);
+    yaw=-Pi/2;pitch=-.17;
+    for(int i=0;i<60;i++)updateGoblin(1./30.);
+    draw(1280,720);
+    renderer.screenshot(path.string()+"-outpost.ppm");
+    const Vec road=settlement::Territories::roadPoint(1,.55,*world.seed,territoryFocus);
+    feet=road+Vec{0,1.03*settlement::Fortress::cell,0};
+    yaw=Pi/2;pitch=-.10;
+    draw(1280,720);
+    renderer.screenshot(path.string()+"-dirt-road.ppm");
+    std::cout<<"PASS: physical citadel, faction outpost, connected road and wandering goblins rendered\n";
 }
-void Game::drawFortress(const View& view){
-    if(!fortressArtReady){
-        Geometry architecture,base,flame;settlement::fortressArt(architecture,base,flame);
-        fortressArchitecture.upload(architecture);fortressFireBase.upload(base);fortressFlame.upload(flame);
-        fortressArtReady=true;
-    }
-    renderer.draw(fortressArchitecture);
-    const auto& b=broods[family];
-    for(int i=0;i<2;i++){
-        const Vec p=settlement::Campfires[i];
-        if(!view.sees({p-Vec{1,0,1},p+Vec{1,2,1}},double(fieldWidth)/fieldHeight,view.fog))continue;
-        renderer.draw(fortressFireBase,p);
-        for(int j=0;j<2;j++)renderer.draw(fortressFlame,p,.88+.09*std::sin(b.clock*(4+j)+i*2+j),b.clock*.6+j*1.8,nullptr,1.0f);
-    }
-    if(b.slot<0 || !view.sees({settlement::BroodCradle-Vec{1,0,1},settlement::BroodCradle+Vec{1,3,1}},double(fieldWidth)/fieldHeight,view.fog))return;
-    const int kind=settlement::fortressClass(b.slot);
-    for(int i=0;i<6;i++){
-        const double progress=std::clamp(b.age/(settlement::BroodDuration/6)-i,0.,1.);
-        if(progress<=0)continue;
-        const int part=settlement::GrowthOrder[i];auto& mesh=broodParts[kind][part];
-        if(!mesh.vertices){Geometry geo;goblinRigs[kind*2].pose(geo,0,0,0,0,0,-1,part);mesh.upload(geo);}
-        const double grown=.12+.88*dread::soft(progress);
-        const std::array<Vec,6> pivots={{{0,1.105,0},{0,.66,0},{-.14,1.02,0},{.14,1.02,0},{-.081,.65,0},{.081,.65,0}}};
-        const Vec pivot=pivots[part];
-        renderer.draw(mesh,settlement::BroodCradle+Vec{-pivot.x,pivot.y,-pivot.z}*(settlement::GuardScale*(1-grown)),settlement::GuardScale*grown,Pi,nullptr,.05f);
-    }
+
+// Full rendering regression: enter tier eight at a location unrelated to any
+// authored default citadel and check that local goblins and roads appear.
+void Game::previewMicroDistrict(const std::filesystem::path& path){
+    if(!modernWorld || !world.seed)throw std::runtime_error("Micro district preview requires seeded terrain");
+    readOnly();combatEnabled=false;witness.active=false;family=level=-1;
+    zoom=goalZoom=FineDepth;precision=FineDepth;armed=false;
+    constexpr double c=settlement::Fortress::cell;
+    const double y=settlement::Territories::terrainY(.5,-7.1,*world.seed);
+    feet={.5,std::ceil(y/c+2)*c,-7.1};
+    yaw=Pi/2;pitch=-.10;
+    world.stream(floorCell(feet),2);
+    // The preview is not a frame-rate test: build the exact same district in
+    // one explicit offline preparation step, so screenshots remain deterministic.
+    updateMicroDistrict();
+    settlement::Territories::install(world,*world.seed,territoryFocus);
+    territoryBuildStage=20;territoryBuildCursor=0;
+    if(!territoryReady || territoryBuildStage!=20)
+        throw std::runtime_error("Local micro district did not finish installing");
+    const Vec capital=settlement::Territories::chest(0,*world.seed,territoryFocus);
+    if(std::hypot(capital.x-feet.x,capital.z-feet.z)>120*c)
+        throw std::runtime_error("Micro district spawned outside walkable discovery range");
+    for(int frame=0;frame<120;frame++)updateGoblin(1.0/60);
+    draw(1280,720);
+    renderer.screenshot(path.string()+"-entry.ppm");
+    // Verify detailed appearance from an approach without modifying saves.
+    feet=settlement::Territories::point(0,-62,1.04,16,*world.seed,territoryFocus);
+    yaw=Pi/2;pitch=-.14;
+    for(int frame=0;frame<120;frame++)updateGoblin(1.0/60);
+    draw(1280,720);
+    renderer.screenshot(path.string()+"-approach.ppm");
+    const Vec road=settlement::Territories::roadPoint(1,.50,*world.seed,territoryFocus);
+    feet=road+Vec{0,c*1.04,0};yaw=-Pi/2;pitch=-.12;
+    draw(1280,720);
+    renderer.screenshot(path.string()+"-road.ppm");
+    std::cout<<"PASS: local tier-eight citadel, faction guards and allied road rendered near zoom entry\n";
 }

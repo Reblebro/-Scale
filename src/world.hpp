@@ -96,6 +96,9 @@ class World {
     std::unordered_set<Cell,CellHash> disturbed;
     std::unordered_map<Cell,TerrainRoof,CellHash> localRoofs;
     std::unordered_map<Cell,std::uint64_t,CellHash> changedTiles,changedTreeTiles,changedRoots;
+    // Per-detail-tier invalidation: a nanoscopic write must not force an
+    // entire low-resolution mesh pyramid to rebuild on every frame.
+    std::unordered_map<Cell,std::array<std::uint64_t,FineDepth+1>,CellHash> changedRootLevels;
     // Workers own only immutable generation inputs and their output tile.
     std::map<Cell,std::future<TerrainTile>> pendingTiles;
     static TerrainTile generateTile(const std::filesystem::path& data,int x,int z,
@@ -164,3 +167,5 @@ int harvestMaterial(int id);
 bool protectedMaterial(int id);
 bool requiresPick(int id);
 std::vector<Bounds> detailBounds(Vec point,int depth);
+
+void overworldFortressTests(const std::filesystem::path& data);

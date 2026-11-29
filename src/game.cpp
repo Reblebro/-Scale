@@ -1,10 +1,15 @@
+#include "scale-version.hpp"
 #include "game.hpp"
+#include "menu-hit-test.hpp"
+#include "god-identity.hpp"
 #include "platform.hpp"
 #include "mesh-faces.hpp"
 #include "arboreal-mesh.hpp"
 #include "edited-mesh.hpp"
 #include "atmosphere.hpp"
 #include "trail-world.hpp"
+#include "ground-detail.hpp"
+#include "lantern-art.hpp"
 #include <fstream>
 #include <chrono>
 #include <iomanip>
@@ -17,20 +22,15 @@
 
 namespace {
 constexpr double edgeOhms=0.32,lampOhms=8,houseOhms=80;
+// Keep the generated trail lanterns consistent with the home-page props.
+// Geometry is baked into the terrain chunk once, not updated per frame.
+int trailHand(Vec p){
+    const int gridX=int(std::floor(p.x));
+    const int gridZ=int(std::floor(p.z));
+    return ((gridX^gridZ)&1)?-1:1;
+}
 void trailFixture(Geometry& posts,Geometry& flames,Vec p){
-    const Color iron{.48f,.39f,.29f},wood{.62f,.47f,.31f},amber{1.f,.72f,.31f};
-    posts.tube(p-Vec{0,.20,0},p+Vec{0,1.65,0},.095,Timber,wood,8);
-    posts.tube(p+Vec{0,.04,0},p+Vec{0,.23,0},.137,Steel,iron,8);
-    posts.tube(p+Vec{0,1.35,0},p+Vec{0,1.43,0},.119,Steel,iron,8);
-    posts.box(p+Vec{-.21,1.59,-.21},p+Vec{.21,1.67,.21},Steel,iron);
-    posts.box(p+Vec{-.23,2.12,-.23},p+Vec{.23,2.21,.23},Steel,iron);
-    const Vec peak=p+Vec{0,2.39,0};
-    const std::array<Vec,4> eave={p+Vec{-.26,2.20,-.26},p+Vec{-.26,2.20,.26},p+Vec{.26,2.20,.26},p+Vec{.26,2.20,-.26}};
-    for(int i=0;i<4;++i)posts.triangle(eave[i],eave[(i+1)%4],peak,Steel,iron);
-    posts.tube(p+Vec{0,2.37,0},p+Vec{0,2.46,0},.044,Steel,iron,6);
-    for(double x:{-.18,.18})for(double z:{-.18,.18})
-        posts.tube(p+Vec{x,1.66,z},p+Vec{x,2.14,z},.022,Steel,iron,5);
-    flames.box(p+Vec{-.115,1.72,-.115},p+Vec{.115,2.08,.115},Lamp,amber);
+    lanternart::post(posts,flames,p,2.20,trailHand(p));
 }
 
 
@@ -238,11 +238,24 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
             weapon=PulseRifle;
         }
     }
+    // S15: settlements are built where players enter the finest surface tier,
+    // not 14 metres from their starting point in a microscopic game.
     if(read)load();
+    if(modernWorld && world.seed){
+        // Pre-territory saves used different goblin indices. Keep the original
+        // world and materials, but regenerate guards whose old positions would
+        // put them inside another clan's settlement.
+        for(int village=0;village<settlement::Territories::VillageCount;village++)
+            for(int role=0;role<settlement::GuardClasses;role++){
+                auto& guard=guards[village+role*GuardSites];
+                if(guard.ready && !settlement::Territories::near(
+                    guard.feet,village,*world.seed,410,territoryFocus))guard={};
+            }
+    }
     if(modernWorld){
         night=solarcycle::at(solarClock).night;
         zoom=goalZoom=std::clamp(std::round(zoom),0.0,double(FineDepth));
-        innerZoom=innerGoal=inFortress()?0.:std::clamp(std::round(innerZoom),0.0,6.0);
+        innerZoom=innerGoal=std::clamp(std::round(innerZoom),0.0,6.0);
         precision=surfaceTier();
     }
     world.stream(floorCell(feet),2);
@@ -252,13 +265,14 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
     if(modernWorld){
         renderer.setNorthTexture();
         makeGoblinModels();
+        makeFortressDetails();
     }
     refreshGrid();
 }
 Game::~Game(){save();}
 double Game::body() const {return std::pow(0.25,zoom);}
 double Game::timeRate() const {
-    if(level>=0 && !surfaceFortress)return std::pow(0.28,level+2+innerZoom);
+    if(level>=0)return std::pow(0.28,level+2+innerZoom);
     return std::pow(0.43,zoom);
 }
 Vec Game::camera() const {
@@ -285,13 +299,7 @@ void Game::wheel(double amount) {
         if(amount==0)return;
         wheelCarry-=amount;
         if(level>=0){
-            if(inFortress() && surfaceFortress){
-                if(amount<0){ascend();goalZoom=std::clamp(double(FineDepth)+amount,0.,double(FineDepth-1));}
-                else message("You are at the final scale");
-                return;
-            }
             if(amount<0 && innerGoal==0 && length(innerFeet-micro::Arrival)<3){ascend();return;}
-            if(inFortress()){if(amount>0)message("You are at the final scale");return;}
             innerGoal=std::clamp(innerGoal+amount,0.0,6.0);
         }else goalZoom=std::clamp(goalZoom+amount,0.0,double(FineDepth));
         return;
@@ -330,8 +338,8 @@ void Game::movement(double dt,const Motion& controls) {
     else zoom=fitZoom(zoom,nextZoom,fits);
     if(nextZoom<zoom-1e-5 && statusTime<=0)message("Move clear of the material to grow");
     precision=surfaceTier();
-    if(modernWorld && precision==FineDepth && goalZoom==FineDepth){enterSurfaceFortress();return;}
     const double scale=body();
+    const Vec beforeStep=feet;
     Vec wish=planar*controls.ahead+right*controls.across;
     if(flying)wish.y=controls.rise;
     moveInput(dt,wish);
@@ -342,6 +350,19 @@ void Game::movement(double dt,const Motion& controls) {
         previousJump,grounded,vertical,[&](Vec p,double hull,int axis,double distance){
             return sweepField(p,hull,axis,distance);
         });
+    if(!grounded || flying){footstepDistance=0;return;}
+    const double actual=std::hypot(feet.x-beforeStep.x,feet.z-beforeStep.z);
+    if(actual<=1e-5)return;
+    const double interval=scale*(controls.crouch?.95:controls.brisk?.58:.74);
+    footstepDistance+=actual;
+    if(footstepDistance>=interval){
+        footstepDistance=std::fmod(footstepDistance,interval);
+        const int level=std::clamp(precision,0,FineDepth);
+        const double subdivision=subdivisions(level);
+        const Vec under=feet-Vec{0,std::max(0.000001,scale*.06),0};
+        const int material=world.sample(level,floorCell(under*subdivision)).id;
+        footstepSound(material,controls.crouch?.44:controls.brisk?.85:.64,++footstepAlternation);
+    }
 }
 
 void Game::recoverPosition(){
@@ -803,6 +824,7 @@ void Game::key(int key) {
         if(settingsPage==1){
             if(key==Enter || key==T)settingsPage=2;
             if(key==G)settingsPage=3;
+            if(key==M)tuxedoKittenMeow();
             if(key==Left)renderer.renderScale(std::max(25,renderer.renderScale()-5));
             if(key==Right)renderer.renderScale(std::min(200,renderer.renderScale()+5));
             if(key==Up)sensitivity=std::min(2.6,sensitivity+0.1);
@@ -812,7 +834,11 @@ void Game::key(int key) {
             if(key==Down)graphicsRow=std::min(GraphicsOptions::Count-1,graphicsRow+1);
             if(key==Left)renderer.graphics().adjust(graphicsRow,-1);
             if(key==Right || key==Enter)renderer.graphics().adjust(graphicsRow,1);
-            if(key==Backspace)renderer.graphics()=GraphicsOptions{};
+            if(key==Backspace){
+                const int selectedBackend=renderer.graphics().backend;
+                renderer.graphics()=GraphicsOptions{};
+                renderer.graphics().backend=selectedBackend;
+            }
             if(key>=One && key<=Four)renderer.graphics().preset(key-One);
         }else{
             if(key==Up)bindingRow=std::max(0,bindingRow-1);
@@ -842,7 +868,7 @@ void Game::key(int key) {
         if(key==Enter)paused=false;
         if(key==Up)sensitivity=std::min(2.6,sensitivity+0.1);
         if(key==Down)sensitivity=std::max(0.4,sensitivity-0.1);
-        if(key==R){surfaceFortress=false;level=family=-1;feet={0.5,29,-7.1};yaw=Pi;pitch=-0.16;vertical.reset();zoom=goalZoom=0;precision=0;paused=false;world.stream(floorCell(feet),2);}
+        if(key==R){level=family=-1;feet={0.5,29,-7.1};yaw=Pi;pitch=-0.16;vertical.reset();zoom=goalZoom=0;precision=0;paused=false;world.stream(floorCell(feet),2);}
         return;
     }
     if(inventory){if(key==Tab)inventory=false;return;}
@@ -1066,7 +1092,9 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
         if(level<0) {
             const Cell here=parent(floorCell(feet),32);
             static_cast<void>(visited.emplace(here,true));
-            world.streamInteractive(floorCell(feet),3);
+            // At microscopic scales only the immediate macro context is needed.
+            // Streaming a 7x7 forest tile grid adds work without visible benefit.
+            world.streamInteractive(floorCell(feet),precision>=6?1:3);
             if(wantsCapture())descend(false);
             focus();
             if(!crawled && feet.x>=72 && feet.x<=82 && feet.y<20 && feet.z>=20 && feet.z<=29){
@@ -1075,6 +1103,7 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
         }else if(level>=0)focus();
         aiming=armed && controls.aim && !controls.crouch && wantsCapture();
         updateExpedition(dt);
+        updateMicroDistrict();
         updateGoblin(dt);
         updateNorth(dt);
         if(wantsCapture() && combatEnabled)updateForestLife(dt);
@@ -1184,7 +1213,7 @@ const std::vector<Vec>& Game::cachedTrail(Cell tile){
 }
 
 void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
-    Geometry near,far,exact,contours,trees,leafSprigs,trailPosts,trailFlames;
+    Geometry near,far,exact,contours,trees,leafSprigs,groundCover,trailPosts,trailFlames;
     const Cell origin{chunk.x*32,0,chunk.z*32};
     const bool forestMesh=modernWorld && world.seed && world.sculptedTerrain;
     // Dual cells at the tile border need one sample from the adjacent tile.
@@ -1433,6 +1462,11 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
         mesh.leafSprigs.upload(leafSprigs);mesh.leafSprigs.terrainSurface=true;mesh.leafSprigs.twoSidedLeaf=true;
         mesh.treeVersion=treeRevision;mesh.treeReady=true;mesh.treeDetail=!proxyOnly;
     }
+    // Decorative ground plants are chunk-local and rebuild with the terrain
+    // when sculpting changes the support beneath them.
+    if(forestMesh && !proxyOnly)grounddetail::emit(groundCover,world,chunk.x,chunk.z,*world.seed);
+    mesh.groundCover.upload(groundCover);mesh.groundCover.terrainSurface=true;
+    mesh.groundCover.twoSidedLeaf=true;
     if(forestMesh)for(Vec p:cachedTrail(chunk))
         trailFixture(trailPosts,trailFlames,p-origin.v());
     mesh.trailPosts.upload(trailPosts);mesh.trailFlames.upload(trailFlames);
@@ -1531,11 +1565,23 @@ int Game::prepareMatterDetails(const World& matter,std::array<DetailMesh,FineDep
             if(Bounds{cache.area.lo+inset,cache.area.hi-inset}.contains(cameraCell))desired=cache.area;
         }
         const auto revision=matter.detailVersion(desired,i+1);
-        if(!cache.valid || !sameBounds(cache.area,desired) || cache.revision!=revision){
-            // Keep the coarser mesh in place until the next detail mesh is ready.
-            if(limit==0)return i;
-            finerMesh(matter,cache,desired,i+1,revision);
-            --limit;
+        const bool moved=!sameBounds(cache.area,desired);
+        if(!cache.valid || moved || cache.revision!=revision){
+            // Fast microscopic edits otherwise force a full detail remesh on
+            // every frame. Keep the last valid mesh for at most 90ms during
+            // incremental construction; camera movement remains immediate.
+            const bool streaming=modernWorld && level<0 && precision==FineDepth &&
+                territoryReady && territoryBuildStage<settlement::Territories::VillageCount+8;
+            const auto now=std::chrono::steady_clock::now();
+            const bool defer=streaming && cache.valid && !moved &&
+                now-cache.lastUpload<std::chrono::milliseconds(90);
+            if(!defer){
+                // Keep the coarser mesh until the new detail mesh is ready.
+                if(limit==0)return i;
+                finerMesh(matter,cache,desired,i+1,revision);
+                cache.lastUpload=std::chrono::steady_clock::now();
+                --limit;
+            }
         }
         cuts[i]={desired.lo.v()*size,desired.hi.v()*size,size*0.19};
     }
@@ -1789,6 +1835,9 @@ void Game::drawField(){
     View view{eye,dir,right,cross(right,dir)};
     view.near=std::max(2e-7,scale*0.034);
     view.detailBody=scale;
+    // The former 90-degree vertical lens miniaturized everyday props beside
+    // monumental trees. Calibrate the normal-sized surface, not micro-realms.
+    if(modernWorld && precision==0)view.fov=grounddetail::SurfaceProjection;
     view.far=200;view.fog=std::lerp(122.0,37.0,std::min(1.0,zoom/2));
     if(modernWorld && precision>=4){
         view.fog=std::lerp(37.0,22.0,double(precision-4)/(FineDepth-4));
@@ -1831,12 +1880,16 @@ void Game::drawField(){
             lamps[lampCount++]={cell.v()+Vec{0.5,0.70,0.5},float(std::clamp(lightAt(cell)*0.93,0.0,2.2))};
         }
     }
-    if(modernWorld && world.seed && world.sculptedTerrain && !underground){
+    if(modernWorld && world.seed && world.sculptedTerrain && !underground && precision<6){
+        // Macro trail lanterns are meters tall; do not enumerate them while
+        // looking at micrometer-scale goblin roads.
         const Cell tile=parent(floorCell(eye),32);
         std::vector<std::pair<double,Vec>> nearby;
         for(int dz=-1;dz<=1;++dz)for(int dx=-1;dx<=1;++dx)
             for(Vec p:cachedTrail({tile.x+dx,0,tile.z+dz})){
-                p.y+=1.90;const double d=length(p-eye);
+                // The light travels with the hanging cage, not the post base.
+                p=lanternart::hangingCenter(p,2.20,trailHand(p));
+                const double d=length(p-eye);
                 if(d<27)nearby.emplace_back(d,p);
             }
         std::sort(nearby.begin(),nearby.end(),[](const auto& a,const auto& b){return a.first<b.first;});
@@ -1856,13 +1909,16 @@ void Game::drawField(){
         (modernWorld && precision>0) || std::abs(goalZoom-zoom)>0.10?1:2,cuts);
     const Cell current=parent(floorCell(feet),32);
     const int depth=int(feet.y);
+    const int residentRadius=precision>=6?1:3;
     std::erase_if(chunks,[&](const auto& pair){
-        return std::abs(pair.first.x-current.x)>3 || std::abs(pair.first.z-current.z)>3;
+        return std::abs(pair.first.x-current.x)>residentRadius ||
+               std::abs(pair.first.z-current.z)>residentRadius;
     });
     std::erase_if(trailCache,[&](const auto& pair){
-        return std::abs(pair.first.x-current.x)>3 || std::abs(pair.first.z-current.z)>3;
+        return std::abs(pair.first.x-current.x)>residentRadius ||
+               std::abs(pair.first.z-current.z)>residentRadius;
     });
-    const int drawRadius=view.fog>64 ? 3 : 2;
+    const int drawRadius=precision>=6?1:view.fog>64?3:2;
     if(drawRadius==3)world.streamInteractive(floorCell(feet),drawRadius);
     const double aspect=double(fieldWidth)/fieldHeight;
     const auto inView=[&](Cell tile){
@@ -1936,7 +1992,7 @@ void Game::drawField(){
                 for(const auto& part:witnessPose())renderer.shadowCreature(part.mesh->render,part.origin,witness.scale,part.heading,part.tilt);}
             if(north && length(*north-*localCenter)<radius+2){
                 const int lod=prepareNorth(length(*north-eye));
-                renderer.shadowCreature(northModels[lod],*north,1,northHome?northHeading:std::atan2(eye.x-north->x,eye.z-north->z),0);
+                renderer.shadowCreature(northModels[lod],*north,1,northHome?northHeading:0.0,0);
             }
             for(const auto& gate:gates)if(gate && length(*gate-*localCenter)<radius+2)renderer.shadowCreature(portal,*gate,1.05,0,0);
             renderer.endCreatureShadow();
@@ -1954,6 +2010,11 @@ void Game::drawField(){
             (renderer.graphics().foliage>=2 || length(eye-location-Vec{16,0,16})<38)){
             renderer.faceCulling(false);
             renderer.draw(mesh.leafSprigs,location,1,0,visibleDepth?&cuts[0]:nullptr);
+            renderer.faceCulling(true);
+        }
+        if(!distant && renderer.graphics().foliage>0 && precision==0 && mesh.groundCover.vertices){
+            renderer.faceCulling(false);
+            renderer.draw(mesh.groundCover,location);
             renderer.faceCulling(true);
         }
         renderer.draw(mesh.exact,location,1,0,nullptr,0,precision?0.14f:0);
@@ -1981,7 +2042,7 @@ void Game::drawField(){
     renderer.draw(grid);
     drawNorth(view);
     drawGoblin(view);
-    drawWitness();
+    drawWitness(view);
     drawHorror(view);
     for(const auto gate:gates)if(gate && length(*gate-eye)<45)
         drawGate(*gate,1.05);
@@ -2164,8 +2225,32 @@ void Game::drawHud(){
     renderer.line(0,42*s,width,1,rule);
     renderer.rect(m,13*s,14*s,14*s,mint);
     renderer.title(m+22*s,5*s,"!Scale",goldInk,1.03f*s);
-    renderer.text(m+135*s,10*s,"Delbert",creamInk,0.83f*s);
-    renderer.text(m+240*s,10*s,surfaceFortress?"FINAL SHRINK TIER":level>=0?"BELOW THE SURFACE":"IN THE FIELD",soft,0.78f*s);
+    std::string territoryLabel="IN THE FIELD";
+    if(level>=0)territoryLabel="BELOW THE SURFACE";
+    else if(modernWorld && precision==FineDepth && world.seed){
+        if(territoryReady){
+            // Prioritize settlements in front of the player. The very nearest
+            // outpost may be behind the camera while the citadel is visible.
+            int closest=0;double best=1e30;
+            const Vec forward{std::sin(yaw),0,-std::cos(yaw)};
+            for(int village=0;village<std::min(territoryBuildStage,
+                    settlement::Territories::VillageCount);village++){
+                const Vec d=settlement::Territories::chest(village,*world.seed,territoryFocus)-feet;
+                const double distance=std::hypot(d.x,d.z);
+                const double score=distance*(d.x*forward.x+d.z*forward.z<0?3.25:1.0);
+                if(score<best){best=score;closest=village;}
+            }
+            const Vec site=settlement::Territories::chest(closest,*world.seed,territoryFocus);
+            const Vec delta=site-feet;
+            const int cells=int(std::lround(std::hypot(delta.x,delta.z)/settlement::Fortress::cell));
+            const double azimuth=std::atan2(delta.x,-delta.z);
+            const int bearing=int(std::lround(std::fmod(azimuth*180/Pi+360,360)));
+            territoryLabel="GOBLIN FACTION "+
+                std::to_string(settlement::Territories::faction(closest)+1)+
+                "  /  "+std::to_string(cells)+" CELLS  "+std::to_string(bearing)+" DEG";
+        }else territoryLabel="MICRO SURFACE  /  EXPLORING";
+    }
+    renderer.text(m+155*s,10*s,territoryLabel,soft,0.78f*s);
     const auto heading=bearing(yaw);
     renderer.text((width-renderer.textWidth(heading,s))*0.5f,6*s,heading,mint,s);
     const double rate=timeRate();
@@ -2175,19 +2260,9 @@ void Game::drawHud(){
     const std::string seconds=number(playTime,1)+" s   "+rateText.str()+"x";
     renderer.text(width-m-renderer.textWidth(seconds,0.89f*s),8*s,seconds,white,0.89f*s);
     const float px=m,py=64*s;
-    const double heightMeters=surfaceFortress?body():level>=0?micro::details(level).cellMeters*innerSize():body();
+    const double heightMeters=level>=0?micro::details(level).cellMeters*innerSize():body();
     renderer.text(px,py,meters(hullHeight()*heightMeters)+" tall",creamInk,0.88f*s);
     if(level>=0)renderer.text(px,py+26*s,micro::details(level).name,soft,0.78f*s);
-    if(inFortress()){
-        int alive=0;for(int i=0;i<guardCount();i++){const auto& g=guards[guardId(i)];alive+=!g.ready || g.health>0;}
-        renderer.text(px,py+48*s,"Garrison "+std::to_string(alive)+" / 15",creamInk,.75f*s);
-        const auto& brood=broods[family];if(brood.slot>=0)renderer.text(px,py+67*s,"Brood "+std::to_string(int(brood.age/settlement::BroodDuration*100))+"%",soft,.75f*s);
-    }
-    if(witness.active && witness.family==family && witness.level==level && length(witness.feet-camera())<24*witness.scale){
-        const float w=220*s,x=(width-w)*.5f,y=51*s;
-        renderer.rect(x,y,w,28*s,dark);renderer.rect(x+3*s,y+19*s,(w-6*s)*witnessHealth/WitnessMaxHealth,5*s,{.65f,.20f,.18f,1});
-        renderer.text(x+7*s,y+2*s,"god.  "+std::to_string(witnessHealth)+" / 200",creamInk,.74f*s);
-    }
     const float cx=width*0.5f,cy=height*0.5f;
     if(hurtCooldown>0.3){
         const Color damage{0.65f,0.03f,0.02f,float((hurtCooldown-0.3)*0.72)};
@@ -2229,7 +2304,7 @@ void Game::drawHud(){
     if(level>=0 || health<100 || armed || bag[PowerPack]){
         const float xx=width-m-251*s,yy=height-209*s;
         panel(renderer,xx,yy,251*s,101*s);
-        renderer.text(xx+13*s,yy+6*s,"Delbert    "+std::to_string(health)+"/100",
+        renderer.text(xx+13*s,yy+6*s,"Health    "+std::to_string(health)+"/100",
             hurtCooldown>0?Color{1,0.49f,0.40f}:creamInk,0.81f*s);
         renderer.rect(xx+13*s,yy+34*s,225*s,5*s,rule);
         renderer.rect(xx+13*s,yy+34*s,225*s*health/100,5*s,{0.82f,0.29f,0.24f});
@@ -2265,7 +2340,7 @@ void Game::drawHud(){
         renderer.text(m,45*s,info+"   3D "+std::to_string(renderer.renderScale())+"%",white,0.63f*s);
         const double reach=20*(level<0?body():innerSize());
         const double presence=witnessHit(camera(),viewDirection(yaw,pitch),reach);
-        if(presence<reach)renderer.text(m,59*s,"god.",amber,0.65f*s);
+        if(presence<reach)renderer.text(m,59*s,god::OfficialName,amber,0.65f*s);
     }
     if(map)drawMap(s);
     if(crafting)drawCraft(s);
@@ -2282,18 +2357,25 @@ void Game::drawHud(){
     }
     if(settingsPage)drawSettings(s);
     else if(paused){
-        const float w=440*s,h=(worldTitle.empty()?263:335)*s,x=(width-w)/2,y=(height-h)/2;
+        const float w=440*s,h=(worldTitle.empty()?263:300)*s,x=(width-w)/2,y=(height-h)/2;
         menuFrame(renderer,x,y,w,h,s,"!Scale");
-        renderer.text(x+w-240*s,y+11*s,"v0.7.0 | Reblebro4200",creamInk,0.78f*s);
+        renderer.text(x+w-240*s,y+11*s,std::string("v")+scaleversion::Current+" | Reblebro4200",creamInk,0.78f*s);
+        for(int i=0;i<5;++i){
+            const auto row=menuui::pauseRow(i,width,height,!worldTitle.empty());
+            if(row.contains(menuMouseX,menuMouseY))
+                renderer.rect(row.x,row.y,row.w,row.h-1*s,{.30f,.20f,.13f,.94f});
+        }
         renderer.text(x+22*s,y+62*s,"ENTER   Resume",menuInk,1.0f*s);
         renderer.text(x+22*s,y+97*s,"R       Return to camp",menuInk,1.0f*s);
         renderer.text(x+22*s,y+132*s,"T       Settings",menuInk,1.0f*s);
         renderer.text(x+22*s,y+167*s,keyName(platform::F11)+"      Fullscreen",menuInk,1.0f*s);
-        renderer.text(x+22*s,y+202*s,"Q       Save and quit",menuInk,1.0f*s);
+        // Main Menu saves and opens the world-select home screen. Desktop is
+        // available there. Direct-save sessions lack that screen, so they keep
+        // an explicit Desktop exit rather than a nonfunctional Main Menu link.
+        renderer.text(x+22*s,y+202*s,worldTitle.empty()?"Q       Desktop":"W       Main Menu",menuInk,1.0f*s);
         if(!worldTitle.empty()){
-            renderer.text(x+22*s,y+237*s,"W       Save and choose world",menuInk,1.0f*s);
-            renderer.text(x+22*s,y+279*s,worldTitle,menuMuted,0.82f*s);
-            if(world.seed)renderer.text(x+22*s,y+298*s,"Seed "+std::to_string(*world.seed),menuMuted,0.70f*s);
+            renderer.text(x+22*s,y+248*s,worldTitle,menuMuted,0.82f*s);
+            if(world.seed)renderer.text(x+22*s,y+267*s,"Seed "+std::to_string(*world.seed),menuMuted,0.70f*s);
         }
     }
 }
@@ -2320,42 +2402,72 @@ void Game::bindInput(int physical){
 }
 
 void Game::settingsClick(float mouseX,float mouseY,int width,int height){
+    menuHover(mouseX,mouseY);
+    if(bindingCapture)return; // binding capture belongs to the keybind workflow
     const float s=std::clamp(std::min(width/1280.0f,height/720.0f),0.63f,2.2f);
+    const auto hit=[&](float x,float y,float w,float h){
+        return mouseX>=x && mouseX<x+w && mouseY>=y && mouseY<y+h;
+    };
     if(!settingsPage && paused){
-        const float x=(width-440*s)/2,y=(height-(worldTitle.empty()?263:335)*s)/2;
-        if(mouseX>=x+18*s && mouseX<=x+422*s && mouseY>=y+128*s && mouseY<y+163*s)settingsPage=1;
+        const int action=menuui::hitPause(mouseX,mouseY,width,height,!worldTitle.empty());
+        switch(action){
+            case 0:key(platform::Enter);break;
+            case 1:key(platform::R);break;
+            case 2:key(platform::T);break;
+            case 3:toggleFullscreenFromMenu=true;break;
+            case 4:key(worldTitle.empty()?platform::Q:platform::W);break;
+        }
         return;
     }
+    if(!settingsPage)return;
+    const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?258:settingsPage==3?570:550)*s;
+    const float x=(width-w)/2,y=(height-h)/2;
+    if(hit(x+w-138*s,y+5*s,128*s,33*s)){key(platform::Escape);return;}
     if(settingsPage==1){
-        const float x=(width-596*s)/2,y=(height-258*s)/2;
-        if(mouseX>=x+17*s && mouseX<=x+579*s){
-            if(mouseY>=y+132*s && mouseY<y+171*s)settingsPage=2;
-            else if(mouseY>=y+174*s && mouseY<y+208*s)settingsPage=3;
+        const int action=menuui::hitSettingsHome(mouseX,mouseY,width,height);
+        switch(action){
+            case 0:key(mouseX<x+w/2?platform::Down:platform::Up);break;
+            case 1:key(mouseX<x+w/2?platform::Left:platform::Right);break;
+            case 2:key(platform::Enter);break;
+            case 3:key(platform::G);break;
+            case 4:tuxedoKittenMeow();break;
         }
         return;
     }
     if(settingsPage==3){
-        const float x=(width-680*s)/2,y=(height-570*s)/2;
-        if(mouseX<x+17*s || mouseX>x+663*s || mouseY<y+61*s || mouseY>=y+(61+12*34)*s)return;
+        if(hit(x+17*s,y+469*s,w-34*s,30*s)){key(platform::Escape);return;}
+        if(hit(x+17*s,y+503*s,w-34*s,28*s)){
+            const int part=int((mouseX-x-17*s)/(135*s));
+            if(part>=0 && part<=3)key(platform::One+part);
+            return;
+        }
+        if(hit(x+17*s,y+530*s,w-34*s,27*s)){key(platform::Backspace);return;}
+        if(!hit(x+17*s,y+61*s,w-34*s,12*34*s))return;
         const int first=std::clamp(graphicsRow-11,0,GraphicsOptions::Count-12);
         graphicsRow=std::clamp(first+int((mouseY-y-61*s)/(34*s)),0,GraphicsOptions::Count-1);
-        if(mouseX>=x+445*s && mouseX<x+480*s)renderer.graphics().adjust(graphicsRow,-1);
-        else if(mouseX>=x+610*s)renderer.graphics().adjust(graphicsRow,1);
+        if(mouseX>=x+445*s && mouseX<x+480*s)key(platform::Left);
+        else if(mouseX>=x+610*s)key(platform::Right);
         return;
     }
     if(settingsPage!=2)return;
-    const float x=(width-596*s)/2,y=(height-550*s)/2;
-    if(mouseX<x+15*s || mouseX>x+581*s || mouseY<y+62*s || mouseY>=y+62*s+14*28*s)return;
+    if(hit(x+17*s,y+498*s,w-34*s,28*s)){key(platform::Backspace);return;}
+    if(!hit(x+15*s,y+62*s,w-30*s,14*28*s))return;
     const int first=std::clamp(bindingRow-6,0,int(input::actions.size())-14);
     bindingRow=std::min(int(input::actions.size())-1,first+int((mouseY-y-62*s)/(28*s)));
     if(input::actions[bindingRow].first!=platform::G)bindingCapture=true;
+}
+void Game::menuScroll(int steps){
+    if(bindingCapture || steps==0)return;
+    if(settingsPage==3)graphicsRow=std::clamp(graphicsRow-steps*3,0,GraphicsOptions::Count-1);
+    else if(settingsPage==2)bindingRow=std::clamp(bindingRow-steps*3,0,int(input::actions.size())-1);
 }
 
 void Game::drawSettings(float s){
     const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?258:settingsPage==3?570:550)*s,x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
     menuFrame(renderer,x,y,w,h,s,settingsPage==1?"Settings":settingsPage==3?"Graphics":"Keybinds");
+    renderer.text(x+w-124*s,y+13*s,"[ ESC Back ]",menuMuted,0.72f*s);
     if(settingsPage==3){
-        constexpr std::array<const char*,GraphicsOptions::Count> names={"3D resolution / supersampling","Antialiasing","Bloom","Canopy shadows","God rays","Render distance","Microscopic texture detail","Foliage sprigs","VSync","FPS limit","Ambient occlusion","Shadow distance","Anisotropic filtering","Shadow filtering","Filmic tone mapping","Exposure (filmic)","Bloom threshold","Bloom quality"};
+        constexpr std::array<const char*,GraphicsOptions::Count> names={"3D resolution / supersampling","Antialiasing","Bloom","Canopy shadows","God rays","Render distance","Microscopic texture detail","Foliage sprigs","VSync","FPS limit","Ambient occlusion","Shadow distance","Anisotropic filtering","Shadow filtering","Filmic tone mapping","Exposure (filmic)","Bloom threshold","Bloom quality","Rendering API (on restart)"};
         const int first=std::clamp(graphicsRow-11,0,GraphicsOptions::Count-12);
         for(int i=first;i<first+12;i++){
             const float row=y+(61+(i-first)*34)*s;
@@ -2366,18 +2478,32 @@ void Game::drawSettings(float s){
             renderer.text(x+635*s,row+5*s,">",creamInk,.9f*s);
         }
         renderer.text(x+25*s,y+476*s,"UP/DOWN select   LEFT/RIGHT change   ESC Back",menuMuted,.78f*s);
-        renderer.text(x+25*s,y+503*s,"1 Laptop  2 Standard  3 High  4 Desktop Ultra",menuMuted,.78f*s);
-        renderer.text(x+25*s,y+530*s,"BACKSPACE Restore defaults  |  "+std::to_string(graphicsRow+1)+" / "+std::to_string(GraphicsOptions::Count),menuMuted,.78f*s);
+        renderer.text(x+25*s,y+503*s,"1 Low  2 Standard  3 High  4 Ultra",menuMuted,.78f*s);
+        renderer.text(x+25*s,y+530*s,graphicsRow==18?"API selection requires restart; DX11/12 use GL fallback":"BACKSPACE Restore defaults | Click to reset",menuMuted,.72f*s);
+        if(renderer.postprocessingUnavailable())
+            renderer.text(x+25*s,y+549*s,"GPU framebuffer unavailable: post FX bypassed for now (settings kept)",menuMuted,.68f*s);
+        else if(renderer.renderScaleLimitedByDriver())
+            renderer.text(x+25*s,y+549*s,"GPU texture limit: effective render scale "+std::to_string(renderer.effectiveRenderScale())+"%",menuMuted,.68f*s);
+        else if(graphicsRow==18 || renderer.graphics().backend!=renderer.activeBackend())
+            renderer.text(x+25*s,y+549*s,renderer.activeBackend()==1?"Active: Vulkan/Zink GL translation":"Active: OpenGL 3.3 | Other APIs are previews",menuMuted,.68f*s);
         return;
     }
     if(settingsPage==1){
-        renderer.text(x+25*s,y+65*s,"Look speed     "+number(sensitivity*100,0)+"%     UP / DOWN",menuInk,0.95f*s);
-        renderer.text(x+25*s,y+102*s,"3D resolution  "+std::to_string(renderer.renderScale())+"%     LEFT / RIGHT",menuInk,0.95f*s);
+        renderer.text(x+25*s,y+65*s,"Look speed     "+number(sensitivity*100,0)+"%    - / + click",menuInk,0.95f*s);
+        renderer.text(x+25*s,y+102*s,"3D resolution  "+std::to_string(renderer.renderScale())+"%    - / + click",menuInk,0.95f*s);
         renderer.rect(x+17*s,y+135*s,w-34*s,34*s,{0.37f,0.23f,0.13f});
         renderer.text(x+25*s,y+140*s,"Keybinds                        ENTER",creamInk,0.95f*s);
         renderer.rect(x+17*s,y+174*s,w-34*s,34*s,{0.37f,0.23f,0.13f});
         renderer.text(x+25*s,y+179*s,"Graphics                             G",creamInk,.95f*s);
-    renderer.text(x+25*s,y+209*s,"ESC  Back",menuMuted,0.82f*s);
+        // Draw a tiny tuxedo-cat face and a clickable MEOW button.
+        renderer.rect(x+17*s,y+211*s,w-34*s,34*s,{.12f,.16f,.17f,.96f});
+        renderer.rect(x+23*s,y+216*s,22*s,24*s,{.04f,.04f,.05f,.99f});
+        renderer.rect(x+24*s,y+211*s,6*s,8*s,{.04f,.04f,.05f,.99f});
+        renderer.rect(x+38*s,y+211*s,6*s,8*s,{.04f,.04f,.05f,.99f});
+        renderer.rect(x+28*s,y+224*s,11*s,11*s,{.94f,.94f,.91f,.99f});
+        renderer.rect(x+28*s,y+222*s,3*s,2*s,{.48f,.94f,.70f,.99f});
+        renderer.rect(x+36*s,y+222*s,3*s,2*s,{.48f,.94f,.70f,.99f});
+        renderer.text(x+55*s,y+218*s,"TUXEDO KITTEN     [ MEOW ]     M",creamInk,.84f*s);
         return;
     }
     const int first=std::clamp(bindingRow-6,0,int(input::actions.size())-14);
@@ -2478,9 +2604,6 @@ bool Game::save() const {
     out<<"state "<<built<<" 0 "<<wired<<" "<<crawled<<" "<<lesson<<" "<<night<<" "<<playTime<<"\n";
     out<<"solarclock "<<solarClock<<"\n";
     out<<"pickuses "<<pickUses<<"\n";
-    out<<"witnesshealth "<<witnessHealth<<"\n";
-    for(int i=0;i<2;i++)if(broods[i].slot>=0 || broods[i].clock>0)
-        out<<"brood "<<i<<" "<<broods[i].slot<<" "<<broods[i].age<<" "<<broods[i].clock<<"\n";
     out<<"delbert "<<health<<" "<<battery<<" "<<armed<<" "<<(weapon==PulseRifle)<<" "<<weapon<<"\n";
     for(int i=0;i<int(guards.size());i++)if(guards[i].ready){
         const auto& guard=guards[i];
@@ -2492,13 +2615,16 @@ bool Game::save() const {
         if(gates[i])out<<" "<<gates[i]->x<<" "<<gates[i]->y<<" "<<gates[i]->z;
         out<<"\n";
     }
-    for(int set=0;set<2;set++)for(int depth=0;depth<micro::Total;depth++)
+    for(int set=0;set<2;set++)for(int depth=0;depth<micro::Count;depth++)
         if(fauna[set][depth] && fauna[set][depth]->defeated.any())
             out<<"fauna "<<set<<" "<<depth<<" "<<fauna[set][depth]->defeated.to_ulong()<<"\n";
     for(const auto& tile:consumedDeer)out<<"consumeddeer "<<tile.x<<" "<<tile.z<<"\n";
     if(rememberedVoice>=0)out<<"witnessvoice "<<rememberedVoice<<"\n";
     if(learnedVoices.any())out<<"witnessvoices "<<learnedVoices.to_ulong()<<"\n";
-    for(int set=0;set<2;set++)for(int depth=0;depth<micro::Total;depth++)
+    out<<"witnesshealth "<<witnessHealth<<"\n";
+    out<<"witnessrespawn "<<(witnessHealth<=0?(witnessRespawnPending?witnessRespawnLeft:60.):0.)<<"\n";
+    out<<"witnessai "<<witnessCaution<<" "<<witnessCuriosity<<"\n";
+    for(int set=0;set<2;set++)for(int depth=0;depth<micro::Count;depth++)
         if(fauna[set][depth] && fauna[set][depth]->missingElves.any())
             out<<"missingelves "<<set<<" "<<depth<<" "<<fauna[set][depth]->missingElves.to_ulong()<<"\n";
     if(northHome && devices.contains(*northHome) && devices.at(*northHome).id==North)
@@ -2538,7 +2664,6 @@ void Game::load(){
         readOnly();
         return;
     }
-    surfaceFortress=false;
     std::size_t read=0;
     bool complete=false;
     while(std::getline(in,line) && read++<600000) {
@@ -2583,13 +2708,6 @@ void Game::load(){
                 armed=equipped!=0;sightOn=optic!=0;
                 int model;if(entry>>model && model==PulseRifle)weapon=PulseRifle;
             }
-        }else if(key=="witnesshealth"){
-            int hp;if(entry>>hp)witnessHealth=std::clamp(hp,0,WitnessMaxHealth);
-        }else if(key=="brood"){
-            int f,slot;double age,clock;
-            if(entry>>f>>slot>>age>>clock && f>=0 && f<2 && slot>=-1 && slot<settlement::FortressGuards && std::isfinite(age) && std::isfinite(clock)){
-                broods[f].slot=slot;broods[f].age=std::clamp(age,0.,settlement::BroodDuration);broods[f].clock=std::max(0.,clock);
-            }
         }else if(key=="goblin"){
             int index,health,alert,looted;
             Vec point;
@@ -2615,6 +2733,19 @@ void Game::load(){
             int voice;if(entry>>voice && voice>=0 && voice<=5){rememberedVoice=voice;learnedVoices.set(voice);}
         }else if(key=="witnessvoices"){
             unsigned long bits;if(entry>>bits && bits<64)learnedVoices|=std::bitset<6>(bits);
+        }else if(key=="witnesshealth"){
+            int hp;if(entry>>hp)witnessHealth=std::clamp(hp,0,WitnessMaxHealth);
+        }else if(key=="witnessrespawn"){
+            double seconds;
+            if(entry>>seconds && std::isfinite(seconds) && witnessHealth<=0){
+                witnessRespawnPending=true;witnessRespawnLeft=std::clamp(seconds,0.,60.);
+            }
+        }else if(key=="witnessai"){
+            double caution,curiosity;
+            if(entry>>caution>>curiosity && std::isfinite(caution) && std::isfinite(curiosity)){
+                witnessCaution=std::clamp(caution,0.,1.);
+                witnessCuriosity=std::clamp(curiosity,0.,1.);
+            }
         }else if(key=="missingelves"){
             int set,depth;unsigned long bits;
             // Only one nonessential villager can be lost in each village.
@@ -2626,7 +2757,7 @@ void Game::load(){
             }
         }else if(key=="fauna"){
             int set,depth;unsigned long bits;
-            if(entry>>set>>depth>>bits && set>=0 && set<2 && depth>=0 && depth<micro::Total){
+            if(entry>>set>>depth>>bits && set>=0 && set<2 && depth>=0 && depth<micro::Count){
                 auto& encounter=fauna[set][depth];
                 if(!encounter)encounter=std::make_unique<expedition::Wildlife>();
                 encounter->defeated=std::bitset<expedition::Hostiles>(bits);
@@ -2636,18 +2767,13 @@ void Game::load(){
         }else if(key=="micro"){
             int room,depth;Vec p;double h,t,z;
             if(entry>>room>>depth>>p.x>>p.y>>p.z>>h>>t>>z && room>=0 && room<2 &&
-                depth>=0 && depth<micro::Total && p.x>=0 && p.x<micro::Width &&
+                depth>=0 && depth<micro::Count && p.x>=0 && p.x<micro::Width &&
                 p.y>=0 && p.y<micro::Height && p.z>=0 && p.z<micro::Depth &&
                 std::isfinite(h) && std::isfinite(t) && std::isfinite(z)){
                 surfaceYaw=yaw;surfacePitch=pitch;
                 family=room;level=depth;innerFeet=p;yaw=h;pitch=std::clamp(t,-1.54,1.54);
                 innerZoom=innerGoal=std::clamp(z,0.0,mobility::RealmZoom);
                 layer(room,depth);
-            }
-        }else if(key=="surfacefortress"){
-            int active=0;
-            if(entry>>active && active==1 && inFortress()){
-                surfaceFortress=true;zoom=goalZoom=FineDepth;innerZoom=innerGoal=0;
             }
         }else if(key=="rope"){
             int depth;DepthPoint point;
@@ -2657,12 +2783,12 @@ void Game::load(){
                 std::isfinite(point.pitch) && std::isfinite(point.yaw) && std::isfinite(point.zoom))rope[depth]=point;
         }else if(key=="tiny"){
             int room,depth,id;Cell cell;
-            if(entry>>room>>depth>>cell.x>>cell.y>>cell.z>>id && room>=0 && room<2 && depth>=0 && depth<micro::Total &&
+            if(entry>>room>>depth>>cell.x>>cell.y>>cell.z>>id && room>=0 && room<2 && depth>=0 && depth<micro::Count &&
                 micro::within(cell) && (terrainEditsAllowed(id) || furniture(id)))layer(room,depth).set(cell,id);
         }else if(key=="tinyfine"){
             int room,depth;
             Edit edit{};
-            if(entry>>room>>depth && room>=0 && room<2 && depth>=0 && depth<micro::Total &&
+            if(entry>>room>>depth && room>=0 && room<2 && depth>=0 && depth<micro::Count &&
                 readTerrainEdit(entry,edit) && edit.level>0 && edit.level<=FineDepth)
                 layer(room,depth).setDetail(edit.level,edit.position,edit.id,true,edit.surface);
         }else if(key=="hotbar"){
@@ -2944,16 +3070,18 @@ void Game::previewNorth(const std::filesystem::path& path){
     solarClock=solarcycle::CycleSeconds*.40;night=false;playTime=2;shot("day");
     playTime=4.89;shot("twitch");
     solarClock=0;night=true;playTime=6;shot("night");
-    // Exercise the actual gameplay follower on generated terrain (no forced position after spawn).
+    // The actor must patrol near its own block, not pursue the distant player.
     northHome.reset();northMoving=false;northWalk=northStride=0;
     const Vec before=northOrigin(cell);
     feet=ground(onTrail(z+12));world.stream(floorCell(feet),2);
-    double start=length(Vec{feet.x-before.x,0,feet.z-before.z});
-    for(int i=0;i<160;i++)updateNorth(.05);
-    if(!northHome || length(Vec{northFeet.x-before.x,0,northFeet.z-before.z})<.4 ||
-        length(Vec{feet.x-northFeet.x,0,feet.z-northFeet.z})>=start-.4 || overlapsField(northFeet,1.6,1.46))
-        throw std::runtime_error("North failed generated-terrain follow test");
-    std::cout<<"North followed across terrain: "<<start<<" -> "<<length(Vec{feet.x-northFeet.x,0,feet.z-northFeet.z})<<" meters\n";
+    double furthest=0;
+    for(int i=0;i<160;i++){
+        updateNorth(.05);
+        furthest=std::max(furthest,std::hypot(northFeet.x-before.x,northFeet.z-before.z));
+    }
+    if(!northHome || furthest<.20 || furthest>16 || overlapsField(northFeet,1.6,1.46))
+        throw std::runtime_error("North failed camp-resident patrol test");
+    std::cout<<"North patrolled "<<furthest<<" meters from his block without player following.\n";
     std::cout<<"Rendered North and an anchored portal in a generated world.\n";
 }
 
@@ -3076,6 +3204,10 @@ void Game::previewGraphics(const std::filesystem::path& path){
     if(graphicsRow!=2 || renderer.graphics().bloom!=1)throw std::runtime_error("Graphics mouse adjustment failed");
     key(Four);image("graphics-menu",2);
     key(Escape);if(settingsPage!=1)throw std::runtime_error("Graphics back navigation failed");
+    const float catScale=.75f, catX=(960-596*catScale)/2,catY=(540-258*catScale)/2;
+    settingsClick(catX+125*catScale,catY+227*catScale,960,540);
+    if(settingsPage!=1)throw std::runtime_error("Kitten meow click navigated away from Settings");
+    image("tuxedo-kitten-settings",2);
     key(Escape);key(Escape);if(settingsPage || paused)throw std::runtime_error("Graphics menu did not close");
     // Extra terrain regression views at the default procedural seed. This
     // exercises the actual high-altitude mesh, shadow pass and grounded trail.
@@ -3098,7 +3230,7 @@ void Game::previewGraphics(const std::filesystem::path& path){
 
 void Game::verifyModern(const std::filesystem::path& data){
     using namespace platform;
-    auto check=[](bool condition,const char* name){if(!condition)throw std::runtime_error(std::string("v0.7.0 test: ")+name);};
+    auto check=[](bool condition,const char* name){if(!condition)throw std::runtime_error(std::string("v0.6.0 test: ")+name);};
     check(modernWorld && world.seed && bag[PulseRifle]==FullBlock &&
         devices.at({-2,29,-4}).id==North,"starter rifle, North and procedural seed");
     check(!bag[QuartzSight] && !visibleRecipe(19),"starter does not require a separate sight");
@@ -3114,7 +3246,6 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(precision==FineDepth && body()*subdivisions(FineDepth)==1 &&
         World::playerBox({},body()).hi.y*subdivisions(FineDepth)==1.5,
         "Delbert's standing collider is one and a half blocks at the deepest tier");
-    check(inFortress() && surfaceFortress,"Ordinary shrinking opens the final-tier fortress");
     const double scaled=mobility::scaledSpeed(body(),false,true,false,true);
     const double walk=mobility::scaledSpeed(body(),false,true,false,false);
     check(scaled/walk<1.9 && scaled/body()<11,"tiny sprint has no absolute speed boost");
@@ -3181,38 +3312,38 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(world.ray(inside+Vec{0,0.72,0},{0,-1,0},0,0.95).has_value() &&
         world.overlaps(inside,0.04),"the visible core of the crystal remains solid");
 
-    feet={13.4,29.002,0.66};zoom=goalZoom=0;precision=0;witness.active=false;
+    // Encounter with the physical miniature citadel, not the old metre-sized
+    // surface fortress. All positions, ranges and combat are tier-eight.
+    const double fortUnit=settlement::Fortress::cell;
+    feet=settlement::Fortress::point(18,1.01,17,*world.seed);
+    zoom=goalZoom=FineDepth;precision=FineDepth;witness.active=false;
     world.stream(floorCell(feet),2);
     for(int i=0;i<130;i++)updateGoblin(1.0/60);
     auto& guard=goblin();
-    check(guard.alert && length(guard.feet-guardChest())<2.1,
-        "surface goblin runs to its chest when Delbert is near");
+    check(guard.alert && length(guard.feet-guardChest())<2.1*fortUnit,
+        "tier-eight goblin guards its chest when a shrunken player approaches");
     auto aim=[&](Vec point){
         const auto d=point-camera();
         yaw=std::atan2(d.x,-d.z);pitch=std::atan2(d.y,std::hypot(d.x,d.z));focus();
     };
-    aim(guardChest()+Vec{0,0.34,0});
+    aim(guardChest()+Vec{0,0.34*fortUnit,0});
     check(useGoblinChest() && !guard.looted,"nearby living goblin locks its chest");
     weapon=PulseRifle;armed=true;
-    aim(guard.feet+Vec{0,0.8,0});
+    aim(guard.feet+Vec{0,0.8*fortUnit,0});
     fire();fire();check(guard.health==0,"rifle shots defeat the chest guard");
     armed=false;
     // The chest now has a three-guardian party. Preserve the old primary
     // rifle-hit test and explicitly mark the other two defeated before looting.
     goblin(1).health=goblin(2).health=0;
-    aim(guardChest()+Vec{0,0.34,0});
+    aim(guardChest()+Vec{0,0.34*fortUnit,0});
     check(useGoblinChest() && guard.looted,"the chest opens after the guard is defeated");
     const auto ammo=bag[PulseRounds];
     useGoblinChest();
     check(bag[PulseRounds]==ammo,"the chest pays out once");
     auto& hold=layer(0,6);
-    check(hold.at({42,1,35})==Stone && hold.at({42,2,35})==Air &&
-        hold.at({42,6,35})==Lodestone && !hold.overlaps(settlement::Vault.chest,1),
-        "atomic hold has clear interior beneath a solid roof");
+    check(settlement::site(6)==nullptr && hold.at({42,6,35})!=Lodestone,
+        "deepest realm no longer contains the miniature goblin fortress");
     level=6;family=0;innerFeet={34.2,2.01,23.3};innerZoom=innerGoal=0;
-    for(int i=0;i<270;i++)updateGoblin(1.0/60);
-    check(goblin().alert && length(goblin().feet-settlement::Vault.chest)<2.1,
-        "an atomic hold goblin can reach its guarded chest");
     flying=true;wheel(3);moveMicro(1.0/60,{});
     check(realmTier()==3 && innerSize()*subdivisions(realmTier())==1,
         "hidden realms use the same exact scale-size ratio");
@@ -3332,7 +3463,7 @@ void Game::verifyModern(const std::filesystem::path& data){
     const auto serial=std::chrono::steady_clock::now().time_since_epoch().count();
     const auto path=std::filesystem::temp_directory_path()/("frontier-v060-"+std::to_string(serial)+".save");
     saveFile=path;
-    check(save(),"v0.7.0 campaign saves");
+    check(save(),"v0.6.0 campaign saves");
     saveFile.clear();
     {
         Game loaded(renderer,data,path);
@@ -3345,10 +3476,10 @@ void Game::verifyModern(const std::filesystem::path& data){
               "saved dirt facets and inventory match after restarting");
         check(loaded.modernWorld && loaded.world.seed==world.seed && loaded.lootState==lootState &&
             loaded.guards[0].looted && loaded.guards[0].health==0,
-            "v0.7.0 reload preserves campaign mode, seed, random state and chest state");
+            "v0.6.0 reload preserves campaign mode, seed, random state and chest state");
     }
     std::filesystem::remove(path);
-    std::cout<<"Verified v0.7.0 starter gear, discrete scale, edited slopes, hidden routes, goblin chests, witness gravity and crouch, and campaign saves.\n";
+    std::cout<<"Verified v0.6.0 starter gear, discrete scale, edited slopes, hidden routes, goblin chests, witness gravity and crouch, and campaign saves.\n";
 }
 
 void Game::benchmark(){
@@ -3525,8 +3656,12 @@ void modelTests(const std::filesystem::path& data){
     require(!cap && bottom,"chunk mesh leaves the opening uncovered at normal scale");
 
     const Cell boundary{31,59,-8};
+    const auto macroRevision=world.meshVersion({1,0,-1});
     world.apply({deep,boundary*n+Cell{n-1,0,64},Dirt});
-    require(world.meshVersion({1,0,-1})==world.revision(),"fine edit invalidates neighboring chunk at seam");
+    require(world.meshVersion({1,0,-1})==macroRevision,
+        "nanoscopic edit must not invalidate neighboring 32-meter macro chunks");
+    require(world.detailVersion({boundary*n,boundary*n+Cell{4,4,4}},deep)==world.revision(),
+        "nanoscopic edit must invalidate only matching detailed meshes");
     const Bounds nearby{{0,120,0},{8,128,8}};
     const auto beforeRemoteEdit=world.detailVersion(nearby,1);
     require(world.apply({0,{65,58,65},Quartz})>0,"remote detail edit fixture");
@@ -4087,7 +4222,7 @@ void Game::verifySession(const std::filesystem::path& data){
         check(witness.observed && length(witness.feet-previous)>0.001,
               "watching the open-ground stalk never suspends its stride");
     }
-    check(length(witness.feet-firstSeen)>0.5 && health==80,"god. stalks continuously in direct view without harming Delbert");
+    check(length(witness.feet-firstSeen)>0.5 && health==80,"\"god.\" stalks continuously in direct view without harming Delbert");
     combatEnabled=true;witness.stareTime=0;witnessCueCooldown=0;
     for(int i=0;i<6;i++)updateWitness(0.1);
     check(witness.observed && witness.stareTime>0.59 && witnessCueCooldown>16,
@@ -4111,14 +4246,14 @@ void Game::verifySession(const std::filesystem::path& data){
     button(1);
     const auto& absorbed=bolts[(nextBolt+bolts.size()-1)%bolts.size()];
     check(absorbed.absorbed && length(absorbed.to-camera())<15 && bag[PulseRounds]==ammo &&
-        witness.feet==atShot,"god. absorbs a fired round without reacting");
+        witness.feet==atShot,"\"god.\" absorbs a fired round without reacting");
     armed=false;
     yaw=-Pi/2;pitch=0;
     for(int i=0;i<24;i++)updateWitness(0.10);
     const double separation=length(witness.feet-feet);
-    check(witness.feet!=atShot && separation>=10 && separation<=20,"god. relocates while out of view");
+    check(witness.feet!=atShot && separation>=10 && separation<=20,"\"god.\" relocates while out of view");
     zoom=goalZoom=0.5;precision=mobility::surfaceDetail(zoom);updateWitness(0.1);
-    check(witness.scale==body(),"god. scales with Delbert");
+    check(witness.scale==body(),"\"god.\" scales with Delbert");
     {
         const auto saved=witness;
         const auto savedPrecision=precision;
@@ -4153,10 +4288,10 @@ void Game::verifySession(const std::filesystem::path& data){
     const auto distant=witness.feet;
     updateWitness(0.1);
     check(length(witness.feet-distant)>0 && length(witness.feet-distant)<0.6 && witness.step==1,
-        "god. walks visibly when outside stalking range");
+        "\"god.\" walks visibly when outside stalking range");
     witness.feet=feet+Vec{2,0,0};witness.wait=0;yaw=-Pi/2;
     updateWitness(0.1);
-    check(length(witness.feet-feet)>=10,"god. can relocate after Delbert comes within three blocks");
+    check(length(witness.feet-feet)>=10,"\"god.\" can relocate after Delbert comes within three blocks");
 
     feet={68.5,59.001,79.5};yaw=-Pi/2;
     world.stream(floorCell(feet),2);
@@ -4174,7 +4309,7 @@ void Game::verifySession(const std::filesystem::path& data){
         climbed|=witness.climbing && witness.feet.y>59.5;
         crested=climbed && !witness.climbing && witness.feet.x>39.8 && witness.feet.y>=61.999;
     }
-    check(climbed && crested,"god. scales a three-block wall and steps onto its top");
+    check(climbed && crested,"\"god.\" scales a three-block wall and steps onto its top");
 
     {
         const auto saved=witness;
@@ -4265,7 +4400,7 @@ void Game::verifySession(const std::filesystem::path& data){
     check(paused && !requestsWorldPicker(),"a failed save keeps the current world open");
     saveFile.clear();
     std::filesystem::remove(temporary);
-    std::cout<<"Verified tutorial, scale transitions, v0.7.0 shrink range, tiny movement and mining, layered saves, workshop, combat, encounter behavior and bindings.\n";
+    std::cout<<"Verified tutorial, scale transitions, v0.6.0 shrink range, tiny movement and mining, layered saves, workshop, combat, encounter behavior and bindings.\n";
 }
 
 micro::Area& Game::layer(int set,int depth){
@@ -4276,19 +4411,6 @@ micro::Area& Game::layer(int set,int depth){
 int Game::entrance() const {
     for(int i=0;i<int(gates.size());i++)if(gates[i] && length(feet-*gates[i])<2.7)return i;
     return -1;
-}
-void Game::enterSurfaceFortress(){
-    if(!modernWorld || level>=0 || zoom!=FineDepth || goalZoom!=FineDepth)return;
-    surfaceYaw=yaw;surfacePitch=pitch;
-    // Keep the surface feet as the return anchor. The existing local-coordinate
-    // room represents this microscopic tier, avoiding tiny world-space meshes.
-    surfaceFortress=true;family=0;level=micro::Fortress;
-    innerFeet=micro::Arrival;yaw=Pi;pitch=0;
-    innerZoom=innerGoal=0;
-    vertical.reset();grounded=false;smoothInput={};previousJump=false;portalZoom=false;
-    for(auto& bolt:bolts)bolt.age=1;
-    layer(family,level);
-    message("Final shrink tier: The Marrowkeep");
 }
 bool Game::descend(bool shortcut){
     const int gate=level<0?entrance():family;
@@ -4325,22 +4447,6 @@ bool Game::descend(bool shortcut){
 void Game::ascend(){
     if(level<0)return;
     const int previous=level;
-    if(inFortress() && surfaceFortress){
-        surfaceFortress=false;level=family=-1;yaw=surfaceYaw;pitch=surfacePitch;
-        // Start at the original tiny hull and let ordinary collision-aware
-        // growth decide whether the next tier fits at the saved anchor.
-        zoom=FineDepth;goalZoom=FineDepth-1;precision=FineDepth;
-        vertical.reset();grounded=false;smoothInput={};previousJump=false;portalZoom=false;
-        for(auto& bolt:bolts)bolt.age=1;
-        world.stream(floorCell(feet),2);recoverPosition();focus();
-        message("Returned to the surface");return;
-    }
-    if(inFortress()){
-        level=micro::Count-1;innerFeet=rope[level].feet;yaw=rope[level].yaw;pitch=rope[level].pitch;
-        innerZoom=innerGoal=5;vertical.reset();grounded=false;smoothInput={};previousJump=false;portalZoom=false;
-        for(auto& bolt:bolts)bolt.age=1;
-        recoverPosition();focus();message("Returned to Atomic Grove");return;
-    }
     const double scale=innerSize()*micro::parentScale(previous);
     const Vec parentPoint=micro::toParent(family,previous,innerFeet)+
         (previous==0?gateAnchor(family)-micro::Entrances[family]:Vec{});
@@ -4383,6 +4489,7 @@ void Game::moveMicro(double dt,const Motion& controls){
     else innerZoom=fitZoom(innerZoom,wanted,fits);
     if(wanted<innerZoom-1e-5 && statusTime<=0)message("Move clear of the material to grow");
     const double size=innerSize();
+    const Vec beforeStep=innerFeet;
     const Vec ahead{std::sin(yaw),0,-std::cos(yaw)};
     const Vec right{std::cos(yaw),0,std::sin(yaw)};
     Vec wish=ahead*controls.ahead+right*controls.across;
@@ -4404,6 +4511,19 @@ void Game::moveMicro(double dt,const Motion& controls){
         previousJump,grounded,vertical,[&](Vec p,double hull,int axis,double distance){
             return region.sweep(p,hull,axis,distance,hullHeight());
         });
+    if(!grounded || flying)footstepDistance=0;
+    else {
+        const double actual=std::hypot(innerFeet.x-beforeStep.x,innerFeet.z-beforeStep.z);
+        const double interval=size*(controls.crouch?.95:controls.brisk?.58:.74);
+        footstepDistance+=actual;
+        if(footstepDistance>=interval){
+            footstepDistance=std::fmod(footstepDistance,interval);
+            const int detail=std::clamp(realmTier(),0,FineDepth);
+            const Vec under=innerFeet-Vec{0,std::max(0.000001,size*.06),0};
+            const int material=region.blocks().sample(detail,floorCell(under*double(subdivisions(detail)))).id;
+            footstepSound(material,controls.crouch?.44:controls.brisk?.85:.64,++footstepAlternation);
+        }
+    }
     descend(false);
 }
 
@@ -4422,21 +4542,19 @@ void Game::drawMicro(){
     // world's day/night clock. Only local terrain casts these shadows.
     view.forestLighting=modernWorld;view.shadowWeight=.78f;
     view.sun=view.shadowSun=unit({.38,.82,.43});
-    view.sky=info.sky;view.near=0.025*innerSize();view.fog=inFortress()?75:level==6?53:82;
+    view.sky=info.sky;view.near=0.025*innerSize();view.fog=level==6?53:82;
     if(modernWorld && level==0)view.sky={.29f,.39f,.32f};
     view.detailBody=innerSize();
     const double parentRatio=1/micro::parentScale(level);
-    view.far=inFortress()?160.:std::max(160.0,parentRatio*20);
+    view.far=std::max(160.0,parentRatio*20);
     std::array<Light,8> lights={{{micro::Descent+Vec{0,1,0},1.6f},{micro::Arrival+Vec{0,1,-1.7},1.3f}}};
     if(level==expedition::Village){
         lights[2]={{19.6,7,20.5},1.22f};
         lights[3]={{28.4,7,20.5},1.22f};
     }
-    if(inFortress()){view.ambient=.68f;lights[0].strength=0;for(int i=0;i<2;i++)lights[2+i]={settlement::Campfires[i]+Vec{0,.85,0},float(2.+.15*std::sin(broods[family].clock*5+i*2))};lights[4]={settlement::BroodCradle+Vec{0,1.4,0},1.2f};}
     view.torchRange=flashlight?float(25*innerSize()):0;
     flashLight(lights);
-    if(surfaceFortress)lights[1].strength=0;
-    view.effectTime=playTime;view.gateLightCount=surfaceFortress?0:inFortress()?1:2;
+    view.effectTime=playTime;view.gateLightCount=2;
     view.gateLights={micro::Arrival+Vec{0,1,-2},micro::Descent+Vec{0,1,0}};
     renderer.start(view,fieldWidth,fieldHeight,lights);
     if(sceneryFamily!=family || sceneryLevel!=level)makeParentScenery();
@@ -4530,12 +4648,11 @@ void Game::drawMicro(){
         }
     }
     drawMatterDetails(realmDetails,visibleDepth,cuts);
-    if(!surfaceFortress)drawGate(micro::Arrival-Vec{0,0,2},1);
-    if(!inFortress())drawGate(micro::Descent,1.3,level==micro::Count-1);
-    if(inFortress())drawFortress(view);
+    drawGate(micro::Arrival-Vec{0,0,2},1);
+    drawGate(micro::Descent,1.3,level==micro::Count-1);
     drawExpedition(view,aspect);
     drawGoblin(view);
-    drawWitness();
+    drawWitness(view);
     drawHorror(view);
     renderer.distanceFog(modernWorld?42.0:std::max(130.0,parentRatio*13));
     renderer.faceCulling(true);
@@ -4554,14 +4671,13 @@ void Game::saveMicro(std::ostream& out) const {
     if(level>=0){
         out<<"micro "<<family<<" "<<level<<" "<<innerFeet.x<<" "<<innerFeet.y<<" "<<innerFeet.z<<" "
             <<yaw<<" "<<pitch<<" "<<innerZoom<<"\n";
-        if(surfaceFortress)out<<"surfacefortress 1\n";
-        for(int depth=0;!surfaceFortress && depth<level;depth++){
+        for(int depth=0;depth<level;depth++){
             const auto& p=rope[depth];
             out<<"rope "<<depth<<" "<<p.feet.x<<" "<<p.feet.y<<" "<<p.feet.z<<" "
                 <<p.yaw<<" "<<p.pitch<<" "<<p.zoom<<"\n";
         }
     }
-    for(int group=0;group<2;group++)for(int depth=0;depth<micro::Total;depth++){
+    for(int group=0;group<2;group++)for(int depth=0;depth<micro::Count;depth++){
         if(!nests[group][depth])continue;
         for(const auto& [pos,id]:nests[group][depth]->edits)
             out<<"tiny "<<group<<" "<<depth<<" "<<pos.x<<" "<<pos.y<<" "<<pos.z<<" "<<id<<"\n";
@@ -4592,7 +4708,7 @@ void Game::verifyHorror(const std::filesystem::path& path){
     for(int role=0;role<guardCount();role++){
         const auto& g=goblin(role);
         check(g.alert && g.health>0,"Generated surface guard did not react to the player");
-        check(!world.overlaps(g.feet,settlement::GuardScale,1.44),"Generated guard remained buried in terrain");
+        check(!world.overlaps(g.feet,goblinScale(),1.44),"Generated guard remained buried in terrain");
         check(dread::horizontal(g.feet-guardChest())<initialGap[role]+.05,"Generated guard failed to approach chest");
     }
     const double finalGap=dread::horizontal(goblin().feet-guardChest());
@@ -4827,64 +4943,4 @@ void Game::verifyHorror(const std::filesystem::path& path){
     }
     if(visual)std::cout<<"Natural trail feeding and flash render captured.\n";
     else std::cout<<"Natural trail visual setup did not find a valid pose; logic tests already passed.\n";
-}
-
-void Game::verifyFortress(const std::filesystem::path& path){
-    readOnly();const auto check=[](bool ok,const char* what){if(!ok)throw std::runtime_error(what);};
-    bag[PulseRifle]=FullBlock;bag[PulseRounds]=6*FullBlock;
-    family=0;level=micro::Count-1;innerFeet=micro::Descent;innerZoom=innerGoal=6;
-    check(!descend(true) && !nests[0][micro::Fortress],"Atomic Grove must not generate fortress");
-    level=family=-1;zoom=goalZoom=0;precision=0;flying=true;
-    const Vec anchor=feet;const double originalYaw=yaw,originalPitch=pitch;
-    wheel(FineDepth-1);movement(1./60,{});
-    check(level<0 && precision==FineDepth-1 && !nests[0][micro::Fortress],"Fortress generated before final shrink tier");
-    wheel(1);movement(1./60,{});
-    check(inFortress() && surfaceFortress && zoom==FineDepth && innerZoom==0 && yaw==Pi,"Ordinary shrinking did not generate fortress");
-    check(length(feet-anchor)<1e-8 && surfaceYaw==originalYaw && surfacePitch==originalPitch,"Surface anchor was lost");
-    flying=false;
-    auto& room=layer(family,level);std::array<int,3> classes{};
-    for(int i=0;i<guardCount();i++){
-        auto& g=goblin(i);classes[guardClass(i)]++;
-        check(!room.overlaps(g.feet,settlement::GuardScale,1.44),"Guard spawn obstructed");
-        check(room.sweep(g.feet,settlement::GuardScale,1,-.1,1.44)>-.099,"Guard spawn unsupported");
-    }
-    check(classes==std::array<int,3>{4,6,5},"Garrison count incorrect");
-    for(double z=5;z<38;z+=.25)check(!room.overlaps({24.5,5.01,z},1.),"Fortress approach obstructed");
-    std::cout<<"Final surface shrink restriction, 15 supported guards and walkable entrance: PASS"<<std::endl;
-    const auto image=[&](const char* name,Vec pos,double y,double p){innerFeet=pos;yaw=y;pitch=p;for(int i=0;i<10;i++)draw(960,540);capture(path.string()+name+".ppm");};
-    image("-overview",{24.5,16,5},Pi,-.32);image("-courtyard",{24.5,5.01,17.5},Pi,.08);
-    auto& g=goblin(4);g.health=0;g.visualClock=dread::FallDuration;
-    auto& g2=goblin(5);g2.health=0;g2.visualClock=dread::FallDuration;
-    updateBrood(0);check(broods[0].slot==4,"Brood did not select first vacancy");
-    updateBrood(95);image("-brood",{24.5,5.01,35.5},Pi,.02);
-    updateBrood(24.5);check(g.health==0 && g2.health==0,"Premature brood completion");
-    innerFeet=micro::Arrival;updateBrood(.5);check(g.health==110 && g2.health==0 && broods[0].slot<0,"Brood did not replace exactly one guard");
-    updateBrood(0);check(broods[0].slot==5,"Second vacancy not queued");
-    updateBrood(23);std::cout<<"120-second sequential regrowth: PASS"<<std::endl;
-    innerFeet={24.5,5.01,19};witness={};witnessHealth=200;witness.active=true;witness.family=family;witness.level=level;
-    witness.feet={24.5,5.01,24.5};witness.heading=Pi;witness.crouched=true;
-    for(int i=0;i<24;i++)updateWitnessRig(1./60);
-    const Vec delta=witness.rig.frame.point(witness.rig.pose.neck)+Vec{0,.12,0}-camera();
-    yaw=std::atan2(delta.x,-delta.z);pitch=std::atan2(delta.y,std::hypot(delta.x,delta.z));
-    check(witnessHit(camera(),viewDirection(yaw,pitch),25)<25,"Fortress Witness not hittable");
-    armed=true;weapon=PulseRifle;const auto ammo=bag[PulseRounds];fire();
-    check(witnessHealth==200 && bag[PulseRounds]==ammo && bolts[(nextBolt+bolts.size()-1)%bolts.size()].absorbed,"Rifle immunity/reward failed");
-    combatEnabled=true;
-    const auto old=g.feet;bool sword=false;
-    for(Vec d: {Vec{-1.5,0,.8},Vec{1.5,0,.8},Vec{0,0,-1.5},Vec{0,0,1.5}}){g.feet=witness.feet+d;if(goblinStrike(g,4)){sword=true;break;}}
-    g.feet=old;check(sword && witnessHealth==188,"Sword damage failed");
-    const auto afterSword=bag[PulseRounds];updateFortressDefenses(.05);
-    check(witnessHealth<188 && bag[PulseRounds]==afterSword,"Fortress bolt damage or reward failed");
-    const int hp=witnessHealth;saveFile=path.string()+"-temporary.save";check(save(),"Fortress save failed");
-    witnessHealth=200;broods[0]={};g2={};load();
-    check(witnessHealth==hp && broods[0].slot==5 && std::abs(broods[0].age-23)<.001 && goblin(5).health==0 && inFortress() && surfaceFortress && zoom==FineDepth,"Fortress save roundtrip failed");
-    std::filesystem::remove(saveFile);readOnly();
-    witnessHealth=8;damageWitness(12);updateWitness(.1);check(witnessHealth==0 && !witness.active,"Witness defeat failed");
-    innerFeet={24.5,5.01,30};wheel(-1);
-    check(level<0 && !surfaceFortress && goalZoom==FineDepth-1 && length(feet-anchor)<1e-8 && std::abs(std::remainder(yaw-originalYaw,2*Pi))<1e-9,"Grow from anywhere must return to the surface anchor");
-    movement(1./60,{});check(level<0,"Growing must not reopen fortress");
-    wheel(1);movement(1./60,{});
-    check(inFortress() && surfaceFortress && goblin(5).health==0 && broods[0].slot==5 && witnessHealth==0,"Reentry lost fortress state");
-    wheel(-20);movement(1./60,{});check(level<0 && goalZoom==0,"Multi-step growth failed");
-    std::cout<<"Rifle immunity, sword and defense damage, persistent health and brood, defeat and exit: PASS"<<std::endl;
 }

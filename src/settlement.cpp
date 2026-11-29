@@ -1,9 +1,134 @@
 #include "settlement.hpp"
 #include "render.hpp"
 #include "goblin-rig.hpp"
+#include <cstring>
+#include <unordered_map>
+#include <chrono>
+#include <iostream>
+#include <stdexcept>
 #include "witness-horror.hpp"
 
 namespace settlement {
+void Fortress::install(World& world,std::uint64_t seed){
+    // Terrain leaf edits at tier 8. This fortress uses the SAME World::visit,
+    // collision, mining and save overlay as player-made blocks. It does not
+    // generate a new dimension or alter any metre-sized surface column.
+    const Vec anchor=origin(seed);
+    const int n=subdivisions(FineDepth);
+    const Cell start=floorCell(anchor*n);
+    int built=0;
+    for(int z=0;z<depth;z++)for(int x=0;x<width;x++)for(int y=-4;y<height;y++){
+        const int id=y<0?Stone:material(x,y,z);
+        const Cell pos=start+Cell{x,y,z};
+        // Clear trunks and sloping earth from the gate openings and rooms.
+        // This site is authored in fine matter; every doorway must be real
+        // navigable air even when a tree overlaps the seed-specific location.
+        if(world.sample(FineDepth,pos).id==id)continue;
+        if(world.apply({FineDepth,pos,id},false))++built;
+    }
+    (void)built;
+}
+void Territories::installVillage(World& world,std::uint64_t seed,int village,Vec focus){
+    if(village<0 || village>=VillageCount)return;
+    const int n=subdivisions(FineDepth);
+    const Vec anchor=origin(village,seed,focus);
+    const Cell start=floorCell(anchor*n);
+    const bool major=district(village)==0;
+    const int w=major?Fortress::width:outpostWidth;
+    const int d=major?Fortress::depth:outpostDepth;
+    const int h=major?Fortress::height:13;
+    for(int z=0;z<d;z++)for(int x=0;x<w;x++)for(int y=-4;y<h;y++){
+        const int material=y<0?Stone:major?Fortress::material(x,y,z):villageMaterial(village,x,y,z);
+        const Cell pos=start+Cell{x,y,z};
+        if(world.sample(FineDepth,pos).id!=material)
+            world.apply({FineDepth,pos,material},false);
+    }
+}
+void Territories::installRoad(World& world,std::uint64_t seed,int village,Vec focus){
+    if(village<0 || village>=VillageCount || district(village)==0)return;
+    const int n=subdivisions(FineDepth);
+    const bool local=localRegion(focus);
+    const int steps=local?180:260;
+    for(int step=0;step<=steps;step++){
+        const double t=double(step)/steps;
+        const Vec p=roadPoint(village,t,seed,focus);
+        const Vec ahead=roadPoint(village,std::min(1.,t+.001),seed,focus);
+        Vec dir=ahead-p;const double length=std::hypot(dir.x,dir.z);
+        if(length<1e-12)continue;
+        const Vec sideways{dir.z/length,0,-dir.x/length};
+        for(int width=-2;width<=2;width++){
+            const Vec u=p+sideways*(width*Fortress::cell);
+            const Cell cell=floorCell((u+Vec{0,.1*Fortress::cell,0})*n);
+            const Cell foundation{cell.x,cell.y-1,cell.z};
+            if(world.sample(FineDepth,foundation).id==Air)
+                world.apply({FineDepth,foundation,Stone},false);
+            if(world.sample(FineDepth,cell).id!=Dirt)
+                world.apply({FineDepth,cell,Dirt},false);
+            for(int dy=1;dy<=3;dy++){
+                const Cell air{cell.x,cell.y+dy,cell.z};
+                if(world.sample(FineDepth,air).id!=Air)world.apply({FineDepth,air,Air},false);
+            }
+        }
+    }
+}
+bool Territories::installVillageSlice(World& world,std::uint64_t seed,int village,Vec focus,
+                                      std::size_t& cursor,std::size_t maxCells){
+    if(village<0 || village>=VillageCount)return true;
+    const int n=subdivisions(FineDepth);
+    const Cell start=floorCell(origin(village,seed,focus)*n);
+    const bool major=district(village)==0;
+    const int w=major?Fortress::width:outpostWidth;
+    const int d=major?Fortress::depth:outpostDepth;
+    const int h=major?Fortress::height:13;
+    const std::size_t rows=std::size_t(h+4);
+    const std::size_t total=std::size_t(d)*w*rows;
+    const std::size_t end=std::min(total,cursor+std::max<std::size_t>(1,maxCells));
+    for(;cursor<end;++cursor){
+        const int y=int(cursor%rows)-4;
+        const std::size_t column=cursor/rows;
+        const int x=int(column%w),z=int(column/w);
+        const int material=y<0?Stone:major?Fortress::material(x,y,z):villageMaterial(village,x,y,z);
+        const Cell pos=start+Cell{x,y,z};
+        if(world.sample(FineDepth,pos).id!=material)
+            world.apply({FineDepth,pos,material},false);
+    }
+    return cursor>=total;
+}
+bool Territories::installRoadSlice(World& world,std::uint64_t seed,int village,Vec focus,
+                                   std::size_t& cursor,std::size_t maxCells){
+    if(village<0 || village>=VillageCount || district(village)==0)return true;
+    const int n=subdivisions(FineDepth);
+    const int steps=localRegion(focus)?180:260;
+    const std::size_t total=std::size_t(steps+1)*5;
+    const std::size_t end=std::min(total,cursor+std::max<std::size_t>(1,maxCells));
+    for(;cursor<end;++cursor){
+        const int step=int(cursor/5),width=int(cursor%5)-2;
+        const double t=double(step)/steps;
+        const Vec p=roadPoint(village,t,seed,focus);
+        const Vec ahead=roadPoint(village,std::min(1.,t+.001),seed,focus);
+        const Vec direction=ahead-p;
+        const double length=std::hypot(direction.x,direction.z);
+        if(length<1e-12)continue;
+        const Vec side{direction.z/length,0,-direction.x/length};
+        const Cell cell=floorCell((p+side*(width*Fortress::cell)+Vec{0,.1*Fortress::cell,0})*n);
+        const Cell foundation{cell.x,cell.y-1,cell.z};
+        if(world.sample(FineDepth,foundation).id==Air)
+            world.apply({FineDepth,foundation,Stone},false);
+        if(world.sample(FineDepth,cell).id!=Dirt)
+            world.apply({FineDepth,cell,Dirt},false);
+        for(int dy=1;dy<=3;dy++){
+            const Cell air{cell.x,cell.y+dy,cell.z};
+            if(world.sample(FineDepth,air).id!=Air)world.apply({FineDepth,air,Air},false);
+        }
+    }
+    return cursor>=total;
+}
+void Territories::install(World& world,std::uint64_t seed,Vec focus){
+    // Deterministic generation, independent of the frame budget/order.
+    for(int i=0;i<VillageCount;i++)installVillage(world,seed,i,focus);
+    for(int i=0;i<VillageCount;i++)installRoad(world,seed,i,focus);
+}
+
 namespace {
 constexpr Color olive{.35f,.40f,.19f},warmSkin{.42f,.40f,.22f},innerEar{.43f,.24f,.15f},
     silver{.67f,.63f,.57f},hairDark{.29f,.25f,.22f},leather{.19f,.10f,.064f},
@@ -283,14 +408,84 @@ void GoblinRig::build(bool low,int weaponClass){
         auto& boot=bones[q.ankle].mesh;loft(boot,{{.009,.050,.071,an.x,.026},{.025,.055,.074,an.x,.026},{.058,.049,.071,an.x,.019},{.094,.044,.043,an.x,0},{.115,.043,.042,an.x,0}},L,leather,30,4);auto& toe=bones[q.toe].mesh;loft(toe,{{.012,.051,.064,an.x,.091},{.026,.054,.063,an.x,.090},{.046,.052,.059,an.x,.087},{.060,.040,.046,an.x,.077},{.069,.022,.027,an.x,.071}},L,edgeLeather,30,4);
         loft(toe,{{.006,.052,.065,s*.098,.084},{.018,.056,.069,s*.098,.084},{.027,.053,.065,s*.098,.084}},L,dark,26,2);for(int t=0;t<6;t++){double z=.032+t*.021;toe.box({s*.098-.049,.003,z},{s*.098+.049,.009,z+.010},L,dark);}
     }
+    compactSkin();
 }
-void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double collapse,double look,double attack,int piece,double impact) const{
+void GoblinRig::compactSkin(){
+    static_assert(sizeof(Vertex)==sizeof(std::uint32_t)*12);
+    struct KeyHash {std::size_t operator()(const std::array<std::uint32_t,12>& k) const {
+        std::size_t h=1469598103934665603ull;
+        for(std::uint32_t word:k){h^=word;h*=1099511628211ull;}
+        return h;
+    }};
+    compactBones.clear();compactBones.resize(bones.size());
+    compactWeapon.points.clear();skinElements.clear();
+    std::size_t total=armament.points.size();
+    for(const auto& b:bones)total+=b.mesh.points.size();
+    skinElements.reserve(total);
+    unsigned base=0;
+    const auto append=[&](const Geometry& source,Geometry& dest){
+        std::unordered_map<std::array<std::uint32_t,12>,unsigned,KeyHash> unique;
+        unique.reserve(source.points.size()/2);
+        dest.points.reserve(source.points.size()/2);
+        for(const Vertex& v:source.points){
+            std::array<std::uint32_t,12> key{};
+            std::memcpy(key.data(),&v,sizeof(Vertex));
+            auto [it,inserted]=unique.emplace(key,unsigned(dest.points.size()));
+            if(inserted)dest.points.push_back(v);
+            skinElements.push_back(base+it->second);
+        }
+        base+=unsigned(dest.points.size());
+    };
+    for(std::size_t i=0;i<bones.size();++i)append(bones[i].mesh,compactBones[i]);
+    append(armament,compactWeapon);
+}
+void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double collapse,double look,double attack,int piece,bool indexed,double turn,double duty,const std::array<Vec,2>* footTargets) const{
     if(bones.empty()){out.points.clear();return;}motion=std::clamp(motion,0.,1.);std::vector<Vec> angles(bones.size());
-    const double step=std::sin(phase),breath=std::sin(idle*2.1);angles[spine]={.025*breath+.08*motion,-.035*(1-motion),.025*step*motion-.018*(1-motion)};angles[chest]={-.012*breath,.055*step*motion,-.020*step*motion};angles[neck]={-.025*breath,.035*std::sin(idle*.8),0};angles[head]={.015*std::sin(idle*.9),.060*std::sin(idle*.7),.015*std::sin(idle*1.1)};angles[scarf]={.04*step*motion,0,.02*breath};angles[tabard]={-.12*motion+.08*step*motion,0,.035*breath};
+    const double step=std::sin(phase),breath=std::sin(idle*2.1);
+    const double rest=1.-motion,weight=std::sin(idle*.49+role*.8),
+        scan=std::sin(idle*.61+role*1.31),fidget=std::sin(idle*1.37+role*.9);
+    // Motion layers: stance, left/right foot contacts, body counterrotation,
+    // head stabilization, tunable turn lean and off-duty gestures. All are
+    // continuous curves; no 2-frame hand-authored poses or sudden state snaps.
+    const double lean=std::clamp(turn,-1.,1.),step2=std::sin(phase*2.0);
+    const double bob=motion*.028*step2,sideSway=motion*.055*step;
+    const int activity=int(std::abs(duty))%5;
+    const double gesture=rest*std::pow(std::max(0.,std::sin(idle*.84+role*1.19)),5);
+    angles[pelvis]={-.025*rest*weight+.04*motion+.035*step2*motion,0,
+        .055*rest*weight+.08*lean+sideSway};
+    angles[spine]={.025*breath+.11*motion+.018*rest*weight-bob,
+        -.035*rest+.022*rest*scan-.12*lean,.045*step*motion-.027*rest*weight-.09*lean};
+    angles[chest]={-.015*breath-.045*step2*motion,.075*step*motion+.025*rest*scan-.10*lean,
+        -.026*step*motion+.035*lean};
+    angles[neck]={-.03*breath+.035*step2*motion,.065*rest*scan+.035*std::sin(idle*.8)+.13*lean,0};
+    angles[head]={.028*std::sin(idle*.9)+.015*rest*fidget-.065*step2*motion,
+        .09*rest*scan+.035*std::sin(idle*.7)+.10*lean,.022*std::sin(idle*1.1)-.035*lean};
+    angles[scarf]={.07*step*motion+.05*step2*motion,.015*weight,.025*breath+.06*sideSway};
+    angles[tabard]={-.15*motion+.10*step*motion+.07*step2*motion,0,.05*breath+.12*lean};
+    if(activity==1)angles[head].x-=.14*gesture;       // inspect the ground
+    if(activity==2)angles[chest].y+=.16*gesture;      // inspect a nearby structure
+    if(activity==3)angles[head].y-=.19*gesture;       // listen toward the wall
+    if(activity==4)angles[spine].x+=.08*gesture;      // adjust equipment
+
     for(int i=0;i<2;i++){double s=i?1:-1,cycle=phase+(i?Pi:0),a=std::sin(cycle);const auto& q=sides[i];
-        angles[q.hip]={.42*a*motion,0,s*.025};angles[q.knee]={-.58*std::max(0.,-a)*motion,0,0};angles[q.ankle]={-.42*a*motion+.38*std::max(0.,-a)*motion,0,0};angles[q.toe]={.14*std::max(0.,a)*motion,0,0};
-        if(i==0){angles[q.shoulder]={.06*a*motion,0,-.035};angles[q.upper]={-.34*a*motion,0,.025};angles[q.elbow]={-.17*motion-.06*breath,0,0};angles[q.wrist]={.04*breath,0,.02};}
-        else{angles[q.shoulder]={-.025*breath,0,.02};angles[q.upper]={.08*motion,0,0};angles[q.elbow]={-.07*motion,0,0};angles[q.wrist]={-.01*motion,0,0};}
+        const double lift=std::max(0.,-a);
+        const double stance=std::max(0.,a),clearance=std::pow(lift,1.3);
+        angles[q.hip]={.63*a*motion+.035*rest*weight+.038*step2*motion,0,
+            s*(.025+.028*rest*weight)+.025*lean};
+        angles[q.knee]={-.93*clearance*motion-.025*rest*(.5+.5*weight),0,0};
+        angles[q.ankle]={-.50*a*motion+.58*clearance*motion,0,0};
+        angles[q.toe]={.34*stance*motion-.10*clearance*motion+.013*rest*fidget,0,0};
+        if(i==0){
+            angles[q.shoulder]={.08*a*motion+.022*rest*fidget,0,-.035};
+            angles[q.upper]={-.48*a*motion+.06*rest*scan+.11*gesture*(activity==4),0,.025};
+            angles[q.elbow]={-.20*motion-.09*breath-.07*rest*fidget-.16*gesture*(activity==4),0,0};
+            angles[q.wrist]={.08*breath+.04*rest*fidget+.09*gesture*(activity==4),0,.03*rest*scan};
+        }else{
+            angles[q.shoulder]={-.03*breath,0,.02};
+            angles[q.upper]={.10*motion+.04*rest*weight,0,0};
+            angles[q.elbow]={-.08*motion-.03*rest*fidget,0,0};
+            angles[q.wrist]={-.015*motion,0,.025*rest*scan};
+        }
         for(int d=0;d<5;d++)for(int j=0;j<3;j++)angles[q.digit[d][j]]={i==1?(.015+.025*j):(.07+.035*std::sin(idle*1.7+d)+.10*motion),0,d==4?s*.10:0};
     }
     angles[head].y+=std::clamp(look,-.95,.95)*.77;angles[neck].y+=std::clamp(look,-.95,.95)*.23;
@@ -300,8 +495,14 @@ void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double
         for(int d=0;d<5;d++)for(int j=0;j<3;j++)angles[l.digit[d][j]].x=.32+.12*j;
     }else if(role==2){const auto& r=sides[1];angles[r.upper].x=.14;angles[r.upper].z=.05;angles[r.elbow].x=.87;angles[r.wrist].x=.55;angles[r.wrist].z=1.10;}
     if(attack>=0){
-        const double t=std::clamp(attack,0.,1.),wind=std::sin(Pi*std::min(t/.46,1.)),hit=std::sin(Pi*std::clamp((t-.30)/.70,0.,1.));
-        const auto& r=sides[1];angles[chest].y+=.18*wind-.30*hit;
+        const double t=std::clamp(attack,0.,1.);
+        const double ready=std::sin(Pi*std::clamp(t/.44,0.,1.));
+        const double hit=std::sin(Pi*std::clamp((t-.28)/.50,0.,1.));
+        const double recover=std::sin(Pi*std::clamp((t-.55)/.45,0.,1.));
+        const double wind=ready;
+        const auto& r=sides[1];angles[chest].y+=.18*wind-.30*hit+.09*recover;
+        angles[pelvis].x-=.07*ready+.06*hit;
+        angles[head].x-=.06*hit;
         if(role==0){angles[r.upper].x-=.85*hit;angles[r.elbow].x+=.28*wind-.80*hit;angles[r.wrist].x+=.85*hit;}
         else if(role==2){angles[r.upper].x+=.7*wind-1.10*hit;angles[r.upper].z-=.40*wind+.70*hit;angles[r.elbow].x-=.75*wind;angles[r.wrist].x+=.55*hit;}
         else{angles[r.wrist].x-=.11*hit;angles[chest].x-=.05*hit;}
@@ -318,14 +519,10 @@ void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double
         // Blend out the starting pose instead of replacing every joint on
         // the very first frame. Each finger and small secondary joint lags.
         const auto living=angles;
-        const double force=impact*dread::soft(t/.12)*(1-dread::soft((t-.49)/.42));
-        const double rebound=dread::impactSpring(t,.64,31.,14.);
-        angles[pelvis]={.13*rebound,.20*force,-.28*force+.09*rebound};
         angles[spine]={-.15*buckle-.16*shock,.11*brace+.13*twist,.20*buckle+.08*settle};
         angles[chest]={.22*shock+.15*brace,.20*buckle-.15*twist,-.16*buckle-.14*shock};
         angles[neck]={-.36*shock-.12*brace,.22*brace,.16*buckle+.08*settle};
-        angles[head]={.30*buckle+.21*shock+.31*dread::impactSpring(t,.70,44.,11.),
-            -.24*buckle-.16*brace-.11*force,.19*buckle+.11*settle+.08*rebound};
+        angles[head]={.30*buckle+.21*shock,-.24*buckle-.16*brace,.19*buckle+.11*settle};
         angles[scarf]={.30*brace+.18*settle,.06*twist,.16*shock};angles[tabard]={-.24*brace+.16*settle,0,.09*settle};
         for(int i=0;i<2;i++){
             const double s=i?1.:-1.;const auto& q=sides[i];
@@ -337,18 +534,9 @@ void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double
             angles[q.upper]={-.95*brace+.16*buckle-.22*lag,s*.18*brace,s*(.25*buckle+.35*shock)};
             angles[q.elbow]={-.75*brace-.20*buckle-.22*lag,0,s*.09*settle};
             angles[q.wrist]={.23*buckle+.24*shock+.13*settle,0,s*.15*buckle};
-            // The heavier joints strike first. A delayed, damped impulse
-            // travels out to the loose joints and fabric, then dies away.
-            const double contact=i?.63:.56;
-            angles[q.upper].z+=s*.20*dread::impactSpring(t,contact,31.,11.);
-            angles[q.elbow].x+=.43*dread::impactSpring(t,contact+.03,38.,10.);
-            angles[q.wrist].z+=s*.40*dread::impactSpring(t,contact+.06,42.,12.);
-            angles[q.knee].x+=.40*dread::impactSpring(t,contact+.05,32.,11.);
-            angles[q.ankle].x+=.32*dread::impactSpring(t,contact+.08,39.,11.);
             for(int d=0;d<5;d++)for(int j=0;j<3;j++){
                 const double curl=dread::soft((t-.04-.014*d-.013*j)/.12)*(1-dread::soft((t-.19-.011*d)/.27));
-                angles[q.digit[d][j]]={.12*buckle+.38*curl-.08*brace+
-                    .20*dread::impactSpring(t,contact+.08+.011*(d+j),44.,12.),0,s*.065*lag*(d-2)};
+                angles[q.digit[d][j]]={.12*buckle+.38*curl-.08*brace,0,s*.065*lag*(d-2)};
             }
         }
         const double blend=dread::soft(t/.075);
@@ -356,6 +544,59 @@ void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double
     }
     std::vector<Frame> frames(bones.size());double floor=1e9;
     for(std::size_t i=0;i<bones.size();i++){const auto& bone=bones[i];Frame r=rotation(angles[i]);if(bone.parent<0){r.p=bone.pivot;}else{const auto& p=frames[bone.parent];r.p=p.at(bone.pivot-bones[bone.parent].pivot);r.x=p.dir(r.x);r.y=p.dir(r.y);r.z=p.dir(r.z);}frames[i]=r;}
+    if(footTargets && collapse<.001){
+        // Floor-pinned ankle targets are expressed in rig-local coordinates by
+        // Game::drawGoblin. Unlike a phase-only swing, stance targets remain
+        // motionless in world space while the pelvis advances above them.
+        const double crouch=.055*motion;
+        for(auto& frame:frames)frame.p.y-=crouch;
+        const auto align=[&](Frame frame,Vec local,Vec desired){
+            const Vec from=unit(frame.dir(local)),to=unit(desired);
+            const double cosine=std::clamp(dot(from,to),-1.,1.);
+            Vec axis=cross(from,to);
+            if(cosine<-.9999){
+                axis=unit(cross(from,std::abs(from.y)<.9?Vec{0,1,0}:Vec{1,0,0}));
+                const auto rotate=[&](Vec v){return axis*(2*dot(axis,v))-v;};
+                frame.x=rotate(frame.x);frame.y=rotate(frame.y);frame.z=rotate(frame.z);
+            }else{
+                const auto rotate=[&](Vec v){return v+cross(axis,v)+cross(axis,cross(axis,v))/(1+cosine);};
+                frame.x=rotate(frame.x);frame.y=rotate(frame.y);frame.z=rotate(frame.z);
+            }
+            return frame;
+        };
+        for(int i=0;i<2;i++){
+            const auto& leg=sides[i];
+            const Vec hip=frames[leg.hip].p;
+            const Vec kneeVec=bones[leg.knee].pivot-bones[leg.hip].pivot;
+            const Vec ankleVec=bones[leg.ankle].pivot-bones[leg.knee].pivot;
+            const double upper=length(kneeVec),lower=length(ankleVec);
+            const Vec request=(*footTargets)[i]-hip;
+            const double distance=std::clamp(length(request),std::abs(upper-lower)+.003,upper+lower-.003);
+            Vec axis=unit(request);if(length(axis)<.1)axis={0,-1,0};
+            const double along=(upper*upper+distance*distance-lower*lower)/(2*distance);
+            const double bendHeight=std::sqrt(std::max(0.,upper*upper-along*along));
+            // Always resolve the knee toward the front of the goblin, not behind
+            // the shin. The hint has a slight outward spread on steep slopes.
+            Vec hint{(i?1.:-1.)*.10,0,.90};
+            Vec bend=unit(hint-axis*dot(hint,axis));
+            if(length(bend)<.01)bend={0,0,1};
+            const Vec joint=hip+axis*along+bend*bendHeight;
+            const Vec ankle=hip+axis*distance;
+            frames[leg.hip]=align(frames[leg.hip],kneeVec,joint-hip);
+            frames[leg.knee]=align(frames[leg.knee],ankleVec,ankle-joint);
+            frames[leg.knee].p=joint;
+            // A planted boot points forward independently of the knee.
+            // This also prevents the old rotating ankle from skating a toe.
+            Frame sole=rotation({-.05*std::max(0.,-std::sin(phase+(i?Pi:0))),0,0});
+            sole.p=ankle;
+            frames[leg.ankle]=sole;
+            const Frame& parent=frames[leg.ankle];
+            Frame toe=rotation(angles[leg.toe]);
+            toe.p=parent.at(bones[leg.toe].pivot-bones[leg.ankle].pivot);
+            toe.x=parent.dir(toe.x);toe.y=parent.dir(toe.y);toe.z=parent.dir(toe.z);
+            frames[leg.toe]=toe;
+        }
+    }
     if(role==1 && collapse<.075){
         // Two-bone support-hand IK. The crossbow is owned by the right wrist;
         // solve the left arm against a fixed point under its fore-end.
@@ -388,21 +629,81 @@ void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double
         for(const auto& digits:l.digit)for(int id:digits){const int parent=bones[id].parent;const auto& f=frames[parent];Frame q=rotation(angles[id]);q.p=f.at(bones[id].pivot-bones[parent].pivot);q.x=f.dir(q.x);q.y=f.dir(q.y);q.z=f.dir(q.z);frames[id]=q;}
     }
     for(auto& q:sides)for(int id:{q.ankle,q.toe})for(auto& v:bones[id].mesh.points)floor=std::min(floor,frames[id].at(Vec{v.x,v.y,v.z}-bones[id].pivot).y);
-    out.points.clear();std::size_t count=0;for(auto& b:bones)count+=b.mesh.points.size();out.points.reserve(count);
+    // Real foot contacts are relative to the sampled world floor; do not
+    // normalize them back to an imaginary shared plane.
+    if(footTargets && collapse<.001)floor=0;
+    const bool skin=indexed && piece<0 && compactBones.size()==bones.size();
+    out.points.clear();std::size_t count=skin?compactWeapon.points.size():armament.points.size();
+    for(std::size_t i=0;i<bones.size();++i)count+=skin?compactBones[i].points.size():bones[i].mesh.points.size();
+    out.points.reserve(count);
     const auto partOf=[&](int id){
         for(int j=id;j>=0;j=bones[j].parent){if(j==head||j==neck)return 0;
             for(int i=0;i<2;i++){if(j==sides[i].shoulder)return 2+i;if(j==sides[i].hip)return 4+i;}}
         return 1;
     };
-    const auto append=[&](int i,const Geometry& mesh){for(auto v:mesh.points){Vec p=frames[i].at(Vec{v.x,v.y,v.z}-bones[i].pivot);Vec n=frames[i].dir({v.nx,v.ny,v.nz});v.x=p.x;v.y=p.y-floor+.002;v.z=p.z;v.nx=n.x;v.ny=n.y;v.nz=n.z;
-        if(collapse>0 && (int(v.id)==S || int(v.id)==E)){
-            const float fade=float(dread::soft((collapse-.16)/.63));
-            const float depth=int(v.id)==E?.58f:.13f;
-            v.r*=1-depth*fade;v.g*=1-(depth+.045f)*fade;v.b*=1-depth*fade;
+    const auto append=[&](int i,const Geometry& mesh){for(auto v:mesh.points){Vec p=frames[i].at(Vec{v.x,v.y,v.z}-bones[i].pivot);Vec n=frames[i].dir({v.nx,v.ny,v.nz});v.x=p.x;v.y=p.y-floor+.002;v.z=p.z;v.nx=n.x;v.ny=n.y;v.nz=n.z;out.points.push_back(v);}};
+    for(std::size_t i=0;i<bones.size();i++)if(piece<0 || partOf(int(i))==piece)
+        append(int(i),skin?compactBones[i]:bones[i].mesh);
+    if(piece<0)append(sides[1].wrist,skin?compactWeapon:armament);
+}
+void goblinAnimationTests(){
+    using Clock=std::chrono::steady_clock;
+    for(int role=0;role<3;role++)for(int distant=0;distant<2;distant++){
+        GoblinRig rig;rig.build(distant!=0,role);
+        Geometry original,animated;
+        rig.pose(original,.47,.78,1.3,0,.35,-1,-1,false,.2,2);
+        rig.poseIndexed(animated,.47,.78,1.3,.35,-1,.2,2);
+        const auto& indices=rig.skinIndices();
+        if(indices.size()!=original.points.size() || animated.points.size()!=rig.compactVertexCount())
+            throw std::runtime_error("Goblin animation index count mismatch");
+        if(animated.points.size()>=original.points.size()*.60)
+            throw std::runtime_error("Goblin animation does not reduce the vertex upload sufficiently");
+        for(std::size_t i=0;i<indices.size();i++){
+            if(indices[i]>=animated.points.size() ||
+                std::memcmp(&original.points[i],&animated.points[indices[i]],sizeof(Vertex))!=0)
+                throw std::runtime_error("Goblin animated geometry differs after indexing");
         }
-        out.points.push_back(v);}};
-    for(std::size_t i=0;i<bones.size();i++)if(piece<0 || partOf(int(i))==piece)append(int(i),bones[i].mesh);
-    if(piece<0)append(sides[1].wrist,armament);
+        // Ankle IK must respond to unequal real-world ground heights without
+        // breaking the indexed geometry or producing nonfinite vertices.
+        const std::array<Vec,2> planted{{Vec{-.098,.095,.02},Vec{.098,.19,-.04}}};
+        Geometry grounded;
+        rig.poseIndexed(grounded,.47,.90,1.3,.35,-1,.2,2,&planted);
+        if(grounded.points.size()!=animated.points.size())
+            throw std::runtime_error("Goblin ground IK changed the skin topology");
+        double change=0;
+        for(std::size_t k=0;k<grounded.points.size();k++){
+            const auto& v=grounded.points[k];
+            if(!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
+                throw std::runtime_error("Nonfinite terrain-aware goblin pose");
+            change+=std::abs(v.y-animated.points[k].y);
+        }
+        if(change<.01)throw std::runtime_error("Goblin ankle IK did not change the animated pose");
+        // Test the actual 30 Hz nearby / 20 Hz distance sampling at different
+        // gait phases, not a static pose that would hide a frozen-animation bug.
+        const int hz=distant?20:30;
+        const auto start=Clock::now();
+        Vec previous{},last{};int moving=0;
+        for(int frame=0;frame<2*hz;frame++){
+            const double t=double(frame)/hz;
+            rig.poseIndexed(animated,t*8.4,.85,t+role*.7,.25,-1,.4,role);
+            if(animated.points.empty())throw std::runtime_error("Goblin pose empty");
+            const Vertex& v=animated.points[animated.points.size()/3];
+            Vec at{v.x,v.y,v.z};
+            if(frame && length(at-last)>1e-5)moving++;
+            last=at;
+            for(const auto& vertex:animated.points){
+                if(!std::isfinite(vertex.x) || !std::isfinite(vertex.y) || !std::isfinite(vertex.z))
+                    throw std::runtime_error("Nonfinite animated goblin vertex");
+            }
+            previous=at;
+        }
+        if(moving<hz/2)throw std::runtime_error("Goblin animation does not update every sampled frame");
+        const double ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count()/(2*hz);
+        std::cout<<"Goblin role "<<role<<" LOD "<<distant<<": "<<original.points.size()
+            <<" -> "<<animated.points.size()<<" vertices ("<<100.*(1.-double(animated.points.size())/original.points.size())
+            <<"% less), "<<hz<<" pose samples/second, "<<ms<<" ms/pose.\n";
+    }
+    std::cout<<"PASS: indexed goblin geometry identical, 20/30 Hz pose progression and finite vertices\n";
 }
 void goblin(Geometry& mesh,bool proxy){GoblinRig rig;rig.build(proxy);rig.pose(mesh,0,0,0);}
 
@@ -430,92 +731,6 @@ void chest(Geometry& mesh,bool open){
                 mesh.tube(pos(x,a)+Vec{0,0.016,0},pos(x,b)+Vec{0,0.016,0},0.023,BrassTexture,metal,6);
         }
         mesh.stone({0,0.36,0.28},0.075,FluxTexture,gem,5,9);
-    }
-}
-}
-
-namespace settlement {
-void fortressArt(Geometry& g,Geometry& fireBase,Geometry& flame){
-    const Color wood{.48f,.31f,.21f},iron{.48f,.48f,.43f},gold{.78f,.55f,.28f},cloth{.48f,.13f,.17f};
-    const Color bone{.84f,.76f,.58f},moss{.24f,.45f,.27f};
-    for(double x:{21.2,27.8}){
-        g.tube({x,5,13.92},{x,8.8,13.92},.18,Timber,wood,8);
-        g.tube({x,8.8,13.92},{24.5,9.65,13.92},.12,Timber,wood,8);
-        const double s=x<24?-1:1;
-        for(int i=0;i<6;i++){
-            double a=x+s*(.13+i*.13),b=a+s*.13;
-            auto p=[&](double q,double y){return Vec{q,y,13.84-.07*std::sin((q-x)*7)};};
-            g.quad(p(a,8.15),p(b,8.15),p(b,6.28+.2*std::abs(b-x)),p(a,6.28+.2*std::abs(a-x)),GoblinClothTexture,cloth);
-            g.quad(p(a,6.28+.2*std::abs(a-x)),p(b,6.28+.2*std::abs(b-x)),p(b,8.15),p(a,8.15),GoblinClothTexture,cloth);
-        }
-        for(double y:{5.35,6.1,7.1,8.1})g.stone({x,y,13.72},.095,GoblinBronzeTexture,gold,3,6);
-    }
-    for(double x:{10.5,37.5})for(double z:{16.5,41.5}){
-        const double sx=x<24?-1:1,sz=z<28?-1:1;
-        for(double dx:{-1.42,1.42})for(double dz:{-1.42,1.42}){
-            g.tube({x+dx,5.02,z+dz},{x+dx,8.05,z+dz},.095,Timber,wood,7);
-            for(double y:{5.45,7.45})g.box({x+dx-.13,y,z+dz-.13},{x+dx+.13,y+.12,z+dz+.13},GoblinBronzeTexture,gold);
-        }
-        for(int n=-1;n<=1;n++){
-            g.tube({x+sx*1.48,8.55,z+n},{x+sx*1.85,9.8,z+n},.09,Timber,wood,7);
-            g.tube({x+n,8.55,z+sz*1.48},{x+n,9.8,z+sz*1.85},.09,Timber,wood,7);
-        }
-    }
-    for(int x=9;x<39;x++)for(int z:{14,44}){
-        if(z==14 && x>=22 && x<=26)continue;
-        const double face=z==14?13.96:45.04;
-        g.box({double(x)+.08,6.08,face-.045},{x+.92,6.22,face+.045},Stone,iron);
-    }
-    for(int z=15;z<44;z++)for(int x:{8,39}){
-        const double face=x==8?7.96:40.04;
-        g.box({face-.045,6.08,z+.08},{face+.045,6.22,z+.92},Stone,iron);
-    }
-    for(Vec p:Defenses){
-        g.box(p+Vec{-.41,-.27,-.43},p+Vec{.41,-.09,.43},GoblinBronzeTexture,gold);
-        g.tube(p+Vec{0,-.21,0},p+Vec{0,.32,0},.16,IronOre,iron,8);
-        g.box(p+Vec{-.15,.13,-.66},p+Vec{.15,.33,.55},Timber,wood);
-        for(double s:{-1.,1.}){
-            g.tube(p+Vec{0,.21,.36},p+Vec{s*.65,.27,.06},.065,GoblinBronzeTexture,gold,8);
-            g.tube(p+Vec{s*.65,.27,.06},p+Vec{0,.25,-.52},.018,ClothTexture,bone,5);
-        }
-    }
-    for(int x=19;x<=29;x++){
-        const double y=10+(5-std::abs(x-24))/2;
-        for(int z=34;z<=41;z++)for(int n=0;n<3;n++){
-            const double a=x+n/3.;const double h=y+.035+.025*((x+z+n)%3);
-            g.box({a+.025,h,z+.025},{a+.32,h+.07,z+.98},RoofingTexture,{.59f,.34f,.28f});
-        }
-    }
-    g.tube({24.5,12.13,33.7},{24.5,12.13,42.3},.15,Timber,wood,9);
-    for(double x:{19.2,29.8})for(double z:{34.05,41.95})g.tube({x,5,z},{x,9.1,z},.16,Timber,wood,9);
-    for(double s:{-1.,1.}){
-        const double x=24.5+s*1.55;g.tube({x,5,33.85},{x,7.55,33.85},.13,Timber,wood,9);
-        Vec prior{x,7.3,33.72};
-        for(int i=1;i<=8;i++){double t=i/8.;Vec next{x-s*.85*t,7.3+1.2*t,33.72-.22*t};g.tube(prior,next,.11*(1-.70*t),WitnessBoneTexture,bone,7);prior=next;}
-    }
-    g.box({23.25,5.01,37.25},{25.75,5.28,39.75},Stone,iron);
-    g.box({23.45,5.28,37.45},{25.55,5.40,39.55},GoblinBronzeTexture,gold);
-    for(int i=0;i<12;i++){
-        const double a=2*Pi*i/12;Vec prior=BroodCradle+Vec{1.05*std::cos(a),0,1.05*std::sin(a)};
-        for(int n=1;n<=9;n++){
-            double t=n/9.;Vec next=BroodCradle+Vec{(1.05-.32*t)*std::cos(a),2.55*t,(1.05-.32*t)*std::sin(a)};
-            g.tube(prior,next,.042+.024*std::sin(t*Pi),WitnessBoneTexture,bone,7);prior=next;
-        }
-        g.stone(BroodCradle+Vec{1.05*std::cos(a),.09,1.05*std::sin(a)},.095,FluxTexture,moss,4,7);
-    }
-    for(int i=0;i<14;i++){
-        const double a=2*Pi*i/14;fireBase.stone({.70*std::cos(a),.11,.70*std::sin(a)},.17+.025*(i%3),Stone,iron,5,9);
-    }
-    for(int i=0;i<6;i++){
-        const double a=i*Pi/3;fireBase.tube({-.51*std::cos(a),.15,-.51*std::sin(a)},{.51*std::cos(a),.28,.51*std::sin(a)},.105,Timber,wood,8);
-    }
-    for(int i=0;i<9;i++){
-        const double a=i*2.399963,rad=.11+.10*(i%3),height=.67+.18*(i%4);
-        const Vec p{rad*std::cos(a),.26,rad*std::sin(a)},tip=p+Vec{.12*std::sin(a),height,.10*std::cos(a)};
-        for(int j=0;j<6;j++){
-            const double b=2*Pi*j/6,c=2*Pi*(j+1)/6;
-            flame.triangle(p+Vec{.16*std::cos(b),0,.16*std::sin(b)},p+Vec{.16*std::cos(c),0,.16*std::sin(c)},tip,Lamp,{1.24f,.48f+.045f*(i%3),.10f});
-        }
     }
 }
 }
