@@ -26,6 +26,8 @@ jobs:
           python-version: "3.12"
       - name: Extract exact cumulative v0.7.20 source
         run: python tools/release_extract.py
+      - name: Verify GitHub-normalized release asset discovery
+        run: python tools/verify_release_asset_names.py
       - name: Install native build dependencies
         run: |
           sudo apt-get update
@@ -70,6 +72,19 @@ jobs:
                   assert json.loads(z.read("scale-update.json"))["version"] == "v0.7.20"
                   assert z.getinfo("scale-frontier").file_size > 100000
           PY
+      - name: Package matching v0.7.20 source used for native builds
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          with zipfile.ZipFile("output/!Scale-v0.7.20-matching-source.zip", "w",compression=zipfile.ZIP_DEFLATED) as z:
+              for folder in ("src", "tests", "updater", "tools"):
+                  for p in sorted(Path(folder).rglob("*")):
+                      if p.is_file(): z.write(p,p.as_posix())
+              for rel in ("build.sh", "Build-Windows.ps1", "Play-!Scale.sh", "Play-!Scale.cmd", "package_release.py"):
+                  p=Path(rel)
+                  if p.is_file(): z.write(p,p.as_posix())
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: linux-v0.7.20
@@ -87,6 +102,8 @@ jobs:
           python-version: "3.12"
       - name: Extract exact cumulative v0.7.20 source
         run: python tools/release_extract.py
+      - name: Verify GitHub-normalized release asset discovery
+        run: python tools/verify_release_asset_names.py
       - name: Download and verify baseline assets
         shell: pwsh
         run: |
@@ -144,4 +161,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.7.20 dist/*.zip dist/SHA256SUMS.txt --repo Reblebro/-Scale --target "$GITHUB_SHA" --title "v0.7.20" --notes "Stable !Scale v0.7.20. Windows and Linux native builds verified by CI. Includes stable-only background update staging, next-launch activation and recovery. Native hardware RTX and DLSS are not implemented." --latest
+          if gh release view v0.7.20 --repo Reblebro/-Scale >/dev/null 2>&1; then
+            gh release upload v0.7.20 dist/*.zip dist/SHA256SUMS.txt --repo Reblebro/-Scale --clobber
+          else
+            gh release create v0.7.20 dist/*.zip dist/SHA256SUMS.txt --repo Reblebro/-Scale --target "$GITHUB_SHA" --title "v0.7.20" --notes "Stable !Scale v0.7.20. Windows and Linux native builds verified by CI. Includes stable-only background update staging, next-launch activation and recovery. Native hardware RTX and DLSS are not implemented." --latest
+          fi
