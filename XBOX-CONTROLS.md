@@ -5,7 +5,7 @@
 | Left stick / Right stick | Move / Look |
 | A | Jump, fly up |
 | B | Interact, or ascend in smaller realms |
-| X | Reload equipped rifle (12-round magazine, 0.85-second reload); otherwise open nearby crafting |
+| X | Reload equipped rifle (12-round magazine, 0.85-second reload); otherwise open crafting menu (crafting requires a suitable station) |
 | Y | Equip, cycle, holster weapons |
 | LB / RB | Grow / Shrink |
 | LT / RT | Aim / Fire when armed, Place or interact / Mine when unarmed |

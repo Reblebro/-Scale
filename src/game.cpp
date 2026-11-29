@@ -738,10 +738,10 @@ void Game::controllerContextAction(){
     if(!wantsCapture())return;
     if(armed && weapon==PulseRifle){reloadRifle();return;}
     // X without an equipped rifle opens a real local crafting workstation.
-    if(level>=0){message("Return to the surface to craft");return;}
+    if(level>=0){openWorkshop(Workshop::Workbench);return;}
     if(deviceTarget && length(deviceTarget->v()-feet)<6.5){
         if(*deviceTarget==CraftTable){openWorkshop(Workshop::Workbench);return;}
-        if(*deviceTarget==CampStation){openWorkshop(Workshop::Machine);return;}
+        if(*deviceTarget==CampStation){openWorkshop(built?Workshop::Machine:Workshop::Workbench);return;}
         const auto it=devices.find(*deviceTarget);
         if(it!=devices.end()){
             if(it->second.id==PrismPress){openWorkshop(Workshop::Press,*deviceTarget);return;}
@@ -751,7 +751,7 @@ void Game::controllerContextAction(){
     }
     if(camp())openWorkshop(Workshop::Workbench);
     else if(nearCrafter())openWorkshop(Workshop::Machine);
-    else message("Craft at camp or near a machine crafter");
+    else openWorkshop(Workshop::Workbench);
 }
 void Game::controllerInteractOrAscend(){
     if(!wantsCapture())return;
@@ -3285,7 +3285,8 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(!bag[QuartzSight] && !visibleRecipe(19),"starter does not require a separate sight");
     key(X);check(armed && weapon==PulseRifle && sightOn,"starter rifle has an integrated sight");
     key(Z);check(sightOn,"permanent sight cannot be removed");
-    const auto testAmmo=bag[PulseRounds],testLoaded=rifleLoaded;
+    const auto testAmmo=bag[PulseRounds];
+    const int testLoaded=rifleLoaded;
     rifleLoaded=0;
     fire();check(rifleLoaded==0 && bag[PulseRounds]==testAmmo,"empty rifle cannot fire before reload");
     controllerContextAction();

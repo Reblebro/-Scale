@@ -229,4 +229,4 @@ jobs:
           fi
           gh release create v0.8.18 release/Scale-v0.8.18-Linux-x64.zip release/Scale-v0.8.18-Windows-x64.zip release/Scale-v0.8.18-Linux-Steam-Installer.zip release/Scale-v0.8.18-Windows-Steam-Installer.zip release/SHA256SUMS.txt \
             --target "$GITHUB_SHA" --title "v0.8.18" --latest \
-            --notes "Stable !Scale v0.8.18. Linux and Windows full game packages, release validation and stable-only GitHub auto-update launchers. Use Play-!Scale.sh or Play-!Scale.cmd to enable future updates."
+            --notes "Stable !Scale v0.8.18: Xbox A jump, Y weapon change, X reload/crafting, 12-shot pulse rifle magazine, full controller mapping and default auto-updates from the game executable. Includes verified Linux and Windows game packages plus Steam-library installers."
