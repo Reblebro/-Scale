@@ -15,6 +15,7 @@ int main(){
     ray[0]=z;depth[2]=1;
     assert(applyRayShadows(color,depth,s,ray,s,{0,0},.1,100,false)==0);
     depth[2]=.5f;
-    assert(applyRayShadows(color,depth,s,ray,s,{0,.5f},.1,100,false)==1);
+    assert(applyRayShadows(color,depth,s,ray,s,{0,.5f},.1,100,false)==0);
+    assert(applyRayShadows(color,depth,s,ray,s,{0,-.5f},.1,100,false)==1);
     std::cout<<"PASS pre-NGX shadow composition: orientation, depth rejection and jitter\n";
 }
