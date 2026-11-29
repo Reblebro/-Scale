@@ -131,3 +131,38 @@ jobs:
           name: Scale-DLSS-Linux-experimental
           path: /tmp/Scale-DLSS-Linux-experimental.tar.gz
           if-no-files-found: error
+  windows-rtx:
+    needs: linux
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Scale-RTX-Linux-experimental
+          path: rt-shader
+      - name: Prepare validated shader
+        shell: pwsh
+        run: |
+          tar -xf rt-shader/Scale-RTX-Linux-experimental.tar.gz -C rt-shader
+          if (-not (Test-Path 'rt-shader/experiments/rtx/game-shadow.spv')) { throw 'Validated shader missing' }
+      - name: Install Vulkan development libraries
+        shell: pwsh
+        run: |
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $root) { $root = 'C:/vcpkg' }
+          & "$root/vcpkg.exe" install vulkan-headers:x64-windows vulkan-loader:x64-windows --classic
+          if ($LASTEXITCODE -ne 0) { throw 'Vulkan SDK install failed' }
+          "SCALE_VULKAN_ROOT=$root/installed/x64-windows" >> $env:GITHUB_ENV
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build independent Windows RTX overlay
+        shell: pwsh
+        run: |
+          ./Build-RTX-Windows.ps1 -Shader 'rt-shader/experiments/rtx/game-shadow.spv' -VulkanRoot $env:SCALE_VULKAN_ROOT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Scale-RTX-Windows-experimental
+          path: rtx-windows/Scale-RTX-Windows-experimental.zip
+          if-no-files-found: error
