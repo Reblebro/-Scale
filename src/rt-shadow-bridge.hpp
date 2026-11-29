@@ -71,6 +71,40 @@ inline void localTriangle(std::vector<float>& out,Vec a,Vec b,Vec c,double radiu
     }
     for(size_t i=1;i+1<n;++i)emit(p[0],p[i],p[i+1]);
 }
+// The raster cut classifies an interpolated surface point minus its
+// interpolated (rotated, not normalized) normal times the owner inset.
+// Keep position and classification coordinates together across plane splits.
+struct CutPoint {Vec position,owner;};
+template<class Emit> void cutTriangle(std::array<CutPoint,3> triangle,Box cut,bool keepInside,Emit emit){
+    std::array<CutPoint,16> remaining{},inside{},outside{};
+    std::copy(triangle.begin(),triangle.end(),remaining.begin());
+    size_t n=3;
+    const auto fan=[&](const auto& p,size_t count){
+        for(size_t i=1;i+1<count;++i){
+            const Vec a=p[0].position,b=p[i].position,c=p[i+1].position;
+            if(length(cross(b-a,c-a))>1e-18)emit(a,b,c);
+        }
+    };
+    for(int axis=0;axis<3;++axis)for(int high=0;high<2;++high){
+        size_t ni=0,no=0;
+        const auto distance=[&](CutPoint p){return high?cut.hi[axis]-p.owner[axis]:p.owner[axis]-cut.lo[axis];};
+        const auto contained=[&](double d){return high?d>0:d>=0;};
+        for(size_t i=0;i<n;++i){
+            const auto a=remaining[i],b=remaining[(i+1)%n];
+            const double da=distance(a),db=distance(b);
+            if(contained(da))inside[ni++]=a;else outside[no++]=a;
+            if(contained(da)!=contained(db)){
+                const double t=da/(da-db);
+                const CutPoint p{a.position+(b.position-a.position)*t,a.owner+(b.owner-a.owner)*t};
+                inside[ni++]=p;outside[no++]=p;
+            }
+        }
+        if(!keepInside)fan(outside,no);
+        remaining=inside;n=ni;
+        if(n<3)return;
+    }
+    if(keepInside)fan(remaining,n);
+}
 inline Vec transform(Vec local,Vec relative,double scale,double yaw,double pitch,double gait){
     if(gait!=0)local.z+=gait*(local.x>0?1:local.x<0?-1:0)*std::clamp((.68-local.y)/.68,0.,1.);
     const double cy=std::cos(yaw),sy=std::sin(yaw),cp=std::cos(pitch),sp=std::sin(pitch);

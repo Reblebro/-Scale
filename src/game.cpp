@@ -3405,6 +3405,15 @@ void Game::previewRay(const std::filesystem::path& path){
         std::cout<<"PASS micro ray fixture tier="<<tier<<" body="<<u<<" hits="<<renderer.experimentalRayHits()<<" shadows="<<renderer.experimentalRayOccluded()<<"\n";
     }
     v=normal;
+    // A fully cut-away opaque wall must no longer cast a ghost shadow.
+    const Cut removeWall{{-1,-.1,3.7},{1,2.1,4.3},0};
+    renderer.experimentalRayEnabled(true);
+    renderer.start(v,640,360);renderer.faceCulling(false);renderer.draw(f);
+    renderer.draw(w,{},1,0,&removeWall);
+    renderer.finishHud();renderer.settle();
+    if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits()||renderer.experimentalRayOccluded())
+        throw std::runtime_error("cut-away wall still casts ray shadows");
+    std::cout<<"PASS real clipped geometry: removed wall has zero shadow pixels\n";
     // Now use the real seeded game world, camera, streamed meshes and HUD.
     renderer.graphics().resolution=100;
     const auto seed=*world.seed;

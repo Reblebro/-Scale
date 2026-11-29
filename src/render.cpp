@@ -1286,26 +1286,29 @@ namespace {
 // Retain compact positions at upload, never synchronously read GL buffers.
 // All mesh uploads/clears are on the render thread; cap total extra memory.
 constexpr std::size_t RayCacheBudget=128u*1024u*1024u;
-std::size_t rayCacheBytes=0;
-std::shared_ptr<const std::vector<float>> rayCache(const Geometry& data,const std::vector<unsigned>* indices=nullptr){
+std::size_t rayCacheBytes=0,rayNormalCacheBytes=0;
+std::shared_ptr<const std::vector<float>> rayCache(const Geometry& data,const std::vector<unsigned>* indices=nullptr,bool normals=false){
+    auto& usedBytes=normals?rayNormalCacheBytes:rayCacheBytes;
+    const auto budget=normals?RayCacheBudget/2:RayCacheBudget;
     if(!std::getenv("SCALE_RT_SHADER"))return {};
     const auto n=indices?indices->size():data.points.size();
     if(!n||n%3||n>rtbridge::MaxVertices)return {};
     const auto bytes=n*3*sizeof(float);
-    if(bytes>RayCacheBudget-rayCacheBytes)return {};
+    if(bytes>budget-usedBytes)return {};
     auto positions=std::make_unique<std::vector<float>>();
     positions->reserve(n*3);
     for(std::size_t i=0;i<n;++i){
         auto index=indices?(*indices)[i]:i;
         if(index>=data.points.size())return {};
         const auto& v=data.points[index];
-        if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z))return {};
-        positions->insert(positions->end(),{v.x,v.y,v.z});
+        const float x=normals?v.nx:v.x,y=normals?v.ny:v.y,z=normals?v.nz:v.z;
+        if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z))return {};
+        positions->insert(positions->end(),{x,y,z});
     }
     const auto used=positions->capacity()*sizeof(float);
-    if(used>RayCacheBudget-rayCacheBytes)return {};
-    rayCacheBytes+=used;
-    return std::shared_ptr<const std::vector<float>>(positions.release(),[used](const std::vector<float>* p){delete p;rayCacheBytes-=used;});
+    if(used>budget-usedBytes)return {};
+    usedBytes+=used;
+    return std::shared_ptr<const std::vector<float>>(positions.release(),[used,normals](const std::vector<float>* p){delete p;(normals?rayNormalCacheBytes:rayCacheBytes)-=used;});
 }
 }
 #endif
@@ -1317,7 +1320,7 @@ Mesh::Mesh(Mesh&& other) noexcept:vao(std::exchange(other.vao,0)),buffer(std::ex
     motionId=std::exchange(other.motionId,0);
 #endif
 #ifdef SCALE_EXPERIMENTAL_RT
-    rayPositions=std::move(other.rayPositions);
+    rayPositions=std::move(other.rayPositions);rayNormals=std::move(other.rayNormals);
 #endif
 }
 Mesh& Mesh::operator=(Mesh&& other) noexcept {
@@ -1326,7 +1329,7 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
         motionId=std::exchange(other.motionId,0);
 #endif
 #ifdef SCALE_EXPERIMENTAL_RT
-        rayPositions=std::move(other.rayPositions);
+        rayPositions=std::move(other.rayPositions);rayNormals=std::move(other.rayNormals);
 #endif
     }
     return *this;
@@ -1337,7 +1340,7 @@ void Mesh::clear() {
     motionId=0;
 #endif
 #ifdef SCALE_EXPERIMENTAL_RT
-    rayPositions.reset();
+    rayPositions.reset();rayNormals.reset();
 #endif
     if(indexBuffer)glDeleteBuffers(1,&indexBuffer);
     if(buffer)glDeleteBuffers(1,&buffer);
@@ -1374,7 +1377,7 @@ void Mesh::upload(const Geometry& data,bool stream) {
     motionId=++nextMotionId;
 #endif
 #ifdef SCALE_EXPERIMENTAL_RT
-    rayPositions.reset();rayPositions=rayCache(data);
+    rayPositions.reset();rayNormals.reset();rayPositions=rayCache(data);if(rayPositions)rayNormals=rayCache(data,nullptr,true);
 #endif
     terrainSurface=false;twoSidedLeaf=false;
     if(indexBuffer){glDeleteBuffers(1,&indexBuffer);indexBuffer=0;}
@@ -1395,7 +1398,7 @@ void Mesh::uploadIndexed(const Geometry& data,const std::vector<unsigned>& indic
     motionId=++nextMotionId;
 #endif
 #ifdef SCALE_EXPERIMENTAL_RT
-    rayPositions.reset();rayPositions=rayCache(data,&indices);
+    rayPositions.reset();rayNormals.reset();rayPositions=rayCache(data,&indices);if(rayPositions)rayNormals=rayCache(data,&indices,true);
 #endif
     terrainSurface=false;twoSidedLeaf=false;
     if(data.points.empty() || indices.empty()){clear();return;}
@@ -2156,24 +2159,24 @@ void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const 
     glBindVertexArray(mesh.vao);
 #ifdef SCALE_EXPERIMENTAL_RT
     if(rayShader&&!rayFailed&&scaledScene&&rtbridge::supportedScale(view.detailBody)&&view.sun.y>.04
-        &&!cut&&!rayOverlay&&!rayWeapon&&!rayTranslucent&&!mesh.twoSidedLeaf&&emissive<=0)
-        captureRayMesh(mesh,origin,scale,angle,pitch,gait);
+        &&!rayOverlay&&!rayWeapon&&!rayTranslucent&&!mesh.twoSidedLeaf&&emissive<=0)
+        captureRayMesh(mesh,origin,scale,angle,pitch,gait,cut,insideCut);
 #endif
     if(mesh.indexBuffer)glDrawElements(Triangles,mesh.vertices,0x1405,nullptr);
     else glDrawArrays(Triangles,0,mesh.vertices);
 }
 #ifdef SCALE_EXPERIMENTAL_RT
-void Renderer::captureRayMesh(const Mesh& mesh,Vec origin,double scale,double yaw,double pitch,double gait){
-    if(!mesh.rayPositions)return;
+void Renderer::captureRayMesh(const Mesh& mesh,Vec origin,double scale,double yaw,double pitch,double gait,const Cut* cut,bool insideCut){
+    if(!mesh.rayPositions||(cut&&!mesh.rayNormals))return;
     const auto& local=*mesh.rayPositions;
     if(rayFrame.vertices.size()/3>=rtbridge::MaxVertices)return;
-    if(rayUnit==1&&local.size()/3>rtbridge::MaxVertices-rayFrame.vertices.size()/3)return;
+    if(!cut&&rayUnit==1&&local.size()/3>rtbridge::MaxVertices-rayFrame.vertices.size()/3)return;
     const Vec relative=(origin-rayAnchor)/rayUnit;
     const double normalizedScale=scale/rayUnit;
     // Reserve the final block for identity-transformed overflow. Rigid
     // meshes stay in local coordinates and can share one BLAS across
     // translated, rotated and uniformly scaled instances.
-    if(rayUnit==1&&gait==0&&std::isfinite(scale)&&scale>0&&rayFrame.ends.size()+1<rtbridge::MaxBlocks){
+    if(!cut&&rayUnit==1&&gait==0&&std::isfinite(scale)&&scale>0&&rayFrame.ends.size()+1<rtbridge::MaxBlocks){
         rayFrame.vertices.insert(rayFrame.vertices.end(),local.begin(),local.end());
         rayFrame.ends.push_back(rayFrame.vertices.size());
         rayFrame.transforms.push_back(rtbridge::instanceTransform(relative,normalizedScale,yaw,pitch));
@@ -2187,7 +2190,25 @@ void Renderer::captureRayMesh(const Mesh& mesh,Vec origin,double scale,double ya
         return relative+Vec{cy*t.x+sy*t.z,t.y,-sy*t.x+cy*t.z}*normalizedScale;
     };
     const auto before=rayFrame.vertices.size();
-    if(rayUnit==1){
+    if(cut){
+        const Box region{(cut->lo-rayAnchor)/rayUnit,(cut->hi-rayAnchor)/rayUnit};
+        const auto& normals=*mesh.rayNormals;
+        const auto owner=[&](std::size_t i,Vec p){
+            const Vec n{normals[i],normals[i+1],normals[i+2]};
+            const Vec t{n.x,cp*n.y+sp*n.z,-sp*n.y+cp*n.z};
+            return p-Vec{cy*t.x+sy*t.z,t.y,-sy*t.x+cy*t.z}*(cut->ownerInset/rayUnit);
+        };
+        const auto emit=[&](Vec a,Vec b,Vec c){
+            if(rayFrame.vertices.size()/3+3>rtbridge::MaxVertices)return;
+            if(rayUnit!=1)rtbridge::localTriangle(rayFrame.vertices,a,b,c);
+            else for(Vec p:{a,b,c})rayFrame.vertices.insert(rayFrame.vertices.end(),{float(p.x),float(p.y),float(p.z)});
+        };
+        for(std::size_t i=0;i<local.size()&&rayFrame.vertices.size()/3+3<=rtbridge::MaxVertices;i+=9){
+            const Vec a=point(i),b=point(i+3),c=point(i+6);
+            if(rayUnit!=1&&rtbridge::outsideLocal(a,b,c))continue;
+            rtbridge::cutTriangle({{{a,owner(i,a)},{b,owner(i+3,b)},{c,owner(i+6,c)}}},region,insideCut,emit);
+        }
+    }else if(rayUnit==1){
         for(std::size_t i=0;i<local.size();i+=3){
             Vec p=point(i);rayFrame.vertices.insert(rayFrame.vertices.end(),{float(p.x),float(p.y),float(p.z)});
         }

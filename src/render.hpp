@@ -36,7 +36,7 @@ struct Mesh {
     viewvisibility::Sphere localSphere{};
     bool terrainSurface{},twoSidedLeaf{};
 #ifdef SCALE_EXPERIMENTAL_RT
-    std::shared_ptr<const std::vector<float>> rayPositions;
+    std::shared_ptr<const std::vector<float>> rayPositions,rayNormals;
 #endif
 #ifdef SCALE_EXPERIMENTAL_DLSS
     std::uint64_t motionId{};
@@ -129,7 +129,7 @@ class Renderer {
     unsigned rayMask{};
     bool rayFailed{},rayOverlay{},rayTranslucent{},rayLogged{},rayEnabled=true,rayComposited{},rayWeapon{};
     std::size_t rayHits{},rayOccluded{};
-    void captureRayMesh(const Mesh&,Vec,double,double,double,double);
+    void captureRayMesh(const Mesh&,Vec,double,double,double,double,const Cut*,bool);
     bool finishRayMask();
 #endif
     int shadowSize=768;

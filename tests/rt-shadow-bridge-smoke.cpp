@@ -139,6 +139,18 @@ int main(int argc,char** argv){
     rtbridge::localTriangle(clipped,{600,0,0},{601,1,0},{602,0,1});
     assert(clipped.size()==count);
     std::cout<<"PASS scale-relative anchor and bounded micro geometry clipping\n";
+    const std::array<rtbridge::CutPoint,3> triangle{{{{0,0,0},{0,0,0}},{{4,0,0},{4,0,0}},{{0,4,0},{0,4,0}}}};
+    const Box cut{{0,0,-1},{2,2,1}};
+    double inside=0,outside=0;
+    rtbridge::cutTriangle(triangle,cut,true,[&](Vec a,Vec b,Vec c){inside+=.5*length(cross(b-a,c-a));});
+    rtbridge::cutTriangle(triangle,cut,false,[&](Vec a,Vec b,Vec c){outside+=.5*length(cross(b-a,c-a));});
+    assert(std::abs(inside-4)<1e-9&&std::abs(outside-4)<1e-9);
+    auto ownerShift=triangle;
+    for(auto& p:ownerShift)p.owner.z=1;
+    double boundary=0;
+    rtbridge::cutTriangle(ownerShift,cut,true,[&](Vec a,Vec b,Vec c){boundary+=.5*length(cross(b-a,c-a));});
+    assert(boundary==0); // high face is outside, as in the raster shader
+    std::cout<<"PASS raster-owner cut clipping conserves area and respects half-open bounds\n";
     std::cout<<"PASS independent BLAS reuse: changing wall rebuilds only wall, matches full scene\n";
     std::cout<<"PASS game ray-shadow bridge: independent geometric oracle and zero ground self-shadows\n";
     std::cout<<"PASS ray scene cache builds="<<after.builds<<" reuses="<<after.reuses<<" camera changes and geometry invalidation\n";
