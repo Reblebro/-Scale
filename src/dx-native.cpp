@@ -735,7 +735,7 @@ int runPreview(const Options& o,std::ostream& log){
         const wchar_t cls[]=L"ScaleDirectXNativePreview";
         const HINSTANCE instance=GetModuleHandleW(nullptr);
         WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.lpfnWndProc=previewWindowProc;
-        wc.hInstance=instance;wc.lpszClassName=cls;wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+        wc.hInstance=instance;wc.lpszClassName=cls;wc.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));
         if(!RegisterClassExW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)
             throw std::runtime_error("RegisterClassExW failed");
         RECT rect{0,0,LONG(o.width),LONG(o.height)};
