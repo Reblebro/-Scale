@@ -147,11 +147,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path (Join-Path $testRoot 'updater') | Out-Null
           $archive=[IO.Compression.ZipFile]::OpenRead($zip.FullName)
           try {
-            $entry = $archive.GetEntry('!Scale.exe')
-            if (-not $entry) { throw 'Windows executable missing' }
-            $target=[IO.File]::Create((Join-Path $testRoot '!Scale.exe'))
-            try { $stream=$entry.Open(); try { $stream.CopyTo($target) } finally { $stream.Dispose() } }
-            finally { $target.Dispose() }
+            foreach ($filename in @('!Scale.exe','SDL2.dll')) {
+              $entry = $archive.GetEntry($filename)
+              if (-not $entry) { throw "Required Windows runtime file missing: $filename" }
+              $target=[IO.File]::Create((Join-Path $testRoot $filename))
+              try { $stream=$entry.Open(); try { $stream.CopyTo($target) } finally { $stream.Dispose() } }
+              finally { $target.Dispose() }
+            }
           } finally { $archive.Dispose() }
           Set-Content -LiteralPath (Join-Path $testRoot 'updater/Scale-Updater.ps1') -Value 'exit 47'
           & (Join-Path $testRoot '!Scale.exe')
