@@ -2,6 +2,9 @@
 #include "math.hpp"
 #include "render-target-policy.hpp"
 #include "view-visibility.hpp"
+#ifdef SCALE_EXPERIMENTAL_DLSS
+#include "dlss-game-bridge.hpp"
+#endif
 #include <filesystem>
 #include <string_view>
 #include <string>
@@ -95,6 +98,12 @@ class Renderer {
     GraphicsOptions graphics_{};
     int activeBackend_=0; // the engine actually running, never conflated with requested backend
     unsigned postProgram{};
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    bool dlssRequested{},dlssFrame{},dlssFailed{},dlssLogged{};
+    unsigned dlssTexture{},dlssFrameId{};
+    std::array<float,2> dlssJitter{};
+    bool finishDLSS();
+#endif
 #ifdef SCALE_EXPERIMENTAL_RT
     rtbridge::Request rayFrame;
     Vec rayAnchor{};

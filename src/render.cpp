@@ -13,6 +13,9 @@
 #ifdef SCALE_EXPERIMENTAL_RT
 #include "rt-shadow-bridge.hpp"
 #endif
+#ifdef SCALE_EXPERIMENTAL_DLSS
+#include "dlss-integration.hpp"
+#endif
 
 namespace {
 using U=unsigned;
@@ -235,6 +238,7 @@ layout(location=4) in vec3 shade;
 uniform vec3 origin, originRemainder, forward, right, up;
 uniform vec2 rotation,tilt;
 uniform float gait;
+uniform vec2 temporalJitter;
 uniform float scale, aspect, zNear, zFar, fov, ambient;
 out vec3 surface,terrainPosition,n,sunlight;
 flat out vec3 tint;
@@ -254,6 +258,7 @@ void main() {
     float d=dot(surface,forward);
     gl_Position=vec4(dot(surface,right)*fov/aspect,dot(surface,up)*fov,
         (zFar+zNear)/(zFar-zNear)*d-(2*zFar*zNear)/(zFar-zNear),d);
+    gl_Position.xy+=temporalJitter*d;
     n=rot*incline*normal; tint=shade; skinTint=shade; tex=uv; layer=int(material);
     float sun=max(dot(n,fieldSun),0.0);
     vec3 bounce=mix(vec3(0.68,0.59,0.51),vec3(0.80,0.88,0.98),0.5+0.5*n.y);
@@ -1539,6 +1544,9 @@ Renderer::Renderer(const std::filesystem::path& assets) {
     settle();
 }
 Renderer::~Renderer() {
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    if(dlssTexture)glDeleteTextures(1,&dlssTexture);
+#endif
 #ifdef SCALE_EXPERIMENTAL_RT
     if(rayMask)glDeleteTextures(1,&rayMask);
 #endif
@@ -1592,8 +1600,24 @@ std::string Renderer::graphicsLabel(int row) const{
 }
 
 void Renderer::beginScene(){
-    const auto plan=graphicsbackend::planTargets(width_,height_,graphics_.resolution,
+    auto plan=graphicsbackend::planTargets(width_,height_,graphics_.resolution,
         maxTextureSize,maxRenderbufferSize,maxSamples,graphics_.aa);
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    dlssFrame=false;dlssJitter={};
+    dlssRequested=std::getenv("SCALE_DLSS_PROJECT")!=nullptr;
+    if(dlssRequested&&!dlssFailed&&view.detailBody>=.25){
+        dlssgame::Size in;std::string error;
+        if(dlssgame::prepare({width_,height_},graphics_.hdr!=0,in,error)&&in.width<=maxTextureSize&&in.height<=maxTextureSize){
+            plan.width=in.width;plan.height=in.height;plan.samples=1;
+            plan.effectivePercent=std::max(1,int(double(in.width)*100/width_));
+            dlssFrame=true;
+            auto j=dlss::jitter(dlssFrameId++);
+            dlssJitter={float(j[0]),float(j[1])};
+        }else{
+            dlssFailed=true;std::cerr<<"!Scale experimental DLSS disabled: "<<error<<"\n";
+        }
+    }
+#endif
     const int width=plan.width,height=plan.height;
     effectiveResolutionPercent_=plan.effectivePercent;
     limitedByDriver_=plan.driverLimited;
@@ -1601,13 +1625,16 @@ void Renderer::beginScene(){
 #ifdef SCALE_EXPERIMENTAL_RT
     if(rayShader&&!rayFailed&&view.detailBody>=.25)scaledScene=true;
 #endif
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    if(dlssFrame)scaledScene=true;
+#endif
     if(!scaledScene){
         limitedByDriver_=false;
         effectiveResolutionPercent_=graphics_.resolution;
     }
     msActive=false;
     postprocessingUnavailable_=false;
-    const graphicsbackend::TargetKey key{width_,height_,graphics_.resolution,
+    const graphicsbackend::TargetKey key{width_,height_,plan.effectivePercent,
         graphics_.aa,graphics_.bloom,graphics_.occlusion,graphics_.hdr};
     // A previously failed allocation is not retried 60+ times a second.
     // Resizing or changing relevant graphics options allows a fresh attempt.
@@ -1897,6 +1924,11 @@ void Renderer::configureField(unsigned shader){
     glUniform1f(uni(shader,"detailAmount"),std::min(1.0,zoom)*std::array<float,4>{0.f,.55f,1.f,1.25f}[graphics_.detail]);
     glUniform1f(uni(shader,"detailInvBody"),1.0/body);
     glUniform1i(uni(shader,"surfaceQuality"),graphics_.detail);
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    // Pixel jitter is top-down for NGX; GL NDC y is bottom-up.
+    glUniform2f(uni(shader,"temporalJitter"),dlssFrame&&scaledScene?2*dlssJitter[0]/sceneWidth:0,
+        dlssFrame&&scaledScene?-2*dlssJitter[1]/sceneHeight:0);
+#endif
     glUniform1f(uni(shader,"aspect"),float(width_)/height_);
     glUniform1f(uni(shader,"fov"),view.fov);
     glUniform1f(uni(shader,"zNear"),view.near);
@@ -1990,7 +2022,11 @@ void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const 
     state.hasPose=true;
     glBindVertexArray(mesh.vao);
 #ifdef SCALE_EXPERIMENTAL_RT
-    if(rayShader&&!rayFailed&&scaledScene&&view.detailBody>=.25&&view.sun.y>.04&&!cut&&!rayOverlay&&!rayWeapon&&!rayTranslucent&&!mesh.twoSidedLeaf&&emissive<=0)
+    if(rayShader&&!rayFailed&&scaledScene&&view.detailBody>=.25&&view.sun.y>.04
+#ifdef SCALE_EXPERIMENTAL_DLSS
+        &&!dlssFrame
+#endif
+        &&!cut&&!rayOverlay&&!rayWeapon&&!rayTranslucent&&!mesh.twoSidedLeaf&&emissive<=0)
         captureRayMesh(mesh,origin,scale,angle,pitch,gait);
 #endif
     if(mesh.indexBuffer)glDrawElements(Triangles,mesh.vertices,0x1405,nullptr);
@@ -2089,36 +2125,72 @@ void Renderer::title(float x,float y,std::string_view value,Color tint,float sca
         x+=advance;
     }
 }
+#ifdef SCALE_EXPERIMENTAL_DLSS
+bool Renderer::finishDLSS(){
+    if(!dlssFrame||dlssFailed||!scaledScene)return false;
+    const dlssgame::Size in{sceneWidth,sceneHeight},out{width_,height_};
+    std::vector<float> color(dlssgame::pixels(in)*4),depth(dlssgame::pixels(in));
+    glBindFramebuffer(ReadFramebuffer,sceneTarget);
+    glReadPixels(0,0,in.width,in.height,0x1908,Float,color.data());
+    glReadPixels(0,0,in.width,in.height,0x1902,Float,depth.data());
+    if(glGetError()!=0){dlssFailed=true;return false;}
+    dlssgame::flipRows(color,in,4);dlssgame::flipRows(depth,in,1);
+    for(auto& z:depth)z=dlssgame::normalizedDepth(z,view.near,view.far,logarithmicDepth);
+    std::vector<uint16_t> resolved;std::string error;
+    if(!dlssgame::evaluate(color,depth,dlssJitter,resolved,error)){
+        dlssFailed=true;std::cerr<<"!Scale experimental DLSS evaluation failed: "<<error<<"\n";return false;
+    }
+    dlssgame::flipRows(resolved,out,4);
+    if(!dlssTexture)glGenTextures(1,&dlssTexture);
+    glActiveTexture(0x84c5);glBindTexture(Texture,dlssTexture);
+    glTexImage2D(Texture,0,0x881a,out.width,out.height,0,0x1908,0x140b,resolved.data());
+    glTexParameteri(Texture,FilterMin,Linear);glTexParameteri(Texture,FilterMag,Linear);
+    glTexParameteri(Texture,WrapS,Edge);glTexParameteri(Texture,WrapT,Edge);
+    glBindTexture(Texture,0);glActiveTexture(0x84c0);
+    if(glGetError()!=0){dlssFailed=true;return false;}
+    if(!dlssLogged){std::cout<<"!Scale: genuine NGX gameplay evaluation active (per-frame history reset) "<<in.width<<"x"<<in.height<<" -> "<<out.width<<"x"<<out.height<<"\n";dlssLogged=true;}
+    return true;
+}
+#endif
 void Renderer::finishHud() {
     if(scaledScene){
         if(msActive){
             glBindFramebuffer(ReadFramebuffer,msTarget);glBindFramebuffer(DrawFramebuffer,sceneTarget);
             glBlitFramebuffer(0,0,sceneWidth,sceneHeight,0,0,sceneWidth,sceneHeight,0x4000|0x0100,0x2600);
         }
-        bool rayActive=false;
-#ifdef SCALE_EXPERIMENTAL_RT
-        rayActive=finishRayMask();
+        bool rayActive=false,dlssActive=false;
+        unsigned compositedColor=sceneColor;
+#ifdef SCALE_EXPERIMENTAL_DLSS
+        dlssActive=finishDLSS();
+        if(dlssActive)compositedColor=dlssTexture;
 #endif
-        if(rayActive || graphics_.aa || graphics_.bloom || graphics_.occlusion || graphics_.hdr || graphics_.resolution!=100){
+#ifdef SCALE_EXPERIMENTAL_RT
+        // The ray mask is unjittered; do not combine until projections agree.
+#ifdef SCALE_EXPERIMENTAL_DLSS
+        if(!dlssFrame)
+#endif
+            rayActive=finishRayMask();
+#endif
+        if(dlssActive || rayActive || graphics_.aa || graphics_.bloom || graphics_.occlusion || graphics_.hdr || graphics_.resolution!=100){
             glBindFramebuffer(Framebuffer,0);glViewport(0,0,width_,height_);
             glDisable(Depth);glDisable(Blend);glDisable(CullFace);glUseProgram(postProgram);
-            glActiveTexture(0x84c5);glBindTexture(Texture,sceneColor);
+            glActiveTexture(0x84c5);glBindTexture(Texture,compositedColor);
             glUniform1i(uni(postProgram,"scene"),5);
             glUniform1i(uni(postProgram,"rayShadowActive"),rayActive);
             glUniform1i(uni(postProgram,"rayMask"),7);
             glActiveTexture(0x84c6);glBindTexture(Texture,sceneDepth);
             glUniform1i(uni(postProgram,"sceneDepth"),6);
-            glUniform1i(uni(postProgram,"occlusion"),graphics_.occlusion);
+            glUniform1i(uni(postProgram,"occlusion"),dlssActive?0:graphics_.occlusion);
             glUniform1i(uni(postProgram,"logDepth"),logarithmicDepth);
             glUniform1f(uni(postProgram,"nearPlane"),view.near);glUniform1f(uni(postProgram,"farPlane"),view.far);
             glUniform1f(uni(postProgram,"aspect"),double(width_)/height_);glUniform1f(uni(postProgram,"fov"),view.fov);
-            glUniform2f(uni(postProgram,"texel"),1.f/sceneWidth,1.f/sceneHeight);
+            glUniform2f(uni(postProgram,"texel"),1.f/(dlssActive?width_:sceneWidth),1.f/(dlssActive?height_:sceneHeight));
             glUniform2f(uni(postProgram,"outputTexel"),1.f/width_,1.f/height_);
             glUniform1i(uni(postProgram,"hdr"),graphics_.hdr);
             glUniform1i(uni(postProgram,"bloomQuality"),graphics_.bloomQuality);
             glUniform1f(uni(postProgram,"exposure"),std::array<float,5>{.65f,.8f,1.f,1.25f,1.5f}[graphics_.exposure]);
             glUniform1f(uni(postProgram,"bloomThreshold"),std::array<float,5>{.40f,.53f,.66f,.80f,1.f}[graphics_.bloomThreshold]);
-            glUniform1i(uni(postProgram,"aa"),!msActive && graphics_.aa>=2?1:graphics_.aa);glUniform1i(uni(postProgram,"bloom"),graphics_.bloom);
+            glUniform1i(uni(postProgram,"aa"),dlssActive?0:(!msActive && graphics_.aa>=2?1:graphics_.aa));glUniform1i(uni(postProgram,"bloom"),graphics_.bloom);
             glBindVertexArray(hudVao);glDrawArrays(Triangles,0,3);
 #ifdef SCALE_EXPERIMENTAL_RT
             if(rayActive){glActiveTexture(0x84c7);glBindTexture(Texture,0);glActiveTexture(0x84c6);}

@@ -8,6 +8,9 @@
 #include <vector>
 #include <filesystem>
 #include <stdexcept>
+#include <memory>
+#include <cstdlib>
+#include "../../src/dlss-game-bridge.hpp"
 namespace {
 void vkcheck(VkResult r,const char* stage){if(r!=VK_SUCCESS)throw std::runtime_error(std::string(stage)+": "+std::to_string(r));}
 struct Resource{ngxsr::Image image{};VkDeviceMemory memory{};};
@@ -16,10 +19,13 @@ struct Device{
     VkQueue queue{};uint32_t family{};VkCommandPool pool{};VkCommandBuffer cmd{};
     std::array<Resource,4> images{};
     VkBuffer readback{};VkDeviceMemory readMemory{};
+    VkBuffer upload{};VkDeviceMemory uploadMemory{};
     ~Device(){
         if(device){
             vkDeviceWaitIdle(device);
             if(pool)vkDestroyCommandPool(device,pool,nullptr);
+            if(upload)vkDestroyBuffer(device,upload,nullptr);
+            if(uploadMemory)vkFreeMemory(device,uploadMemory,nullptr);
             if(readback)vkDestroyBuffer(device,readback,nullptr);
             if(readMemory)vkFreeMemory(device,readMemory,nullptr);
             for(auto& r:images){
@@ -127,6 +133,24 @@ struct Device{
         vkCmdClearColorImage(cmd,im.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,&c,1,&im.range);
         transition(im,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_GENERAL,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
     }
+    void staging(VkDeviceSize bytes,VkBufferUsageFlags usage,VkBuffer& buffer,VkDeviceMemory& mem){
+        VkBufferCreateInfo c{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};c.size=bytes;c.usage=usage;
+        vkcheck(vkCreateBuffer(device,&c,nullptr,&buffer),"staging buffer");
+        VkMemoryRequirements m{};vkGetBufferMemoryRequirements(device,buffer,&m);
+        VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};a.allocationSize=m.size;a.memoryTypeIndex=memory(m.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        vkcheck(vkAllocateMemory(device,&a,nullptr,&mem),"staging memory");
+        vkcheck(vkBindBufferMemory(device,buffer,mem,0),"staging bind");
+    }
+    void copyInput(unsigned i,VkDeviceSize offset,bool first){
+        auto& im=images[i].image;
+        transition(im,first?VK_IMAGE_LAYOUT_UNDEFINED:VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            first?0:VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,
+            first?VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT:VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkBufferImageCopy copy{};copy.bufferOffset=offset;copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+        copy.imageExtent={im.extent.width,im.extent.height,1};
+        vkCmdCopyBufferToImage(cmd,upload,im.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
+        transition(im,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_GENERAL,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    }
     void readCenter(){
         auto& im=images[3].image;
         VkBufferCreateInfo c{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};c.size=8;c.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -151,6 +175,78 @@ struct Device{
     }
 };
 }
+
+#ifdef SCALE_NGX_GAME_LIBRARY
+namespace dlssgame {
+namespace {
+struct Live{
+    Device d;
+    ngxsr::Session session;
+    Size input{},output{};
+    bool hdr{},first=true;
+    Live(Size requested,bool high):output(requested),hdr(high){
+        const char* project=std::getenv("SCALE_DLSS_PROJECT");
+        const char* data=std::getenv("SCALE_DLSS_DATA");
+        if(!project||!*project||!data||!*data)throw std::runtime_error("DLSS project and data directory required");
+        auto path=std::filesystem::path(data).wstring();
+        NVSDK_NGX_FeatureDiscoveryInfo discovery{};
+        discovery.SDKVersion=NVSDK_NGX_Version_API;discovery.FeatureID=NVSDK_NGX_Feature_SuperSampling;
+        discovery.Identifier.IdentifierType=NVSDK_NGX_Application_Identifier_Type_Project_Id;
+        discovery.Identifier.v.ProjectDesc={project,NVSDK_NGX_ENGINE_TYPE_CUSTOM,"Scale"};
+        discovery.ApplicationDataPath=path.c_str();
+        if(!d.open(discovery))throw std::runtime_error("no NVIDIA Vulkan device");
+        session.open(d.instance,d.physical,d.device,project,path.c_str());
+        ngxsr::Extent out{unsigned(output.width),unsigned(output.height)};
+        auto in=session.recommended(out,NVSDK_NGX_PerfQuality_Value_MaxQuality);
+        input={int(in.width),int(in.height)};
+        if(!valid(input)||input.width>output.width||input.height>output.height)throw std::runtime_error("invalid DLSS input size");
+        d.allocate(0,in,VK_FORMAT_R32G32B32A32_SFLOAT);d.allocate(1,in,VK_FORMAT_R32_SFLOAT);
+        d.allocate(2,in,VK_FORMAT_R16G16_SFLOAT);d.allocate(3,out,VK_FORMAT_R16G16B16A16_SFLOAT);
+        d.staging(pixels(input)*5*sizeof(float),VK_BUFFER_USAGE_TRANSFER_SRC_BIT,d.upload,d.uploadMemory);
+        d.staging(pixels(output)*8,VK_BUFFER_USAGE_TRANSFER_DST_BIT,d.readback,d.readMemory);
+        d.begin();session.create(d.cmd,in,out,NVSDK_NGX_PerfQuality_Value_MaxQuality,hdr);d.submit();
+    }
+    void run(const std::vector<float>& rgba,const std::vector<float>& depth,std::array<float,2> jitter,std::vector<uint16_t>& result){
+        const size_t n=pixels(input);
+        if(rgba.size()!=n*4||depth.size()!=n)throw std::runtime_error("DLSS frame size mismatch");
+        void* map{};vkcheck(vkMapMemory(d.device,d.uploadMemory,0,VK_WHOLE_SIZE,0,&map),"upload map");
+        std::memcpy(map,rgba.data(),n*4*sizeof(float));
+        std::memcpy(static_cast<char*>(map)+n*4*sizeof(float),depth.data(),n*sizeof(float));vkUnmapMemory(d.device,d.uploadMemory);
+        d.begin();d.copyInput(0,0,first);d.copyInput(1,n*4*sizeof(float),first);
+        if(first){d.clear(2,{0,0,0,0});d.clear(3,{0,0,0,0});}
+        // Reset every frame until per-object velocities are available. This
+        // is real single-frame NGX evaluation, not full temporal DLSS quality.
+        ngxsr::Frame f{d.images[0].image,d.images[1].image,d.images[2].image,d.images[3].image,jitter[0],jitter[1],16.667f,true};
+        session.evaluate(d.cmd,f);
+        const auto& im=d.images[3].image;
+        d.transition(im,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkBufferImageCopy copy{};copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={im.extent.width,im.extent.height,1};
+        vkCmdCopyImageToBuffer(d.cmd,im.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,d.readback,1,&copy);
+        d.transition(im,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_IMAGE_LAYOUT_GENERAL,VK_ACCESS_TRANSFER_READ_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+        VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;b.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
+        vkCmdPipelineBarrier(d.cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&b,0,nullptr,0,nullptr);
+        d.submit();first=false;
+        result.resize(pixels(output)*4);
+        vkcheck(vkMapMemory(d.device,d.readMemory,0,VK_WHOLE_SIZE,0,&map),"output map");
+        std::memcpy(result.data(),map,result.size()*sizeof(uint16_t));vkUnmapMemory(d.device,d.readMemory);
+        for(auto x:result)if((x&0x7c00)==0x7c00)throw std::runtime_error("non-finite DLSS output");
+    }
+};
+std::unique_ptr<Live> live;
+}
+bool prepare(Size output,bool hdr,Size& input,std::string& error){
+    try{
+        if(!valid(output))throw std::runtime_error("DLSS output extent unsupported");
+        if(!live||live->output!=output||live->hdr!=hdr){live.reset();live=std::make_unique<Live>(output,hdr);}
+        input=live->input;return true;
+    }catch(const std::exception& e){error=e.what();live.reset();return false;}
+}
+bool evaluate(const std::vector<float>& rgba,const std::vector<float>& depth,std::array<float,2> jitter,std::vector<uint16_t>& output,std::string& error){
+    try{if(!live)throw std::runtime_error("DLSS not initialized");live->run(rgba,depth,jitter,output);return true;}
+    catch(const std::exception& e){error=e.what();live.reset();output.clear();return false;}
+}
+}
+#else
 int main(int argc,char** argv){
     // A caller-provided project GUID and writable SDK data directory are
     // required; never impersonate a registered game.
@@ -175,3 +271,5 @@ int main(int argc,char** argv){
         return 0;
     }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;}
 }
+
+#endif

@@ -57,7 +57,7 @@ public:
     }
     // Call on a recording command buffer, then submit and wait for its fence
     // before evaluate. The caller owns this dependency, not the NGX adapter.
-    void create(VkCommandBuffer cmd,Extent render,Extent display,NVSDK_NGX_PerfQuality_Value mode){
+    void create(VkCommandBuffer cmd,Extent render,Extent display,NVSDK_NGX_PerfQuality_Value mode,bool hdr=true){
         if(!device||!params||!cmd||feature||!render.width||!render.height||render.width>display.width||render.height>display.height)
             throw std::invalid_argument("invalid DLSS feature creation");
         NVSDK_NGX_DLSS_Create_Params p{};
@@ -66,8 +66,8 @@ public:
         p.Feature.InPerfQualityValue=mode;
         // Color is linear HDR; motion in unjittered render-pixel units;
         // regular (non-reversed) normalized depth; NGX auto exposure.
-        p.InFeatureCreateFlags=NVSDK_NGX_DLSS_Feature_Flags_IsHDR|
-            NVSDK_NGX_DLSS_Feature_Flags_MVLowRes|NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
+        p.InFeatureCreateFlags=NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
+        if(hdr)p.InFeatureCreateFlags|=NVSDK_NGX_DLSS_Feature_Flags_IsHDR|NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
         require(NGX_VULKAN_CREATE_DLSS_EXT1(device,cmd,1,1,&feature,params,&p),"DLSS feature creation");
         if(!feature)throw std::runtime_error("NGX returned no feature");
         input=render;output=display;resetNext=true;

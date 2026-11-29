@@ -16,6 +16,7 @@ jobs:
         run: |
           g++ -std=c++20 -O2 tests/temporal-motion-smoke.cpp -o /tmp/temporal && /tmp/temporal
           g++ -std=c++20 -O2 tests/dlss-contract-smoke.cpp -o /tmp/dlss && /tmp/dlss
+          g++ -std=c++20 -O2 tests/dlss-game-frame-smoke.cpp -o /tmp/dlss-game && /tmp/dlss-game
       - name: Compile and validate native ray-query shader and executable
         run: |
           glslangValidator --target-env vulkan1.2 -V experiments/rtx/ray-query.comp -o /tmp/ray.spv
@@ -85,10 +86,10 @@ jobs:
           if-no-files-found: error
   ngx-sdk-compile:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libvulkan-dev
+      - run: sudo apt-get update && sudo apt-get install -y libvulkan-dev libsdl2-dev glslang-tools spirv-tools
       - name: Fetch pinned official NVIDIA SDK headers only
         run: |
           git init /tmp/scale-ngx
@@ -100,3 +101,7 @@ jobs:
         run: g++ -std=c++20 -I/tmp/scale-ngx/include -c tests/ngx-sr-compile.cpp -o /tmp/ngx-sr.o
       - name: Link actual NVIDIA DLSS hardware probe (not executed on CPU CI)
         run: g++ -std=c++20 -O2 -I/tmp/scale-ngx/include experiments/dlss/ngx-proof.cpp /tmp/scale-ngx/lib/Linux_x86_64/libnvsdk_ngx.a -lvulkan -ldl -pthread -o /tmp/ngx-proof
+      - name: Build actual gameplay NGX path
+        run: |
+          SCALE_NGX_SDK=/tmp/scale-ngx sh experiments/rtx/build-game.sh
+          ./scale-frontier-dlss-experimental --version
