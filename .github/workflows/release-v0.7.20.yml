@@ -5,6 +5,7 @@ on:
     branches: [release/v0.7.20-candidate]
     paths:
       - .github/workflows/release-v0.7.20.yml
+      - tools/release_extract.py
   workflow_dispatch:
 
 permissions:
