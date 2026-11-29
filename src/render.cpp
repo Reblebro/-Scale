@@ -43,7 +43,7 @@ using U64=std::uint64_t;
     X(void,TexImage2D,U,I,I,I,I,I,U,U,const void*) X(void,TexImage3D,U,I,I,I,I,I,I,U,U,const void*) \
     X(void,DeleteTextures,I,const U*) X(void,GenFramebuffers,I,U*) X(void,BindFramebuffer,U,U) \
     X(void,DeleteFramebuffers,I,const U*) X(U,CheckFramebufferStatus,U) \
-    X(void,FramebufferTexture2D,U,U,U,U,I) X(void,DrawBuffer,U) X(void,ReadBuffer,U) \
+    X(void,FramebufferTexture2D,U,U,U,U,I) X(void,DrawBuffers,I,const U*) X(void,ClearBufferfv,U,I,const F*) X(void,DrawBuffer,U) X(void,ReadBuffer,U) \
     X(void,GenRenderbuffers,I,U*) X(void,BindRenderbuffer,U,U) X(void,DeleteRenderbuffers,I,const U*) \
     X(void,RenderbufferStorageMultisample,U,I,U,I,I) X(void,RenderbufferStorage,U,U,I,I) X(void,FramebufferRenderbuffer,U,U,U,U) \
     X(void,BlitFramebuffer,I,I,I,I,I,I,I,I,U,U) X(void,ReadPixels,I,I,I,I,U,U,void*) \
@@ -239,6 +239,11 @@ uniform vec3 origin, originRemainder, forward, right, up;
 uniform vec2 rotation,tilt;
 uniform float gait;
 uniform vec2 temporalJitter;
+uniform vec3 oldOrigin,oldForward,oldRight,oldUp;
+uniform vec2 oldRotation,oldTilt;
+uniform float oldScale,oldGait,oldFocal,oldAspect;
+uniform int motionKnown;
+out vec3 oldClip;
 uniform float scale, aspect, zNear, zFar, fov, ambient;
 out vec3 surface,terrainPosition,n,sunlight;
 flat out vec3 tint;
@@ -259,6 +264,15 @@ void main() {
     gl_Position=vec4(dot(surface,right)*fov/aspect,dot(surface,up)*fov,
         (zFar+zNear)/(zFar-zNear)*d-(2*zFar*zNear)/(zFar-zNear),d);
     gl_Position.xy+=temporalJitter*d;
+    oldClip=vec3(0.,0.,-1.);
+    if(motionKnown!=0){
+        vec3 previousLocal=position;
+        previousLocal.z+=oldGait*sign(previousLocal.x)*clamp((.68-previousLocal.y)/.68,0.,1.);
+        mat3 r=mat3(oldRotation.x,0,-oldRotation.y,0,1,0,oldRotation.y,0,oldRotation.x);
+        mat3 t=mat3(1,0,0,0,oldTilt.x,-oldTilt.y,0,oldTilt.y,oldTilt.x);
+        vec3 p=oldOrigin+r*t*previousLocal*oldScale;
+        oldClip=vec3(dot(p,oldRight)*oldFocal/oldAspect,dot(p,oldUp)*oldFocal,dot(p,oldForward));
+    }
     n=rot*incline*normal; tint=shade; skinTint=shade; tex=uv; layer=int(material);
     float sun=max(dot(n,fieldSun),0.0);
     vec3 bounce=mix(vec3(0.68,0.59,0.51),vec3(0.80,0.88,0.98),0.5+0.5*n.y);
@@ -302,7 +316,11 @@ uniform vec3 fieldSun;
 #ifdef LOG_DEPTH
 uniform float depthNear,depthNormalization;
 #endif
-out vec4 pixel;
+layout(location=0) out vec4 pixel;
+layout(location=1) out vec4 velocity;
+in vec3 oldClip;
+uniform vec2 motionExtent,temporalJitter;
+uniform int motionKnown,motionOverlay;
 // The noise is a volume in world units. A newly cut wall samples the same
 // folded beds as its floor and neighboring chunks, at every mesh resolution.
 vec3 groundColor(vec3 p,vec3 normal,out float relief){
@@ -452,6 +470,14 @@ void main() {
 #ifdef LOG_DEPTH
     gl_FragDepth=clamp(log2(max(distanceToEye/depthNear,1.0))*depthNormalization,0.0,1.0);
 #endif
+    velocity=vec4(0.,0.,0.,1.);
+    if(motionOverlay==0){
+        if(motionKnown!=0&&oldClip.z>0.000001){
+            vec2 curr=gl_FragCoord.xy/motionExtent*2.-1.-temporalJitter;
+            vec2 mv=(oldClip.xy/oldClip.z-curr)*motionExtent*.5*vec2(1.,-1.);
+            if(all(lessThan(abs(mv),motionExtent*4.)))velocity=vec4(mv,1.,1.);
+        }
+    }else velocity.z=1.;
     if(distanceToEye>=fog){pixel=vec4(sky+canopyAir(normalize(surface),45.0),1);return;}
     // Dedicated first-person artwork materials. Only the rifle uses these
     // layers; they do not alter the world atlas or the environmental shaders.
@@ -1281,13 +1307,22 @@ std::shared_ptr<const std::vector<float>> rayCache(const Geometry& data,const st
 }
 }
 #endif
+#ifdef SCALE_EXPERIMENTAL_DLSS
+namespace {std::uint64_t nextMotionId=0;}
+#endif
 Mesh::Mesh(Mesh&& other) noexcept:vao(std::exchange(other.vao,0)),buffer(std::exchange(other.buffer,0)),indexBuffer(std::exchange(other.indexBuffer,0)),vertices(other.vertices),localSphere(other.localSphere),terrainSurface(other.terrainSurface),twoSidedLeaf(other.twoSidedLeaf) {
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    motionId=std::exchange(other.motionId,0);
+#endif
 #ifdef SCALE_EXPERIMENTAL_RT
     rayPositions=std::move(other.rayPositions);
 #endif
 }
 Mesh& Mesh::operator=(Mesh&& other) noexcept {
     if(this!=&other){ clear();vao=std::exchange(other.vao,0);buffer=std::exchange(other.buffer,0);indexBuffer=std::exchange(other.indexBuffer,0);vertices=other.vertices;localSphere=other.localSphere;other.localSphere={};terrainSurface=other.terrainSurface;twoSidedLeaf=other.twoSidedLeaf;
+#ifdef SCALE_EXPERIMENTAL_DLSS
+        motionId=std::exchange(other.motionId,0);
+#endif
 #ifdef SCALE_EXPERIMENTAL_RT
         rayPositions=std::move(other.rayPositions);
 #endif
@@ -1296,6 +1331,9 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
 }
 Mesh::~Mesh(){clear();}
 void Mesh::clear() {
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    motionId=0;
+#endif
 #ifdef SCALE_EXPERIMENTAL_RT
     rayPositions.reset();
 #endif
@@ -1330,6 +1368,9 @@ void Mesh::uploadTerrain(Geometry& data){
     terrainSurface=true;
 }
 void Mesh::upload(const Geometry& data,bool stream) {
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    motionId=++nextMotionId;
+#endif
 #ifdef SCALE_EXPERIMENTAL_RT
     rayPositions.reset();rayPositions=rayCache(data);
 #endif
@@ -1348,6 +1389,9 @@ void Mesh::upload(const Geometry& data,bool stream) {
 }
 
 void Mesh::uploadIndexed(const Geometry& data,const std::vector<unsigned>& indices){
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    motionId=++nextMotionId;
+#endif
 #ifdef SCALE_EXPERIMENTAL_RT
     rayPositions.reset();rayPositions=rayCache(data,&indices);
 #endif
@@ -1546,6 +1590,7 @@ Renderer::Renderer(const std::filesystem::path& assets) {
 Renderer::~Renderer() {
 #ifdef SCALE_EXPERIMENTAL_DLSS
     if(dlssTexture)glDeleteTextures(1,&dlssTexture);
+    if(dlssVelocity)glDeleteTextures(1,&dlssVelocity);
 #endif
 #ifdef SCALE_EXPERIMENTAL_RT
     if(rayMask)glDeleteTextures(1,&rayMask);
@@ -1626,6 +1671,7 @@ void Renderer::beginScene(){
     if(rayShader&&!rayFailed&&view.detailBody>=.25)scaledScene=true;
 #endif
 #ifdef SCALE_EXPERIMENTAL_DLSS
+    if(dlssMotionTest){dlssFrame=true;dlssJitter={};}
     if(dlssFrame)scaledScene=true;
 #endif
     if(!scaledScene){
@@ -1681,7 +1727,11 @@ void Renderer::beginScene(){
         sceneWidth=width;sceneHeight=height;sceneHDR=graphics_.hdr;
     }
     failedTargets_.reset();
-    const int samples=plan.samples;
+    const int samples=
+#ifdef SCALE_EXPERIMENTAL_DLSS
+        dlssFrame?1:
+#endif
+        plan.samples;
     if(samples>1 && !failedMsTargets_.blocked(key)){
         if(!msTarget){glGenFramebuffers(1,&msTarget);glGenRenderbuffers(1,&msColor);glGenRenderbuffers(1,&msDepth);}
         glBindFramebuffer(Framebuffer,msTarget);
@@ -1705,6 +1755,29 @@ void Renderer::beginScene(){
             glBindFramebuffer(Framebuffer,sceneTarget);
         }else failedMsTargets_.reset();
     }
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    if(dlssFrame){
+        glBindFramebuffer(Framebuffer,sceneTarget);
+        if(!dlssVelocity)glGenTextures(1,&dlssVelocity);
+        if(velocityWidth!=width||velocityHeight!=height){
+            glBindTexture(Texture,dlssVelocity);
+            glTexImage2D(Texture,0,0x8814,width,height,0,0x1908,Float,nullptr);
+            glTexParameteri(Texture,FilterMin,0x2600);glTexParameteri(Texture,FilterMag,0x2600);
+            glBindTexture(Texture,0);velocityWidth=width;velocityHeight=height;
+        }
+        glFramebufferTexture2D(Framebuffer,ColorAttachment+1,Texture,dlssVelocity,0);
+        if(glCheckFramebufferStatus(Framebuffer)!=Complete){
+            dlssFailed=true;dlssFrame=false;
+            glFramebufferTexture2D(Framebuffer,ColorAttachment+1,Texture,0,0);
+        }else{
+            const U targets[]={ColorAttachment,ColorAttachment+1};glDrawBuffers(2,targets);
+        }
+    }else{
+        glBindFramebuffer(Framebuffer,sceneTarget);
+        glDrawBuffer(ColorAttachment);
+        if(msActive)glBindFramebuffer(Framebuffer,msTarget);
+    }
+#endif
     glViewport(0,0,width,height);
 }
 
@@ -1732,6 +1805,16 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
     canopyActive=false;creatureActive=false;
     beginScene();glClearColor(v.sky.r,v.sky.g,v.sky.b,1);
     glClear(0x4000|0x0100);glEnable(Depth);glDisable(Blend);
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    if(dlssFrame&&scaledScene){
+        const F zero[]={0,0,1,1};glClearBufferfv(0x1800,1,zero);
+        auto now=std::chrono::steady_clock::now();
+        dlssDelta=std::clamp(float(std::chrono::duration<double,std::milli>(now-dlssLast).count()),1.f,500.f);dlssLast=now;
+        dlssCurrent={{v.camera,v.forward,v.right,v.up,v.fov,v.near},{sceneWidth,sceneHeight},{width,height},dlssPrevious.frame+1,0,0,v.detailBody,false};
+        dlssReset=!dlssHistoryValid||temporal::reset(dlssPrevious,dlssCurrent)||dlssDelta>=500;
+        dlssHistory.begin();
+    }else{dlssHistory.clear();dlssHistoryValid=false;}
+#endif
     glActiveTexture(0x84c3);glBindTexture(0x806f,geology);
     glActiveTexture(0x84c2);glBindTexture(Texture,northAtlas?northAtlas:font);
     glActiveTexture(0x84c0);glBindTexture(Layers,atlas);
@@ -1894,7 +1977,13 @@ void Renderer::drawSky(){
     uvec(skyProgram,"right",view.right);
     uvec(skyProgram,"up",view.up);
     uvec(skyProgram,"sky",{view.sky.r,view.sky.g,view.sky.b});
+    #ifdef SCALE_EXPERIMENTAL_DLSS
+    if(dlssFrame&&scaledScene)glDrawBuffer(ColorAttachment);
+    #endif
     glDrawArrays(Triangles,0,3);
+    #ifdef SCALE_EXPERIMENTAL_DLSS
+    if(dlssFrame&&scaledScene){const U targets[]={ColorAttachment,ColorAttachment+1};glDrawBuffers(2,targets);}
+    #endif
     glDepthFunc(0x0201);
     glDepthMask(1);
     activeField=0;
@@ -2019,6 +2108,24 @@ void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const 
             state.cut=*cut;
         }
     }
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    if(dlssFrame&&scaledScene){
+        bool overlay=rayWeapon||rayOverlay||rayTranslucent;
+        const auto* old=overlay?nullptr:dlssHistory.observe(mesh.motionId,{origin,scale,angle,pitch,gait});
+        glUniform1i(uni(shader,"motionOverlay"),overlay);
+        glUniform1i(uni(shader,"motionKnown"),old&&!dlssReset);
+        glUniform2f(uni(shader,"motionExtent"),sceneWidth,sceneHeight);
+        if(old&&!dlssReset){
+            const auto& c=dlssPrevious.camera;
+            uvec(shader,"oldOrigin",old->origin-c.eye);
+            uvec(shader,"oldForward",c.forward);uvec(shader,"oldRight",c.right);uvec(shader,"oldUp",c.up);
+            glUniform2f(uni(shader,"oldRotation"),std::cos(old->yaw),std::sin(old->yaw));
+            glUniform2f(uni(shader,"oldTilt"),std::cos(old->pitch),std::sin(old->pitch));
+            glUniform1f(uni(shader,"oldScale"),old->scale);glUniform1f(uni(shader,"oldGait"),old->gait);
+            glUniform1f(uni(shader,"oldFocal"),c.focal);glUniform1f(uni(shader,"oldAspect"),double(dlssPrevious.output.width)/dlssPrevious.output.height);
+        }
+    }else glUniform1i(uni(shader,"motionKnown"),0);
+#endif
     state.hasPose=true;
     glBindVertexArray(mesh.vao);
 #ifdef SCALE_EXPERIMENTAL_RT
@@ -2126,8 +2233,25 @@ void Renderer::title(float x,float y,std::string_view value,Color tint,float sca
     }
 }
 #ifdef SCALE_EXPERIMENTAL_DLSS
+std::vector<float> Renderer::readDLSSMotion(bool& reset){
+    const dlssgame::Size in{sceneWidth,sceneHeight};
+    std::vector<float> raw(dlssgame::pixels(in)*4),motion(dlssgame::pixels(in)*2);
+    glBindFramebuffer(ReadFramebuffer,sceneTarget);glReadBuffer(ColorAttachment+1);
+    glReadPixels(0,0,in.width,in.height,0x1908,Float,raw.data());glReadBuffer(ColorAttachment);
+    dlssgame::flipRows(raw,in,4);
+    size_t invalid=0;
+    for(size_t i=0;i<dlssgame::pixels(in);++i){
+        if(raw[4*i+2]<.5f||!std::isfinite(raw[4*i])||!std::isfinite(raw[4*i+1])){++invalid;continue;}
+        motion[2*i]=raw[4*i];motion[2*i+1]=raw[4*i+1];
+    }
+    // Large unknown regions (streaming, mesh deformation) invalidate history.
+    // Small disoccluded regions retain zero velocity; not a full deformation solution.
+    reset=dlssReset||dlssHistory.finish()||invalid>dlssgame::pixels(in)/20;
+    dlssPrevious=dlssCurrent;dlssHistoryValid=true;
+    return motion;
+}
 bool Renderer::finishDLSS(){
-    if(!dlssFrame||dlssFailed||!scaledScene)return false;
+    if(!dlssFrame||dlssFailed||!scaledScene||dlssMotionTest)return false;
     const dlssgame::Size in{sceneWidth,sceneHeight},out{width_,height_};
     std::vector<float> color(dlssgame::pixels(in)*4),depth(dlssgame::pixels(in));
     glBindFramebuffer(ReadFramebuffer,sceneTarget);
@@ -2137,7 +2261,8 @@ bool Renderer::finishDLSS(){
     dlssgame::flipRows(color,in,4);dlssgame::flipRows(depth,in,1);
     for(auto& z:depth)z=dlssgame::normalizedDepth(z,view.near,view.far,logarithmicDepth);
     std::vector<uint16_t> resolved;std::string error;
-    if(!dlssgame::evaluate(color,depth,dlssJitter,resolved,error)){
+    bool reset=false;auto motion=readDLSSMotion(reset);
+    if(!dlssgame::evaluate(color,depth,motion,dlssJitter,reset,dlssDelta,resolved,error)){
         dlssFailed=true;std::cerr<<"!Scale experimental DLSS evaluation failed: "<<error<<"\n";return false;
     }
     dlssgame::flipRows(resolved,out,4);
@@ -2148,7 +2273,7 @@ bool Renderer::finishDLSS(){
     glTexParameteri(Texture,WrapS,Edge);glTexParameteri(Texture,WrapT,Edge);
     glBindTexture(Texture,0);glActiveTexture(0x84c0);
     if(glGetError()!=0){dlssFailed=true;return false;}
-    if(!dlssLogged){std::cout<<"!Scale: genuine NGX gameplay evaluation active (per-frame history reset) "<<in.width<<"x"<<in.height<<" -> "<<out.width<<"x"<<out.height<<"\n";dlssLogged=true;}
+    if(!dlssLogged){std::cout<<"!Scale: genuine NGX gameplay evaluation active (motion history candidate) "<<in.width<<"x"<<in.height<<" -> "<<out.width<<"x"<<out.height<<"\n";dlssLogged=true;}
     return true;
 }
 #endif

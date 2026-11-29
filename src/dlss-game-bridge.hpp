@@ -24,5 +24,6 @@ inline float normalizedDepth(float value,double nearPlane,double farPlane,bool l
 }
 bool prepare(Size output,bool hdr,Size& input,std::string& error);
 bool evaluate(const std::vector<float>& rgba,const std::vector<float>& depth,
-              std::array<float,2> jitter,std::vector<std::uint16_t>& output,std::string& error);
+              const std::vector<float>& motion,std::array<float,2> jitter,bool reset,float deltaMs,
+              std::vector<std::uint16_t>& output,std::string& error);
 }

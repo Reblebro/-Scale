@@ -201,22 +201,22 @@ struct Live{
         input={int(in.width),int(in.height)};
         if(!valid(input)||input.width>output.width||input.height>output.height)throw std::runtime_error("invalid DLSS input size");
         d.allocate(0,in,VK_FORMAT_R32G32B32A32_SFLOAT);d.allocate(1,in,VK_FORMAT_R32_SFLOAT);
-        d.allocate(2,in,VK_FORMAT_R16G16_SFLOAT);d.allocate(3,out,VK_FORMAT_R16G16B16A16_SFLOAT);
-        d.staging(pixels(input)*5*sizeof(float),VK_BUFFER_USAGE_TRANSFER_SRC_BIT,d.upload,d.uploadMemory);
+        d.allocate(2,in,VK_FORMAT_R32G32_SFLOAT);d.allocate(3,out,VK_FORMAT_R16G16B16A16_SFLOAT);
+        d.staging(pixels(input)*7*sizeof(float),VK_BUFFER_USAGE_TRANSFER_SRC_BIT,d.upload,d.uploadMemory);
         d.staging(pixels(output)*8,VK_BUFFER_USAGE_TRANSFER_DST_BIT,d.readback,d.readMemory);
         d.begin();session.create(d.cmd,in,out,NVSDK_NGX_PerfQuality_Value_MaxQuality,hdr);d.submit();
     }
-    void run(const std::vector<float>& rgba,const std::vector<float>& depth,std::array<float,2> jitter,std::vector<uint16_t>& result){
+    void run(const std::vector<float>& rgba,const std::vector<float>& depth,const std::vector<float>& motion,std::array<float,2> jitter,bool reset,float deltaMs,std::vector<uint16_t>& result){
         const size_t n=pixels(input);
-        if(rgba.size()!=n*4||depth.size()!=n)throw std::runtime_error("DLSS frame size mismatch");
+        if(rgba.size()!=n*4||depth.size()!=n||motion.size()!=n*2)throw std::runtime_error("DLSS frame size mismatch");
         void* map{};vkcheck(vkMapMemory(d.device,d.uploadMemory,0,VK_WHOLE_SIZE,0,&map),"upload map");
         std::memcpy(map,rgba.data(),n*4*sizeof(float));
-        std::memcpy(static_cast<char*>(map)+n*4*sizeof(float),depth.data(),n*sizeof(float));vkUnmapMemory(d.device,d.uploadMemory);
+        std::memcpy(static_cast<char*>(map)+n*4*sizeof(float),depth.data(),n*sizeof(float));
+        std::memcpy(static_cast<char*>(map)+n*5*sizeof(float),motion.data(),n*2*sizeof(float));vkUnmapMemory(d.device,d.uploadMemory);
         d.begin();d.copyInput(0,0,first);d.copyInput(1,n*4*sizeof(float),first);
-        if(first){d.clear(2,{0,0,0,0});d.clear(3,{0,0,0,0});}
-        // Reset every frame until per-object velocities are available. This
-        // is real single-frame NGX evaluation, not full temporal DLSS quality.
-        ngxsr::Frame f{d.images[0].image,d.images[1].image,d.images[2].image,d.images[3].image,jitter[0],jitter[1],16.667f,true};
+        d.copyInput(2,n*5*sizeof(float),first);
+        if(first)d.clear(3,{0,0,0,0});
+        ngxsr::Frame f{d.images[0].image,d.images[1].image,d.images[2].image,d.images[3].image,jitter[0],jitter[1],deltaMs,first||reset};
         session.evaluate(d.cmd,f);
         const auto& im=d.images[3].image;
         d.transition(im,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
@@ -241,8 +241,8 @@ bool prepare(Size output,bool hdr,Size& input,std::string& error){
         input=live->input;return true;
     }catch(const std::exception& e){error=e.what();live.reset();return false;}
 }
-bool evaluate(const std::vector<float>& rgba,const std::vector<float>& depth,std::array<float,2> jitter,std::vector<uint16_t>& output,std::string& error){
-    try{if(!live)throw std::runtime_error("DLSS not initialized");live->run(rgba,depth,jitter,output);return true;}
+bool evaluate(const std::vector<float>& rgba,const std::vector<float>& depth,const std::vector<float>& motion,std::array<float,2> jitter,bool reset,float deltaMs,std::vector<uint16_t>& output,std::string& error){
+    try{if(!live)throw std::runtime_error("DLSS not initialized");live->run(rgba,depth,motion,jitter,reset,deltaMs,output);return true;}
     catch(const std::exception& e){error=e.what();live.reset();output.clear();return false;}
 }
 }

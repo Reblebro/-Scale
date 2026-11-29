@@ -4,6 +4,9 @@
 #include "view-visibility.hpp"
 #ifdef SCALE_EXPERIMENTAL_DLSS
 #include "dlss-game-bridge.hpp"
+#include "dlss-motion-history.hpp"
+#include "temporal-motion.hpp"
+#include <chrono>
 #endif
 #include <filesystem>
 #include <string_view>
@@ -34,6 +37,9 @@ struct Mesh {
     bool terrainSurface{},twoSidedLeaf{};
 #ifdef SCALE_EXPERIMENTAL_RT
     std::shared_ptr<const std::vector<float>> rayPositions;
+#endif
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    std::uint64_t motionId{};
 #endif
     Mesh()=default;
     Mesh(const Mesh&)=delete;
@@ -103,6 +109,14 @@ class Renderer {
     unsigned dlssTexture{},dlssFrameId{};
     std::array<float,2> dlssJitter{};
     bool finishDLSS();
+    unsigned dlssVelocity{};
+    int velocityWidth{},velocityHeight{};
+    dlssmotion::History dlssHistory;
+    temporal::Frame dlssPrevious{},dlssCurrent{};
+    std::chrono::steady_clock::time_point dlssLast{};
+    bool dlssReset=true,dlssMotionTest=false,dlssHistoryValid=false;
+    float dlssDelta=16.667f;
+    std::vector<float> readDLSSMotion(bool& reset);
 #endif
 #ifdef SCALE_EXPERIMENTAL_RT
     rtbridge::Request rayFrame;
@@ -151,6 +165,10 @@ class Renderer {
     std::size_t frameIndex{};
     void glyph(float x,float y,float w,float h,int character,Color tint,bool menu=false);
 public:
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    void experimentalMotionTest(bool enabled){dlssMotionTest=enabled;dlssHistory.clear();dlssHistoryValid=false;}
+    std::vector<float> experimentalMotionPixels(bool& reset){return readDLSSMotion(reset);}
+#endif
 #ifdef SCALE_EXPERIMENTAL_RT
     void experimentalRayEnabled(bool enabled){rayEnabled=enabled;}
     void experimentalRayCaptureOverlay(bool value){rayWeapon=value;}

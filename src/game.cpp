@@ -3387,6 +3387,26 @@ void Game::previewRay(const std::filesystem::path& path){
     if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits())
         throw std::runtime_error("RT did not reach real gameplay");
     std::cout<<"PASS: real gameplay ray-shadow composite\n";
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    renderer.experimentalRayEnabled(false);
+    renderer.experimentalMotionTest(true);
+    renderer.graphics().resolution=50;
+    v.camera={0,2,-5};
+    auto motionFrame=[&](Vec shift){
+        renderer.start(v,640,360);renderer.faceCulling(false);renderer.draw(f);renderer.draw(w,shift);
+        bool reset=false;auto mv=renderer.experimentalMotionPixels(reset);
+        renderer.finishHud();return std::pair{std::move(mv),reset};
+    };
+    auto first=motionFrame({});if(!first.second)throw std::runtime_error("first motion frame did not reset");
+    auto stable=motionFrame({});if(stable.second)throw std::runtime_error("stable motion history reset");
+    v.camera.x=.1;
+    auto moving=motionFrame({.1,0,0});
+    size_t positive=0,zero=0;
+    for(size_t i=0;i<moving.first.size();i+=2){positive+=moving.first[i]>.1f;zero+=std::abs(moving.first[i])<.001f;}
+    if(moving.second||!positive||!zero)throw std::runtime_error("camera and object motion did not separate");
+    std::cout<<"PASS live motion attachment: camera-moving pixels="<<positive<<" zero pixels="<<zero<<"\n";
+    renderer.experimentalMotionTest(false);
+#endif
 }
 #endif
 void Game::previewGraphics(const std::filesystem::path& path){
