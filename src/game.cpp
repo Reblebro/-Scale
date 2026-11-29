@@ -2579,7 +2579,11 @@ void Game::drawSettings(float s){
     menuFrame(renderer,x,y,w,h,s,settingsPage==1?"Settings":settingsPage==3?"Graphics":"Keybinds");
     renderer.text(x+w-124*s,y+13*s,"[ ESC Back ]",menuMuted,0.72f*s);
     if(settingsPage==3){
-        constexpr std::array<const char*,GraphicsOptions::Count> names={"3D resolution / supersampling","Antialiasing","Bloom","Canopy shadows","God rays","Render distance","Microscopic texture detail","Foliage sprigs","VSync","FPS limit","Ambient occlusion","Shadow distance","Anisotropic filtering","Shadow filtering","Filmic tone mapping","Exposure (filmic)","Bloom threshold","Bloom quality","Rendering API (on restart)"};
+        constexpr std::array<const char*,GraphicsOptions::Count> names={"3D resolution / supersampling","Antialiasing","Bloom","Canopy shadows","God rays","Render distance","Microscopic texture detail","Foliage sprigs","VSync","FPS limit","Ambient occlusion","Shadow distance","Anisotropic filtering","Shadow filtering","Filmic tone mapping","Exposure (filmic)","Bloom threshold","Bloom quality","Rendering API (on restart)"
+#ifdef SCALE_EXPERIMENTAL_RT
+        ,"RTX ray-traced shadows"
+#endif
+        };
         const int first=std::clamp(graphicsRow-11,0,GraphicsOptions::Count-12);
         for(int i=first;i<first+12;i++){
             const float row=y+(61+(i-first)*34)*s;
@@ -3383,7 +3387,20 @@ void Game::previewRay(const std::filesystem::path& path){
         renderer.finishHud();renderer.settle();
         renderer.screenshot(path.string()+suffix);
     };
-    scene(false,"-fixture-off.ppm");scene(true,"-fixture-on.ppm");
+    // Exercise the actual user option, rather than only the diagnostic override.
+    renderer.graphics().adjust(19,-1);
+    scene(true,"-fixture-off.ppm");
+    if(renderer.experimentalRayActive()||renderer.graphicsLabel(19)!="Off")throw std::runtime_error("RTX setting did not disable rendering");
+    renderer.graphics().adjust(19,1);
+    scene(true,"-fixture-on.ppm");
+    if(renderer.graphicsLabel(19)!="Active")throw std::runtime_error("RTX menu status not active");
+    const auto settingsPath=std::filesystem::path(path.string()+"-graphics.txt");
+    renderer.graphics().adjust(19,-1);renderer.graphics().save(settingsPath);
+    GraphicsOptions restored;restored.load(settingsPath);
+    if(restored.rtxShadows!=0)throw std::runtime_error("RTX setting did not persist");
+    restored.preset(3);if(restored.rtxShadows!=0)throw std::runtime_error("preset changed RTX setting");
+    std::filesystem::remove(settingsPath);renderer.graphics().adjust(19,1);
+    std::cout<<"PASS actual RTX graphics setting off/on, status and persistence\n";
     if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits()||!renderer.experimentalRayOccluded())
         throw std::runtime_error("RT fixture did not composite shadow data");
     std::cout<<"RT fixture hits="<<renderer.experimentalRayHits()<<" shadow="<<renderer.experimentalRayOccluded()<<"\n";

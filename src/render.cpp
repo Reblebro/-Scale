@@ -1424,8 +1424,20 @@ constexpr std::array<int GraphicsOptions::*,GraphicsOptions::Count> options={
     &GraphicsOptions::shadows,&GraphicsOptions::rays,&GraphicsOptions::distance,
     &GraphicsOptions::detail,&GraphicsOptions::foliage,&GraphicsOptions::vsync,&GraphicsOptions::fps,
     &GraphicsOptions::occlusion,&GraphicsOptions::shadowRange,&GraphicsOptions::anisotropy,
-    &GraphicsOptions::shadowFilter,&GraphicsOptions::hdr,&GraphicsOptions::exposure,&GraphicsOptions::bloomThreshold,&GraphicsOptions::bloomQuality, &GraphicsOptions::backend};
-constexpr std::array<int,GraphicsOptions::Count> low={25,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},high={200,5,3,5,4,3,3,3,1,4,4,3,4,3,1,4,4,2,3};
+    &GraphicsOptions::shadowFilter,&GraphicsOptions::hdr,&GraphicsOptions::exposure,&GraphicsOptions::bloomThreshold,&GraphicsOptions::bloomQuality, &GraphicsOptions::backend
+#ifdef SCALE_EXPERIMENTAL_RT
+    ,&GraphicsOptions::rtxShadows
+#endif
+};
+constexpr std::array<int,GraphicsOptions::Count> low={25,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+#ifdef SCALE_EXPERIMENTAL_RT
+    ,0
+#endif
+},high={200,5,3,5,4,3,3,3,1,4,4,3,4,3,1,4,4,2,3
+#ifdef SCALE_EXPERIMENTAL_RT
+    ,1
+#endif
+};
 constexpr std::array<const char*,4> quality={"Off","Low","Standard","High"};
 }
 int GraphicsOptions::value(int row) const{return this->*options.at(row);}
@@ -1455,14 +1467,23 @@ std::string GraphicsOptions::label(int row) const{
         case 17:return std::array<const char*,3>{"Low","Standard","High"}[v];
         case 18:return std::array<const char*,4>{
             "OpenGL 3.3","Vulkan/Zink","DX11 (preview)","DX12 (preview)"}[v];
+#ifdef SCALE_EXPERIMENTAL_RT
+        case 19:return v?"On":"Off";
+#endif
     }
     return {};
 }
 void GraphicsOptions::preset(int level){
     // Presets affect picture quality, never the requested rendering API.
     const int savedBackend=backend;
+#ifdef SCALE_EXPERIMENTAL_RT
+    const int savedRTX=rtxShadows;
+#endif
     *this=GraphicsOptions{};
     backend=savedBackend;
+#ifdef SCALE_EXPERIMENTAL_RT
+    rtxShadows=savedRTX;
+#endif
     if(level==0){resolution=70;shadows=1;rays=0;distance=1;detail=1;foliage=1;fps=1;shadowRange=1;shadowFilter=0;}
     if(level==2){aa=1;bloom=1;occlusion=1;shadows=3;rays=2;detail=3;anisotropy=3;shadowFilter=2;fps=3;}
     if(level==3){resolution=100;aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=3;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;fps=3;}
@@ -1471,10 +1492,13 @@ void GraphicsOptions::load(const std::filesystem::path& file){
     std::ifstream input(file);std::string magic;int version=0;
     if(!(input>>magic>>version) || magic!="SCALE_GRAPHICS" || (version!=1 && version!=2 && version!=3 && version!=4))return;
     GraphicsOptions candidate;
-    for(int i=0;i<(version==1?12:version==2?18:Count);i++){
+    for(int i=0;i<(version==1?12:version==2?18:BaseCount);i++){
         int v;if(!(input>>v))return;
         candidate.*options[i]=std::clamp(v,low[i],high[i]);
     }
+    #ifdef SCALE_EXPERIMENTAL_RT
+    if(version==4){std::string extension;int value;if(input>>extension>>value && extension=="RTX_SHADOWS")candidate.rtxShadows=std::clamp(value,0,1);}
+    #endif
     *this=candidate;
 }
 void GraphicsOptions::save(const std::filesystem::path& file) const{
@@ -1483,7 +1507,11 @@ void GraphicsOptions::save(const std::filesystem::path& file) const{
     if(error)return;
     auto temp=file;temp+=".tmp";
     std::ofstream out(temp,std::ios::trunc);
-    out<<"SCALE_GRAPHICS 4\n";for(int i=0;i<Count;i++)out<<value(i)<<' ';out<<'\n';out.close();
+    out<<"SCALE_GRAPHICS 4\n";for(int i=0;i<BaseCount;i++)out<<value(i)<<' ';out<<'\n';
+#ifdef SCALE_EXPERIMENTAL_RT
+    out<<"RTX_SHADOWS "<<rtxShadows<<'\n';
+#endif
+    out.close();
     if(out){std::filesystem::rename(temp,file,error);if(error)std::filesystem::remove(temp,error);}
 }
 
@@ -1637,6 +1665,14 @@ bool View::sees(Box bounds,double aspect,double distance) const{
 
 std::string Renderer::graphicsLabel(int row) const{
     const auto label=graphics_.label(row);
+#ifdef SCALE_EXPERIMENTAL_RT
+    if(row==19){
+        if(!graphics_.rtxShadows)return "Off";
+        if(!std::getenv("SCALE_RT_SHADER"))return "No shader";
+        if(rayFailed)return "GL fallback";
+        return rayComposited?"Active":"On (idle)";
+    }
+#endif
     if(row==1 && graphics_.aa>=2){
         const int desired=graphics_.aa==2?2:graphics_.aa==4?8:4;
         const int actual=activeSamples();
@@ -1817,7 +1853,7 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
     }
     view=v;width_=width;height_=height;hud.clear();
 #ifdef SCALE_EXPERIMENTAL_RT
-    rayShader=rayEnabled?std::getenv("SCALE_RT_SHADER"):nullptr;
+    rayShader=rayEnabled&&graphics_.rtxShadows?std::getenv("SCALE_RT_SHADER"):nullptr;
     rayFrame.vertices.clear();rayFrame.ends.clear();rayFrame.transforms.clear();rayOverlay=false;rayWeapon=false;rayTranslucent=false;rayComposited=false;rayHits=rayOccluded=0;
     rayUnit=rtbridge::supportedScale(v.detailBody)?rtbridge::sceneUnit(v.detailBody):1.;
     rayAnchor=rtbridge::sceneAnchor(v.camera,rayUnit);

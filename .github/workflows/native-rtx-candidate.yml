@@ -64,6 +64,8 @@ jobs:
           export LIBGL_ALWAYS_SOFTWARE=1
           xvfb-run -a ./scale-frontier-rt-experimental --preview-rt /tmp/rt --no-save 2>&1 | tee /tmp/rt.log
           grep -F 'PASS: real gameplay ray-shadow composite' /tmp/rt.log
+          grep -F 'PASS actual RTX graphics setting' /tmp/rt.log
+          grep -F 'PASS streamed micro terrain ray trace:' /tmp/rt.log
           python3 tests/check-rt-preview.py /tmp/rt-fixture-off.ppm /tmp/rt-fixture-on.ppm
           for tier in 1 2 4 8; do python3 tests/check-rt-preview.py /tmp/rt-micro-$tier-off.ppm /tmp/rt-micro-$tier-on.ppm; done
       - uses: actions/upload-artifact@v4

@@ -76,7 +76,13 @@ struct View {
 struct GraphicsOptions {
     int resolution=100, aa=0, bloom=0, shadows=2, rays=2, distance=2, detail=2, foliage=2, vsync=1, fps=3, occlusion=0, shadowRange=2, anisotropy=0, shadowFilter=1, hdr=0, exposure=2, bloomThreshold=2, bloomQuality=1, backend=0; // requested: 0 OpenGL, 1 Vulkan/Zink, 2 Direct3D 11, 3 Direct3D 12 (requires restart; fallback while incomplete)
     bool operator==(const GraphicsOptions&) const=default;
-    static constexpr int Count=19;
+    static constexpr int BaseCount=19;
+#ifdef SCALE_EXPERIMENTAL_RT
+    int rtxShadows=1; // only available in the separate RTX build
+    static constexpr int Count=20;
+#else
+    static constexpr int Count=BaseCount;
+#endif
     int value(int row) const;
     void adjust(int row,int direction);
     void preset(int level);
