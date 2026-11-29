@@ -1,4 +1,4 @@
-# !Scale gamepad controls | Xbox and PS5 DualSense (v0.8.19)
+# !Scale gamepad controls | Xbox and PS5 DualSense (v0.8.20)
 
 SDL2 maps the Xbox and DualSense face-button positions to the same game commands.
 
