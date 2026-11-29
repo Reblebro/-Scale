@@ -3,6 +3,7 @@
 
 struct SDL_Window;
 struct SDL_GameController;
+struct SDL_Joystick;
 using SDL_GLContext = void*;
 using Uint32 = std::uint32_t;
 using Uint16 = std::uint16_t;
@@ -14,6 +15,14 @@ struct SDL_MouseMotionEvent { Uint32 type,timestamp,windowID,which,state; int x,
 struct SDL_MouseButtonEvent { Uint32 type,timestamp,windowID,which; Uint8 button,state,clicks,padding1; int x,y; };
 struct SDL_MouseWheelEvent { Uint32 type,timestamp,windowID,which; int x,y; Uint32 direction; float preciseX,preciseY; int mouseX,mouseY; };
 struct SDL_WindowEvent { Uint32 type,timestamp,windowID; Uint8 event,pad1,pad2,pad3; int data1,data2; };
+// ABI-identical to SDL2's SDL_ControllerButtonEvent and SDL_ControllerTouchpadEvent.
+struct SDL_ControllerButtonEvent {
+    Uint32 type,timestamp; std::int32_t which; Uint8 button,state,padding1,padding2;
+};
+struct SDL_ControllerTouchpadEvent {
+    Uint32 type,timestamp; std::int32_t which,touchpad,finger;
+    float x,y,pressure;
+};
 struct SDL_AudioSpec {
     int freq;
     Uint16 format;
@@ -31,6 +40,8 @@ union SDL_Event {
     SDL_MouseButtonEvent button;
     SDL_MouseWheelEvent wheel;
     SDL_WindowEvent window;
+    SDL_ControllerButtonEvent cbutton;
+    SDL_ControllerTouchpadEvent ctouchpad;
     std::uint64_t alignment;
     Uint8 padding[56];
 };
@@ -42,6 +53,8 @@ int SDL_NumJoysticks();
 int SDL_IsGameController(int);
 SDL_GameController* SDL_GameControllerOpen(int);
 void SDL_GameControllerClose(SDL_GameController*);
+SDL_Joystick* SDL_GameControllerGetJoystick(SDL_GameController*);
+std::int32_t SDL_JoystickInstanceID(SDL_Joystick*);
 int SDL_GameControllerGetAttached(SDL_GameController*);
 std::int16_t SDL_GameControllerGetAxis(SDL_GameController*,int);
 Uint8 SDL_GameControllerGetButton(SDL_GameController*,int);
@@ -88,6 +101,9 @@ int SDL_SetHint(const char*,const char*);
 namespace platform {
 constexpr Uint32 InitVideo=0x20, OpenGL=0x2, Hidden=0x8, Resizable=0x20, Fullscreen=0x1001, HighDpi=0x2000;
 constexpr Uint32 Quit=0x100, Window=0x200, KeyDown=0x300, TextInput=0x303, Motion=0x400, ButtonDown=0x401, Wheel=0x403;
+constexpr Uint32 ControllerButtonDown=0x651, ControllerButtonUp=0x652;
+constexpr Uint32 ControllerAdded=0x653,ControllerRemoved=0x654,ControllerRemapped=0x655;
+constexpr Uint32 ControllerTouchpadDown=0x656,ControllerTouchpadMotion=0x657,ControllerTouchpadUp=0x658;
 constexpr int Center=0x2fff0000;
 enum Key { A=4,B=5,C=6,D=7,E=8,F=9,G=10,H=11,I=12,M=16,N=17,P=19,Q=20,R=21,S=22,T=23,V=25,W=26,X=27,Z=29,
     One=30,Two=31,Three=32,Four=33,Five=34,Six=35,Seven=36, Enter=40,Escape=41,Backspace=42, Tab=43,

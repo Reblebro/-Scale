@@ -4,7 +4,9 @@
 #include <iostream>
 
 struct SDL_GameController {};
+struct SDL_Joystick {};
 static SDL_GameController device;
+static SDL_Joystick joystick;
 static bool connected=true,touchSupported=true;
 static Uint8 buttons[21]{};
 static std::int16_t axes[6]{};
@@ -15,6 +17,8 @@ int SDL_NumJoysticks(){return connected?1:0;}
 int SDL_IsGameController(int i){return i==0;}
 SDL_GameController* SDL_GameControllerOpen(int i){return connected&&i==0?&device:nullptr;}
 void SDL_GameControllerClose(SDL_GameController*){}
+SDL_Joystick* SDL_GameControllerGetJoystick(SDL_GameController*){return &joystick;}
+std::int32_t SDL_JoystickInstanceID(SDL_Joystick*){return 42;}
 int SDL_GameControllerGetAttached(SDL_GameController*){return connected;}
 std::int16_t SDL_GameControllerGetAxis(SDL_GameController*,int i){return axes[i];}
 Uint8 SDL_GameControllerGetButton(SDL_GameController*,int i){return i>=0&&i<21?buttons[i]:0;}
@@ -77,5 +81,67 @@ int main(){
     // Virtual Xbox exposes no touch surface. Neither fingers nor gestures required for click.
     touchSupported=false;buttons[20]=1;frame();
     buttons[20]=0;frame();assert(pad.touchpadClicked());
-    std::cout<<"PASS DualSense directional, multitouch, scrub, click and lifecycle checks\n";
+    // SDL may deliver all packets between frames; polling only the final
+    // snapshot used to lose this swipe. Both events and button edges are covered.
+    buttons[20]=0;touchSupported=true;empty();
+    auto event=[](Uint32 type,int which,int finger,float x,float y){
+        return SDL_ControllerTouchpadEvent{type,0,which,0,finger,x,y,0.8f};
+    };
+    auto click=[](Uint32 type,int which){
+        return SDL_ControllerButtonEvent{type,0,which,20,1,0,0};
+    };
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadDown,42,0,.5f,.8f));
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.5f,.4f));
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.5f,.4f));
+    pad.sample(true,true);
+    assert(pad.swipe()==Swipe::Day && !pad.touchpadClicked());
+    frame();assert(pad.swipe()==Swipe::None);
+    // Cross-device events cannot control the selected pad.
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadDown,99,0,.5f,.8f));
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,99,0,.5f,.1f));
+    pad.touchEvent(event(platform::ControllerTouchpadUp,99,0,.5f,.1f));
+    pad.sample(true,true);assert(pad.swipe()==Swipe::None);
+    // Swipe and physical button release inside one frame must not toggle twice.
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadDown,42,0,.5f,.8f));
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.5f,.3f));
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.5f,.3f));
+    pad.buttonEvent(click(platform::ControllerButtonUp,42));
+    pad.sample(true,true);
+    assert(pad.swipe()==Swipe::Day && !pad.touchpadClicked());
+    frame();assert(!pad.touchpadClicked());
+    // Switch into menu mode. The first transition cannot leak a held gesture.
+    pad.sample(true,false,true);
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadDown,42,0,.8f,.5f));
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.4f,.5f));
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.4f,.5f));
+    pad.sample(true,false,true);
+    assert(pad.swipe()==Swipe::PreviousMaterial);
+    // Same-frame physical button down/up remains a menu confirm.
+    pad.sample(true,false,true);
+    pad.beginFrame();
+    pad.buttonEvent(click(platform::ControllerButtonDown,42));
+    pad.buttonEvent(click(platform::ControllerButtonUp,42));
+    pad.sample(true,false,true);
+    assert(pad.touchpadClicked());
+    pad.sample(true,false,true);assert(!pad.touchpadClicked());
+    // Some drivers delay updating SDL_GetButton until the frame AFTER
+    // the SDL_CONTROLLERBUTTONUP event. Do not confirm twice.
+    buttons[20]=1;pad.sample(true,false,true);
+    pad.beginFrame();
+    pad.buttonEvent(click(platform::ControllerButtonUp,42));
+    pad.sample(true,false,true);
+    assert(pad.touchpadClicked());
+    buttons[20]=0;pad.sample(true,false,true);
+    assert(!pad.touchpadClicked());
+    // Focus loss cancels all pending menu gestures.
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadDown,42,0,.5f,.8f));
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.5f,.3f));
+    pad.sample(false,false,true);
+    assert(pad.swipe()==Swipe::None);
+    std::cout<<"PASS DualSense snapshots, SDL events, fast swipes, menu, focus, click and hotplug\n";
 }

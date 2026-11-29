@@ -24,6 +24,8 @@ SDL2 maps the Xbox and DualSense face-button positions to the same game commands
 | Open map / flashlight | D-pad up / down | **Two-finger swipe up / down** |
 | Scrub time | Not applicable | **Two-finger horizontal drag** (30-minute steps, 12 hours across pad) |
 
+One-finger swipes also navigate menus (up/down/left/right), and a physical touchpad click confirms the highlighted menu option. SDL2 touchpad events are processed individually, including swipes completed between rendered frames. Events from other attached gamepads are ignored.
+
 The **touchpad click** on DualSense is SDL2's button 20 (`SDL_CONTROLLER_BUTTON_TOUCHPAD`). It responds to release as a physical click; finger gestures are separate and never double-trigger. Xbox reports no touchpad button, retaining its separate L3+R3 shortcut. The PS button remains system-reserved; no attempt is made to capture the PlayStation Home button.
 
 **Platform note:** Steam Input configured to present a virtual Xbox/XInput pad may not forward the DualSense's physical touchpad click to SDL2. All ordinary gameplay buttons still work; special touchpad support requires the click to be passed through as SDL2 gamepad button 20. USB and Bluetooth physical controller behavior hasn't been certified on a real DualSense yet. Touch gestures are supported with dead zones, directional checks, menu/focus cancellation and safe reconnects. Adaptive trigger resistance, haptic feedback, gyro aiming and the built-in speaker are not implemented.

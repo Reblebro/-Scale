@@ -16,7 +16,13 @@ class Controller {
     DualMode dualMode=DualMode::Undecided;
     bool blocked=false,suppressClick=false,pendingClick=false,clickEvent=false;
     float originX=0,originY=0;
-    int lastStep=0,scrubEvent=0;
+    int lastStep=0,scrubEvent=0,touchCount=0;
+    struct FingerContact {bool active=false;float x=0,y=0;};
+    std::array<FingerContact,8> streamedFingers{};
+    bool sawTouchEvent=false,sawButtonRelease=false,frameStarted=false;
+    bool releaseEventAwaitingPolledState=false;
+    enum class Scope { None, Gameplay, Menu };
+    Scope scope=Scope::None;
 public:
     enum Button {
         Jump=0,Back=1,Context=2,Weapon=3,View=4,Start=6,Sprint=7,Crouch=8,
@@ -33,36 +39,23 @@ private:
     void resetTouch(bool block){
         mode=Mode::Idle;dualMode=DualMode::Undecided;
         blocked=block;suppressClick=block;pendingClick=false;
-        clickEvent=false;gesture=Swipe::None;lastStep=scrubEvent=0;
+        clickEvent=false;gesture=Swipe::None;lastStep=scrubEvent=touchCount=0;
+        streamedFingers.fill({});
     }
-    void sampleTouch(){
-        int contacts=0;
-        float x=0,y=0;
-        if(SDL_GameControllerGetNumTouchpads(pad)>0){
-            const int fingers=std::clamp(SDL_GameControllerGetNumTouchpadFingers(pad,0),0,8);
-            for(int i=0;i<fingers;++i){
-                Uint8 state=0;
-                float fx=0,fy=0,pressure=0;
-                if(SDL_GameControllerGetTouchpadFinger(pad,0,i,&state,&fx,&fy,&pressure)==0 && state){
-                    x+=fx;y+=fy;++contacts;
-                }
-            }
-        }
+    void scanTouch(int contacts,float x,float y){
+        touchCount=contacts;
         if(contacts==0){
             if(pendingClick && !suppressClick)clickEvent=true;
-            if(previous[Touchpad] && !current[Touchpad] && !suppressClick)clickEvent=true;
             mode=Mode::Idle;dualMode=DualMode::Undecided;
             blocked=false;pendingClick=false;lastStep=0;
-            // If the physical click is still held after the fingers leave,
-            // keep it suppressed until release to prevent a second action.
-            suppressClick=suppressClick && current[Touchpad];
+            // Keep click suppression until sample() checks the release edge.
             return;
         }
         if(contacts>2){
             mode=Mode::Locked;blocked=suppressClick=true;pendingClick=false;return;
         }
         x/=contacts;y/=contacts;
-        if(blocked)return; // All fingers must leave after cancelled/successful gesture.
+        if(blocked)return; // A finished gesture requires a full finger release.
         if(contacts==1){
             if(mode==Mode::Two){
                 mode=Mode::Locked;blocked=suppressClick=true;pendingClick=false;return;
@@ -94,14 +87,34 @@ private:
                     dualMode=DualMode::Scrub;
             }
             if(dualMode==DualMode::Scrub){
-                // A full-width horizontal drag spans 12 hours at 30-minute steps.
-                // Negative deltas reverse earlier movement without accumulating drift.
                 const int step=std::clamp(int(std::lround(dx*24.0f)),-24,24);
-                scrubEvent=step-lastStep;
+                scrubEvent+=step-lastStep; // accumulate every motion packet in frame
                 lastStep=step;
             }
         }
-        if(previous[Touchpad] && !current[Touchpad] && !suppressClick)pendingClick=true;
+    }
+    void sampleTouch(){
+        int contacts=0;
+        float x=0,y=0;
+        if(SDL_GameControllerGetNumTouchpads(pad)>0){
+            const int fingers=std::clamp(SDL_GameControllerGetNumTouchpadFingers(pad,0),0,8);
+            for(int i=0;i<fingers;++i){
+                Uint8 state=0;
+                float px=0,py=0,pressure=0;
+                if(SDL_GameControllerGetTouchpadFinger(pad,0,i,&state,&px,&py,&pressure)==0 &&
+                   state && std::isfinite(px) && std::isfinite(py)){
+                    x+=std::clamp(px,0.f,1.f);
+                    y+=std::clamp(py,0.f,1.f);
+                    ++contacts;
+                }
+            }
+        }
+        scanTouch(contacts,x,y);
+    }
+    bool ownsEvent(std::int32_t which) const{
+        if(!pad || !SDL_GameControllerGetAttached(pad))return false;
+        auto* joystick=SDL_GameControllerGetJoystick(pad);
+        return joystick && SDL_JoystickInstanceID(joystick)==which;
     }
 public:
     Controller(){if(SDL_InitSubSystem(0x2000)==0)pad=open();}
@@ -112,6 +125,7 @@ public:
         if(pad && SDL_GameControllerGetAttached(pad))return;
         if(pad)SDL_GameControllerClose(pad);
         pad=open();previous.fill(false);current.fill(false);resetTouch(true);
+        sawTouchEvent=sawButtonRelease=releaseEventAwaitingPolledState=false;
     }
     double axis(int index) const{
         if(!pad)return 0;
@@ -119,16 +133,58 @@ public:
         constexpr double deadZone=.17;
         return std::copysign(std::max(0.0,(std::abs(raw)-deadZone)/(1-deadZone)),raw);
     }
-    void sample(bool focused,bool gameplay=false){
+    // Begin before SDL_PollEvent() so even a complete down/move/up in one
+    // rendered frame survives as one gesture instead of vanishing on release.
+    void beginFrame(){
+        frameStarted=true;gesture=Swipe::None;scrubEvent=0;clickEvent=false;
+        sawTouchEvent=false;sawButtonRelease=false;
+    }
+    void touchEvent(const SDL_ControllerTouchpadEvent& event){
+        if(!ownsEvent(event.which) || event.touchpad!=0 ||
+           event.finger<0 || event.finger>=int(streamedFingers.size()))return;
+        if(!std::isfinite(event.x) || !std::isfinite(event.y)){
+            resetTouch(true);return;
+        }
+        sawTouchEvent=true;
+        auto& contact=streamedFingers[std::size_t(event.finger)];
+        contact.active=event.type!=platform::ControllerTouchpadUp;
+        contact.x=std::clamp(event.x,0.f,1.f);
+        contact.y=std::clamp(event.y,0.f,1.f);
+        int count=0;float x=0,y=0;
+        for(const auto& finger:streamedFingers)if(finger.active){
+            ++count;x+=finger.x;y+=finger.y;
+        }
+        scanTouch(count,x,y);
+    }
+    void buttonEvent(const SDL_ControllerButtonEvent& event){
+        if(event.button==20 && event.type==platform::ControllerButtonUp &&
+           ownsEvent(event.which)){
+            sawButtonRelease=true;
+            // SDL's current button state may update on the following frame.
+            releaseEventAwaitingPolledState=true;
+        }
+    }
+    void sample(bool focused,bool gameplay=false,bool menus=false){
+        if(!frameStarted)beginFrame(); // Keep standalone tests and callers safe.
+        frameStarted=false;
         previous=current;current.fill(false);
-        gesture=Swipe::None;scrubEvent=0;clickEvent=false;
-        if(!pad || !focused){resetTouch(true);return;}
+        if(!pad || !focused){resetTouch(true);scope=Scope::None;
+            releaseEventAwaitingPolledState=false;return;}
         for(int i=0;i<15;++i)current[i]=SDL_GameControllerGetButton(pad,i)!=0;
         current[Aim]=axis(4)>.28;current[Fire]=axis(5)>.28;
-        // SDL_CONTROLLER_BUTTON_TOUCHPAD is physical index 20, action slot 17.
         current[Touchpad]=SDL_GameControllerGetButton(pad,20)!=0;
-        if(gameplay)sampleTouch();
-        else resetTouch(true);
+        const Scope next=gameplay?Scope::Gameplay:menus?Scope::Menu:Scope::None;
+        if(next!=scope){resetTouch(true);scope=next;}
+        if(scope==Scope::None){resetTouch(true);return;}
+        if(!sawTouchEvent)sampleTouch(); // Snapshot fallback for SDL backends without events.
+        const bool released=sawButtonRelease ||
+            (previous[Touchpad] && !current[Touchpad] && !releaseEventAwaitingPolledState);
+        if(released && !suppressClick){
+            if(touchCount==0)clickEvent=true;
+            else pendingClick=true;
+        }
+        if(touchCount==0 && !current[Touchpad])suppressClick=false;
+        if(!current[Touchpad])releaseEventAwaitingPolledState=false;
     }
     bool held(Button button) const{return current[button];}
     bool pressed(Button button) const{return current[button] && !previous[button];}

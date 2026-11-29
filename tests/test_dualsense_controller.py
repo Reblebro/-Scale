@@ -16,9 +16,17 @@ class DualSenseTests(unittest.TestCase):
         self.assertIn("std::array<bool,18>",pad)
         self.assertIn("SDL_GameControllerGetButton(pad,20)",pad)
         self.assertIn("SDL_GameControllerGetTouchpadFinger",platform)
+        self.assertIn("ControllerTouchpadDown=0x656",platform)
+        self.assertIn("ControllerTouchpadUp=0x658",platform)
+        self.assertIn("void touchEvent(const SDL_ControllerTouchpadEvent& event)",pad)
+        self.assertIn("void buttonEvent(const SDL_ControllerButtonEvent& event)",pad)
+        self.assertIn("case ControllerTouchpadDown:case ControllerTouchpadMotion:case ControllerTouchpadUp:",main)
+        self.assertIn("case ControllerAdded:case ControllerRemoved:case ControllerRemapped:",main)
+        self.assertIn("controller.beginFrame();",main)
+        self.assertIn("if(controller.touchpadClicked())menuKey(platform::Enter);",main)
         self.assertIn("std::abs(dx)>=.28f",pad)
         self.assertIn("std::lround(dx*24.0f)",pad)
-        self.assertIn("controller.sample(focused,game && captured && !game->navigating());",main)
+        self.assertIn("controller.sample(focused,game && captured && !game->navigating(),",main)
         for event in ["Swipe::Day","Swipe::Night","Swipe::PreviousMaterial",
                       "Swipe::NextMaterial","Swipe::Map","Swipe::Flashlight"]:
             self.assertIn(event,main)
