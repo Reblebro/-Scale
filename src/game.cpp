@@ -3071,10 +3071,10 @@ void Game::smoke(std::filesystem::path prefix){
     auto& elf=wildlife(family,level).elves[1];
     elf.feet={28.7,5.01,13.02};elf.yaw=-1.8;
     focus();show("elderbough-elf");
-    bag[PulsePistol]=bag[PulseRifle]=bag[PowerPack]=FullBlock;
-    bag[PulseRounds]=12LL*FullBlock;battery=1000;armed=true;sightOn=false;
-    weapon=PulsePistol;show("pulse-pistol");
-    weapon=PulseRifle;sightOn=true;show("quartz-sight");
+    bag[PulsePistol]=0;bag[PulseRifle]=bag[PowerPack]=FullBlock;
+    bag[PulseRounds]=12LL*FullBlock;battery=1000;armed=true;sightOn=true;
+    weapon=PulseRifle;show("pulse-rifle");
+    show("quartz-sight");
     fire();
     updateExpedition(0.025);
     show("pulse-round");
@@ -4168,7 +4168,8 @@ void Game::verifySession(const std::filesystem::path& data){
     check(!bag[North] && bag[Iron]==beforeNorth,"cannot craft a second North");
     aim(northCell.v()+Vec{0.5,1.36,0.5});
     button(3);
-    check(!machineConsole && devices.contains(northCell),"North interaction opens no dialogue or machine control");
+    check(northTerminal && !machineConsole && devices.contains(northCell),"North interaction opens armory terminal");
+    key(Escape);check(!northTerminal,"North terminal closes with Escape");
     feet={0.5,29.001,15.15};
     aim(wellCell.v()+Vec{0.5,0.44,0.5});
     key(E);
@@ -4238,8 +4239,9 @@ void Game::verifySession(const std::filesystem::path& data){
     check(!visibleRecipe(19) && !bag[QuartzSight],"obsolete separate sight cannot be crafted");
     recipe=27;craft();
     workshop=Workshop::Machine;recipe=20;craft();
-    check(bag[PulsePistol]==FullBlock && bag[PulseRifle]==FullBlock && bag[PulseRounds]==5LL*FullBlock &&
-        !bag[QuartzSight] && bag[PowerPack]==FullBlock,"craft pistol, rifle with permanent optic, power pack and five rounds");
+    check(!visibleRecipe(16) && bag[PulsePistol]==0 && bag[PulseRifle]==FullBlock &&
+        bag[PulseRounds]==5LL*FullBlock && !bag[QuartzSight] && bag[PowerPack]==FullBlock,
+        "retired pistol cannot be crafted; rifle has permanent optic and five rounds");
     recipe=29;craft();
     check(bag[HouseBuilder]==FullBlock,"craft a House Builder");
     workshop=Workshop::House;
@@ -4256,9 +4258,9 @@ void Game::verifySession(const std::filesystem::path& data){
     workshop=Workshop::Workbench;recipe=26;craft();
     check(!bag[Pick] && bag[IronPick]==FullBlock,"temper a worn stone pick into an infinite iron pick");
     key(X);key(Z);
-    check(armed && weapon==PulsePistol && !sightOn,"pistol cannot attach a sight");
-    key(X);key(Z);
-    check(armed && weapon==PulseRifle && sightOn,"rifle has its permanent optic with an empty battery");
+    check(armed && weapon==PulseRifle && sightOn,"only rifle equipped with its integrated sight");
+    key(X);check(!armed,"rifle can be holstered");
+    key(X);key(Z);check(armed && weapon==PulseRifle && sightOn,"holstered rifle can be re-equipped");
     generator.rms2=10;
     for(int i=0;i<18;i++)updateExpedition(1.0/60);
     check(battery>0,"camp generator recharges wearable battery");
