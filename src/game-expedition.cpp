@@ -145,7 +145,7 @@ void Game::fire(){
     }
     bag[PulseRounds]-=FullBlock;
     --rifleLoaded;
-    fireCooldown=autoFireEnabled?0.15:0.10;
+    fireCooldown=autoFireEnabled?0.15:0.0;
     recoil=1;
     const double intercept=witnessHit(eye,ray,obstacle);
     const bool absorbed=intercept<obstacle;
