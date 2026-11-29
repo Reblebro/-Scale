@@ -95,7 +95,36 @@ int main(int argc,char** argv){
     r.ends.clear();
     if(!rtbridge::shadows(r,argv[1],second,error,&after))return 1;
     for(size_t i=0;i<second.size();++i)if(std::abs(second[i]-segmented[i])>.0001f)return 1;
-    r.ends={17,36};if(rtbridge::valid(r))return 1;
+    // Compare real TLAS rigid instance transforms against explicitly
+    // transformed geometry and demand zero BLAS rebuild on motion.
+    r.vertices=rebased.vertices;
+    // Use the original fixture, not the previously camera-rebased variant.
+    for(size_t i=0;i<r.vertices.size();i+=3)r.vertices[i]+=.5f;
+    r.ends={18,36};r.transforms={rtbridge::Identity,rtbridge::Identity};
+    if(!rtbridge::shadows(r,argv[1],second,error,&before))return 1;
+    r.transforms[1]=rtbridge::instanceTransform({1,0,0},1,0,0);
+    if(!rtbridge::shadows(r,argv[1],second,error,&after)||after.blockBuilds!=before.blockBuilds||
+       after.blockReuses!=before.blockReuses+2||after.builds!=before.builds+1)return 1;
+    auto baked=r;baked.transforms.clear();
+    for(size_t i=18;i<baked.vertices.size();i+=3)baked.vertices[i]+=1;
+    if(!rtbridge::shadows(baked,argv[1],comparison,error)||comparison.size()!=second.size())return 1;
+    for(size_t i=0;i<second.size();++i)if(std::abs(second[i]-comparison[i])>.0001f)return 1;
+    // Repeating the same mesh twice must allocate at most one new BLAS.
+    r.transforms.clear();r.vertices.resize(18);
+    auto triangleCopy=r.vertices;r.vertices.insert(r.vertices.end(),triangleCopy.begin(),triangleCopy.end());
+    r.transforms={rtbridge::Identity,rtbridge::instanceTransform({0,3,0},.5,Pi/4,.2)};
+    if(!rtbridge::shadows(r,argv[1],second,error,&before))return 1;
+    r.transforms[1]=rtbridge::instanceTransform({1,3,0},.5,Pi/3,.1);
+    if(!rtbridge::shadows(r,argv[1],second,error,&after)||after.blockBuilds!=before.blockBuilds||
+        after.blockReuses!=before.blockReuses+2)return 1;
+    // Verify nontrivial matrix convention against existing CPU transform.
+    auto t=rtbridge::instanceTransform({2,3,4},.5,Pi/3,.1);
+    Vec q{1,2,3},p2=rtbridge::transform(q,{2,3,4},.5,Pi/3,.1,0);
+    Vec fromMatrix{t[0]*q.x+t[1]*q.y+t[2]*q.z+t[3],t[4]*q.x+t[5]*q.y+t[6]*q.z+t[7],t[8]*q.x+t[9]*q.y+t[10]*q.z+t[11]};
+    assert(length(fromMatrix-p2)<1e-6);
+    r.transforms[1]={};if(rtbridge::valid(r))return 1;
+    r.transforms.clear();r.ends={17,36};if(rtbridge::valid(r))return 1;
+    std::cout<<"PASS rigid TLAS instances: translation/rotation/scale reuse BLAS and translated mask matches baked geometry\n";
     const double micro=1./65536;
     assert(rtbridge::supportedScale(micro)&&rtbridge::sceneUnit(micro)==micro);
     assert(rtbridge::traceFar(64,micro)==256);

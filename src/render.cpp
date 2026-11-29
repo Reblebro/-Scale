@@ -1815,7 +1815,7 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
     view=v;width_=width;height_=height;hud.clear();
 #ifdef SCALE_EXPERIMENTAL_RT
     rayShader=rayEnabled?std::getenv("SCALE_RT_SHADER"):nullptr;
-    rayFrame.vertices.clear();rayFrame.ends.clear();rayOverlay=false;rayWeapon=false;rayTranslucent=false;rayComposited=false;rayHits=rayOccluded=0;
+    rayFrame.vertices.clear();rayFrame.ends.clear();rayFrame.transforms.clear();rayOverlay=false;rayWeapon=false;rayTranslucent=false;rayComposited=false;rayHits=rayOccluded=0;
     rayUnit=rtbridge::supportedScale(v.detailBody)?rtbridge::sceneUnit(v.detailBody):1.;
     rayAnchor=rtbridge::sceneAnchor(v.camera,rayUnit);
     const Vec eye=(v.camera-rayAnchor)/rayUnit;
@@ -2170,6 +2170,15 @@ void Renderer::captureRayMesh(const Mesh& mesh,Vec origin,double scale,double ya
     if(rayUnit==1&&local.size()/3>rtbridge::MaxVertices-rayFrame.vertices.size()/3)return;
     const Vec relative=(origin-rayAnchor)/rayUnit;
     const double normalizedScale=scale/rayUnit;
+    // Reserve the final block for identity-transformed overflow. Rigid
+    // meshes stay in local coordinates and can share one BLAS across
+    // translated, rotated and uniformly scaled instances.
+    if(rayUnit==1&&gait==0&&std::isfinite(scale)&&scale>0&&rayFrame.ends.size()+1<rtbridge::MaxBlocks){
+        rayFrame.vertices.insert(rayFrame.vertices.end(),local.begin(),local.end());
+        rayFrame.ends.push_back(rayFrame.vertices.size());
+        rayFrame.transforms.push_back(rtbridge::instanceTransform(relative,normalizedScale,yaw,pitch));
+        return;
+    }
     const double cy=std::cos(yaw),sy=std::sin(yaw),cp=std::cos(pitch),sp=std::sin(pitch);
     const auto point=[&](std::size_t i){
         Vec v{local[i],local[i+1],local[i+2]};
@@ -2187,7 +2196,7 @@ void Renderer::captureRayMesh(const Mesh& mesh,Vec origin,double scale,double ya
             rtbridge::localTriangle(rayFrame.vertices,point(i),point(i+3),point(i+6));
     }
     if(rayFrame.vertices.size()==before)return;
-    if(rayFrame.ends.size()<rtbridge::MaxBlocks)rayFrame.ends.push_back(rayFrame.vertices.size());
+    if(rayFrame.ends.size()<rtbridge::MaxBlocks){rayFrame.ends.push_back(rayFrame.vertices.size());rayFrame.transforms.push_back(rtbridge::Identity);}
     else rayFrame.ends.back()=rayFrame.vertices.size();
 }
 bool Renderer::finishRayMask(){

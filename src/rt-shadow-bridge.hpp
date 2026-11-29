@@ -6,15 +6,29 @@
 namespace rtbridge {
 inline constexpr unsigned Width=320,Height=180;
 inline constexpr size_t MaxVertices=600000,MaxBlocks=64;
+using Transform=std::array<float,12>;
+inline constexpr Transform Identity{1,0,0,0,0,1,0,0,0,0,1,0};
+inline Transform instanceTransform(Vec relative,double scale,double yaw,double pitch){
+    const double cy=std::cos(yaw),sy=std::sin(yaw),cp=std::cos(pitch),sp=std::sin(pitch);
+    return {float(scale*cy),float(-scale*sy*sp),float(scale*sy*cp),float(relative.x),
+        0,float(scale*cp),float(scale*sp),float(relative.y),
+        float(-scale*sy),float(-scale*cy*sp),float(scale*cy*cp),float(relative.z)};
+}
 struct Request{
     // 5 vec4s: forward/near, right/focal, up/aspect, sun/far, eye/unused.
     std::array<float,20> camera{};
     std::vector<float> vertices; // anchor-relative triangle soup, xyz
     std::vector<size_t> ends; // optional mesh boundaries, measured in floats
+    std::vector<Transform> transforms; // per-block local-to-scene matrix; empty means identity
 };
 inline bool valid(const Request& r){
     if(r.vertices.empty()||r.vertices.size()%9||r.vertices.size()>MaxVertices*3)return false;
-    if(r.ends.size()>MaxBlocks)return false;
+    if(r.ends.size()>MaxBlocks||(!r.transforms.empty()&&r.transforms.size()!=r.ends.size()))return false;
+    for(const auto& t:r.transforms){
+        for(float x:t)if(!std::isfinite(x))return false;
+        const double det=double(t[0])*(double(t[5])*t[10]-double(t[6])*t[9])-double(t[1])*(double(t[4])*t[10]-double(t[6])*t[8])+double(t[2])*(double(t[4])*t[9]-double(t[5])*t[8]);
+        if(!std::isfinite(det)||det==0)return false;
+    }
     size_t prev=0;
     for(size_t end:r.ends){if(end<=prev||end>r.vertices.size()||end%9)return false;prev=end;}
     if(!r.ends.empty()&&prev!=r.vertices.size())return false;

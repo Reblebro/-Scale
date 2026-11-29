@@ -27,6 +27,7 @@ struct Probe{
     // frames. The camera constants may change without rebuilding the scene.
     std::vector<float> cachedVertices;
     std::vector<size_t> cachedEnds;
+    std::vector<rtbridge::Transform> cachedTransforms;
     struct Block {std::vector<float> vertices;std::vector<Buffer> memory;VkAccelerationStructureKHR as{};bool used{};};
     std::vector<Block> blocks;
     std::string cachedShader;
@@ -85,7 +86,7 @@ struct Probe{
             if(pool)vkResetCommandPool(dev,pool,0);
             for(auto it=structures.rbegin();it!=structures.rend();++it)destroyAS(dev,*it,nullptr);
             for(auto b:buffers){if(b.handle)vkDestroyBuffer(dev,b.handle,nullptr);if(b.mem)vkFreeMemory(dev,b.mem,nullptr);}
-            structures.clear();buffers.clear();cachedVertices.clear();cachedEnds.clear();cachedShader.clear();cachedOutput={};cachedSet={};
+            structures.clear();buffers.clear();cachedVertices.clear();cachedEnds.clear();cachedTransforms.clear();cachedShader.clear();cachedOutput={};cachedSet={};
             pipeline={};shader={};pipelineLayout={};descriptors={};layout={};
         }
     }
@@ -199,7 +200,7 @@ struct Probe{
         return as;
     }
     void execute(const char* path,const char* imagePath=nullptr,const rtbridge::Request* request=nullptr,std::vector<float>* mask=nullptr){
-        if(request&&cachedSet&&cachedShader==path&&cachedVertices==request->vertices&&cachedEnds==request->ends){
+        if(request&&cachedSet&&cachedShader==path&&cachedVertices==request->vertices&&cachedEnds==request->ends&&cachedTransforms==request->transforms){
             dispatchCached(*request,*mask);return;
         }
         if(cachedSet)clearFrame();
@@ -212,11 +213,11 @@ struct Probe{
         begin();
         for(auto& block:blocks)block.used=false;
         std::vector<VkAccelerationStructureInstanceKHR> instances;
-        auto add=[&](const float* vertices,size_t count){
+        auto add=[&](const float* vertices,size_t count,const rtbridge::Transform& transform=rtbridge::Identity){
             auto blas=makeBlock(vertices,count,request!=nullptr);
             VkAccelerationStructureDeviceAddressInfoKHR ai{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};ai.accelerationStructure=blas;
             VkAccelerationStructureInstanceKHR inst{};
-            inst.transform.matrix[0][0]=inst.transform.matrix[1][1]=inst.transform.matrix[2][2]=1;
+            std::memcpy(inst.transform.matrix,transform.data(),12*sizeof(float));
             inst.mask=0xff;inst.instanceCustomIndex=static_cast<uint32_t>(instances.size());
             inst.flags=VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
             inst.accelerationStructureReference=addressAS(dev,&ai);instances.push_back(inst);
@@ -224,7 +225,10 @@ struct Probe{
         if(request){
             size_t start=0;
             if(request->ends.empty())add(request->vertices.data(),request->vertices.size());
-            else for(size_t end:request->ends){add(request->vertices.data()+start,end-start);start=end;}
+            else for(size_t i=0;i<request->ends.size();++i){
+                const size_t end=request->ends[i];
+                add(request->vertices.data()+start,end-start,request->transforms.empty()?rtbridge::Identity:request->transforms[i]);start=end;
+            }
         }else add(imagePath?scene:triangle,imagePath?sizeof(scene)/sizeof(float):sizeof(triangle)/sizeof(float));
         // All new BLAS writes (and prior retained BLAS writes) are available
         // before the top-level structure reads them.
@@ -267,7 +271,7 @@ struct Probe{
                 }
                 b.memory={b.memory[1]};
             }
-            cachedVertices=request->vertices;cachedEnds=request->ends;cachedShader=path;cachedOutput=output;cachedSet=set;++stats.builds;
+            cachedVertices=request->vertices;cachedEnds=request->ends;cachedTransforms=request->transforms;cachedShader=path;cachedOutput=output;cachedSet=set;++stats.builds;
             return;
         }
         void* map{};check(vkMapMemory(dev,output.mem,0,outputBytes,0,&map),"readback");std::memcpy(result.data(),map,size_t(outputBytes));vkUnmapMemory(dev,output.mem);
