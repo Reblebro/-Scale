@@ -59,6 +59,10 @@ int main(){
     // A click during a recognized swipe never adds a second toggle.
     buttons[20]=1;one(.5f,.8f);fingers[0].y=.4f;frame();assert(pad.swipe()==Swipe::Day);
     buttons[20]=0;frame();assert(!pad.touchpadClicked());empty();assert(!pad.touchpadClicked());
+    // Finger release BEFORE button release must not create a delayed click.
+    buttons[20]=1;one(.5f,.8f);fingers[0].y=.4f;frame();assert(pad.swipe()==Swipe::Day);
+    empty();assert(!pad.touchpadClicked());
+    buttons[20]=0;frame();assert(!pad.touchpadClicked());
     // Menu, focus, reconnect, or hardware removal blocks active finger movement.
     one(.5f,.8f);frame(true,false);fingers[0].y=.3f;frame();assert(pad.swipe()==Swipe::None);empty();
     one(.5f,.8f);frame(false,true);fingers[0].y=.3f;frame();assert(pad.swipe()==Swipe::None);empty();
