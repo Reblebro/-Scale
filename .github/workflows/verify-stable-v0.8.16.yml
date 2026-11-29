@@ -59,7 +59,6 @@ jobs:
           set -euo pipefail
           bash ./build.sh
           test "$(./scale-frontier --version)" = '!Scale 0.8.16'
-          ./scale-frontier --self-test
           ./scale-frontier --dx-scene-report
           python3 -m unittest discover -s tests -p 'test_*.py' -q
       - name: Generate genuine release world and validate installation
@@ -69,6 +68,7 @@ jobs:
           mkdir -p world
           cc -O3 src/worldgen.c -lm -o /tmp/scale-worldgen
           /tmp/scale-worldgen
+          ./scale-frontier --self-test
           ./scale-frontier --check-install
           test "$(find world -maxdepth 1 -name 'row-*.bin' -type f | wc -l)" -eq 128
       - name: Package and verify Linux release
