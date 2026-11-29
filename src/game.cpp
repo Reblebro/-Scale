@@ -2695,7 +2695,13 @@ void Game::draw(int width,int height) {
     if(level>=0)drawMicro();
     else drawField();
     renderer.drawSky();
+#ifdef SCALE_EXPERIMENTAL_RT
+    renderer.experimentalRayCaptureOverlay(true);
+#endif
     drawWeapon();
+#ifdef SCALE_EXPERIMENTAL_RT
+    renderer.experimentalRayCaptureOverlay(false);
+#endif
     drawHud();
     renderer.finishHud();
 }
@@ -3316,6 +3322,60 @@ void Game::previewWitness(const std::filesystem::path& path){
     std::cout<<"Verified pursuit acquires the visible player and retains the last sighting behind cover.\n";
 }
 
+#ifdef SCALE_EXPERIMENTAL_RT
+void Game::previewRay(const std::filesystem::path& path){
+    using Clock=std::chrono::steady_clock;
+    if(!modernWorld||!world.seed)throw std::runtime_error("RT preview requires a modern world");
+    // First validate the actual renderer's two-API composition on a fixed
+    // scene. This checks the same mesh uploads, draw, depth and HUD code
+    // used by gameplay, rather than just the standalone Vulkan shader.
+    renderer.graphics().preset(0);
+    renderer.graphics().resolution=100;
+    renderer.graphics().shadows=0;
+    renderer.graphics().aa=0;
+    renderer.graphics().bloom=0;
+    renderer.graphics().occlusion=0;
+    renderer.graphics().hdr=0;
+    Geometry floor,wall;
+    floor.quad({-12,0,-2},{-12,0,15},{12,0,15},{12,0,-2},Stone,{.8f,.8f,.8f});
+    wall.quad({-.8,0,4},{.8,0,4},{.8,2,4},{-.8,2,4},Stone,{.8f,.8f,.8f});
+    Mesh f,w;f.upload(floor);w.upload(wall);
+    View v;
+    v.camera={0,2,-5};v.forward={0,0,1};v.right={1,0,0};v.up={0,1,0};
+    v.near=.01;v.far=100;v.fog=100;v.sun=unit({-.65,.8,-.4});v.dayCycle=true;
+    const auto scene=[&](bool rt,const char* suffix){
+        renderer.experimentalRayEnabled(rt);
+        renderer.start(v,640,360);
+        renderer.faceCulling(false);
+        renderer.draw(f);renderer.draw(w);
+        renderer.finishHud();renderer.settle();
+        renderer.screenshot(path.string()+suffix);
+    };
+    scene(false,"-fixture-off.ppm");scene(true,"-fixture-on.ppm");
+    if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits()||!renderer.experimentalRayOccluded())
+        throw std::runtime_error("RT fixture did not composite shadow data");
+    std::cout<<"RT fixture hits="<<renderer.experimentalRayHits()<<" shadow="<<renderer.experimentalRayOccluded()<<"\n";
+    // Now use the real seeded game world, camera, streamed meshes and HUD.
+    feet={0.5,29,14.7};yaw=Pi;pitch=-.08;
+    level=family=-1;zoom=goalZoom=0;precision=0;
+    solarClock=solarcycle::CycleSeconds*.5;night=false;witness.active=false;
+    world.stream(floorCell(feet),2);
+    renderer.experimentalRayEnabled(false);
+    for(int i=0;i<12;++i)draw(640,360);
+    renderer.settle();capture(path.string()+"-world-off.ppm");
+    renderer.experimentalRayEnabled(true);
+    for(int i=0;i<3;++i){
+        const auto begin=Clock::now();draw(640,360);renderer.settle();
+        std::cout<<"RT gameplay frame "<<i<<" ms="<<std::chrono::duration<double,std::milli>(Clock::now()-begin).count()
+            <<" vertices="<<renderer.experimentalRayVertices()<<" hits="<<renderer.experimentalRayHits()
+            <<" shadows="<<renderer.experimentalRayOccluded()<<"\n";
+    }
+    capture(path.string()+"-world-on.ppm");
+    if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits())
+        throw std::runtime_error("RT did not reach real gameplay");
+    std::cout<<"PASS: real gameplay ray-shadow composite\n";
+}
+#endif
 void Game::previewGraphics(const std::filesystem::path& path){
     // Hidden-mode integration test. The actual generated world and its real
     // renderer exercise the menu, not a mock UI or a second rendering engine.

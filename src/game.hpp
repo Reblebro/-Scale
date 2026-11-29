@@ -421,6 +421,9 @@ public:
     void previewRealms(const std::filesystem::path& path);
     void previewModern(const std::filesystem::path& path);
     void previewGraphics(const std::filesystem::path& path);
+#ifdef SCALE_EXPERIMENTAL_RT
+    void previewRay(const std::filesystem::path& path);
+#endif
     void verifySession(const std::filesystem::path& data);
     bool wantsCapture() const {return !paused && !inventory && !crafting && !materials && !electrical && !map && !machineConsole && !done;}
     bool finished() const {return done;}

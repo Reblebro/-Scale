@@ -17,3 +17,7 @@ The opt-in Linux build in experiments/rtx/build-game.sh uses the existing OpenGL
 ## DLSS SDK call path
 
 The optional ngx-vulkan-sr.hpp adapter directly calls the NVIDIA NGX Vulkan initialization, capability query, optimal render size, feature creation, evaluation, and shutdown APIs. CI compiles it against the pinned official SDK headers (9981c6350dc58c0ce21f024fd65e31e851c31689). No library or model is linked, redistributed or evaluated in CI. The caller still needs Vulkan feature-extension discovery, shared or native image allocation/layout ownership, normalized depth, jittered scene color and real dynamic-object motion-vector attachments. The existing OpenGL fallback is not routed through this adapter yet.
+
+## RTX-first gameplay verification
+
+Opt-in mesh uploads retain compact position data, including indexed geometry, under a 128 MiB CPU cache cap. This removes synchronous GL mesh readback. First-person weapon draws are excluded explicitly, and directional shadow capture is suppressed below the horizon. A new --preview-rt command renders a controlled fixture through the actual game Renderer, validates the resulting framebuffer change, and then draws the seeded modern world with the real game loop, reporting vertices, intersections, shadows and frame timings. CI uses software Vulkan and OpenGL; results do not establish RTX 4060/5060 performance. Per-frame AS reconstruction and mask transfer are still synchronous; shared external memory, acceleration structure caching, unsupported geometry and smaller-scale verification remain open.

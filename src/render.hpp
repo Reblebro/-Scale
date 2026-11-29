@@ -8,6 +8,7 @@
 #include <vector>
 #ifdef SCALE_EXPERIMENTAL_RT
 #include "rt-shadow-bridge.hpp"
+#include <memory>
 #endif
 
 enum SurfaceTexture { SkinTexture=32,ClothTexture,LeatherTexture,BrassTexture,FluxTexture,RoofingTexture,TextureCount,NorthSkinTexture=TextureCount,WitnessSkinTexture,WitnessBoneTexture,WitnessToothTexture,TrailSurfaceTexture,WitnessEyeTexture,WitnessMantleTexture,RifleMetalTexture,RifleGlowTexture,RifleGripTexture,RifleLensTexture,SuitWeaveTexture,SuitArmorTexture,SuitRubberTexture,SuitLightTexture,GoblinSkinTexture,GoblinHairTexture,GoblinLeatherTexture,GoblinBronzeTexture,GoblinClothTexture,GoblinAmberTexture,GoblinEyeTexture,DeerFurTexture,FeedingBloodTexture,NorthMaskTexture,NorthMetalTexture,NorthClothTexture,NorthGlowTexture,GateStoneTexture,GateEnergyTexture,GateRuneTexture };
@@ -28,6 +29,9 @@ struct Mesh {
     int vertices{};
     viewvisibility::Sphere localSphere{};
     bool terrainSurface{},twoSidedLeaf{};
+#ifdef SCALE_EXPERIMENTAL_RT
+    std::shared_ptr<const std::vector<float>> rayPositions;
+#endif
     Mesh()=default;
     Mesh(const Mesh&)=delete;
     Mesh& operator=(const Mesh&)=delete;
@@ -95,7 +99,8 @@ class Renderer {
     rtbridge::Request rayFrame;
     const char* rayShader{};
     unsigned rayMask{};
-    bool rayFailed{},rayOverlay{},rayTranslucent{},rayLogged{};
+    bool rayFailed{},rayOverlay{},rayTranslucent{},rayLogged{},rayEnabled=true,rayComposited{},rayWeapon{};
+    std::size_t rayHits{},rayOccluded{};
     void captureRayMesh(const Mesh&,Vec,double,double,double,double);
     bool finishRayMask();
 #endif
@@ -135,6 +140,14 @@ class Renderer {
     std::size_t frameIndex{};
     void glyph(float x,float y,float w,float h,int character,Color tint,bool menu=false);
 public:
+#ifdef SCALE_EXPERIMENTAL_RT
+    void experimentalRayEnabled(bool enabled){rayEnabled=enabled;}
+    void experimentalRayCaptureOverlay(bool value){rayWeapon=value;}
+    bool experimentalRayActive() const{return rayComposited;}
+    std::size_t experimentalRayHits() const{return rayHits;}
+    std::size_t experimentalRayOccluded() const{return rayOccluded;}
+    std::size_t experimentalRayVertices() const{return rayFrame.vertices.size()/3;}
+#endif
     void activeBackend(int backend){activeBackend_=backend;}
     int activeBackend() const{return activeBackend_;}
     explicit Renderer(const std::filesystem::path& assets);

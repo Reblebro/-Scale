@@ -8,10 +8,10 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools libsdl2-dev
+      - run: sudo apt-get update && sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools libsdl2-dev xvfb xauth
       - name: Temporal motion and existing DLSS contract
         run: |
           g++ -std=c++20 -O2 tests/temporal-motion-smoke.cpp -o /tmp/temporal && /tmp/temporal
@@ -50,6 +50,24 @@ jobs:
         run: |
           sh experiments/rtx/build-game.sh
           ./scale-frontier-rt-experimental --version
+      - name: Exercise real gameplay RTX composition
+        run: |
+          mkdir -p world
+          cc -O3 src/worldgen.c -lm -o /tmp/scale-worldgen
+          /tmp/scale-worldgen
+          export SCALE_RT_SHADER="$PWD/experiments/rtx/game-shadow.spv"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          xvfb-run -a ./scale-frontier-rt-experimental --preview-rt /tmp/rt --no-save 2>&1 | tee /tmp/rt.log
+          grep -F 'PASS: real gameplay ray-shadow composite' /tmp/rt.log
+          python3 tests/check-rt-preview.py /tmp/rt-fixture-off.ppm /tmp/rt-fixture-on.ppm
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gameplay-ray-shadow-preview
+          path: |
+            /tmp/rt-*.ppm
+            /tmp/rt.log
+          if-no-files-found: ignore
   ngx-sdk-compile:
     runs-on: ubuntu-24.04
     timeout-minutes: 8

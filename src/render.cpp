@@ -31,7 +31,7 @@ using U64=std::uint64_t;
     X(void,GetProgramInfoLog,U,I,I*,char*) X(void,DeleteProgram,U) X(void,UseProgram,U) \
     X(void,GenVertexArrays,I,U*) X(void,BindVertexArray,U) X(void,DeleteVertexArrays,I,const U*) \
     X(void,GenBuffers,I,U*) X(void,BindBuffer,U,U) X(void,BufferData,U,P,const void*,U) \
-    X(void,GetBufferSubData,U,P,P,void*) X(void,BufferSubData,U,P,P,const void*) X(void,DeleteBuffers,I,const U*) X(void,EnableVertexAttribArray,U) \
+    X(void,BufferSubData,U,P,P,const void*) X(void,DeleteBuffers,I,const U*) X(void,EnableVertexAttribArray,U) \
     X(void,VertexAttribPointer,U,I,U,B,I,const void*) X(void,DrawArrays,U,I,I) X(void,DrawElements,U,I,U,const void*) \
     X(I,GetUniformLocation,U,const char*) X(void,Uniform1i,I,I) X(void,Uniform1f,I,F) \
     X(void,Uniform2f,I,F,F) X(void,Uniform3f,I,F,F,F) X(void,Uniform4fv,I,I,const F*) \
@@ -1248,13 +1248,52 @@ void Geometry::stone(Vec position,double radius,int material,Color shade,int rin
         quad(p(y,x),p(y+1,x),p(y+1,x+1),p(y,x+1),material,shade,float(0.7/radius));
     }
 }
-Mesh::Mesh(Mesh&& other) noexcept:vao(std::exchange(other.vao,0)),buffer(std::exchange(other.buffer,0)),indexBuffer(std::exchange(other.indexBuffer,0)),vertices(other.vertices),localSphere(other.localSphere),terrainSurface(other.terrainSurface),twoSidedLeaf(other.twoSidedLeaf) {}
+#ifdef SCALE_EXPERIMENTAL_RT
+namespace {
+// Retain compact positions at upload, never synchronously read GL buffers.
+// All mesh uploads/clears are on the render thread; cap total extra memory.
+constexpr std::size_t RayCacheBudget=128u*1024u*1024u;
+std::size_t rayCacheBytes=0;
+std::shared_ptr<const std::vector<float>> rayCache(const Geometry& data,const std::vector<unsigned>* indices=nullptr){
+    if(!std::getenv("SCALE_RT_SHADER"))return {};
+    const auto n=indices?indices->size():data.points.size();
+    if(!n||n%3||n>rtbridge::MaxVertices)return {};
+    const auto bytes=n*3*sizeof(float);
+    if(bytes>RayCacheBudget-rayCacheBytes)return {};
+    auto positions=std::make_unique<std::vector<float>>();
+    positions->reserve(n*3);
+    for(std::size_t i=0;i<n;++i){
+        auto index=indices?(*indices)[i]:i;
+        if(index>=data.points.size())return {};
+        const auto& v=data.points[index];
+        if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z))return {};
+        positions->insert(positions->end(),{v.x,v.y,v.z});
+    }
+    const auto used=positions->capacity()*sizeof(float);
+    if(used>RayCacheBudget-rayCacheBytes)return {};
+    rayCacheBytes+=used;
+    return std::shared_ptr<const std::vector<float>>(positions.release(),[used](const std::vector<float>* p){delete p;rayCacheBytes-=used;});
+}
+}
+#endif
+Mesh::Mesh(Mesh&& other) noexcept:vao(std::exchange(other.vao,0)),buffer(std::exchange(other.buffer,0)),indexBuffer(std::exchange(other.indexBuffer,0)),vertices(other.vertices),localSphere(other.localSphere),terrainSurface(other.terrainSurface),twoSidedLeaf(other.twoSidedLeaf) {
+#ifdef SCALE_EXPERIMENTAL_RT
+    rayPositions=std::move(other.rayPositions);
+#endif
+}
 Mesh& Mesh::operator=(Mesh&& other) noexcept {
-    if(this!=&other){ clear();vao=std::exchange(other.vao,0);buffer=std::exchange(other.buffer,0);indexBuffer=std::exchange(other.indexBuffer,0);vertices=other.vertices;localSphere=other.localSphere;other.localSphere={};terrainSurface=other.terrainSurface;twoSidedLeaf=other.twoSidedLeaf; }
+    if(this!=&other){ clear();vao=std::exchange(other.vao,0);buffer=std::exchange(other.buffer,0);indexBuffer=std::exchange(other.indexBuffer,0);vertices=other.vertices;localSphere=other.localSphere;other.localSphere={};terrainSurface=other.terrainSurface;twoSidedLeaf=other.twoSidedLeaf;
+#ifdef SCALE_EXPERIMENTAL_RT
+        rayPositions=std::move(other.rayPositions);
+#endif
+    }
     return *this;
 }
 Mesh::~Mesh(){clear();}
 void Mesh::clear() {
+#ifdef SCALE_EXPERIMENTAL_RT
+    rayPositions.reset();
+#endif
     if(indexBuffer)glDeleteBuffers(1,&indexBuffer);
     if(buffer)glDeleteBuffers(1,&buffer);
     if(vao)glDeleteVertexArrays(1,&vao);
@@ -1286,6 +1325,9 @@ void Mesh::uploadTerrain(Geometry& data){
     terrainSurface=true;
 }
 void Mesh::upload(const Geometry& data,bool stream) {
+#ifdef SCALE_EXPERIMENTAL_RT
+    rayPositions.reset();rayPositions=rayCache(data);
+#endif
     terrainSurface=false;twoSidedLeaf=false;
     if(indexBuffer){glDeleteBuffers(1,&indexBuffer);indexBuffer=0;}
     if(data.points.empty()){clear();return;}
@@ -1301,6 +1343,9 @@ void Mesh::upload(const Geometry& data,bool stream) {
 }
 
 void Mesh::uploadIndexed(const Geometry& data,const std::vector<unsigned>& indices){
+#ifdef SCALE_EXPERIMENTAL_RT
+    rayPositions.reset();rayPositions=rayCache(data,&indices);
+#endif
     terrainSurface=false;twoSidedLeaf=false;
     if(data.points.empty() || indices.empty()){clear();return;}
     const bool fresh=!vao;
@@ -1647,8 +1692,8 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
     }
     view=v;width_=width;height_=height;hud.clear();
 #ifdef SCALE_EXPERIMENTAL_RT
-    rayShader=std::getenv("SCALE_RT_SHADER");
-    rayFrame.vertices.clear();rayOverlay=false;rayTranslucent=false;
+    rayShader=rayEnabled?std::getenv("SCALE_RT_SHADER"):nullptr;
+    rayFrame.vertices.clear();rayOverlay=false;rayWeapon=false;rayTranslucent=false;rayComposited=false;rayHits=rayOccluded=0;
     const auto f=v.forward,r=v.right,u=v.up,s=unit(v.sun);
     rayFrame.camera={float(f.x),float(f.y),float(f.z),float(v.near),
         float(r.x),float(r.y),float(r.z),v.fov,float(u.x),float(u.y),float(u.z),
@@ -1942,7 +1987,7 @@ void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const 
     state.hasPose=true;
     glBindVertexArray(mesh.vao);
 #ifdef SCALE_EXPERIMENTAL_RT
-    if(rayShader&&!rayFailed&&scaledScene&&view.detailBody>=.25&&!cut&&!rayOverlay&&!rayTranslucent&&!mesh.twoSidedLeaf&&emissive<=0)
+    if(rayShader&&!rayFailed&&scaledScene&&view.detailBody>=.25&&view.sun.y>.04&&!cut&&!rayOverlay&&!rayWeapon&&!rayTranslucent&&!mesh.twoSidedLeaf&&emissive<=0)
         captureRayMesh(mesh,origin,scale,angle,pitch,gait);
 #endif
     if(mesh.indexBuffer)glDrawElements(Triangles,mesh.vertices,0x1405,nullptr);
@@ -1950,17 +1995,16 @@ void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const 
 }
 #ifdef SCALE_EXPERIMENTAL_RT
 void Renderer::captureRayMesh(const Mesh& mesh,Vec origin,double scale,double yaw,double pitch,double gait){
-    // Initial diagnostic path: only non-indexed opaque draws. No GPU readback
-    // or allocation when the opt-in shader path is absent.
-    if(mesh.indexBuffer||mesh.vertices<=0||mesh.vertices%3||
-       size_t(mesh.vertices)>rtbridge::MaxVertices-rayFrame.vertices.size()/3)return;
-    std::vector<Vertex> local(size_t(mesh.vertices));
-    glBindBuffer(ArrayBuffer,mesh.buffer);
-    glGetBufferSubData(ArrayBuffer,0,P(local.size()*sizeof(Vertex)),local.data());
-    if(glGetError()!=0){rayFailed=true;return;}
+    if(!mesh.rayPositions)return;
+    const auto& local=*mesh.rayPositions;
+    if(local.size()/3>rtbridge::MaxVertices-rayFrame.vertices.size()/3)return;
     const Vec relative=origin-view.camera;
-    for(const auto& v:local){
-        const auto p=rtbridge::transform({v.x,v.y,v.z},relative,scale,yaw,pitch,gait);
+    const double cy=std::cos(yaw),sy=std::sin(yaw),cp=std::cos(pitch),sp=std::sin(pitch);
+    for(std::size_t i=0;i<local.size();i+=3){
+        Vec v{local[i],local[i+1],local[i+2]};
+        if(gait!=0)v.z+=gait*(v.x>0?1:v.x<0?-1:0)*std::clamp((.68-v.y)/.68,0.,1.);
+        const Vec t{v.x,cp*v.y+sp*v.z,-sp*v.y+cp*v.z};
+        const Vec p=relative+Vec{cy*t.x+sy*t.z,t.y,-sy*t.x+cy*t.z}*scale;
         rayFrame.vertices.insert(rayFrame.vertices.end(),{float(p.x),float(p.y),float(p.z)});
     }
 }
@@ -1970,6 +2014,7 @@ bool Renderer::finishRayMask(){
     if(!rtbridge::shadows(rayFrame,rayShader,mask,error)){
         rayFailed=true;std::cerr<<"!Scale experimental ray shadows disabled: "<<error<<"\n";return false;
     }
+    for(std::size_t i=0;i<mask.size();i+=2){rayHits+=mask[i]>0;rayOccluded+=mask[i+1]==1;}
     if(!rayMask)glGenTextures(1,&rayMask);
     glActiveTexture(0x84c7);glBindTexture(Texture,rayMask);
     glTexImage2D(Texture,0,0x8230,rtbridge::Width,rtbridge::Height,0,0x8227,Float,mask.data());
@@ -1977,6 +2022,7 @@ bool Renderer::finishRayMask(){
     glTexParameteri(Texture,WrapS,Edge);glTexParameteri(Texture,WrapT,Edge);
     glActiveTexture(0x84c0);
     if(glGetError()!=0){rayFailed=true;return false;}
+    rayComposited=true;
     if(!rayLogged){std::cerr<<"!Scale: experimental Vulkan ray-shadow composite active (device type in Vulkan log).\n";rayLogged=true;}
     return true;
 }
