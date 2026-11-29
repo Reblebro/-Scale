@@ -4187,6 +4187,8 @@ void Game::verifySession(const std::filesystem::path& data){
     const auto roundsBeforeNorth=bag[PulseRounds];
     northShopRow=3;key(Enter);
     check(bag[PulseRounds]==roundsBeforeNorth+12*FullBlock,"North sells a dozen real rounds");
+    // Restore pre-shop ammo for the later crafting and firing contract tests.
+    bag[PulseRounds]=roundsBeforeNorth;
     key(Escape);check(!northTerminal,"North terminal closes with Escape");
     feet={0.5,29.001,15.15};
     aim(wellCell.v()+Vec{0.5,0.44,0.5});
@@ -4217,6 +4219,9 @@ void Game::verifySession(const std::filesystem::path& data){
               restored.magazineCapacity()==16,"North rifle upgrades survive reload");
     }
     saveFile.clear();
+    // The armory upgrade persisted correctly; restore baseline weapon behavior
+    // for subsequent preexisting semi-auto damage and crafting regression checks.
+    magazineLevel=damageLevel=0;autoFireEnabled=false;
     {
         std::ofstream legacy(temporary);
         // v0.5.4 initially saved the target and joules without a budget or job.
