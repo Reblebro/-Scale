@@ -3323,6 +3323,37 @@ void Game::previewWitness(const std::filesystem::path& path){
 }
 
 #ifdef SCALE_EXPERIMENTAL_RT
+#ifdef SCALE_EXPERIMENTAL_DLSS
+void Game::previewDLSS(const std::filesystem::path& path){
+    using Clock=std::chrono::steady_clock;
+    if(!modernWorld||!world.seed)throw std::runtime_error("DLSS preview requires a modern world");
+    renderer.graphics().preset(0);
+    renderer.graphics().shadows=2;renderer.graphics().aa=0;renderer.graphics().resolution=100;
+    const auto seed=*world.seed;
+    double z=44;
+    while(z<100&&(!natural::trailLand(0,z,seed)||!natural::trailLand(0,z+12,seed)))z+=2;
+    if(z>=100)throw std::runtime_error("DLSS preview: no suitable trail");
+    const double x=natural::trailX(0,z,seed);
+    world.stream(floorCell({x,30,z}),2);
+    feet={x,natural::surfaceHeight(x,z,seed)+.01,z};
+    if(const auto* roof=world.roof(floorCell(feet)))feet.y=roof->height(x-std::floor(x),z-std::floor(z))+.01;
+    yaw=std::atan2(natural::trailX(0,z+18,seed)-x,-18.0);pitch=-.12;
+    level=family=-1;zoom=goalZoom=0;precision=0;
+    solarClock=solarcycle::CycleSeconds*.5;night=false;witness.active=false;
+    renderer.experimentalRayEnabled(true);
+    unsigned combined=0;
+    for(int i=0;i<12;++i){
+        auto start=Clock::now();draw(1280,720);renderer.settle();
+        if(!renderer.experimentalDLSSActive())throw std::runtime_error("DLSS hardware verification failed: no genuine NGX output; see preceding log");
+        auto shadow=renderer.experimentalDLSSShadowPixels();combined+=shadow>0;
+        std::cout<<"DLSS hardware frame "<<i<<" ms="<<std::chrono::duration<double,std::milli>(Clock::now()-start).count()
+            <<" RTX="<<renderer.experimentalRayActive()<<" combinedShadowPixels="<<shadow<<"\n";
+    }
+    if(!combined)throw std::runtime_error("combined hardware verification failed: no matched ray-shadow input");
+    capture(path);
+    std::cout<<"PASS: genuine gameplay NGX and ray-shadow input on "<<combined<<" of 12 frames\n";
+}
+#endif
 void Game::previewRay(const std::filesystem::path& path){
     using Clock=std::chrono::steady_clock;
     if(!modernWorld||!world.seed)throw std::runtime_error("RT preview requires a modern world");

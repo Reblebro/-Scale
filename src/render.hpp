@@ -105,7 +105,7 @@ class Renderer {
     int activeBackend_=0; // the engine actually running, never conflated with requested backend
     unsigned postProgram{};
 #ifdef SCALE_EXPERIMENTAL_DLSS
-    bool dlssRequested{},dlssFrame{},dlssFailed{},dlssLogged{};
+    bool dlssRequested{},dlssFrame{},dlssFailed{},dlssLogged{},dlssEvaluated{};
     unsigned dlssTexture{},dlssFrameId{};
     std::array<float,2> dlssJitter{};
     bool finishDLSS();
@@ -172,6 +172,8 @@ public:
     void experimentalMotionTest(bool enabled){dlssMotionTest=enabled;dlssHistory.clear();dlssHistoryValid=false;}
     std::vector<float> experimentalMotionPixels(bool& reset){return readDLSSMotion(reset);}
     std::size_t experimentalCombinedInput();
+    bool experimentalDLSSActive() const{return dlssEvaluated;}
+    std::size_t experimentalDLSSShadowPixels() const{return dlssShadowPixels;}
 #endif
 #ifdef SCALE_EXPERIMENTAL_RT
     void experimentalRayEnabled(bool enabled){rayEnabled=enabled;}

@@ -1649,7 +1649,7 @@ void Renderer::beginScene(){
     auto plan=graphicsbackend::planTargets(width_,height_,graphics_.resolution,
         maxTextureSize,maxRenderbufferSize,maxSamples,graphics_.aa);
 #ifdef SCALE_EXPERIMENTAL_DLSS
-    dlssFrame=false;dlssJitter={};rayInputMask.clear();dlssShadowPixels=0;
+    dlssFrame=false;dlssEvaluated=false;dlssJitter={};rayInputMask.clear();dlssShadowPixels=0;
     dlssRequested=!dlssMotionTest&&std::getenv("SCALE_DLSS_PROJECT")!=nullptr;
     if(dlssRequested&&!dlssFailed&&view.detailBody>=.25){
         dlssgame::Size in;std::string error;
@@ -2314,6 +2314,7 @@ bool Renderer::finishDLSS(){
     glTexParameteri(Texture,WrapS,Edge);glTexParameteri(Texture,WrapT,Edge);
     glBindTexture(Texture,0);glActiveTexture(0x84c0);
     if(glGetError()!=0){dlssFailed=true;return false;}
+    dlssEvaluated=true;
     if(!dlssLogged){std::cout<<"!Scale: genuine NGX gameplay evaluation active (motion history candidate) "<<in.width<<"x"<<in.height<<" -> "<<out.width<<"x"<<out.height<<" rayShadowPixels="<<dlssShadowPixels<<"\n";dlssLogged=true;}
     return true;
 }

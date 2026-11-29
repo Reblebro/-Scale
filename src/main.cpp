@@ -409,7 +409,7 @@ int main(int argc,char* argv[]) {
         int renderPercent=100;bool explicitRenderScale=false;
         bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
         bool windowed=false,verify=false,animationTest=false,patrolTest=false,playTest=false,noSave=false,installation=false,startup=false,benchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
-        bool rayPreview=false;
+        bool rayPreview=false,dlssPreview=false;
         for(int i=1;i<argc;i++) {
             std::string_view arg=argv[i];
             if(arg=="--windowed")windowed=true;
@@ -451,6 +451,13 @@ int main(int argc,char* argv[]) {
             else if(arg=="--preview-district" && i+1<argc){smoke=argv[++i];modernPreview=districtPreview=true;}
             else if(arg=="--preview-witness" && i+1<argc){smoke=argv[++i];modernPreview=witnessPreview=true;}
             else if(arg=="--preview-modern" && i+1<argc){smoke=argv[++i];modernPreview=true;}
+            else if(arg=="--preview-dlss" && i+1<argc){
+#ifdef SCALE_EXPERIMENTAL_DLSS
+                smoke=argv[++i];modernPreview=dlssPreview=true;
+#else
+                throw std::runtime_error("DLSS preview requires the experimental NGX build");
+#endif
+            }
             else if(arg=="--preview-rt" && i+1<argc){
 #ifdef SCALE_EXPERIMENTAL_RT
                 smoke=argv[++i];modernPreview=rayPreview=true;
@@ -578,6 +585,11 @@ int main(int argc,char* argv[]) {
             else if(districtPreview)game.previewMicroDistrict(smoke);
             else if(goblinPreview)game.previewGoblin(smoke);
             else if(witnessPreview)game.previewWitness(smoke);
+            else if(dlssPreview){
+#ifdef SCALE_EXPERIMENTAL_DLSS
+                game.previewDLSS(smoke);
+#endif
+            }
             else if(rayPreview){
 #ifdef SCALE_EXPERIMENTAL_RT
                 game.previewRay(smoke);
