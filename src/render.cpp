@@ -2246,7 +2246,8 @@ std::vector<float> Renderer::readDLSSMotion(bool& reset){
     }
     // Large unknown regions (streaming, mesh deformation) invalidate history.
     // Small disoccluded regions retain zero velocity; not a full deformation solution.
-    reset=dlssReset||dlssHistory.finish()||invalid>dlssgame::pixels(in)/20;
+    const bool ambiguous=dlssHistory.finish();
+    reset=dlssReset||ambiguous||invalid>dlssgame::pixels(in)/20;
     dlssPrevious=dlssCurrent;dlssHistoryValid=true;
     return motion;
 }
