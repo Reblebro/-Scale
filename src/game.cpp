@@ -3387,6 +3387,24 @@ void Game::previewRay(const std::filesystem::path& path){
     if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits()||!renderer.experimentalRayOccluded())
         throw std::runtime_error("RT fixture did not composite shadow data");
     std::cout<<"RT fixture hits="<<renderer.experimentalRayHits()<<" shadow="<<renderer.experimentalRayOccluded()<<"\n";
+    const View normal=v;
+    const Vec anchor{2000,40,-2000};
+    for(int tier:{1,2,4,8}){
+        const double u=std::pow(.25,tier);
+        v=normal;v.camera=anchor+normal.camera*u;v.detailBody=u;
+        v.near=normal.near*u;v.far=normal.far*u;v.fog=normal.fog*u;
+        for(bool enabled:{false,true}){
+            renderer.experimentalRayEnabled(enabled);
+            renderer.start(v,640,360);renderer.faceCulling(false);
+            renderer.draw(f,anchor,u);renderer.draw(w,anchor,u);
+            renderer.finishHud();renderer.settle();
+            renderer.screenshot(path.string()+"-micro-"+std::to_string(tier)+(enabled?"-on.ppm":"-off.ppm"));
+        }
+        if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits()||!renderer.experimentalRayOccluded())
+            throw std::runtime_error("micro RTX fixture failed tier "+std::to_string(tier));
+        std::cout<<"PASS micro ray fixture tier="<<tier<<" body="<<u<<" hits="<<renderer.experimentalRayHits()<<" shadows="<<renderer.experimentalRayOccluded()<<"\n";
+    }
+    v=normal;
     // Now use the real seeded game world, camera, streamed meshes and HUD.
     renderer.graphics().resolution=100;
     const auto seed=*world.seed;

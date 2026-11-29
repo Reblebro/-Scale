@@ -806,6 +806,7 @@ out vec4 pixel;
 uniform sampler2D scene,sceneDepth,rayMask;
 uniform int rayShadowActive;
 uniform vec2 rayJitter;
+uniform float rayDepthFloor;
 uniform vec2 texel;
 uniform int aa,bloom,occlusion,logDepth,hdr,bloomQuality;
 uniform float exposure,bloomThreshold;
@@ -902,7 +903,7 @@ void main(){
         float z=depthAt(uv);
         // Only composite where the ray tracer and raster depth agree.
         // Protects clipped geometry, HUD-less weapon overlays and sky.
-        if(ray.x>0. && z<farPlane*.999 && abs(ray.x-z)<max(.015,z*.012))
+        if(ray.x>0. && z<farPlane*.999 && abs(ray.x-z)<max(rayDepthFloor,z*.012))
             result*=1.-ray.y*.30;
     }
     if(bloom>0){
@@ -1669,7 +1670,7 @@ void Renderer::beginScene(){
     limitedByDriver_=plan.driverLimited;
     scaledScene=graphics_.resolution!=100 || graphics_.aa || graphics_.bloom || graphics_.occlusion || graphics_.hdr;
 #ifdef SCALE_EXPERIMENTAL_RT
-    if(rayShader&&!rayFailed&&view.detailBody>=.25)scaledScene=true;
+    if(rayShader&&!rayFailed&&rtbridge::supportedScale(view.detailBody))scaledScene=true;
 #endif
 #ifdef SCALE_EXPERIMENTAL_DLSS
     if(dlssMotionTest){dlssFrame=true;dlssJitter={};}
@@ -1815,12 +1816,13 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
 #ifdef SCALE_EXPERIMENTAL_RT
     rayShader=rayEnabled?std::getenv("SCALE_RT_SHADER"):nullptr;
     rayFrame.vertices.clear();rayFrame.ends.clear();rayOverlay=false;rayWeapon=false;rayTranslucent=false;rayComposited=false;rayHits=rayOccluded=0;
-    rayAnchor=rtbridge::sceneAnchor(v.camera);
-    const Vec eye=v.camera-rayAnchor;
+    rayUnit=rtbridge::supportedScale(v.detailBody)?rtbridge::sceneUnit(v.detailBody):1.;
+    rayAnchor=rtbridge::sceneAnchor(v.camera,rayUnit);
+    const Vec eye=(v.camera-rayAnchor)/rayUnit;
     const auto f=v.forward,r=v.right,u=v.up,s=unit(v.sun);
-    rayFrame.camera={float(f.x),float(f.y),float(f.z),float(v.near),
+    rayFrame.camera={float(f.x),float(f.y),float(f.z),float(v.near/rayUnit),
         float(r.x),float(r.y),float(r.z),v.fov,float(u.x),float(u.y),float(u.z),
-        float(double(width)/std::max(1,height)),float(s.x),float(s.y),float(s.z),float(v.far),
+        float(double(width)/std::max(1,height)),float(s.x),float(s.y),float(s.z),float(rtbridge::traceFar(v.far,rayUnit)),
         float(eye.x),float(eye.y),float(eye.z),0.f};
 #endif
     canopyActive=false;creatureActive=false;
@@ -2153,7 +2155,7 @@ void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const 
     state.hasPose=true;
     glBindVertexArray(mesh.vao);
 #ifdef SCALE_EXPERIMENTAL_RT
-    if(rayShader&&!rayFailed&&scaledScene&&view.detailBody>=.25&&view.sun.y>.04
+    if(rayShader&&!rayFailed&&scaledScene&&rtbridge::supportedScale(view.detailBody)&&view.sun.y>.04
         &&!cut&&!rayOverlay&&!rayWeapon&&!rayTranslucent&&!mesh.twoSidedLeaf&&emissive<=0)
         captureRayMesh(mesh,origin,scale,angle,pitch,gait);
 #endif
@@ -2164,26 +2166,37 @@ void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const 
 void Renderer::captureRayMesh(const Mesh& mesh,Vec origin,double scale,double yaw,double pitch,double gait){
     if(!mesh.rayPositions)return;
     const auto& local=*mesh.rayPositions;
-    if(local.size()/3>rtbridge::MaxVertices-rayFrame.vertices.size()/3)return;
-    const Vec relative=origin-rayAnchor;
+    if(rayFrame.vertices.size()/3>=rtbridge::MaxVertices)return;
+    if(rayUnit==1&&local.size()/3>rtbridge::MaxVertices-rayFrame.vertices.size()/3)return;
+    const Vec relative=(origin-rayAnchor)/rayUnit;
+    const double normalizedScale=scale/rayUnit;
     const double cy=std::cos(yaw),sy=std::sin(yaw),cp=std::cos(pitch),sp=std::sin(pitch);
-    for(std::size_t i=0;i<local.size();i+=3){
+    const auto point=[&](std::size_t i){
         Vec v{local[i],local[i+1],local[i+2]};
         if(gait!=0)v.z+=gait*(v.x>0?1:v.x<0?-1:0)*std::clamp((.68-v.y)/.68,0.,1.);
         const Vec t{v.x,cp*v.y+sp*v.z,-sp*v.y+cp*v.z};
-        const Vec p=relative+Vec{cy*t.x+sy*t.z,t.y,-sy*t.x+cy*t.z}*scale;
-        rayFrame.vertices.insert(rayFrame.vertices.end(),{float(p.x),float(p.y),float(p.z)});
+        return relative+Vec{cy*t.x+sy*t.z,t.y,-sy*t.x+cy*t.z}*normalizedScale;
+    };
+    const auto before=rayFrame.vertices.size();
+    if(rayUnit==1){
+        for(std::size_t i=0;i<local.size();i+=3){
+            Vec p=point(i);rayFrame.vertices.insert(rayFrame.vertices.end(),{float(p.x),float(p.y),float(p.z)});
+        }
+    }else{
+        for(std::size_t i=0;i<local.size()&&rayFrame.vertices.size()/3+3<=rtbridge::MaxVertices;i+=9)
+            rtbridge::localTriangle(rayFrame.vertices,point(i),point(i+3),point(i+6));
     }
+    if(rayFrame.vertices.size()==before)return;
     if(rayFrame.ends.size()<rtbridge::MaxBlocks)rayFrame.ends.push_back(rayFrame.vertices.size());
     else rayFrame.ends.back()=rayFrame.vertices.size();
 }
 bool Renderer::finishRayMask(){
-    if(!rayShader||rayFailed||view.detailBody<.25||rayFrame.vertices.empty())return false;
+    if(!rayShader||rayFailed||!rtbridge::supportedScale(view.detailBody)||rayFrame.vertices.empty())return false;
     std::vector<float> mask;std::string error;
     if(!rtbridge::shadows(rayFrame,rayShader,mask,error,&rayStats)){
         rayFailed=true;std::cerr<<"!Scale experimental ray shadows disabled: "<<error<<"\n";return false;
     }
-    for(std::size_t i=0;i<mask.size();i+=2){rayHits+=mask[i]>0;rayOccluded+=mask[i+1]==1;}
+    for(std::size_t i=0;i<mask.size();i+=2){rayHits+=mask[i]>0;rayOccluded+=mask[i+1]==1;mask[i]*=float(rayUnit);}
 #ifdef SCALE_EXPERIMENTAL_DLSS
     if(dlssFrame)rayInputMask=mask;
 #endif
@@ -2287,7 +2300,7 @@ std::size_t Renderer::experimentalCombinedInput(){
     if(glGetError()!=0)throw std::runtime_error("combined input read failed");
     dlssgame::flipRows(color,in,4);dlssgame::flipRows(depth,in,1);
     return dlssgame::applyRayShadows(color,depth,in,rayInputMask,
-        {int(rtbridge::Width),int(rtbridge::Height)},dlssJitter,view.near,view.far,logarithmicDepth);
+        {int(rtbridge::Width),int(rtbridge::Height)},dlssJitter,view.near,view.far,logarithmicDepth,view.detailBody);
 }
 bool Renderer::finishDLSS(){
     if(!dlssFrame||dlssFailed||!scaledScene||dlssMotionTest)return false;
@@ -2299,7 +2312,7 @@ bool Renderer::finishDLSS(){
     if(glGetError()!=0){dlssFailed=true;return false;}
     dlssgame::flipRows(color,in,4);dlssgame::flipRows(depth,in,1);
     if(!rayInputMask.empty())dlssShadowPixels=dlssgame::applyRayShadows(color,depth,in,rayInputMask,
-        {int(rtbridge::Width),int(rtbridge::Height)},dlssJitter,view.near,view.far,logarithmicDepth);
+        {int(rtbridge::Width),int(rtbridge::Height)},dlssJitter,view.near,view.far,logarithmicDepth,view.detailBody);
     for(auto& z:depth)z=dlssgame::normalizedDepth(z,view.near,view.far,logarithmicDepth);
     std::vector<uint16_t> resolved;std::string error;
     bool reset=false;auto motion=readDLSSMotion(reset);
@@ -2345,6 +2358,7 @@ void Renderer::finishHud() {
             glUniform1i(uni(postProgram,"scene"),5);
             glUniform1i(uni(postProgram,"rayShadowActive"),rayActive);
             glUniform1i(uni(postProgram,"rayMask"),7);
+            glUniform1f(uni(postProgram,"rayDepthFloor"),.015*std::min(1.,view.detailBody));
 #ifdef SCALE_EXPERIMENTAL_DLSS
             glUniform2f(uni(postProgram,"rayJitter"),dlssFrame?dlssJitter[0]/sceneWidth:0,dlssFrame?-dlssJitter[1]/sceneHeight:0);
 #else

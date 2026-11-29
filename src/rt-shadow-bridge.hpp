@@ -24,7 +24,39 @@ inline bool valid(const Request& r){
 }
 // Keep local geometry stable during ordinary camera motion. The anchor is
 // quantized before conversion to float, retaining double-precision subtraction.
-inline Vec sceneAnchor(Vec eye){return {std::floor(eye.x/8)*8,std::floor(eye.y/8)*8,std::floor(eye.z/8)*8};}
+inline bool supportedScale(double body){return std::isfinite(body)&&body>=1./1048576&&body<=1e6;}
+// Binary scale buckets make anchor changes infrequent during smooth zoom.
+// Keep the old metre-sized path for normal-size players.
+inline double sceneUnit(double body){return body>=.25?1.:std::exp2(std::floor(std::log2(body)));}
+inline Vec sceneAnchor(Vec eye,double unit=1){const double grid=8*unit;return {std::floor(eye.x/grid)*grid,std::floor(eye.y/grid)*grid,std::floor(eye.z/grid)*grid};}
+inline double traceFar(double farPlane,double unit){return unit<1?std::min(farPlane/unit,256.):farPlane;}
+inline bool outsideLocal(Vec a,Vec b,Vec c,double radius=512.){
+    for(int i=0;i<3;++i)if(std::min({a[i],b[i],c[i]})>radius||std::max({a[i],b[i],c[i]})< -radius)return true;
+    return false;
+}
+// Clip only the micro-scale working volume. This keeps huge parent
+// triangles crossing the local neighbourhood without storing huge floats.
+inline void localTriangle(std::vector<float>& out,Vec a,Vec b,Vec c,double radius=512.){
+    if(outsideLocal(a,b,c,radius))return;
+    const auto inside=[&](Vec p){return std::max({std::abs(p.x),std::abs(p.y),std::abs(p.z)})<=radius;};
+    const auto emit=[&](Vec p,Vec q,Vec r){
+        if(out.size()/3+3>MaxVertices)return;
+        for(Vec v:{p,q,r})out.insert(out.end(),{float(v.x),float(v.y),float(v.z)});
+    };
+    if(inside(a)&&inside(b)&&inside(c)){emit(a,b,c);return;}
+    std::array<Vec,12> p{},q{};p[0]=a;p[1]=b;p[2]=c;size_t n=3;
+    for(int axis=0;axis<3;++axis)for(int sign:{-1,1}){
+        size_t m=0;
+        for(size_t i=0;i<n;++i){
+            Vec x=p[i],y=p[(i+1)%n];
+            double dx=radius-sign*x[axis],dy=radius-sign*y[axis];
+            if(dx>=0)q[m++]=x;
+            if((dx>=0)!=(dy>=0))q[m++]=x+(y-x)*(dx/(dx-dy));
+        }
+        p=q;n=m;if(n<3)return;
+    }
+    for(size_t i=1;i+1<n;++i)emit(p[0],p[i],p[i+1]);
+}
 inline Vec transform(Vec local,Vec relative,double scale,double yaw,double pitch,double gait){
     if(gait!=0)local.z+=gait*(local.x>0?1:local.x<0?-1:0)*std::clamp((.68-local.y)/.68,0.,1.);
     const double cy=std::cos(yaw),sy=std::sin(yaw),cp=std::cos(pitch),sp=std::sin(pitch);

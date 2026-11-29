@@ -25,7 +25,7 @@ inline float normalizedDepth(float value,double nearPlane,double farPlane,bool l
 // Color/depth are top-down, ray pixels bottom-up and unjittered. Apply
 // shadow before NGX, so it participates in neural reconstruction only once.
 inline size_t applyRayShadows(std::vector<float>& color,const std::vector<float>& depth,Size in,
-    const std::vector<float>& ray,Size mask,std::array<float,2> jitter,double nearPlane,double farPlane,bool logarithmic){
+    const std::vector<float>& ray,Size mask,std::array<float,2> jitter,double nearPlane,double farPlane,bool logarithmic,double body=1){
     if(!valid(in)||!valid(mask)||color.size()!=pixels(in)*4||depth.size()!=pixels(in)||ray.size()!=pixels(mask)*2||
         !std::isfinite(jitter[0])||!std::isfinite(jitter[1])||!(nearPlane>0)||!(farPlane>nearPlane))
         throw std::invalid_argument("invalid ray composition inputs");
@@ -38,7 +38,7 @@ inline size_t applyRayShadows(std::vector<float>& color,const std::vector<float>
         const double u=(x+.5-jitter[0])/in.width,v=1-(y+.5-jitter[1])/in.height;
         if(u<0||u>=1||v<0||v>=1)continue;
         const size_t j=2*(size_t(v*mask.height)*mask.width+size_t(u*mask.width));
-        if(ray[j]<=0||ray[j+1]!=1||z>=farPlane*.999||std::abs(ray[j]-z)>=std::max(.015,z*.012))continue;
+        if(ray[j]<=0||ray[j+1]!=1||z>=farPlane*.999||std::abs(ray[j]-z)>=std::max(.015*std::min(1.,body),z*.012))continue;
         for(int c=0;c<3;++c)color[i*4+c]*=.7f;
         ++changed;
     }

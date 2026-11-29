@@ -123,6 +123,7 @@ class Renderer {
 #ifdef SCALE_EXPERIMENTAL_RT
     rtbridge::Request rayFrame;
     Vec rayAnchor{};
+    double rayUnit=1;
     rtbridge::Stats rayStats{};
     const char* rayShader{};
     unsigned rayMask{};
