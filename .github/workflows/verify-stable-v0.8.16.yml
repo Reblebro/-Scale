@@ -31,6 +31,23 @@ jobs:
           test -f updater/scale_update.py
           grep -Fq '"0.8.16"' src/scale-version.hpp
           grep -Fq '#include "scale-version.hpp"' src/main.cpp
+      - name: Inspect installed v0.7.20 Linux update compatibility
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/stable-base
+          gh release download v0.7.20 --pattern 'Scale-v0.7.20-Linux-x64.zip' --dir /tmp/stable-base
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          with ZipFile('/tmp/stable-base/Scale-v0.7.20-Linux-x64.zip') as z:
+              names=set(z.namelist())
+              required={'Play-!Scale.sh','updater/scale_update.py','scale-update.json','scale-frontier'}
+              missing=required-names
+              assert not missing, f'v0.7.20 installed launchers cannot receive live updates: {missing}'
+          PY
       - name: Install SDL2 runtime and build dependencies
         shell: bash
         run: |
@@ -91,6 +108,23 @@ jobs:
         run: |
           if (-not (Select-String -Path Build-Windows.ps1 -SimpleMatch '$Release = ''v0.8.16''' -Quiet)) { throw 'Updated v0.8.16 Windows build script is missing' }
           if (-not (Test-Path 'updater/Scale-Updater.ps1')) { throw 'Windows updater is missing' }
+      - name: Inspect installed v0.7.20 Windows update compatibility
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force -Path stable-base | Out-Null
+          gh release download v0.7.20 --pattern 'Scale-v0.7.20-Windows-x64.zip' --dir stable-base
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot retrieve published v0.7.20 Windows package' }
+          @'
+          from zipfile import ZipFile
+          with ZipFile('stable-base/Scale-v0.7.20-Windows-x64.zip') as z:
+              names=set(z.namelist())
+              required={'Play-!Scale.cmd','updater/Scale-Updater.ps1','scale-update.json','!Scale.exe'}
+              missing=required-names
+              assert not missing, f'Windows player cannot live-update from v0.7.20: {missing}'
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Windows v0.7.20 update-path contract failed' }
       - name: Build, test, and package Windows x64
         shell: cmd
         run: |
