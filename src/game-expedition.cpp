@@ -135,16 +135,15 @@ void Game::fire(){
     double obstacle=reach;
     const auto terrain=witnessRay(eye,ray,reach);
     if(terrain)obstacle=terrain->distance;
-    if(weapon==PulseRifle){
-        if(rifleReloadRemaining>0){message("Rifle is reloading");return;}
-        if(rifleLoaded<=0){message("Rifle empty  |  R / Xbox X to reload");return;}
-    }
+    if(weapon!=PulseRifle)return;
+    if(rifleReloadRemaining>0){message("Rifle is reloading");return;}
+    if(rifleLoaded<=0){message("Rifle empty  |  R / Square/X to reload");return;}
     if(bag[PulseRounds]<FullBlock){
         message("No pulse rounds. Craft five at a Prism Press.");
         return;
     }
     bag[PulseRounds]-=FullBlock;
-    if(weapon==PulseRifle)--rifleLoaded;
+    --rifleLoaded;
     recoil=1;
     const double intercept=witnessHit(eye,ray,obstacle);
     const bool absorbed=intercept<obstacle;
@@ -157,7 +156,7 @@ void Game::fire(){
     }
     double guardStop;const int guardID=goblinTarget(eye,ray,obstacle,guardStop);
     double stop=guardStop;
-    const int damage=weapon==PulseRifle?85:60;
+    const int damage=85;
     if(level>=0 && wildlife(family,level).hit(eye,ray,guardStop,stop,damage))message("Crawler down");
     else if(guardID>=0 && guardStop<obstacle){
         auto& guard=guards[guardID];
@@ -209,7 +208,8 @@ void Game::makeExpeditionModels(){
         witnessSkins[i].build(i!=0);
         northRigs[i].build(i!=0);northRigs[i].pose(northPosed,0,0,0,true,true);northModels[i].uploadIndexed(northPosed,northRigs[i].indices);
     }
-    sidearm.upload(weapon);roundModel.upload(round);flashModel.upload(flash);
+    // Legacy helper still supplies projectile meshes, not a playable pistol.
+    roundModel.upload(round);flashModel.upload(flash);
 }
 
 void Game::makeParentScenery(){
@@ -293,19 +293,18 @@ void Game::drawWeapon(){
     if(!armed)return;
     const double size=level>=0?innerSize():body();
     const double shake=0.018*weaponSway;
-    const bool rifleEquipped=weapon==PulseRifle;
-    const Vec offset=dir*((rifleEquipped?rifleart::Forward:0.66)-recoil*0.085)
-        +right*((aiming?(rifleEquipped?0.0:0.012):(rifleEquipped?rifleart::Side:0.31))+std::sin(walkCycle)*shake)
-        -up*((aiming?(rifleEquipped?rifleart::AimDrop:0.10):(rifleEquipped?rifleart::Drop:0.27))+std::cos(walkCycle)*shake-recoil*0.022);
-    const double rotation=Pi-yaw+(rifleEquipped && !aiming?rifleart::HipTurn:0.0);
+    const Vec offset=dir*(rifleart::Forward-recoil*.085)
+        +right*((aiming?0.0:rifleart::Side)+std::sin(walkCycle)*shake)
+        -up*((aiming?rifleart::AimDrop:rifleart::Drop)+std::cos(walkCycle)*shake-recoil*.022);
+    const double rotation=Pi-yaw+(!aiming?rifleart::HipTurn:0.0);
     // Depth-test the rifle so the many layered surfaces actually occlude
     // one another, instead of drawing later panels over nearer metal.
-    renderer.overlay(!rifleEquipped);
+    renderer.overlay(false);
     const Vec at=eye+offset*size;
     const double tilt=pitch+recoil*0.08;
-    const double modelScale=(rifleEquipped?rifleart::Scale:.56)*size;
-    renderer.draw(rifleEquipped?rifle:sidearm,at,modelScale,rotation,nullptr,0.68f,0,0,false,tilt);
-    if(rifleEquipped){
+    const double modelScale=rifleart::Scale*size;
+    renderer.draw(rifle,at,modelScale,rotation,nullptr,0.68f,0,0,false,tilt);
+    {
         renderer.draw(sightModel,at,modelScale,rotation,nullptr,0.68f,0,0,false,tilt);
         renderer.translucent(true);
         renderer.draw(rifleLens,at,modelScale,rotation,nullptr,0,0,0,false,tilt);
@@ -314,7 +313,7 @@ void Game::drawWeapon(){
             bag[PowerPack] && battery>0?1.0f:0.4f,0,0,false,tilt);
     }
     if(recoil>0.77){
-        const Vec muzzle=rifleEquipped?Vec{std::sin(rotation)*std::cos(tilt),std::sin(tilt),std::cos(rotation)*std::cos(tilt)}*(1.18*modelScale):dir*(.43*size);
+        const Vec muzzle=Vec{std::sin(rotation)*std::cos(tilt),std::sin(tilt),std::cos(rotation)*std::cos(tilt)}*(1.18*modelScale);
         renderer.draw(flashModel,at+muzzle,0.62*size,rotation,nullptr,1.7f);
     }
     renderer.overlay(false);
