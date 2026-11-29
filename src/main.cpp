@@ -734,28 +734,35 @@ int main(int argc,char* argv[]) {
             controller.sample(focused);
             using Pad=Controller;
             if(picker || (game && game->navigating())){
+                // Xbox A confirms, B backs out, and the D-pad navigates.
                 const auto menuKey=[&](int key){if(picker)picker->key(key);else game->key(key);};
-                if(controller.pressed(Pad::Up))menuKey(platform::Up);
-                if(controller.pressed(Pad::Down))menuKey(platform::Down);
-                if(controller.pressed(Pad::Left))menuKey(platform::Left);
-                if(controller.pressed(Pad::Right))menuKey(platform::Right);
-                if(controller.pressed(Pad::Confirm))menuKey(platform::Enter);
-                if(controller.pressed(Pad::Back) || controller.pressed(Pad::Pause))menuKey(platform::Escape);
-                if(game && controller.pressed(Pad::Inventory))menuKey(platform::Tab);
+                if(controller.pressed(Pad::DUp))menuKey(platform::Up);
+                if(controller.pressed(Pad::DDown))menuKey(platform::Down);
+                if(controller.pressed(Pad::DLeft))menuKey(platform::Left);
+                if(controller.pressed(Pad::DRight))menuKey(platform::Right);
+                if(controller.pressed(Pad::Jump))menuKey(platform::Enter);
+                if(controller.pressed(Pad::Back) || controller.pressed(Pad::Start))menuKey(platform::Escape);
+                if(game && controller.pressed(Pad::View))menuKey(platform::Tab);
             }else if(game && focused){
-                if(controller.pressed(Pad::Pause))game->key(platform::Escape);
-                else if(controller.pressed(Pad::Inventory))game->key(platform::Tab);
-                else if(controller.pressed(Pad::Map))game->key(platform::M);
+                if(controller.pressed(Pad::Start))game->key(platform::Escape);
+                else if(controller.pressed(Pad::View))game->key(platform::Tab);
                 else if(captured){
+                    if(controller.pressed(Pad::Back))game->controllerInteractOrAscend();
+                    if(controller.pressed(Pad::Context))game->controllerContextAction();
+                    if(controller.pressed(Pad::Weapon))game->key(platform::X);
                     if(controller.pressed(Pad::Grow))game->wheel(-1);
                     if(controller.pressed(Pad::Shrink))game->wheel(1);
-                    if(controller.pressed(Pad::Interact))game->button(3,controller.held(Pad::Crouch));
                     if(controller.pressed(Pad::Fire))game->button(1);
-                    if(controller.pressed(Pad::Down))game->key(platform::F);
-                    if(controller.pressed(Pad::Up))game->key(platform::X);
-                    if(controller.pressed(Pad::Left))game->key(platform::LeftBracket);
-                    if(controller.pressed(Pad::Right))game->key(platform::RightBracket);
-                    if(controller.pressed(Pad::Back))game->key(platform::B);
+                    // LT remains aim while armed; unarmed LT is place/interact.
+                    if(controller.pressed(Pad::Aim))game->button(3);
+                    if(controller.pressed(Pad::DDown))game->key(platform::F);
+                    if(controller.pressed(Pad::DUp))game->key(platform::M);
+                    if(controller.pressed(Pad::DLeft))game->key(platform::LeftBracket);
+                    if(controller.pressed(Pad::DRight))game->key(platform::RightBracket);
+                    // Two-stick-click shortcut to deliberately skip day/night.
+                    if(controller.held(Pad::Sprint) && controller.held(Pad::Crouch) &&
+                       (controller.pressed(Pad::Sprint) || controller.pressed(Pad::Crouch)))
+                        game->key(platform::P);
                 }
             }
             if(!running || (picker && picker->finished()) || (game && game->finished()))break;
@@ -801,9 +808,9 @@ int main(int argc,char* argv[]) {
                     controls.ahead=std::clamp(controls.ahead-controller.axis(1),-1.0,1.0);
                     controls.across=std::clamp(controls.across+controller.axis(0),-1.0,1.0);
                     controls.crouch|=controller.held(Pad::Crouch);
-                    controls.brisk|=controller.held(Pad::Brisk);
-                    controls.jump|=controller.held(Pad::Confirm);
-                    if(controller.held(Pad::Confirm))controls.rise=1;
+                    controls.brisk|=controller.held(Pad::Sprint);
+                    controls.jump|=controller.held(Pad::Jump);
+                    if(controller.held(Pad::Jump))controls.rise=1;
                     const double x=controller.axis(2),y=controller.axis(3);
                     if(x!=0 || y!=0)game->look(x*dt*740,y*dt*650);
                 }

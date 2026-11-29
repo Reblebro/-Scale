@@ -241,6 +241,7 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
     // S15: settlements are built where players enter the finest surface tier,
     // not 14 metres from their starting point in a microscopic game.
     if(read)load();
+    rifleLoaded=std::min(rifleLoaded,int(bag[PulseRounds]/FullBlock));
     if(modernWorld && world.seed){
         // Pre-territory saves used different goblin indices. Keep the original
         // world and materials, but regenerate guards whose old positions would
@@ -726,6 +727,38 @@ void Game::openWorkshop(Workshop station,std::optional<Cell> position){
 
 bool Game::ownsWeapon() const {return bag[PulsePistol]>=FullBlock || bag[PulseRifle]>=FullBlock;}
 
+void Game::reloadRifle(){
+    if(!armed || weapon!=PulseRifle)return;
+    if(rifleReloadRemaining>0)return;
+    if(rifleLoaded>=RifleMagazineCapacity){message("Rifle magazine already full");return;}
+    if(int(bag[PulseRounds]/FullBlock)<=rifleLoaded){message("No spare pulse rounds. Craft more at a Prism Press.");return;}
+    rifleReloadRemaining=0.85;
+    message("Reloading pulse rifle...");
+}
+void Game::controllerContextAction(){
+    if(!wantsCapture())return;
+    if(armed && weapon==PulseRifle){reloadRifle();return;}
+    // X without an equipped rifle opens a real local crafting workstation.
+    if(level>=0){openWorkshop(Workshop::Workbench);return;}
+    if(deviceTarget && length(deviceTarget->v()-feet)<6.5){
+        if(*deviceTarget==CraftTable){openWorkshop(Workshop::Workbench);return;}
+        if(*deviceTarget==CampStation){openWorkshop(built?Workshop::Machine:Workshop::Workbench);return;}
+        const auto it=devices.find(*deviceTarget);
+        if(it!=devices.end()){
+            if(it->second.id==PrismPress){openWorkshop(Workshop::Press,*deviceTarget);return;}
+            if(it->second.id==HouseBuilder){openWorkshop(Workshop::House,*deviceTarget);return;}
+            if(it->second.id==Fabricator){openWorkshop(Workshop::Machine,*deviceTarget);return;}
+        }
+    }
+    if(camp())openWorkshop(Workshop::Workbench);
+    else if(nearCrafter())openWorkshop(Workshop::Machine);
+    else openWorkshop(Workshop::Workbench);
+}
+void Game::controllerInteractOrAscend(){
+    if(!wantsCapture())return;
+    key(level>=0?platform::B:platform::E);
+}
+
 bool Game::nearCrafter() const{
     if(level>=0)return false;
     if(length(CampStation.v()+Vec{0.5,0,0.5}-feet)<6)return true;
@@ -959,6 +992,9 @@ void Game::key(int key) {
     }
     if(key==Tab)inventory=true;
     if(key==G)rollLoot();
+    // Keyboard players must also be able to reload the new rifle magazine.
+    // Unarmed R retains its existing generator and machine-control action.
+    if(key==R && armed && weapon==PulseRifle){reloadRifle();return;}
     if(key==R){
         if(deviceTarget==CampStation && !devices.contains(CampStation))openWorkshop(Workshop::Machine,CampStation);
         else if(deviceTarget)toggleSwitch();
@@ -1080,6 +1116,13 @@ void Game::frameDuration(double elapsed){
 
 void Game::update(double dt,const Motion& controls,double elapsed) {
     if(!paused)rollCooldown=std::max(0.0,rollCooldown-dt);
+    if(!paused && rifleReloadRemaining>0){
+        rifleReloadRemaining=std::max(0.0,rifleReloadRemaining-dt);
+        if(rifleReloadRemaining==0){
+            rifleLoaded=std::min(RifleMagazineCapacity,int(bag[PulseRounds]/FullBlock));
+            message("Pulse rifle reloaded  |  "+std::to_string(rifleLoaded)+"/"+std::to_string(RifleMagazineCapacity));
+        }
+    }
     statusTime=std::max(0.0,statusTime-dt);
     if(portalZoom && (!ownsWeapon() || (level<0?entrance()<0:length(innerFeet-micro::Descent)>3.1)))
         portalZoom=false;
@@ -2308,7 +2351,14 @@ void Game::drawHud(){
             hurtCooldown>0?Color{1,0.49f,0.40f}:creamInk,0.81f*s);
         renderer.rect(xx+13*s,yy+34*s,225*s,5*s,rule);
         renderer.rect(xx+13*s,yy+34*s,225*s*health/100,5*s,{0.82f,0.29f,0.24f});
-        if(armed)renderer.text(xx+13*s,yy+47*s,std::string(weapon==PulseRifle?"Rifle  ":"Pistol  ")+amount(bag[PulseRounds])+" rounds",white,0.67f*s);
+        if(armed){
+            const int total=int(bag[PulseRounds]/FullBlock);
+            const std::string ammo=weapon==PulseRifle?
+                "Rifle "+std::to_string(rifleLoaded)+"/"+std::to_string(RifleMagazineCapacity)+
+                "  |  "+std::to_string(std::max(0,total-rifleLoaded))+" reserve":
+                "Pistol "+std::to_string(total)+" rounds";
+            renderer.text(xx+13*s,yy+47*s,rifleReloadRemaining>0?"Rifle  |  RELOADING":ammo,white,0.67f*s);
+        }
 
         if(bag[PowerPack])renderer.text(xx+13*s,yy+70*s,
             "Battery "+number(battery,0)+"/1000"+(armed && weapon==PulseRifle?"  Integrated optic":""),goldInk,0.67f*s);
@@ -2605,6 +2655,7 @@ bool Game::save() const {
     out<<"solarclock "<<solarClock<<"\n";
     out<<"pickuses "<<pickUses<<"\n";
     out<<"delbert "<<health<<" "<<battery<<" "<<armed<<" "<<(weapon==PulseRifle)<<" "<<weapon<<"\n";
+    out<<"rifleloaded "<<rifleLoaded<<"\n";
     for(int i=0;i<int(guards.size());i++)if(guards[i].ready){
         const auto& guard=guards[i];
         out<<"goblin "<<i<<" "<<guard.feet.x<<" "<<guard.feet.y<<" "<<guard.feet.z<<" "<<
@@ -2708,6 +2759,8 @@ void Game::load(){
                 armed=equipped!=0;sightOn=optic!=0;
                 int model;if(entry>>model && model==PulseRifle)weapon=PulseRifle;
             }
+        }else if(key=="rifleloaded"){
+            int loaded;if(entry>>loaded)rifleLoaded=std::clamp(loaded,0,RifleMagazineCapacity);
         }else if(key=="goblin"){
             int index,health,alert,looted;
             Vec point;
@@ -2848,6 +2901,8 @@ void Game::load(){
     if(!bag[weapon])weapon=bag[PulseRifle]?PulseRifle:PulsePistol;
     armed=armed && bag[weapon]>=FullBlock;
     sightOn=armed && weapon==PulseRifle; // ignore old detachable-optic save flag
+    rifleLoaded=std::min(rifleLoaded,int(bag[PulseRounds]/FullBlock));
+    rifleReloadRemaining=0;
     if(!complete){
         message("Recovered part of an incomplete save. Original kept intact.");
         readOnly();
@@ -3236,7 +3291,22 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(!bag[QuartzSight] && !visibleRecipe(19),"starter does not require a separate sight");
     key(X);check(armed && weapon==PulseRifle && sightOn,"starter rifle has an integrated sight");
     key(Z);check(sightOn,"permanent sight cannot be removed");
+    check(rifleLoaded==std::min(RifleMagazineCapacity,int(bag[PulseRounds]/FullBlock)),
+          "starter rifle magazine does not claim more loaded rounds than inventory");
+    const auto testAmmo=bag[PulseRounds];
+    const int testLoaded=rifleLoaded;
+    rifleLoaded=0;
+    fire();check(rifleLoaded==0 && bag[PulseRounds]==testAmmo,"empty rifle cannot fire before reload");
+    controllerContextAction();
+    check(rifleReloadRemaining>0 && bag[PulseRounds]==testAmmo,"controller X starts real ammo-conserving reload");
+    rifleReloadRemaining=.01;update(.02,{});
+    check(rifleLoaded==std::min(RifleMagazineCapacity,int(testAmmo/FullBlock)),
+          "rifle reload uses actual available ammunition");
+    rifleLoaded=testLoaded;bag[PulseRounds]=testAmmo;
     key(X);check(!armed,"rifle can still be holstered");
+    controllerContextAction();
+    check(crafting,"controller X opens camp crafting when rifle is holstered");
+    crafting=false;
     flying=true;
     wheel(0.5);movement(1.0/60,{});
     check(precision==0,"partial scroll waits for a complete detent");

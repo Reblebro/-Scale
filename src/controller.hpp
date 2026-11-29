@@ -14,8 +14,10 @@ class Controller {
         return nullptr;
     }
 public:
-    enum Button { Confirm=0,Back=1,Interact=2,Inventory=3,Map=4,Pause=6,Brisk=7,Crouch=8,
-        Grow=9,Shrink=10,Up=11,Down=12,Left=13,Right=14,Aim=15,Fire=16 };
+    enum Button {
+        Jump=0,Back=1,Context=2,Weapon=3,View=4,Start=6,Sprint=7,Crouch=8,
+        Grow=9,Shrink=10,DUp=11,DDown=12,DLeft=13,DRight=14,Aim=15,Fire=16
+    };
     Controller(){if(SDL_InitSubSystem(0x2000)==0)pad=open();}
     ~Controller(){if(pad)SDL_GameControllerClose(pad);}
     Controller(const Controller&)=delete;

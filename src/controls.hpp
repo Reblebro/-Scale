@@ -19,7 +19,7 @@ inline constexpr auto actions=std::to_array<std::pair<int,std::string_view>>({
     {Primary,"Mine / fire"}, {Secondary,"Interact / place / aim"}, {Sample,"Sample material"},
     {E,"Interact"}, {F,"Flashlight"}, {G,"Roll loot (fixed)"}, {C,"Camp workbench"}, {H,"Build materials"},
     {X,"Equip / cycle weapon"}, {Z,"Inspect integrated rifle sight"}, {I,"Mine shortcut"}, {Tab,"Inventory"},
-    {R,"Generator / machine controls"}, {M,"Survey map"}, {P,"Skip day / night"},
+    {R,"Reload rifle / machine controls"}, {M,"Survey map"}, {P,"Skip day / night"},
     {LeftBracket,"Previous material"}, {RightBracket,"Next material"},
     {One,"Select dirt"}, {Two,"Select stone"}, {Three,"Select timber"}, {Four,"Select clay"},
     {Five,"Select cable"}, {Six,"Select lamp"}, {Seven,"Select switch"},

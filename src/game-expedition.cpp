@@ -135,11 +135,16 @@ void Game::fire(){
     double obstacle=reach;
     const auto terrain=witnessRay(eye,ray,reach);
     if(terrain)obstacle=terrain->distance;
+    if(weapon==PulseRifle){
+        if(rifleReloadRemaining>0){message("Rifle is reloading");return;}
+        if(rifleLoaded<=0){message("Rifle empty  |  R / Xbox X to reload");return;}
+    }
     if(bag[PulseRounds]<FullBlock){
         message("No pulse rounds. Craft five at a Prism Press.");
         return;
     }
     bag[PulseRounds]-=FullBlock;
+    if(weapon==PulseRifle)--rifleLoaded;
     recoil=1;
     const double intercept=witnessHit(eye,ray,obstacle);
     const bool absorbed=intercept<obstacle;

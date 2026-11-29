@@ -246,6 +246,9 @@ class Game {
     unsigned footstepAlternation{};
     Vec smoothInput{};
     int weapon=PulsePistol;
+    static constexpr int RifleMagazineCapacity=12;
+    int rifleLoaded=RifleMagazineCapacity;
+    double rifleReloadRemaining{};
     bool armed{},sightOn{},crouched{},aiming{},portalZoom{},combatEnabled=true;
     struct Bolt { Vec from{},to{};double age=1;bool absorbed{};double scale=1;int family=-2,level=-2; };
     std::array<Bolt,12> bolts{};
@@ -322,6 +325,7 @@ class Game {
     void drawExpedition(const View& view,double aspect);
     void drawWeapon();
     void fire();
+    void reloadRifle();
     void makeExpeditionModels();
     void makeParentScenery();
     void moveInput(double dt,Vec wish);
@@ -374,6 +378,8 @@ public:
     void look(double x,double y);
     void wheel(double amount);
     void key(int key);
+    void controllerContextAction();
+    void controllerInteractOrAscend();
     void button(int button,bool crouchOverride=false);
     void useBindings(input::Bindings& active){bindings=&active;}
     bool remapping() const {return bindingCapture;}
