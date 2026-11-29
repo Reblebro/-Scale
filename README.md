@@ -1,124 +1,48 @@
-# !Scale v0.7.0
+# !Scale
 
-**Reblebro4200**
+**v0.7.20 stable** | Windows x64 & Linux x86-64 | Single-player exploration, building, shrinking and survival
 
-Launch **!Scale** from Steam or run `./Play-'!Scale'.sh`. Keep `assets/`
-and `world/` beside the executable. The native build runs on x86-64
-Linux with SDL2 and OpenGL 3.3.
+Shrink through the layers of an eerie living world, explore procedurally generated goblin territories, build machines, and encounter North and **"god."** The game runs locally; **playing and saving require no internet connection**.
 
-## Worlds
+**[Download the latest stable release](https://github.com/Reblebro/-Scale/releases/latest)** · **[Release history](https://github.com/Reblebro/-Scale/releases)**
 
-v0.7.0 keeps the existing campaign library. Create
-another world to enter an unsigned 64-bit seed, or leave the field blank
-for a random seed. Press Tab to switch between the name and seed fields.
-The pause menu shows the active seed. The same seed recreates terrain
-outside the starter route and the variation inside hidden realms.
-Inventory, terrain edits, and progression are separate for every world.
+## Run the game
 
-Use `--save PATH` to open a copy of a save in v0.7.0. The launcher
-backs up the older save beside it before writing the new format.
-`--no-save` starts a temporary session.
+| Windows | Linux |
+|---|---|
+| Unzip the full Windows x64 release, then launch `Play-!Scale.cmd` | Unzip the full Linux x64 release, then launch `Play-!Scale.sh` |
+| Requires a graphics driver with **OpenGL 3.3** | Requires **SDL2** and an **OpenGL 3.3** driver |
+| Local campaign saves: `%LOCALAPPDATA%\scale-frontier` | Local campaign saves: standard XDG app-state location |
 
-## Build from source
+Keep the **entire** extracted folder together, including `assets/`, `world/`, and `updater/`. On Linux, the `scale-frontier` executable can also run directly. No login or online service is required to play.
 
-Run `./build.sh` on x86-64 Linux with a C++20 compiler and SDL2 installed.
-Extract the `world/` directory from the Linux release ZIP beside the source
-build. To generate replacement terrain locally, run these commands from the
-source root.
+## Suggested 60 FPS target configurations
 
-```sh
-mkdir -p world
-cc -O2 src/worldgen.c -lm -o /tmp/scale-worldgen
-/tmp/scale-worldgen
-```
+These are **planning targets, not verified benchmark results**. Actual average FPS varies with world, rendering scale, resolution, driver and microscopic settlement generation. The 60+ FPS targets must be verified on real machines before any minimum/recommended guarantee.
 
-Run `./scale-frontier --check-install` to check the bundle and
-`./scale-frontier --self-test` for the game model tests. On Windows, run
-`Build-Windows.ps1 -LinuxZip PATH_TO_LINUX_ZIP` from an x64 Visual Studio
-Native Tools command prompt. The Linux ZIP supplies the shared assets and terrain.
+| | Entry target: 1080p / Low | Higher-detail target: 1440p / High |
+|---|---|---|
+| CPU | Ryzen 5 3600 / Core i5-10400 | Ryzen 7 5700 / Core i7-10700 |
+| GPU | GTX 1660 Super / RX 6600 | RTX 4060 / RTX 5060 |
+| RAM | 16 GB | 16 GB |
+| Storage | At least 2 GB free (SSD preferred) | At least 2 GB free (SSD preferred) |
+| Display target | 1920×1080, 60 FPS goal | 2560×1440, 60 FPS goal |
+| Suggested tuning | Low preset, 70–100% internal rendering | High preset, tune resolution scaling if needed |
 
-## Default controls
+**Graphics reality:** v0.7.20 uses OpenGL. It has resolution scaling, antialiasing, lighting and graphics presets; **native NVIDIA DLSS and hardware RTX ray tracing are not implemented** yet. Vulkan GPU diagnostics are capability checks, not a Vulkan game renderer.
 
-| Action | Input |
-| --- | --- |
-| Move and look | WASD and mouse |
-| Sprint, crouch, jump | Ctrl, Shift, Space |
-| Toggle flight | V or Right Alt + Space |
-| Shrink or grow | Mouse wheel or + / − |
-| Mine or fire | Left mouse button |
-| Interact, place, or aim | Right mouse button |
-| Interact or place with a weapon equipped | Shift + right mouse button |
-| Flashlight, exact block mining | F, I |
-| Roll for a random item | G |
-| Inventory, build materials, workbench | Tab, H, C |
-| Cycle equipment, inspect integrated rifle sight | X, Z |
-| Return to the parent realm | B |
-| Render resolution, mouse capture, fullscreen | F7, F8, F11 |
-| Live FPS | F3 |
+## What’s in v0.7.20
 
-Rebind gameplay actions in **Esc → Settings → Keybinds**. The inventory
-shows the items you currently carry. The HUD shows one selected piece
-and its count. The reward roll has a short cooldown and draws from
-the game’s inventory items, including weapons and machine parts.
+- Multiple persistent local worlds, separate saves and seeds; shrink from the surface to microscopic scales.
+- Goblin factions with fortified surface citadels, outposts, guards and internal dirt roads.
+- North, the stalking **"god."**, hidden realms, procedurally generated forests, mining, crafting and machinery.
+- Adjustable render resolution, graphics presets, mouse/controller/keybind support, and FPS display.
+- **Stable-only GitHub auto-updates** via the supplied launchers: validate and download in the background, then switch to the new executable **at a later launch**, never in a live campaign. Prereleases and drafts are ignored. Updates quietly skip while offline, and the installed game still starts.
 
-SDL-compatible controllers and Steam Input gamepads use left stick to
-move, right stick to look, triggers to aim and mine or fire, and bumpers
-to grow and shrink. A jumps, X interacts or places, Y opens inventory,
-and Start pauses. D-pad Down toggles the flashlight. D-pad Up cycles
-weapons, and Left/Right selects the previous/next owned building piece.
-Use the directional pad, A, and B in menus.
+## Controls and diagnostics
 
-## Terrain at small scales
+`WASD` move · Mouse look · Mouse wheel shrink/grow · `Tab` inventory · `Esc` pause/settings · `F3` FPS · `F7` rendering scale · `F11` fullscreen. Controls are configurable in Settings.
 
-Each wheel detent changes one size tier. Delbert is 1.5 blocks tall
-at every tier while standing. Sprint speed scales with his size. If
-solid terrain blocks the next larger tier, move clear and try again.
+For a quick integrity test use `!Scale.exe --check-install` on Windows or `./scale-frontier --check-install` on Linux; `--self-test` runs game-model checks. Developers can use `build.sh` (Linux, C++20 and SDL2), or `Build-Windows.ps1` from a Visual Studio x64 developer prompt.
 
-Loose crystals, rocks, and ores have faceted surfaces. Outdoor ground
-and the natural parts of hidden areas use connected slopes. With your
-weapon holstered, left-click any mineable terrain material to scoop a
-hollow. Select a material and right-click to build a mound. Surface ores
-require a pick, and camp flooring requires an iron pick.
-Each stroke transfers the volume you actually move. Overlap strokes
-to dig a trench or build a ramp. Shrinking gives you a smaller shovel.
-
-Sculpting works in the atomic realm and at the finest surface tier.
-For grid construction, use I to mine a block and Shift + right-click
-with a holstered weapon to place a block at the selected scale.
-The deepest tiers use the reticle and material name to indicate the
-selected piece.
-
-## Expedition
-
-You begin beside North with a rifle and six rounds. Find Reedwatch
-south-east of the camp and visit the hidden realms to find smaller
-goblin settlements. Each settlement has one chest. Its guard runs
-to protect it as you approach. Defeat the guard or draw it away from
-the chest to open it. The Buried Goblin Hold is in the deepest realm.
-
-The cracked planet is clearest at night. god. circles while you watch and quickens its approach when you look away. It can climb walls, drop from ledges, and crawl around obstacles beneath low ceilings.
-
-## Workshop
-
-Interact with the camp crafting table or press C in camp to craft tools
-and components. Use the separate Machine Crafter near the south trail
-for machines. Craft and place crank generators or solar panels as needed.
-Solar provides twice the crank's power on the same circuit in daylight
-and stops producing at night. Connect devices with adjacent cable.
-
-The Prism Press makes weapons and rounds. The rifle includes a permanent optic. Carry a pistol or rifle
-to enter a portal. An iron pick recovers gates and camp flooring. The
-Resource Generator costs five iron and produces one selected block per
-second. The House Builder needs 25 mW and makes furnishings.
-
-## Troubleshooting
-
-- `./Play-'!Scale'.sh --check-install` verifies bundled assets.
-- `./Play-'!Scale'.sh --benchmark --render-scale 55` measures four scenes
-  in a hidden 1280 × 720 window.
-- `./Play-'!Scale'.sh --windowed --software` provides a graphics fallback.
-  Launch errors are logged under `~/.local/state/scale-frontier/` or
-  the equivalent directory under `XDG_STATE_HOME`.
-
-The glyph textures use DejaVu Sans Mono and DejaVu Serif. Font licenses
-are in `assets/`.
+**Updates and offline safety:** The game does not need internet to start or load saves. Launcher downloads use stable published GitHub Releases, SHA-256 verification, staged folders and retained previous versions. If the network or download fails, the current working game continues.
