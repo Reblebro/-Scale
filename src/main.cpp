@@ -818,6 +818,7 @@ int main(int argc,char* argv[]) {
                     controls.crouch=held(Shift);controls.jump=held(Space)&&!keys[RAlt];
                     // Brisk input is a press latch, computed after analog movement.
                     controls.aim=held(input::Secondary) || controller.held(Pad::Aim);
+                    controls.fire=held(input::Primary) || controller.held(Pad::Fire);
                     controls.ahead=std::clamp(controls.ahead-controller.axis(1),-1.0,1.0);
                     controls.across=std::clamp(controls.across+controller.axis(0),-1.0,1.0);
                     controls.crouch|=controller.held(Pad::Crouch);
