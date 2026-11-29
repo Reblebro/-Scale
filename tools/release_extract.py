@@ -44,6 +44,34 @@ def main() -> None:
             if rel.endswith(".sh"):
                 dest.chmod(dest.stat().st_mode | 0o111)
             print("source:", rel, hashlib.sha256(data).hexdigest()[:12])
+    # Windows MSVC compatibility. The upstream OpenGL game uses an enum named
+    # Escape, but Windows headers declare a function with that same name.
+    for rel, count in (("src/main.cpp", 1), ("src/world-picker.cpp", 2)):
+        file = ROOT / rel
+        source = file.read_text(encoding="utf-8")
+        if source.count("code==Escape") != count:
+            raise SystemExit("Unexpected Windows Escape sites in " + rel)
+        file.write_text(source.replace("code==Escape", "code==platform::Escape"), encoding="utf-8")
+
+    # MSVC C2026 limits a single raw-string shader literal. Split the large
+    # OpenGL field fragment into short string objects composed at startup.
+    # Concatenating *adjacent literals* is not sufficient for this compiler.
+    shader_file = ROOT / "src/render.cpp"
+    source = shader_file.read_text(encoding="utf-8")
+    opening = 'constexpr const char* fieldFragment=R"GLSL('
+    closing = ')GLSL";'
+    if source.count(opening) != 1:
+        raise SystemExit("Unexpected field-fragment shader definition")
+    start = source.index(opening)
+    stop = source.index(closing, start) + len(closing)
+    shader = source[start + len(opening):stop - len(closing)]
+    sections = [shader[i:i+8000] for i in range(0, len(shader), 8000)]
+    field = ('const std::string fieldFragmentStorage = '
+             + '\n    + '.join('std::string(R"GLSL(' + part + ')GLSL")' for part in sections)
+             + ';\nconst char* fieldFragment=fieldFragmentStorage.c_str();')
+    source = source[:start] + field + source[stop:]
+    shader_file.write_text(source, encoding="utf-8")
+
     version_text = (ROOT / "src/scale-version.hpp").read_text(encoding="utf-8")
     if "0.7.20" not in version_text:
         raise SystemExit("Game version header does not identify v0.7.20")
