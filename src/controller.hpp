@@ -20,6 +20,7 @@ class Controller {
     struct FingerContact {bool active=false;float x=0,y=0;};
     std::array<FingerContact,8> streamedFingers{};
     bool sawTouchEvent=false,sawButtonRelease=false,frameStarted=false;
+    bool releaseEventAwaitingPolledState=false;
     enum class Scope { None, Gameplay, Menu };
     Scope scope=Scope::None;
 public:
@@ -124,7 +125,7 @@ public:
         if(pad && SDL_GameControllerGetAttached(pad))return;
         if(pad)SDL_GameControllerClose(pad);
         pad=open();previous.fill(false);current.fill(false);resetTouch(true);
-        sawTouchEvent=sawButtonRelease=false;
+        sawTouchEvent=sawButtonRelease=releaseEventAwaitingPolledState=false;
     }
     double axis(int index) const{
         if(!pad)return 0;
@@ -157,13 +158,18 @@ public:
     }
     void buttonEvent(const SDL_ControllerButtonEvent& event){
         if(event.button==20 && event.type==platform::ControllerButtonUp &&
-           ownsEvent(event.which))sawButtonRelease=true;
+           ownsEvent(event.which)){
+            sawButtonRelease=true;
+            // SDL's current button state may update on the following frame.
+            releaseEventAwaitingPolledState=true;
+        }
     }
     void sample(bool focused,bool gameplay=false,bool menus=false){
         if(!frameStarted)beginFrame(); // Keep standalone tests and callers safe.
         frameStarted=false;
         previous=current;current.fill(false);
-        if(!pad || !focused){resetTouch(true);scope=Scope::None;return;}
+        if(!pad || !focused){resetTouch(true);scope=Scope::None;
+            releaseEventAwaitingPolledState=false;return;}
         for(int i=0;i<15;++i)current[i]=SDL_GameControllerGetButton(pad,i)!=0;
         current[Aim]=axis(4)>.28;current[Fire]=axis(5)>.28;
         current[Touchpad]=SDL_GameControllerGetButton(pad,20)!=0;
@@ -171,12 +177,14 @@ public:
         if(next!=scope){resetTouch(true);scope=next;}
         if(scope==Scope::None){resetTouch(true);return;}
         if(!sawTouchEvent)sampleTouch(); // Snapshot fallback for SDL backends without events.
-        const bool released=sawButtonRelease || (previous[Touchpad] && !current[Touchpad]);
+        const bool released=sawButtonRelease ||
+            (previous[Touchpad] && !current[Touchpad] && !releaseEventAwaitingPolledState);
         if(released && !suppressClick){
             if(touchCount==0)clickEvent=true;
             else pendingClick=true;
         }
         if(touchCount==0 && !current[Touchpad])suppressClick=false;
+        if(!current[Touchpad])releaseEventAwaitingPolledState=false;
     }
     bool held(Button button) const{return current[button];}
     bool pressed(Button button) const{return current[button] && !previous[button];}
