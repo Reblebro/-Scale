@@ -52,7 +52,10 @@ private:
             if(pendingClick && !suppressClick)clickEvent=true;
             if(previous[Touchpad] && !current[Touchpad] && !suppressClick)clickEvent=true;
             mode=Mode::Idle;dualMode=DualMode::Undecided;
-            blocked=suppressClick=pendingClick=false;lastStep=0;
+            blocked=false;pendingClick=false;lastStep=0;
+            // If the physical click is still held after the fingers leave,
+            // keep it suppressed until release to prevent a second action.
+            suppressClick=suppressClick && current[Touchpad];
             return;
         }
         if(contacts>2){
