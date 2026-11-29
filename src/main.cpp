@@ -1,5 +1,6 @@
 #include "game.hpp"
 #include "controller.hpp"
+#include "sprint-control.hpp"
 #include "platform.hpp"
 #include "world-picker.hpp"
 #include "scale-version.hpp"
@@ -613,6 +614,7 @@ int main(int argc,char* argv[]) {
         else openWorld(noSave?std::filesystem::path{}:save);
 
         Controller controller;
+        input::SprintLatch sprint;
         bool running=true,captured=false,fullscreen=window.fullscreen;
         bool focused=(SDL_GetWindowFlags(window.handle)&0x200)!=0;
         auto last=std::chrono::steady_clock::now();
@@ -732,6 +734,7 @@ int main(int argc,char* argv[]) {
                 }
             }
             controller.sample(focused,game && captured && !game->navigating());
+            if(game)game->setTouchpadAvailable(controller.hasTouchSurface());
             using Pad=Controller;
             if(picker || (game && game->navigating())){
                 // SDL gamepad slots: Xbox A/B/X/Y = PS5 Cross/Circle/Square/Triangle.
@@ -814,19 +817,22 @@ int main(int argc,char* argv[]) {
                     controls.ahead=int(held(W))-held(S);controls.across=int(held(D))-held(A);
                     controls.rise=int(held(Space)&&!keys[RAlt])-held(Q);
                     controls.crouch=held(Shift);controls.jump=held(Space)&&!keys[RAlt];
-                    controls.brisk=held(Control);
+                    // Brisk input is a press latch, computed after analog movement.
                     controls.aim=held(input::Secondary) || controller.held(Pad::Aim);
+                    controls.fire=held(input::Primary) || controller.held(Pad::Fire);
                     controls.ahead=std::clamp(controls.ahead-controller.axis(1),-1.0,1.0);
                     controls.across=std::clamp(controls.across+controller.axis(0),-1.0,1.0);
                     controls.crouch|=controller.held(Pad::Crouch);
-                    controls.brisk|=controller.held(Pad::Sprint);
+                    controls.brisk=sprint.update(held(Control) || controller.held(Pad::Sprint),
+                        std::hypot(controls.ahead,controls.across),true,dt);
                     controls.jump|=controller.held(Pad::Jump);
                     if(controller.held(Pad::Jump))controls.rise=1;
                     const double x=controller.axis(2),y=controller.axis(3);
-                    if(x!=0 || y!=0)game->look(x*dt*740,y*dt*650);
+                    if(x!=0 || y!=0)game->look(x*dt*740,y*dt*650,true);
                 }
+                if(!captured)sprint.reset();
                 game->update(dt,controls,elapsed);
-            }else picker->update(dt);
+            }else { sprint.reset();picker->update(dt); }
             int width,height;SDL_GL_GetDrawableSize(window.handle,&width,&height);
             if(width>0 && height>0){
                 if(game)game->draw(width,height);

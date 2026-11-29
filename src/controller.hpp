@@ -135,4 +135,5 @@ public:
     Swipe swipe() const{return gesture;}
     int scrubSteps() const{return scrubEvent;}
     bool touchpadClicked() const{return clickEvent;}
+    bool hasTouchSurface() const{return pad && SDL_GameControllerGetNumTouchpads(pad)>0;}
 };

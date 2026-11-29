@@ -4,14 +4,14 @@ on:
   push:
     branches:
       - main
-      - release/v0.8.20-touchpad-gestures
+      - release/v0.8.21-gameplay-streaming
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: stable-v0.8.20-${{ github.ref }}
+  group: stable-v0.8.21-${{ github.ref }}
   # Supersede obsolete candidate runs without interrupting publication on main.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
@@ -30,7 +30,7 @@ jobs:
           test -f package_release.py
           test -f Play-!Scale.sh
           test -f updater/scale_update.py
-          grep -Fq '"0.8.20"' src/scale-version.hpp
+          grep -Fq '"0.8.21"' src/scale-version.hpp
           grep -Fq '#include "scale-version.hpp"' src/main.cpp
       - name: Inspect installed v0.7.20 Linux update compatibility
         shell: bash
@@ -59,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           bash ./build.sh
-          test "$(./scale-frontier --version)" = '!Scale 0.8.20'
+          test "$(./scale-frontier --version)" = '!Scale 0.8.21'
           ./scale-frontier --dx-scene-report
           python3 -m unittest discover -s tests -p 'test_*.py' -q
       - name: Generate genuine release world and validate installation
@@ -85,12 +85,12 @@ jobs:
                       archive.write(filename,filename.as_posix())
           PY
           mkdir -p release
-          python3 package_release.py --input /tmp/scale-linux-unwrapped.zip --output release/Scale-v0.8.20-Linux-x64.zip --platform linux --version v0.8.20 --kind bootstrap
-          python3 release_gate.py release/Scale-v0.8.20-Linux-x64.zip --platform linux --tag v0.8.20
+          python3 package_release.py --input /tmp/scale-linux-unwrapped.zip --output release/Scale-v0.8.21-Linux-x64.zip --platform linux --version v0.8.21 --kind bootstrap
+          python3 release_gate.py release/Scale-v0.8.21-Linux-x64.zip --platform linux --tag v0.8.21
       - uses: actions/upload-artifact@v4
         with:
           name: scale-linux-release
-          path: release/Scale-v0.8.20-Linux-x64.zip
+          path: release/Scale-v0.8.21-Linux-x64.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -107,7 +107,7 @@ jobs:
       - name: Require matching updated Windows build script
         shell: pwsh
         run: |
-          if (-not (Select-String -Path Build-Windows.ps1 -SimpleMatch '$Release = ''v0.8.20''' -Quiet)) { throw 'Updated v0.8.20 Windows build script is missing' }
+          if (-not (Select-String -Path Build-Windows.ps1 -SimpleMatch '$Release = ''v0.8.21''' -Quiet)) { throw 'Updated v0.8.21 Windows build script is missing' }
           if (-not (Test-Path 'updater/Scale-Updater.ps1')) { throw 'Windows updater is missing' }
       - name: Inspect installed v0.7.20 Windows update compatibility
         shell: pwsh
@@ -130,13 +130,13 @@ jobs:
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-          powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "linux-release\Scale-v0.8.20-Linux-x64.zip" -OutputDirectory "windows-release" -RunDirectXValidation
+          powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "linux-release\Scale-v0.8.21-Linux-x64.zip" -OutputDirectory "windows-release" -RunDirectXValidation
       - name: Verify Windows ZIP and embedded metadata
         shell: pwsh
         run: |
           $f = Get-ChildItem windows-release -Filter '*Windows-x64.zip' | Select-Object -First 1
           if (-not $f) { throw 'Windows release archive missing' }
-          python release_gate.py $f.FullName --tag v0.8.20 --platform windows
+          python release_gate.py $f.FullName --tag v0.8.21 --platform windows
           if ($LASTEXITCODE -ne 0) { throw 'Windows release gate failed' }
       - name: Verify direct Windows launch enables updater by default
         shell: pwsh
@@ -159,7 +159,7 @@ jobs:
           & (Join-Path $testRoot '!Scale.exe')
           if ($LASTEXITCODE -ne 47) { throw "Direct executable failed updater delegation: $LASTEXITCODE" }
           $identity = & (Join-Path $testRoot '!Scale.exe') --version
-          if ($LASTEXITCODE -ne 0 -or $identity.Trim() -ne '!Scale 0.8.20') {
+          if ($LASTEXITCODE -ne 0 -or $identity.Trim() -ne '!Scale 0.8.21') {
             throw 'CLI diagnostics must bypass auto-launcher'
           }
       - uses: actions/upload-artifact@v4
@@ -199,7 +199,7 @@ jobs:
               'Linux': ['Install-Scale-to-Steam.sh','steam_installer.py'],
           }
           for platform,names in bundles.items():
-              with ZipFile(root/f'Scale-v0.8.20-{platform}-Steam-Installer.zip','w',ZIP_DEFLATED) as z:
+              with ZipFile(root/f'Scale-v0.8.21-{platform}-Steam-Installer.zip','w',ZIP_DEFLATED) as z:
                   for filename in names:
                       z.write(filename,filename)
                   z.writestr('START-HERE.txt',
@@ -211,10 +211,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -s release/Scale-v0.8.20-Linux-x64.zip
-          test -s release/Scale-v0.8.20-Windows-x64.zip
-          test -s release/Scale-v0.8.20-Linux-Steam-Installer.zip
-          test -s release/Scale-v0.8.20-Windows-Steam-Installer.zip
+          test -s release/Scale-v0.8.21-Linux-x64.zip
+          test -s release/Scale-v0.8.21-Windows-x64.zip
+          test -s release/Scale-v0.8.21-Linux-Steam-Installer.zip
+          test -s release/Scale-v0.8.21-Windows-Steam-Installer.zip
           (cd release && sha256sum *.zip > SHA256SUMS.txt)
           test "$(wc -l < release/SHA256SUMS.txt)" -eq 4
       - name: Publish stable release only after both platform gates pass
@@ -223,10 +223,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh release view v0.8.20 >/dev/null 2>&1; then
-            echo 'v0.8.20 already exists; refusing to overwrite release assets'
+          if gh release view v0.8.21 >/dev/null 2>&1; then
+            echo 'v0.8.21 already exists; refusing to overwrite release assets'
             exit 1
           fi
-          gh release create v0.8.20 release/Scale-v0.8.20-Linux-x64.zip release/Scale-v0.8.20-Windows-x64.zip release/Scale-v0.8.20-Linux-Steam-Installer.zip release/Scale-v0.8.20-Windows-Steam-Installer.zip release/SHA256SUMS.txt \
-            --target "$GITHUB_SHA" --title "v0.8.20" --latest \
-            --notes "Stable !Scale v0.8.20: DualSense gestures include day/night swipes, material selection, two-finger map/flashlight and 30-minute clock scrub. Physical touchpad click toggles time; Xbox inputs unchanged. Verified Linux and Windows packages."
+          gh release create v0.8.21 release/Scale-v0.8.21-Linux-x64.zip release/Scale-v0.8.21-Windows-x64.zip release/Scale-v0.8.21-Linux-Steam-Installer.zip release/Scale-v0.8.21-Windows-Steam-Installer.zip release/SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "v0.8.21" --latest \
+            --notes "Stable !Scale v0.8.21: improved press-to-sprint controller latch, independent saved joystick sensitivity, faster directional terrain prefetch and fort building, stronger God, 12-round rifle and North armory with magazine, damage, automatic fire and ammo purchases. Retired pistol safely migrated. Verified Linux/Windows builds."

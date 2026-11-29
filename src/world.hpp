@@ -133,7 +133,7 @@ public:
     void defineRoof(Cell column,TerrainRoof profile);
     std::optional<TerrainStone> shapedPiece(Leaf leaf) const;
     void stream(Cell center,int radius);
-    void streamInteractive(Cell center,int radius);
+    void streamInteractive(Cell center,int radius,Vec heading={});
     bool tileReady(int x,int z) const {return x< -64 || x>=64 || z< -64 || z>=64 || tiles.contains({x,0,z});}
     std::uint64_t treeVersion(Cell tile) const;
     void clearEdits();

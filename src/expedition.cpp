@@ -416,46 +416,13 @@ void villageStreet(Geometry& g){
     }
 }
 
-void pulseSidearm(Geometry& g,Geometry& focus,Geometry& cartridge,Geometry& flash){
-    const Color blueSteel{0.47f,0.66f,0.82f},slate{0.25f,0.32f,0.48f},
+// Projectile and muzzle flash only. The former pistol model is retired.
+void pulseProjectile(Geometry& cartridge,Geometry& flash){
+    const Color blueSteel{0.47f,0.66f,0.82f},
         brass{1.30f,1.08f,0.62f},glow{0.71f,1.26f,1.40f};
-    const std::array<Vec,8> shell={{
-        {-0.088,-0.132,0},{0.088,-0.132,0},{0.130,-0.069,0},{0.123,0.072,0},
-        {0.079,0.114,0},{-0.079,0.114,0},{-0.123,0.072,0},{-0.130,-0.069,0}}};
-    const auto contour=[&](int i,double z,double scale){return shell[i%8]*scale+Vec{0,0,z};};
-    for(int i=0;i<8;i++){
-        g.quad(contour(i,-0.18,0.86),contour(i+1,-0.18,0.86),contour(i+1,0.09,1),contour(i,0.09,1),
-            Steel,blueSteel);
-        g.quad(contour(i,0.09,1),contour(i+1,0.09,1),contour(i+1,0.40,0.80),contour(i,0.40,0.80),
-            Steel,i%2?blueSteel:Color{0.59f,0.74f,0.90f});
-        g.triangle({0,0,0.4},contour(i,0.4,0.8),contour(i+1,0.4,0.8),Steel,blueSteel);
-        g.triangle({0,0,-0.18},contour(i+1,-0.18,0.86),contour(i,-0.18,0.86),Steel,blueSteel);
-    }
-    g.box({-0.083,-0.29,-0.15},{0.083,-0.06,0.075},LeatherTexture,{0.67f,0.72f,0.85f});
-    g.box({-0.090,-0.298,-0.158},{0.090,-0.272,0.088},BrassTexture,brass);
-    for(int i=0;i<6;i++){
-        const double y=-0.275+i*0.032;
-        g.box({-0.095,y,-0.16},{0.095,y+0.009,0.078},Steel,blueSteel);
-    }
-    for(double sign:{-1.,1.}){
-        g.tube({sign*0.09,0.07,-0.13},{sign*0.10,0.09,0.34},0.023,Copper,brass,8);
-        g.tube({sign*0.10,0.07,0.34},{sign*0.22,0.035,0.55},0.035,Steel,blueSteel,8);
-        g.tube({sign*0.22,0.035,0.55},{sign*0.15,-0.04,0.67},0.040,Copper,brass,8);
-        g.stone({sign*0.15,-0.04,0.68},0.062,Socket,glow,5,8);
-        g.tube({sign*0.127,-0.015,-0.11},{sign*0.128,0.018,0.20},0.012,FluxTexture,glow,7);
-        for(int i=0;i<4;i++)
-            g.tube({sign*0.113,-0.07,0.02+i*0.075},{sign*0.113,0.04,0.055+i*0.075},0.011,Copper,brass,5);
-    }
-    g.stone({0,0.01,0.38},0.11,Socket,glow,5,9);
-    g.box({-0.06,0.10,-0.12},{0.06,0.144,0.02},Steel,slate);
-    for(int i=0;i<8;i++){
-        const double a=i*Pi/4,b=(i+1)*Pi/4;
-        focus.tube({0.09*std::cos(a),0.225+0.09*std::sin(a),-0.045},
-            {0.09*std::cos(b),0.225+0.09*std::sin(b),-0.045},0.014,Copper,brass,6);
-    }
-    focus.stone({0,0.225,-0.045},0.016,Lamp,{1.5f,0.38f,0.34f},4,6);
     cartridge.tube({0,0,-0.12},{0,0,0.12},0.064,BrassTexture,brass,12);
-    for(double z:{-0.10,-0.075,0.06})cartridge.tube({0,0,z},{0,0,z+0.013},0.071,Steel,blueSteel,10);
+    for(double z:{-0.10,-0.075,0.06})
+        cartridge.tube({0,0,z},{0,0,z+0.013},0.071,Steel,blueSteel,10);
     cartridge.stone({0,0,0.115},0.052,Socket,glow,4,7);
     flash.stone({},0.115,Socket,glow,4,8);
     for(int i=0;i<6;i++){

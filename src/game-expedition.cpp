@@ -135,16 +135,17 @@ void Game::fire(){
     double obstacle=reach;
     const auto terrain=witnessRay(eye,ray,reach);
     if(terrain)obstacle=terrain->distance;
-    if(weapon==PulseRifle){
-        if(rifleReloadRemaining>0){message("Rifle is reloading");return;}
-        if(rifleLoaded<=0){message("Rifle empty  |  R / Xbox X to reload");return;}
-    }
+    if(weapon!=PulseRifle)return;
+    if(fireCooldown>0)return;
+    if(rifleReloadRemaining>0){message("Rifle is reloading");return;}
+    if(rifleLoaded<=0){message("Rifle empty  |  R / Square/X to reload");return;}
     if(bag[PulseRounds]<FullBlock){
         message("No pulse rounds. Craft five at a Prism Press.");
         return;
     }
     bag[PulseRounds]-=FullBlock;
-    if(weapon==PulseRifle)--rifleLoaded;
+    --rifleLoaded;
+    fireCooldown=autoFireEnabled?0.15:0.0;
     recoil=1;
     const double intercept=witnessHit(eye,ray,obstacle);
     const bool absorbed=intercept<obstacle;
@@ -157,7 +158,7 @@ void Game::fire(){
     }
     double guardStop;const int guardID=goblinTarget(eye,ray,obstacle,guardStop);
     double stop=guardStop;
-    const int damage=weapon==PulseRifle?85:60;
+    const int damage=85+25*damageLevel;
     if(level>=0 && wildlife(family,level).hit(eye,ray,guardStop,stop,damage))message("Crawler down");
     else if(guardID>=0 && guardStop<obstacle){
         auto& guard=guards[guardID];
@@ -178,7 +179,7 @@ void Game::fire(){
 
 void Game::makeExpeditionModels(){
     makeHorrorModels();
-    Geometry enemy,proxy,weapon,optic,round,flash,longGun;
+    Geometry enemy,proxy,round,flash,longGun;
     expedition::humanoid(enemy,false,0);hostileModel.upload(enemy);
     proxy.box({-0.23,0.41,-0.17},{0.23,1.19,0.16},ClothTexture,{0.43f,0.32f,0.56f});
     proxy.stone({0,1.43,0.03},0.17,SkinTexture,{0.73f,0.80f,0.53f},3,6);
@@ -191,12 +192,20 @@ void Game::makeExpeditionModels(){
     for(int i=0;i<int(elfModels.size());i++){
         Geometry elf;expedition::humanoid(elf,true,i);elfModels[i].upload(elf);
     }
-    expedition::pulseSidearm(weapon,optic,round,flash);
+    expedition::pulseProjectile(round,flash);
     // The integrated optic is a permanent part of the rifle view model.
     Geometry rifleOptic,accent,lens;
     rifleart::build(longGun,rifleOptic,accent,lens);
     sightModel.upload(rifleOptic);rifleGlow.upload(accent);rifleLens.upload(lens);
     rifle.upload(longGun);
+    // Physical North terminal monitor, permanently mounted on the home block.
+    Geometry terminal;
+    terminal.box({-.34,0,-.08},{.34,.55,.08},NorthMetalTexture,{.10f,.08f,.15f});
+    terminal.box({-.29,.07,-.102},{.29,.48,-.082},NorthGlowTexture,{.35f,.07f,.62f});
+    for(int i=0;i<4;++i)
+        terminal.box({-.25+i*.14,.02,-.115},{-.18+i*.14,.048,-.09},
+                     NorthGlowTexture,{.77f,.20f,.97f});
+    northScreen.upload(terminal);
     witnessHead(witnessFace.geometry,&witnessJaw.geometry);
     for(auto* part:{&witnessFace,&witnessJaw})for(auto& v:part->geometry.points){
         const auto p=cranialCant({v.x,v.y,v.z}),n=cranialCant({v.nx,v.ny,v.nz});
@@ -209,7 +218,8 @@ void Game::makeExpeditionModels(){
         witnessSkins[i].build(i!=0);
         northRigs[i].build(i!=0);northRigs[i].pose(northPosed,0,0,0,true,true);northModels[i].uploadIndexed(northPosed,northRigs[i].indices);
     }
-    sidearm.upload(weapon);roundModel.upload(round);flashModel.upload(flash);
+    // Only a projectile and muzzle flash are built. No pistol geometry remains.
+    roundModel.upload(round);flashModel.upload(flash);
 }
 
 void Game::makeParentScenery(){
@@ -293,19 +303,18 @@ void Game::drawWeapon(){
     if(!armed)return;
     const double size=level>=0?innerSize():body();
     const double shake=0.018*weaponSway;
-    const bool rifleEquipped=weapon==PulseRifle;
-    const Vec offset=dir*((rifleEquipped?rifleart::Forward:0.66)-recoil*0.085)
-        +right*((aiming?(rifleEquipped?0.0:0.012):(rifleEquipped?rifleart::Side:0.31))+std::sin(walkCycle)*shake)
-        -up*((aiming?(rifleEquipped?rifleart::AimDrop:0.10):(rifleEquipped?rifleart::Drop:0.27))+std::cos(walkCycle)*shake-recoil*0.022);
-    const double rotation=Pi-yaw+(rifleEquipped && !aiming?rifleart::HipTurn:0.0);
+    const Vec offset=dir*(rifleart::Forward-recoil*.085)
+        +right*((aiming?0.0:rifleart::Side)+std::sin(walkCycle)*shake)
+        -up*((aiming?rifleart::AimDrop:rifleart::Drop)+std::cos(walkCycle)*shake-recoil*.022);
+    const double rotation=Pi-yaw+(!aiming?rifleart::HipTurn:0.0);
     // Depth-test the rifle so the many layered surfaces actually occlude
     // one another, instead of drawing later panels over nearer metal.
-    renderer.overlay(!rifleEquipped);
+    renderer.overlay(false);
     const Vec at=eye+offset*size;
     const double tilt=pitch+recoil*0.08;
-    const double modelScale=(rifleEquipped?rifleart::Scale:.56)*size;
-    renderer.draw(rifleEquipped?rifle:sidearm,at,modelScale,rotation,nullptr,0.68f,0,0,false,tilt);
-    if(rifleEquipped){
+    const double modelScale=rifleart::Scale*size;
+    renderer.draw(rifle,at,modelScale,rotation,nullptr,0.68f,0,0,false,tilt);
+    {
         renderer.draw(sightModel,at,modelScale,rotation,nullptr,0.68f,0,0,false,tilt);
         renderer.translucent(true);
         renderer.draw(rifleLens,at,modelScale,rotation,nullptr,0,0,0,false,tilt);
@@ -314,7 +323,7 @@ void Game::drawWeapon(){
             bag[PowerPack] && battery>0?1.0f:0.4f,0,0,false,tilt);
     }
     if(recoil>0.77){
-        const Vec muzzle=rifleEquipped?Vec{std::sin(rotation)*std::cos(tilt),std::sin(tilt),std::cos(rotation)*std::cos(tilt)}*(1.18*modelScale):dir*(.43*size);
+        const Vec muzzle=Vec{std::sin(rotation)*std::cos(tilt),std::sin(tilt),std::cos(rotation)*std::cos(tilt)}*(1.18*modelScale);
         renderer.draw(flashModel,at+muzzle,0.62*size,rotation,nullptr,1.7f);
     }
     renderer.overlay(false);
@@ -1242,6 +1251,7 @@ void Game::drawNorth(const View& view){
         // Never turn North into a camera-facing card, even during state refresh.
         const double heading=northHome && *northHome==cell?northHeading:0.0;
         renderer.draw(northModels[lod],here,1,heading);
+        renderer.draw(northScreen,cell.v()+Vec{.5,1.02,.5},1,0);
     }
 }
 

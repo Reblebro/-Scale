@@ -49,7 +49,7 @@ bool machineRecipe(int id){
         id==Switch || id==Fabricator || id==PrismPress || id==HouseBuilder || id==PowerPack;
 }
 bool prismRecipe(int id){
-    return id==PulseCrystal || id==PulseRounds || id==PulsePistol || id==PulseRifle;
+    return id==PulseCrystal || id==PulseRounds || id==PulseRifle;
 }
 bool terrainEditsAllowed(int id) {
     return id==Air || sculptable(id);
@@ -75,7 +75,7 @@ const auto recipes=std::to_array<Recipe>({
     {"Quarry",Quarry,1,true,true,{{Iron,100}}},
     {"North",North,1,true,true,{{Iron,6},{Quartz,2}}},
     {"Prism press",PrismPress,1,true,true,{{Iron,4},{Quartz,2},{Timber,3}}},
-    {"Pulse pistol",PulsePistol,1,true,true,{{Iron,5},{Copper,2},{Quartz,1}}},
+    {"Retired pistol (legacy ID)",PulsePistol,0,false,false,{}},
     {"Pulse crystal",PulseCrystal,1,true,true,{{Quartz,1},{Copper,1}}},
     {"Pulse rounds (five)",PulseRounds,5,true,true,{{Iron,1},{PulseCrystal,1}}},
     // Retain the old recipe index for existing tests and saved item IDs.
@@ -234,14 +234,14 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
         if(!read || saveFile.empty() || !std::filesystem::exists(saveFile)){
             devices.emplace(Cell{-2,29,-4},Device{North});
             bag[PulseRifle]=FullBlock;
-            bag[PulseRounds]=6*FullBlock;
+            bag[PulseRounds]=12*FullBlock;
             weapon=PulseRifle;
         }
     }
     // S15: settlements are built where players enter the finest surface tier,
     // not 14 metres from their starting point in a microscopic game.
     if(read)load();
-    rifleLoaded=std::min(rifleLoaded,int(bag[PulseRounds]/FullBlock));
+    rifleLoaded=std::min({rifleLoaded,magazineCapacity(),int(bag[PulseRounds]/FullBlock)});
     if(modernWorld && world.seed){
         // Pre-territory saves used different goblin indices. Keep the original
         // world and materials, but regenerate guards whose old positions would
@@ -287,10 +287,11 @@ void Game::message(std::string value){status=std::move(value);statusTime=3.2;}
 bool Game::camp() const {return level<0 && std::hypot(feet.x-0.5,feet.z-2)<24 && feet.y>=25 && feet.y<39;}
 bool Game::atGenerator() const {return level<0 && legacyRig && built && length(feet-Rig)<7;}
 
-void Game::look(double x,double y) {
+void Game::look(double x,double y,bool controller) {
     if(!wantsCapture())return;
-    yaw=std::remainder(yaw+x*0.0025*sensitivity,2*Pi);
-    pitch=std::clamp(pitch-y*0.0025*sensitivity,-1.54,1.54);
+    const double speed=controller?joystickSensitivity:sensitivity;
+    yaw=std::remainder(yaw+x*0.0025*speed,2*Pi);
+    pitch=std::clamp(pitch-y*0.0025*speed,-1.54,1.54);
 }
 void Game::wheel(double amount) {
     if(!wantsCapture())return;
@@ -641,7 +642,7 @@ void Game::toggleSwitch(){
         selectMachineMaterial(machine,materialsList[(std::size_t(i-materialsList.begin())+1)%materialsList.size()]);
         return;
     }
-    if(found->second.id==North){northSound();return;}
+    if(found->second.id==North){northSound();northShopRow=0;northTerminal=true;return;}
     if(found->second.id==Fabricator || found->second.id==PrismPress || found->second.id==HouseBuilder){
         const int id=found->second.id;
         openWorkshop(id==PrismPress?Workshop::Press:id==HouseBuilder?Workshop::House:Workshop::Machine,found->first);
@@ -704,7 +705,7 @@ double Game::housePower(Cell position) const {
 
 bool Game::visibleRecipe(int index) const {
     const auto& plan=recipes[index];
-    if(plan.makes==QuartzSight)return false; // permanently built into rifles
+    if(plan.makes==QuartzSight || plan.makes==PulsePistol)return false; // reserve retired item IDs only for save migration
     if(plan.power && !built)return false;
     switch(workshop){
         case Workshop::Machine:return machineRecipe(plan.makes);
@@ -725,12 +726,40 @@ void Game::openWorkshop(Workshop station,std::optional<Cell> position){
     message("Build a generator first");
 }
 
-bool Game::ownsWeapon() const {return bag[PulsePistol]>=FullBlock || bag[PulseRifle]>=FullBlock;}
+namespace {
+struct NorthOffer {const char* name;int iron,copper,quartz;bool maxed;};
+NorthOffer northOffer(int row,int magazine,int damage,bool automatic){
+    switch(row){
+        case 0:return {"Magazine +4",4+3*magazine,2+2*magazine,0,magazine>=3};
+        case 1:return {"Rifle damage +25",5+3*damage,0,2+damage,damage>=4};
+        case 2:return {"Unlock full-auto",10,0,4,automatic};
+        default:return {"Buy 12 pulse rounds",2,1,0,false};
+    }
+}
+}
+bool Game::ownsWeapon() const {return bag[PulseRifle]>=FullBlock;}
+void Game::purchaseNorth(){
+    const auto offer=northOffer(northShopRow,magazineLevel,damageLevel,autoFireEnabled);
+    if(offer.maxed){message("Upgrade already at maximum");return;}
+    if(bag[Iron]<std::int64_t(offer.iron)*FullBlock ||
+       bag[Copper]<std::int64_t(offer.copper)*FullBlock ||
+       bag[Quartz]<std::int64_t(offer.quartz)*FullBlock){
+        message("North requires more iron, copper or quartz");return;
+    }
+    bag[Iron]-=std::int64_t(offer.iron)*FullBlock;
+    bag[Copper]-=std::int64_t(offer.copper)*FullBlock;
+    bag[Quartz]-=std::int64_t(offer.quartz)*FullBlock;
+    if(northShopRow==0)++magazineLevel;
+    else if(northShopRow==1)++damageLevel;
+    else if(northShopRow==2)autoFireEnabled=true;
+    else bag[PulseRounds]+=12*FullBlock;
+    message(std::string("North installed: ")+offer.name);
+}
 
 void Game::reloadRifle(){
     if(!armed || weapon!=PulseRifle)return;
     if(rifleReloadRemaining>0)return;
-    if(rifleLoaded>=RifleMagazineCapacity){message("Rifle magazine already full");return;}
+    if(rifleLoaded>=magazineCapacity()){message("Rifle magazine already full");return;}
     if(int(bag[PulseRounds]/FullBlock)<=rifleLoaded){message("No spare pulse rounds. Craft more at a Prism Press.");return;}
     rifleReloadRemaining=0.85;
     message("Reloading pulse rifle...");
@@ -817,7 +846,7 @@ int Game::awardLoot(int maxCount){
     // Include all player items, but exclude terrain internals and duplicate uniques.
     constexpr auto items=std::to_array<int>({Dirt,Stone,Timber,Clay,CopperOre,IronOre,Coal,Lodestone,Sand,Quartz,
         CampTile,Pick,Kiln,Copper,Iron,Coil,Crank,Magnet,Cable,Lamp,Switch,IronPick,Quarry,North,Fabricator,
-        PulsePistol,PulseRounds,PowerPack,Door,Seat,Lantern,Plank,RoofTile,PrismPress,
+        PulseRounds,PowerPack,Door,Seat,Lantern,Plank,RoofTile,PrismPress,
         PulseCrystal,PulseRifle,ResourceWell,HouseBuilder,MeadowGate,QuartzGate,CrankGenerator,SolarPanel});
     const auto draw=[&]{
         std::uint64_t v=(lootState+=0x9e3779b97f4a7c15ULL);
@@ -829,7 +858,7 @@ int Game::awardLoot(int maxCount){
         const int item=items[draw()%items.size()];
         if(item==North && std::any_of(devices.begin(),devices.end(),[](const auto& d){return d.second.id==North;}))continue;
         if((item==MeadowGate && gates[0]) || (item==QuartzGate && gates[1]))continue;
-        const bool unique=item==North || item==MeadowGate || item==QuartzGate || item==PulsePistol ||
+        const bool unique=item==North || item==MeadowGate || item==QuartzGate ||
             item==PulseRifle || item==Pick || item==IronPick || item==Kiln || item==PowerPack;
         if(unique && bag[item])continue;
         const auto count=unique?1:1+draw()%maxCount;
@@ -865,6 +894,13 @@ void Game::shiftSolarTime(int halfHours){
 }
 void Game::key(int key) {
     using namespace platform;
+    if(northTerminal){
+        if(key==Escape || key==E)northTerminal=false;
+        else if(key==Up)northShopRow=std::max(0,northShopRow-1);
+        else if(key==Down)northShopRow=std::min(3,northShopRow+1);
+        else if(key==Enter)purchaseNorth();
+        return;
+    }
     if(bindingCapture){bindInput(key);return;}
     if(settingsPage){
         if(key==Escape){settingsPage=settingsPage==1?0:1;return;}
@@ -872,10 +908,14 @@ void Game::key(int key) {
             if(key==Enter || key==T)settingsPage=2;
             if(key==G)settingsPage=3;
             if(key==M)tuxedoKittenMeow();
-            if(key==Left)renderer.renderScale(std::max(25,renderer.renderScale()-5));
-            if(key==Right)renderer.renderScale(std::min(200,renderer.renderScale()+5));
-            if(key==Up)sensitivity=std::min(2.6,sensitivity+0.1);
-            if(key==Down)sensitivity=std::max(0.4,sensitivity-0.1);
+            if(key==Up)settingsRow=std::max(0,settingsRow-1);
+            if(key==Down)settingsRow=std::min(2,settingsRow+1);
+            if(key==Left || key==Right){
+                const int dir=key==Right?1:-1;
+                if(settingsRow==0)sensitivity=std::clamp(sensitivity+dir*.1,.4,2.6);
+                else if(settingsRow==1)joystickSensitivity=std::clamp(joystickSensitivity+dir*.1,.35,3.);
+                else renderer.renderScale(std::clamp(renderer.renderScale()+dir*5,25,200));
+            }
         }else if(settingsPage==3){
             if(key==Up)graphicsRow=std::max(0,graphicsRow-1);
             if(key==Down)graphicsRow=std::min(GraphicsOptions::Count-1,graphicsRow+1);
@@ -982,10 +1022,8 @@ void Game::key(int key) {
     }
     if(key==X){
         if(!ownsWeapon()){message("Craft a weapon at the Prism Press");return;}
-        if(!armed)weapon=bag[PulsePistol]?PulsePistol:PulseRifle;
-        else if(weapon==PulsePistol && bag[PulseRifle])weapon=PulseRifle;
-        else {armed=false;sightOn=false;aiming=false;message("Weapon holstered");return;}
-        armed=true;sightOn=weapon==PulseRifle;message(std::string(materialName(weapon))+" equipped");return;
+        if(armed){armed=false;sightOn=false;aiming=false;message("Weapon holstered");return;}
+        weapon=PulseRifle;armed=true;sightOn=true;message("Pulse Rifle equipped");return;
     }
     if(key==Z){
         message(armed && weapon==PulseRifle?"Rifle optic is permanently installed":"Equip a rifle to use its integrated optic");
@@ -1129,10 +1167,11 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
     if(!paused && rifleReloadRemaining>0){
         rifleReloadRemaining=std::max(0.0,rifleReloadRemaining-dt);
         if(rifleReloadRemaining==0){
-            rifleLoaded=std::min(RifleMagazineCapacity,int(bag[PulseRounds]/FullBlock));
-            message("Pulse rifle reloaded  |  "+std::to_string(rifleLoaded)+"/"+std::to_string(RifleMagazineCapacity));
+            rifleLoaded=std::min(magazineCapacity(),int(bag[PulseRounds]/FullBlock));
+            message("Pulse rifle reloaded  |  "+std::to_string(rifleLoaded)+"/"+std::to_string(magazineCapacity()));
         }
     }
+    fireCooldown=std::max(0.,fireCooldown-dt);
     statusTime=std::max(0.0,statusTime-dt);
     if(portalZoom && (!ownsWeapon() || (level<0?entrance()<0:length(innerFeet-micro::Descent)>3.1)))
         portalZoom=false;
@@ -1147,7 +1186,8 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
             static_cast<void>(visited.emplace(here,true));
             // At microscopic scales only the immediate macro context is needed.
             // Streaming a 7x7 forest tile grid adds work without visible benefit.
-            world.streamInteractive(floorCell(feet),precision>=6?1:3);
+            world.streamInteractive(floorCell(feet),precision>=6?1:3,
+                length(smoothInput)>.2?unit(smoothInput):Vec{std::sin(yaw),0,-std::cos(yaw)});
             if(wantsCapture())descend(false);
             focus();
             if(!crawled && feet.x>=72 && feet.x<=82 && feet.y<20 && feet.z>=20 && feet.z<=29){
@@ -1155,6 +1195,9 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
             }
         }else if(level>=0)focus();
         aiming=armed && controls.aim && !controls.crouch && wantsCapture();
+        if(autoFireEnabled && armed && controls.fire && wantsCapture() &&
+           fireCooldown<=0 && rifleLoaded>0 && rifleReloadRemaining<=0 &&
+           bag[PulseRounds]>=FullBlock)fire();
         updateExpedition(dt);
         updateMicroDistrict();
         updateGoblin(dt);
@@ -1972,7 +2015,8 @@ void Game::drawField(){
                std::abs(pair.first.z-current.z)>residentRadius;
     });
     const int drawRadius=precision>=6?1:view.fog>64?3:2;
-    if(drawRadius==3)world.streamInteractive(floorCell(feet),drawRadius);
+    if(drawRadius==3)world.streamInteractive(floorCell(feet),drawRadius,
+        length(smoothInput)>.2?unit(smoothInput):Vec{std::sin(yaw),0,-std::cos(yaw)});
     const double aspect=double(fieldWidth)/fieldHeight;
     const auto inView=[&](Cell tile){
         const Vec corner{tile.x*32.0,0,tile.z*32.0};
@@ -2289,9 +2333,10 @@ void Game::drawHud(){
         if(territoryReady){
             // Prioritize settlements in front of the player. The very nearest
             // outpost may be behind the camera while the citadel is visible.
-            int closest=0;double best=1e30;
+            int closest=territoryOrder[0];double best=1e30;
             const Vec forward{std::sin(yaw),0,-std::cos(yaw)};
-            for(int village=0;village<settlement::Territories::completedVillages(territoryBuildStage);village++){
+            for(int stage=0;stage<settlement::Territories::completedVillages(territoryBuildStage);stage++){
+                const int village=territoryOrder[stage];
                 const Vec d=settlement::Territories::chest(village,*world.seed,territoryFocus)-feet;
                 const double distance=std::hypot(d.x,d.z);
                 const double score=distance*(d.x*forward.x+d.z*forward.z<0?3.25:1.0);
@@ -2329,7 +2374,7 @@ void Game::drawHud(){
     if(wantsCapture()){
         // The integral amber optic is the only aiming reticle for the rifle.
         // Preserve the interaction cursor when holstered or using a pistol.
-        if(!(armed && weapon==PulseRifle)){
+        if(!armed){
             renderer.line(cx-10*s,cy,7*s,1.5*s,white);renderer.line(cx+4*s,cy,7*s,1.5*s,white);
             renderer.line(cx,cy-10*s,1.5*s,7*s,white);renderer.line(cx,cy+4*s,1.5*s,7*s,white);
         }
@@ -2367,10 +2412,8 @@ void Game::drawHud(){
         renderer.rect(xx+13*s,yy+34*s,225*s*health/100,5*s,{0.82f,0.29f,0.24f});
         if(armed){
             const int total=int(bag[PulseRounds]/FullBlock);
-            const std::string ammo=weapon==PulseRifle?
-                "Rifle "+std::to_string(rifleLoaded)+"/"+std::to_string(RifleMagazineCapacity)+
-                "  |  "+std::to_string(std::max(0,total-rifleLoaded))+" reserve":
-                "Pistol "+std::to_string(total)+" rounds";
+            const std::string ammo="Rifle "+std::to_string(rifleLoaded)+"/"+std::to_string(magazineCapacity())+
+                "  |  "+std::to_string(std::max(0,total-rifleLoaded))+" reserve";
             renderer.text(xx+13*s,yy+47*s,rifleReloadRemaining>0?"Rifle  |  RELOADING":ammo,white,0.67f*s);
         }
 
@@ -2410,6 +2453,7 @@ void Game::drawHud(){
     if(crafting)drawCraft(s);
     if(materials)drawMaterials(s);
     if(machineConsole)drawMachine(s);
+    if(northTerminal)drawNorthTerminal(s);
     if(electrical){
         const float w=496*s,h=240*s,x=(width-w)/2,y=(height-h)/2;
         menuFrame(renderer,x,y,w,h,s,"Generator Controls");
@@ -2447,7 +2491,7 @@ void Game::drawHud(){
 void Game::menuInput(int physical,int logical){
     using namespace platform;
     if(settingsPage || paused){key(physical);return;}
-    const int close=inventory?Tab:crafting?C:materials?H:electrical?R:map?M:machineConsole?E:0;
+    const int close=inventory?Tab:crafting?C:materials?H:electrical?R:map?M:machineConsole||northTerminal?E:0;
     if(logical && (logical==close || (electrical && (logical==I || logical==M)))){key(logical);return;}
     if(electrical && (physical==I || physical==M) && bindings->physical(physical)!=physical)return;
     if(physical==close && bindings->physical(close)!=close)return;
@@ -2472,6 +2516,14 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
     const auto hit=[&](float x,float y,float w,float h){
         return mouseX>=x && mouseX<x+w && mouseY>=y && mouseY<y+h;
     };
+    if(northTerminal){
+        const float w=560*s,h=333*s,x=(width-w)/2,y=(height-h)/2;
+        if(hit(x+20*s,y+61*s,w-40*s,212*s)){
+            northShopRow=std::clamp(int((mouseY-y-61*s)/(53*s)),0,3);
+            purchaseNorth();
+        }else if(hit(x+20*s,y+286*s,w-40*s,31*s))northTerminal=false;
+        return;
+    }
     if(!settingsPage && paused){
         const int action=menuui::hitPause(mouseX,mouseY,width,height,!worldTitle.empty());
         switch(action){
@@ -2484,17 +2536,17 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         return;
     }
     if(!settingsPage)return;
-    const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?258:settingsPage==3?570:550)*s;
+    const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?298:settingsPage==3?570:550)*s;
     const float x=(width-w)/2,y=(height-h)/2;
     if(hit(x+w-138*s,y+5*s,128*s,33*s)){key(platform::Escape);return;}
     if(settingsPage==1){
         const int action=menuui::hitSettingsHome(mouseX,mouseY,width,height);
         switch(action){
-            case 0:key(mouseX<x+w/2?platform::Down:platform::Up);break;
-            case 1:key(mouseX<x+w/2?platform::Left:platform::Right);break;
-            case 2:key(platform::Enter);break;
-            case 3:key(platform::G);break;
-            case 4:tuxedoKittenMeow();break;
+            case 0:case 1:case 2:
+                settingsRow=action;key(mouseX<x+w/2?platform::Left:platform::Right);break;
+            case 3:key(platform::Enter);break;
+            case 4:key(platform::G);break;
+            case 5:tuxedoKittenMeow();break;
         }
         return;
     }
@@ -2527,7 +2579,7 @@ void Game::menuScroll(int steps){
 }
 
 void Game::drawSettings(float s){
-    const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?258:settingsPage==3?570:550)*s,x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
+    const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?298:settingsPage==3?570:550)*s,x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
     menuFrame(renderer,x,y,w,h,s,settingsPage==1?"Settings":settingsPage==3?"Graphics":"Keybinds");
     renderer.text(x+w-124*s,y+13*s,"[ ESC Back ]",menuMuted,0.72f*s);
     if(settingsPage==3){
@@ -2553,21 +2605,24 @@ void Game::drawSettings(float s){
         return;
     }
     if(settingsPage==1){
-        renderer.text(x+25*s,y+65*s,"Look speed     "+number(sensitivity*100,0)+"%    - / + click",menuInk,0.95f*s);
-        renderer.text(x+25*s,y+102*s,"3D resolution  "+std::to_string(renderer.renderScale())+"%    - / + click",menuInk,0.95f*s);
-        renderer.rect(x+17*s,y+135*s,w-34*s,34*s,{0.37f,0.23f,0.13f});
-        renderer.text(x+25*s,y+140*s,"Keybinds                        ENTER",creamInk,0.95f*s);
-        renderer.rect(x+17*s,y+174*s,w-34*s,34*s,{0.37f,0.23f,0.13f});
-        renderer.text(x+25*s,y+179*s,"Graphics                             G",creamInk,.95f*s);
-        // Draw a tiny tuxedo-cat face and a clickable MEOW button.
-        renderer.rect(x+17*s,y+211*s,w-34*s,34*s,{.12f,.16f,.17f,.96f});
-        renderer.rect(x+23*s,y+216*s,22*s,24*s,{.04f,.04f,.05f,.99f});
-        renderer.rect(x+24*s,y+211*s,6*s,8*s,{.04f,.04f,.05f,.99f});
-        renderer.rect(x+38*s,y+211*s,6*s,8*s,{.04f,.04f,.05f,.99f});
-        renderer.rect(x+28*s,y+224*s,11*s,11*s,{.94f,.94f,.91f,.99f});
-        renderer.rect(x+28*s,y+222*s,3*s,2*s,{.48f,.94f,.70f,.99f});
-        renderer.rect(x+36*s,y+222*s,3*s,2*s,{.48f,.94f,.70f,.99f});
-        renderer.text(x+55*s,y+218*s,"TUXEDO KITTEN     [ MEOW ]     M",creamInk,.84f*s);
+        if(settingsRow>=0 && settingsRow<=2)
+            renderer.rect(x+17*s,y+(52+settingsRow*38)*s,w-34*s,36*s,{.27f,.20f,.13f,.85f});
+        renderer.text(x+25*s,y+65*s,"Mouse sensitivity  "+number(sensitivity*100,0)+"%  LEFT/RIGHT",menuInk,.88f*s);
+        renderer.text(x+25*s,y+103*s,"Joystick sensitivity  "+number(joystickSensitivity*100,0)+"%  LEFT/RIGHT",menuInk,.88f*s);
+        renderer.text(x+25*s,y+141*s,"3D resolution  "+std::to_string(renderer.renderScale())+"%  LEFT/RIGHT",menuInk,.88f*s);
+        renderer.rect(x+17*s,y+173*s,w-34*s,34*s,{0.37f,0.23f,0.13f});
+        renderer.text(x+25*s,y+178*s,"Keybinds                        ENTER",creamInk,0.95f*s);
+        renderer.rect(x+17*s,y+212*s,w-34*s,34*s,{0.37f,0.23f,0.13f});
+        renderer.text(x+25*s,y+217*s,"Graphics                             G",creamInk,.95f*s);
+        renderer.rect(x+17*s,y+249*s,w-34*s,34*s,{.12f,.16f,.17f,.96f});
+        renderer.rect(x+23*s,y+254*s,22*s,24*s,{.04f,.04f,.05f,.99f});
+        renderer.rect(x+24*s,y+249*s,6*s,8*s,{.04f,.04f,.05f,.99f});
+        renderer.rect(x+38*s,y+249*s,6*s,8*s,{.04f,.04f,.05f,.99f});
+        renderer.rect(x+28*s,y+262*s,11*s,11*s,{.94f,.94f,.91f,.99f});
+        renderer.rect(x+28*s,y+260*s,3*s,2*s,{.48f,.94f,.70f,.99f});
+        renderer.rect(x+36*s,y+260*s,3*s,2*s,{.48f,.94f,.70f,.99f});
+        renderer.text(x+55*s,y+256*s,"TUXEDO KITTEN     [ MEOW ]     M",creamInk,.84f*s);
+        renderer.text(x+25*s,y+285*s,touchSurfaceConnected?"DualSense touch surface: DETECTED":"Touch surface: NOT DETECTED (Steam Input / driver)",menuMuted,.65f*s);
         return;
     }
     const int first=std::clamp(bindingRow-6,0,int(input::actions.size())-14);
@@ -2584,6 +2639,25 @@ void Game::drawSettings(float s){
     if(statusTime>0 && (status=="Could not save controls" || status=="Choose a key or mouse button for a held action" || status=="G is reserved for loot rolls"))renderer.text(x+25*s,y+522*s,status,menuAccent,0.75f*s);
 }
 
+void Game::drawNorthTerminal(float s){
+    const float w=560*s,h=333*s,x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
+    menuFrame(renderer,x,y,w,h,s,"NORTH  |  ARMORY TERMINAL");
+    for(int row=0;row<4;++row){
+        const float yy=y+(61+row*53)*s;
+        const auto offer=northOffer(row,magazineLevel,damageLevel,autoFireEnabled);
+        renderer.rect(x+18*s,yy,w-36*s,48*s,row==northShopRow?
+            Color{.29f,.16f,.38f,.95f}:Color{.10f,.10f,.15f,.88f});
+        renderer.text(x+27*s,yy+3*s,offer.name,row==northShopRow?creamInk:menuInk,.88f*s);
+        const std::string cost=offer.maxed?"MAX / UNLOCKED":
+            "Iron "+std::to_string(offer.iron)+"  Copper "+std::to_string(offer.copper)+
+            "  Quartz "+std::to_string(offer.quartz);
+        renderer.text(x+27*s,yy+25*s,cost,offer.maxed?mint:menuMuted,.73f*s);
+    }
+    renderer.text(x+25*s,y+276*s,"In inventory: "+std::to_string(bag[Iron]/FullBlock)+" Iron  "+
+        std::to_string(bag[Copper]/FullBlock)+" Copper  "+std::to_string(bag[Quartz]/FullBlock)+" Quartz",
+        menuMuted,.74f*s);
+    renderer.text(x+25*s,y+302*s,"UP/DOWN select    ENTER buy    ESC back",menuInk,.79f*s);
+}
 void Game::drawMachine(float s) const{
     const auto found=devices.find(*machineConsole);
     if(found==devices.end())return;
@@ -2669,6 +2743,7 @@ bool Game::save() const {
     out<<"solarclock "<<solarClock<<"\n";
     out<<"pickuses "<<pickUses<<"\n";
     out<<"delbert "<<health<<" "<<battery<<" "<<armed<<" "<<(weapon==PulseRifle)<<" "<<weapon<<"\n";
+    out<<"riflemods "<<magazineLevel<<" "<<damageLevel<<" "<<autoFireEnabled<<"\n";
     out<<"rifleloaded "<<rifleLoaded<<"\n";
     for(int i=0;i<int(guards.size());i++)if(guards[i].ready){
         const auto& guard=guards[i];
@@ -2687,6 +2762,7 @@ bool Game::save() const {
     if(rememberedVoice>=0)out<<"witnessvoice "<<rememberedVoice<<"\n";
     if(learnedVoices.any())out<<"witnessvoices "<<learnedVoices.to_ulong()<<"\n";
     out<<"witnesshealth "<<witnessHealth<<"\n";
+    out<<"witnesshpv2 "<<witnessHealth<<"\n";
     out<<"witnessrespawn "<<(witnessHealth<=0?(witnessRespawnPending?witnessRespawnLeft:60.):0.)<<"\n";
     out<<"witnessai "<<witnessCaution<<" "<<witnessCuriosity<<"\n";
     for(int set=0;set<2;set++)for(int depth=0;depth<micro::Count;depth++)
@@ -2695,6 +2771,7 @@ bool Game::save() const {
     if(northHome && devices.contains(*northHome) && devices.at(*northHome).id==North)
         out<<"northfollow "<<northHome->x<<" "<<northHome->y<<" "<<northHome->z<<" "<<northFeet.x<<" "<<northFeet.y<<" "<<northFeet.z<<" "<<northHeading<<"\n";
     out<<"look "<<sensitivity<<"\n";
+    out<<"joysticklook "<<joystickSensitivity<<"\n";
     out<<"hotbar "<<int(placement[selected])<<"\n";
     out<<"rig "<<generator.rpm<<" "<<generator.turns<<" "<<generator.field<<" "<<generator.test<<"\n";
     for(int i=0;i<ItemLimit;i++)if(bag[i])out<<"bag "<<i<<" "<<bag[i]<<"\n";
@@ -2773,8 +2850,15 @@ void Game::load(){
                 armed=equipped!=0;sightOn=optic!=0;
                 int model;if(entry>>model && model==PulseRifle)weapon=PulseRifle;
             }
+        }else if(key=="riflemods"){
+            int mag,damage,automatic;
+            if(entry>>mag>>damage>>automatic){
+                magazineLevel=std::clamp(mag,0,3);
+                damageLevel=std::clamp(damage,0,4);
+                autoFireEnabled=automatic!=0;
+            }
         }else if(key=="rifleloaded"){
-            int loaded;if(entry>>loaded)rifleLoaded=std::clamp(loaded,0,RifleMagazineCapacity);
+            int loaded;if(entry>>loaded)rifleLoaded=std::clamp(loaded,0,magazineCapacity());
         }else if(key=="goblin"){
             int index,health,alert,looted;
             Vec point;
@@ -2801,6 +2885,8 @@ void Game::load(){
         }else if(key=="witnessvoices"){
             unsigned long bits;if(entry>>bits && bits<64)learnedVoices|=std::bitset<6>(bits);
         }else if(key=="witnesshealth"){
+            int hp;if(entry>>hp)witnessHealth=std::clamp(hp<=200?hp*9:hp,0,WitnessMaxHealth);
+        }else if(key=="witnesshpv2"){
             int hp;if(entry>>hp)witnessHealth=std::clamp(hp,0,WitnessMaxHealth);
         }else if(key=="witnessrespawn"){
             double seconds;
@@ -2867,6 +2953,8 @@ void Game::load(){
         }else if(key=="pickuses"){
             int remaining;
             if(entry>>remaining)pickUses=std::clamp(remaining,1,96);
+        }else if(key=="joysticklook"){
+            double value;if(entry>>value && std::isfinite(value))joystickSensitivity=std::clamp(value,.35,3.);
         }else if(key=="look"){
             double value;
             if(entry>>value && std::isfinite(value))sensitivity=std::clamp(value,0.4,2.6);
@@ -2912,10 +3000,12 @@ void Game::load(){
         std::erase_if(devices,[&](const auto& item){return item.second.id==North && item.first!=*north;});
         bag[North]=0;
     }else bag[North]=std::min<std::int64_t>(bag[North],FullBlock);
-    if(!bag[weapon])weapon=bag[PulseRifle]?PulseRifle:PulsePistol;
-    armed=armed && bag[weapon]>=FullBlock;
+    // Preserve historical inventory ID numbering, but remove all playable pistols.
+    if(bag[PulsePistol]>=FullBlock && bag[PulseRifle]<FullBlock)bag[PulseRifle]=FullBlock;
+    bag[PulsePistol]=0;weapon=PulseRifle;
+    armed=armed && bag[PulseRifle]>=FullBlock;
     sightOn=armed && weapon==PulseRifle; // ignore old detachable-optic save flag
-    rifleLoaded=std::min(rifleLoaded,int(bag[PulseRounds]/FullBlock));
+    rifleLoaded=std::min({rifleLoaded,magazineCapacity(),int(bag[PulseRounds]/FullBlock)});
     rifleReloadRemaining=0;
     if(!complete){
         message("Recovered part of an incomplete save. Original kept intact.");
@@ -2988,10 +3078,10 @@ void Game::smoke(std::filesystem::path prefix){
     auto& elf=wildlife(family,level).elves[1];
     elf.feet={28.7,5.01,13.02};elf.yaw=-1.8;
     focus();show("elderbough-elf");
-    bag[PulsePistol]=bag[PulseRifle]=bag[PowerPack]=FullBlock;
-    bag[PulseRounds]=12LL*FullBlock;battery=1000;armed=true;sightOn=false;
-    weapon=PulsePistol;show("pulse-pistol");
-    weapon=PulseRifle;sightOn=true;show("quartz-sight");
+    bag[PulsePistol]=0;bag[PulseRifle]=bag[PowerPack]=FullBlock;
+    bag[PulseRounds]=12LL*FullBlock;battery=1000;armed=true;sightOn=true;
+    weapon=PulseRifle;show("pulse-rifle");
+    show("quartz-sight");
     fire();
     updateExpedition(0.025);
     show("pulse-round");
@@ -3273,8 +3363,8 @@ void Game::previewGraphics(const std::filesystem::path& path){
     if(graphicsRow!=2 || renderer.graphics().bloom!=1)throw std::runtime_error("Graphics mouse adjustment failed");
     key(Four);image("graphics-menu",2);
     key(Escape);if(settingsPage!=1)throw std::runtime_error("Graphics back navigation failed");
-    const float catScale=.75f, catX=(960-596*catScale)/2,catY=(540-258*catScale)/2;
-    settingsClick(catX+125*catScale,catY+227*catScale,960,540);
+    const float catScale=.75f, catX=(960-596*catScale)/2,catY=(540-298*catScale)/2;
+    settingsClick(catX+125*catScale,catY+266*catScale,960,540);
     if(settingsPage!=1)throw std::runtime_error("Kitten meow click navigated away from Settings");
     image("tuxedo-kitten-settings",2);
     key(Escape);key(Escape);if(settingsPage || paused)throw std::runtime_error("Graphics menu did not close");
@@ -4085,7 +4175,25 @@ void Game::verifySession(const std::filesystem::path& data){
     check(!bag[North] && bag[Iron]==beforeNorth,"cannot craft a second North");
     aim(northCell.v()+Vec{0.5,1.36,0.5});
     button(3);
-    check(!machineConsole && devices.contains(northCell),"North interaction opens no dialogue or machine control");
+    check(northTerminal && !machineConsole && devices.contains(northCell),"North interaction opens armory terminal");
+    // Real North purchases consume inventory and survive world serialization.
+    bag[Iron]+=50LL*FullBlock;bag[Copper]+=25LL*FullBlock;bag[Quartz]+=20LL*FullBlock;
+    const auto ironBeforeUpgrade=bag[Iron],copperBeforeUpgrade=bag[Copper];
+    northShopRow=0;key(Enter);
+    check(magazineLevel==1 && magazineCapacity()==16 &&
+          bag[Iron]==ironBeforeUpgrade-4*FullBlock &&
+          bag[Copper]==copperBeforeUpgrade-2*FullBlock,
+          "North magazine purchase spends real resources and adds four slots");
+    northShopRow=1;key(Enter);
+    check(damageLevel==1,"North upgrades rifle damage");
+    northShopRow=2;key(Enter);
+    check(autoFireEnabled,"North unlocks automatic fire");
+    const auto roundsBeforeNorth=bag[PulseRounds];
+    northShopRow=3;key(Enter);
+    check(bag[PulseRounds]==roundsBeforeNorth+12*FullBlock,"North sells a dozen real rounds");
+    // Restore pre-shop ammo for the later crafting and firing contract tests.
+    bag[PulseRounds]=roundsBeforeNorth;
+    key(Escape);check(!northTerminal,"North terminal closes with Escape");
     feet={0.5,29.001,15.15};
     aim(wellCell.v()+Vec{0.5,0.44,0.5});
     key(E);
@@ -4111,8 +4219,13 @@ void Game::verifySession(const std::filesystem::path& data){
             "Quarry pause, energy and fixed budget survive reload");
         check(restored.devices.contains(northCell) && well.closed && well.material==Quartz && std::abs(well.energy-0.4)<1e-7,
             "North location and resource production settings survive reload");
+        check(restored.magazineLevel==1 && restored.damageLevel==1 && restored.autoFireEnabled &&
+              restored.magazineCapacity()==16,"North rifle upgrades survive reload");
     }
     saveFile.clear();
+    // The armory upgrade persisted correctly; restore baseline weapon behavior
+    // for subsequent preexisting semi-auto damage and crafting regression checks.
+    magazineLevel=damageLevel=0;autoFireEnabled=false;
     {
         std::ofstream legacy(temporary);
         // v0.5.4 initially saved the target and joules without a budget or job.
@@ -4155,8 +4268,9 @@ void Game::verifySession(const std::filesystem::path& data){
     check(!visibleRecipe(19) && !bag[QuartzSight],"obsolete separate sight cannot be crafted");
     recipe=27;craft();
     workshop=Workshop::Machine;recipe=20;craft();
-    check(bag[PulsePistol]==FullBlock && bag[PulseRifle]==FullBlock && bag[PulseRounds]==5LL*FullBlock &&
-        !bag[QuartzSight] && bag[PowerPack]==FullBlock,"craft pistol, rifle with permanent optic, power pack and five rounds");
+    check(!visibleRecipe(16) && bag[PulsePistol]==0 && bag[PulseRifle]==FullBlock &&
+        bag[PulseRounds]==5LL*FullBlock && !bag[QuartzSight] && bag[PowerPack]==FullBlock,
+        "retired pistol cannot be crafted; rifle has permanent optic and five rounds");
     recipe=29;craft();
     check(bag[HouseBuilder]==FullBlock,"craft a House Builder");
     workshop=Workshop::House;
@@ -4173,9 +4287,9 @@ void Game::verifySession(const std::filesystem::path& data){
     workshop=Workshop::Workbench;recipe=26;craft();
     check(!bag[Pick] && bag[IronPick]==FullBlock,"temper a worn stone pick into an infinite iron pick");
     key(X);key(Z);
-    check(armed && weapon==PulsePistol && !sightOn,"pistol cannot attach a sight");
-    key(X);key(Z);
-    check(armed && weapon==PulseRifle && sightOn,"rifle has its permanent optic with an empty battery");
+    check(armed && weapon==PulseRifle && sightOn,"only rifle equipped with its integrated sight");
+    key(X);check(!armed,"rifle can be holstered");
+    key(X);key(Z);check(armed && weapon==PulseRifle && sightOn,"holstered rifle can be re-equipped");
     generator.rms2=10;
     for(int i=0;i<18;i++)updateExpedition(1.0/60);
     check(battery>0,"camp generator recharges wearable battery");

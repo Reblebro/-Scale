@@ -31,13 +31,14 @@ inline Rect homeDesktop(int width,int height){
     return {baseX+51*s,baseY+657*s,144*s,36*s};
 }
 inline int hitSettingsHome(float x,float y,int width,int height){
-    const float s=scale(width,height),w=596*s,h=258*s;
+    const float s=scale(width,height),w=596*s,h=298*s;
     const float left=(width-w)/2,top=(height-h)/2;
-    if(Rect{left+17*s,top+132*s,w-34*s,39*s}.contains(x,y))return 2; // keybinds
-    if(Rect{left+17*s,top+174*s,w-34*s,34*s}.contains(x,y))return 3; // graphics
-    if(Rect{left+17*s,top+211*s,w-34*s,34*s}.contains(x,y))return 4; // kitten
-    if(Rect{left+17*s,top+53*s,w-34*s,36*s}.contains(x,y))return 0; // sensitivity
-    if(Rect{left+17*s,top+90*s,w-34*s,35*s}.contains(x,y))return 1; // resolution
+    if(Rect{left+17*s,top+173*s,w-34*s,34*s}.contains(x,y))return 3; // keybinds
+    if(Rect{left+17*s,top+212*s,w-34*s,34*s}.contains(x,y))return 4; // graphics
+    if(Rect{left+17*s,top+249*s,w-34*s,34*s}.contains(x,y))return 5; // kitten
+    if(Rect{left+17*s,top+53*s,w-34*s,36*s}.contains(x,y))return 0; // mouse
+    if(Rect{left+17*s,top+91*s,w-34*s,36*s}.contains(x,y))return 1; // joystick
+    if(Rect{left+17*s,top+129*s,w-34*s,36*s}.contains(x,y))return 2; // resolution
     return -1;
 }
 } // namespace menuui
