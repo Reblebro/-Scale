@@ -45,7 +45,53 @@ private:
         touchCount=contacts;
         if(contacts==0){
             if(pendingClick && !suppressClick)clickEvent=true;
+            mode=Mode::Idle;dualMode=DualMode::Undecided;
+            blocked=false;pendingClick=false;lastStep=0;
+            // Keep click suppression until sample() checks the release edge.
+            return;
         }
+        if(contacts>2){
+            mode=Mode::Locked;blocked=suppressClick=true;pendingClick=false;return;
+        }
+        x/=contacts;y/=contacts;
+        if(blocked)return; // A finished gesture requires a full finger release.
+        if(contacts==1){
+            if(mode==Mode::Two){
+                mode=Mode::Locked;blocked=suppressClick=true;pendingClick=false;return;
+            }
+            if(mode==Mode::Idle){mode=Mode::One;originX=x;originY=y;}
+            else if(mode==Mode::One){
+                const float dx=x-originX,dy=y-originY;
+                if(std::abs(dx)>=.28f && std::abs(dx)>std::abs(dy)*1.3f)
+                    gesture=dx<0?Swipe::PreviousMaterial:Swipe::NextMaterial;
+                else if(std::abs(dy)>=.28f && std::abs(dy)>std::abs(dx)*1.3f)
+                    gesture=dy<0?Swipe::Day:Swipe::Night;
+                if(gesture!=Swipe::None){
+                    mode=Mode::Locked;blocked=suppressClick=true;pendingClick=false;
+                }
+            }
+        }else{
+            if(mode!=Mode::Two){
+                mode=Mode::Two;dualMode=DualMode::Undecided;
+                originX=x;originY=y;lastStep=0;
+                suppressClick=true;pendingClick=false;
+                return;
+            }
+            const float dx=x-originX,dy=y-originY;
+            if(dualMode==DualMode::Undecided){
+                if(std::abs(dy)>=.28f && std::abs(dy)>std::abs(dx)*1.35f){
+                    gesture=dy<0?Swipe::Map:Swipe::Flashlight;
+                    mode=Mode::Locked;blocked=true;
+                }else if(std::abs(dx)>=.10f && std::abs(dx)>std::abs(dy)*1.25f)
+                    dualMode=DualMode::Scrub;
+            }
+            if(dualMode==DualMode::Scrub){
+                const int step=std::clamp(int(std::lround(dx*24.0f)),-24,24);
+                scrubEvent+=step-lastStep; // accumulate every motion packet in frame
+                lastStep=step;
+            }
+        }
+    }
     void sampleTouch(){
         int contacts=0;
         float x=0,y=0;
