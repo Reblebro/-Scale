@@ -282,7 +282,8 @@ class Game {
     bool previousJump{},dirtyGrid=true,done{};
     int fieldWidth=1280,fieldHeight=720;
     int usedTurns=0, pickUses=96;
-    double sensitivity=1.0;
+    double sensitivity=1.0,joystickSensitivity=1.0;
+    int settingsRow=0;
     input::Bindings defaultBindings;
     input::Bindings* bindings=&defaultBindings;
     int settingsPage{},bindingRow{},graphicsRow{};
@@ -375,7 +376,7 @@ public:
     bool flashlight{},inventory{},legacyRig=true;
     Game(Renderer& renderer,std::filesystem::path data,std::filesystem::path save,bool load=true,bool modern=false);
     ~Game();
-    void look(double x,double y);
+    void look(double x,double y,bool controller=false);
     void wheel(double amount);
     void key(int key);
     void controllerContextAction();

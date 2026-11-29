@@ -287,10 +287,11 @@ void Game::message(std::string value){status=std::move(value);statusTime=3.2;}
 bool Game::camp() const {return level<0 && std::hypot(feet.x-0.5,feet.z-2)<24 && feet.y>=25 && feet.y<39;}
 bool Game::atGenerator() const {return level<0 && legacyRig && built && length(feet-Rig)<7;}
 
-void Game::look(double x,double y) {
+void Game::look(double x,double y,bool controller) {
     if(!wantsCapture())return;
-    yaw=std::remainder(yaw+x*0.0025*sensitivity,2*Pi);
-    pitch=std::clamp(pitch-y*0.0025*sensitivity,-1.54,1.54);
+    const double speed=controller?joystickSensitivity:sensitivity;
+    yaw=std::remainder(yaw+x*0.0025*speed,2*Pi);
+    pitch=std::clamp(pitch-y*0.0025*speed,-1.54,1.54);
 }
 void Game::wheel(double amount) {
     if(!wantsCapture())return;
@@ -872,10 +873,14 @@ void Game::key(int key) {
             if(key==Enter || key==T)settingsPage=2;
             if(key==G)settingsPage=3;
             if(key==M)tuxedoKittenMeow();
-            if(key==Left)renderer.renderScale(std::max(25,renderer.renderScale()-5));
-            if(key==Right)renderer.renderScale(std::min(200,renderer.renderScale()+5));
-            if(key==Up)sensitivity=std::min(2.6,sensitivity+0.1);
-            if(key==Down)sensitivity=std::max(0.4,sensitivity-0.1);
+            if(key==Up)settingsRow=std::max(0,settingsRow-1);
+            if(key==Down)settingsRow=std::min(2,settingsRow+1);
+            if(key==Left || key==Right){
+                const int dir=key==Right?1:-1;
+                if(settingsRow==0)sensitivity=std::clamp(sensitivity+dir*.1,.4,2.6);
+                else if(settingsRow==1)joystickSensitivity=std::clamp(joystickSensitivity+dir*.1,.35,3.);
+                else renderer.renderScale(std::clamp(renderer.renderScale()+dir*5,25,200));
+            }
         }else if(settingsPage==3){
             if(key==Up)graphicsRow=std::max(0,graphicsRow-1);
             if(key==Down)graphicsRow=std::min(GraphicsOptions::Count-1,graphicsRow+1);
@@ -2480,17 +2485,17 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         return;
     }
     if(!settingsPage)return;
-    const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?258:settingsPage==3?570:550)*s;
+    const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?298:settingsPage==3?570:550)*s;
     const float x=(width-w)/2,y=(height-h)/2;
     if(hit(x+w-138*s,y+5*s,128*s,33*s)){key(platform::Escape);return;}
     if(settingsPage==1){
         const int action=menuui::hitSettingsHome(mouseX,mouseY,width,height);
         switch(action){
-            case 0:key(mouseX<x+w/2?platform::Down:platform::Up);break;
-            case 1:key(mouseX<x+w/2?platform::Left:platform::Right);break;
-            case 2:key(platform::Enter);break;
-            case 3:key(platform::G);break;
-            case 4:tuxedoKittenMeow();break;
+            case 0:case 1:case 2:
+                settingsRow=action;key(mouseX<x+w/2?platform::Left:platform::Right);break;
+            case 3:key(platform::Enter);break;
+            case 4:key(platform::G);break;
+            case 5:tuxedoKittenMeow();break;
         }
         return;
     }
@@ -2523,7 +2528,7 @@ void Game::menuScroll(int steps){
 }
 
 void Game::drawSettings(float s){
-    const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?258:settingsPage==3?570:550)*s,x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
+    const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?298:settingsPage==3?570:550)*s,x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
     menuFrame(renderer,x,y,w,h,s,settingsPage==1?"Settings":settingsPage==3?"Graphics":"Keybinds");
     renderer.text(x+w-124*s,y+13*s,"[ ESC Back ]",menuMuted,0.72f*s);
     if(settingsPage==3){
@@ -2549,21 +2554,23 @@ void Game::drawSettings(float s){
         return;
     }
     if(settingsPage==1){
-        renderer.text(x+25*s,y+65*s,"Look speed     "+number(sensitivity*100,0)+"%    - / + click",menuInk,0.95f*s);
-        renderer.text(x+25*s,y+102*s,"3D resolution  "+std::to_string(renderer.renderScale())+"%    - / + click",menuInk,0.95f*s);
-        renderer.rect(x+17*s,y+135*s,w-34*s,34*s,{0.37f,0.23f,0.13f});
-        renderer.text(x+25*s,y+140*s,"Keybinds                        ENTER",creamInk,0.95f*s);
-        renderer.rect(x+17*s,y+174*s,w-34*s,34*s,{0.37f,0.23f,0.13f});
-        renderer.text(x+25*s,y+179*s,"Graphics                             G",creamInk,.95f*s);
-        // Draw a tiny tuxedo-cat face and a clickable MEOW button.
-        renderer.rect(x+17*s,y+211*s,w-34*s,34*s,{.12f,.16f,.17f,.96f});
-        renderer.rect(x+23*s,y+216*s,22*s,24*s,{.04f,.04f,.05f,.99f});
-        renderer.rect(x+24*s,y+211*s,6*s,8*s,{.04f,.04f,.05f,.99f});
-        renderer.rect(x+38*s,y+211*s,6*s,8*s,{.04f,.04f,.05f,.99f});
-        renderer.rect(x+28*s,y+224*s,11*s,11*s,{.94f,.94f,.91f,.99f});
-        renderer.rect(x+28*s,y+222*s,3*s,2*s,{.48f,.94f,.70f,.99f});
-        renderer.rect(x+36*s,y+222*s,3*s,2*s,{.48f,.94f,.70f,.99f});
-        renderer.text(x+55*s,y+218*s,"TUXEDO KITTEN     [ MEOW ]     M",creamInk,.84f*s);
+        if(settingsRow>=0 && settingsRow<=2)
+            renderer.rect(x+17*s,y+(52+settingsRow*38)*s,w-34*s,36*s,{.27f,.20f,.13f,.85f});
+        renderer.text(x+25*s,y+65*s,"Mouse sensitivity  "+number(sensitivity*100,0)+"%  LEFT/RIGHT",menuInk,.88f*s);
+        renderer.text(x+25*s,y+103*s,"Joystick sensitivity  "+number(joystickSensitivity*100,0)+"%  LEFT/RIGHT",menuInk,.88f*s);
+        renderer.text(x+25*s,y+141*s,"3D resolution  "+std::to_string(renderer.renderScale())+"%  LEFT/RIGHT",menuInk,.88f*s);
+        renderer.rect(x+17*s,y+173*s,w-34*s,34*s,{0.37f,0.23f,0.13f});
+        renderer.text(x+25*s,y+178*s,"Keybinds                        ENTER",creamInk,0.95f*s);
+        renderer.rect(x+17*s,y+212*s,w-34*s,34*s,{0.37f,0.23f,0.13f});
+        renderer.text(x+25*s,y+217*s,"Graphics                             G",creamInk,.95f*s);
+        renderer.rect(x+17*s,y+249*s,w-34*s,34*s,{.12f,.16f,.17f,.96f});
+        renderer.rect(x+23*s,y+254*s,22*s,24*s,{.04f,.04f,.05f,.99f});
+        renderer.rect(x+24*s,y+249*s,6*s,8*s,{.04f,.04f,.05f,.99f});
+        renderer.rect(x+38*s,y+249*s,6*s,8*s,{.04f,.04f,.05f,.99f});
+        renderer.rect(x+28*s,y+262*s,11*s,11*s,{.94f,.94f,.91f,.99f});
+        renderer.rect(x+28*s,y+260*s,3*s,2*s,{.48f,.94f,.70f,.99f});
+        renderer.rect(x+36*s,y+260*s,3*s,2*s,{.48f,.94f,.70f,.99f});
+        renderer.text(x+55*s,y+256*s,"TUXEDO KITTEN     [ MEOW ]     M",creamInk,.84f*s);
         return;
     }
     const int first=std::clamp(bindingRow-6,0,int(input::actions.size())-14);
@@ -2691,6 +2698,7 @@ bool Game::save() const {
     if(northHome && devices.contains(*northHome) && devices.at(*northHome).id==North)
         out<<"northfollow "<<northHome->x<<" "<<northHome->y<<" "<<northHome->z<<" "<<northFeet.x<<" "<<northFeet.y<<" "<<northFeet.z<<" "<<northHeading<<"\n";
     out<<"look "<<sensitivity<<"\n";
+    out<<"joysticklook "<<joystickSensitivity<<"\n";
     out<<"hotbar "<<int(placement[selected])<<"\n";
     out<<"rig "<<generator.rpm<<" "<<generator.turns<<" "<<generator.field<<" "<<generator.test<<"\n";
     for(int i=0;i<ItemLimit;i++)if(bag[i])out<<"bag "<<i<<" "<<bag[i]<<"\n";
@@ -2863,6 +2871,8 @@ void Game::load(){
         }else if(key=="pickuses"){
             int remaining;
             if(entry>>remaining)pickUses=std::clamp(remaining,1,96);
+        }else if(key=="joysticklook"){
+            double value;if(entry>>value && std::isfinite(value))joystickSensitivity=std::clamp(value,.35,3.);
         }else if(key=="look"){
             double value;
             if(entry>>value && std::isfinite(value))sensitivity=std::clamp(value,0.4,2.6);
