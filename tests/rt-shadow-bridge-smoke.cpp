@@ -65,9 +65,23 @@ int main(int argc,char** argv){
     if(!rtbridge::shadows(r,argv[1],second,error,&after)||second==out||after.builds!=before.builds)return 1;
     r.camera[7]=1;
     if(!rtbridge::shadows(r,argv[1],second,error,&after)||out!=second)return 1;
+    // Translate the camera without changing the anchored geometry.
+    r.camera[16]=.5f;
+    if(!rtbridge::shadows(r,argv[1],second,error,&after)||second==out||after.builds!=before.builds)return 1;
+    // Translation must agree with an independently rebased scene.
+    auto rebased=r;
+    rebased.camera[16]=0;
+    for(size_t i=0;i<rebased.vertices.size();i+=3)rebased.vertices[i]-=.5f;
+    std::vector<float> comparison;
+    if(!rtbridge::shadows(rebased,argv[1],comparison,error,&after)||after.builds!=before.builds+1)return 1;
+    for(size_t i=0;i<second.size();++i)
+        if(std::abs(second[i]-comparison[i])>.0001f)return 1;
+    if(rtbridge::sceneAnchor({-1,9,17})!=Vec{-8,8,16}||
+       rtbridge::sceneAnchor({7.5,0,0})!=rtbridge::sceneAnchor({.5,0,0}))return 1;
+    r.camera[16]=0;
     // A geometry edit must never reuse a stale acceleration structure.
     r.vertices.resize(18);
-    if(!rtbridge::shadows(r,argv[1],second,error,&after)||after.builds!=before.builds+1)return 1;
+    if(!rtbridge::shadows(r,argv[1],second,error,&after)||after.builds!=before.builds+2)return 1;
     for(size_t i=1;i<second.size();i+=2)if(second[i]!=0)return 1;
     std::cout<<"PASS game ray-shadow bridge: independent geometric oracle and zero ground self-shadows\n";
     std::cout<<"PASS ray scene cache builds="<<after.builds<<" reuses="<<after.reuses<<" camera changes and geometry invalidation\n";

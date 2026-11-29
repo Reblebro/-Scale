@@ -97,6 +97,8 @@ class Renderer {
     unsigned postProgram{};
 #ifdef SCALE_EXPERIMENTAL_RT
     rtbridge::Request rayFrame;
+    Vec rayAnchor{};
+    rtbridge::Stats rayStats{};
     const char* rayShader{};
     unsigned rayMask{};
     bool rayFailed{},rayOverlay{},rayTranslucent{},rayLogged{},rayEnabled=true,rayComposited{},rayWeapon{};
@@ -147,6 +149,7 @@ public:
     std::size_t experimentalRayHits() const{return rayHits;}
     std::size_t experimentalRayOccluded() const{return rayOccluded;}
     std::size_t experimentalRayVertices() const{return rayFrame.vertices.size()/3;}
+    rtbridge::Stats experimentalRayStats() const{return rayStats;}
 #endif
     void activeBackend(int backend){activeBackend_=backend;}
     int activeBackend() const{return activeBackend_;}

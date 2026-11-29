@@ -46,7 +46,7 @@ struct Probe{
         mask.resize(count);
         void* map{};
         check(vkMapMemory(dev,output.mem,0,VK_WHOLE_SIZE,0,&map),"read mask");
-        std::memcpy(mask.data(),static_cast<const char*>(map)+16*sizeof(float),count*sizeof(float));
+        std::memcpy(mask.data(),static_cast<const char*>(map)+20*sizeof(float),count*sizeof(float));
         vkUnmapMemory(dev,output.mem);
         for(size_t i=0;i<mask.size();i+=2)
             if(!std::isfinite(mask[i])||mask[i]<0||(mask[i+1]!=0.f&&mask[i+1]!=1.f))
@@ -55,7 +55,7 @@ struct Probe{
     void dispatchCached(const rtbridge::Request& request,std::vector<float>& mask){
         void* map{};
         check(vkMapMemory(dev,cachedOutput.mem,0,VK_WHOLE_SIZE,0,&map),"update camera");
-        std::memcpy(map,request.camera.data(),16*sizeof(float));
+        std::memcpy(map,request.camera.data(),20*sizeof(float));
         vkUnmapMemory(dev,cachedOutput.mem);
         begin();
         // Prior submission completed, but retain an explicit dependency for
@@ -191,8 +191,8 @@ struct Probe{
         auto tlas=build(VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,ig);
         barrier(VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
         const uint32_t width=request?rtbridge::Width:320,height=request?rtbridge::Height:180;
-        std::vector<uint32_t> result(request?16+width*height*2:(imagePath?width*height:2),0xdeadbeefu);
-        if(request)std::memcpy(result.data(),request->camera.data(),16*sizeof(float));
+        std::vector<uint32_t> result(request?20+width*height*2:(imagePath?width*height:2),0xdeadbeefu);
+        if(request)std::memcpy(result.data(),request->camera.data(),20*sizeof(float));
         const VkDeviceSize outputBytes=result.size()*sizeof(uint32_t);
         auto output=buffer(outputBytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,host,result.data());
         VkDescriptorSetLayoutBinding bindings[2]={{0,VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},{1,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr}};

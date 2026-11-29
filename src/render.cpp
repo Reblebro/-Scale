@@ -1694,10 +1694,13 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
 #ifdef SCALE_EXPERIMENTAL_RT
     rayShader=rayEnabled?std::getenv("SCALE_RT_SHADER"):nullptr;
     rayFrame.vertices.clear();rayOverlay=false;rayWeapon=false;rayTranslucent=false;rayComposited=false;rayHits=rayOccluded=0;
+    rayAnchor=rtbridge::sceneAnchor(v.camera);
+    const Vec eye=v.camera-rayAnchor;
     const auto f=v.forward,r=v.right,u=v.up,s=unit(v.sun);
     rayFrame.camera={float(f.x),float(f.y),float(f.z),float(v.near),
         float(r.x),float(r.y),float(r.z),v.fov,float(u.x),float(u.y),float(u.z),
-        float(double(width)/std::max(1,height)),float(s.x),float(s.y),float(s.z),float(v.far)};
+        float(double(width)/std::max(1,height)),float(s.x),float(s.y),float(s.z),float(v.far),
+        float(eye.x),float(eye.y),float(eye.z),0.f};
 #endif
     canopyActive=false;creatureActive=false;
     beginScene();glClearColor(v.sky.r,v.sky.g,v.sky.b,1);
@@ -1998,7 +2001,7 @@ void Renderer::captureRayMesh(const Mesh& mesh,Vec origin,double scale,double ya
     if(!mesh.rayPositions)return;
     const auto& local=*mesh.rayPositions;
     if(local.size()/3>rtbridge::MaxVertices-rayFrame.vertices.size()/3)return;
-    const Vec relative=origin-view.camera;
+    const Vec relative=origin-rayAnchor;
     const double cy=std::cos(yaw),sy=std::sin(yaw),cp=std::cos(pitch),sp=std::sin(pitch);
     for(std::size_t i=0;i<local.size();i+=3){
         Vec v{local[i],local[i+1],local[i+2]};
@@ -2011,7 +2014,7 @@ void Renderer::captureRayMesh(const Mesh& mesh,Vec origin,double scale,double ya
 bool Renderer::finishRayMask(){
     if(!rayShader||rayFailed||view.detailBody<.25||rayFrame.vertices.empty())return false;
     std::vector<float> mask;std::string error;
-    if(!rtbridge::shadows(rayFrame,rayShader,mask,error)){
+    if(!rtbridge::shadows(rayFrame,rayShader,mask,error,&rayStats)){
         rayFailed=true;std::cerr<<"!Scale experimental ray shadows disabled: "<<error<<"\n";return false;
     }
     for(std::size_t i=0;i<mask.size();i+=2){rayHits+=mask[i]>0;rayOccluded+=mask[i+1]==1;}

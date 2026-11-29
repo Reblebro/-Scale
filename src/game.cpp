@@ -3370,7 +3370,9 @@ void Game::previewRay(const std::filesystem::path& path){
         const auto begin=Clock::now();draw(640,360);renderer.settle();
         std::cout<<"RT gameplay frame "<<i<<" ms="<<std::chrono::duration<double,std::milli>(Clock::now()-begin).count()
             <<" vertices="<<renderer.experimentalRayVertices()<<" hits="<<renderer.experimentalRayHits()
-            <<" shadows="<<renderer.experimentalRayOccluded()<<"\n";
+            <<" shadows="<<renderer.experimentalRayOccluded()
+            <<" builds="<<renderer.experimentalRayStats().builds
+            <<" reuses="<<renderer.experimentalRayStats().reuses<<"\n";
     }
     capture(path.string()+"-world-on.ppm");
     if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits())
