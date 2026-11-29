@@ -152,6 +152,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: scale-linux-release
@@ -160,14 +161,37 @@ jobs:
         with:
           name: scale-windows-release
           path: release
+      - name: Package straightforward Steam-library installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED
+          root=Path('release')
+          bundles={
+              'Windows': ['Install-Scale-to-Steam.cmd','Install-Scale-to-Steam.ps1'],
+              'Linux': ['Install-Scale-to-Steam.sh','steam_installer.py'],
+          }
+          for platform,names in bundles.items():
+              with ZipFile(root/f'Scale-v0.8.16-{platform}-Steam-Installer.zip','w',ZIP_DEFLATED) as z:
+                  for filename in names:
+                      z.write(filename,filename)
+                  z.writestr('START-HERE.txt',
+                      'Windows: extract this folder then double-click Install-Scale-to-Steam.cmd.\\n' if platform=='Windows' else
+                      'Linux: extract this folder then run Install-Scale-to-Steam.sh.\\n'
+                      'The installer downloads the latest stable !Scale game and validates it.\\n')
+          PY
       - name: Check both platforms and produce checksums
         shell: bash
         run: |
           set -euo pipefail
           test -s release/Scale-v0.8.16-Linux-x64.zip
           test -s release/Scale-v0.8.16-Windows-x64.zip
+          test -s release/Scale-v0.8.16-Linux-Steam-Installer.zip
+          test -s release/Scale-v0.8.16-Windows-Steam-Installer.zip
           (cd release && sha256sum *.zip > SHA256SUMS.txt)
-          test "$(wc -l < release/SHA256SUMS.txt)" -eq 2
+          test "$(wc -l < release/SHA256SUMS.txt)" -eq 4
       - name: Publish stable release only after both platform gates pass
         shell: bash
         env:
@@ -178,6 +202,6 @@ jobs:
             echo 'v0.8.16 already exists; refusing to overwrite release assets'
             exit 1
           fi
-          gh release create v0.8.16 release/Scale-v0.8.16-Linux-x64.zip release/Scale-v0.8.16-Windows-x64.zip release/SHA256SUMS.txt \
+          gh release create v0.8.16 release/Scale-v0.8.16-Linux-x64.zip release/Scale-v0.8.16-Windows-x64.zip release/Scale-v0.8.16-Linux-Steam-Installer.zip release/Scale-v0.8.16-Windows-Steam-Installer.zip release/SHA256SUMS.txt \
             --target "$GITHUB_SHA" --title "v0.8.16" --latest \
             --notes "Stable !Scale v0.8.16. Linux and Windows full game packages, release validation and stable-only GitHub auto-update launchers. Use Play-!Scale.sh or Play-!Scale.cmd to enable future updates."
