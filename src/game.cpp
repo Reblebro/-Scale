@@ -2447,6 +2447,7 @@ void Game::drawHud(){
     if(crafting)drawCraft(s);
     if(materials)drawMaterials(s);
     if(machineConsole)drawMachine(s);
+    if(northTerminal)drawNorthTerminal(s);
     if(electrical){
         const float w=496*s,h=240*s,x=(width-w)/2,y=(height-h)/2;
         menuFrame(renderer,x,y,w,h,s,"Generator Controls");
@@ -2509,6 +2510,14 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
     const auto hit=[&](float x,float y,float w,float h){
         return mouseX>=x && mouseX<x+w && mouseY>=y && mouseY<y+h;
     };
+    if(northTerminal){
+        const float w=560*s,h=333*s,x=(width-w)/2,y=(height-h)/2;
+        if(hit(x+20*s,y+61*s,w-40*s,212*s)){
+            northShopRow=std::clamp(int((mouseY-y-61*s)/(53*s)),0,3);
+            purchaseNorth();
+        }else if(hit(x+20*s,y+286*s,w-40*s,31*s))northTerminal=false;
+        return;
+    }
     if(!settingsPage && paused){
         const int action=menuui::hitPause(mouseX,mouseY,width,height,!worldTitle.empty());
         switch(action){
@@ -2623,6 +2632,25 @@ void Game::drawSettings(float s){
     if(statusTime>0 && (status=="Could not save controls" || status=="Choose a key or mouse button for a held action" || status=="G is reserved for loot rolls"))renderer.text(x+25*s,y+522*s,status,menuAccent,0.75f*s);
 }
 
+void Game::drawNorthTerminal(float s){
+    const float w=560*s,h=333*s,x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
+    menuFrame(renderer,x,y,w,h,s,"NORTH  |  ARMORY TERMINAL");
+    for(int row=0;row<4;++row){
+        const float yy=y+(61+row*53)*s;
+        const auto offer=northOffer(row,magazineLevel,damageLevel,autoFireEnabled);
+        renderer.rect(x+18*s,yy,w-36*s,48*s,row==northShopRow?
+            Color{.29f,.16f,.38f,.95f}:Color{.10f,.10f,.15f,.88f});
+        renderer.text(x+27*s,yy+3*s,offer.name,row==northShopRow?creamInk:menuInk,.88f*s);
+        const std::string cost=offer.maxed?"MAX / UNLOCKED":
+            "Iron "+std::to_string(offer.iron)+"  Copper "+std::to_string(offer.copper)+
+            "  Quartz "+std::to_string(offer.quartz);
+        renderer.text(x+27*s,yy+25*s,cost,offer.maxed?mint:menuMuted,.73f*s);
+    }
+    renderer.text(x+25*s,y+276*s,"In inventory: "+std::to_string(bag[Iron]/FullBlock)+" Iron  "+
+        std::to_string(bag[Copper]/FullBlock)+" Copper  "+std::to_string(bag[Quartz]/FullBlock)+" Quartz",
+        menuMuted,.74f*s);
+    renderer.text(x+25*s,y+302*s,"UP/DOWN select    ENTER buy    ESC back",menuInk,.79f*s);
+}
 void Game::drawMachine(float s) const{
     const auto found=devices.find(*machineConsole);
     if(found==devices.end())return;
