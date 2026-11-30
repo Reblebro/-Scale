@@ -28,6 +28,7 @@ class CitySurfaceTests(unittest.TestCase):
         self.assertIn('goblincityart::fortressWalls(stone);',self.art)
         self.assertIn('goblincityart::outpostWalls(art,variant+1);',self.art)
         self.assertIn('goblincityart::keepFacades(stone);',self.art)
+        self.assertIn('goblincityart::bastionFacades(stone);',self.art)
 
     def test_shingles_timbers_and_physical_windows(self):
         self.assertIn('goblincityart::roofShingles(stone,',self.art)
