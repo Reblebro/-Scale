@@ -794,6 +794,7 @@ int main(int argc,char* argv[]) {
             if(capturingPad && newGamepadCode>=0)
                 game->bindGamepadInput(newGamepadCode);
             if(game){
+                game->setGamepadConnected(controller.connected());
                 game->setTouchpadAvailable(controller.hasTouchSurface());
                 const auto& gyro=controller.gyroSample();
                 game->setGyroStatus(gyro.available,gyro.valid);
