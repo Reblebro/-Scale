@@ -1,5 +1,6 @@
 #include "game.hpp"
 #include "controller.hpp"
+#include "gamepad-menu-nav.hpp"
 #include "gyro-controls.hpp"
 #include "sprint-control.hpp"
 #include "platform.hpp"
@@ -615,6 +616,7 @@ int main(int argc,char* argv[]) {
         else openWorld(noSave?std::filesystem::path{}:save);
 
         Controller controller;
+        gamepad::MenuNavigator menuNavigation;
         input::SprintLatch sprint;
         gamepad::GyroMotion gyroMotion;
         double viewHeldSeconds=0;
@@ -803,6 +805,14 @@ int main(int argc,char* argv[]) {
             if(!game || !focused){viewHeldSeconds=0;viewOpenedWheel=false;}
             viewWasDown=viewNow;
             using Pad=Controller;
+            const bool menuActive=focused && (picker ||
+                (game && game->navigating() &&
+                 !game->commandWheelOpen() && !game->inspectingObject()));
+            const auto menuMove=menuNavigation.step(
+                controller.axis(0),controller.axis(1),
+                controller.held(Pad::DUp),controller.held(Pad::DDown),
+                controller.held(Pad::DLeft),controller.held(Pad::DRight),
+                dt,menuActive);
             if(game && game->commandWheelOpen()){
                 if(controller.pressed(Pad::Back) || controller.pressed(Pad::Start))
                     game->cancelCommandWheel();
@@ -833,12 +843,16 @@ int main(int argc,char* argv[]) {
                 }
             }else if(picker || (game && game->navigating())){
                 // SDL gamepad slots: Xbox A/B/X/Y = PS5 Cross/Circle/Square/Triangle.
-                // The D-pad navigates menus on both controller families.
+                // Left stick and D-pad share deliberate, repeatable menu
+                // directions; they never drive menus while exploring.
                 const auto menuKey=[&](int key){if(picker)picker->key(key);else game->key(key);};
-                if(controller.pressed(Pad::DUp))menuKey(platform::Up);
-                if(controller.pressed(Pad::DDown))menuKey(platform::Down);
-                if(controller.pressed(Pad::DLeft))menuKey(platform::Left);
-                if(controller.pressed(Pad::DRight))menuKey(platform::Right);
+                switch(menuMove){
+                    case gamepad::MenuDirection::Up:menuKey(platform::Up);break;
+                    case gamepad::MenuDirection::Down:menuKey(platform::Down);break;
+                    case gamepad::MenuDirection::Left:menuKey(platform::Left);break;
+                    case gamepad::MenuDirection::Right:menuKey(platform::Right);break;
+                    case gamepad::MenuDirection::None:break;
+                }
                 if(controller.pressed(Pad::Jump))menuKey(platform::Enter);
                 if(controller.pressed(Pad::Back) || controller.pressed(Pad::Start))menuKey(platform::Escape);
                 if(game && controller.pressed(Pad::View))menuKey(platform::Tab);
