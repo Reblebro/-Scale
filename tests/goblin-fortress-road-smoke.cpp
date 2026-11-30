@@ -30,7 +30,7 @@ int main(){
             for(int x=0;x<Territories::outpostWidth;++x){
                 const int floor=Territories::villageMaterial(village,x,0,z);
                 assert(floor!=Air && floor>=Grass && floor<=Bedrock);
-                for(int y=1;y<13;++y){
+                for(int y=1;y<Territories::outpostHeight;++y){
                     const int id=Territories::villageMaterial(village,x,y,z);
                     assert(id>=Air && id<=Bedrock);
                 }
@@ -158,6 +158,30 @@ int main(){
         assert(Fortress::material(x,y,cityDepth-1)==
                (Fortress::northGate(x,cityDepth-1)?Air:Stone));
     }
+    // Player height at the last shrink tier is 1.5 fine-world cells.
+    // These are genuinely taller architecture blocks, not mesh-only art.
+    static_assert(Fortress::height==23);
+    static_assert(Territories::outpostHeight==18);
+    for(int z:{7,10,23,27})for(int y=9;y<=13;++y)
+        assert(Fortress::material(0,y,z)!=Air); // fifteen-leaf rampart
+    for(int z=13;z<=20;++z)
+        assert(Fortress::material(0,7,z)==Air); // full-width grand gate
+    for(int z:{4,29})for(int x:{4,35}){
+        assert(Fortress::material(x,16,z)==Stone);
+        assert(Fortress::material(x,17,z)==Stone);
+    }
+    // Wide Nordic halls provide four unobstructed entrance leaves, enough
+    // for the player and 1.45-leaf goblin guard model.
+    for(const auto& house:Fortress::cityHouses){
+        assert(house.width>=8);
+        const int a=house.x+house.width/2;
+        const int z=house.doorNorth?house.z+house.depth-1:house.z;
+        for(int x:{a-1,a})for(int y=1;y<=4;++y)
+            assert(Fortress::material(x,y,z)==Air);
+        for(int z0=house.z;z0<house.z+house.depth;++z0)
+            for(int x=house.x;x<house.x+house.width;++x)
+                assert(Fortress::material(x,9,z0)==Timber);
+    }
     // City expansion occupies existing blueprint cells. Forge and guildhall
     // have solid walls and roof tiers, real openings and unobstructed plazas.
     static_assert(Fortress::cityHouses.size()==2);
@@ -170,11 +194,11 @@ int main(){
         }
         for(int z=house.z;z<house.z+house.depth;++z)
             for(int x=house.x;x<house.x+house.width;++x){
-                assert(Fortress::material(x,6,z)==Timber);
+                assert(Fortress::material(x,9,z)==Timber);
                 if(x==house.x||x==house.x+house.width-1||
                    z==house.z||z==house.z+house.depth-1){
                     // Solid timber lintels are installed above the door.
-                    assert(Fortress::material(x,5,z)!=Air);
+                    assert(Fortress::material(x,8,z)!=Air);
                 }
             }
     }
@@ -227,7 +251,7 @@ int main(){
         const int behind=stall.facesNorth?stall.z:stall.z+stall.depth-1;
         for(int x=stall.x;x<stall.x+stall.width;++x){
             for(int z=stall.z;z<stall.z+stall.depth;++z){
-                assert(Fortress::material(x,4,z)==Timber);
+                assert(Fortress::material(x,5,z)==Timber);
                 const bool corner=(x==stall.x||x==stall.x+stall.width-1) &&
                                   (z==stall.z||z==stall.z+stall.depth-1);
                 if(corner)for(int y=1;y<=3;++y)
@@ -253,7 +277,7 @@ int main(){
         const bool major=village==0;
         const int w=major?Fortress::width:Territories::outpostWidth;
         const int d=major?Fortress::depth:Territories::outpostDepth;
-        const int h=major?Fortress::height:13;
+        const int h=major?Fortress::height:Territories::outpostHeight;
         const std::size_t rows=h+4,total=std::size_t(w)*d*rows;
         std::size_t cursor=0,oldRounds=(total+7)/8,newRounds=0;
         while(cursor<total){
@@ -301,10 +325,10 @@ int main(){
     // An arch must stay passable while its heavy masonry sits on a real
     // continuous lintel, not isolated floating battlement blocks.
     for(int z=13;z<=20;++z)for(int x:{0,1})
-        for(int y=7;y<=9;++y)
+        for(int y=8;y<=10;++y)
             assert(Fortress::material(x,y,z)!=Air);
     for(int x=17;x<=23;++x)for(int z:{32,33})
-        for(int y=7;y<=9;++y)
+        for(int y=8;y<=10;++y)
             assert(Fortress::material(x,y,z)!=Air);
     for(int z=0;z<Fortress::depth;++z)
         for(int x=0;x<Fortress::width;++x){
@@ -312,19 +336,19 @@ int main(){
                             z<2 || z>=Fortress::depth-2;
             if(wall && Fortress::material(x,11,z)==Stone)
                 assert(Fortress::material(x,10,z)!=Air);
-            if(Fortress::material(x,14,z)==Stone &&
+            if(Fortress::material(x,18,z)==Stone &&
                Fortress::turret(x,z))
-                assert(Fortress::material(x,13,z)!=Air);
+                assert(Fortress::material(x,17,z)==Stone);
         }
-    for(int district=1;district<=2;++district)
-        for(int z=0;z<Territories::outpostDepth;++z)
-            for(int x=0;x<Territories::outpostWidth;++x){
-                const int at8=Territories::villageMaterial(district,x,8,z);
-                if(at8==Timber){
-                    assert(Territories::villageMaterial(district,x,7,z)!=Air);
-                }
-            }
-    assert(Fortress::material(4,12,4)==Stone); // bastion remains intact
+    // Taller outposts have a continuous load-bearing timber attic,
+    // above real defensive walls and eight-leaf, two-player-clear gates.
+    for(int district=1;district<=2;++district){
+        for(int x=14;x<=21;++x)for(int z=3;z<=10;++z)
+            assert(Territories::villageMaterial(district,x,10,z)==Timber);
+        for(int cx:{5,18})
+            assert(Territories::villageMaterial(district,cx,10,17)==Timber);
+    }
+    assert(Fortress::material(4,16,4)==Stone); // bastion remains intact
 
     // Simulate real settlement staging from several arrival positions.
     // The first road in each clan must be eligible after its first two
