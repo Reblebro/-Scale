@@ -897,6 +897,9 @@ int main(int argc,char* argv[]) {
                     if(controller.touchpadClicked() || sticksTime)game->key(platform::P);
                 }
             }
+            // Mouse clicks already consume this request in the SDL event loop.
+            // A controller can now activate the same fullscreen menu row.
+            if(game && game->consumeFullscreenMenuToggle())gameInput(platform::F11);
             if(!running || (picker && picker->finished()) || (game && game->finished()))break;
             if(picker){
                 if(const auto selected=picker->selection()){
