@@ -54,7 +54,7 @@ Sprint remains the existing press-to-arm behavior and stops when movement ends. 
 | Toggle mouse capture behavior | F8 |
 | Fullscreen | F11 |
 
-The command wheel and object inspector can now be reassigned in Settings → Keybinds. Mouse wheel directions and available mouse buttons can also be bound. Assigned keyboard actions use the same logical meaning in gameplay, and the command-wheel and inspection viewers recognize their newly assigned keys when open. Menu arrows, Escape, and Enter remain reliable fixed navigation keys.
+The command wheel and object inspector can now be reassigned in Settings → Keybinds. Mouse wheel directions and available mouse buttons can also be bound, including thumb buttons that can open **and close** their assigned overlays. Assigned keyboard actions use the same logical meaning in gameplay, and the command-wheel and inspection viewers recognize their newly assigned keys when open. Holding an arrow key repeats menu navigation without repeating one-shot gameplay actions. Menu arrows, Escape, and Enter remain reliable fixed navigation keys.
 
 **Binding a key already assigned elsewhere swaps the two assignments** rather than silently overriding a control. The loot roll key G is protected. Continuous actions such as moving, crouching, sprinting or aiming cannot be assigned to mouse-wheel impulses.
 
