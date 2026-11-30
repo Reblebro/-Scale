@@ -7,6 +7,12 @@
 class Geometry;
 
 namespace settlement {
+// Full decorative micro-fortress meshes belong to the finest world tier.
+// At the next larger tier, the coarse world is a different LOD: showing
+// tiny battlements and banners there creates ghost-like fragments.
+constexpr bool showFineFortressTrim(double zoom,int precision){
+    return precision==FineDepth && zoom>=FineDepth-0.5;
+}
 struct Site { Vec chest,guard; const char* name; };
 inline constexpr Site Surface{{15.5,29,0.5},{11.3,29,2.5},"Reedwatch fortress"};
 inline constexpr Site Pocket{{38.5,5,16.5},{30.5,5,17.5},"Thimble camp"};
