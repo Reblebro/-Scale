@@ -1136,7 +1136,7 @@ void Game::key(int key) {
     if(key==Plus)wheel(1);
     if(key==Minus)wheel(-1);
     if(key==F3)debug=!debug;
-    if(key==V){flying=!flying;vertical.reset();message(flying?"Flight on  |  "+keyName(Space)+" up, "+keyName(Q)+" down":"Flight off");}
+    if(key==V){flying=!flying;vertical.reset();message(flying?"Flight on  |  "+bindings->name(Space)+" up, "+bindings->name(Q)+" down":"Flight off");}
     if(key>=One && key<=Seven)selected=key-One;
     if(key==LeftBracket || key==RightBracket){
         const int count=int(placement.size()),step=key==RightBracket?1:-1;
@@ -2671,8 +2671,8 @@ void Game::drawHud(){
         menuFrame(renderer,x,y,w,h,s,"Generator Controls");
         renderer.text(x+22*s,y+62*s,"UP/DOWN      "+number(generator.rpm,0)+" rpm target",menuInk,0.91f*s);
         renderer.text(x+22*s,y+95*s,"LEFT/RIGHT   "+std::to_string(generator.turns)+" coil turns",menuInk,0.91f*s);
-        renderer.text(x+22*s,y+128*s,keyName(platform::I)+"            Test load "+(generator.test?"connected":"open"),menuInk,0.91f*s);
-        renderer.text(x+22*s,y+161*s,keyName(platform::M)+"            "+(generator.field==0?"Magnet removed":generator.field>0.1?"Strong magnet":"Lodestone magnet"),menuInk,0.91f*s);
+        renderer.text(x+22*s,y+128*s,bindings->name(platform::I)+"            Test load "+(generator.test?"connected":"open"),menuInk,0.91f*s);
+        renderer.text(x+22*s,y+161*s,bindings->name(platform::M)+"            "+(generator.field==0?"Magnet removed":generator.field>0.1?"Strong magnet":"Lodestone magnet"),menuInk,0.91f*s);
         renderer.text(x+22*s,y+198*s,"ENTER / ESC   Back",menuMuted,0.85f*s);
     }
     if(commandWheelOpenFlag)drawCommandWheel(s);
@@ -3155,7 +3155,7 @@ void Game::drawMachine(float s) const{
     if(progress>0)renderer.rect(left,y+125*s,(w-44*s)*std::min(progress,1.0),6*s,mint);
     renderer.text(left,y+146*s,action,menuInk,0.84f*s);
     if(statusTime>0)paragraph(renderer,left,y+178*s,w-44*s,status,menuAccent,0.77f*s);
-    renderer.text(left,y+220*s,keyName(platform::E)+" / ESC  Close",menuMuted,0.80f*s);
+    renderer.text(left,y+220*s,bindings->name(platform::E)+" / ESC  Close",menuMuted,0.80f*s);
 }
 
 void Game::draw(int width,int height) {
