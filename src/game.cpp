@@ -2588,10 +2588,15 @@ void Game::drawHud(){
 void Game::menuInput(int physical,int logical){
     using namespace platform;
     // The command wheel and inspector are real rebindable actions.
-    // Escape, Enter and arrow keys remain fixed menu controls, but the
-    // remapped T/K action must also close its corresponding overlay.
+    // Only fixed navigation keys should retain their physical meaning here:
+    // an old T/K physical key reassigned to another action must NOT close
+    // the overlay once its action has been remapped.
     if(commandWheelOpenFlag || objectInspection){
-        key(logical==T || logical==K?logical:physical);
+        if(physical==Escape || physical==Enter || physical==Space ||
+           physical==Left || physical==Right || physical==Up || physical==Down)
+            key(physical);
+        else if(logical==T || logical==K)
+            key(logical);
         return;
     }
     if(settingsPage || paused){key(physical);return;}
