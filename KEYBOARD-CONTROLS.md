@@ -1,6 +1,10 @@
 # !Scale keyboard and mouse controls (v0.8.24 development candidate)
 
-This guide describes **new-installation defaults**, not an override for existing players. If an older `SCALE-CONTROLS-1/2/3` file exists, its mappings are preserved and upgraded when saved. Use the in-game Settings → Keybinds screen to inspect the actual bindings.
+This guide describes **new-installation defaults**, not an override for existing players. If an older `SCALE-CONTROLS-1/2/3` file exists, its mappings are preserved and upgraded when saved. Use the in-game **Settings → Controls & Button Mapping** page to inspect the actual bindings.
+
+The Controls page has two tabs. **Keyboard + Mouse** captures a new key, mouse button, or wheel direction. **Gamepad** captures a newly pressed Xbox / DualSense button, bumper, stick click, D-pad direction, or trigger. Use Tab (or the on-screen tabs) to switch devices. Highlight an action, press Enter / A / Cross, then press the intended input; gamepad capture first waits for all held controls to be released. Press Escape or the physical Options/Menu button to cancel controller capture. If a binding is already used, assignments swap. Backspace restores defaults for the selected device only. Each device saves its mappings separately (existing `controls` and new `controls.gamepad` files).
+
+The console Guide/PS Home button, physical Options/Menu button and DualSense touchpad click stay reserved for reliable system, pause/cancel and touch-gesture behavior. Analog stick direction/look axes and sensor gestures are not individually assignable in this version.
 
 ## Movement
 
