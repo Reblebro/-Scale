@@ -549,19 +549,14 @@ void main() {
         float fine=surfaceQuality>=2?texture(geology,vec3(uv*19.2,.61)).r:grit;
         float relief=.5;
         if(layer==69){
-            // Broken, offset limestone blocks with seams, pitting and chips.
-            vec2 brick=uv*vec2(1.75,1.38);
-            brick.x+=mod(floor(brick.y),2.)*.5;
-            vec2 edge=min(fract(brick),1.-fract(brick));
-            float seam=1.-smoothstep(.018,.083,min(edge.x,edge.y));
-            float chip=1.-smoothstep(.27,.43,grit);
-            float id=fract(sin(dot(floor(brick),vec2(127.1,311.7)))*43758.5453);
-            vec3 pale=vec3(.90,.89,.84);
-            albedo=tint*pale*(.70+.34*broad+.16*grit+.10*fine);
-            albedo*=mix(.83,1.17,id);
-            albedo=mix(albedo,albedo*vec3(.27,.28,.26),seam*.93);
-            albedo*=1.-.21*chip*(1.-seam);
-            relief=(.26+.40*grit+.34*fine)*(1.-.75*seam);
+            // Slightly darker, continuous weathered fortress limestone.
+            // No brick-grid mortar mask or dark outlines between blocks.
+            // Keep subtle geological variation and fine pitting instead.
+            float chip=smoothstep(.73,.90,grit);
+            vec3 limestone=vec3(.82,.81,.78);
+            albedo=tint*limestone*(.74+.28*broad+.11*grit+.07*fine);
+            albedo*=1.-.045*chip;
+            relief=.32+.40*grit+.28*fine;
         }else if(layer==70){
             // Long oak grain, knots and naturally dark saw-cut edges.
             float sweep=uv.x*3.8+.35*sin(uv.y*4.4+broad*2.8);
