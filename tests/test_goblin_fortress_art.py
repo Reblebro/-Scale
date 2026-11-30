@@ -20,6 +20,22 @@ class FortressArtTests(unittest.TestCase):
         self.assertIn("settlement::showFineFortressTrim(zoom,precision)",self.art)
         self.assertIn("return precision==FineDepth && zoom>=FineDepth-0.5;",self.structure)
 
+    def test_city_buildings_have_shared_architecture_and_clan_signs(self):
+        self.assertIn('Fortress::cityHouses',self.art)
+        self.assertIn('return cityHouseMaterial(house,x,y,z);',self.structure)
+        self.assertIn('for(const auto& house:settlement::Fortress::cityHouses)',self.art)
+        self.assertIn('citadel.box({cx-.62,4.76,z-.09}',self.art)
+        self.assertIn('if(house.forge){',self.art)
+
+    def test_ready_roads_share_build_budget_in_every_batch(self):
+        begin=self.art.index('void Game::updateMicroDistrict()')
+        end=self.art.index('void Game::updateGoblin(',begin)
+        update=self.art[begin:end]
+        self.assertIn('for(int batch=0;batch<10;batch++)',update)
+        self.assertNotIn('if(batch==0)',update)
+        self.assertIn('villageCells=4;',update)
+        self.assertIn('territoryRoadCursors[road],4);',update)
+
     def test_outpost_gate_facing_has_distinct_rendered_meshes(self):
         self.assertIn("std::array<Mesh,2> hamletTrim,hamletFlames;",self.header)
         self.assertIn("for(int variant=0;variant<2;++variant)",self.art)
