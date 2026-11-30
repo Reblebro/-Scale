@@ -1178,11 +1178,17 @@ void overworldFortressTests(const std::filesystem::path& path){
             check(atSite(0,4,7)==Stone,"faction citadel curtain wall missing");
         }else{
             check(atSite(0,3,6)==Stone || atSite(0,3,6)==Clay,"faction outpost defensive wall missing");
-            for(double t:{.1,.3,.5,.7,.9}){
+            // The last centerline sample used to be skipped because the
+            // forward tangent vanished at t=1. Both gate thresholds must be
+            // paved and have three clear cells above the packed surface.
+            for(double t:{0.,.1,.3,.5,.7,.9,1.}){
                 const Vec road=settlement::Territories::roadPoint(village,t,seed);
                 const Cell cell=floorCell((road+Vec{0,.1*settlement::Fortress::cell,0})*n);
                 check(game.sample(FineDepth,cell).id==Dirt,"allied dirt road has a gap");
-                ++roadCount;
+                for(int dy=1;dy<=3;++dy)
+                    check(game.sample(FineDepth,cell+Cell{0,dy,0}).id==Air,
+                          "goblin road lost its headroom");
+                if(t!=0. && t!=1.)++roadCount;
             }
         }
         ++fortressCount;
@@ -1208,7 +1214,7 @@ void overworldFortressTests(const std::filesystem::path& path){
                        settlement::Territories::NoFocus,cursor,13)){
             if(++steps>500)throw std::runtime_error("Budgeted road never finished");
         }
-        for(double t:{.1,.3,.5,.7,.9}){
+        for(double t:{0.,.1,.3,.5,.7,.9,1.}){
             const auto road=settlement::Territories::roadPoint(1,t,seed);
             const Cell cell=floorCell((road+Vec{0,.1*settlement::Fortress::cell,0})*n);
             check(staged.sample(FineDepth,cell).id==Dirt,
@@ -1247,7 +1253,7 @@ void overworldFortressTests(const std::filesystem::path& path){
     const Cell outpost=floorCell(settlement::Territories::origin(1,seed,focus)*n);
     check(localWorld.sample(FineDepth,outpost+Cell{0,3,6}).id!=Air,
           "local goblin outpost not generated");
-    for(double t:{.08,.25,.5,.75,.92}){
+    for(double t:{0.,.08,.25,.5,.75,.92,1.}){
         const Vec r=settlement::Territories::roadPoint(1,t,seed,focus);
         const Cell q=floorCell((r+Vec{0,.1*settlement::Fortress::cell,0})*n);
         check(localWorld.sample(FineDepth,q).id==Dirt,"local allied road has a gap");
