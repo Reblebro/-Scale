@@ -75,7 +75,7 @@ class FortressArtTests(unittest.TestCase):
         self.assertIn('if(y>=1 && y<=3 && bastionDoor(x,z))return Air;',self.structure)
         self.assertIn('const auto bastionCap=',self.art)
         self.assertIn('bastionCap({9.88,4.04,3.53}',self.art)
-        self.assertIn('bastionCap({36.53,4.04,23.84}',self.art)
+        self.assertIn('bastionCap({36.53+eastShift,4.04,23.84+northShift}',self.art)
 
     def test_outpost_towers_and_guardhouse_have_actual_access(self):
         self.assertIn('if(y<=3 && dz==0 && ((cx==5 && x==cx+3)',self.structure)
@@ -87,7 +87,7 @@ class FortressArtTests(unittest.TestCase):
         self.assertNotIn('lanternart::post(hut,torch,{8,1,z}',self.art)
 
     def test_enlarged_city_and_outpost_geometry_tracks_physical_roofs(self):
-        self.assertIn('width=40,depth=34,height=23',self.structure)
+        self.assertIn('width=56,depth=50,height=23',self.structure)
         self.assertIn('outpostWidth=24,outpostDepth=23,outpostHeight=18',self.structure)
         self.assertIn('if(y==14)return Stone;',self.structure)
         self.assertIn('if(y==16)return Stone;',self.structure)
@@ -104,6 +104,15 @@ class FortressArtTests(unittest.TestCase):
         self.assertNotIn('if(batch==0)',update)
         self.assertIn('villageCells=4;',update)
         self.assertIn('territoryRoadCursors[road],4);',update)
+
+    def test_city_ramparts_recede_from_inhabited_quarter(self):
+        self.assertIn('width=56,depth=50,height=23',self.structure)
+        self.assertIn('const bool northAvenue=x>=17 && x<=22 && z>=19;',self.structure)
+        self.assertIn('const bool eastPromenade=x>=19 && x<=width-3',self.structure)
+        self.assertIn('const int east=width-5,north=depth-5;',self.structure)
+        self.assertIn('const double northFacadeZ=double(settlement::Fortress::depth)-.72;',self.art)
+        self.assertIn('const double northBanner=double(settlement::Fortress::depth)-.49;',self.art)
+        self.assertIn('const double eastShift=settlement::Fortress::width-40.;',self.art)
 
     def test_outpost_gate_facing_has_distinct_rendered_meshes(self):
         self.assertIn("std::array<Mesh,2> hamletTrim,hamletFlames;",self.header)
