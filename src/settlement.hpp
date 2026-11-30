@@ -604,6 +604,11 @@ struct Territories {
             if(dx>3||dz>3)return Air;
             const bool edge=dx==3||dz==3;
             if(y<=6 && edge){
+                // Guardrooms are real spaces, not sealed decorative voids.
+                // The doors face the court, while the outer face retains its
+                // narrow y=3 arrow embrasure for defense.
+                if(y<=3 && dz==0 && ((cx==5 && x==cx+3) ||
+                                      (cx==18 && x==cx-3)))return Air;
                 if(y==3 && dx==3 && dz==0)return Air; // narrow embrasure
                 return (x+z+y)%7==0?Clay:Stone;
             }
@@ -623,6 +628,10 @@ struct Territories {
             const bool edge=x==14||x==21||z==3||z==10;
             if(edge && y<=6){
                 if(x==14 && z>=5 && z<=7 && y<=4)return Air;
+                // Service door faces the gate apron. Without it, the southern
+                // outpost traps a five-cell passage between the guardhouse,
+                // gate brace and curtain wall.
+                if(z==3 && x>=17 && x<=18 && y<=3)return Air;
                 if(y==5 && (x+z)%9==0)return Air; // window
                 return (x+z+y)%9==0?Clay:Timber;
             }
