@@ -141,12 +141,41 @@ struct Fortress {
         if(h.forge && rx==1 && rz==2 && y==2)return Quartz;
         return Air;
     }
+    // The market belongs to the same physical citadel blueprint as its forge
+    // and guildhall. Both stalls open toward the central east-west avenue.
+    // No separate, high-cost World::apply construction pass is needed.
+    struct CityStall {int x,z,width,depth;bool facesNorth;};
+    static constexpr std::array<CityStall,2> cityStalls{{
+        {11,12,5,3,true}, // forge-side cloth and metal merchant
+        {5,20,5,3,false} // western produce and timber merchant
+    }};
+    static constexpr bool cityStallContains(CityStall s,int x,int z){
+        return x>=s.x && x<s.x+s.width && z>=s.z && z<s.z+s.depth;
+    }
+    static constexpr int cityStallMaterial(CityStall s,int x,int y,int z){
+        const int rx=x-s.x,rz=z-s.z;
+        const bool corner=(rx==0||rx==s.width-1) && (rz==0||rz==s.depth-1);
+        // Four real posts and a continuous supported roof. The front is
+        // completely open at head height, so patrons can approach the stall.
+        if(corner && y>=1 && y<=3)return Timber;
+        if(y==4)return Timber;
+        if(y==5 && rx==s.width/2)return Clay; // attached roof ridge
+        // Counters are on the REAR wall, leaving the avenue-facing aisle free.
+        if(y==1 && rz==(s.facesNorth?0:s.depth-1) &&
+           rx>=1 && rx<s.width-1)return Stone;
+        return Air;
+    }
     static int material(int x,int y,int z){
         if(x<0 || x>=width || z<0 || z>=depth || y<0 || y>=height)return Air;
         // Individually laid courtyard stones and a contrasting central road.
         if(y==0){
             if((x>=2 && x<=23 && z>=15 && z<=19) || (x>=17 && x<=22 && z>=19))
                 return (x%4==0 && z%3==0)?Clay:Stone;
+            // Slate-and-clay paving links the market and guild quarter to
+            // the two real gates without blocking any street traffic.
+            const bool marketSquare=(x>=5 && x<=17 && z>=11 && z<=14) ||
+                                   (x>=5 && x<=17 && z>=20 && z<=23);
+            if(marketSquare)return (x+z)%3==0?Clay:Stone;
             return ((x/3+z/3)%7==0)?Clay:Stone;
         }
         const bool wall=(x<2||x>=width-2||z<2||z>=depth-2);
@@ -199,6 +228,8 @@ struct Fortress {
         }
         for(const auto& house:cityHouses)if(cityHouseContains(house,x,z))
             return cityHouseMaterial(house,x,y,z);
+        for(const auto& stall:cityStalls)if(cityStallContains(stall,x,z))
+            return cityStallMaterial(stall,x,y,z);
         // Pillared covered walkways and iron-bearing ornament at the gate.
         if((x==11||x==14||x==18) && (z==5||z==28)){
             if(y<=4)return (y==4)?Clay:Timber;
@@ -272,6 +303,43 @@ struct Territories {
     static int district(int village){return village%VillagesPerFaction;}
     static constexpr int roadVillage(int road){
         return road/2*VillagesPerFaction+1+road%2;
+    }
+    // Start with the physically nearest site, then complete its allied
+    // capital/outpost pair before spending a minute constructing a different
+    // clan. Each group's first connecting road is eligible after TWO sites,
+    // independently of which citadel/outpost is closest to the player.
+    // This work-order changes no world seed, physical footprint or road path.
+    static std::array<int,VillageCount> constructionOrder(Vec viewer,
+            std::uint64_t seed,Vec focus){
+        std::array<double,VillageCount> distances{};
+        for(int site=0;site<VillageCount;++site){
+            const Vec p=chest(site,seed,focus);
+            const double x=p.x-viewer.x,z=p.z-viewer.z;
+            distances[site]=x*x+z*z;
+        }
+        std::array<int,Factions> clans{{0,1,2,3}};
+        const auto closest=[&](int clan){
+            const int start=clan*VillagesPerFaction;
+            return std::min({distances[start],distances[start+1],distances[start+2]});
+        };
+        std::sort(clans.begin(),clans.end(),[&](int a,int b){
+            const double da=closest(a),db=closest(b);
+            return da==db?a<b:da<db;
+        });
+        std::array<int,VillageCount> result{};
+        for(int i=0;i<Factions;++i){
+            const int capital=clans[i]*VillagesPerFaction;
+            std::array<int,VillagesPerFaction> sites{{capital,capital+1,capital+2}};
+            std::sort(sites.begin(),sites.end(),[&](int a,int b){
+                const double da=distances[a],db=distances[b];
+                return da==db?a<b:da<db;
+            });
+            if(sites[0]!=capital && sites[1]!=capital)
+                std::swap(sites[1],sites[2]);
+            for(int j=0;j<VillagesPerFaction;++j)
+                result[i*VillagesPerFaction+j]=sites[j];
+        }
+        return result;
     }
     static bool readyRoad(int road,const std::array<int,VillageCount>& order,int completed){
         if(road<0 || road>=8)return false;
