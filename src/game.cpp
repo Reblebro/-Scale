@@ -2288,9 +2288,32 @@ void panel(Renderer& r,float x,float y,float width,float height) {
 }
 constexpr Color goldInk{0.99f,0.85f,0.62f},creamInk{0.99f,0.91f,0.78f},
     menuInk{0.17f,0.100f,0.062f},menuMuted{0.31f,0.215f,0.14f},menuAccent{0.41f,0.095f,0.07f};
+
+// A selected row is visibly LIFTED above the surrounding panel, not just
+// recolored. Shared by mouse, keyboard and controller selection alike.
+void raisedMenuButton(Renderer& r,float x,float y,float w,float h,float s,
+                      bool selected,bool hovered=false){
+    const Color quiet{.92f,.82f,.66f,.42f};
+    if(selected){
+        r.rect(x+3*s,y+4*s,w,h,{.035f,.025f,.085f,.69f}); // cast shadow
+        r.rect(x,y-3*s,w,h,{.14f,.13f,.28f,.98f});       // lifted face
+        r.line(x+2*s,y-3*s,w-4*s,2*s,{.89f,.76f,.47f,.99f});
+        r.line(x+2*s,y+h-4*s,w-4*s,1.5f*s,{.56f,.40f,.77f,.93f});
+        r.rect(x+2*s,y-1*s,4*s,h-5*s,{.97f,.78f,.38f,.96f});
+        r.diamond(x+13*s,y+(h-4*s)*.5f,5*s,8*s,goldInk);
+        r.diamond(x+w-15*s,y+(h-4*s)*.5f,5*s,8*s,{.72f,.58f,1.f,.96f});
+    }else{
+        r.rect(x,y,w,h,hovered?Color{.66f,.54f,.77f,.48f}:quiet);
+        r.line(x+2*s,y+1*s,w-4*s,1*s,{.97f,.91f,.79f,.46f});
+        r.line(x+2*s,y+h-2*s,w-4*s,1*s,{.34f,.20f,.35f,.24f});
+    }
+}
+float liftedTextY(bool selected,float s){return selected?-3*s:0.f;}
 void menuFrame(Renderer& r,float x,float y,float w,float h,float s,std::string_view title){
     const Color edge{0.65f,0.42f,0.21f},shadow{0.055f,0.035f,0.024f,0.80f};
     const Color leather{0.16f,0.082f,0.054f,0.94f};
+    r.rect(x+w+2*s,y+9*s,8*s,h,{.025f,.021f,.055f,.64f});
+    r.rect(x+8*s,y+h+2*s,w,9*s,{.025f,.021f,.055f,.64f});
     r.rect(x+w,y+8*s,6*s,h,shadow);
     r.rect(x+6*s,y+h,w,8*s,shadow);
     r.rect(x,y,w,43*s,leather);
@@ -2300,6 +2323,17 @@ void menuFrame(Renderer& r,float x,float y,float w,float h,float s,std::string_v
     r.vellum(x+9*s,y+42*s,w-18*s,h-51*s,{0.89f,0.73f,0.52f,0.86f});
     r.rect(x+11*s,y+7*s,w-22*s,33*s,{0.12f,0.072f,0.046f,0.91f});
     r.line(x+12*s,y+46*s,w-24*s,1.5f*s,edge);
+    r.rect(x+12*s,y+45*s,std::min(102.f*s,w*.23f),2*s,{.69f,.52f,.98f,.87f});
+    r.line(x+17*s,y+h-17*s,w-34*s,1*s,{.36f,.26f,.52f,.24f});
+    if(h>270*s){
+        // Faint inset rails and a few instrument-like ticks add depth
+        // without reducing readability of the parchment content.
+        r.line(x+17*s,y+53*s,1*s,h-78*s,{.39f,.29f,.54f,.17f});
+        r.line(x+w-18*s,y+53*s,1*s,h-78*s,{.39f,.29f,.54f,.17f});
+        for(int i=0;i<5;++i)
+            r.rect(x+w-(36+i*11)*s,y+32*s,6*s,2*s,
+                   i==0?Color{.95f,.74f,.44f,.93f}:Color{.68f,.48f,.93f,.46f});
+    }
     for(float inset:{0.f,4.f,9.f}){
         const float d=inset*s,t=std::max(1.f,(inset==4?2.f:1.f)*s);
         const auto color=inset==4?edge:Color{0.86f,0.63f,0.33f,0.90f};
