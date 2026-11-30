@@ -298,6 +298,8 @@ void Game::updateMicroDistrict(){
         territoryReady=true;
         territoryBuildStage=0;
         territoryBuildCursor=0;
+        territoryRoadCursors.fill(0);
+        territoryRoadDone.fill(false);
         activeGoblinVillage=0;
         // A nearby citadel is visible early instead of waiting for the
         // entire world to finish its fixed-order distant village pass.
@@ -322,17 +324,37 @@ void Game::updateMicroDistrict(){
     const auto started=std::chrono::steady_clock::now();
     constexpr auto timeBudget=std::chrono::microseconds(850);
     bool done=false;
-    // Bound each stage to at most 80 village cells, independently of CPU
-    // speed. This prevents one unusually expensive edit from snowballing.
+    // Eight road jobs have independent cursors. A nearby pair of finished
+    // settlements can connect now rather than waiting for all twelve forts.
+    // Each update still budgets at most 80 individual construction cells.
+    const auto builtSite=[&](int village){
+        const auto end=territoryOrder.begin()+std::min(stage,settlement::Territories::VillageCount);
+        return std::find(territoryOrder.begin(),end,village)!=end;
+    };
     for(int batch=0;batch<10;batch++){
         if(stage<settlement::Territories::VillageCount){
+            int villageCells=8;
+            if(batch==0){
+                for(int road=0;road<8;++road){
+                    if(territoryRoadDone[road])continue;
+                    const int village=(road/2)*settlement::Territories::VillagesPerFaction+1+road%2;
+                    const int capital=(road/2)*settlement::Territories::VillagesPerFaction;
+                    if(!builtSite(capital) || !builtSite(village))continue;
+                    territoryRoadDone[road]=settlement::Territories::installRoadSlice(
+                        world,*world.seed,village,territoryFocus,territoryRoadCursors[road],4);
+                    villageCells=4; // Trade four village cells for four road cells.
+                    break;
+                }
+            }
             done=settlement::Territories::installVillageSlice(
-                world,*world.seed,territoryOrder[stage],territoryFocus,territoryBuildCursor,8);
+                world,*world.seed,territoryOrder[stage],territoryFocus,
+                territoryBuildCursor,villageCells);
         }else{
             const int road=stage-settlement::Territories::VillageCount;
-            const int village=(road/2)*settlement::Territories::VillagesPerFaction+1+(road%2);
-            done=settlement::Territories::installRoadSlice(
-                world,*world.seed,village,territoryFocus,territoryBuildCursor,4);
+            const int village=(road/2)*settlement::Territories::VillagesPerFaction+1+road%2;
+            done=territoryRoadDone[road] || settlement::Territories::installRoadSlice(
+                world,*world.seed,village,territoryFocus,territoryRoadCursors[road],4);
+            territoryRoadDone[road]=done;
         }
         if(done){++territoryBuildStage;territoryBuildCursor=0;break;}
         if(std::chrono::steady_clock::now()-started>=timeBudget)break;
