@@ -2,7 +2,7 @@ name: '!Scale five-agent development swarm (draft candidates only)'
 
 on:
   issues:
-    types: [labeled]
+    types: [opened, labeled]
 
 concurrency:
   group: scale-swarm-issue-${{ github.event.issue.number }}
@@ -12,7 +12,8 @@ jobs:
   plan:
     if: >-
       github.repository == 'Reblebro/-Scale' &&
-      github.event.label.name == 'scale-swarm' &&
+      ((github.event.action == 'opened' && startsWith(github.event.issue.title, '[SWARM]')) ||
+       (github.event.action == 'labeled' && github.event.label.name == 'scale-swarm')) &&
       github.event.issue.user.login == 'Reblebro' &&
       github.actor == 'Reblebro'
     runs-on: ubuntu-24.04
@@ -33,6 +34,9 @@ jobs:
           path: game
       - name: Install OpenCode (inference is hosted, not local)
         run: npm install --global @opencode/cli
+      - name: Check swarm tests before executing
+        working-directory: runner
+        run: python3 -m unittest discover -s tests -p 'test_swarm.py' -v
       - name: Plan five non-overlapping tasks
         working-directory: game
         env:
