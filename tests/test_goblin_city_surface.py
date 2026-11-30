@@ -59,6 +59,7 @@ class CitySurfaceTests(unittest.TestCase):
 
     def test_procedural_build_does_not_rebuild_every_other_fortress(self):
         self.assertIn('cityObservedEditCount=edits.size();',self.art)
+        self.assertIn('*world.seed!=cityObservedSeed',self.art)
         self.assertIn('if(cityObservedEditCount==edits.size())return;',self.art)
         self.assertIn('const Box changed=Leaf{edit.position,edit.level,edit.id}.bounds();',self.art)
         self.assertIn('if(footprint.intersects(changed))',self.art)
