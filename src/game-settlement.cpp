@@ -360,6 +360,28 @@ void Game::makeFortressDetails(){
                         Timber,darkWood);
             }
         }
+        // Exposed masonry banding follows the orientation-specific wall
+        // openings. East-faced trim should NOT leave a gap on a south-gate
+        // outpost's entirely solid east wall, or conceal its real south gate.
+        for(int x=3;x<21;x+=3){
+            if(!east && x<15 && x+2.3>9)continue;
+            art.box({double(x),2.20,-.16},
+                    {double(x)+2.25,3.48,.10},
+                    Stone,{.47f,.45f,.41f});
+            art.box({double(x)+.19,3.47,-.20},
+                    {double(x)+2.05,3.57,.13},
+                    BrassTexture,blackIron);
+        }
+        if(!east){
+            for(int z=9;z<=14;z+=3){
+                art.box({22.99,2.20,double(z)},
+                        {23.24,3.48,double(z)+2.1},
+                        Stone,{.47f,.45f,.41f});
+                art.box({22.94,3.47,double(z)+.18},
+                        {23.28,3.57,double(z)+1.89},
+                        BrassTexture,blackIron);
+            }
+        }
         const double center=11.5;
         for(int j=0;j<14;++j){
             const double a=Pi*double(j)/14.;
