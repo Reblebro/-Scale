@@ -1068,6 +1068,7 @@ std::array<Vec,2> Game::goblinFootTargets(settlement::Guard& guard){
 void Game::trackCityMasonryEdits(){
     if(!world.seed)return;
     const bool newDistrict=!cityFocusInitialized ||
+        *world.seed!=cityObservedSeed ||
         territoryFocus.x!=cityObservedFocus.x ||
         territoryFocus.y!=cityObservedFocus.y ||
         territoryFocus.z!=cityObservedFocus.z;
