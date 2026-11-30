@@ -41,13 +41,36 @@ int main(int argc,char** argv){
                 v.detailBody=body;renderer.start(v,640,360);renderer.draw(ground,origin);renderer.finishHud();renderer.settle();
                 const auto path=out/(std::to_string(tier)+name+".ppm");renderer.screenshot(path);return readImage(path);
             };
+            renderer.graphics().detail=2;
             const auto old=render(1,"-base"),now=render(size,"-detail");
             double changed=0;for(std::size_t i=0;i<old.size();++i)changed+=std::abs(int(old[i])-int(now[i]));changed/=old.size();
             if(changed<.25)throw std::runtime_error("microstructure did not affect the visible surface");
             const auto left=render(size*1.00001,"-above"),right=render(size*.99999,"-below");
             double seam=0;for(std::size_t i=0;i<left.size();++i)seam+=std::abs(int(left[i])-int(right[i]));seam/=left.size();
             if(seam>1.5)throw std::runtime_error("detail jumps at the octave boundary");
-            std::cout<<"tier "<<tier<<": mean detail change "<<changed<<", octave seam "<<seam<<"\n";
+            // At the microscopic tier, the user's graphics quality must
+            // still affect the actual on-screen surface, not just a menu label.
+            // Test real OpenGL pixels with settings changed but scale fixed.
+            renderer.graphics().detail=0;
+            const auto off=render(size,"-quality-off");
+            renderer.graphics().detail=2;
+            const auto standard=render(size,"-quality-standard");
+            renderer.graphics().detail=3;
+            const auto high=render(size,"-quality-high");
+            const auto difference=[](const auto& a,const auto& b){
+                double sum=0;
+                for(std::size_t i=0;i<a.size();++i)
+                    sum+=std::abs(int(a[i])-int(b[i]));
+                return sum/a.size();
+            };
+            const double qualityDelta=difference(off,standard);
+            const double highDelta=difference(standard,high);
+            if(qualityDelta<.12 || highDelta<.035)
+                throw std::runtime_error("microscopic graphics quality has no visible effect");
+            renderer.graphics().detail=2;
+            std::cout<<"tier "<<tier<<": mean detail change "<<changed
+                     <<", octave seam "<<seam<<", quality "<<qualityDelta
+                     <<", high "<<highDelta<<"\n";
         }
         worldPickerPlayTests(renderer);
     }
