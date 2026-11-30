@@ -41,6 +41,14 @@ class FortressArtTests(unittest.TestCase):
         self.assertIn("stone.tube({31.0,15.44,17.},{31.0,18.2,17.}",self.art)
         self.assertNotIn("12.35+.6*(1.-std::abs(x-30.5)/5.)",self.art)
 
+    def test_four_factions_have_reused_distinct_clan_heraldry(self):
+        self.assertIn("std::array<Mesh,settlement::Territories::Factions> citadelHeraldry,outpostHeraldry;",self.header)
+        self.assertIn("for(int faction=0;faction<settlement::Territories::Factions;++faction)",self.art)
+        self.assertIn("citadelHeraldry[std::size_t(faction)].upload(citadel);",self.art)
+        self.assertIn("outpostHeraldry[std::size_t(faction)].upload(outpost);",self.art)
+        self.assertIn("const int faction=settlement::Territories::faction(activeGoblinVillage);",self.art)
+        self.assertIn("renderer.draw(capital?citadelHeraldry[std::size_t(faction)]:",self.art)
+
     def test_watchtower_details_have_attached_supports(self):
         self.assertIn("for(double cx:{5.,18.})",self.art)
         self.assertIn("art.box({cx-2.88,6.82,dz-.19}",self.art)
