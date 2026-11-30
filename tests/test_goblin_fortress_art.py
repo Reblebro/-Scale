@@ -121,7 +121,8 @@ class FortressArtTests(unittest.TestCase):
         self.assertIn("const int variant=std::clamp(district-1,0,1);",self.art)
         self.assertIn("hamletTrim[variant].upload(art);",self.art)
         self.assertIn("hamletFlames[variant].upload(flames);",self.art)
-        self.assertIn("const Mesh& masonry=capital?fortressTrim:hamletTrim[variant];",self.art)
+        self.assertIn("const Mesh& ornament=capital?fortressTrim:hamletTrim[variant];",self.art)
+        self.assertIn("const Mesh* masonry=&sharedCityMasonry[skin];",self.art)
         self.assertNotIn("capital?fortressTrim:hamletTrim,",self.art)
 
     def test_gate_decoration_is_above_real_walkway(self):
