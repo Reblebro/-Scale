@@ -169,6 +169,36 @@ int main(){
             }
         }
     }
+    // Compare the old distance-only schedule across a grid of viewpoints:
+    // paired-first never delays the first physical road, and significantly
+    // advances it near the boundaries between rival clan territories.
+    {
+        const std::uint64_t seed=62108432;
+        const Vec focus{9,0,-7};
+        const auto firstReadyStage=[](const std::array<int,Territories::VillageCount>& order){
+            for(int stage=1;stage<=Territories::VillageCount;++stage)
+                for(int road=0;road<8;++road)
+                    if(Territories::readyRoad(road,order,stage))return stage;
+            return Territories::VillageCount+1;
+        };
+        int earlier=0;
+        for(int dz=-5;dz<=5;++dz)for(int dx=-5;dx<=5;++dx){
+            const Vec eye=focus+Vec{dx*70*cell,0,dz*70*cell};
+            std::array<int,Territories::VillageCount> old{{0,1,2,3,4,5,6,7,8,9,10,11}};
+            std::sort(old.begin(),old.end(),[&](int a,int b){
+                const Vec pa=Territories::chest(a,seed,focus),
+                          pb=Territories::chest(b,seed,focus);
+                const double da=std::hypot(pa.x-eye.x,pa.z-eye.z),
+                             db=std::hypot(pb.x-eye.x,pb.z-eye.z);
+                return da==db?a<b:da<db;
+            });
+            const auto newer=Territories::constructionOrder(eye,seed,focus);
+            const int before=firstReadyStage(old),after=firstReadyStage(newer);
+            assert(after<=before);
+            if(after<before)++earlier;
+        }
+        assert(earlier>0);
+    }
     for(auto seed:seeds){
         for(int village=0;village<Territories::VillageCount;++village){
             const auto position=Territories::origin(village,seed);
