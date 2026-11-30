@@ -242,6 +242,65 @@ void Game::makeFortressDetails(){
         lanternart::post(stone,light,p,3.7,1);
     fortressTrim.upload(stone);
     fortressFlames.upload(light);
+    // Four goblin factions need legible individual silhouettes and colors,
+    // but the walls and roads remain one shared immutable art mesh each.
+    // Crest meshes are tiny and instantiated once per clan, not per frame.
+    const std::array<Color,settlement::Territories::Factions> clanDyes{{
+        {.57f,.13f,.09f}, // iron-red
+        {.29f,.43f,.22f}, // moss-green
+        {.38f,.28f,.57f}, // dusk-violet
+        {.61f,.41f,.13f}  // old-gold
+    }};
+    for(int faction=0;faction<settlement::Territories::Factions;++faction){
+        Geometry citadel,outpost;
+        const Color dye=clanDyes[std::size_t(faction)];
+        const Color outline{.74f,.62f,.37f},ironDark{.20f,.20f,.22f};
+        // Citadel west face: two broad cloth standards between real ashlar
+        // brackets, never in the west arch's six-cell-wide open aisle.
+        for(double z:{7.,25.}){
+            citadel.tube({-.65,11.55,z},{-.65,11.55,z+1.75},
+                         .11,Timber,{.24f,.16f,.11f},8);
+            citadel.quad({-.79,11.44,z+.12},{-.79,11.44,z+1.63},
+                         {-.80,9.35,z+1.32},{-.80,9.35,z+.36},
+                         ClothTexture,dye);
+            citadel.tube({-.82,11.39,z+.18},{-.82,9.47,z+.44},
+                         .045,BrassTexture,outline,7);
+            citadel.tube({-.82,11.39,z+1.57},{-.82,9.47,z+1.30},
+                         .045,BrassTexture,outline,7);
+            // Distinct clan marks using 1, 2, 3 or 4 short hammered rivets.
+            for(int i=0;i<=faction;++i)
+                citadel.stone({-.84,10.78-i*.26,z+.87},.085,
+                              BrassTexture,outline,4,7);
+        }
+        // North face shield over the real lintel.
+        citadel.quad({19.05,11.59,33.51},{20.95,11.59,33.51},
+                     {20.73,9.78,33.52},{19.27,9.78,33.52},
+                     ClothTexture,dye);
+        citadel.tube({19.10,11.65,33.55},{20.90,11.65,33.55},
+                     .080,BrassTexture,outline,8);
+        for(int i=0;i<=faction;++i)
+            citadel.stone({19.52+i*.34,10.81,33.60},.11,
+                          BrassTexture,outline,4,7);
+
+        // Outpost: heraldry hangs from the actual front watch-deck rail,
+        // not from an unsupported freestanding object in the courtyard.
+        for(double x:{5.,18.}){
+            outpost.tube({x-1.,9.72,13.88},{x+1.,9.72,13.88},
+                         .078,Timber,ironDark,7);
+            outpost.quad({x-.88,9.60,13.78},{x+.88,9.60,13.78},
+                         {x+.61,8.17,13.78},{x-.61,8.17,13.78},
+                         ClothTexture,dye);
+            outpost.tube({x-.92,9.61,13.73},{x-.65,8.25,13.73},
+                         .045,BrassTexture,outline,7);
+            outpost.tube({x+.92,9.61,13.73},{x+.65,8.25,13.73},
+                         .045,BrassTexture,outline,7);
+            for(int i=0;i<=faction;++i)
+                outpost.stone({x-.36+i*.24,9.02,13.68},.065,
+                             BrassTexture,outline,4,6);
+        }
+        citadelHeraldry[std::size_t(faction)].upload(citadel);
+        outpostHeraldry[std::size_t(faction)].upload(outpost);
+    }
     // Distinct outpost architecture, not a shrunk duplicate of the citadel.
     Geometry hut,torch;
     const Color oak{.35f,.26f,.15f},trim{.55f,.45f,.29f};
