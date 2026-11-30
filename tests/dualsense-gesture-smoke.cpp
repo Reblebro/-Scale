@@ -199,5 +199,11 @@ int main(){
            !pad.gyroSample().valid);
     gyroEnableError=false;pad.sample(true,true);
     assert(pad.gyroSample().enabled && pad.gyroSample().valid);
+    // A Steam Input mapping change may alter the exposed sensor in place.
+    gyroPresent=false;pad.reconnect();
+    assert(!pad.gyroSample().available && !pad.gyroSample().enabled);
+    gyroPresent=true;pad.reconnect();
+    assert(pad.gyroSample().available);
+    pad.sample(true,true);assert(pad.gyroSample().valid);
     std::cout<<"PASS DualSense snapshots, SDL events, and passive unmapped gyro lifecycle\\n";
 }
