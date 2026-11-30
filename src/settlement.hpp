@@ -61,6 +61,20 @@ void hiddenSite(int layer,Write write){
 }
 
 
+// Empty upper-air cells should not consume the same build budget as physical
+// voxel writes. Cap both actual edit attempts AND read-only scanning so a
+// sparse district can become visible sooner without a large single-frame scan.
+// No-op checks still occur: occupied terrain/tree matter must be cleared.
+struct ConstructionBudget {
+    std::size_t scanned{}, edits{};
+    std::size_t maxEdits, maxScanned;
+    explicit ConstructionBudget(std::size_t cells)
+        :maxEdits(std::max<std::size_t>(1,cells)),
+         maxScanned(maxEdits*4){}
+    bool hasCapacity() const {return scanned<maxScanned && edits<maxEdits;}
+    void visit(bool needsEdit){++scanned;if(needsEdit)++edits;}
+};
+
 // Reedwatch Citadel is built in the *eighth* surface subdivision, not in
 // the surface's metre-sized terrain and not in a separate portal dimension.
 // One citadel unit is precisely one world leaf at FineDepth.
