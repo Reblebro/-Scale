@@ -2620,21 +2620,24 @@ void Game::drawHud(){
         const float w=440*s,h=(worldTitle.empty()?263:300)*s,x=(width-w)/2,y=(height-h)/2;
         menuFrame(renderer,x,y,w,h,s,"!Scale");
         renderer.text(x+w-240*s,y+11*s,std::string("v")+scaleversion::Current+" | Reblebro4200",creamInk,0.78f*s);
+        // Draw exactly the same hit rectangles used by mouse selection.
+        // The current controller selection lifts with a bevel and shadow.
+        const std::array<std::string,5> pauseLabels={
+            "ENTER   Resume","R       Return to camp","T       Settings",
+            keyName(platform::F11)+"      Fullscreen",
+            worldTitle.empty()?"Q       Desktop":"W       Main Menu"
+        };
         for(int i=0;i<5;++i){
             const auto row=menuui::pauseRow(i,width,height,!worldTitle.empty());
-            if(i==pauseSelection)
-                renderer.rect(row.x,row.y,row.w,row.h-1*s,{.37f,.23f,.13f,.94f});
-            else if(row.contains(menuMouseX,menuMouseY))
-                renderer.rect(row.x,row.y,row.w,row.h-1*s,{.30f,.20f,.13f,.94f});
+            const bool selected=i==pauseSelection;
+            raisedMenuButton(renderer,row.x,row.y,row.w,row.h-1*s,s,selected,
+                             row.contains(menuMouseX,menuMouseY));
+            const float lift=liftedTextY(selected,s);
+            renderer.text(row.x+20*s,row.y+9*s+lift,pauseLabels[i],
+                          selected?creamInk:menuInk,.94f*s);
+            if(selected)renderer.text(row.x+row.w-95*s,row.y+11*s+lift,
+                                      "A / ENTER",goldInk,.69f*s);
         }
-        renderer.text(x+22*s,y+62*s,"ENTER   Resume",menuInk,1.0f*s);
-        renderer.text(x+22*s,y+97*s,"R       Return to camp",menuInk,1.0f*s);
-        renderer.text(x+22*s,y+132*s,"T       Settings",menuInk,1.0f*s);
-        renderer.text(x+22*s,y+167*s,keyName(platform::F11)+"      Fullscreen",menuInk,1.0f*s);
-        // Main Menu saves and opens the world-select home screen. Desktop is
-        // available there. Direct-save sessions lack that screen, so they keep
-        // an explicit Desktop exit rather than a nonfunctional Main Menu link.
-        renderer.text(x+22*s,y+202*s,worldTitle.empty()?"Q       Desktop":"W       Main Menu",menuInk,1.0f*s);
         renderer.text(x+22*s,y+(worldTitle.empty()?238:285)*s,
                       "L STICK / D-PAD select   A / CROSS confirm",menuMuted,.70f*s);
         if(!worldTitle.empty()){
