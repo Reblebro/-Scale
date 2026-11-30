@@ -347,5 +347,36 @@ int main(){
     }
     assert(!pad.commandWheelStarted() && !pad.commandWheelHeld());
     fingers[0].down=false;pad.sample(true,false,true);
-    std::cout<<"PASS DualSense snapshots, SDL events, and passive unmapped gyro lifecycle\\n";
+    // Live mappings replace SDL hard-coded role lookups, including Xbox
+    // face buttons and the L2/R2 virtual button thresholds.
+    gamepad::Bindings custom;
+    assert(custom.assign(0,1)); // B / Circle is now Jump
+    assert(custom.assign(14,105)); // Fire trigger now Aim
+    pad.useBindings(custom);
+    buttons[0]=1;buttons[1]=0;pad.sample(true,true);
+    assert(pad.held(Controller::Back) && !pad.held(Controller::Jump));
+    buttons[0]=0;buttons[1]=1;pad.sample(true,true);
+    assert(pad.held(Controller::Jump) && !pad.held(Controller::Back));
+    buttons[1]=0;axes[5]=26000;pad.sample(true,true);
+    assert(pad.held(Controller::Aim) && !pad.held(Controller::Fire));
+    axes[5]=0;pad.sample(true,false,true);
+    // Capture waits until the button that entered remapping is released,
+    // then accepts a fresh button edge, never the existing held input.
+    buttons[0]=1;pad.sample(true,false,true);
+    assert(pad.capturePhysical(true)==-1);
+    buttons[0]=0;pad.sample(true,false,true);
+    assert(pad.capturePhysical(true)==-1);
+    buttons[2]=1;pad.sample(true,false,true);
+    assert(pad.capturePhysical(true)==2);
+    buttons[2]=0;pad.sample(true,false,true);
+    assert(pad.capturePhysical(false)==-1);
+    // Reserved Start cannot be captured even after neutral arming.
+    assert(pad.capturePhysical(true)==-1);
+    pad.sample(true,false,true);
+    assert(pad.capturePhysical(true)==-1);
+    buttons[6]=1;pad.sample(true,false,true);
+    assert(pad.capturePhysical(true)==-1);
+    buttons[6]=0;pad.sample(true,false,true);
+    assert(pad.capturePhysical(false)==-1);
+    std::cout<<"PASS DualSense snapshots, SDL events, remapped buttons and gyro lifecycle\\n";
 }
