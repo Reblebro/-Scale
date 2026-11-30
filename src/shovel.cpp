@@ -294,27 +294,35 @@ std::int64_t World::wholeStroke(Vec point,int tier,int material,bool deposit,std
         return true;
     };
     std::unordered_map<Cell,bool,CellHash> eligibleCache;
-    eligibleCache.reserve(count==1?16:256);
+    if(count!=1)eligibleCache.reserve(256);
     const auto eligible=[&](Cell p){
+        // A one-voxel cut will only examine each candidate once; avoid a
+        // hash table allocation entirely for the common precise-mine case.
+        if(count==1)return evaluate(p);
         const auto [it,inserted]=eligibleCache.try_emplace(p,false);
         if(inserted)it->second=evaluate(p);
         return it->second;
     };
     const auto distance=[&](Cell p){const Vec d=p.v()+Vec{.5,.5,.5}-center;return dot(d,d);};
-    // Search closest first instead of running 125 expensive world samples.
-    // Stable sorting preserves original z/y/x tie order for deterministic saves.
-    std::array<std::pair<double,Cell>,125> nearby{};
-    std::size_t total=0;
+    // A stack-backed nearest-first heap costs O(125) to construct and only
+    // O(log 125) per rejected candidate, instead of sorting all 125 entries
+    // on every click. The ordinal preserves deterministic z/y/x tie order.
+    struct Candidate {double distance;Cell cell;int ordinal;};
+    std::array<Candidate,125> nearby{};
+    int total=0;
     for(int z=-2;z<=2;++z)for(int y=-2;y<=2;++y)for(int x=-2;x<=2;++x){
         const Cell p=anchor+Cell{x,y,z};
-        nearby[total++]={distance(p),p};
+        nearby[total]={distance(p),p,total};
+        ++total;
     }
-    std::stable_sort(nearby.begin(),nearby.end(),[](const auto& a,const auto& b){
-        return a.first<b.first;
-    });
+    const auto later=[](const Candidate& a,const Candidate& b){
+        return a.distance==b.distance?a.ordinal>b.ordinal:a.distance>b.distance;
+    };
+    std::make_heap(nearby.begin(),nearby.end(),later);
     std::optional<Cell> start;
-    for(const auto& [distanceSquared,p]:nearby){
-        (void)distanceSquared;
+    while(total>0){
+        std::pop_heap(nearby.begin(),nearby.begin()+total,later);
+        const Cell p=nearby[--total].cell;
         if(!eligible(p))continue;
         if(deposit && !std::any_of(Sides.begin(),Sides.end(),[&](Cell d){return sample(level,p+d).solid();}))continue;
         start=p;break;
