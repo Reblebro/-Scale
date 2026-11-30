@@ -59,13 +59,38 @@ class RaisedMenuFocusTests(unittest.TestCase):
         main=read("src/main.cpp")
         self.assertIn("northShopRow{},inventoryFocus{}",header)
         self.assertIn("if(key==Up)inventoryFocus=std::max(0,inventoryFocus-1);",game)
-        self.assertIn("if(key==Down)inventoryFocus=std::min(owned-1,inventoryFocus+1);",game)
+        self.assertIn("if(key==Down)inventoryFocus=std::min(int(owned.size())-1,inventoryFocus+1);",game)
         self.assertIn("if(key==Left)inventoryFocus=std::max(0,inventoryFocus-16);",game)
-        self.assertIn("if(key==Right)inventoryFocus=std::min(owned-1,inventoryFocus+16);",game)
+        self.assertIn("if(key==Right)inventoryFocus=std::min(int(owned.size())-1,inventoryFocus+16);",game)
         self.assertIn("constexpr int perPage=48;",game)
-        self.assertIn("raisedMenuButton(renderer,xx,yy,197*s,23*s,s,selected);",game)
+        self.assertIn("raisedMenuButton(renderer,tile.x,tile.y,tile.w,tile.h,s,selected);",game)
         self.assertIn("controller.axis(0),controller.axis(1)",main)
         self.assertIn("case gamepad::MenuDirection::Up:menuKey(platform::Up);",main)
+
+    def test_inventory_selection_is_actionable_and_mouse_matches_focus(self):
+        game=read("src/game.cpp")
+        menu=read("src/menu-hit-test.hpp")
+        self.assertIn("if(key==Enter || key==Space){",game)
+        self.assertIn("selectMaterial(id);",game)
+        self.assertIn('message("This item is stored but cannot be placed");',game)
+        self.assertIn("const auto tile=menuui::inventoryTile(offset,width,height);",game)
+        self.assertIn("const auto tile=menuui::inventoryTile(offset,int(width),int(height));",game)
+        self.assertIn("if(inventoryFocus==index)key(platform::Enter);",game)
+        self.assertIn("inline Rect inventoryTile(int slot,int width,int height)",menu)
+
+    def test_mouse_settings_clicks_only_change_values_using_arrow_hitboxes(self):
+        game=read("src/game.cpp")
+        self.assertIn("settingsRow=action;",game)
+        self.assertIn('renderer.text(x+w-218*s,top+9*s+lift,"<"',game)
+        self.assertIn('renderer.text(x+w-35*s,top+9*s+lift,">"',game)
+        self.assertIn("mouseX>=x+(w-232*s)",game)
+        self.assertIn("mouseX>=x+(w-44*s)",game)
+        self.assertNotIn("mouseX<x+w/2?platform::Left:platform::Right",game)
+
+    def test_disconnected_gamepad_cannot_enter_capture_by_click(self):
+        game=read("src/game.cpp")
+        self.assertIn('else message("Connect a controller to remap");',game)
+        self.assertIn('if(gamepadConnected)gamepadBindingCapture=true;',game)
 
     def test_painter_does_not_move_mouse_hitboxes(self):
         game=read("src/game.cpp")
