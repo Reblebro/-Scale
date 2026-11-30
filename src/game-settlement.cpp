@@ -280,6 +280,46 @@ void Game::makeFortressDetails(){
                       {x+w-1.68,10.46,z+2.33},BrassTexture,iron);
         }
     }
+    // Permanent cobbled market: cloth roofs, timber bracing and occupied
+    // counters sit on real physical stalls, not floating placeholder sheets.
+    // Render the pair once in the existing shared citadel geometry mesh.
+    for(const auto& stall:settlement::Fortress::cityStalls){
+        const double sx=double(stall.x),sz=double(stall.z);
+        const double sw=double(stall.width),sd=double(stall.depth);
+        const Color awning=stall.facesNorth?Color{.44f,.15f,.12f}:
+                                            Color{.25f,.36f,.18f};
+        const double frontZ=stall.facesNorth?sz+sd+.18:sz-.18;
+        const double rearZ=stall.facesNorth?sz+.5:sz+sd-.5;
+        // A real four-post timber frame supports the layered roof.
+        for(double px:{sx+.25,sx+sw-.25})
+            for(double pz:{sz+.25,sz+sd-.25}){
+                stone.tube({px,1.03,pz},{px,4.23,pz},.14,Timber,wood,7);
+                stone.box({px-.22,3.95,pz-.22},{px+.22,4.30,pz+.22},
+                          BrassTexture,bronze);
+            }
+        stone.box({sx-.18,4.05,sz-.21},{sx+sw+.18,4.27,sz+sd+.21},
+                  RoofingTexture,awning);
+        stone.box({sx+sw/2.-.33,5.03,sz+.30},
+                  {sx+sw/2.+.33,5.20,sz+sd-.30},
+                  RoofingTexture,{.52f,.37f,.21f});
+        // The striped fringe hangs above a 3-cell-high pedestrian passage.
+        for(int k=0;k<stall.width;++k){
+            const double x=sx+k;
+            const Color stripe=k%2?awning:Color{.68f,.54f,.31f};
+            stone.quad({x,4.08,frontZ},{x+1.,4.08,frontZ},
+                       {x+1.,3.55,frontZ+.03},{x,3.55,frontZ+.03},
+                       ClothTexture,stripe);
+        }
+        // A stocked stone counter is anchored to the actual rear row.
+        stone.box({sx+1.10,1.43,rearZ-.31},
+                  {sx+sw-1.10,1.73,rearZ+.31},Stone,masonry);
+        for(int k=0;k<3;++k){
+            const double x=sx+1.48+.75*k;
+            stone.stone({x,1.84,rearZ},.22,
+                        k==1?BrassTexture:Stone,
+                        k==1?bronze:Color{.47f,.38f,.28f},5,6);
+        }
+    }
     fortressTrim.upload(stone);
     fortressFlames.upload(light);
     // Four goblin factions need legible individual silhouettes and colors,
@@ -616,15 +656,11 @@ void Game::updateMicroDistrict(){
         territoryRoadCursors.fill(0);
         territoryRoadDone.fill(false);
         activeGoblinVillage=0;
-        // A nearby citadel is visible early instead of waiting for the
-        // entire world to finish its fixed-order distant village pass.
-        std::sort(territoryOrder.begin(),territoryOrder.end(),[&](int a,int b){
-            const Vec pa=settlement::Territories::chest(a,*world.seed,territoryFocus);
-            const Vec pb=settlement::Territories::chest(b,*world.seed,territoryFocus);
-            const double da=std::hypot(pa.x-feet.x,pa.z-feet.z);
-            const double db=std::hypot(pb.x-feet.x,pb.z-feet.z);
-            return da==db?a<b:da<db;
-        });
+        // Near-to-far CLANS, with each clan's nearest site followed by its
+        // road partner. Pure distance sort used to interleave remote clans;
+        // roads could not appear until their two endpoints finally finished.
+        territoryOrder=settlement::Territories::constructionOrder(
+            feet,*world.seed,territoryFocus);
         // Recycle guard slots only when moving to a genuinely new region.
         // Their independent patrol positions are stable inside that region.
         for(int role=0;role<settlement::GuardClasses;role++)
