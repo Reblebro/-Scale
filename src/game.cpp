@@ -2432,9 +2432,10 @@ void Game::drawCraft(float s){
     for(int rowIndex=0;rowIndex<15 && first+rowIndex<int(available.size());rowIndex++){
         const int i=available[first+rowIndex];
         const auto& r=recipes[i];
-        const float row=y+(86+rowIndex*27)*s;
+        const auto tile=menuui::craftRow(rowIndex,fieldWidth,fieldHeight);
+        const float row=tile.y;
         const bool selected=i==recipe;
-        raisedMenuButton(renderer,x+17*s,row,w-34*s,26*s,s,selected);
+        raisedMenuButton(renderer,tile.x,tile.y,tile.w,tile.h,s,selected);
         bool eligible=(r.kiln?bag[Kiln]>0:true) && (workshop==Workshop::House?workshopCell && housePower(*workshopCell)>=0.025:
             prismRecipe(r.makes)?press:machineRecipe(r.makes)?crafterInRange:atCamp);
         std::string ingredients;
@@ -2467,10 +2468,11 @@ void Game::drawMaterials(float s){
     const int first=std::clamp((picker/2-3)*2,0,int(buildPalette.size())-11);
     for(int i=first;i<std::min(first+12,int(buildPalette.size()));i++){
         const int row=i-first;
-        const float xx=x+(21+(row%2)*277)*s,yy=y+(87+(row/2)*36)*s;
+        const auto tile=menuui::materialTile(row,fieldWidth,fieldHeight);
+        const float xx=tile.x,yy=tile.y;
         const int id=buildPalette[i];
         const bool selected=i==picker;
-        raisedMenuButton(renderer,xx,yy,262*s,31*s,s,selected);
+        raisedMenuButton(renderer,tile.x,tile.y,tile.w,tile.h,s,selected);
         const float lift=liftedTextY(selected,s);
         renderer.text(xx+16*s,yy+2*s+lift,materialName(id),
                       selected?creamInk:menuInk,0.84f*s);
