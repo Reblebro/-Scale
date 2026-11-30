@@ -32,8 +32,8 @@ class FortressArtTests(unittest.TestCase):
         self.assertIn('Fortress::cityStalls',self.art)
         self.assertIn('return cityStallMaterial(stall,x,y,z);',self.structure)
         self.assertIn('for(const auto& stall:settlement::Fortress::cityStalls)',self.art)
-        self.assertIn('stone.box({sx-.18,4.05,sz-.21}',self.art)
-        self.assertIn('stone.quad({x,4.08,frontZ}',self.art)
+        self.assertIn('stone.box({sx-.18,5.05,sz-.21}',self.art)
+        self.assertIn('stone.quad({x,5.08,frontZ}',self.art)
 
     def test_nearest_clan_road_partner_is_built_before_distant_sites(self):
         self.assertIn('territoryOrder=settlement::Territories::constructionOrder(',self.art)
@@ -79,12 +79,22 @@ class FortressArtTests(unittest.TestCase):
 
     def test_outpost_towers_and_guardhouse_have_actual_access(self):
         self.assertIn('if(y<=3 && dz==0 && ((cx==5 && x==cx+3)',self.structure)
-        self.assertIn('if(z==3 && x>=17 && x<=18 && y<=3)return Air;',self.structure)
+        self.assertIn('if(z==3 && x>=17 && x<=18 && y<=5)return Air;',self.structure)
         self.assertIn('for(double x:{8.,15.})',self.art)
         self.assertIn('hut.box({16.80,4.08,2.77}',self.art)
         self.assertIn('if(x==18 && z==4)continue;',self.art)
         self.assertIn('lanternart::post(hut,torch,{10,1,19.5}',self.art)
         self.assertNotIn('lanternart::post(hut,torch,{8,1,z}',self.art)
+
+    def test_enlarged_city_and_outpost_geometry_tracks_physical_roofs(self):
+        self.assertIn('width=40,depth=34,height=23',self.structure)
+        self.assertIn('outpostWidth=24,outpostDepth=23,outpostHeight=18',self.structure)
+        self.assertIn('if(y==14)return Stone;',self.structure)
+        self.assertIn('if(y==16)return Stone;',self.structure)
+        self.assertIn('if(y==9)return Timber; // complete attic ceiling',self.structure)
+        self.assertIn('stone.box({x-.24,9.08,z-.24}',self.art)
+        self.assertIn('hut.box({14.05,10.14,double(z)}',self.art)
+        self.assertIn('stone.box({double(x),double(y)+.03,z}',self.art)
 
     def test_ready_roads_share_build_budget_in_every_batch(self):
         begin=self.art.index('void Game::updateMicroDistrict()')
@@ -110,14 +120,14 @@ class FortressArtTests(unittest.TestCase):
         self.assertIn("const double h2=4.95+1.20*std::sin(b);",self.art)
         self.assertIn("art.tube({23.22,h1,v1},{23.22,h2,v2}",self.art)
         self.assertIn("art.tube({v1,h1,-.20},{v2,h2,-.20}",self.art)
-        self.assertIn("if(gate && y<=4)return Air;",self.structure)
-        self.assertIn("if(y<=6)return Air;",self.structure)
+        self.assertIn("if(gate && y<=6)return Air;",self.structure)
+        self.assertIn("if(y<=7)return Air;",self.structure)
 
     def test_keep_roof_follows_physical_steps(self):
-        self.assertIn("const double top=13.10+layer;",self.art)
+        self.assertIn("const double top=17.10+layer;",self.art)
         self.assertIn("for(int layer=0;layer<3;++layer)",self.art)
         self.assertIn("const int front=layer==2?13:10+layer;",self.art)
-        self.assertIn("stone.tube({31.0,15.44,17.},{31.0,18.2,17.}",self.art)
+        self.assertIn("stone.tube({31.0,19.44,17.},{31.0,22.2,17.}",self.art)
         self.assertNotIn("12.35+.6*(1.-std::abs(x-30.5)/5.)",self.art)
 
     def test_four_factions_have_reused_distinct_clan_heraldry(self):
@@ -130,8 +140,8 @@ class FortressArtTests(unittest.TestCase):
 
     def test_watchtower_details_have_attached_supports(self):
         self.assertIn("for(double cx:{5.,18.})",self.art)
-        self.assertIn("art.box({cx-2.88,6.82,dz-.19}",self.art)
-        self.assertIn("art.tube({cx+dx,7.17,dz},{cx+dx,8.47,dz}",self.art)
+        self.assertIn("art.box({cx-2.88,9.82,dz-.19}",self.art)
+        self.assertIn("art.tube({cx+dx,10.17,dz},{cx+dx,11.47,dz}",self.art)
         self.assertIn("lanternart::post(art,flames",self.art)
 
 if __name__=="__main__":
