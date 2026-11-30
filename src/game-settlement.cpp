@@ -224,7 +224,117 @@ void Game::makeFortressDetails(){
         hut.box({21.24,6.3,z-.34},{21.76,6.75,z+.34},
                 BrassTexture,trim);
     }
-    hamletTrim.upload(hut);hamletFlames.upload(torch);
+    // Each outpost is lit and ornamented differently at its ACTUAL gate.
+    // District 1 enters from the east; district 2 enters from the south.
+    // Keep the base roof, lookout decks and masonry shared to save memory.
+    for(int variant=0;variant<2;++variant){
+        Geometry art=hut,flames=torch;
+        const bool east=variant==0;
+        const Color darkWood{.23f,.15f,.09f},blackIron{.16f,.17f,.19f};
+        const Color clan=east?Color{.53f,.19f,.10f}:Color{.37f,.25f,.55f};
+        // Two towers read as proper fortified silhouettes from a distance:
+        // corbels, heavy side rails, raised corner standards and weathered
+        // projecting timbers all attach to the real timber watch decks.
+        for(double cx:{5.,18.}){
+            for(double dz:{14.18,19.82}){
+                art.box({cx-2.88,6.82,dz-.19},{cx+2.88,7.11,dz+.19},
+                        Timber,darkWood);
+                art.tube({cx-2.72,8.26,dz},{cx+2.72,8.26,dz},
+                         .10,Timber,oak,8);
+            }
+            for(double dx:{-2.72,2.72}){
+                art.tube({cx+dx,8.18,14.28},{cx+dx,8.18,19.72},
+                         .095,Timber,darkWood,8);
+                for(double dz:{14.32,19.68}){
+                    art.tube({cx+dx,7.17,dz},{cx+dx,8.47,dz},
+                             .13,Timber,oak,8);
+                    art.box({cx+dx-.23,8.44,dz-.23},
+                            {cx+dx+.23,8.63,dz+.23},Stone,trim);
+                }
+            }
+            // Narrow pennants break the square tower skyline without
+            // introducing invisible collision above the walkable deck.
+            const Vec mast{cx,8.1,17.};
+            art.tube(mast,mast+Vec{0,3.1,0},.085,Timber,darkWood,8);
+            art.stone(mast+Vec{0,3.14,0},.16,BrassTexture,trim,5,8);
+            art.tube(mast+Vec{0,2.75,0},mast+Vec{1.35,2.75,0},
+                     .05,BrassTexture,trim,8);
+            art.quad(mast+Vec{.10,2.63,0},
+                     mast+Vec{1.28,2.63,0},
+                     mast+Vec{.90,.77,0},
+                     mast+Vec{.17,1.08,0},ClothTexture,clan);
+            art.tube(mast+Vec{.09,2.65,0},mast+Vec{.10,1.05,0},
+                     .034,BrassTexture,trim,7);
+        }
+        // Visible gable rim around the actual roof layers: all beams have
+        // real timber underneath. A chimney sits over the supported back wall.
+        for(double z:{3.13,9.88}){
+            art.tube({14.1,7.42,z},{21.8,7.42,z},
+                     .12,Timber,darkWood,7);
+            art.tube({15.15,8.40,z},{20.8,8.40,z},
+                     .11,Timber,darkWood,7);
+            art.tube({17.15,9.48,z},{18.8,9.48,z},
+                     .085,BrassTexture,trim,8);
+        }
+        art.box({19.2,8.02,8.2},{20.4,10.32,9.4},Stone,{.42f,.40f,.36f});
+        art.box({19.05,10.30,8.05},{20.55,10.59,9.55},
+                Stone,{.54f,.50f,.42f});
+        for(double y:{4.1,5.6}){
+            // Dark horizontal oak-and-iron bond above each wall, stopped
+            // short of the gate opening in the appropriate orientation.
+            for(double z:{3.3,6.3,17.0,20.0}){
+                art.box({-.20,y,z},{.05,y+.17,z+2.1},
+                        Timber,darkWood);
+            }
+        }
+        const double center=11.5;
+        for(int j=0;j<14;++j){
+            const double a=Pi*double(j)/14.;
+            const double b=Pi*double(j+1)/14.;
+            const double v1=center-3.35*std::cos(a);
+            const double v2=center-3.35*std::cos(b);
+            const double h1=4.95+1.20*std::sin(a);
+            const double h2=4.95+1.20*std::sin(b);
+            // Relief begins above the four-cell-high *physical* opening.
+            if(east)
+                art.tube({23.22,h1,v1},{23.22,h2,v2},
+                         j==6||j==7?.20:.14,Stone,{.65f,.59f,.48f},7);
+            else
+                art.tube({v1,h1,-.20},{v2,h2,-.20},
+                         j==6||j==7?.20:.14,Stone,{.65f,.59f,.48f},7);
+        }
+        for(double side:{8.,15.}){
+            // Gate piers sit OUTSIDE the six-cell-wide walkable aisle.
+            if(east){
+                art.tube({23.22,1.05,side},{23.22,6.40,side},
+                         .18,Stone,trim,8);
+                art.box({23.00,6.26,side-.40},{23.44,6.63,side+.40},
+                        BrassTexture,blackIron);
+            }else{
+                art.tube({side,1.05,-.20},{side,6.40,-.20},
+                         .18,Stone,trim,8);
+                art.box({side-.40,6.26,-.42},{side+.40,6.63,.04},
+                        BrassTexture,blackIron);
+            }
+        }
+        // A clan shield and portcullis housing crown the proper entrance,
+        // with hanging lanterns beside, never in the walking opening.
+        if(east){
+            art.box({23.29,6.71,10.63},{23.48,7.42,12.37},
+                    BrassTexture,blackIron);
+            art.stone({23.51,7.27,11.5},.31,BrassTexture,clan,5,8);
+            lanternart::post(art,flames,{20.5,1,7.4},2.3,1);
+            lanternart::post(art,flames,{20.5,1,17.0},2.3,1);
+        }else{
+            art.box({10.63,6.71,-.37},{12.37,7.42,-.18},
+                    BrassTexture,blackIron);
+            art.stone({11.5,7.27,-.40},.31,BrassTexture,clan,5,8);
+            lanternart::post(art,flames,{7.1,1,3.5},2.3,1);
+            lanternart::post(art,flames,{16.0,1,3.5},2.3,1);
+        }
+        hamletTrim[variant].upload(art);
+        hamletFlames[variant].upload(flames);
+    }
 }
 
 void Game::makeGoblinModels(){
