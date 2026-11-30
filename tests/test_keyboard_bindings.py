@@ -27,6 +27,8 @@ class KeyboardBindingTests(unittest.TestCase):
         self.assertIn("game->bindInput(amount>0?input::WheelUp:input::WheelDown);",main)
         self.assertIn("game && game->navigating() && !game->remapping()",main)
         self.assertIn("game->menuInput(code,bindings.logical(code));",main)
+        self.assertIn("game && (game->commandWheelOpen() || game->inspectingObject())",main)
+        self.assertIn("if(mapped==platform::T || mapped==platform::K)game->key(mapped);",main)
         self.assertIn("(code==Up || code==Down || code==Left || code==Right)",main)
 
     def test_existing_saved_controls_are_not_overwritten(self):
