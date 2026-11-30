@@ -287,6 +287,53 @@ void Game::message(std::string value){status=std::move(value);statusTime=3.2;}
 bool Game::camp() const {return level<0 && std::hypot(feet.x-0.5,feet.z-2)<24 && feet.y>=25 && feet.y<39;}
 bool Game::atGenerator() const {return level<0 && legacyRig && built && length(feet-Rig)<7;}
 
+void Game::openCommandWheel(){
+    if(!wantsCapture())return;
+    commandWheelIndex=0;commandWheelOpenFlag=true;
+}
+void Game::selectCommandWheel(int index){
+    if(commandWheelOpenFlag)commandWheelIndex=(index%6+6)%6;
+}
+void Game::executeCommandWheel(){
+    if(!commandWheelOpenFlag)return;
+    const int action=commandWheelIndex;
+    commandWheelOpenFlag=false;
+    switch(action){
+        case 0:beginInspection();break;
+        case 1:key(platform::Tab);break;
+        case 2:key(platform::M);break;
+        case 3:key(platform::C);break;
+        case 4:key(platform::F);break;
+        case 5:key(platform::H);break;
+    }
+}
+void Game::beginInspection(){
+    if(!wantsCapture())return;
+    inspectionRifle=armed && weapon==PulseRifle;
+    inspectionMaterial=placement[selected];
+    if(!inspectionRifle){
+        Geometry shape;
+        shape.box({-.43,-.43,-.43},{.43,.43,.43},inspectionMaterial);
+        inspectionMesh.upload(shape);
+    }
+    inspectionYaw=.45;inspectionPitch=-.12;objectInspection=true;
+}
+void Game::rotateInspection(double dx,double dy){
+    if(!objectInspection || !std::isfinite(dx) || !std::isfinite(dy))return;
+    inspectionYaw=std::remainder(inspectionYaw+std::clamp(dx,-.35,.35),2*Pi);
+    inspectionPitch=std::clamp(inspectionPitch+std::clamp(dy,-.35,.35),-1.35,1.35);
+}
+void Game::applyGyroAim(double yawDelta,double pitchDelta){
+    if(!gyroAimAllowed() || !std::isfinite(yawDelta) || !std::isfinite(pitchDelta))return;
+    yaw=std::remainder(yaw+std::clamp(yawDelta,-.10,.10),2*Pi);
+    pitch=std::clamp(pitch+std::clamp(pitchDelta,-.10,.10),-1.54,1.54);
+}
+void Game::setNorthTouchCursor(bool down,float x,float y){
+    northTouchCursor=down && northTerminal;
+    if(!northTouchCursor || !std::isfinite(x) || !std::isfinite(y))return;
+    northTouchX=std::clamp(x,0.f,1.f);northTouchY=std::clamp(y,0.f,1.f);
+    northShopRow=std::clamp(int(northTouchY*4),0,3);
+}
 void Game::look(double x,double y,bool controller) {
     if(!wantsCapture())return;
     const double speed=controller?joystickSensitivity:sensitivity;
@@ -894,6 +941,23 @@ void Game::shiftSolarTime(int halfHours){
 }
 void Game::key(int key) {
     using namespace platform;
+    if(commandWheelOpenFlag){
+        if(key==Escape || key==T){commandWheelOpenFlag=false;return;}
+        if(key==Enter || key==Space){executeCommandWheel();return;}
+        if(key==Left)selectCommandWheel(3);
+        else if(key==Right)selectCommandWheel(0);
+        else if(key==Up)selectCommandWheel(1);
+        else if(key==Down)selectCommandWheel(4);
+        return;
+    }
+    if(objectInspection){
+        if(key==Escape || key==K || key==Enter){objectInspection=false;return;}
+        if(key==Left)rotateInspection(-.14,0);
+        if(key==Right)rotateInspection(.14,0);
+        if(key==Up)rotateInspection(0,.14);
+        if(key==Down)rotateInspection(0,-.14);
+        return;
+    }
     if(northTerminal){
         if(key==Escape || key==E)northTerminal=false;
         else if(key==Up)northShopRow=std::max(0,northShopRow-1);
@@ -992,6 +1056,8 @@ void Game::key(int key) {
         return;
     }
     if(map){if(key==M)map=false;return;}
+    if(key==T){openCommandWheel();return;}
+    if(key==K){beginInspection();return;}
     if(key==Plus)wheel(1);
     if(key==Minus)wheel(-1);
     if(key==F3)debug=!debug;
@@ -2459,6 +2525,8 @@ void Game::drawHud(){
         renderer.text(x+22*s,y+161*s,keyName(platform::M)+"            "+(generator.field==0?"Magnet removed":generator.field>0.1?"Strong magnet":"Lodestone magnet"),menuInk,0.91f*s);
         renderer.text(x+22*s,y+198*s,"ENTER / ESC   Back",menuMuted,0.85f*s);
     }
+    if(commandWheelOpenFlag)drawCommandWheel(s);
+    if(objectInspection)drawInspectionHud(s);
     if(settingsPage)drawSettings(s);
     else if(paused){
         const float w=440*s,h=(worldTitle.empty()?263:300)*s,x=(width-w)/2,y=(height-h)/2;
@@ -2639,6 +2707,42 @@ void Game::drawSettings(float s){
     if(statusTime>0 && (status=="Could not save controls" || status=="Choose a key or mouse button for a held action" || status=="G is reserved for loot rolls"))renderer.text(x+25*s,y+522*s,status,menuAccent,0.75f*s);
 }
 
+void Game::drawCommandWheel(float s){
+    const float cx=fieldWidth*.5f,cy=fieldHeight*.5f;
+    constexpr std::array<const char*,6> labels={
+        "INSPECT","INVENTORY","MAP","CRAFT","FLASHLIGHT","MATERIALS"
+    };
+    renderer.rect(cx-86*s,cy-18*s,172*s,36*s,{.07f,.08f,.17f,.95f});
+    renderer.text(cx-70*s,cy-10*s,"COMMAND WHEEL",creamInk,.88f*s);
+    for(int i=0;i<6;++i){
+        const double angle=i*Pi/3.;
+        const float x=cx+std::cos(angle)*198*s-67*s;
+        const float y=cy-std::sin(angle)*132*s-19*s;
+        renderer.rect(x,y,134*s,39*s,i==commandWheelIndex?
+                      Color{.39f,.20f,.59f,.96f}:Color{.10f,.12f,.23f,.91f});
+        renderer.text(x+9*s,y+12*s,labels[i],i==commandWheelIndex?creamInk:menuInk,.78f*s);
+    }
+    renderer.text(cx-156*s,cy+183*s,"RELEASE PAD / ENTER SELECT     ESC CANCEL",menuMuted,.7f*s);
+}
+void Game::drawInspectionHud(float s){
+    const float cx=fieldWidth*.5f;
+    const std::string item=inspectionRifle?"PULSE RIFLE":materialName(inspectionMaterial);
+    renderer.rect(cx-224*s,65*s,448*s,69*s,{.07f,.09f,.17f,.94f});
+    renderer.text(cx-206*s,77*s,"OBJECT INSPECTION",creamInk,.90f*s);
+    renderer.text(cx-206*s,104*s,item,menuInk,.84f*s);
+    renderer.text(cx-260*s,fieldHeight-68*s,
+        "GYRO (OPTIONAL) / STICK / MOUSE DRAG / ARROWS    ESC TO CLOSE",
+        menuMuted,.71f*s);
+}
+void Game::drawInspectionObject(){
+    if(!objectInspection)return;
+    const double size=level>=0?innerSize():body();
+    const Vec at=camera()+viewDirection(yaw,pitch)*(.96*size);
+    renderer.overlay(false);
+    const double scale=inspectionRifle?rifleart::Scale*size*.69:.40*size;
+    renderer.draw(inspectionRifle?rifle:inspectionMesh,at,scale,
+                  Pi-yaw+inspectionYaw,nullptr,1.2f,0,0,false,inspectionPitch);
+}
 void Game::drawNorthTerminal(float s){
     const float w=560*s,h=333*s,x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
     menuFrame(renderer,x,y,w,h,s,"NORTH  |  ARMORY TERMINAL");
@@ -2657,6 +2761,11 @@ void Game::drawNorthTerminal(float s){
         std::to_string(bag[Copper]/FullBlock)+" Copper  "+std::to_string(bag[Quartz]/FullBlock)+" Quartz",
         menuMuted,.74f*s);
     renderer.text(x+25*s,y+302*s,"UP/DOWN select    ENTER buy    ESC back",menuInk,.79f*s);
+    if(northTouchCursor){
+        const float px=x+(28+northTouchX*500)*s,py=y+(61+northTouchY*212)*s;
+        renderer.rect(px-6*s,py-1*s,13*s,3*s,{.94f,.59f,1.f,.96f});
+        renderer.rect(px-1*s,py-6*s,3*s,13*s,{.94f,.59f,1.f,.96f});
+    }
 }
 void Game::drawMachine(float s) const{
     const auto found=devices.find(*machineConsole);
@@ -2699,7 +2808,8 @@ void Game::draw(int width,int height) {
     if(level>=0)drawMicro();
     else drawField();
     renderer.drawSky();
-    drawWeapon();
+    if(objectInspection)drawInspectionObject();
+    else drawWeapon();
     drawHud();
     renderer.finishHud();
 }
