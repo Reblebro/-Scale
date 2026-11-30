@@ -11,6 +11,7 @@
 class Controller {
     SDL_GameController* pad{};
     gamepad::Bindings defaults{},*mapping=&defaults;
+    std::uint64_t mappingRevision=0;
     std::array<bool,18> previous{},current{},blockedGameplay{};
     // 0..20 = SDL buttons; 21/22 = LT/RT digital threshold crossings.
     std::array<bool,23> rawPrevious{},rawCurrent{};
@@ -195,7 +196,7 @@ public:
     Controller(const Controller&)=delete;
     Controller& operator=(const Controller&)=delete;
     void useBindings(gamepad::Bindings& active){
-        mapping=&active;
+        mapping=&active;mappingRevision=active.revision;
         previous.fill(false);current.fill(false);
         blockedGameplay.fill(false);
         rawPrevious.fill(false);rawCurrent.fill(false);
@@ -283,6 +284,15 @@ public:
                           code==gamepad::TriggerRight?22:code;
             current[action.role]=raw>=0 && raw<int(rawCurrent.size()) &&
                                  rawCurrent[raw];
+        }
+        if(mappingRevision!=mapping->revision){
+            // The button just used for rebinding remains physically down.
+            // Re-baseline the logical roles so it is not interpreted as
+            // a new menu confirmation, weapon action or gameplay press.
+            mappingRevision=mapping->revision;
+            previous=current;
+            for(std::size_t i=0;i<current.size();++i)
+                if(current[i])blockedGameplay[i]=true;
         }
         const Scope next=gameplay?Scope::Gameplay:menus?Scope::Menu:Scope::None;
         if(next!=scope){
