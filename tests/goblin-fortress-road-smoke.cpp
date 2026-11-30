@@ -45,6 +45,25 @@ int main(){
                     assert(Territories::villageMaterial(village,x,y,z)==Air);
         }
     }
+    // Widen the actual city boundary, NOT just the decorative wall mesh.
+    // The original player-sized homes remain in a compact quarter, while
+    // outer ramparts stand farther to the east and north.
+    static_assert(Fortress::width==56 && Fortress::depth==50);
+    for(int z=35;z<Fortress::depth-2;++z)for(int x=17;x<=22;++x)
+        assert(Fortress::material(x,0,z)!=Air); // avenue to moved gate
+    for(int x=40;x<Fortress::width-2;++x)
+        for(int z=13;z<=28;++z){
+            assert(Fortress::material(x,0,z)==Grass ||
+                   Fortress::material(x,0,z)==Clay);
+            for(int y=1;y<=3;++y)
+                assert(Fortress::material(x,y,z)==Air);
+        }
+    for(int y=1;y<=7;++y){
+        assert(Fortress::material(20,y,Fortress::depth-1)==Air);
+        assert(Fortress::material(0,y,16)==Air);
+    }
+    assert(Fortress::material(Fortress::width-1,4,17)==Stone);
+    assert(Fortress::material(40,4,17)==Air);
     // Both outpost layouts must be internally navigable, not just visually
     // ornate. Their old watchtower "embrasures" were one leaf high, leaving
     // sealed tower rooms. The south-gate type also had a trapped service alley.
@@ -100,9 +119,9 @@ int main(){
     // each had a physical roof, but no opening through its five-cell shell.
     // Verify *all* walkable courtyard cells share one connected component.
     static_assert(Fortress::bastionDoor(8,4));
-    static_assert(Fortress::bastionDoor(31,29));
-    static_assert(Fortress::bastionDoor(4,25));
-    static_assert(Fortress::bastionDoor(37,8));
+    static_assert(Fortress::bastionDoor(Fortress::width-9,Fortress::depth-5));
+    static_assert(Fortress::bastionDoor(4,Fortress::depth-9));
+    static_assert(Fortress::bastionDoor(Fortress::width-3,8));
     static_assert(!Fortress::bastionDoor(0,16));
     constexpr int cityWidth=Fortress::width, cityDepth=Fortress::depth;
     std::array<std::array<bool,cityDepth>,cityWidth> reached{};
@@ -131,9 +150,10 @@ int main(){
         }
     assert(connected==walkable && connected>=800);
     for(const auto [x,z]:{std::pair{4,4},std::pair{35,4},
-                          std::pair{4,29},std::pair{35,29},
+                          std::pair{4,Fortress::depth-5},
+                          std::pair{Fortress::width-5,Fortress::depth-5},
                           std::pair{18,8},std::pair{12,26},
-                          std::pair{30,17},std::pair{37,17}}){
+                          std::pair{30,17},std::pair{Fortress::width-4,17}}){
         assert(Fortress::walkableCityCell(x,z));
         assert(reached[x][z]);
     }
@@ -141,13 +161,16 @@ int main(){
     // solid supported stone lintel. The city's outer skin remains intact.
     for(int x=7;x<=9;++x)for(int y=1;y<=3;++y)
         assert(Fortress::material(x,y,4)==Air);
-    for(int z:{4,29})for(int x=30;x<=32;++x)
+    for(int z:{4,Fortress::depth-5})
+        for(int x=Fortress::width-10;x<=Fortress::width-8;++x)
         for(int y=1;y<=3;++y)
             assert(Fortress::material(x,y,z)==Air);
-    for(int z=24;z<=26;++z)for(int y=1;y<=3;++y)
+    for(int z=Fortress::depth-10;z<=Fortress::depth-8;++z)
+        for(int y=1;y<=3;++y)
         assert(Fortress::material(4,y,z)==Air);
-    for(int z:{7,8,9,24,25,26})for(int y=1;y<=3;++y)
-        assert(Fortress::material(37,y,z)==Air);
+    for(int z:{7,8,9,Fortress::depth-10,Fortress::depth-9,Fortress::depth-8})
+        for(int y=1;y<=3;++y)
+            assert(Fortress::material(Fortress::width-3,y,z)==Air);
     for(int z=0;z<cityDepth;++z)for(int y=1;y<=3;++y){
         assert(Fortress::material(0,y,z)==
                (Fortress::westGate(0,z)?Air:Stone));
@@ -274,7 +297,7 @@ int main(){
     for(int z=15;z<=19;++z)for(int x=2;x<=23;++x)
         for(int y=1;y<=3;++y)
             assert(Fortress::material(x,y,z)==Air);
-    for(int z=20;z<=33;++z)for(int x=19;x<=21;++x)
+    for(int z=20;z<Fortress::depth;++z)for(int x=19;x<=21;++x)
         for(int y=1;y<=3;++y)
             assert(Fortress::material(x,y,z)==Air);
     // Sparse upper air is scanned rather than charged as a physical edit.
@@ -328,13 +351,14 @@ int main(){
     assert(!Territories::readyRoad(-1,construction,12));
     assert(!Territories::readyRoad(8,construction,12));
     assert(Fortress::material(0,3,16)==Air); // open west portal
-    assert(Fortress::material(20,4,33)==Air); // open north portal
+    assert(Fortress::material(20,4,Fortress::depth-1)==Air); // open north portal
     // An arch must stay passable while its heavy masonry sits on a real
     // continuous lintel, not isolated floating battlement blocks.
     for(int z=13;z<=20;++z)for(int x:{0,1})
         for(int y=8;y<=10;++y)
             assert(Fortress::material(x,y,z)!=Air);
-    for(int x=17;x<=23;++x)for(int z:{32,33})
+    for(int x=17;x<=23;++x)
+        for(int z:{Fortress::depth-2,Fortress::depth-1})
         for(int y=8;y<=10;++y)
             assert(Fortress::material(x,y,z)!=Air);
     for(int z=0;z<Fortress::depth;++z)
@@ -446,7 +470,7 @@ int main(){
                 assert(std::abs(localStart.x-12.)<1e-4);
                 assert(std::abs(localStart.z+.5)<1e-4);
                 assert(std::abs(localEnd.x-20.)<1e-4);
-                assert(std::abs(localEnd.z-33.5)<1e-4);
+                assert(std::abs(localEnd.z-(Fortress::depth-.5))<1e-4);
             }
             auto previous=begin;
             for(int i=0;i<=260;++i){
