@@ -276,7 +276,10 @@ std::int64_t World::wholeStroke(Vec point,int tier,int material,bool deposit,std
                std::abs(p.z-anchor.z)<=reach && root.y>=1 && root.y<heightLimit() &&
                root.x>=-2048 && root.x<2048 && root.z>=-2048 && root.z<2048;
     };
-    const auto eligible=[&](Cell p){
+    // The world is not modified until this transaction is fully planned.
+    // Cache expensive partition/composition tests across the seed search and
+    // connected-cell frontier. Multiple neighbors can consider one leaf.
+    const auto evaluate=[&](Cell p){
         if(!valid(p))return false;
         const auto state=partition(level,p);
         const auto block=sample(level,p);
@@ -290,25 +293,50 @@ std::int64_t World::wholeStroke(Vec point,int tier,int material,bool deposit,std
         }
         return true;
     };
+    std::unordered_map<Cell,bool,CellHash> eligibleCache;
+    eligibleCache.reserve(count==1?16:256);
+    const auto eligible=[&](Cell p){
+        const auto [it,inserted]=eligibleCache.try_emplace(p,false);
+        if(inserted)it->second=evaluate(p);
+        return it->second;
+    };
     const auto distance=[&](Cell p){const Vec d=p.v()+Vec{.5,.5,.5}-center;return dot(d,d);};
+    // Search closest first instead of running 125 expensive world samples.
+    // Stable sorting preserves original z/y/x tie order for deterministic saves.
+    std::array<std::pair<double,Cell>,125> nearby{};
+    std::size_t total=0;
+    for(int z=-2;z<=2;++z)for(int y=-2;y<=2;++y)for(int x=-2;x<=2;++x){
+        const Cell p=anchor+Cell{x,y,z};
+        nearby[total++]={distance(p),p};
+    }
+    std::stable_sort(nearby.begin(),nearby.end(),[](const auto& a,const auto& b){
+        return a.first<b.first;
+    });
+    std::optional<Cell> start;
+    for(const auto& [distanceSquared,p]:nearby){
+        (void)distanceSquared;
+        if(!eligible(p))continue;
+        if(deposit && !std::any_of(Sides.begin(),Sides.end(),[&](Cell d){return sample(level,p+d).solid();}))continue;
+        start=p;break;
+    }
+    if(!start)return 0;
+    // At the deepest tier, a stroke changes one voxel. Skip heap setup
+    // and irrelevant neighbor checks but keep all normal edit semantics.
+    if(count==1){
+        apply({level,*start,deposit?material:int(Air)});
+        return FullBlock;
+    }
     const auto nearer=[&](Cell a,Cell b){const double da=distance(a),db=distance(b);return da==db?a>b:da>db;};
     std::priority_queue<Cell,std::vector<Cell>,decltype(nearer)> frontier(nearer);
     std::unordered_set<Cell,CellHash> seen;
+    seen.reserve(256);
     const auto enqueue=[&](Cell p){if(valid(p) && seen.insert(p).second && eligible(p))frontier.push(p);};
-    // Find the nearest available cell on the struck surface. Deposits must
-    // begin against solid matter; the remainder grows from that first cell.
-    std::optional<Cell> start;
-    for(int z=-2;z<=2;++z)for(int y=-2;y<=2;++y)for(int x=-2;x<=2;++x){
-        const Cell p=anchor+Cell{x,y,z};
-        if(!eligible(p))continue;
-        if(deposit && !std::any_of(Sides.begin(),Sides.end(),[&](Cell d){return sample(level,p+d).solid();}))continue;
-        if(!start || distance(p)<distance(*start))start=p;
-    }
-    if(!start)return 0;
     enqueue(*start);
     std::vector<Cell> cells;
+    cells.reserve(count);
     while(!frontier.empty() && int(cells.size())<count){
         const Cell p=frontier.top();frontier.pop();cells.push_back(p);
+        if(int(cells.size())==count)break;
         for(auto d:Sides)enqueue(p+d);
     }
     if(int(cells.size())!=count)return 0;
