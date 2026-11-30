@@ -208,12 +208,13 @@ struct Territories {
             float(natural::surfaceHeight(ix,iz+1,seed))}};
         return roof.height(x-ix,z-iz);
     }
-    static Vec elevated(Vec xz,std::uint64_t seed){
+    static Vec elevated(Vec xz,std::uint64_t seed,int footprintWidth=Fortress::width,
+                        int footprintDepth=Fortress::depth){
         const double u=Fortress::cell;
         // Use the triangulated surface, not a smooth approximation.
         double high=-1e20;
-        for(double dx:{0.,Fortress::width*u})
-            for(double dz:{0.,Fortress::depth*u})
+        for(double dx:{0.,double(footprintWidth)*u})
+            for(double dz:{0.,double(footprintDepth)*u})
                 high=std::max(high,terrainY(xz.x+dx,xz.z+dz,seed));
         return {xz.x,std::ceil(high/u+3.0)*u,xz.z};
     }
@@ -269,9 +270,16 @@ struct Territories {
             // Compact linked camps. A visitor can walk between allied sites.
             constexpr std::array<Vec,VillagesPerFaction> nearby{{
                 {0,0,0},{-142,0,0},{0,0,152}}};
-            return elevated(capitalPoint+nearby[district(village)]*Fortress::cell,seed);
+            const int size=district(village)==0?Fortress::width:outpostWidth;
+            const int depth=district(village)==0?Fortress::depth:outpostDepth;
+            return elevated(capitalPoint+nearby[district(village)]*Fortress::cell,
+                            seed,size,depth);
         }
-        return capital(faction(village),seed)+offsets[district(village)]*Fortress::cell;
+        // An outpost 240 fine cells from the capital can sit on a different
+        // slope. Copying the capital Y caused floating walls or buried gates.
+        const Vec xz=capital(faction(village),seed)+offsets[district(village)]*Fortress::cell;
+        return district(village)==0?xz:
+               elevated(xz,seed,outpostWidth,outpostDepth);
     }
     static Vec point(int village,double x,double y,double z,std::uint64_t seed,Vec focus=NoFocus){
         return origin(village,seed,focus)+Vec{x,y,z}*Fortress::cell;
@@ -317,30 +325,36 @@ struct Territories {
     // Only two paths per group, to the same group's capital. No cross-faction
     // segments, and no accidental path join at faction boundaries.
     static Vec roadPoint(int village,double t,std::uint64_t seed,Vec focus=NoFocus){
-        const int districtId=district(village);
-        if(localRegion(focus) && districtId!=0){
-            const int base=faction(village)*VillagesPerFaction;
-            const Vec from=origin(village,seed,focus);
-            const Vec to=origin(base,seed,focus);
-            const double c=Fortress::cell;
-            // Outposts exit via their gates and reach the citadel's gateways.
-            Vec a=from+Vec{districtId==1?27.:12.,1, districtId==1?11.5:-4.}*c;
-            Vec b=to+Vec{districtId==1?-3.:20.,1,districtId==1?16.5:37.}*c;
-            t=std::clamp(t,0.,1.);
-            Vec v=a+(b-a)*t;
-            const double bend=6*c*std::sin(Pi*t);
-            v+=districtId==1?Vec{0,0,bend}:Vec{bend,0,0};
-            const double roof=terrainY(v.x,v.z,seed);
-            v.y=std::ceil(roof/c+1.)*c;
-            return v;
-        }
-        if(districtId==0)return origin(village,seed);
-        const Vec start=districtId==1?Vec{-215,0,11.5}:Vec{12,0,237};
-        const Vec end=districtId==1?Vec{-4,0,16.5}:Vec{20,0,36.5};
-        const Vec p=start+(end-start)*t;
-        const double bend=std::sin(Pi*t)*(districtId==1?6.0:-5.0);
-        const Vec q=districtId==1?p+Vec{0,0,bend}:p+Vec{bend,0,0};
-        return capital(faction(village),seed)+q*Fortress::cell;
+        const int region=district(village);
+        if(region==0)return origin(village,seed,focus);
+        // Use the ACTUAL surveyed outpost/capital elevations, not the
+        // capital's height across the whole district. Roads begin at the
+        // outpost threshold and finish in the corresponding citadel gateway.
+        const int capitalId=faction(village)*VillagesPerFaction;
+        const Vec from=origin(village,seed,focus),to=origin(capitalId,seed,focus);
+        const double c=Fortress::cell;
+        const Vec a=from+Vec{region==1?24.5:12.,0,
+                             region==1?11.5:-.5}*c;
+        const Vec b=to+Vec{region==1?-.5:20.,0,
+                           region==1?16.5:33.5}*c;
+        t=std::clamp(t,0.,1.);
+        Vec v=a+(b-a)*t;
+        const double bend=6*c*std::sin(Pi*t);
+        v+=region==1?Vec{0,0,bend}:Vec{bend,0,0};
+        // Surface roads follow the same float-quantized roof triangles as
+        // collision and streamed terrain. A flat capital-height road could
+        // float over one hill and disappear inside the next.
+        const double naturalY=std::ceil(terrainY(v.x,v.z,seed)/c+1.)*c;
+        const double apron=8*c;
+        const double distanceFromStart=std::hypot(v.x-a.x,v.z-a.z);
+        const double distanceFromFinish=std::hypot(v.x-b.x,v.z-b.z);
+        const double startBlend=std::clamp(distanceFromStart/apron,0.,1.);
+        const double endBlend=std::clamp(distanceFromFinish/apron,0.,1.);
+        // The tiny gate aprons descend smoothly to their natural paths.
+        const double startY=std::lerp(from.y,naturalY,startBlend);
+        v.y=std::lerp(to.y,startY,endBlend);
+        v.y=std::ceil(v.y/c)*c;
+        return v;
     }
     static int villageMaterial(int village,int x,int y,int z){
         if(x<0||x>=outpostWidth||z<0||z>=outpostDepth||y<0||y>=13)return Air;
