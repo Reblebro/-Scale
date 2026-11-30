@@ -16,9 +16,14 @@ class CitySurfaceTests(unittest.TestCase):
     def test_dedicated_procedural_materials_not_just_flat_vertex_tints(self):
         self.assertIn('GateRuneTexture,FortressMasonryTexture,FortressWoodTexture,FortressShingleTexture',self.textures)
         self.assertIn('else if(layer>=69 && layer<=71)',self.renderer)
-        for marker in ('vec2 brick=uv*vec2(', 'float seam=1.-smoothstep(',
+        for marker in ('vec3 limestone=vec3(.82,.81,.78);',
+                       'float chip=smoothstep(.73,.90,grit);',
                        'float rings=', 'vec2 tile=uv*vec2(', 'materialNormal(surface,'):
             self.assertIn(marker,self.renderer)
+        masonry=self.renderer.split('if(layer==69){',1)[1].split('}else if(layer==70){',1)[0]
+        self.assertNotIn('float seam=',masonry)
+        self.assertNotIn('vec2 brick=',masonry)
+        self.assertNotIn('albedo=mix(albedo,albedo*vec3(.27,.28,.26)',masonry)
         self.assertIn('static_assert(FortressMasonryTexture==69',self.surface)
 
     def test_real_wall_cells_only_never_paint_across_city_gates(self):
