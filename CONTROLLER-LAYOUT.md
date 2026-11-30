@@ -24,7 +24,7 @@ SDL2 maps the Xbox and DualSense face-button positions to the same game commands
 | Open map / flashlight | D-pad up / down | **Two-finger swipe up / down** |
 | Scrub time | Not applicable | **Two-finger horizontal drag** (30-minute steps, 12 hours across pad) |
 
-One-finger swipes also navigate menus (up/down/left/right), and a physical touchpad click confirms the highlighted menu option. SDL2 touchpad events are processed individually, including swipes completed between rendered frames. Events from other attached gamepads are ignored.
+**Menus on Xbox and DualSense:** The left stick now navigates menus, inventory-adjacent screens, the world picker, Settings, crafting, and North's armory in the same directions as the D-pad. Holding a direction gives a deliberate first movement followed by timed repeats (about 360 ms before the first repeat, then 120 ms). The D-pad takes priority over the left stick when both are used. Opening a menu while moving the stick requires a neutral release before navigating, preventing accidental selections. Focus loss resets menu repeat state. One-finger swipes also navigate menus (up/down/left/right), and a physical touchpad click confirms the highlighted menu option. SDL2 touchpad events are processed individually, including swipes completed between rendered frames. Events from other attached gamepads are ignored.
 
 The **touchpad click** on DualSense is SDL2's button 20 (`SDL_CONTROLLER_BUTTON_TOUCHPAD`). It responds to release as a physical click; finger gestures are separate and never double-trigger. Xbox reports no touchpad button, retaining its separate L3+R3 shortcut. The PS button remains system-reserved; no attempt is made to capture the PlayStation Home button.
 
