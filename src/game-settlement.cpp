@@ -288,6 +288,27 @@ void Game::makeFortressDetails(){
         const Color roof=house.forge?Color{.22f,.24f,.28f}:
                                       Color{.32f,.22f,.14f};
         const Color cornice{.55f,.44f,.30f};
+        // Original Nordic gabled roofs. Slopes sit above the real
+        // timber/stone attic and are attached to both gable walls.
+        const double roofLeft=x-.27,roofRight=x+w+.27;
+        const double roofPeak=x+w*.5,roofLow=10.45,roofHigh=13.80;
+        const double frontZ=z-.26,rearZ=z+d+.26;
+        stone.quad({roofLeft,roofLow,frontZ},{roofPeak,roofHigh,frontZ},
+                   {roofPeak,roofHigh,rearZ},{roofLeft,roofLow,rearZ},
+                   RoofingTexture,roof);
+        stone.quad({roofPeak,roofHigh,frontZ},{roofRight,roofLow,frontZ},
+                   {roofRight,roofLow,rearZ},{roofPeak,roofHigh,rearZ},
+                   RoofingTexture,roof);
+        for(double endZ:{frontZ,rearZ}){
+            stone.tube({roofLeft,roofLow,endZ},{roofPeak,roofHigh,endZ},
+                       .18,Timber,wood,8);
+            stone.tube({roofRight,roofLow,endZ},{roofPeak,roofHigh,endZ},
+                       .18,Timber,wood,8);
+            stone.tube({roofLeft,roofLow-.25,endZ},
+                       {roofRight,roofLow-.25,endZ},.12,BrassTexture,cornice,8);
+        }
+        stone.tube({roofPeak,roofHigh,frontZ},{roofPeak,roofHigh,rearZ},
+                   .13,BrassTexture,cornice,8);
         // The eaves sit ON the full y=6 physical roof, not in midair.
         stone.box({x-.24,9.08,z-.24},{x+w+.24,9.29,z+d+.24},
                   RoofingTexture,roof);
@@ -511,6 +532,20 @@ void Game::makeFortressDetails(){
             hut.box({double(x),double(y),22.88},
                     {double(x)+3.55,double(y)+.27,23.18},Stone,{.46f,.45f,.42f});
     }
+    // Pitched slate-and-timber Nordic guardhouse roof over the existing
+    // solid attic, with supported end-wall roof timbers.
+    const Color deepSlate{.24f,.28f,.30f};
+    const double ox=14.1,ex=21.9,ridge=18.,roofFront=2.75,roofBack=10.25;
+    hut.quad({ox,11.50,roofFront},{ridge,15.60,roofFront},
+             {ridge,15.60,roofBack},{ox,11.50,roofBack},RoofingTexture,deepSlate);
+    hut.quad({ridge,15.60,roofFront},{ex,11.50,roofFront},
+             {ex,11.50,roofBack},{ridge,15.60,roofBack},RoofingTexture,deepSlate);
+    for(double endZ:{roofFront,roofBack}){
+        hut.tube({ox,11.50,endZ},{ridge,15.60,endZ},.16,Timber,oak,8);
+        hut.tube({ex,11.50,endZ},{ridge,15.60,endZ},.16,Timber,oak,8);
+    }
+    hut.tube({ridge,15.60,roofFront},{ridge,15.60,roofBack},
+             .12,BrassTexture,trim,8);
     // Each outpost is lit and ornamented differently at its ACTUAL gate.
     // District 1 enters from the east; district 2 enters from the south.
     // Keep the base roof, lookout decks and masonry shared to save memory.
@@ -1216,8 +1251,8 @@ void Game::previewFortress(const std::filesystem::path& path){
     for(int i=0;i<90;i++)updateGoblin(1./30.);
     draw(1280,720);
     renderer.screenshot(path.string()+"-west-gate.ppm");
-    feet=settlement::Fortress::point(15,12,6,*world.seed);
-    yaw=2.43;pitch=-.10;
+    feet=settlement::Fortress::point(18,23,4,*world.seed);
+    yaw=2.43;pitch=-.30;
     for(int i=0;i<90;i++)updateGoblin(1./30.);
     draw(1280,720);
     renderer.screenshot(path.string()+"-inner-keep.ppm");
