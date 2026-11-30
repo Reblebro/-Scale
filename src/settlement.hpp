@@ -255,14 +255,9 @@ struct Territories {
             xz.x+=signedNoise(mix(key^0x7e258abdu));
             xz.z+=signedNoise(mix(key^0x2f20d75au));
         }
-        const int x=int(std::floor(xz.x)),z=int(std::floor(xz.z));
-        TerrainRoof roof;
-        roof.elevation={{float(natural::surfaceHeight(x,z,seed)),
-            float(natural::surfaceHeight(x+1,z,seed)),
-            float(natural::surfaceHeight(x+1,z+1,seed)),
-            float(natural::surfaceHeight(x,z+1,seed))}};
-        const double high=roof.height(xz.x-x,xz.z-z);
-        return {xz.x,std::ceil(high/Fortress::cell+3.)*Fortress::cell,xz.z};
+        // A citadel is forty leaves wide. Sampling only its center could
+        // bury the uphill curtain wall even if the origin itself was clear.
+        return elevated(xz,seed,Fortress::width,Fortress::depth);
     }
     static Vec origin(int village,std::uint64_t seed,Vec focus=NoFocus){
         if(localRegion(focus)){
