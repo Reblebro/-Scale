@@ -21,6 +21,16 @@ class Controller {
     std::array<FingerContact,8> streamedFingers{};
     bool sawTouchEvent=false,sawButtonRelease=false,frameStarted=false;
     bool releaseEventAwaitingPolledState=false;
+    bool commandHeld=false,commandStarted=false,commandReleased=false;
+    double touchHoldSeconds=0;
+    float touchCursorX=.5f,touchCursorY=.5f;
+    int commandDirection=0;
+    void chooseCommand(float x,float y){
+        const float dx=x-originX,dy=originY-y;
+        if(std::hypot(dx,dy)<.11f)return;
+        const double angle=std::atan2(double(dy),double(dx));
+        commandDirection=(int(std::lround(angle*(3.0/3.141592653589793)))+6)%6;
+    }
     enum class Scope { None, Gameplay, Menu };
     Scope scope=Scope::None;
 public:
@@ -80,10 +90,17 @@ private:
         blocked=block;suppressClick=block;pendingClick=false;
         clickEvent=false;gesture=Swipe::None;lastStep=scrubEvent=touchCount=0;
         streamedFingers.fill({});
+        commandHeld=commandStarted=commandReleased=false;
+        touchHoldSeconds=0;commandDirection=0;
     }
     void scanTouch(int contacts,float x,float y){
         touchCount=contacts;
         if(contacts==0){
+            if(commandHeld){
+                commandHeld=false;commandReleased=true;
+                suppressClick=true;pendingClick=false;
+            }
+            touchHoldSeconds=0;
             if(pendingClick && !suppressClick)clickEvent=true;
             mode=Mode::Idle;dualMode=DualMode::Undecided;
             blocked=false;pendingClick=false;lastStep=0;
@@ -94,6 +111,8 @@ private:
             mode=Mode::Locked;blocked=suppressClick=true;pendingClick=false;return;
         }
         x/=contacts;y/=contacts;
+        touchCursorX=x;touchCursorY=y;
+        if(commandHeld){chooseCommand(x,y);return;}
         if(blocked)return; // A finished gesture requires a full finger release.
         if(contacts==1){
             if(mode==Mode::Two){
@@ -108,6 +127,7 @@ private:
                     gesture=dy<0?Swipe::Day:Swipe::Night;
                 if(gesture!=Swipe::None){
                     mode=Mode::Locked;blocked=suppressClick=true;pendingClick=false;
+                    touchHoldSeconds=0;
                 }
             }
         }else{
@@ -186,6 +206,7 @@ public:
     // rendered frame survives as one gesture instead of vanishing on release.
     void beginFrame(){
         frameStarted=true;gesture=Swipe::None;scrubEvent=0;clickEvent=false;
+        commandStarted=commandReleased=false;
         sawTouchEvent=false;sawButtonRelease=false;
     }
     void touchEvent(const SDL_ControllerTouchpadEvent& event){
@@ -243,5 +264,26 @@ public:
     int scrubSteps() const{return scrubEvent;}
     bool touchpadClicked() const{return clickEvent;}
     bool hasTouchSurface() const{return pad && SDL_GameControllerGetNumTouchpads(pad)>0;}
+    // Long hold takes priority only after a stationary finger has remained
+    // for 380 ms. Fast swipes still retain all their original bindings.
+    void updateTouchHold(double seconds){
+        if(scope!=Scope::Gameplay || touchCount!=1 || mode!=Mode::One ||
+           blocked || commandHeld){if(!commandHeld)touchHoldSeconds=0;return;}
+        if(std::hypot(touchCursorX-originX,touchCursorY-originY)>.09f){
+            touchHoldSeconds=0;return;
+        }
+        touchHoldSeconds+=std::clamp(seconds,0.0,.10);
+        if(touchHoldSeconds>=.38){
+            commandHeld=commandStarted=true;
+            suppressClick=true;pendingClick=false;
+            commandDirection=0;
+        }
+    }
+    bool commandWheelStarted() const{return commandStarted;}
+    bool commandWheelReleased() const{return commandReleased;}
+    int commandWheelDirection() const{return commandDirection;}
+    bool touchDown() const{return touchCount>0;}
+    float touchX() const{return touchCursorX;}
+    float touchY() const{return touchCursorY;}
     const GyroSample& gyroSample() const{return gyroReading;}
 };
