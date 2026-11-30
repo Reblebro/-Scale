@@ -9,6 +9,7 @@
 #include "expedition.hpp"
 #include "movement.hpp"
 #include "controls.hpp"
+#include "gamepad-bindings.hpp"
 #include "settlement.hpp"
 #include "goblin-rig.hpp"
 #include "atmosphere.hpp"
@@ -297,8 +298,9 @@ class Game {
     int settingsRow=0,pauseSelection=0;
     input::Bindings defaultBindings;
     input::Bindings* bindings=&defaultBindings;
-    int settingsPage{},bindingRow{},graphicsRow{};
-    bool bindingCapture{};
+    int settingsPage{},bindingRow{},gamepadRow{},controlTab{},graphicsRow{};
+    bool bindingCapture{},gamepadBindingCapture{};
+    gamepad::Bindings fallbackGamepadBindings{},*gamepadBindings=&fallbackGamepadBindings;
     bool toggleFullscreenFromMenu{};
     bool touchSurfaceConnected{},gyroSensorConnected{},gyroSensorSampling{};
     float menuMouseX=-1,menuMouseY=-1;
@@ -403,6 +405,7 @@ public:
     void shiftSolarTime(int halfHours);
     void button(int button,bool crouchOverride=false);
     void useBindings(input::Bindings& active){bindings=&active;}
+    void useGamepadBindings(gamepad::Bindings& active){gamepadBindings=&active;}
     void setTouchpadAvailable(bool available){touchSurfaceConnected=available;}
     void setGyroStatus(bool available,bool sampling){
         gyroSensorConnected=available;gyroSensorSampling=sampling;
@@ -423,7 +426,9 @@ public:
     void rotateInspection(double dx,double dy);
     void applyGyroAim(double yawDelta,double pitchDelta);
     void setNorthTouchCursor(bool down,float x,float y);
-    bool remapping() const {return bindingCapture;}
+    bool remapping() const {return bindingCapture || gamepadBindingCapture;}
+    bool controllerRemapping() const{return gamepadBindingCapture;}
+    void bindGamepadInput(int physical);
     bool navigating() const {return paused || inventory || crafting || materials || electrical || map || machineConsole || northTerminal || commandWheelOpenFlag || objectInspection;}
     void bindInput(int physical);
     void settingsClick(float x,float y,int width,int height);
