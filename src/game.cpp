@@ -502,6 +502,11 @@ void Game::focus() {
         if(dot(offset,offset)<(reach+2)*(reach+2))consider(cell,device);
     }
 }
+void Game::notePlayerTerrainEdit(Vec point){
+    lastPlayerTerrainAt=std::chrono::steady_clock::now();
+    lastPlayerTerrainPoint=point;
+    lastPlayerTerrainRevision=world.revision();
+}
 bool Game::shovel(int id,bool deposit){
     const int tier=level<0?precision:realmTier();
     if(!sculptable(id))return false;
@@ -533,6 +538,7 @@ bool Game::shovel(int id,bool deposit){
     const auto moved=level<0?world.wholeStroke(point,tier,material,deposit,budget,allowed,normal):
         layer(family,level).shovel(point,tier,material,deposit,budget,player,normal);
     if(moved){
+        if(level<0)notePlayerTerrainEdit(point);
         bag[material]+=deposit?-moved:moved;
         const bool broke=!deposit && level<0 && requiresPick(id) && !bag[IronPick] && bag[Pick] && --pickUses<=0;
         if(broke)bag[Pick]=0;
@@ -613,6 +619,7 @@ void Game::collect(bool exact) {
     }
     const auto removed=-world.apply({level,cell,Air});
     if(removed>0){
+        notePlayerTerrainEdit(camera()+viewDirection(yaw,pitch)*target->distance);
         const int item=harvestMaterial(id);
         const bool broken=!bag[IronPick] && bag[Pick] && --pickUses<=0;
         if(broken)bag[Pick]=0;
@@ -685,6 +692,7 @@ void Game::place(bool exact) {
     const Vec lo=cell.v()*size,hi=lo+Vec{size,size,size};
     if(World::playerBox(feet,body(),hullHeight()).intersects({lo,hi}))return;
     if(world.apply({level,cell,id})>0){
+        notePlayerTerrainEdit(lo+Vec{size*.5,size*.5,size*.5});
         bag[id]-=FullBlock;
         message(std::string("Placed ")+materialName(id)+"  "+meters(size));
     }
@@ -1733,8 +1741,11 @@ void Game::finerMesh(const World& matter,DetailMesh& mesh,Bounds area,int level,
     const Cell outer=area.hi-area.lo+Cell{2,2,2};
     const Cell padding=area.lo-Cell{1,1,1};
     TerrainFaces faces({{},area.hi-area.lo});
-    struct RenderCell {std::uint8_t material;bool exact;};
-    std::vector<RenderCell> samples(std::size_t(outer.x)*outer.y*outer.z);
+    using RenderCell=DetailMesh::RenderCell;
+    auto& samples=mesh.scratch;
+    // Reuse allocation across strokes, but clear every occupancy flag
+    // so removed blocks never leave stale voxel silhouettes.
+    samples.assign(std::size_t(outer.x)*outer.y*outer.z,RenderCell{});
     const auto at=[&](Cell cell)->RenderCell& {
         const Cell p=cell-padding;
         return samples[(std::size_t(p.z)*outer.y+p.y)*outer.x+p.x];
@@ -1825,8 +1836,17 @@ int Game::prepareMatterDetails(const World& matter,std::array<DetailMesh,FineDep
             // the SAME cached bounds for 90ms, without delaying physical voxel
             // edits or collision. Movement/new geometry still builds promptly.
             const auto now=std::chrono::steady_clock::now();
+            const bool recentPlayerEdit=modernWorld && level<0 &&
+                lastPlayerTerrainRevision &&
+                matter.revision()>=lastPlayerTerrainRevision &&
+                now-lastPlayerTerrainAt<std::chrono::milliseconds(350) &&
+                desired.contains(floorCell(lastPlayerTerrainPoint*subdivisions(i+1)));
+            // Preserve the 90ms builder limit, but let the local area of a
+            // player mining or placing receive visibly quicker updates.
+            // The existing one-mesh-per-frame rebuild budget still applies.
+            const auto interval=std::chrono::milliseconds(recentPlayerEdit?32:90);
             const bool defer=modernWorld && level<0 && cache.valid && !moved &&
-                now-cache.lastUpload<std::chrono::milliseconds(90);
+                now-cache.lastUpload<interval;
             if(!defer){
                 // Keep the coarser mesh until the new detail mesh is ready.
                 if(limit==0)return i;
