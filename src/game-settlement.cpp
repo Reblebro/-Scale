@@ -3,6 +3,7 @@
 #include "game.hpp"
 #include "natural-world.hpp"
 #include "lantern-art.hpp"
+#include "goblin-city-surface.hpp"
 
 double Game::goblinScale() const{
     return settlement::GuardScale*(level<0 && modernWorld?settlement::Fortress::cell:1.0);
@@ -378,6 +379,18 @@ void Game::makeFortressDetails(){
                         k==1?bronze:Color{.47f,.38f,.28f},5,6);
         }
     }
+    // Static shared textured stone, slate roofs and exposed timber joinery.
+    // No independent runtime generation or additional world edits.
+    goblincityart::fortressWalls(stone);
+    goblincityart::keepFacades(stone);
+    for(const auto& house:settlement::Fortress::cityHouses){
+        goblincityart::houseTimbers(stone,house);
+        const double x=double(house.x),z=double(house.z),w=double(house.width),
+                     d=double(house.depth);
+        goblincityart::roofShingles(stone,x-.27,x+w*.5,x+w+.27,
+                                   z-.26,z+d+.26,10.45,13.80,
+                                   house.forge?37:83);
+    }
     fortressTrim.upload(stone);
     fortressFlames.upload(light);
     // Four goblin factions need legible individual silhouettes and colors,
@@ -551,6 +564,11 @@ void Game::makeFortressDetails(){
     // Keep the base roof, lookout decks and masonry shared to save memory.
     for(int variant=0;variant<2;++variant){
         Geometry art=hut,flames=torch;
+        // The two outpost gate orientations have different solid walls.
+        // Skin only physical masonry: neither exterior gate is covered.
+        goblincityart::outpostWalls(art,variant+1);
+        goblincityart::roofShingles(art,14.1,18.,21.9,2.75,10.25,
+                                   11.50,15.60,107+variant*19);
         const bool east=variant==0;
         const Color darkWood{.23f,.15f,.09f},blackIron{.16f,.17f,.19f};
         const Color clan=east?Color{.53f,.19f,.10f}:Color{.37f,.25f,.55f};
@@ -1256,6 +1274,11 @@ void Game::previewFortress(const std::filesystem::path& path){
     for(int i=0;i<90;i++)updateGoblin(1./30.);
     draw(1280,720);
     renderer.screenshot(path.string()+"-inner-keep.ppm");
+    // Test surface detail at player height instead of only flying overhead.
+    feet=settlement::Fortress::point(10,2.8,17,*world.seed);
+    yaw=.77;pitch=.20;
+    draw(1280,720);
+    renderer.screenshot(path.string()+"-street.ppm");
     feet=settlement::Territories::point(1,58,11,11,*world.seed,territoryFocus);
     yaw=-Pi/2;pitch=-.17;
     for(int i=0;i<60;i++)updateGoblin(1./30.);
