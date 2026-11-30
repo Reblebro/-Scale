@@ -2765,8 +2765,11 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
     if(northTerminal){
         const float w=560*s,h=333*s,x=(width-w)/2,y=(height-h)/2;
         if(hit(x+20*s,y+61*s,w-40*s,212*s)){
-            northShopRow=std::clamp(int((mouseY-y-61*s)/(53*s)),0,3);
-            purchaseNorth();
+            const int chosen=std::clamp(int((mouseY-y-61*s)/(53*s)),0,3);
+            // A new hover/focus should not spend resources on the first click.
+            // A second click on the focused offer confirms the purchase.
+            if(chosen==northShopRow)purchaseNorth();
+            else northShopRow=chosen;
         }else if(hit(x+20*s,y+286*s,w-40*s,31*s))northTerminal=false;
         return;
     }
