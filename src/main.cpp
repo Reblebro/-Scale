@@ -709,6 +709,11 @@ int main(int argc,char* argv[]) {
                                 if(game->consumeFullscreenMenuToggle())gameInput(platform::F11);
                             }
                         }
+                    }else if(game && (game->commandWheelOpen() || game->inspectingObject())){
+                        // Thumb-button mappings stay active inside their
+                        // overlays even after normal mouse capture is released.
+                        const int mapped=bindings.logical(code);
+                        if(mapped==platform::T || mapped==platform::K)game->key(mapped);
                     }else if(captured)gameInput(bindings.logical(code));
                     break;
                 }
