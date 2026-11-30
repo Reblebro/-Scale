@@ -17,7 +17,7 @@ void footing(World& world,Cell bottom,int limit=96){
     for(int n=0;n<limit;++n){
         const Cell cell=bottom-Cell{0,n,0};
         if(world.sample(FineDepth,cell).solid())break;
-        world.apply({FineDepth,cell,Stone},false);
+        world.apply({FineDepth,cell,Stone,{},true},false);
     }
 }
 int roadPaving(int step,int lane){
@@ -43,8 +43,9 @@ void Fortress::install(World& world,std::uint64_t seed){
         // Clear trunks and sloping earth from the gate openings and rooms.
         // This site is authored in fine matter; every doorway must be real
         // navigable air even when a tree overlaps the seed-specific location.
-        if(world.sample(FineDepth,pos).id==id)continue;
-        if(world.apply({FineDepth,pos,id},false))++built;
+        if(world.sample(FineDepth,pos).id==id &&
+           (id==Air || world.architectural({pos,FineDepth,id})))continue;
+        if(world.apply({FineDepth,pos,id,{},id!=Air},false))++built;
     }
     (void)built;
 }
@@ -61,8 +62,9 @@ void Territories::installVillage(World& world,std::uint64_t seed,int village,Vec
         const int material=y<0?Stone:major?Fortress::material(x,y,z):villageMaterial(village,x,y,z);
         const Cell pos=start+Cell{x,y,z};
         if(y==-4)footing(world,pos-Cell{0,1,0});
-        if(world.sample(FineDepth,pos).id!=material)
-            world.apply({FineDepth,pos,material},false);
+        if(world.sample(FineDepth,pos).id!=material ||
+           (material!=Air && !world.architectural({pos,FineDepth,material})))
+            world.apply({FineDepth,pos,material,{},material!=Air},false);
     }
 }
 void Territories::installRoad(World& world,std::uint64_t seed,int village,Vec focus){
@@ -99,8 +101,9 @@ bool Territories::installVillageSlice(World& world,std::uint64_t seed,int villag
         const int material=y<0?Stone:major?Fortress::material(x,y,z):villageMaterial(village,x,y,z);
         const Cell pos=start+Cell{x,y,z};
         if(y==-4)footing(world,pos-Cell{0,1,0});
-        if(world.sample(FineDepth,pos).id!=material)
-            world.apply({FineDepth,pos,material},false);
+        if(world.sample(FineDepth,pos).id!=material ||
+           (material!=Air && !world.architectural({pos,FineDepth,material})))
+            world.apply({FineDepth,pos,material,{},material!=Air},false);
     }
     return cursor>=total;
 }
@@ -133,8 +136,9 @@ bool Territories::installRoadSlice(World& world,std::uint64_t seed,int village,V
         const Cell foundation{cell.x,cell.y-1,cell.z};
         footing(world,foundation);
         const int paving=roadPaving(step,width);
-        if(world.sample(FineDepth,cell).id!=paving)
-            world.apply({FineDepth,cell,paving},false);
+        if(world.sample(FineDepth,cell).id!=paving ||
+           !world.architectural({cell,FineDepth,paving}))
+            world.apply({FineDepth,cell,paving,{},true},false);
         // Headroom is part of the physical road: no foliage fragments or
         // buried soil may survive inside a traveller's three-cell corridor.
         for(int dy=1;dy<=3;dy++){
@@ -150,7 +154,7 @@ bool Territories::installRoadSlice(World& world,std::uint64_t seed,int village,V
             footing(world,base-Cell{0,1,0});
             for(int rise=0;rise<3;++rise)
                 world.apply({FineDepth,base+Cell{0,rise,0},
-                             rise==2?Quartz:rise==1?Timber:Stone},false);
+                             rise==2?Quartz:rise==1?Timber:Stone,{},true},false);
         }
     }
     return cursor>=total;
