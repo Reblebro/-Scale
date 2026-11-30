@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 
 struct SDL_GameController {};
 struct SDL_Joystick {};
@@ -10,6 +11,9 @@ static SDL_Joystick joystick;
 static bool connected=true,touchSupported=true;
 static Uint8 buttons[21]{};
 static std::int16_t axes[6]{};
+static bool gyroPresent=true,gyroEnabled=false,gyroError=false,gyroEnableError=false;
+static float gyroValues[3]{.20f,-.30f,.40f};
+static int gyroReadCalls=0,gyroEnableCalls=0,gyroDisableCalls=0;
 static struct Finger { bool down=false; float x=0,y=0; } fingers[3];
 extern "C" {
 int SDL_InitSubSystem(Uint32){return 0;}
@@ -22,6 +26,19 @@ std::int32_t SDL_JoystickInstanceID(SDL_Joystick*){return 42;}
 int SDL_GameControllerGetAttached(SDL_GameController*){return connected;}
 std::int16_t SDL_GameControllerGetAxis(SDL_GameController*,int i){return axes[i];}
 Uint8 SDL_GameControllerGetButton(SDL_GameController*,int i){return i>=0&&i<21?buttons[i]:0;}
+int SDL_GameControllerHasSensor(SDL_GameController*,int type){return type==platform::SensorGyro && gyroPresent;}
+int SDL_GameControllerSetSensorEnabled(SDL_GameController*,int type,int enabled){
+    if(type!=platform::SensorGyro || !gyroPresent || (enabled && gyroEnableError))return -1;
+    gyroEnabled=enabled!=0;
+    if(enabled)++gyroEnableCalls;else ++gyroDisableCalls;
+    return 0;
+}
+int SDL_GameControllerGetSensorData(SDL_GameController*,int type,float* rates,int count){
+    ++gyroReadCalls;
+    if(type!=platform::SensorGyro || !gyroEnabled || gyroError || count!=3)return -1;
+    for(int i=0;i<3;++i)rates[i]=gyroValues[i];
+    return 0;
+}
 int SDL_GameControllerGetNumTouchpads(SDL_GameController*){return touchSupported?1:0;}
 int SDL_GameControllerGetNumTouchpadFingers(SDL_GameController*,int){return 3;}
 int SDL_GameControllerGetTouchpadFinger(SDL_GameController*,int,int i,Uint8* down,float* x,float* y,float* pressure){
@@ -143,5 +160,44 @@ int main(){
     pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.5f,.3f));
     pad.sample(false,false,true);
     assert(pad.swipe()==Swipe::None);
-    std::cout<<"PASS DualSense snapshots, SDL events, fast swipes, menu, focus, click and hotplug\n";
+    // Passive gyro support: SDL reports angular rate but nothing moves the
+    // game camera or fires the weapon. The snapshot is read-only.
+    auto gyro=pad.gyroSample();
+    assert(gyro.available && gyro.enabled && gyro.valid);
+    assert(gyro.radiansPerSecond[0]==.20f);
+    assert(gyro.radiansPerSecond[1]==-.30f);
+    assert(gyro.radiansPerSecond[2]==.40f);
+    const int enabledBeforeFocus=gyroEnableCalls;
+    pad.sample(false,true);
+    gyro=pad.gyroSample();
+    assert(gyro.available && !gyro.enabled && !gyro.valid && !gyroEnabled);
+    assert(gyro.radiansPerSecond==std::array<float,3>{});
+    assert(gyroDisableCalls>=1);
+    pad.sample(true,true);
+    assert(pad.gyroSample().valid && gyroEnableCalls>enabledBeforeFocus);
+    gyroValues[0]=std::numeric_limits<float>::quiet_NaN();
+    pad.sample(true,true);
+    assert(!pad.gyroSample().valid);
+    assert(pad.gyroSample().radiansPerSecond==std::array<float,3>{});
+    gyroValues[0]=.7f;
+    gyroError=true;pad.sample(true,true);
+    assert(pad.gyroSample().available && !pad.gyroSample().valid);
+    gyroError=false;pad.sample(true,true);
+    assert(pad.gyroSample().valid && pad.gyroSample().radiansPerSecond[0]==.7f);
+    // Reconnect to a device whose SDL mapping does not expose a gyro.
+    connected=false;pad.reconnect();pad.sample(true,true);
+    assert(!pad.gyroSample().available && !pad.gyroSample().valid);
+    gyroPresent=false;connected=true;pad.reconnect();
+    const int gyroReadsBeforeNoSensor=gyroReadCalls;
+    pad.sample(true,true);
+    assert(!pad.gyroSample().available && !pad.gyroSample().enabled &&
+           !pad.gyroSample().valid && gyroReadCalls==gyroReadsBeforeNoSensor);
+    // Failure enabling a previously discovered sensor stays nonintrusive.
+    connected=false;pad.reconnect();gyroPresent=true;gyroEnableError=true;
+    connected=true;pad.reconnect();pad.sample(true,true);
+    assert(pad.gyroSample().available && !pad.gyroSample().enabled &&
+           !pad.gyroSample().valid);
+    gyroEnableError=false;pad.sample(true,true);
+    assert(pad.gyroSample().enabled && pad.gyroSample().valid);
+    std::cout<<"PASS DualSense snapshots, SDL events, and passive unmapped gyro lifecycle\\n";
 }
