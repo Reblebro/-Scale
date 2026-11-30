@@ -61,6 +61,15 @@ class FortressArtTests(unittest.TestCase):
         self.assertIn('cursor=sample*phases+96;',road)
         self.assertIn('cursor=sample*phases+196;',road)
 
+    def test_city_patrol_goals_respect_new_building_collisions(self):
+        self.assertIn('static bool walkableCityCell(int x,int z)',self.structure)
+        self.assertIn('static Vec patrolTarget(Vec requested,Vec anchor)',self.structure)
+        self.assertIn('const bool sourceInside=inside(f),goalInside=inside(t);',self.structure)
+        self.assertIn('return point(outsideDoor.x,1,outsideDoor.z,seed);',self.structure)
+        self.assertIn('settlement::Fortress::patrolTarget(',self.art)
+        self.assertIn('const bool guildWalk=',self.structure)
+        self.assertIn('const bool forgeWalk=',self.structure)
+
     def test_ready_roads_share_build_budget_in_every_batch(self):
         begin=self.art.index('void Game::updateMicroDistrict()')
         end=self.art.index('void Game::updateGoblin(',begin)
