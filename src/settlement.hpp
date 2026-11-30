@@ -115,7 +115,9 @@ struct Fortress {
         if(wall){
             if(entry){
                 if(y<=6)return Air;
-                if(y==7)return (x+z)%3==0?Clay:Stone;
+                // A six-high passage needs a THREE-course solid arch head;
+                // the old single course at y=7 left floating battlements.
+                if(y<=9)return y==7 && (x+z)%3==0?Clay:Stone;
             }else if(y<=9){
                 if(y==4 && ((x+z)%11==0))return Clay;
                 return (y==8 && (x+z)%6==0)?Timber:Stone;
@@ -135,7 +137,7 @@ struct Fortress {
             }
             if(y==12)return Stone;
             if(y==13 && ((x+z)%2==0))return Stone;
-            if(y==14 && ring && ((x+z)%3==0))return Stone;
+            if(y==14 && ring && ((x+z)%6==0))return Stone;
         }
         // Two-level stone keep with projecting corner piers, a reachable
         // western entry, mullioned windows, and a tiered dark roof.
@@ -381,9 +383,11 @@ struct Territories {
         if(wall){
             if(gate && y<=4)return Air;
             if(y<=5)return (x+z+y)%9==0?Clay:Stone;
-            if(y==6 && ((x+z)%3==0 || gate))return Stone;
-            if(y==7 && (x+2*z)%4==0)return Stone;
-            if(y==8 && (x+z)%13==0)return Timber;
+            // Continuous crown courses support individually spaced merlons
+            // and timber caps, including the span above each open gateway.
+            if(y==6)return Stone;
+            if(y==7 && (x+z)%3==0)return Stone;
+            if(y==8 && (x+z)%6==0)return Timber;
         }
         // Two raised lookout platforms with buttressed legs, roof caps,
         // timber handrails and staggered merlons. Center stays hollow.
