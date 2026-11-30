@@ -93,17 +93,22 @@ bool Territories::installVillageSlice(World& world,std::uint64_t seed,int villag
     const int h=major?Fortress::height:13;
     const std::size_t rows=std::size_t(h+4);
     const std::size_t total=std::size_t(d)*w*rows;
-    const std::size_t end=std::min(total,cursor+std::max<std::size_t>(1,maxCells));
-    for(;cursor<end;++cursor){
+    ConstructionBudget budget(maxCells);
+    // Previously every already-empty air voxel spent one of only 4-8 cells
+    // available to this stage per scheduler batch. Cap writes separately from
+    // no-op scans; keep the cursor in the exact same deterministic order.
+    while(cursor<total && budget.hasCapacity()){
         const int y=int(cursor%rows)-4;
         const std::size_t column=cursor/rows;
         const int x=int(column%w),z=int(column/w);
         const int material=y<0?Stone:major?Fortress::material(x,y,z):villageMaterial(village,x,y,z);
         const Cell pos=start+Cell{x,y,z};
         if(y==-4)footing(world,pos-Cell{0,1,0});
-        if(world.sample(FineDepth,pos).id!=material ||
-           (material!=Air && !world.architectural({pos,FineDepth,material})))
-            world.apply({FineDepth,pos,material,{},material!=Air},false);
+        const bool needsEdit=world.sample(FineDepth,pos).id!=material ||
+            (material!=Air && !world.architectural({pos,FineDepth,material}));
+        if(needsEdit)world.apply({FineDepth,pos,material,{},material!=Air},false);
+        budget.visit(needsEdit);
+        ++cursor;
     }
     return cursor>=total;
 }
