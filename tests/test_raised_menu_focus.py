@@ -37,6 +37,14 @@ class RaisedMenuFocusTests(unittest.TestCase):
         self.assertIn("if(chosen)renderer.rect(l.x+23*s",world)
         self.assertIn('renderer.text(l.x+l.w-113*s,top+27*s+lift,"A / ENTER"',world)
 
+    def test_settings_display_values_as_visual_meters(self):
+        game=read("src/game.cpp")
+        self.assertIn("const std::array<float,7> meter={",game)
+        self.assertIn("const float barX=x+w-141*s,barY=top+17*s+lift;",game)
+        self.assertIn("97*s*meter[i]",game)
+        self.assertIn("gyroAimEnabled?1.f:0.f",game)
+        self.assertIn("gyroInspectEnabled?1.f:0.f",game)
+
     def test_controls_tabs_do_not_overlap_title_or_row_hitboxes(self):
         game=read("src/game.cpp")
         self.assertIn("y+54*s,275*s,30*s",game)
