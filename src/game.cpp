@@ -2429,7 +2429,9 @@ void Game::drawCraft(float s){
                       selected?goldInk:eligible?menuInk:menuMuted,0.67f*s);
     }
     renderer.line(x+20*s,y+h-50*s,w-40*s,1,rule);
-    renderer.text(x+25*s,y+h-39*s,"ENTER  Craft        ESC  Close",menuInk,0.82f*s);
+    renderer.text(x+25*s,y+h-39*s,
+                  "L STICK / D-PAD Browse    A / ENTER Craft    B / ESC Back",
+                  menuInk,.72f*s);
     if(available.size()>15){
         const float bar=405*s*15/available.size();
         const float at=86*s+405*s*first/available.size();
@@ -2456,7 +2458,9 @@ void Game::drawMaterials(float s){
                       selected?goldInk:bag[id]?menuInk:menuMuted,0.78f*s);
     }
     renderer.line(x+21*s,y+h-49*s,w-42*s,1,rule);
-    renderer.text(x+21*s,y+h-39*s,"ARROWS  Move      ENTER  Select      H / ESC  Close",menuMuted,0.79f*s);
+    renderer.text(x+21*s,y+h-39*s,
+                  "L STICK / D-PAD Move    A / ENTER Select    B / ESC Back",
+                  menuMuted,.70f*s);
 }
 void Game::drawMap(float s){
     const float w=390*s,h=414*s,ax=(fieldWidth-w)*0.5f,ay=(fieldHeight-h)*0.5f;
@@ -2835,7 +2839,9 @@ void Game::drawSettings(float s){
                           selected?creamInk:menuInk,.83f*s);
             renderer.text(x+635*s,row+5*s+lift,">",selected?goldInk:menuMuted,.9f*s);
         }
-        renderer.text(x+25*s,y+476*s,"UP/DOWN select   LEFT/RIGHT change   ESC Back",menuMuted,.78f*s);
+        renderer.text(x+25*s,y+476*s,
+                      "L STICK / D-PAD Select   LEFT/RIGHT Adjust   B / ESC Back",
+                      menuMuted,.72f*s);
         renderer.text(x+25*s,y+503*s,"1 Low  2 Standard  3 High  4 Ultra",menuMuted,.78f*s);
         renderer.text(x+25*s,y+530*s,graphicsRow==18?"API selection requires restart; DX11/12 use GL fallback":"BACKSPACE Restore defaults | Click to reset",menuMuted,.72f*s);
         if(renderer.postprocessingUnavailable())
@@ -2950,7 +2956,7 @@ void Game::drawCommandWheel(float s){
     }
     renderer.text(cx-156*s,cy+183*s,
                   commandWheelIndex<0?"CENTER = CANCEL    SLIDE TO SELECT":
-                  "RELEASE PAD / ENTER SELECT     ESC CANCEL",
+                  "RELEASE PAD / A / ENTER SELECT    B / ESC CANCEL",
                   menuMuted,.7f*s);
 }
 void Game::drawInspectionHud(float s){
@@ -2992,7 +2998,9 @@ void Game::drawNorthTerminal(float s){
     renderer.text(x+25*s,y+276*s,"In inventory: "+std::to_string(bag[Iron]/FullBlock)+" Iron  "+
         std::to_string(bag[Copper]/FullBlock)+" Copper  "+std::to_string(bag[Quartz]/FullBlock)+" Quartz",
         menuMuted,.74f*s);
-    renderer.text(x+25*s,y+302*s,"UP/DOWN select    ENTER buy    ESC back",menuInk,.79f*s);
+    renderer.text(x+25*s,y+302*s,
+                  "L STICK / D-PAD Select    A / ENTER Buy    B / ESC Back",
+                  menuInk,.68f*s);
     if(northTouchCursor){
         const float px=x+(28+northTouchX*500)*s,py=y+(61+northTouchY*212)*s;
         renderer.rect(px-6*s,py-1*s,13*s,3*s,{.94f,.59f,1.f,.96f});
