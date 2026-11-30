@@ -282,7 +282,7 @@ class Game {
     double yaw=Pi,pitch=-0.16,zoom{},goalZoom{},playTime{},fileTimer{};
     double solarClock=solarcycle::InitialClock;
     mobility::Vertical vertical;
-    int precision{},lesson{},recipe{},selected{},picker{},northShopRow{};
+    int precision{},lesson{},recipe{},selected{},picker{},northShopRow{},inventoryFocus{};
     bool grounded{},built{},wired{},crawled{},paused{},crafting{},materials{},electrical{},map{},night{},debug{},northTerminal{};
     bool commandWheelOpenFlag=false,objectInspection=false,inspectionRifle=false;
     int commandWheelIndex=0,inspectionMaterial=Stone;
