@@ -630,9 +630,14 @@ void Game::drawGoblinVillage(const View& view){
     if(level<0 && world.seed && zoom>=FineDepth-2 &&
        settlement::Territories::near(view.camera,activeGoblinVillage,*world.seed,150,territoryFocus)){
         const Vec origin=settlement::Territories::origin(activeGoblinVillage,*world.seed,territoryFocus);
-        const bool capital=settlement::Territories::district(activeGoblinVillage)==0;
-        renderer.draw(capital?fortressTrim:hamletTrim,origin,settlement::Fortress::cell);
-        renderer.draw(capital?fortressFlames:hamletFlames,origin,settlement::Fortress::cell,0,nullptr,1.65f);
+        const int district=settlement::Territories::district(activeGoblinVillage);
+        const bool capital=district==0;
+        const int variant=std::clamp(district-1,0,1);
+        // Each mesh respects that outpost's physical doorway orientation.
+        const Mesh& masonry=capital?fortressTrim:hamletTrim[variant];
+        const Mesh& fire=capital?fortressFlames:hamletFlames[variant];
+        renderer.draw(masonry,origin,settlement::Fortress::cell);
+        renderer.draw(fire,origin,settlement::Fortress::cell,0,nullptr,1.65f);
     }
     auto& primary=goblin();const Vec chest=guardChest();
     const double factor=goblinScale()/settlement::GuardScale;
