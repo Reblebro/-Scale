@@ -2685,7 +2685,9 @@ void Game::menuScroll(int steps){
 
 void Game::drawSettings(float s){
     const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?468:settingsPage==3?570:550)*s,x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
-    menuFrame(renderer,x,y,w,h,s,settingsPage==1?"Settings":settingsPage==3?"Graphics":"Keybinds");
+    const std::string heading=settingsPage==1?"Settings":settingsPage==3?"Graphics":
+        "Keybinds: "+std::string(input::category(input::actions[bindingRow].first));
+    menuFrame(renderer,x,y,w,h,s,heading);
     renderer.text(x+w-124*s,y+13*s,"[ ESC Back ]",menuMuted,0.72f*s);
     if(settingsPage==3){
         constexpr std::array<const char*,GraphicsOptions::Count> names={"3D resolution / supersampling","Antialiasing","Bloom","Canopy shadows","God rays","Render distance","Microscopic texture detail","Foliage sprigs","VSync","FPS limit","Ambient occlusion","Shadow distance","Anisotropic filtering","Shadow filtering","Filmic tone mapping","Exposure (filmic)","Bloom threshold","Bloom quality","Rendering API (on restart)"};
@@ -2744,8 +2746,8 @@ void Game::drawSettings(float s){
         renderer.text(x+367*s,row+3*s,selected && bindingCapture?"Press a key or button":keyName(input::actions[i].first),
             selected?creamInk:menuMuted,0.83f*s);
     }
-    renderer.text(x+25*s,y+470*s,"Click an action or use UP/DOWN and ENTER",menuMuted,0.80f*s);
-    renderer.text(x+25*s,y+501*s,"BACKSPACE  Reset defaults       ESC  Back",menuMuted,0.80f*s);
+    renderer.text(x+25*s,y+470*s,"ENTER / CLICK  Rebind  |  Used keys swap",menuMuted,0.80f*s);
+    renderer.text(x+25*s,y+501*s,"BACKSPACE  Defaults     ESC  Back / cancel",menuMuted,0.80f*s);
     if(statusTime>0 && (status=="Could not save controls" || status=="Choose a key or mouse button for a held action" || status=="G is reserved for loot rolls"))renderer.text(x+25*s,y+522*s,status,menuAccent,0.75f*s);
 }
 
