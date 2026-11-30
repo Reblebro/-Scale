@@ -185,6 +185,7 @@ class Game {
     std::array<std::uint64_t,settlement::Territories::VillageCount> cityMasonryEdits{};
     std::size_t cityObservedEditCount{};
     Vec cityObservedFocus=settlement::Territories::NoFocus;
+    std::uint64_t cityObservedSeed{};
     bool cityFocusInitialized=false;
     void trackCityMasonryEdits();
     // Tiny heraldry meshes are faction-specific; do not replicate the much
