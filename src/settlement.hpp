@@ -106,6 +106,41 @@ struct Fortress {
         }
         return false;
     }
+    // The first permanent goblin-city district grows INSIDE the citadel's
+    // original footprint. It adds real, collidable buildings without another
+    // terrain pass or any extra synchronous voxel placements.
+    struct CityHouse {int x,z,width,depth;bool doorNorth,forge;};
+    static constexpr std::array<CityHouse,2> cityHouses{{
+        {15,5,7,7,true,true},   // stone forge by the southern inner yard
+        {10,23,6,7,false,false} // timber guildhall facing the northern plaza
+    }};
+    static constexpr bool cityHouseContains(CityHouse h,int x,int z){
+        return x>=h.x && x<h.x+h.width && z>=h.z && z<h.z+h.depth;
+    }
+    static constexpr int cityHouseMaterial(CityHouse h,int x,int y,int z){
+        const int rx=x-h.x,rz=z-h.z;
+        const bool edge=rx==0||rx==h.width-1||rz==0||rz==h.depth-1;
+        const bool door=(rx==h.width/2-1||rx==h.width/2) &&
+                        (h.doorNorth?rz==h.depth-1:rz==0);
+        if(edge && y<=5){
+            // Wide, actually traversable entrances; a decorative door mesh
+            // must never replace a physical opening.
+            if(door && y<=3)return Air;
+            if(y==3 && (rx==0||rx==h.width-1) && rz==h.depth/2)return Air;
+            if(y==5)return Timber;
+            return y==2&&(x+z)%4==0?Clay:Stone;
+        }
+        if(y==6)return Timber; // continuous ceiling supports the roof
+        if(y==7 && rx>=1&&rx<h.width-1 && rz>=1&&rz<h.depth-1)
+            return h.forge?Clay:Timber;
+        if(h.forge && rx==h.width-2 && rz==2 && y>=8&&y<=10)
+            return Stone; // flue attached to the actual y=7 roof
+        if(y==8 && rx==h.width/2 && rz>=2 && rz<h.depth-2)return Timber;
+        // A wall-mounted furnace rather than a loose obstruction in the aisle.
+        if(h.forge && rx==1 && rz>=2&&rz<=3 && y==1)return Stone;
+        if(h.forge && rx==1 && rz==2 && y==2)return Quartz;
+        return Air;
+    }
     static int material(int x,int y,int z){
         if(x<0 || x>=width || z<0 || z>=depth || y<0 || y>=height)return Air;
         // Individually laid courtyard stones and a contrasting central road.
@@ -162,6 +197,8 @@ struct Fortress {
             if(y==14 && x>=29 && x<=32 && z>=13 && z<=21)return Clay;
             if((x==27||x==34) && (z==10||z==24) && y<=12)return Stone;
         }
+        for(const auto& house:cityHouses)if(cityHouseContains(house,x,z))
+            return cityHouseMaterial(house,x,y,z);
         // Pillared covered walkways and iron-bearing ornament at the gate.
         if((x==11||x==14||x==18) && (z==5||z==28)){
             if(y<=4)return (y==4)?Clay:Timber;
