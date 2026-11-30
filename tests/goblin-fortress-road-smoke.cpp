@@ -45,6 +45,57 @@ int main(){
                     assert(Territories::villageMaterial(village,x,y,z)==Air);
         }
     }
+    // Both outpost layouts must be internally navigable, not just visually
+    // ornate. Their old watchtower "embrasures" were one leaf high, leaving
+    // sealed tower rooms. The south-gate type also had a trapped service alley.
+    constexpr int ow=Territories::outpostWidth,od=Territories::outpostDepth;
+    for(int district=1;district<=2;++district){
+        const auto openCell=[&](int x,int z){
+            if(x<2 || x>=ow-2 || z<2 || z>=od-2)return false;
+            if(Territories::villageMaterial(district,x,0,z)==Air)return false;
+            for(int y=1;y<=3;++y)
+                if(Territories::villageMaterial(district,x,y,z)!=Air)return false;
+            return true;
+        };
+        const int sx=district==1?21:11,sz=district==1?11:2;
+        assert(openCell(sx,sz));
+        std::array<std::array<bool,od>,ow> visited{};
+        std::queue<std::pair<int,int>> pending;
+        pending.push({sx,sz});
+        visited[sx][sz]=true;
+        std::size_t connected=0,walkable=0;
+        while(!pending.empty()){
+            const auto [x,z]=pending.front();pending.pop();++connected;
+            for(const auto [dx,dz]:{std::pair{1,0},std::pair{-1,0},
+                                    std::pair{0,1},std::pair{0,-1}}){
+                const int nx=x+dx,nz=z+dz;
+                if(nx<0 || nx>=ow || nz<0 || nz>=od || visited[nx][nz] ||
+                   !openCell(nx,nz))continue;
+                visited[nx][nz]=true;pending.push({nx,nz});
+            }
+        }
+        for(int x=2;x<ow-2;++x)for(int z=2;z<od-2;++z)
+            if(openCell(x,z)){++walkable;assert(visited[x][z]);}
+        assert(connected==walkable && walkable>290);
+        assert(visited[5][17] && visited[18][17]); // both guardrooms
+        assert(visited[17][2]); // the previously trapped guardhouse passage
+        for(int y=1;y<=3;++y){
+            assert(Territories::villageMaterial(district,8,y,17)==Air);
+            assert(Territories::villageMaterial(district,15,y,17)==Air);
+            for(int x:{17,18})
+                assert(Territories::villageMaterial(district,x,y,3)==Air);
+            for(int z=0;z<od;++z){
+                assert(Territories::villageMaterial(district,0,y,z)!=Air);
+                const bool eastGate=district==1&&z>=9&&z<=14;
+                assert((Territories::villageMaterial(district,ow-1,y,z)==Air)==eastGate);
+            }
+            for(int x=0;x<ow;++x){
+                assert(Territories::villageMaterial(district,x,y,od-1)!=Air);
+                const bool southGate=district==2&&x>=9&&x<=14;
+                assert((Territories::villageMaterial(district,x,y,0)==Air)==southGate);
+            }
+        }
+    }
     // Bastion guardrooms and the eastern watch alley used to be isolated:
     // each had a physical roof, but no opening through its five-cell shell.
     // Verify *all* walkable courtyard cells share one connected component.
