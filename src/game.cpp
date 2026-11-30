@@ -2587,6 +2587,13 @@ void Game::drawHud(){
 
 void Game::menuInput(int physical,int logical){
     using namespace platform;
+    // The command wheel and inspector are real rebindable actions.
+    // Escape, Enter and arrow keys remain fixed menu controls, but the
+    // remapped T/K action must also close its corresponding overlay.
+    if(commandWheelOpenFlag || objectInspection){
+        key(logical==T || logical==K?logical:physical);
+        return;
+    }
     if(settingsPage || paused){key(physical);return;}
     const int close=inventory?Tab:crafting?C:materials?H:electrical?R:map?M:machineConsole||northTerminal?E:0;
     if(logical && (logical==close || (electrical && (logical==I || logical==M)))){key(logical);return;}
