@@ -61,6 +61,22 @@ int main(){
     assert(!Territories::readyRoad(8,construction,12));
     assert(Fortress::material(0,3,16)==Air); // open west portal
     assert(Fortress::material(20,4,33)==Air); // open north portal
+    // An arch must stay passable while its heavy masonry sits on a real
+    // continuous lintel, not isolated floating battlement blocks.
+    for(int z=13;z<=20;++z)for(int x:{0,1})
+        for(int y=7;y<=9;++y)
+            assert(Fortress::material(x,y,z)!=Air);
+    for(int x=17;x<=23;++x)for(int z:{32,33})
+        for(int y=7;y<=9;++y)
+            assert(Fortress::material(x,y,z)!=Air);
+    for(int district=1;district<=2;++district)
+        for(int z=0;z<Territories::outpostDepth;++z)
+            for(int x=0;x<Territories::outpostWidth;++x){
+                const int at8=Territories::villageMaterial(district,x,8,z);
+                if(at8==Timber){
+                    assert(Territories::villageMaterial(district,x,7,z)!=Air);
+                }
+            }
     assert(Fortress::material(4,12,4)==Stone); // bastion remains intact
 
     for(auto seed:seeds){
