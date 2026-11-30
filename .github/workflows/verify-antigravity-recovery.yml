@@ -41,6 +41,14 @@ jobs:
           set -euo pipefail
           c++ -std=c++20 -O1 -Wall -Wextra -Werror -fsyntax-only -Isrc tests/goblin-city-masonry-syntax.cpp
           c++ -std=c++20 -O1 -fsyntax-only -Isrc src/game-settlement.cpp
+      - name: Path lanterns survive mining and ground restoration
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -pthread -Wall -Wextra -Werror -Isrc \
+            tests/trail-ground-anchor-smoke.cpp \
+            src/world.cpp src/shovel.cpp src/settlement.cpp src/render.cpp \
+            -Wl,-l:libSDL2-2.0.so.0 -o /tmp/scale-trail-ground-smoke
+          /tmp/scale-trail-ground-smoke
       - name: Full Linux game build
         run: bash ./build.sh
       - name: Python regression suite
