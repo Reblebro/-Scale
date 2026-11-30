@@ -36,5 +36,18 @@ class ControllerSettingsNavigation(unittest.TestCase):
         self.assertIn("controller.pressed(Controller::View)",(ROOT/"src/main.cpp").read_text())
         self.assertIn("if(game && !focused && game->commandWheelOpen())game->cancelCommandWheel();",(ROOT/"src/main.cpp").read_text())
 
+    def test_resume_buttons_require_release_before_gameplay_actions(self):
+        controller=(ROOT/"src/controller.hpp").read_text()
+        main=(ROOT/"src/main.cpp").read_text()
+        smoke=(ROOT/"tests/dualsense-gesture-smoke.cpp").read_text()
+        self.assertIn("bool gameplayHeld(Button button) const",controller)
+        self.assertIn("blockedGameplay[i]=next==Scope::Gameplay && current[i];",controller)
+        for button in ("Aim","Fire","Crouch","Sprint","Jump"):
+            self.assertIn("controller.gameplayHeld(Pad::"+button+")",main)
+        self.assertIn("!pad.gameplayHeld(Controller::Jump)",smoke)
+        self.assertIn("!pad.gameplayHeld(Controller::Fire)",smoke)
+        self.assertIn("if(focused && !cancel)game->executeCommandWheel();",main)
+        self.assertIn("controller.pressed(Controller::Start))game->cancelCommandWheel();",main)
+
 if __name__=="__main__":
     unittest.main()
