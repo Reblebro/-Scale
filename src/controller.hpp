@@ -206,7 +206,7 @@ public:
         sawTouchEvent=sawButtonRelease=releaseEventAwaitingPolledState=false;
     }
     double axis(int index) const{
-        if(!pad)return 0;
+        if(!pad || !SDL_GameControllerGetAttached(pad))return 0;
         const double raw=double(SDL_GameControllerGetAxis(pad,index))/32768;
         constexpr double deadZone=.17;
         return std::copysign(std::max(0.0,(std::abs(raw)-deadZone)/(1-deadZone)),raw);
@@ -249,7 +249,8 @@ public:
         previous=current;current.fill(false);
         // Passive sensor capture, independent of and unused by gameplay actions.
         sampleGyro(focused);
-        if(!pad || !focused){resetTouch(true);scope=Scope::None;
+        if(!pad || !focused || !SDL_GameControllerGetAttached(pad)){
+            resetTouch(true);scope=Scope::None;
             releaseEventAwaitingPolledState=false;return;}
         for(int i=0;i<15;++i)current[i]=SDL_GameControllerGetButton(pad,i)!=0;
         current[Aim]=axis(4)>.28;current[Fire]=axis(5)>.28;
@@ -272,7 +273,8 @@ public:
     Swipe swipe() const{return gesture;}
     int scrubSteps() const{return scrubEvent;}
     bool touchpadClicked() const{return clickEvent;}
-    bool hasTouchSurface() const{return pad && SDL_GameControllerGetNumTouchpads(pad)>0;}
+    bool hasTouchSurface() const{return pad && SDL_GameControllerGetAttached(pad) &&
+        SDL_GameControllerGetNumTouchpads(pad)>0;}
     // Long hold takes priority only after a stationary finger has remained
     // for 380 ms. Fast swipes still retain all their original bindings.
     void updateTouchHold(double seconds){
