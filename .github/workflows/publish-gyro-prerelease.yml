@@ -1,0 +1,204 @@
+name: Validate and publish !Scale gyro prerelease
+
+on:
+  push:
+    branches:
+      - release/v0.8.22-gyro-prerelease
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gyro-preview-v0.8.22-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify source identity and release gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f src/scale-version.hpp
+          test -f release_gate.py
+          test -f package_release.py
+          test -f Play-!Scale.sh
+          test -f updater/scale_update.py
+          grep -Fq '"0.8.22"' src/scale-version.hpp
+          grep -Fq '#include "scale-version.hpp"' src/main.cpp
+      - name: Inspect installed v0.7.20 Linux update compatibility
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/stable-base
+          gh release download v0.7.20 --pattern 'Scale-v0.7.20-Linux-x64.zip' --dir /tmp/stable-base
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          with ZipFile('/tmp/stable-base/Scale-v0.7.20-Linux-x64.zip') as z:
+              names=set(z.namelist())
+              required={'Play-!Scale.sh','updater/scale_update.py','scale-update.json','scale-frontier'}
+              missing=required-names
+              assert not missing, f'v0.7.20 installed launchers cannot receive live updates: {missing}'
+          PY
+      - name: Install SDL2 runtime and build dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev zip
+      - name: Compile and exercise Linux executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ./build.sh
+          test "$(./scale-frontier --version)" = '!Scale 0.8.22'
+          ./scale-frontier --dx-scene-report
+          python3 -m unittest discover -s tests -p 'test_*.py' -q
+      - name: Generate genuine release world and validate installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p world
+          cc -O3 src/worldgen.c -lm -o /tmp/scale-worldgen
+          /tmp/scale-worldgen
+          ./scale-frontier --self-test
+          ./scale-frontier --check-install
+          test "$(find world -maxdepth 1 -name 'row-*.bin' -type f | wc -l)" -eq 128
+      - name: Package and verify Linux release
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          with zipfile.ZipFile('/tmp/scale-linux-unwrapped.zip','w',compression=zipfile.ZIP_DEFLATED,compresslevel=5,allowZip64=True) as archive:
+              for filename in [Path('scale-frontier'), *sorted(Path('assets').rglob('*')), *sorted(Path('world').glob('row-*.bin'))]:
+                  if filename.is_file():
+                      archive.write(filename,filename.as_posix())
+          PY
+          mkdir -p release
+          python3 package_release.py --input /tmp/scale-linux-unwrapped.zip --output release/Scale-v0.8.22-Linux-x64.zip --platform linux --version v0.8.22 --kind bootstrap
+          python3 release_gate.py release/Scale-v0.8.22-Linux-x64.zip --platform linux --tag v0.8.22
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scale-linux-release
+          path: release/Scale-v0.8.22-Linux-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    needs: linux
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: scale-linux-release
+          path: linux-release
+      - name: Require matching updated Windows build script
+        shell: pwsh
+        run: |
+          if (-not (Select-String -Path Build-Windows.ps1 -SimpleMatch '$Release = ''v0.8.22''' -Quiet)) { throw 'Updated v0.8.22 Windows build script is missing' }
+          if (-not (Test-Path 'updater/Scale-Updater.ps1')) { throw 'Windows updater is missing' }
+      - name: Inspect installed v0.7.20 Windows update compatibility
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force -Path stable-base | Out-Null
+          gh release download v0.7.20 --pattern 'Scale-v0.7.20-Windows-x64.zip' --dir stable-base
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot retrieve published v0.7.20 Windows package' }
+          @'
+          from zipfile import ZipFile
+          with ZipFile('stable-base/Scale-v0.7.20-Windows-x64.zip') as z:
+              names=set(z.namelist())
+              required={'Play-!Scale.cmd','updater/Scale-Updater.ps1','scale-update.json','!Scale.exe'}
+              missing=required-names
+              assert not missing, f'Windows player cannot live-update from v0.7.20: {missing}'
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Windows v0.7.20 update-path contract failed' }
+      - name: Build, test, and package Windows x64
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "linux-release\Scale-v0.8.22-Linux-x64.zip" -OutputDirectory "windows-release" -RunDirectXValidation
+      - name: Verify Windows ZIP and embedded metadata
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem windows-release -Filter '*Windows-x64.zip' | Select-Object -First 1
+          if (-not $f) { throw 'Windows release archive missing' }
+          python release_gate.py $f.FullName --tag v0.8.22 --platform windows
+          if ($LASTEXITCODE -ne 0) { throw 'Windows release gate failed' }
+      - name: Verify direct Windows launch enables updater by default
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem windows-release -Filter '*Windows-x64.zip' | Select-Object -First 1
+          if (-not $zip) { throw 'No Windows release archive' }
+          $testRoot = Join-Path $env:RUNNER_TEMP 'scale-default-launch'
+          New-Item -ItemType Directory -Force -Path (Join-Path $testRoot 'updater') | Out-Null
+          $archive=[IO.Compression.ZipFile]::OpenRead($zip.FullName)
+          try {
+            foreach ($filename in @('!Scale.exe','SDL2.dll')) {
+              $entry = $archive.GetEntry($filename)
+              if (-not $entry) { throw "Required Windows runtime file missing: $filename" }
+              $target=[IO.File]::Create((Join-Path $testRoot $filename))
+              try { $stream=$entry.Open(); try { $stream.CopyTo($target) } finally { $stream.Dispose() } }
+              finally { $target.Dispose() }
+            }
+          } finally { $archive.Dispose() }
+          Set-Content -LiteralPath (Join-Path $testRoot 'updater/Scale-Updater.ps1') -Value 'exit 47'
+          & (Join-Path $testRoot '!Scale.exe')
+          if ($LASTEXITCODE -ne 47) { throw "Direct executable failed updater delegation: $LASTEXITCODE" }
+          $identity = & (Join-Path $testRoot '!Scale.exe') --version
+          if ($LASTEXITCODE -ne 0 -or $identity.Trim() -ne '!Scale 0.8.22') {
+            throw 'CLI diagnostics must bypass auto-launcher'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scale-windows-release
+          path: windows-release/*Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [linux, windows]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/v0.8.22-gyro-prerelease'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: scale-linux-release
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: scale-windows-release
+          path: release
+      - name: Verify prerelease assets and produce SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s release/Scale-v0.8.22-Linux-x64.zip
+          test -s release/Scale-v0.8.22-Windows-x64.zip
+          (cd release && sha256sum *.zip > SHA256SUMS.txt)
+          test "$(wc -l < release/SHA256SUMS.txt)" -eq 2
+      - name: Publish prerelease without changing Latest Stable
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view v0.8.22 >/dev/null 2>&1; then
+            echo 'v0.8.22 already exists; refusing to overwrite prerelease assets'
+            exit 1
+          fi
+          gh release create v0.8.22             release/Scale-v0.8.22-Linux-x64.zip             release/Scale-v0.8.22-Windows-x64.zip             release/SHA256SUMS.txt             --target "$GITHUB_SHA"             --title "v0.8.22 (DualSense gyro technical preview)"             --notes-file DUALSENSE-GYRO-PREVIEW.md             --prerelease --latest=false
