@@ -1,5 +1,6 @@
 #include "game.hpp"
 #include "controller.hpp"
+#include "gyro-controls.hpp"
 #include "sprint-control.hpp"
 #include "platform.hpp"
 #include "world-picker.hpp"
@@ -615,6 +616,9 @@ int main(int argc,char* argv[]) {
 
         Controller controller;
         input::SprintLatch sprint;
+        gamepad::GyroMotion gyroMotion;
+        double viewHeldSeconds=0;
+        bool viewWasDown=false,viewOpenedWheel=false;
         bool running=true,captured=false,fullscreen=window.fullscreen;
         bool focused=(SDL_GetWindowFlags(window.handle)&0x200)!=0;
         auto last=std::chrono::steady_clock::now();
@@ -667,6 +671,10 @@ int main(int argc,char* argv[]) {
                     break;
                 case platform::Motion:
                     if(captured){motionX+=event.motion.xrel;motionY+=event.motion.yrel;mouseMoved=true;}
+                    else if(game && game->inspectingObject()){
+                        if(event.motion.state & 1)
+                            game->rotateInspection(event.motion.xrel*.008,-event.motion.yrel*.008);
+                    }
                     else if(game && game->navigating()){
                         int logicalW,logicalH,w,h;
                         SDL_GetWindowSize(window.handle,&logicalW,&logicalH);
@@ -739,16 +747,78 @@ int main(int argc,char* argv[]) {
                 }
                 }
             }
-            controller.sample(focused,game && captured && !game->navigating(),
-                picker || (game && game->navigating()));
+            const auto now=std::chrono::steady_clock::now();
+            const double elapsed=std::chrono::duration<double>(now-last).count();
+            const double dt=std::clamp(elapsed,0.001,0.075);
+            last=now;
+            const bool wheelContext=game && game->commandWheelOpen();
+            controller.sample(focused,game && (captured||wheelContext) &&
+                (!game->navigating()||wheelContext),
+                picker || (game && game->navigating() && !wheelContext));
+            controller.updateTouchHold(dt);
             if(game){
                 game->setTouchpadAvailable(controller.hasTouchSurface());
-                // Read-only capability diagnostics. No aim, camera or world binding.
                 const auto& gyro=controller.gyroSample();
                 game->setGyroStatus(gyro.available,gyro.valid);
+                game->setNorthTouchCursor(controller.touchDown(),controller.touchX(),controller.touchY());
+                if(game->commandWheelOpen() && controller.commandWheelHeld())
+                    game->selectCommandWheel(controller.commandWheelDirection());
+                if(controller.commandWheelReleased() && game->commandWheelOpen())
+                    game->executeCommandWheel();
+                else if(controller.commandWheelStarted() && captured)
+                    game->openCommandWheel();
             }
+            // Quick View/Create = inventory, hold = command wheel.
+            // The same menu is available on keyboard T and the touchpad hold.
+            const bool viewNow=controller.held(Controller::View);
+            if(game && focused && captured && !game->navigating() && viewNow && !viewWasDown){
+                viewHeldSeconds=0;viewOpenedWheel=false;
+            }
+            if(game && focused && captured && !game->navigating() && viewNow && !viewOpenedWheel){
+                viewHeldSeconds+=dt;
+                if(viewHeldSeconds>=.42){
+                    game->openCommandWheel();
+                    viewOpenedWheel=game->commandWheelOpen();
+                }
+            }
+            if(viewWasDown && !viewNow){
+                if(game && viewOpenedWheel && game->commandWheelOpen())game->executeCommandWheel();
+                else if(game && !viewOpenedWheel && !game->navigating() && focused)
+                    game->key(platform::Tab);
+                viewHeldSeconds=0;viewOpenedWheel=false;
+            }
+            if(!game || !focused){viewHeldSeconds=0;viewOpenedWheel=false;}
+            viewWasDown=viewNow;
             using Pad=Controller;
-            if(picker || (game && game->navigating())){
+            if(game && game->commandWheelOpen()){
+                if(controller.pressed(Pad::Back) || controller.pressed(Pad::Start))
+                    game->cancelCommandWheel();
+                else{
+                    const double x=controller.axis(2),y=controller.axis(3);
+                    if(std::hypot(x,y)>.44){
+                        const double angle=std::atan2(-y,x);
+                        const int index=(int(std::lround(angle*3./3.141592653589793))+6)%6;
+                        game->selectCommandWheel(index);
+                    }
+                    if(controller.pressed(Pad::DUp))game->key(platform::Up);
+                    if(controller.pressed(Pad::DDown))game->key(platform::Down);
+                    if(controller.pressed(Pad::DLeft))game->key(platform::Left);
+                    if(controller.pressed(Pad::DRight))game->key(platform::Right);
+                    if(controller.pressed(Pad::Jump) || controller.touchpadClicked())
+                        game->executeCommandWheel();
+                }
+            }else if(game && game->inspectingObject()){
+                if(controller.pressed(Pad::Back) || controller.pressed(Pad::Start) ||
+                   controller.pressed(Pad::Jump))game->key(platform::Escape);
+                else{
+                    game->rotateInspection(controller.axis(2)*dt*2.6,
+                                           -controller.axis(3)*dt*2.6);
+                    if(controller.pressed(Pad::DLeft))game->key(platform::Left);
+                    if(controller.pressed(Pad::DRight))game->key(platform::Right);
+                    if(controller.pressed(Pad::DUp))game->key(platform::Up);
+                    if(controller.pressed(Pad::DDown))game->key(platform::Down);
+                }
+            }else if(picker || (game && game->navigating())){
                 // SDL gamepad slots: Xbox A/B/X/Y = PS5 Cross/Circle/Square/Triangle.
                 // The D-pad navigates menus on both controller families.
                 const auto menuKey=[&](int key){if(picker)picker->key(key);else game->key(key);};
@@ -761,7 +831,7 @@ int main(int argc,char* argv[]) {
                 if(game && controller.pressed(Pad::View))menuKey(platform::Tab);
                 // One-finger swipes navigate menus like the D-pad.
                 // A physical touchpad click confirms the selected item.
-                switch(controller.swipe()){
+                if(!(game && game->northTerminalOpen()))switch(controller.swipe()){
                     case Pad::Swipe::Day:menuKey(platform::Up);break;
                     case Pad::Swipe::Night:menuKey(platform::Down);break;
                     case Pad::Swipe::PreviousMaterial:menuKey(platform::Left);break;
@@ -771,7 +841,6 @@ int main(int argc,char* argv[]) {
                 if(controller.touchpadClicked())menuKey(platform::Enter);
             }else if(game && focused){
                 if(controller.pressed(Pad::Start))game->key(platform::Escape);
-                else if(controller.pressed(Pad::View))game->key(platform::Tab);
                 else if(captured){
                     if(controller.pressed(Pad::Back))game->controllerInteractOrAscend();
                     if(controller.pressed(Pad::Context))game->controllerContextAction();
@@ -827,10 +896,6 @@ int main(int argc,char* argv[]) {
                 window.look(*game,motionX,motionY,mouseMoved);
                 for(std::size_t i=0;i<clickCount;i++)game->button(clicks[i],held(platform::Shift));
             }
-            const auto now=std::chrono::steady_clock::now();
-            const double elapsed=std::chrono::duration<double>(now-last).count();
-            const double dt=std::clamp(elapsed,0.001,0.075);
-            last=now;
             if(game){
                 game->frameDuration(elapsed);
                 Motion controls;
@@ -852,6 +917,18 @@ int main(int argc,char* argv[]) {
                     const double x=controller.axis(2),y=controller.axis(3);
                     if(x!=0 || y!=0)game->look(x*dt*740,y*dt*650,true);
                 }
+                const auto& gyro=controller.gyroSample();
+                if(focused && gyro.valid && game->inspectingObject() &&
+                   game->gyroInspectionAllowed()){
+                    const auto d=gyroMotion.step(gyro.radiansPerSecond,dt,
+                        game->gyroInspectGain(),true);
+                    game->rotateInspection(d.yaw,d.pitch);
+                }else if(focused && captured && gyro.valid && controls.aim &&
+                         game->gyroAimAllowed()){
+                    const auto d=gyroMotion.step(gyro.radiansPerSecond,dt,
+                        game->gyroAimGain(),true);
+                    game->applyGyroAim(d.yaw,d.pitch);
+                }else gyroMotion.reset();
                 if(!captured)sprint.reset();
                 game->update(dt,controls,elapsed);
             }else { sprint.reset();picker->update(dt); }
