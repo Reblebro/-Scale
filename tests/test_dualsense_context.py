@@ -38,6 +38,9 @@ class ContextTests(unittest.TestCase):
         self.assertIn("commandWheelIndex=-1;commandWheelOpenFlag=true;",game)
         self.assertIn("commandWheelIndex=index<0?-1:",game)
         self.assertIn("if(action<0 || action>=6)return;",game)
+        self.assertIn("controller.commandWheelHeld() || controller.commandWheelReleased()",
+                      source("src/main.cpp"))
+        self.assertIn("if(commandHeld && contacts!=1)",pad)
     def test_inspection_and_north_touch_contexts(self):
         header=source("src/game.hpp");game=source("src/game.cpp");main=source("src/main.cpp")
         self.assertIn("void Game::beginInspection()",game)
