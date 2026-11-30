@@ -37,6 +37,14 @@ class RaisedMenuFocusTests(unittest.TestCase):
         self.assertIn("if(chosen)renderer.rect(l.x+23*s",world)
         self.assertIn('renderer.text(l.x+l.w-113*s,top+27*s+lift,"A / ENTER"',world)
 
+    def test_controls_tabs_do_not_overlap_title_or_row_hitboxes(self):
+        game=read("src/game.cpp")
+        self.assertIn("y+54*s,275*s,30*s",game)
+        self.assertIn('renderer.text(x+361*s,y+87*s,"CURRENT INPUT"',game)
+        self.assertIn("y+102*s,w-30*s,12*28*s",game)
+        self.assertIn("const int first=std::clamp(active-5,0,count-12);",game)
+        self.assertIn("const float row=y+(102+(i-first)*28)*s;",game)
+
     def test_inventory_can_be_browsed_with_gamepad_arrows(self):
         game=read("src/game.cpp")
         header=read("src/game.hpp")
