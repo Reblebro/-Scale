@@ -130,7 +130,9 @@ class Game {
     Vec territoryFocus=settlement::Territories::NoFocus;
     int territoryBuildStage=0;
     std::array<int,settlement::Territories::VillageCount> territoryOrder{{0,1,2,3,4,5,6,7,8,9,10,11}};
-    std::size_t territoryBuildCursor=0; // Resume within a village/road, not one whole site per frame.
+    std::size_t territoryBuildCursor=0; // Resume within a village, not one whole site per frame.
+    std::array<std::size_t,8> territoryRoadCursors{}; // Independent, resumable allied road jobs.
+    std::array<bool,8> territoryRoadDone{}; // Roads may finish before distant villages.
     bool territoryReady=false;
     void updateMicroDistrict();
     std::array<settlement::Guard,GuardSites*settlement::GuardClasses> guards;
