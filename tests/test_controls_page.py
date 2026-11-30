@@ -30,6 +30,8 @@ class ControlsPageTests(unittest.TestCase):
         self.assertIn("controller.useBindings(gamepadBindings);",main)
         self.assertIn("next->useGamepadBindings(gamepadBindings);",main)
         self.assertIn("controller.capturePhysical(capturingPad)",main)
+        self.assertIn("if(!focused && game && game->remapping())game->key(platform::Escape);",main)
+        self.assertIn("const bool capturingPad=focused && game && game->controllerRemapping();",main)
         self.assertIn("game->bindGamepadInput(newGamepadCode);",main)
         self.assertIn("if(game && capturingPad)",main)
         self.assertIn("if(controller.pressed(Pad::Start))game->key(platform::Escape);",main)
