@@ -679,18 +679,33 @@ std::uint64_t World::detailVersion(Bounds area,int level) const {
     const auto rootLo=parent(area.lo-Cell{1,1,1},n)-Cell{1,1,1};
     const auto rootHi=parent(area.hi,n)+Cell{1,1,1};
     const auto dim=rootHi-rootLo+Cell{1,1,1};
-    // The fine cache depends on its root cells and a one-root bank/face halo,
-    // not every edit in the surrounding 32m tile. Large queries (e.g. trail
-    // placement) keep the original tile-level invalidation.
-    if(std::int64_t(dim.x)*dim.y*dim.z<=4096){
+    const std::int64_t rootCount=std::int64_t(dim.x)*dim.y*dim.z;
+    // Most mining takes place in a handful of edited roots. Instead of
+    // probing hundreds of empty hash entries at every zoom tier every frame,
+    // inspect the handful of changed roots directly. When a city or forest
+    // has many changes, fall back to the old bounded local-grid scan.
+    if(rootCount<=4096){
+        if(changedRootLevels.empty())return 0;
         std::uint64_t version=0;
-        for(int z=rootLo.z;z<=rootHi.z;++z)for(int y=rootLo.y;y<=rootHi.y;++y)
-            for(int x=rootLo.x;x<=rootHi.x;++x){
-                auto found=changedRootLevels.find({x,y,z});
-                if(found!=changedRootLevels.end())version=std::max(version,found->second[std::clamp(level,0,FineDepth)]);
+        const int tier=std::clamp(level,0,FineDepth);
+        if(changedRootLevels.size()<std::size_t(std::max<std::int64_t>(1,rootCount/6))){
+            for(const auto& [root,tiers]:changedRootLevels){
+                if(root.x<rootLo.x || root.x>rootHi.x ||
+                   root.y<rootLo.y || root.y>rootHi.y ||
+                   root.z<rootLo.z || root.z>rootHi.z)continue;
+                version=std::max(version,tiers[tier]);
             }
+        }else{
+            for(int z=rootLo.z;z<=rootHi.z;++z)for(int y=rootLo.y;y<=rootHi.y;++y)
+                for(int x=rootLo.x;x<=rootHi.x;++x){
+                    const auto found=changedRootLevels.find({x,y,z});
+                    if(found!=changedRootLevels.end())
+                        version=std::max(version,found->second[tier]);
+                }
+        }
         return version;
     }
+    // Large region queries retain the old macro-tile invalidation path.
     const int tileSize=32*n;
     const auto lo=parent(area.lo-Cell{1,1,1},tileSize);
     const auto hi=parent(area.hi,tileSize);
