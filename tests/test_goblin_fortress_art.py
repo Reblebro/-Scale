@@ -27,6 +27,18 @@ class FortressArtTests(unittest.TestCase):
         self.assertIn('citadel.box({cx-.62,4.76,z-.09}',self.art)
         self.assertIn('if(house.forge){',self.art)
 
+    def test_stall_roofs_persist_as_supported_reusable_city_art(self):
+        self.assertIn('Fortress::cityStalls',self.art)
+        self.assertIn('return cityStallMaterial(stall,x,y,z);',self.structure)
+        self.assertIn('for(const auto& stall:settlement::Fortress::cityStalls)',self.art)
+        self.assertIn('stone.box({sx-.18,4.05,sz-.21}',self.art)
+        self.assertIn('stone.quad({x,4.08,frontZ}',self.art)
+
+    def test_nearest_clan_road_partner_is_built_before_distant_sites(self):
+        self.assertIn('territoryOrder=settlement::Territories::constructionOrder(',self.art)
+        self.assertIn('static std::array<int,VillageCount> constructionOrder(Vec viewer,',self.structure)
+        self.assertIn('if(sites[0]!=capital && sites[1]!=capital)',self.structure)
+
     def test_ready_roads_share_build_budget_in_every_batch(self):
         begin=self.art.index('void Game::updateMicroDistrict()')
         end=self.art.index('void Game::updateGoblin(',begin)
