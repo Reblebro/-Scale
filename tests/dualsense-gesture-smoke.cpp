@@ -171,14 +171,14 @@ int main(){
     pad.sample(false,true);
     gyro=pad.gyroSample();
     assert(gyro.available && !gyro.enabled && !gyro.valid && !gyroEnabled);
-    assert(gyro.radiansPerSecond==std::array<float,3>{});
+    assert((gyro.radiansPerSecond==std::array<float,3>{}));
     assert(gyroDisableCalls>=1);
     pad.sample(true,true);
     assert(pad.gyroSample().valid && gyroEnableCalls>enabledBeforeFocus);
     gyroValues[0]=std::numeric_limits<float>::quiet_NaN();
     pad.sample(true,true);
     assert(!pad.gyroSample().valid);
-    assert(pad.gyroSample().radiansPerSecond==std::array<float,3>{});
+    assert((pad.gyroSample().radiansPerSecond==std::array<float,3>{}));
     gyroValues[0]=.7f;
     gyroError=true;pad.sample(true,true);
     assert(pad.gyroSample().available && !pad.gyroSample().valid);
