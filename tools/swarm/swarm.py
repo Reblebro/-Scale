@@ -198,6 +198,7 @@ def main() -> None:
         if not a.role:
             p.error("work requires --role")
         obj = json.loads(Path(a.plan).read_text())
+        Path(a.plan).unlink(missing_ok=True)  # artifact must not count as an agent edit
         report, edits = worker(issue, obj, a.role, a.model)
         print(f"Report: {report}; agent edits: {edits}")
 
