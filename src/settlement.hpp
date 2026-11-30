@@ -352,10 +352,17 @@ struct Territories {
         // Surface roads follow the same float-quantized roof triangles as
         // collision and streamed terrain. A flat capital-height road could
         // float over one hill and disappear inside the next.
-        const double naturalY=std::ceil(terrainY(v.x,v.z,seed)/c+1.)*c;
+        // Neighboring road steps can snap to the SAME physical fine cell.
+        // If elevation is evaluated at slightly different subcell positions
+        // they may disagree by a full cell, paving the previous sample's
+        // headroom. Evaluate elevation and apron blending at the unique cell
+        // center to give all overlapping centerline samples the same grade.
+        const double sampleX=(std::floor(v.x/c)+.5)*c;
+        const double sampleZ=(std::floor(v.z/c)+.5)*c;
+        const double naturalY=std::ceil(terrainY(sampleX,sampleZ,seed)/c+1.)*c;
         const double apron=8*c;
-        const double distanceFromStart=std::hypot(v.x-a.x,v.z-a.z);
-        const double distanceFromFinish=std::hypot(v.x-b.x,v.z-b.z);
+        const double distanceFromStart=std::hypot(sampleX-a.x,sampleZ-a.z);
+        const double distanceFromFinish=std::hypot(sampleX-b.x,sampleZ-b.z);
         const double startBlend=std::clamp(distanceFromStart/apron,0.,1.);
         const double endBlend=std::clamp(distanceFromFinish/apron,0.,1.);
         // The tiny gate aprons descend smoothly to their natural paths.
