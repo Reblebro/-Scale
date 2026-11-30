@@ -608,7 +608,8 @@ MatterVolume World::write(Node& current,int layer,const Edit& edit,bool profile)
     const auto previous=current.amount;
     if (layer==edit.level) {
         current.fill=edit.id;
-        current.built=(profile || edit.surface.has_value()) && edit.id!=Air;
+        current.built=(profile || edit.surface.has_value() || edit.architectural) && edit.id!=Air;
+        current.architectural=edit.architectural && edit.id!=Air;
         current.surface.reset();
         if(edit.surface){
             TerrainRoof patch;
@@ -628,10 +629,11 @@ MatterVolume World::write(Node& current,int layer,const Edit& edit,bool profile)
         current.branches.emplace_back(index,std::make_unique<Node>(current.fill,volume(layer+1)));
         child=current.branches.back().second.get();
         child->built=current.built;
+        child->architectural=current.architectural;
         child->surface=current.surface;
     }
     current.amount+=write(*child,layer+1,edit,profile);
-    if (child->fill==current.fill && child->branches.empty() && (!child->fill || (child->built==current.built && child->surface==current.surface)))
+    if (child->fill==current.fill && child->branches.empty() && (!child->fill || (child->built==current.built && child->architectural==current.architectural && child->surface==current.surface)))
         std::erase_if(current.branches,[&](const auto& entry){return entry.first==index;});
     if (current.amount==0) {
         current.branches.clear();
@@ -708,7 +710,8 @@ MatterVolume World::apply(Edit edit,bool record) {
     const auto before=sample(edit.level,edit.position);
     if(!edit.surface && edit.id==before.id && before.amount==(edit.id?volume(edit.level):0)){
         const auto existing=partition(edit.level,edit.position);
-        if(!existing.divided && existing.material==edit.id && !leafRoof({edit.position,edit.level,edit.id}))return 0;
+        if(!existing.divided && existing.material==edit.id && !leafRoof({edit.position,edit.level,edit.id}) &&
+           (!edit.architectural || architectural({edit.position,edit.level,edit.id})))return 0;
     }
     const auto* roof=rawRoof(root);
     const bool profiled=roof && roof->covers(root.y) && !treeThroughRoof(root);
@@ -730,9 +733,11 @@ MatterVolume World::apply(Edit edit,bool record) {
     changedRoots[root]=revision_;
     auto& tierVersions=changedRootLevels[root];
     for(int tier=edit.level;tier<=FineDepth;++tier)tierVersions[tier]=revision_;
-    // The coarse (meter-sized) forest mesh cannot represent changes to a
-    // 1/65,536-meter fortress voxel. Leave its cached trees, terrain and
-    // shadows alone; only the matching detailed tier needs invalidation.
+    // Microscopic architecture updates the matching fine detail meshes
+    // through changedRootLevels/detailVersion, not the 32-meter macro tile.
+    // Rebuilding a forest mesh for each fortress voxel causes stalls, and
+    // must not invalidate neighboring macro chunks (world regression).
+    // The exact fine renderer uses the same revisions for visible geometry.
     if(edit.level<=3){
         changedTiles[{tile.x,0,tile.z}]=revision_;
         // Face meshes share edges; tile seams need their diagonal owner.
@@ -741,7 +746,7 @@ MatterVolume World::apply(Edit edit,bool record) {
         if(lz==0 || lz==31)changedTiles[{tile.x,0,tile.z+(lz==0?-1:1)}]=revision_;
         if((lx==0 || lx==31) && (lz==0 || lz==31))
             changedTiles[{tile.x+(lx==0?-1:1),0,tile.z+(lz==0?-1:1)}]=revision_;
-        if(naturalTree(root)){
+        if(edit.level<=3 && naturalTree(root)){
             for(int dz=(lz==0?-1:0);dz<=(lz==31?1:0);++dz)
                 for(int dx=(lx==0?-1:0);dx<=(lx==31?1:0);++dx)
                     changedTreeTiles[{tile.x+dx,0,tile.z+dz}]=revision_;
@@ -830,8 +835,21 @@ void World::visitFaceNeighbors(Leaf voxel,int side,const std::function<void(Leaf
 }
 
 
+bool World::architectural(Leaf leaf) const {
+    const Cell root=parent(leaf.position,subdivisions(leaf.level));
+    const auto found=modified.find(root);
+    if(found==modified.end())return false;
+    const Node* node=found->second.get();
+    for(int depth=1;depth<=leaf.level;++depth){
+        const auto* child=node->branch(address(parent(leaf.position,subdivisions(leaf.level-depth))));
+        if(!child)break;
+        node=child;
+    }
+    return node->architectural;
+}
+
 std::optional<TerrainStone> World::shapedPiece(Leaf leaf) const {
-    if(!sculptedTerrain || !sculptable(leaf.material))return {};
+    if(!sculptedTerrain || !sculptable(leaf.material) || architectural(leaf))return {};
     const int n=subdivisions(leaf.level);
     const Cell root=parent(leaf.position,n);
     if(root.y>=latticeFrom || leafRoof(leaf))return {};
@@ -1160,11 +1178,24 @@ void overworldFortressTests(const std::filesystem::path& path){
             check(atSite(0,4,7)==Stone,"faction citadel curtain wall missing");
         }else{
             check(atSite(0,3,6)==Stone || atSite(0,3,6)==Clay,"faction outpost defensive wall missing");
-            for(double t:{.1,.3,.5,.7,.9}){
+            // The last centerline sample used to be skipped because the
+            // forward tangent vanished at t=1. Both gate thresholds must be
+            // paved and have three clear cells above the packed surface.
+            for(double t:{0.,.1,.3,.5,.7,.9,1.}){
                 const Vec road=settlement::Territories::roadPoint(village,t,seed);
                 const Cell cell=floorCell((road+Vec{0,.1*settlement::Fortress::cell,0})*n);
                 check(game.sample(FineDepth,cell).id==Dirt,"allied dirt road has a gap");
-                ++roadCount;
+                for(int dy=1;dy<=3;++dy){
+                    const int obstacle=game.sample(FineDepth,cell+Cell{0,dy,0}).id;
+                    if(obstacle!=Air)
+                        throw std::runtime_error("goblin road headroom blocked: village="+
+                            std::to_string(village)+", t="+std::to_string(t)+
+                            ", dy="+std::to_string(dy)+", material="+
+                            std::to_string(obstacle)+", cell="+
+                            std::to_string(cell.x)+"/"+std::to_string(cell.y)+
+                            "/"+std::to_string(cell.z));
+                }
+                if(t!=0. && t!=1.)++roadCount;
             }
         }
         ++fortressCount;
@@ -1190,7 +1221,7 @@ void overworldFortressTests(const std::filesystem::path& path){
                        settlement::Territories::NoFocus,cursor,13)){
             if(++steps>500)throw std::runtime_error("Budgeted road never finished");
         }
-        for(double t:{.1,.3,.5,.7,.9}){
+        for(double t:{0.,.1,.3,.5,.7,.9,1.}){
             const auto road=settlement::Territories::roadPoint(1,t,seed);
             const Cell cell=floorCell((road+Vec{0,.1*settlement::Fortress::cell,0})*n);
             check(staged.sample(FineDepth,cell).id==Dirt,
@@ -1229,7 +1260,7 @@ void overworldFortressTests(const std::filesystem::path& path){
     const Cell outpost=floorCell(settlement::Territories::origin(1,seed,focus)*n);
     check(localWorld.sample(FineDepth,outpost+Cell{0,3,6}).id!=Air,
           "local goblin outpost not generated");
-    for(double t:{.08,.25,.5,.75,.92}){
+    for(double t:{0.,.08,.25,.5,.75,.92,1.}){
         const Vec r=settlement::Territories::roadPoint(1,t,seed,focus);
         const Cell q=floorCell((r+Vec{0,.1*settlement::Fortress::cell,0})*n);
         check(localWorld.sample(FineDepth,q).id==Dirt,"local allied road has a gap");

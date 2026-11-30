@@ -75,7 +75,10 @@ void Game::makeFortressDetails(){
             const double shade=.43+.07*std::sin(double(z*31+y*11));
             for(int x:{0,settlement::Fortress::width-1}){
                 // Do not conceal either open gateway with fake stones.
-                if(settlement::Fortress::westGate(x,z0) && y<=7)continue;
+                // The relief spans THREE cells, not just z0. The old test
+                // looked only at its first coordinate, so blocks crossed
+                // the open west arch and appeared as broken/floating walls.
+                if(x==0 && y<=7 && z0<21 && z0+3>13)continue;
                 const double xx=x==0?-.12:settlement::Fortress::width-.88;
                 inset({xx,y-.08,z0+.10},{xx+.16,y+1.66,z0+2.78},
                       Stone,{float(shade),float(shade*.98),float(shade*.92)});
@@ -87,7 +90,8 @@ void Game::makeFortressDetails(){
             const int x0=std::clamp(x+offset,2,settlement::Fortress::width-4);
             const double shade=.43+.065*std::cos(double(x*23+y*7));
             for(int z:{0,settlement::Fortress::depth-1}){
-                if(settlement::Fortress::northGate(x0,z) && y<=7)continue;
+                if(z==settlement::Fortress::depth-1 &&
+                   y<=7 && x0<24 && x0+3>17)continue;
                 const double zz=z==0?-.11:settlement::Fortress::depth-.88;
                 inset({x0+.12,y-.08,zz},{x0+2.76,y+1.65,zz+.14},
                       Stone,{float(shade),float(shade*.96),float(shade*.91)});
@@ -148,10 +152,83 @@ void Game::makeFortressDetails(){
                         {36.03,double(y),double(z)+.4},.055,BrassTexture,bronze,6);
         stone.tube({36.04,4.3,double(z)},{36.04,7.3,double(z)},.06,BrassTexture,bronze,6);
     }
-    // Timber roof shingles on a peaked stepped stone keep.
-    for(int z=10;z<=24;z+=2)for(int x=27;x<=34;x+=2){
-        const double height=12.35+.6*(1.-std::abs(x-30.5)/5.);
-        inset({double(x),height,double(z)},{double(x)+1.82,height+.11,double(z)+1.92},RoofingTexture,wood);
+    // A tiered slate-and-timber keep roof follows the *real* structural
+    // roof blocks at y=12,13,14. The previous free-floating flat shingles
+    // intersected the top two roof levels, making the keep look unfinished.
+    const Color slate{.26f,.29f,.32f},weathered{.34f,.35f,.36f},
+                roofCopper{.49f,.34f,.19f},beam{.22f,.16f,.11f};
+    for(int layer=0;layer<3;++layer){
+        const int left=27+layer,right=34-layer;
+        const int front=layer==2?13:10+layer;
+        const int back=layer==2?21:24-layer;
+        const double top=13.10+layer;
+        for(int z=front;z<=back;z+=2)
+            for(int x=left;x<=right;x+=2){
+                const bool light=((x*17+z*29+layer*11)&3)==0;
+                inset({double(x)-.04,top,double(z)-.07},
+                      {double(std::min(x+2,right+1))+.04,top+.12,
+                       double(std::min(z+2,back+1))+.07},
+                      RoofingTexture,light?weathered:slate);
+            }
+        // Continuous dressed fascia and bronze drip rails.
+        for(double z:{double(front)-.08,double(back)+.96}){
+            stone.tube({double(left)-.16,top-.12,z},
+                       {double(right)+1.18,top-.12,z},
+                       .105,Timber,beam,8);
+            stone.tube({double(left)-.12,top+.08,z},
+                       {double(right)+1.12,top+.08,z},
+                       .050,BrassTexture,roofCopper,7);
+        }
+    }
+    for(int z=13;z<=21;z+=4){
+        stone.box({29.08,15.23,double(z)-.08},
+                  {32.88,15.43,double(std::min(z+4,22))},
+                  RoofingTexture,slate);
+        stone.stone({31.0,15.53,double(z)},.15,
+                    BrassTexture,roofCopper,4,7);
+    }
+    // Great roof struts and a high, visible iron ridge standard.
+    for(double z:{11.,17.,23.}){
+        for(double x:{26.25,35.75}){
+            stone.tube({x,10.2,z},{x,12.92,z},.13,Timber,beam,8);
+            stone.box({x-.27,12.72,z-.33},{x+.27,12.98,z+.33},
+                      Stone,{.42f,.42f,.40f});
+        }
+    }
+    stone.tube({31.0,15.44,17.},{31.0,18.2,17.},.12,Steel,iron,8);
+    stone.stone({31.,18.29,17.},.32,Quartz,{.55f,.46f,.30f},5,8);
+    stone.tube({31.,17.78,17.},{33.2,17.78,17.},.055,
+               BrassTexture,roofCopper,8);
+    stone.quad({31.18,17.72,17.},{33.1,17.70,17.},
+               {32.47,15.96,17.},{31.20,16.13,17.},
+               ClothTexture,{.39f,.12f,.09f});
+    // North gate is as important a landmark as the west entrance. Align
+    // its visible stone voussoirs above the physical six-cell-high gap.
+    for(int k=0;k<14;++k){
+        const double a=Pi*double(k)/14.,b=Pi*double(k+1)/14.;
+        const double x1=20.-3.7*std::cos(a),x2=20.-3.7*std::cos(b);
+        const double h1=6.20+2.55*std::sin(a),h2=6.20+2.55*std::sin(b);
+        stone.tube({x1,h1,33.28},{x2,h2,33.28},
+                   k==6||k==7?.27:.17,Stone,masonry,8);
+    }
+    for(double x:{15.8,24.2}){
+        stone.tube({x,1.0,33.28},{x,8.35,33.28},
+                   .25,Stone,masonry,8);
+        stone.box({x-.40,8.02,33.0},{x+.40,8.45,33.52},
+                  BrassTexture,bronze);
+    }
+    stone.box({18.65,9.21,33.11},{21.35,9.52,33.42},
+              BrassTexture,bronze);
+    // Attached shields and vertical metal bindings break up the keep's
+    // enormous blank east wall without covering its actual window openings.
+    for(double z:{11.0,17.0,23.0}){
+        stone.box({36.10,7.82,z-.72},{36.28,9.19,z+.72},
+                  BrassTexture,iron);
+        stone.quad({36.32,8.91,z-.53},{36.32,8.91,z+.53},
+                   {36.34,7.94,z+.32},{36.34,7.94,z-.32},
+                   ClothTexture,{.48f,.18f,.11f});
+        stone.tube({36.35,8.95,z-.57},{36.35,8.95,z+.57},
+                   .052,BrassTexture,bronze,7);
     }
     // Hand-made pennants, exposed banner stays and hanging brass lanterns.
     for(Vec p:std::array<Vec,4>{{{3,10,12},{3,10,22},{37,10,12},{37,10,22}}}){
@@ -165,13 +242,84 @@ void Game::makeFortressDetails(){
         lanternart::post(stone,light,p,3.7,1);
     fortressTrim.upload(stone);
     fortressFlames.upload(light);
+    // Four goblin factions need legible individual silhouettes and colors,
+    // but the walls and roads remain one shared immutable art mesh each.
+    // Crest meshes are tiny and instantiated once per clan, not per frame.
+    const std::array<Color,settlement::Territories::Factions> clanDyes{{
+        {.57f,.13f,.09f}, // iron-red
+        {.29f,.43f,.22f}, // moss-green
+        {.38f,.28f,.57f}, // dusk-violet
+        {.61f,.41f,.13f}  // old-gold
+    }};
+    for(int faction=0;faction<settlement::Territories::Factions;++faction){
+        Geometry citadel,outpost;
+        const Color dye=clanDyes[std::size_t(faction)];
+        const Color outline{.74f,.62f,.37f},ironDark{.20f,.20f,.22f};
+        // Citadel west face: two broad cloth standards between real ashlar
+        // brackets, never in the west arch's six-cell-wide open aisle.
+        for(double z:{7.,25.}){
+            citadel.tube({-.65,11.55,z},{-.65,11.55,z+1.75},
+                         .11,Timber,{.24f,.16f,.11f},8);
+            citadel.quad({-.79,11.44,z+.12},{-.79,11.44,z+1.63},
+                         {-.80,9.35,z+1.32},{-.80,9.35,z+.36},
+                         ClothTexture,dye);
+            citadel.tube({-.82,11.39,z+.18},{-.82,9.47,z+.44},
+                         .045,BrassTexture,outline,7);
+            citadel.tube({-.82,11.39,z+1.57},{-.82,9.47,z+1.30},
+                         .045,BrassTexture,outline,7);
+            // Distinct clan marks using 1, 2, 3 or 4 short hammered rivets.
+            for(int i=0;i<=faction;++i)
+                citadel.stone({-.84,10.78-i*.26,z+.87},.085,
+                              BrassTexture,outline,4,7);
+        }
+        // North face shield over the real lintel.
+        citadel.quad({19.05,11.59,33.51},{20.95,11.59,33.51},
+                     {20.73,9.78,33.52},{19.27,9.78,33.52},
+                     ClothTexture,dye);
+        citadel.tube({19.10,11.65,33.55},{20.90,11.65,33.55},
+                     .080,BrassTexture,outline,8);
+        for(int i=0;i<=faction;++i)
+            citadel.stone({19.52+i*.34,10.81,33.60},.11,
+                          BrassTexture,outline,4,7);
+
+        // Outpost: heraldry hangs from the actual front watch-deck rail,
+        // not from an unsupported freestanding object in the courtyard.
+        for(double x:{5.,18.}){
+            outpost.tube({x-1.,9.72,13.88},{x+1.,9.72,13.88},
+                         .078,Timber,ironDark,7);
+            outpost.quad({x-.88,9.60,13.78},{x+.88,9.60,13.78},
+                         {x+.61,8.17,13.78},{x-.61,8.17,13.78},
+                         ClothTexture,dye);
+            outpost.tube({x-.92,9.61,13.73},{x-.65,8.25,13.73},
+                         .045,BrassTexture,outline,7);
+            outpost.tube({x+.92,9.61,13.73},{x+.65,8.25,13.73},
+                         .045,BrassTexture,outline,7);
+            for(int i=0;i<=faction;++i)
+                outpost.stone({x-.36+i*.24,9.02,13.68},.065,
+                             BrassTexture,outline,4,6);
+        }
+        citadelHeraldry[std::size_t(faction)].upload(citadel);
+        outpostHeraldry[std::size_t(faction)].upload(outpost);
+    }
     // Distinct outpost architecture, not a shrunk duplicate of the citadel.
     Geometry hut,torch;
     const Color oak{.35f,.26f,.15f},trim{.55f,.45f,.29f};
+    // Outpost roof slats are attached to the physical roof at y=7-10.
+    // The old mesh was a sheet at y=4, visibly suspended mid-house.
     for(int z=3;z<=10;z+=2){
-        hut.box({14.0,4.,double(z)},{21.9,4.18,double(z)+1.4},RoofingTexture,oak);
-        hut.tube({13.8,7.,double(z)},{22.0,7.,double(z)},.11,Timber,oak,6);
+        hut.box({14.05,7.14,double(z)},{21.9,7.32,double(z)+1.4},
+                RoofingTexture,oak);
+        hut.box({15.05,8.06,double(z)+.06},{20.95,8.25,double(z)+1.35},
+                RoofingTexture,{.29f,.22f,.17f});
+        hut.box({17.05,9.02,double(z)+.11},{18.95,9.24,double(z)+1.30},
+                RoofingTexture,{.38f,.27f,.17f});
+        for(double x:{14.,21.})
+            hut.tube({x,7.13,double(z)},{x,7.13,double(z)+1.4},
+                     .11,Timber,oak,6);
     }
+    for(int z=3;z<=10;z+=3)
+        hut.tube({17.95,9.40,double(z)},{17.95,9.40,double(z)+2.1},
+                 .13,BrassTexture,trim,8);
     for(int x:{3,5,18,20})for(int z:{4,18}){
         hut.tube({double(x),1.,double(z)},{double(x),7.,double(z)},.095,Timber,oak,7);
         hut.stone({double(x),7.1,double(z)},.21,BrassTexture,trim,4,8);
@@ -181,9 +329,166 @@ void Game::makeFortressDetails(){
     }
     for(int z=3;z<settlement::Territories::outpostDepth-3;z+=3){
         hut.box({-.14,2.,double(z)},{.08,3.55,double(z)+2.1},Stone,{.49f,.47f,.39f});
+        // Keep the east gate genuinely open from z=9 to z=14. This trim
+        // is shared by outpost types, so never draw a fake blocking panel.
+        if(z<15 && z+2.1>9)continue;
         hut.box({23.0,2.,double(z)},{23.2,3.55,double(z)+2.1},Stone,{.49f,.47f,.39f});
     }
-    hamletTrim.upload(hut);hamletFlames.upload(torch);
+    // Visible fortified upper platforms, timber handrails and metal braces.
+    // Geometry aligns with physical watchtower cells and does not block gates.
+    for(double x:{5.,18.}){
+        for(int z=14;z<=20;z+=2){
+            hut.box({x-3.15,7.20,double(z)},{x+3.15,7.32,double(z)+1.66},
+                    RoofingTexture,{.31f,.26f,.19f});
+        }
+        for(double dx:{-2.75,2.75})for(double dz:{-2.75,2.75}){
+            hut.tube({x+dx,7.1,17+dz},{x+dx,9.0,17+dz},.12,Timber,oak,7);
+            hut.stone({x+dx,9.03,17+dz},.22,BrassTexture,trim,5,8);
+        }
+        for(double dz:{-2.8,2.8}){
+            hut.tube({x-2.7,8.3,17+dz},{x+2.7,8.3,17+dz},
+                     .085,Timber,trim,8);
+        }
+    }
+    // Layered cross-braces under the accessible gate lintel, off the aisle.
+    for(double z:{8.,16.}){
+        hut.tube({21.5,1.1,z},{21.5,6.6,z},.18,Timber,oak,8);
+        hut.box({21.24,6.3,z-.34},{21.76,6.75,z+.34},
+                BrassTexture,trim);
+    }
+    // Each outpost is lit and ornamented differently at its ACTUAL gate.
+    // District 1 enters from the east; district 2 enters from the south.
+    // Keep the base roof, lookout decks and masonry shared to save memory.
+    for(int variant=0;variant<2;++variant){
+        Geometry art=hut,flames=torch;
+        const bool east=variant==0;
+        const Color darkWood{.23f,.15f,.09f},blackIron{.16f,.17f,.19f};
+        const Color clan=east?Color{.53f,.19f,.10f}:Color{.37f,.25f,.55f};
+        // Two towers read as proper fortified silhouettes from a distance:
+        // corbels, heavy side rails, raised corner standards and weathered
+        // projecting timbers all attach to the real timber watch decks.
+        for(double cx:{5.,18.}){
+            for(double dz:{14.18,19.82}){
+                art.box({cx-2.88,6.82,dz-.19},{cx+2.88,7.11,dz+.19},
+                        Timber,darkWood);
+                art.tube({cx-2.72,8.26,dz},{cx+2.72,8.26,dz},
+                         .10,Timber,oak,8);
+            }
+            for(double dx:{-2.72,2.72}){
+                art.tube({cx+dx,8.18,14.28},{cx+dx,8.18,19.72},
+                         .095,Timber,darkWood,8);
+                for(double dz:{14.32,19.68}){
+                    art.tube({cx+dx,7.17,dz},{cx+dx,8.47,dz},
+                             .13,Timber,oak,8);
+                    art.box({cx+dx-.23,8.44,dz-.23},
+                            {cx+dx+.23,8.63,dz+.23},Stone,trim);
+                }
+            }
+            // Narrow pennants break the square tower skyline without
+            // introducing invisible collision above the walkable deck.
+            const Vec mast{cx,8.1,17.};
+            art.tube(mast,mast+Vec{0,3.1,0},.085,Timber,darkWood,8);
+            art.stone(mast+Vec{0,3.14,0},.16,BrassTexture,trim,5,8);
+            art.tube(mast+Vec{0,2.75,0},mast+Vec{1.35,2.75,0},
+                     .05,BrassTexture,trim,8);
+            art.quad(mast+Vec{.10,2.63,0},
+                     mast+Vec{1.28,2.63,0},
+                     mast+Vec{.90,.77,0},
+                     mast+Vec{.17,1.08,0},ClothTexture,clan);
+            art.tube(mast+Vec{.09,2.65,0},mast+Vec{.10,1.05,0},
+                     .034,BrassTexture,trim,7);
+        }
+        // Visible gable rim around the actual roof layers: all beams have
+        // real timber underneath. A chimney sits over the supported back wall.
+        for(double z:{3.13,9.88}){
+            art.tube({14.1,7.42,z},{21.8,7.42,z},
+                     .12,Timber,darkWood,7);
+            art.tube({15.15,8.40,z},{20.8,8.40,z},
+                     .11,Timber,darkWood,7);
+            art.tube({17.15,9.48,z},{18.8,9.48,z},
+                     .085,BrassTexture,trim,8);
+        }
+        art.box({19.2,8.02,8.2},{20.4,10.32,9.4},Stone,{.42f,.40f,.36f});
+        art.box({19.05,10.30,8.05},{20.55,10.59,9.55},
+                Stone,{.54f,.50f,.42f});
+        for(double y:{4.1,5.6}){
+            // Dark horizontal oak-and-iron bond above each wall, stopped
+            // short of the gate opening in the appropriate orientation.
+            for(double z:{3.3,6.3,17.0,20.0}){
+                art.box({-.20,y,z},{.05,y+.17,z+2.1},
+                        Timber,darkWood);
+            }
+        }
+        // Exposed masonry banding follows the orientation-specific wall
+        // openings. East-faced trim should NOT leave a gap on a south-gate
+        // outpost's entirely solid east wall, or conceal its real south gate.
+        for(int x=3;x<21;x+=3){
+            if(!east && x<15 && x+2.3>9)continue;
+            art.box({double(x),2.20,-.16},
+                    {double(x)+2.25,3.48,.10},
+                    Stone,{.47f,.45f,.41f});
+            art.box({double(x)+.19,3.47,-.20},
+                    {double(x)+2.05,3.57,.13},
+                    BrassTexture,blackIron);
+        }
+        if(!east){
+            for(int z=9;z<=14;z+=3){
+                art.box({22.99,2.20,double(z)},
+                        {23.24,3.48,double(z)+2.1},
+                        Stone,{.47f,.45f,.41f});
+                art.box({22.94,3.47,double(z)+.18},
+                        {23.28,3.57,double(z)+1.89},
+                        BrassTexture,blackIron);
+            }
+        }
+        const double center=11.5;
+        for(int j=0;j<14;++j){
+            const double a=Pi*double(j)/14.;
+            const double b=Pi*double(j+1)/14.;
+            const double v1=center-3.35*std::cos(a);
+            const double v2=center-3.35*std::cos(b);
+            const double h1=4.95+1.20*std::sin(a);
+            const double h2=4.95+1.20*std::sin(b);
+            // Relief begins above the four-cell-high *physical* opening.
+            if(east)
+                art.tube({23.22,h1,v1},{23.22,h2,v2},
+                         j==6||j==7?.20:.14,Stone,{.65f,.59f,.48f},7);
+            else
+                art.tube({v1,h1,-.20},{v2,h2,-.20},
+                         j==6||j==7?.20:.14,Stone,{.65f,.59f,.48f},7);
+        }
+        for(double side:{8.,15.}){
+            // Gate piers sit OUTSIDE the six-cell-wide walkable aisle.
+            if(east){
+                art.tube({23.22,1.05,side},{23.22,6.40,side},
+                         .18,Stone,trim,8);
+                art.box({23.00,6.26,side-.40},{23.44,6.63,side+.40},
+                        BrassTexture,blackIron);
+            }else{
+                art.tube({side,1.05,-.20},{side,6.40,-.20},
+                         .18,Stone,trim,8);
+                art.box({side-.40,6.26,-.42},{side+.40,6.63,.04},
+                        BrassTexture,blackIron);
+            }
+        }
+        // A clan shield and portcullis housing crown the proper entrance,
+        // with hanging lanterns beside, never in the walking opening.
+        if(east){
+            art.box({23.29,6.71,10.63},{23.48,7.42,12.37},
+                    BrassTexture,blackIron);
+            art.stone({23.51,7.27,11.5},.31,BrassTexture,clan,5,8);
+            lanternart::post(art,flames,{20.5,1,7.4},2.3,1);
+            lanternart::post(art,flames,{20.5,1,17.0},2.3,1);
+        }else{
+            art.box({10.63,6.71,-.37},{12.37,7.42,-.18},
+                    BrassTexture,blackIron);
+            art.stone({11.5,7.27,-.40},.31,BrassTexture,clan,5,8);
+            lanternart::post(art,flames,{7.1,1,3.5},2.3,1);
+            lanternart::post(art,flames,{16.0,1,3.5},2.3,1);
+        }
+        hamletTrim[variant].upload(art);
+        hamletFlames[variant].upload(flames);
+    }
 }
 
 void Game::makeGoblinModels(){
@@ -257,6 +562,8 @@ void Game::updateMicroDistrict(){
         territoryReady=true;
         territoryBuildStage=0;
         territoryBuildCursor=0;
+        territoryRoadCursors.fill(0);
+        territoryRoadDone.fill(false);
         activeGoblinVillage=0;
         // A nearby citadel is visible early instead of waiting for the
         // entire world to finish its fixed-order distant village pass.
@@ -281,17 +588,32 @@ void Game::updateMicroDistrict(){
     const auto started=std::chrono::steady_clock::now();
     constexpr auto timeBudget=std::chrono::microseconds(850);
     bool done=false;
-    // Bound each stage to at most 80 village cells, independently of CPU
-    // speed. This prevents one unusually expensive edit from snowballing.
+    // Eight road jobs have independent cursors. A nearby pair of finished
+    // settlements can connect now rather than waiting for all twelve forts.
+    // Each update still budgets at most 80 individual construction cells.
     for(int batch=0;batch<10;batch++){
         if(stage<settlement::Territories::VillageCount){
+            int villageCells=8;
+            if(batch==0){
+                for(int road=0;road<8;++road){
+                    if(territoryRoadDone[road])continue;
+                    if(!settlement::Territories::readyRoad(road,territoryOrder,stage))continue;
+                    const int village=settlement::Territories::roadVillage(road);
+                    territoryRoadDone[road]=settlement::Territories::installRoadSlice(
+                        world,*world.seed,village,territoryFocus,territoryRoadCursors[road],4);
+                    villageCells=4; // Trade four village cells for four road cells.
+                    break;
+                }
+            }
             done=settlement::Territories::installVillageSlice(
-                world,*world.seed,territoryOrder[stage],territoryFocus,territoryBuildCursor,8);
+                world,*world.seed,territoryOrder[stage],territoryFocus,
+                territoryBuildCursor,villageCells);
         }else{
             const int road=stage-settlement::Territories::VillageCount;
-            const int village=(road/2)*settlement::Territories::VillagesPerFaction+1+(road%2);
-            done=settlement::Territories::installRoadSlice(
-                world,*world.seed,village,territoryFocus,territoryBuildCursor,4);
+            const int village=settlement::Territories::roadVillage(road);
+            done=territoryRoadDone[road] || settlement::Territories::installRoadSlice(
+                world,*world.seed,village,territoryFocus,territoryRoadCursors[road],4);
+            territoryRoadDone[road]=done;
         }
         if(done){++territoryBuildStage;territoryBuildCursor=0;break;}
         if(std::chrono::steady_clock::now()-started>=timeBudget)break;
@@ -572,9 +894,18 @@ void Game::drawGoblinVillage(const View& view){
     if(level<0 && world.seed && zoom>=FineDepth-2 &&
        settlement::Territories::near(view.camera,activeGoblinVillage,*world.seed,150,territoryFocus)){
         const Vec origin=settlement::Territories::origin(activeGoblinVillage,*world.seed,territoryFocus);
-        const bool capital=settlement::Territories::district(activeGoblinVillage)==0;
-        renderer.draw(capital?fortressTrim:hamletTrim,origin,settlement::Fortress::cell);
-        renderer.draw(capital?fortressFlames:hamletFlames,origin,settlement::Fortress::cell,0,nullptr,1.65f);
+        const int district=settlement::Territories::district(activeGoblinVillage);
+        const bool capital=district==0;
+        const int variant=std::clamp(district-1,0,1);
+        // Each mesh respects that outpost's physical doorway orientation.
+        const Mesh& masonry=capital?fortressTrim:hamletTrim[variant];
+        const Mesh& fire=capital?fortressFlames:hamletFlames[variant];
+        renderer.draw(masonry,origin,settlement::Fortress::cell);
+        const int faction=settlement::Territories::faction(activeGoblinVillage);
+        renderer.draw(capital?citadelHeraldry[std::size_t(faction)]:
+                              outpostHeraldry[std::size_t(faction)],
+                      origin,settlement::Fortress::cell);
+        renderer.draw(fire,origin,settlement::Fortress::cell,0,nullptr,1.65f);
     }
     auto& primary=goblin();const Vec chest=guardChest();
     const double factor=goblinScale()/settlement::GuardScale;

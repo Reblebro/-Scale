@@ -130,7 +130,9 @@ class Game {
     Vec territoryFocus=settlement::Territories::NoFocus;
     int territoryBuildStage=0;
     std::array<int,settlement::Territories::VillageCount> territoryOrder{{0,1,2,3,4,5,6,7,8,9,10,11}};
-    std::size_t territoryBuildCursor=0; // Resume within a village/road, not one whole site per frame.
+    std::size_t territoryBuildCursor=0; // Resume within a village, not one whole site per frame.
+    std::array<std::size_t,8> territoryRoadCursors{}; // Independent, resumable allied road jobs.
+    std::array<bool,8> territoryRoadDone{}; // Roads may finish before distant villages.
     bool territoryReady=false;
     void updateMicroDistrict();
     std::array<settlement::Guard,GuardSites*settlement::GuardClasses> guards;
@@ -168,7 +170,13 @@ class Game {
     bool useGoblinChest();
     bool useGoblinChestVillage();
     double goblinHit(Vec eye,Vec ray,double reach) const;
-    Mesh fortressTrim,fortressFlames,hamletTrim,hamletFlames;
+    Mesh fortressTrim,fortressFlames;
+    // Tiny heraldry meshes are faction-specific; do not replicate the much
+    // larger structural meshes four times just to change a banner color.
+    std::array<Mesh,settlement::Territories::Factions> citadelHeraldry,outpostHeraldry;
+    // East-gate and south-gate outposts have different physical blueprints.
+    // Never draw an east-gate facade across a south-gate entrance.
+    std::array<Mesh,2> hamletTrim,hamletFlames;
     void makeFortressDetails();
     void makeGoblinModels();
     WitnessMesh witnessBody,witnessFace,witnessJaw;

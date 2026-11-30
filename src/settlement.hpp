@@ -115,13 +115,15 @@ struct Fortress {
         if(wall){
             if(entry){
                 if(y<=6)return Air;
-                if(y==7)return (x+z)%3==0?Clay:Stone;
+                // A six-high passage needs a THREE-course solid arch head;
+                // the old single course at y=7 left floating battlements.
+                if(y<=9)return y==7 && (x+z)%3==0?Clay:Stone;
             }else if(y<=9){
                 if(y==4 && ((x+z)%11==0))return Clay;
                 return (y==8 && (x+z)%6==0)?Timber:Stone;
             }
-            if(y==10 && (x+z)%3!=0)return Stone;
-            if(y==11 && (x+z)%3==0)return Stone;
+            if(y==10)return Stone; // continuous parapet shelf
+            if(y==11 && (x+z)%3==0)return Stone; // supported merlons
         }
         // Heavy octagonal corner bastions: hollow interiors, stepped caps,
         // crenellated upper rings and narrow defensive arrow slits.
@@ -135,7 +137,7 @@ struct Fortress {
             }
             if(y==12)return Stone;
             if(y==13 && ((x+z)%2==0))return Stone;
-            if(y==14 && ring && ((x+z)%3==0))return Stone;
+            if(y==14 && ring && ((x+z)%6==0))return Stone;
         }
         // Two-level stone keep with projecting corner piers, a reachable
         // western entry, mullioned windows, and a tiered dark roof.
@@ -208,12 +210,13 @@ struct Territories {
             float(natural::surfaceHeight(ix,iz+1,seed))}};
         return roof.height(x-ix,z-iz);
     }
-    static Vec elevated(Vec xz,std::uint64_t seed){
+    static Vec elevated(Vec xz,std::uint64_t seed,int footprintWidth=Fortress::width,
+                        int footprintDepth=Fortress::depth){
         const double u=Fortress::cell;
         // Use the triangulated surface, not a smooth approximation.
         double high=-1e20;
-        for(double dx:{0.,Fortress::width*u})
-            for(double dz:{0.,Fortress::depth*u})
+        for(double dx:{0.,double(footprintWidth)*u})
+            for(double dz:{0.,double(footprintDepth)*u})
                 high=std::max(high,terrainY(xz.x+dx,xz.z+dz,seed));
         return {xz.x,std::ceil(high/u+3.0)*u,xz.z};
     }
@@ -224,6 +227,17 @@ struct Territories {
     static int faction(int village){return village/VillagesPerFaction;}
     static bool enemies(int first,int second){return faction(first)!=faction(second);}
     static int district(int village){return village%VillagesPerFaction;}
+    static constexpr int roadVillage(int road){
+        return road/2*VillagesPerFaction+1+road%2;
+    }
+    static bool readyRoad(int road,const std::array<int,VillageCount>& order,int completed){
+        if(road<0 || road>=8)return false;
+        const int village=roadVillage(road);
+        const int capital=faction(village)*VillagesPerFaction;
+        const auto end=order.begin()+std::clamp(completed,0,VillageCount);
+        return std::find(order.begin(),end,capital)!=end &&
+               std::find(order.begin(),end,village)!=end;
+    }
     static Vec capital(int group,std::uint64_t seed,Vec focus=NoFocus){
         if(localRegion(focus)){
             // All four clans are within one discoverable fine-scale district.
@@ -254,14 +268,9 @@ struct Territories {
             xz.x+=signedNoise(mix(key^0x7e258abdu));
             xz.z+=signedNoise(mix(key^0x2f20d75au));
         }
-        const int x=int(std::floor(xz.x)),z=int(std::floor(xz.z));
-        TerrainRoof roof;
-        roof.elevation={{float(natural::surfaceHeight(x,z,seed)),
-            float(natural::surfaceHeight(x+1,z,seed)),
-            float(natural::surfaceHeight(x+1,z+1,seed)),
-            float(natural::surfaceHeight(x,z+1,seed))}};
-        const double high=roof.height(xz.x-x,xz.z-z);
-        return {xz.x,std::ceil(high/Fortress::cell+3.)*Fortress::cell,xz.z};
+        // A citadel is forty leaves wide. Sampling only its center could
+        // bury the uphill curtain wall even if the origin itself was clear.
+        return elevated(xz,seed,Fortress::width,Fortress::depth);
     }
     static Vec origin(int village,std::uint64_t seed,Vec focus=NoFocus){
         if(localRegion(focus)){
@@ -269,9 +278,16 @@ struct Territories {
             // Compact linked camps. A visitor can walk between allied sites.
             constexpr std::array<Vec,VillagesPerFaction> nearby{{
                 {0,0,0},{-142,0,0},{0,0,152}}};
-            return elevated(capitalPoint+nearby[district(village)]*Fortress::cell,seed);
+            const int size=district(village)==0?Fortress::width:outpostWidth;
+            const int depth=district(village)==0?Fortress::depth:outpostDepth;
+            return elevated(capitalPoint+nearby[district(village)]*Fortress::cell,
+                            seed,size,depth);
         }
-        return capital(faction(village),seed)+offsets[district(village)]*Fortress::cell;
+        // An outpost 240 fine cells from the capital can sit on a different
+        // slope. Copying the capital Y caused floating walls or buried gates.
+        const Vec xz=capital(faction(village),seed)+offsets[district(village)]*Fortress::cell;
+        return district(village)==0?xz:
+               elevated(xz,seed,outpostWidth,outpostDepth);
     }
     static Vec point(int village,double x,double y,double z,std::uint64_t seed,Vec focus=NoFocus){
         return origin(village,seed,focus)+Vec{x,y,z}*Fortress::cell;
@@ -317,52 +333,109 @@ struct Territories {
     // Only two paths per group, to the same group's capital. No cross-faction
     // segments, and no accidental path join at faction boundaries.
     static Vec roadPoint(int village,double t,std::uint64_t seed,Vec focus=NoFocus){
-        const int districtId=district(village);
-        if(localRegion(focus) && districtId!=0){
-            const int base=faction(village)*VillagesPerFaction;
-            const Vec from=origin(village,seed,focus);
-            const Vec to=origin(base,seed,focus);
-            const double c=Fortress::cell;
-            // Outposts exit via their gates and reach the citadel's gateways.
-            Vec a=from+Vec{districtId==1?27.:12.,1, districtId==1?11.5:-4.}*c;
-            Vec b=to+Vec{districtId==1?-3.:20.,1,districtId==1?16.5:37.}*c;
-            t=std::clamp(t,0.,1.);
-            Vec v=a+(b-a)*t;
-            const double bend=6*c*std::sin(Pi*t);
-            v+=districtId==1?Vec{0,0,bend}:Vec{bend,0,0};
-            const double roof=terrainY(v.x,v.z,seed);
-            v.y=std::ceil(roof/c+1.)*c;
-            return v;
-        }
-        if(districtId==0)return origin(village,seed);
-        const Vec start=districtId==1?Vec{-215,0,11.5}:Vec{12,0,237};
-        const Vec end=districtId==1?Vec{-4,0,16.5}:Vec{20,0,36.5};
-        const Vec p=start+(end-start)*t;
-        const double bend=std::sin(Pi*t)*(districtId==1?6.0:-5.0);
-        const Vec q=districtId==1?p+Vec{0,0,bend}:p+Vec{bend,0,0};
-        return capital(faction(village),seed)+q*Fortress::cell;
+        const int region=district(village);
+        if(region==0)return origin(village,seed,focus);
+        // Use the ACTUAL surveyed outpost/capital elevations, not the
+        // capital's height across the whole district. Roads begin at the
+        // outpost threshold and finish in the corresponding citadel gateway.
+        const int capitalId=faction(village)*VillagesPerFaction;
+        const Vec from=origin(village,seed,focus),to=origin(capitalId,seed,focus);
+        const double c=Fortress::cell;
+        const Vec a=from+Vec{region==1?24.5:12.,0,
+                             region==1?11.5:-.5}*c;
+        const Vec b=to+Vec{region==1?-.5:20.,0,
+                           region==1?16.5:33.5}*c;
+        t=std::clamp(t,0.,1.);
+        Vec v=a+(b-a)*t;
+        const double bend=6*c*std::sin(Pi*t);
+        v+=region==1?Vec{0,0,bend}:Vec{bend,0,0};
+        // Surface roads follow the same float-quantized roof triangles as
+        // collision and streamed terrain. A flat capital-height road could
+        // float over one hill and disappear inside the next.
+        // Neighboring road steps can snap to the SAME physical fine cell.
+        // If elevation is evaluated at slightly different subcell positions
+        // they may disagree by a full cell, paving the previous sample's
+        // headroom. Evaluate elevation and apron blending at the unique cell
+        // center to give all overlapping centerline samples the same grade.
+        const double sampleX=(std::floor(v.x/c)+.5)*c;
+        const double sampleZ=(std::floor(v.z/c)+.5)*c;
+        const double naturalY=std::ceil(terrainY(sampleX,sampleZ,seed)/c+1.)*c;
+        const double apron=8*c;
+        const double distanceFromStart=std::hypot(sampleX-a.x,sampleZ-a.z);
+        const double distanceFromFinish=std::hypot(sampleX-b.x,sampleZ-b.z);
+        const double startBlend=std::clamp(distanceFromStart/apron,0.,1.);
+        const double endBlend=std::clamp(distanceFromFinish/apron,0.,1.);
+        // The tiny gate aprons descend smoothly to their natural paths.
+        const double startY=std::lerp(from.y,naturalY,startBlend);
+        v.y=std::lerp(to.y,startY,endBlend);
+        v.y=std::ceil(v.y/c)*c;
+        return v;
     }
     static int villageMaterial(int village,int x,int y,int z){
         if(x<0||x>=outpostWidth||z<0||z>=outpostDepth||y<0||y>=13)return Air;
-        if(y==0)return (x+z)%11==0?Plank:Dirt;
+        const int districtId=district(village);
+        // Roads meet a distinct, hard-packed cobbled forecourt. Never emit
+        // Plank/RoofTile here: fine World::apply only accepts terrain IDs.
+        if(y==0){
+            const bool approach=districtId==1?(z>=9&&z<=14&&x>=10):
+                                             (x>=9&&x<=14&&z<=13);
+            if(approach)return (x+z)%4==0?Clay:Stone;
+            return (x+2*z)%17==0?Stone:(x+z)%11==0?Clay:Dirt;
+        }
         const bool wall=x<=1||x>=outpostWidth-2||z<=1||z>=outpostDepth-2;
-        const bool gate=district(village)==1?(x>=outpostWidth-2 && z>=9 && z<=14):
-            (z<=1 && x>=9 && x<=14);
+        const bool gate=districtId==1?(x>=outpostWidth-2 && z>=9 && z<=14):
+                                       (z<=1 && x>=9 && x<=14);
+        // Real six-cell-thick palisades with defensive parapets. Six-wide
+        // gateways have four leaves of free headroom and supported lintels.
         if(wall){
             if(gate && y<=4)return Air;
             if(y<=5)return (x+z+y)%9==0?Clay:Stone;
-            if(y==6 && (x+z)%3==0)return Stone;
+            // Continuous crown courses support individually spaced merlons
+            // and timber caps, including the span above each open gateway.
+            if(y==6)return Stone;
+            if(y==7 && (x+z)%3==0)return Stone;
+            if(y==8 && (x+z)%6==0)return Timber;
         }
-        // Watch hut, open arch door, storage shed and lookout posts.
+        // Two raised lookout platforms with buttressed legs, roof caps,
+        // timber handrails and staggered merlons. Center stays hollow.
+        const auto tower=[&](int cx,int cz){
+            const int dx=std::abs(x-cx),dz=std::abs(z-cz);
+            if(dx>3||dz>3)return Air;
+            const bool edge=dx==3||dz==3;
+            if(y<=6 && edge){
+                if(y==3 && dx==3 && dz==0)return Air; // narrow embrasure
+                return (x+z+y)%7==0?Clay:Stone;
+            }
+            if(y==7)return Timber;
+            if(y==8 && edge && ((x+z)&1)==0)return Stone;
+            if(y==9 && (dx==2||dz==2) && ((x+z)%3==0))return Timber;
+            return Air;
+        };
+        for(int towerIndex=0;towerIndex<2;++towerIndex){
+            const int tx=towerIndex?18:5,tz=17;
+            const int part=tower(tx,tz);
+            if(part!=Air)return part;
+        }
+        // Layered, pitched timber guardhouse roof rather than a thin,
+        // hovering board. A western doorway connects to the courtyard.
         if(x>=14 && x<=21 && z>=3 && z<=10){
             const bool edge=x==14||x==21||z==3||z==10;
             if(edge && y<=6){
-                if(x==14 && z>=5 && z<=7 && y<=3)return Air;
-                return (x+z)%7==0?Clay:Timber;
+                if(x==14 && z>=5 && z<=7 && y<=4)return Air;
+                if(y==5 && (x+z)%9==0)return Air; // window
+                return (x+z+y)%9==0?Clay:Timber;
             }
             if(y==7)return Timber;
+            if(y==8 && x>=15 && x<=20)return (z%3==0)?Clay:Timber;
+            if(y==9 && x>=17 && x<=18)return Timber;
+            if(y==10 && x>=17 && x<=18 && z%3==0)return Clay;
         }
-        if((x==3||x==5) && (z==4||z==18) && y<=5)return Timber;
+        // Road-facing gate braces and watch posts, built on their own feet.
+        if((x==3||x==5) && (z==4||z==12) && y<=5)return y==5?Stone:Timber;
+        if(districtId==1 && (x==21) && (z==8||z==16) && y<=7)
+            return y==7?Clay:Timber;
+        if(districtId==2 && (z==2) && (x==7||x==16) && y<=7)
+            return y==7?Clay:Timber;
         return Air;
     }
     static Vec passage(Vec from,Vec target,int village,std::uint64_t seed,Vec focus=NoFocus){
