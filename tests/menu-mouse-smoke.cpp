@@ -14,9 +14,11 @@ int main(){
             assert(menuui::hitPause(r.x+r.w*.5f,r.y+r.h*.5f,width,height,false)==row);
         }
         const auto s=menuui::scale(width,height);
-        const auto x=(width-596*s)/2,y=(height-298*s)/2;
+        const auto x=(width-596*s)/2,y=(height-468*s)/2;
         for(const auto [action,offsetY]: {std::pair{0,65.f},std::pair{1,103.f},std::pair{2,141.f},
-                                          std::pair{3,188.f},std::pair{4,227.f},std::pair{5,266.f}})
+                                          std::pair{3,179.f},std::pair{4,217.f},std::pair{5,255.f},
+                                          std::pair{6,293.f},std::pair{7,337.f},
+                                          std::pair{8,376.f},std::pair{9,414.f}})
             assert(menuui::hitSettingsHome(x+100*s,y+offsetY*s,width,height)==action);
         const auto home=menuui::homeDesktop(width,height);
         assert(home.contains(home.x+home.w*.5f,home.y+home.h*.5f));
