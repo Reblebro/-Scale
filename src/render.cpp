@@ -236,7 +236,7 @@ out vec3 surface,terrainPosition,n,sunlight;
 flat out vec3 tint;
 out vec3 skinTint;
 uniform vec3 terrainOrigin;
-uniform vec3 fieldSun;
+uniform vec3 fieldSun,sunTint;
 out vec2 tex;
 flat out int layer;
 out float distanceToEye;
@@ -253,7 +253,7 @@ void main() {
     n=rot*incline*normal; tint=shade; skinTint=shade; tex=uv; layer=int(material);
     float sun=max(dot(n,fieldSun),0.0);
     vec3 bounce=mix(vec3(0.68,0.59,0.51),vec3(0.80,0.88,0.98),0.5+0.5*n.y);
-    sunlight=ambient*(bounce+vec3(0.41,0.36,0.29)*sun);
+    sunlight=ambient*(bounce+vec3(0.41,0.36,0.29)*sunTint*sun);
     distanceToEye=d;
 }
 )GLSL";
@@ -289,7 +289,7 @@ uniform float cutOwnerInset;
 #endif
 uniform float fog,emissive,cellGrid,lodBias;
 uniform float ambient;
-uniform vec3 fieldSun;
+uniform vec3 fieldSun,sunTint;
 #ifdef LOG_DEPTH
 uniform float depthNear,depthNormalization;
 #endif
@@ -699,14 +699,14 @@ void main() {
     if(layer==40 || layer==43){
         vec3 normal=normalize(faceNormal);
         vec3 bounce=mix(vec3(.68,.59,.51),vec3(.80,.88,.98),.5+.5*normal.y);
-        light=ambient*(bounce+vec3(.41,.36,.29)*max(dot(normal,fieldSun),0.0));
+        light=ambient*(bounce+vec3(.41,.36,.29)*sunTint*max(dot(normal,fieldSun),0.0));
     }
     if(terrainSurface && ((layer>=1 && layer<=13 && layer!=11) || layer==15 || layer==42)){
         vec3 normal=normalize(faceNormal);
         vec3 sun=fieldSun;
         float diffuse=max(dot(normal,sun),0.0);
         vec3 bounce=mix(vec3(.68,.59,.51),vec3(.80,.88,.98),.5+.5*normal.y);
-        light=ambient*(bounce+vec3(.41,.36,.29)*diffuse);
+        light=ambient*(bounce+vec3(.41,.36,.29)*sunTint*diffuse);
         if(layer==9)light+=ambient*vec3(.12,.17,.055)*max(dot(-normal,sun),0.0);
     }
     float directLight=1.0;
@@ -1868,6 +1868,7 @@ void Renderer::drawSky(){
 void Renderer::configureField(unsigned shader){
     configureCanopy(shader);
     uvec(shader,"fieldSun",(view.dayCycle || view.forestLighting)?view.sun:unit({.42,.86,.27}));
+    uvec(shader,"sunTint",{view.sunTint.r,view.sunTint.g,view.sunTint.b});
     glUniform1i(uni(shader,"materials"),0);
     glUniform1i(uni(shader,"northSkin"),2);
     glUniform1i(uni(shader,"geology"),3);
