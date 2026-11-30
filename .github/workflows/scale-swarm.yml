@@ -1,0 +1,106 @@
+name: '!Scale five-agent development swarm (draft candidates only)'
+
+on:
+  issues:
+    types: [labeled]
+
+concurrency:
+  group: scale-swarm-issue-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    if: >-
+      github.repository == 'Reblebro/-Scale' &&
+      github.event.label.name == 'scale-swarm' &&
+      github.event.issue.user.login == 'Reblebro' &&
+      github.actor == 'Reblebro'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Get orchestration code from stable default branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: runner
+      - name: Get active development candidate
+        uses: actions/checkout@v4
+        with:
+          ref: feature/goblin-fortress-road-rebuild
+          persist-credentials: false
+          path: game
+      - name: Install OpenCode (inference is hosted, not local)
+        run: npm install --global @opencode/cli
+      - name: Plan five non-overlapping tasks
+        working-directory: game
+        env:
+          SCALE_SWARM_MODEL: opencode/deepseek-v4.1-flash-free
+        run: python3 ../runner/tools/swarm/swarm.py plan
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swarm-plan-${{ github.event.issue.number }}
+          path: game/swarm-plan.json
+          retention-days: 7
+
+  workers:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        role: [world, creatures, graphics, interface, quality]
+    steps:
+      - name: Get orchestration code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: runner
+      - name: Isolated development checkout
+        uses: actions/checkout@v4
+        with:
+          ref: feature/goblin-fortress-road-rebuild
+          persist-credentials: false
+          path: game
+      - uses: actions/download-artifact@v4
+        with:
+          name: swarm-plan-${{ github.event.issue.number }}
+          path: game
+      - name: Install OpenCode
+        run: npm install --global @opencode/cli
+      - name: Run scoped worker; refuse out-of-scope edits
+        working-directory: game
+        env:
+          SCALE_SWARM_MODEL: opencode/deepseek-v4.1-flash-free
+        run: >-
+          python3 ../runner/tools/swarm/swarm.py work
+          --role '${{ matrix.role }}'
+      - name: Publish as isolated draft PR, never merge
+        working-directory: game
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUM: ${{ github.event.issue.number }}
+          ROLE: ${{ matrix.role }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          git config user.name 'scale-swarm[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git diff --cached --quiet && { echo 'No changes to submit'; exit 1; }
+          branch="swarm/issue-${ISSUE_NUM}/${ROLE}-${RUN_ID}"
+          git switch -c "$branch"
+          git commit -m "swarm: ${ROLE} candidate for issue #${ISSUE_NUM}"
+          gh auth setup-git
+          git push -u origin "$branch"
+          printf 'Auto-generated candidate from one-owner issue #%s, worker %s.\n\n' "$ISSUE_NUM" "$ROLE" > /tmp/swarm-pr.txt
+          printf 'No automatic merge, release, hardware validation or gameplay claim. Review changed files and all CI checks.\n' >> /tmp/swarm-pr.txt
+          pr_url="$(gh pr create --draft --base feature/goblin-fortress-road-rebuild --head "$branch" --title "Swarm #${ISSUE_NUM}: ${ROLE}" --body-file /tmp/swarm-pr.txt)"
+          gh issue comment "$ISSUE_NUM" --body "${ROLE} agent candidate: ${pr_url} (draft; review required)"
