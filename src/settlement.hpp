@@ -185,6 +185,11 @@ struct Fortress {
         if(y==0){
             if((x>=2 && x<=23 && z>=15 && z<=19) || (x>=17 && x<=22 && z>=19))
                 return (x%4==0 && z%3==0)?Clay:Stone;
+            // Two narrow guild/forge access lanes link the public boulevard
+            // to real doorway cells. They remain flush with the main paving.
+            const bool guildWalk=(x>=12 && x<=13 && z>=19 && z<=23);
+            const bool forgeWalk=(x>=17 && x<=18 && z>=11 && z<=19);
+            if(guildWalk || forgeWalk)return (x+z)%4==0?Clay:Stone;
             // Slate-and-clay paving links the market and guild quarter to
             // the two real gates without blocking any street traffic.
             const bool marketSquare=(x>=5 && x<=17 && z>=11 && z<=14) ||
@@ -253,6 +258,37 @@ struct Fortress {
         if((x==3||x==6) && z==13 && y<=3)return Timber;
         return Air;
     }
+    // Patrol points are authored independently of newer city buildings.
+    // Never send a guard to stand inside a wall or unsupported courtyard.
+    static bool walkableCityCell(int x,int z){
+        if(x<2 || x>=width-2 || z<2 || z>=depth-2 || material(x,0,z)==Air)
+            return false;
+        for(int y=1;y<=3;++y)if(material(x,y,z)!=Air)return false;
+        return true;
+    }
+    static Vec patrolTarget(Vec requested,Vec anchor){
+        const Vec q=(requested-anchor)/cell;
+        const int x=int(std::floor(q.x)),z=int(std::floor(q.z));
+        if(x<2 || x>=width-2 || z<2 || z>=depth-2 ||
+           walkableCityCell(x,z))return requested;
+        // Deterministic, bounded correction keeps old patrol routes playable
+        // as city blocks are added. This executes only when choosing a NEW
+        // patrol goal, never on every rendered frame.
+        for(int radius=1;radius<=6;++radius){
+            int bestX=-1,bestZ=-1;
+            double best=1e100;
+            for(int dz=-radius;dz<=radius;++dz)for(int dx=-radius;dx<=radius;++dx){
+                if(std::max(std::abs(dx),std::abs(dz))!=radius)continue;
+                if(!walkableCityCell(x+dx,z+dz))continue;
+                const double distance=(x+dx+.5-q.x)*(x+dx+.5-q.x)+
+                                      (z+dz+.5-q.z)*(z+dz+.5-q.z);
+                if(distance<best){best=distance;bestX=x+dx;bestZ=z+dz;}
+            }
+            if(bestX>=0)return {anchor.x+(bestX+.5)*cell,requested.y,
+                                anchor.z+(bestZ+.5)*cell};
+        }
+        return requested;
+    }
     static Vec passage(Vec from,Vec target,std::uint64_t seed){
         Vec f=local(from,seed),t=local(target,seed);
         // Do not direct a far-away, metre-scale predator to a microscopic fort.
@@ -265,6 +301,32 @@ struct Fortress {
             const Vec enter{24,1,17};
             if(inKeep(f))return point(f.x<28.5?24:28,1,17,seed);
             return point(std::hypot(f.x-enter.x,f.z-enter.z)>2?24:28,1,17,seed);
+        }
+        if(a && b){
+            // City houses have solid physical walls. Direct patrol vectors
+            // cannot cross them: route through each building's REAL doorway.
+            // This also lets future guards visit the guildhall and forge.
+            for(const auto& house:cityHouses){
+                const auto inside=[&](Vec p){
+                    return p.x>=house.x+1 && p.x<house.x+house.width-1 &&
+                           p.z>=house.z+1 && p.z<house.z+house.depth-1;
+                };
+                const bool sourceInside=inside(f),goalInside=inside(t);
+                if(sourceInside==goalInside)continue;
+                const double cx=house.x+house.width/2.;
+                const Vec insideDoor{cx,1,house.doorNorth?
+                    house.z+house.depth-1.7:house.z+1.7};
+                const Vec outsideDoor{cx,1,house.doorNorth?
+                    house.z+house.depth+.65:house.z-1.65};
+                if(goalInside){
+                    if(std::hypot(f.x-outsideDoor.x,f.z-outsideDoor.z)>1.5)
+                        return point(outsideDoor.x,1,outsideDoor.z,seed);
+                    return point(insideDoor.x,1,insideDoor.z,seed);
+                }
+                if(std::hypot(f.x-insideDoor.x,f.z-insideDoor.z)>1.5)
+                    return point(insideDoor.x,1,insideDoor.z,seed);
+                return point(outsideDoor.x,1,outsideDoor.z,seed);
+            }
         }
         if(a==b)return target;
         const Vec west{.5,1,16.5},north{20,1,depth-1.5};
