@@ -770,7 +770,11 @@ int main(int argc,char* argv[]) {
                 const auto& gyro=controller.gyroSample();
                 game->setGyroStatus(gyro.available,gyro.valid);
                 game->setNorthTouchCursor(controller.touchDown(),controller.touchX(),controller.touchY());
-                if(game->commandWheelOpen() && controller.commandWheelHeld())
+                // An SDL gesture can move and release entirely within one
+                // frame. Apply its FINAL direction, including the cancel zone,
+                // before executing the wheel action.
+                if(game->commandWheelOpen() &&
+                   (controller.commandWheelHeld() || controller.commandWheelReleased()))
                     game->selectCommandWheel(controller.commandWheelDirection());
                 if(controller.commandWheelReleased() && game->commandWheelOpen())
                     game->executeCommandWheel();
