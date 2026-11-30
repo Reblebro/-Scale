@@ -82,6 +82,9 @@ class FortressArtTests(unittest.TestCase):
         self.assertIn('if(z==3 && x>=17 && x<=18 && y<=3)return Air;',self.structure)
         self.assertIn('for(double x:{8.,15.})',self.art)
         self.assertIn('hut.box({16.80,4.08,2.77}',self.art)
+        self.assertIn('if(x==18 && z==4)continue;',self.art)
+        self.assertIn('lanternart::post(hut,torch,{10,1,19.5}',self.art)
+        self.assertNotIn('lanternart::post(hut,torch,{8,1,z}',self.art)
 
     def test_ready_roads_share_build_budget_in_every_batch(self):
         begin=self.art.index('void Game::updateMicroDistrict()')
