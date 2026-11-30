@@ -2632,11 +2632,10 @@ void Game::drawHud(){
             const int last=std::min(first+perPage,int(owned.size()));
             for(int i=first;i<last;++i){
                 const int offset=i-first,id=owned[i];
-                const float xx=x+(23+(offset/16)*208)*s;
-                const float yy=y+(63+(offset%16)*25)*s;
+                const auto tile=menuui::inventoryTile(offset,int(width),int(height));
                 const bool selected=i==focus;
-                raisedMenuButton(renderer,xx,yy,197*s,23*s,s,selected);
-                renderer.text(xx+11*s,yy+2*s+liftedTextY(selected,s),
+                raisedMenuButton(renderer,tile.x,tile.y,tile.w,tile.h,s,selected);
+                renderer.text(tile.x+11*s,tile.y+2*s+liftedTextY(selected,s),
                     std::string(materialName(id))+"  "+amount(bag[id]),
                     selected?creamInk:menuInk,.68f*s);
             }
@@ -2790,9 +2789,8 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         const int first=(focus/48)*48;
         for(int index=first;index<std::min(first+48,int(owned.size()));++index){
             const int offset=index-first;
-            const float xx=x+(23+(offset/16)*208)*s;
-            const float yy=y+(63+(offset%16)*25)*s;
-            if(!hit(xx,yy,197*s,23*s))continue;
+            const auto tile=menuui::inventoryTile(offset,width,height);
+            if(!tile.contains(mouseX,mouseY))continue;
             // First click focuses; clicking the already focused item selects
             // it just like A/Enter. This prevents accidental item switches.
             if(inventoryFocus==index)key(platform::Enter);
