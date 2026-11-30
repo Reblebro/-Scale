@@ -318,14 +318,31 @@ std::int64_t World::wholeStroke(Vec point,int tier,int material,bool deposit,std
     const auto later=[](const Candidate& a,const Candidate& b){
         return a.distance==b.distance?a.ordinal>b.ordinal:a.distance>b.distance;
     };
-    std::make_heap(nearby.begin(),nearby.end(),later);
-    std::optional<Cell> start;
-    while(total>0){
-        std::pop_heap(nearby.begin(),nearby.begin()+total,later);
-        const Cell p=nearby[--total].cell;
-        if(!eligible(p))continue;
-        if(deposit && !std::any_of(Sides.begin(),Sides.end(),[&](Cell d){return sample(level,p+d).solid();}))continue;
-        start=p;break;
+    std::optional<Cell> start,rejectedNearest;
+    if(count==1){
+        // Most precise cuts hit the single closest voxel. A linear scan
+        // avoids even building a heap; blocked hits still get the complete
+        // deterministic nearest-first search below.
+        const auto first=std::min_element(nearby.begin(),nearby.end(),[&](const Candidate& a,const Candidate& b){
+            return later(b,a);
+        });
+        const Cell p=first->cell;
+        if(eligible(p) && (!deposit || std::any_of(Sides.begin(),Sides.end(),
+                         [&](Cell d){return sample(level,p+d).solid();})))start=p;
+        else rejectedNearest=p;
+    }
+    if(!start){
+        std::make_heap(nearby.begin(),nearby.end(),later);
+        while(total>0){
+            std::pop_heap(nearby.begin(),nearby.begin()+total,later);
+            const Cell p=nearby[--total].cell;
+            // A rejected nearest cell was already evaluated this stroke;
+            // do not call the allowed predicate twice for that same voxel.
+            if(rejectedNearest && p==*rejectedNearest)continue;
+            if(!eligible(p))continue;
+            if(deposit && !std::any_of(Sides.begin(),Sides.end(),[&](Cell d){return sample(level,p+d).solid();}))continue;
+            start=p;break;
+        }
     }
     if(!start)return 0;
     // At the deepest tier, a stroke changes one voxel. Skip heap setup
