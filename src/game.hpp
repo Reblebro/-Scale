@@ -170,7 +170,10 @@ class Game {
     bool useGoblinChest();
     bool useGoblinChestVillage();
     double goblinHit(Vec eye,Vec ray,double reach) const;
-    Mesh fortressTrim,fortressFlames,hamletTrim,hamletFlames;
+    Mesh fortressTrim,fortressFlames;
+    // East-gate and south-gate outposts have different physical blueprints.
+    // Never draw an east-gate facade across a south-gate entrance.
+    std::array<Mesh,2> hamletTrim,hamletFlames;
     void makeFortressDetails();
     void makeGoblinModels();
     WitnessMesh witnessBody,witnessFace,witnessJaw;
