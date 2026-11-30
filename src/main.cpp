@@ -734,7 +734,11 @@ int main(int argc,char* argv[]) {
                         // scrolling, so wheel directions are actually bindable.
                         game->bindInput(amount>0?input::WheelUp:input::WheelDown);
                     }
-                    else if(game && game->pauseMenuVisible() && amount!=0){
+                    else if(game && game->navigating() &&
+                            !game->commandWheelOpen() && !game->inspectingObject() &&
+                            amount!=0){
+                        // UI scroll stays in the active menu. Do not pass it
+                        // through to world-scale changes or material cycling.
                         game->menuScroll(amount>0?1:-1);
                     }
                     else if(amount!=0){
