@@ -122,8 +122,8 @@ struct Fortress {
                 if(y==4 && ((x+z)%11==0))return Clay;
                 return (y==8 && (x+z)%6==0)?Timber:Stone;
             }
-            if(y==10 && (x+z)%3!=0)return Stone;
-            if(y==11 && (x+z)%3==0)return Stone;
+            if(y==10)return Stone; // continuous parapet shelf
+            if(y==11 && (x+z)%3==0)return Stone; // supported merlons
         }
         // Heavy octagonal corner bastions: hollow interiors, stepped caps,
         // crenellated upper rings and narrow defensive arrow slits.
