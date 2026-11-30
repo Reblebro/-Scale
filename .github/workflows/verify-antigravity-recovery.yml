@@ -49,6 +49,11 @@ jobs:
             src/world.cpp src/shovel.cpp src/settlement.cpp src/render.cpp \
             -Wl,-l:libSDL2-2.0.so.0 -o /tmp/scale-trail-ground-smoke
           /tmp/scale-trail-ground-smoke
+          c++ -std=c++20 -O1 -pthread -Wall -Wextra -Werror -Isrc \
+            tests/forest-trail-cycle-smoke.cpp \
+            src/world.cpp src/shovel.cpp src/settlement.cpp src/render.cpp \
+            -Wl,-l:libSDL2-2.0.so.0 -o /tmp/scale-forest-trail-cycle-run
+          /tmp/scale-forest-trail-cycle-run
       - name: Full Linux game build
         run: bash ./build.sh
       - name: Python regression suite
