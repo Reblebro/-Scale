@@ -279,6 +279,7 @@ public:
             commandDirection=0;
         }
     }
+    bool commandWheelHeld() const{return commandHeld;}
     bool commandWheelStarted() const{return commandStarted;}
     bool commandWheelReleased() const{return commandReleased;}
     int commandWheelDirection() const{return commandDirection;}
