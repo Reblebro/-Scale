@@ -358,25 +358,66 @@ struct Territories {
     }
     static int villageMaterial(int village,int x,int y,int z){
         if(x<0||x>=outpostWidth||z<0||z>=outpostDepth||y<0||y>=13)return Air;
-        if(y==0)return (x+z)%11==0?Plank:Dirt;
+        const int districtId=district(village);
+        // Roads meet a distinct, hard-packed cobbled forecourt. Never emit
+        // Plank/RoofTile here: fine World::apply only accepts terrain IDs.
+        if(y==0){
+            const bool approach=districtId==1?(z>=9&&z<=14&&x>=10):
+                                             (x>=9&&x<=14&&z<=13);
+            if(approach)return (x+z)%4==0?Clay:Stone;
+            return (x+2*z)%17==0?Stone:(x+z)%11==0?Clay:Dirt;
+        }
         const bool wall=x<=1||x>=outpostWidth-2||z<=1||z>=outpostDepth-2;
-        const bool gate=district(village)==1?(x>=outpostWidth-2 && z>=9 && z<=14):
-            (z<=1 && x>=9 && x<=14);
+        const bool gate=districtId==1?(x>=outpostWidth-2 && z>=9 && z<=14):
+                                       (z<=1 && x>=9 && x<=14);
+        // Real six-cell-thick palisades with defensive parapets. Six-wide
+        // gateways have four leaves of free headroom and supported lintels.
         if(wall){
             if(gate && y<=4)return Air;
             if(y<=5)return (x+z+y)%9==0?Clay:Stone;
-            if(y==6 && (x+z)%3==0)return Stone;
+            if(y==6 && ((x+z)%3==0 || gate))return Stone;
+            if(y==7 && (x+2*z)%4==0)return Stone;
+            if(y==8 && (x+z)%13==0)return Timber;
         }
-        // Watch hut, open arch door, storage shed and lookout posts.
+        // Two raised lookout platforms with buttressed legs, roof caps,
+        // timber handrails and staggered merlons. Center stays hollow.
+        const auto tower=[&](int cx,int cz){
+            const int dx=std::abs(x-cx),dz=std::abs(z-cz);
+            if(dx>3||dz>3)return Air;
+            const bool edge=dx==3||dz==3;
+            if(y<=6 && edge){
+                if(y==3 && dx==3 && dz==0)return Air; // narrow embrasure
+                return (x+z+y)%7==0?Clay:Stone;
+            }
+            if(y==7)return Timber;
+            if(y==8 && edge && ((x+z)&1)==0)return Stone;
+            if(y==9 && (dx==2||dz==2) && ((x+z)%3==0))return Timber;
+            return Air;
+        };
+        for(const auto [tx,tz]:{std::pair{5,17},std::pair{18,17}}){
+            const int part=tower(tx,tz);
+            if(part!=Air)return part;
+        }
+        // Layered, pitched timber guardhouse roof rather than a thin,
+        // hovering board. A western doorway connects to the courtyard.
         if(x>=14 && x<=21 && z>=3 && z<=10){
             const bool edge=x==14||x==21||z==3||z==10;
             if(edge && y<=6){
-                if(x==14 && z>=5 && z<=7 && y<=3)return Air;
-                return (x+z)%7==0?Clay:Timber;
+                if(x==14 && z>=5 && z<=7 && y<=4)return Air;
+                if(y==5 && (x+z)%9==0)return Air; // window
+                return (x+z+y)%9==0?Clay:Timber;
             }
             if(y==7)return Timber;
+            if(y==8 && x>=15 && x<=20)return (z%3==0)?Clay:Timber;
+            if(y==9 && x>=17 && x<=18)return Timber;
+            if(y==10 && x>=17 && x<=18 && z%3==0)return Clay;
         }
-        if((x==3||x==5) && (z==4||z==18) && y<=5)return Timber;
+        // Road-facing gate braces and watch posts, built on their own feet.
+        if((x==3||x==5) && (z==4||z==12) && y<=5)return y==5?Stone:Timber;
+        if(districtId==1 && (x==21) && (z==8||z==16) && y<=7)
+            return y==7?Clay:Timber;
+        if(districtId==2 && (z==2) && (x==7||x==16) && y<=7)
+            return y==7?Clay:Timber;
         return Air;
     }
     static Vec passage(Vec from,Vec target,int village,std::uint64_t seed,Vec focus=NoFocus){
