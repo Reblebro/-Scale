@@ -70,6 +70,19 @@ class FortressArtTests(unittest.TestCase):
         self.assertIn('const bool guildWalk=',self.structure)
         self.assertIn('const bool forgeWalk=',self.structure)
 
+    def test_bastions_are_real_rooms_with_supported_doorway_art(self):
+        self.assertIn('static constexpr bool bastionDoor(int x,int z)',self.structure)
+        self.assertIn('if(y>=1 && y<=3 && bastionDoor(x,z))return Air;',self.structure)
+        self.assertIn('const auto bastionCap=',self.art)
+        self.assertIn('bastionCap({9.88,4.04,3.53}',self.art)
+        self.assertIn('bastionCap({36.53,4.04,23.84}',self.art)
+
+    def test_outpost_towers_and_guardhouse_have_actual_access(self):
+        self.assertIn('if(y<=3 && dz==0 && ((cx==5 && x==cx+3)',self.structure)
+        self.assertIn('if(z==3 && x>=17 && x<=18 && y<=3)return Air;',self.structure)
+        self.assertIn('for(double x:{8.,15.})',self.art)
+        self.assertIn('hut.box({16.80,4.08,2.77}',self.art)
+
     def test_ready_roads_share_build_budget_in_every_batch(self):
         begin=self.art.index('void Game::updateMicroDistrict()')
         end=self.art.index('void Game::updateGoblin(',begin)
