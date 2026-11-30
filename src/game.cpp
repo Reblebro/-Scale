@@ -978,11 +978,16 @@ void Game::key(int key) {
     if(settingsPage){
         if(key==Escape){settingsPage=settingsPage==1?0:1;return;}
         if(settingsPage==1){
-            if(key==Enter || key==T)settingsPage=2;
+            if(key==T)settingsPage=2;
             if(key==G)settingsPage=3;
             if(key==M)tuxedoKittenMeow();
+            if(key==Enter){
+                if(settingsRow==7)settingsPage=2;
+                else if(settingsRow==8)settingsPage=3;
+                else if(settingsRow==9)tuxedoKittenMeow();
+            }
             if(key==Up)settingsRow=std::max(0,settingsRow-1);
-            if(key==Down)settingsRow=std::min(6,settingsRow+1);
+            if(key==Down)settingsRow=std::min(9,settingsRow+1);
             if(key==Left || key==Right){
                 const int dir=key==Right?1:-1;
                 if(settingsRow==0)sensitivity=std::clamp(sensitivity+dir*.1,.4,2.6);
@@ -2637,9 +2642,9 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         switch(action){
             case 0:case 1:case 2:case 3:case 4:case 5:case 6:
                 settingsRow=action;key(mouseX<x+w/2?platform::Left:platform::Right);break;
-            case 7:key(platform::Enter);break;
-            case 8:key(platform::G);break;
-            case 9:tuxedoKittenMeow();break;
+            case 7:settingsRow=7;key(platform::Enter);break;
+            case 8:settingsRow=8;key(platform::G);break;
+            case 9:settingsRow=9;tuxedoKittenMeow();break;
         }
         return;
     }
@@ -2707,11 +2712,14 @@ void Game::drawSettings(float s){
         renderer.text(x+25*s,y+217*s,"Gyro aim sensitivity  "+number(gyroAimSensitivity*100,0)+"%  LEFT/RIGHT",menuInk,.86f*s);
         renderer.text(x+25*s,y+255*s,std::string("Gyro inspection  ")+(gyroInspectEnabled?"ON":"OFF")+"  LEFT/RIGHT",menuInk,.86f*s);
         renderer.text(x+25*s,y+293*s,"Gyro inspection speed  "+number(gyroInspectSensitivity*100,0)+"%  LEFT/RIGHT",menuInk,.86f*s);
-        renderer.rect(x+17*s,y+325*s,w-34*s,34*s,{.37f,.23f,.13f});
+        renderer.rect(x+17*s,y+325*s,w-34*s,34*s,
+                      settingsRow==7?Color{.52f,.33f,.15f}:Color{.37f,.23f,.13f});
         renderer.text(x+25*s,y+330*s,"Keybinds                         ENTER",creamInk,.94f*s);
-        renderer.rect(x+17*s,y+364*s,w-34*s,34*s,{.37f,.23f,.13f});
+        renderer.rect(x+17*s,y+364*s,w-34*s,34*s,
+                      settingsRow==8?Color{.52f,.33f,.15f}:Color{.37f,.23f,.13f});
         renderer.text(x+25*s,y+369*s,"Graphics                              G",creamInk,.94f*s);
-        renderer.rect(x+17*s,y+402*s,w-34*s,34*s,{.12f,.16f,.17f,.96f});
+        renderer.rect(x+17*s,y+402*s,w-34*s,34*s,
+                      settingsRow==9?Color{.52f,.33f,.15f,.96f}:Color{.12f,.16f,.17f,.96f});
         renderer.text(x+25*s,y+410*s,"TUXEDO KITTEN    [ MEOW ]    M",creamInk,.84f*s);
         renderer.text(x+25*s,y+446*s,
             std::string(touchSurfaceConnected?"Touchpad: FOUND":"Touchpad: NOT DETECTED")+
