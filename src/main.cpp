@@ -675,6 +675,14 @@ int main(int argc,char* argv[]) {
                         if(event.motion.state & 1)
                             game->rotateInspection(event.motion.xrel*.008,-event.motion.yrel*.008);
                     }
+                    else if(game && game->commandWheelOpen()){
+                        int lw,lh,w,h;
+                        SDL_GetWindowSize(window.handle,&lw,&lh);
+                        SDL_GL_GetDrawableSize(window.handle,&w,&h);
+                        if(lw>0 && lh>0 && w>0 && h>0)
+                            game->pointCommandWheel(float(event.motion.x)*w/lw,
+                                                    float(event.motion.y)*h/lh);
+                    }
                     else if(game && game->navigating()){
                         int logicalW,logicalH,w,h;
                         SDL_GetWindowSize(window.handle,&logicalW,&logicalH);
@@ -694,7 +702,8 @@ int main(int argc,char* argv[]) {
                             const float x=float(event.button.x)*w/logicalW,y=float(event.button.y)*h/logicalH;
                             if(picker)picker->click(x,y,w,h);
                             else{
-                                game->settingsClick(x,y,w,h);
+                                if(game->commandWheelOpen())game->executeCommandWheel();
+                                else game->settingsClick(x,y,w,h);
                                 if(game->consumeFullscreenMenuToggle())gameInput(platform::F11);
                             }
                         }
