@@ -743,6 +743,11 @@ int main(int argc,char* argv[]) {
                     const int code=event.key.keysym.scancode;
                     if(event.key.repeat){
                         if(picker && code==Backspace)picker->key(code);
+                        else if(game && game->navigating() && !game->remapping() &&
+                                (code==Up || code==Down || code==Left || code==Right))
+                            game->menuInput(code,bindings.logical(code));
+                        // Never repeat one-shot gameplay actions like weapon
+                        // swaps, flashlights, zoom modes or the command wheel.
                         break;
                     }
                     if(picker)gameInput(code);
