@@ -9,7 +9,7 @@
 // Touch-surface gestures are tracked independently from the physical button 20.
 class Controller {
     SDL_GameController* pad{};
-    std::array<bool,18> previous{},current{};
+    std::array<bool,18> previous{},current{},blockedGameplay{};
     enum class Mode { Idle, One, Two, Locked };
     enum class DualMode { Undecided, Scrub };
     Mode mode=Mode::Idle;
@@ -202,7 +202,8 @@ public:
         }
         disableGyro();
         if(pad)SDL_GameControllerClose(pad);
-        pad=open();discoverGyro();previous.fill(false);current.fill(false);resetTouch(true);
+        pad=open();discoverGyro();previous.fill(false);current.fill(false);
+        blockedGameplay.fill(false);resetTouch(true);
         // A new controller can connect with a button already held. Treat
         // its first sample as the baseline, never as a new button press.
         scope=Scope::None;
@@ -265,7 +266,14 @@ public:
             // Focus restoration and gameplay/menu transitions must not
             // synthesize a fresh press from buttons already held.
             previous=current;
+            // Buttons consumed by a menu (especially A/Cross to resume)
+            // may still be physically held when gameplay resumes. Ignore
+            // those held actions until their next full release.
+            for(std::size_t i=0;i<current.size();++i)
+                blockedGameplay[i]=next==Scope::Gameplay && current[i];
         }
+        for(std::size_t i=0;i<current.size();++i)
+            if(!current[i])blockedGameplay[i]=false;
         if(scope==Scope::None){resetTouch(true);return;}
         if(!sawTouchEvent)sampleTouch(); // Snapshot fallback for SDL backends without events.
         const bool released=sawButtonRelease ||
@@ -278,6 +286,9 @@ public:
         if(!current[Touchpad])releaseEventAwaitingPolledState=false;
     }
     bool held(Button button) const{return current[button];}
+    bool gameplayHeld(Button button) const{
+        return scope==Scope::Gameplay && current[button] && !blockedGameplay[button];
+    }
     bool pressed(Button button) const{return current[button] && !previous[button];}
     Swipe swipe() const{return gesture;}
     int scrubSteps() const{return scrubEvent;}
