@@ -1,6 +1,6 @@
-# !Scale v0.8.21 | Stable Latest release
+# !Scale v0.8.22 | Stable Latest release
 
-!Scale v0.8.21 is a stable-release update candidate. It will be published as a new **GitHub Latest stable** release only when both Linux and Windows CI build, installer and archive checks succeed.
+!Scale v0.8.22 is a stable-release update candidate. It will be published as a new **GitHub Latest stable** release only when both Linux and Windows CI build, installer and archive checks succeed.
 
 ## Auto-updates are on by default
 
@@ -27,3 +27,15 @@ Experimental DX11/DX12 geometry previews are separate from the OpenGL full-game 
 ## Xbox and PlayStation 5 controller support
 
 See [the dual-controller layout](CONTROLLER-LAYOUT.md). PS5 DualSense supports one-finger day/night and material swipes, two-finger map/flashlight shortcuts and smooth half-hour time scrubbing; touchpad click still toggles the day/night phase. Xbox continues using L3+R3; both controllers retain the same jump, weapon, reload/crafting, scale, flashlight and map controls.
+
+
+## v0.8.22 Gyroscope technical prerelease
+
+This **prerelease is not the stable update channel**. It includes the earlier
+DualSense touchpad gesture reliability branch and adds passive gyroscope
+sensor discovery and X/Y/Z angular-rate sampling (radians per second).
+Settings reports sensor availability and sampling status.
+
+No gyro data drives gameplay, navigation, camera, aim, firing or movement.
+Users can decide future mappings after hardware testing. The stable updater
+continues to resolve the last validated stable GitHub Latest release.

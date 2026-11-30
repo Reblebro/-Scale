@@ -42,6 +42,6 @@ class DefaultUpdaterTests(unittest.TestCase):
             self.assertEqual(launched.returncode,47,launched.stderr)
             version=subprocess.run([str(game),'--version'],env=env,capture_output=True,text=True,timeout=5)
             self.assertEqual(version.returncode,0,version.stderr)
-            self.assertEqual(version.stdout.strip(),'!Scale 0.8.21')
+            self.assertEqual(version.stdout.strip(),'!Scale 0.8.22')
 
 if __name__=='__main__':unittest.main()
