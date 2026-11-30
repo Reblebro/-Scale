@@ -25,6 +25,35 @@ int main(){
         assert(sampled && sampled->distance>.25);
         std::cout<<"single-chip eligibility checks: "<<eligibilityCalls<<"\n";
     }
+    // If the nearest chip cannot be mined, fallback search must find the
+    // next valid chip without accidentally mining the rejected material.
+    {
+        auto world=makeWorld();
+        const Vec hit{4.250004,12.0,5.250004};
+        int checks=0;
+        Cell denied{};
+        const auto allowed=[&](Leaf leaf){
+            if(++checks==1){denied=leaf.position;return false;}
+            return true;
+        };
+        assert(world.wholeStroke(hit,FineDepth,Stone,false,FullBlock,allowed,{0,1,0})==FullBlock);
+        assert(checks>=2);
+        assert(world.sample(FineDepth,denied).id==Stone);
+        assert(world.edits().size()==1);
+        assert(world.edits().front().position!=denied);
+    }
+    // Fine-scale deposit must stay supported and consume exactly one unit.
+    {
+        auto world=makeWorld();
+        const auto allowed=[](Leaf){return true;};
+        const auto previous=world.revision();
+        const auto units=world.wholeStroke({4.250004,12.0,5.250004},
+                   FineDepth,Stone,true,FullBlock,allowed,{0,1,0});
+        assert(units==FullBlock);
+        assert(world.revision()==previous+1);
+        assert(world.edits().size()==1);
+        assert(world.edits().front().id==Stone);
+    }
     // A full connected stroke remains transactional and charges one block.
     {
         auto world=makeWorld();
