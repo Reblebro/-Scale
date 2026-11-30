@@ -81,6 +81,21 @@ class RaisedMenuFocusTests(unittest.TestCase):
         self.assertIn("if(index==picker){",game)
         self.assertIn("selectMaterial(buildPalette[std::size_t(index)]);",game)
 
+    def test_mouse_wheel_scrolls_open_menus_not_world(self):
+        main=read("src/main.cpp")
+        game=read("src/game.cpp")
+        self.assertIn("game && game->navigating() &&",main)
+        self.assertIn("!game->commandWheelOpen() && !game->inspectingObject()",main)
+        self.assertIn("game->menuScroll(amount>0?1:-1);",main)
+        self.assertIn("else if(inventory){",game)
+        self.assertIn("inventoryFocus=std::clamp(inventoryFocus-steps*3",game)
+        self.assertIn("else if(crafting){",game)
+        self.assertIn("key(steps>0?platform::Up:platform::Down);",game)
+        self.assertIn("else if(materials){",game)
+        self.assertIn("picker=std::clamp(picker-steps*2",game)
+        self.assertIn("else if(northTerminal){",game)
+        self.assertIn("northShopRow=std::clamp(northShopRow-steps,0,3);",game)
+
     def test_inventory_selection_is_actionable_and_mouse_matches_focus(self):
         game=read("src/game.cpp")
         menu=read("src/menu-hit-test.hpp")
