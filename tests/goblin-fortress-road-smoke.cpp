@@ -14,6 +14,12 @@ int main(){
     constexpr double cell=settlement::Fortress::cell;
     using settlement::Fortress;
     using settlement::Territories;
+    // Large-scale views must never draw the finest-tier fortress ornaments;
+    // they otherwise persist as skeletal geometry when scaling up one tier.
+    static_assert(settlement::showFineFortressTrim(8.,FineDepth));
+    static_assert(!settlement::showFineFortressTrim(7.,FineDepth-1));
+    static_assert(!settlement::showFineFortressTrim(6.,FineDepth-2));
+    static_assert(!settlement::showFineFortressTrim(8.,FineDepth-1));
     // No unsupported synthetic Plank/RoofTile IDs: World::apply only accepts
     // fine-scale terrain IDs through Bedrock.
     for(int district=1;district<=2;++district){
