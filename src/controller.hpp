@@ -27,7 +27,7 @@ class Controller {
     int commandDirection=0;
     void chooseCommand(float x,float y){
         const float dx=x-originX,dy=originY-y;
-        if(std::hypot(dx,dy)<.11f)return;
+        if(std::hypot(dx,dy)<.11f){commandDirection=-1;return;}
         const double angle=std::atan2(double(dy),double(dx));
         commandDirection=(int(std::lround(angle*(3.0/3.141592653589793)))+6)%6;
     }
@@ -91,7 +91,7 @@ private:
         clickEvent=false;gesture=Swipe::None;lastStep=scrubEvent=touchCount=0;
         streamedFingers.fill({});
         commandHeld=commandStarted=commandReleased=false;
-        touchHoldSeconds=0;commandDirection=0;
+        touchHoldSeconds=0;commandDirection=-1;
     }
     void scanTouch(int contacts,float x,float y){
         touchCount=contacts;
@@ -276,7 +276,7 @@ public:
         if(touchHoldSeconds>=.38){
             commandHeld=commandStarted=true;
             suppressClick=true;pendingClick=false;
-            commandDirection=0;
+            commandDirection=-1; // A stationary hold is not a selection.
         }
     }
     bool commandWheelHeld() const{return commandHeld;}
