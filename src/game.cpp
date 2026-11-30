@@ -294,6 +294,14 @@ void Game::openCommandWheel(){
 void Game::selectCommandWheel(int index){
     if(commandWheelOpenFlag)commandWheelIndex=(index%6+6)%6;
 }
+void Game::pointCommandWheel(float x,float y){
+    if(!commandWheelOpenFlag || !std::isfinite(x) || !std::isfinite(y))return;
+    const double dx=double(x)-fieldWidth*.5;
+    const double dy=fieldHeight*.5-double(y);
+    if(std::hypot(dx,dy)<50.0)return;
+    const double angle=std::atan2(dy,dx);
+    selectCommandWheel((int(std::lround(angle*3./Pi))+6)%6);
+}
 void Game::executeCommandWheel(){
     if(!commandWheelOpenFlag)return;
     const int action=commandWheelIndex;
