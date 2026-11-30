@@ -63,6 +63,27 @@ int main(){
                 }
             }
     }
+    // Market roofs are substantial, supported structures, but every stall
+    // has a head-clear public approach and an unobstructed road connection.
+    static_assert(Fortress::cityStalls.size()==2);
+    for(const auto& stall:Fortress::cityStalls){
+        const int front=stall.facesNorth?stall.z+stall.depth-1:stall.z;
+        const int behind=stall.facesNorth?stall.z:stall.z+stall.depth-1;
+        for(int x=stall.x;x<stall.x+stall.width;++x){
+            for(int z=stall.z;z<stall.z+stall.depth;++z){
+                assert(Fortress::material(x,4,z)==Timber);
+                const bool corner=(x==stall.x||x==stall.x+stall.width-1) &&
+                                  (z==stall.z||z==stall.z+stall.depth-1);
+                if(corner)for(int y=1;y<=3;++y)
+                    assert(Fortress::material(x,y,z)==Timber);
+            }
+        }
+        for(int x=stall.x+1;x<stall.x+stall.width-1;++x)
+            for(int y=1;y<=3;++y)
+                assert(Fortress::material(x,y,front)==Air);
+        for(int x=stall.x+1;x<stall.x+stall.width-1;++x)
+            assert(Fortress::material(x,1,behind)==Stone);
+    }
     for(int z=15;z<=19;++z)for(int x=2;x<=23;++x)
         for(int y=1;y<=3;++y)
             assert(Fortress::material(x,y,z)==Air);
@@ -121,6 +142,33 @@ int main(){
             }
     assert(Fortress::material(4,12,4)==Stone); // bastion remains intact
 
+    // Simulate real settlement staging from several arrival positions.
+    // The first road in each clan must be eligible after its first two
+    // locations, instead of waiting for unrelated factions to finish.
+    for(auto seed:seeds){
+        const Vec focus{9.0,0,-7.0};
+        for(int arrival=0;arrival<Territories::VillageCount;++arrival){
+            const Vec eye=Territories::chest(arrival,seed,focus);
+            const auto plan=Territories::constructionOrder(eye,seed,focus);
+            std::array<bool,Territories::VillageCount> seen{};
+            for(int i=0;i<Territories::VillageCount;++i){
+                assert(plan[i]>=0 && plan[i]<Territories::VillageCount);
+                assert(!seen[plan[i]]);seen[plan[i]]=true;
+            }
+            assert(plan[0]==arrival); // nearest site must be playable first
+            for(int group=0;group<Territories::Factions;++group){
+                const int first=group*Territories::VillagesPerFaction;
+                const int faction=Territories::faction(plan[first]);
+                assert(Territories::faction(plan[first+1])==faction);
+                assert(Territories::faction(plan[first+2])==faction);
+                assert(plan[first]==faction*3 || plan[first+1]==faction*3);
+                const int village=plan[first]==faction*3?plan[first+1]:plan[first];
+                const int road=2*faction+Territories::district(village)-1;
+                assert(!Territories::readyRoad(road,plan,first+1));
+                assert(Territories::readyRoad(road,plan,first+2));
+            }
+        }
+    }
     for(auto seed:seeds){
         for(int village=0;village<Territories::VillageCount;++village){
             const auto position=Territories::origin(village,seed);
