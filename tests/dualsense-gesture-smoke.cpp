@@ -95,6 +95,34 @@ int main(){
     assert(pad.pressed(Controller::Jump)&&pad.pressed(Controller::Back)&&pad.pressed(Controller::Context));
     assert(pad.pressed(Controller::Weapon)&&pad.pressed(Controller::Grow)&&pad.pressed(Controller::Shrink));
     buttons[0]=buttons[1]=buttons[2]=buttons[3]=buttons[9]=buttons[10]=0;frame();
+    // Focus restoration must not interpret an already-held button as
+    // a new A/Cross press (which would confirm a menu action).
+    buttons[0]=1;frame();
+    assert(pad.pressed(Controller::Jump));
+    frame(false,true);
+    frame(true,true);
+    assert(pad.held(Controller::Jump) && !pad.pressed(Controller::Jump));
+    frame();
+    assert(!pad.pressed(Controller::Jump));
+    buttons[0]=0;frame();
+    buttons[0]=1;frame();
+    assert(pad.pressed(Controller::Jump));
+    // Switching into a menu must likewise baseline held face buttons.
+    pad.sample(true,false,true);
+    assert(pad.held(Controller::Jump) && !pad.pressed(Controller::Jump));
+    buttons[0]=0;pad.sample(true,false,true);
+    buttons[0]=1;pad.sample(true,false,true);
+    assert(pad.pressed(Controller::Jump));
+    buttons[0]=0;frame();
+    // Reconnecting with A/Cross physically held does not confirm a menu.
+    connected=false;pad.reconnect();frame();
+    connected=true;pad.reconnect();
+    buttons[0]=1;pad.sample(true,false,true);
+    assert(pad.held(Controller::Jump) && !pad.pressed(Controller::Jump));
+    buttons[0]=0;pad.sample(true,false,true);
+    buttons[0]=1;pad.sample(true,false,true);
+    assert(pad.pressed(Controller::Jump));
+    buttons[0]=0;frame();
     // Device removal can precede SDL's hotplug callback. Never leave a
     // stale button, stick movement or touch capability active meanwhile.
     buttons[0]=1;axes[0]=24576;frame();
