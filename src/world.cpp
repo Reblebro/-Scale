@@ -608,7 +608,8 @@ MatterVolume World::write(Node& current,int layer,const Edit& edit,bool profile)
     const auto previous=current.amount;
     if (layer==edit.level) {
         current.fill=edit.id;
-        current.built=(profile || edit.surface.has_value()) && edit.id!=Air;
+        current.built=(profile || edit.surface.has_value() || edit.architectural) && edit.id!=Air;
+        current.architectural=edit.architectural && edit.id!=Air;
         current.surface.reset();
         if(edit.surface){
             TerrainRoof patch;
@@ -628,10 +629,11 @@ MatterVolume World::write(Node& current,int layer,const Edit& edit,bool profile)
         current.branches.emplace_back(index,std::make_unique<Node>(current.fill,volume(layer+1)));
         child=current.branches.back().second.get();
         child->built=current.built;
+        child->architectural=current.architectural;
         child->surface=current.surface;
     }
     current.amount+=write(*child,layer+1,edit,profile);
-    if (child->fill==current.fill && child->branches.empty() && (!child->fill || (child->built==current.built && child->surface==current.surface)))
+    if (child->fill==current.fill && child->branches.empty() && (!child->fill || (child->built==current.built && child->architectural==current.architectural && child->surface==current.surface)))
         std::erase_if(current.branches,[&](const auto& entry){return entry.first==index;});
     if (current.amount==0) {
         current.branches.clear();
@@ -708,7 +710,8 @@ MatterVolume World::apply(Edit edit,bool record) {
     const auto before=sample(edit.level,edit.position);
     if(!edit.surface && edit.id==before.id && before.amount==(edit.id?volume(edit.level):0)){
         const auto existing=partition(edit.level,edit.position);
-        if(!existing.divided && existing.material==edit.id && !leafRoof({edit.position,edit.level,edit.id}))return 0;
+        if(!existing.divided && existing.material==edit.id && !leafRoof({edit.position,edit.level,edit.id}) &&
+           (!edit.architectural || architectural({edit.position,edit.level,edit.id})))return 0;
     }
     const auto* roof=rawRoof(root);
     const bool profiled=roof && roof->covers(root.y) && !treeThroughRoof(root);
@@ -730,10 +733,11 @@ MatterVolume World::apply(Edit edit,bool record) {
     changedRoots[root]=revision_;
     auto& tierVersions=changedRootLevels[root];
     for(int tier=edit.level;tier<=FineDepth;++tier)tierVersions[tier]=revision_;
-    // The coarse (meter-sized) forest mesh cannot represent changes to a
-    // 1/65,536-meter fortress voxel. Leave its cached trees, terrain and
-    // shadows alone; only the matching detailed tier needs invalidation.
-    if(edit.level<=3){
+    // The coarse tile also owns an exact micro-mesh overlay. Without tile
+    // invalidation generated fortress walls and roads can remain absent or
+    // stale until some unrelated coarse terrain edit rebuilds the tile.
+    // Tree/shadow revisions below stay restricted to coarse changes.
+    {
         changedTiles[{tile.x,0,tile.z}]=revision_;
         // Face meshes share edges; tile seams need their diagonal owner.
         const int lx=root.x-tile.x*32,lz=root.z-tile.z*32;
@@ -741,7 +745,7 @@ MatterVolume World::apply(Edit edit,bool record) {
         if(lz==0 || lz==31)changedTiles[{tile.x,0,tile.z+(lz==0?-1:1)}]=revision_;
         if((lx==0 || lx==31) && (lz==0 || lz==31))
             changedTiles[{tile.x+(lx==0?-1:1),0,tile.z+(lz==0?-1:1)}]=revision_;
-        if(naturalTree(root)){
+        if(edit.level<=3 && naturalTree(root)){
             for(int dz=(lz==0?-1:0);dz<=(lz==31?1:0);++dz)
                 for(int dx=(lx==0?-1:0);dx<=(lx==31?1:0);++dx)
                     changedTreeTiles[{tile.x+dx,0,tile.z+dz}]=revision_;
@@ -830,8 +834,21 @@ void World::visitFaceNeighbors(Leaf voxel,int side,const std::function<void(Leaf
 }
 
 
+bool World::architectural(Leaf leaf) const {
+    const Cell root=parent(leaf.position,subdivisions(leaf.level));
+    const auto found=modified.find(root);
+    if(found==modified.end())return false;
+    const Node* node=found->second.get();
+    for(int depth=1;depth<=leaf.level;++depth){
+        const auto* child=node->branch(address(parent(leaf.position,subdivisions(leaf.level-depth))));
+        if(!child)break;
+        node=child;
+    }
+    return node->architectural;
+}
+
 std::optional<TerrainStone> World::shapedPiece(Leaf leaf) const {
-    if(!sculptedTerrain || !sculptable(leaf.material))return {};
+    if(!sculptedTerrain || !sculptable(leaf.material) || architectural(leaf))return {};
     const int n=subdivisions(leaf.level);
     const Cell root=parent(leaf.position,n);
     if(root.y>=latticeFrom || leafRoof(leaf))return {};
