@@ -41,7 +41,6 @@ class ControlsPageTests(unittest.TestCase):
         self.assertIn("bool captureActive=false,captureNeutral=false;",src)
         self.assertIn("if(neutral)captureNeutral=true;",src)
         self.assertIn("rawCurrent[code] && !rawPrevious[code]",src)
-        self.assertIn("if(!pad.held(Controller::Jump)",native) if False else None
         self.assertIn("assert(pad.capturePhysical(true)==2);",native)
         self.assertIn("inline bool reserved(int role){return role==6 || role==17;}",mapping)
         self.assertIn('output<<"SCALE-GAMEPAD-1',mapping)
