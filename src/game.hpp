@@ -294,7 +294,7 @@ class Game {
     int fieldWidth=1280,fieldHeight=720;
     int usedTurns=0, pickUses=96;
     double sensitivity=1.0,joystickSensitivity=1.0;
-    int settingsRow=0;
+    int settingsRow=0,pauseSelection=0;
     input::Bindings defaultBindings;
     input::Bindings* bindings=&defaultBindings;
     int settingsPage{},bindingRow{},graphicsRow{};
