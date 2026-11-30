@@ -9,6 +9,25 @@
 #include "witness-horror.hpp"
 
 namespace settlement {
+namespace {
+// Fine-scale terrain can dip below a level terrace by several leaves. A
+// vertical stone footing gives the wall/road real support without altering
+// the much larger metre-scale mountain mesh.
+void footing(World& world,Cell bottom,int limit=96){
+    for(int n=0;n<limit;++n){
+        const Cell cell=bottom-Cell{0,n,0};
+        if(world.sample(FineDepth,cell).solid())break;
+        world.apply({FineDepth,cell,Stone},false);
+    }
+}
+int roadPaving(int step,int lane){
+    // Packed-earth center with irregular cobbled shoulders, rather than a
+    // uniform five-block stripe. The central route remains Dirt for tests.
+    if(std::abs(lane)==2 && step%5!=0)return step%7==0?Clay:Stone;
+    if(std::abs(lane)==1 && step%13==0)return Clay;
+    return Dirt;
+}
+}
 void Fortress::install(World& world,std::uint64_t seed){
     // Terrain leaf edits at tier 8. This fortress uses the SAME World::visit,
     // collision, mining and save overlay as player-made blocks. It does not
@@ -20,6 +39,7 @@ void Fortress::install(World& world,std::uint64_t seed){
     for(int z=0;z<depth;z++)for(int x=0;x<width;x++)for(int y=-4;y<height;y++){
         const int id=y<0?Stone:material(x,y,z);
         const Cell pos=start+Cell{x,y,z};
+        if(y==-4)footing(world,pos-Cell{0,1,0});
         // Clear trunks and sloping earth from the gate openings and rooms.
         // This site is authored in fine matter; every doorway must be real
         // navigable air even when a tree overlaps the seed-specific location.
@@ -40,36 +60,17 @@ void Territories::installVillage(World& world,std::uint64_t seed,int village,Vec
     for(int z=0;z<d;z++)for(int x=0;x<w;x++)for(int y=-4;y<h;y++){
         const int material=y<0?Stone:major?Fortress::material(x,y,z):villageMaterial(village,x,y,z);
         const Cell pos=start+Cell{x,y,z};
+        if(y==-4)footing(world,pos-Cell{0,1,0});
         if(world.sample(FineDepth,pos).id!=material)
             world.apply({FineDepth,pos,material},false);
     }
 }
 void Territories::installRoad(World& world,std::uint64_t seed,int village,Vec focus){
     if(village<0 || village>=VillageCount || district(village)==0)return;
-    const int n=subdivisions(FineDepth);
-    const bool local=localRegion(focus);
-    const int steps=local?180:260;
-    for(int step=0;step<=steps;step++){
-        const double t=double(step)/steps;
-        const Vec p=roadPoint(village,t,seed,focus);
-        const Vec ahead=roadPoint(village,std::min(1.,t+.001),seed,focus);
-        Vec dir=ahead-p;const double length=std::hypot(dir.x,dir.z);
-        if(length<1e-12)continue;
-        const Vec sideways{dir.z/length,0,-dir.x/length};
-        for(int width=-2;width<=2;width++){
-            const Vec u=p+sideways*(width*Fortress::cell);
-            const Cell cell=floorCell((u+Vec{0,.1*Fortress::cell,0})*n);
-            const Cell foundation{cell.x,cell.y-1,cell.z};
-            if(world.sample(FineDepth,foundation).id==Air)
-                world.apply({FineDepth,foundation,Stone},false);
-            if(world.sample(FineDepth,cell).id!=Dirt)
-                world.apply({FineDepth,cell,Dirt},false);
-            for(int dy=1;dy<=3;dy++){
-                const Cell air{cell.x,cell.y+dy,cell.z};
-                if(world.sample(FineDepth,air).id!=Air)world.apply({FineDepth,air,Air},false);
-            }
-        }
-    }
+    // Immediate and frame-budgeted generation must produce the same paving,
+    // shoulders, supports and waymarkers in precisely the same order.
+    std::size_t cursor=0;
+    while(!installRoadSlice(world,seed,village,focus,cursor,256)){}
 }
 bool Territories::installVillageSlice(World& world,std::uint64_t seed,int village,Vec focus,
                                       std::size_t& cursor,std::size_t maxCells){
@@ -97,6 +98,7 @@ bool Territories::installVillageSlice(World& world,std::uint64_t seed,int villag
         const int x=int(column%w),z=int(column/w);
         const int material=y<0?Stone:major?Fortress::material(x,y,z):villageMaterial(village,x,y,z);
         const Cell pos=start+Cell{x,y,z};
+        if(y==-4)footing(world,pos-Cell{0,1,0});
         if(world.sample(FineDepth,pos).id!=material)
             world.apply({FineDepth,pos,material},false);
     }
@@ -129,13 +131,26 @@ bool Territories::installRoadSlice(World& world,std::uint64_t seed,int village,V
         if(!cache.valid)continue;
         const Cell cell=floorCell((cache.point+cache.side*(width*Fortress::cell)+Vec{0,.1*Fortress::cell,0})*n);
         const Cell foundation{cell.x,cell.y-1,cell.z};
-        if(world.sample(FineDepth,foundation).id==Air)
-            world.apply({FineDepth,foundation,Stone},false);
-        if(world.sample(FineDepth,cell).id!=Dirt)
-            world.apply({FineDepth,cell,Dirt},false);
+        footing(world,foundation);
+        const int paving=roadPaving(step,width);
+        if(world.sample(FineDepth,cell).id!=paving)
+            world.apply({FineDepth,cell,paving},false);
+        // Headroom is part of the physical road: no foliage fragments or
+        // buried soil may survive inside a traveller's three-cell corridor.
         for(int dy=1;dy<=3;dy++){
             const Cell air{cell.x,cell.y+dy,cell.z};
             if(world.sample(FineDepth,air).id!=Air)world.apply({FineDepth,air,Air},false);
+        }
+        // Alternating roadside markers. They are set OUTSIDE the navigable
+        // five-cell carriageway, and do not form an artificial parallel fence.
+        if(width==0 && step>12 && step<steps-12 && step%32==0){
+            const int side=(step/32)%2?1:-1;
+            const Vec marker=cache.point+cache.side*(side*4*Fortress::cell);
+            const Cell base=floorCell((marker+Vec{0,.1*Fortress::cell,0})*n);
+            footing(world,base-Cell{0,1,0});
+            for(int rise=0;rise<3;++rise)
+                world.apply({FineDepth,base+Cell{0,rise,0},
+                             rise==2?Quartz:rise==1?Timber:Stone},false);
         }
     }
     return cursor>=total;
