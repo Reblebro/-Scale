@@ -38,7 +38,8 @@ class BackendSelectionTests(unittest.TestCase):
         main=(ROOT/'src/main.cpp').read_text()
         self.assertIn('consumeFullscreenMenuToggle()',main)
         self.assertIn('game->menuScroll(amount>0?1:-1)',main)
-        self.assertIn('game->pauseMenuVisible() && amount!=0',main)
+        self.assertIn('game && game->navigating() &&',main)
+        self.assertIn('!game->commandWheelOpen() && !game->inspectingObject()',main)
         self.assertIn('game->menuHover(',main)
         self.assertIn('SDL_GL_GetDrawableSize(window.handle,&w,&h)',main)
 

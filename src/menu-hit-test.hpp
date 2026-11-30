@@ -23,6 +23,36 @@ inline int hitPause(float x,float y,int width,int height,bool hasWorld){
         if(pauseRow(row,width,height,hasWorld).contains(x,y))return row;
     return -1;
 }
+// Keep two-column palettes aligned to complete rows, even when the final
+// page has fewer than twelve items. This same window is used by hit testing
+// and drawing so the focused tile never moves to the opposite column.
+inline int paletteFirst(int selected,int count){
+    if(count<=12)return 0;
+    const int last=((count-12+1)/2)*2;
+    return std::clamp((selected/2-3)*2,0,last);
+}
+// Both crafting and the two-column build palette use the same geometry for
+// rendering and input. The raised face is decorative; hitboxes stay stable.
+inline Rect craftRow(int visibleRow,int width,int height){
+    const float s=scale(width,height),w=740*s,h=575*s;
+    const float x=(width-w)*.5f,y=(height-h)*.5f;
+    return {x+17*s,y+(86+visibleRow*27)*s,w-34*s,26*s};
+}
+inline Rect materialTile(int visibleIndex,int width,int height){
+    const float s=scale(width,height),w=590*s,h=407*s;
+    const float x=(width-w)*.5f,y=(height-h)*.5f;
+    return {x+(21+(visibleIndex%2)*277)*s,
+            y+(87+(visibleIndex/2)*36)*s,262*s,31*s};
+}
+// The inventory's three-column, sixteen-row pages share pixel-perfect
+// hitboxes with rendering. Never include the decorative raised shadow.
+inline Rect inventoryTile(int slot,int width,int height){
+    const float s=scale(width,height),w=656*s,h=515*s;
+    const float x=(width-w)*.5f,y=(height-h)*.5f;
+    const int column=std::clamp(slot,0,47)/16;
+    const int row=std::clamp(slot,0,47)%16;
+    return {x+(23+column*208)*s,y+(63+row*25)*s,197*s,23*s};
+}
 // World-select home screen uses a different 1280x720 logical canvas from
 // the in-game pause menu. Keep Desktop rendering and clicks on one hitbox.
 inline Rect homeDesktop(int width,int height){

@@ -95,6 +95,63 @@ int main(){
     assert(pad.pressed(Controller::Jump)&&pad.pressed(Controller::Back)&&pad.pressed(Controller::Context));
     assert(pad.pressed(Controller::Weapon)&&pad.pressed(Controller::Grow)&&pad.pressed(Controller::Shrink));
     buttons[0]=buttons[1]=buttons[2]=buttons[3]=buttons[9]=buttons[10]=0;frame();
+    // Focus restoration must not interpret an already-held button as
+    // a new A/Cross press (which would confirm a menu action).
+    buttons[0]=1;frame();
+    assert(pad.pressed(Controller::Jump));
+    frame(false,true);
+    frame(true,true);
+    assert(pad.held(Controller::Jump) && !pad.pressed(Controller::Jump));
+    frame();
+    assert(!pad.pressed(Controller::Jump));
+    buttons[0]=0;frame();
+    buttons[0]=1;frame();
+    assert(pad.pressed(Controller::Jump));
+    // Switching into a menu must likewise baseline held face buttons.
+    pad.sample(true,false,true);
+    assert(pad.held(Controller::Jump) && !pad.pressed(Controller::Jump));
+    buttons[0]=0;pad.sample(true,false,true);
+    buttons[0]=1;pad.sample(true,false,true);
+    assert(pad.pressed(Controller::Jump));
+    buttons[0]=0;frame();
+    // Reconnecting with A/Cross physically held does not confirm a menu.
+    connected=false;pad.reconnect();frame();
+    connected=true;pad.reconnect();
+    buttons[0]=1;pad.sample(true,false,true);
+    assert(pad.held(Controller::Jump) && !pad.pressed(Controller::Jump));
+    buttons[0]=0;pad.sample(true,false,true);
+    buttons[0]=1;pad.sample(true,false,true);
+    assert(pad.pressed(Controller::Jump));
+    buttons[0]=0;frame();
+    // A/Cross may be held while it confirms Resume. The button must not
+    // jump or ascend until the player releases and presses it again.
+    buttons[0]=1;pad.sample(true,false,true);
+    assert(!pad.gameplayHeld(Controller::Jump));
+    pad.sample(true,true);
+    assert(pad.held(Controller::Jump) && !pad.gameplayHeld(Controller::Jump));
+    frame();
+    assert(!pad.gameplayHeld(Controller::Jump));
+    buttons[0]=0;frame();
+    buttons[0]=1;frame();
+    assert(pad.pressed(Controller::Jump) && pad.gameplayHeld(Controller::Jump));
+    // A held fire trigger is similarly blocked after menu exit.
+    axes[5]=26000;pad.sample(true,false,true);
+    pad.sample(true,true);
+    assert(pad.held(Controller::Fire) && !pad.gameplayHeld(Controller::Fire));
+    axes[5]=0;frame();
+    axes[5]=26000;frame();
+    assert(pad.gameplayHeld(Controller::Fire));
+    axes[5]=0;buttons[0]=0;frame();
+    // Device removal can precede SDL's hotplug callback. Never leave a
+    // stale button, stick movement or touch capability active meanwhile.
+    buttons[0]=1;axes[0]=24576;frame();
+    assert(pad.held(Controller::Jump) && pad.axis(0)>.5);
+    connected=false;frame();
+    assert(!pad.held(Controller::Jump) && !pad.pressed(Controller::Jump));
+    assert(pad.axis(0)==0 && !pad.hasTouchSurface());
+    connected=true;pad.reconnect();
+    buttons[0]=0;axes[0]=0;frame();
+    assert(!pad.held(Controller::Jump) && pad.hasTouchSurface());
     // Virtual Xbox exposes no touch surface. Neither fingers nor gestures required for click.
     touchSupported=false;buttons[20]=1;frame();
     buttons[20]=0;frame();assert(pad.touchpadClicked());
@@ -229,6 +286,50 @@ int main(){
     assert(!pad.touchpadClicked() && pad.swipe()==Swipe::None);
     pad.beginFrame();pad.sample(true,true);
     assert(!pad.commandWheelReleased());
+    // A stationary hold must not implicitly choose Inspect (index zero).
+    auto openAtCenter=[&](){
+        fingers[0]={true,.5f,.5f};
+        pad.beginFrame();
+        pad.touchEvent(event(platform::ControllerTouchpadDown,42,0,.5f,.5f));
+        pad.sample(true,true);pad.updateTouchHold(.08);
+        for(int i=0;i<4;++i){
+            pad.beginFrame();pad.sample(true,true);pad.updateTouchHold(.08);
+        }
+        assert(pad.commandWheelHeld() && pad.commandWheelDirection()==-1);
+    };
+    openAtCenter();
+    fingers[0].down=false;
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.5f,.5f));
+    pad.sample(true,true);
+    assert(pad.commandWheelReleased() && pad.commandWheelDirection()==-1);
+    assert(!pad.touchpadClicked());
+    // Motion away, back into the dead zone, and release can all arrive
+    // between rendered frames. Final selection must be Cancel, not Craft.
+    openAtCenter();
+    fingers[0].down=false;
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.18f,.5f));
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.5f,.5f));
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.5f,.5f));
+    pad.sample(true,true);
+    assert(pad.commandWheelReleased() && pad.commandWheelDirection()==-1);
+    assert(!pad.touchpadClicked());
+    // Additional fingers while a wheel is active cancel rather than
+    // rotating the centroid into a potentially destructive action.
+    openAtCenter();
+    fingers[1]={true,.75f,.5f};
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadDown,42,1,.75f,.5f));
+    pad.sample(true,true);
+    assert(pad.commandWheelReleased() && !pad.commandWheelHeld());
+    assert(pad.commandWheelDirection()==-1 && !pad.touchpadClicked());
+    fingers[0].down=fingers[1].down=false;
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,1,.75f,.5f));
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.5f,.5f));
+    pad.sample(true,true);
+    assert(!pad.touchpadClicked());
     // Existing fast swipes remain one-shot and never open the wheel.
     fingers[0]={true,.5f,.8f};
     pad.beginFrame();
@@ -246,5 +347,50 @@ int main(){
     }
     assert(!pad.commandWheelStarted() && !pad.commandWheelHeld());
     fingers[0].down=false;pad.sample(true,false,true);
-    std::cout<<"PASS DualSense snapshots, SDL events, and passive unmapped gyro lifecycle\\n";
+    // Live mappings replace SDL hard-coded role lookups, including Xbox
+    // face buttons and the L2/R2 virtual button thresholds.
+    gamepad::Bindings custom;
+    assert(custom.assign(0,1)); // B / Circle is now Jump
+    assert(custom.assign(14,105)); // Fire trigger now Aim
+    pad.useBindings(custom);
+    buttons[0]=1;buttons[1]=0;pad.sample(true,true);
+    assert(pad.held(Controller::Back) && !pad.held(Controller::Jump));
+    buttons[0]=0;buttons[1]=1;pad.sample(true,true);
+    assert(pad.held(Controller::Jump) && !pad.held(Controller::Back));
+    buttons[1]=0;axes[5]=26000;pad.sample(true,true);
+    assert(pad.held(Controller::Aim) && !pad.held(Controller::Fire));
+    axes[5]=0;pad.sample(true,false,true);
+    // Capture waits until the button that entered remapping is released,
+    // then accepts a fresh button edge, never the existing held input.
+    buttons[0]=1;pad.sample(true,false,true);
+    assert(pad.capturePhysical(true)==-1);
+    buttons[0]=0;pad.sample(true,false,true);
+    assert(pad.capturePhysical(true)==-1);
+    buttons[2]=1;pad.sample(true,false,true);
+    assert(pad.capturePhysical(true)==2);
+    buttons[2]=0;pad.sample(true,false,true);
+    assert(pad.capturePhysical(false)==-1);
+    // Reserved Start cannot be captured even after neutral arming.
+    assert(pad.capturePhysical(true)==-1);
+    pad.sample(true,false,true);
+    assert(pad.capturePhysical(true)==-1);
+    buttons[6]=1;pad.sample(true,false,true);
+    assert(pad.capturePhysical(true)==-1);
+    buttons[6]=0;pad.sample(true,false,true);
+    assert(pad.capturePhysical(false)==-1);
+    // The newly assigned button is still being held on the following
+    // frame. A mapping revision must NOT turn it into a second menu Confirm.
+    gamepad::Bindings revised;
+    pad.useBindings(revised);
+    buttons[0]=buttons[1]=0;pad.sample(true,false,true);
+    buttons[1]=1;pad.sample(true,false,true);
+    assert(pad.pressed(Controller::Back));
+    assert(revised.assign(0,1)); // B now maps to Jump / Confirm
+    pad.sample(true,false,true);
+    assert(pad.held(Controller::Jump) && !pad.pressed(Controller::Jump));
+    buttons[1]=0;pad.sample(true,false,true);
+    buttons[1]=1;pad.sample(true,false,true);
+    assert(pad.pressed(Controller::Jump)); // a genuine new press
+    buttons[1]=0;pad.sample(true,false,true);
+    std::cout<<"PASS DualSense snapshots, SDL events, remapped buttons and gyro lifecycle\\n";
 }

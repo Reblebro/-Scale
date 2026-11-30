@@ -31,6 +31,16 @@ class ContextTests(unittest.TestCase):
         self.assertIn("if(key==T){openCommandWheel();return;}",game)
         self.assertIn("if(key==K){beginInspection();return;}",game)
         self.assertIn("void Game::drawCommandWheel",game)
+    def test_stationary_touch_hold_cancels_instead_of_inspecting(self):
+        pad=source("src/controller.hpp");game=source("src/game.cpp")
+        self.assertIn("commandDirection=-1; // A stationary hold is not a selection.",pad)
+        self.assertIn("if(std::hypot(dx,dy)<.11f){commandDirection=-1;return;}",pad)
+        self.assertIn("commandWheelIndex=-1;commandWheelOpenFlag=true;",game)
+        self.assertIn("commandWheelIndex=index<0?-1:",game)
+        self.assertIn("if(action<0 || action>=6)return;",game)
+        self.assertIn("controller.commandWheelHeld() || controller.commandWheelReleased()",
+                      source("src/main.cpp"))
+        self.assertIn("if(commandHeld && contacts!=1)",pad)
     def test_inspection_and_north_touch_contexts(self):
         header=source("src/game.hpp");game=source("src/game.cpp");main=source("src/main.cpp")
         self.assertIn("void Game::beginInspection()",game)

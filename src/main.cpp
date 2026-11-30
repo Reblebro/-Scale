@@ -1,5 +1,6 @@
 #include "game.hpp"
 #include "controller.hpp"
+#include "gamepad-menu-nav.hpp"
 #include "gyro-controls.hpp"
 #include "sprint-control.hpp"
 #include "platform.hpp"
@@ -589,6 +590,9 @@ int main(int argc,char* argv[]) {
             save=save.parent_path()/"campaigns"/"0.6.0"/"world.save";
         }
         input::Bindings bindings(noSave || save.empty()?std::filesystem::path{}:sharedControls);
+        // Separate configuration preserves keyboard mappings and all old saves.
+        gamepad::Bindings gamepadBindings(noSave || save.empty()?std::filesystem::path{}:
+                                          std::filesystem::path(sharedControls.string()+".gamepad"));
         std::unique_ptr<SaveLock> lock;
         std::unique_ptr<Game> game;
         std::unique_ptr<WorldPicker> picker;
@@ -603,6 +607,7 @@ int main(int argc,char* argv[]) {
                 next->enableWorldPicker(chosen==options.end()?"Expedition":chosen->name);
             }
             next->useBindings(bindings);
+            next->useGamepadBindings(gamepadBindings);
             activeSave=path;
             lock=std::move(owned);
             game=std::move(next);
@@ -615,10 +620,12 @@ int main(int argc,char* argv[]) {
         else openWorld(noSave?std::filesystem::path{}:save);
 
         Controller controller;
+        controller.useBindings(gamepadBindings);
+        gamepad::MenuNavigator menuNavigation;
         input::SprintLatch sprint;
         gamepad::GyroMotion gyroMotion;
         double viewHeldSeconds=0;
-        bool viewWasDown=false,viewOpenedWheel=false;
+        bool viewWasDown=false,viewOpenedWheel=false,viewArmed=false;
         bool running=true,captured=false,fullscreen=window.fullscreen;
         bool focused=(SDL_GetWindowFlags(window.handle)&0x200)!=0;
         auto last=std::chrono::steady_clock::now();
@@ -707,6 +714,11 @@ int main(int argc,char* argv[]) {
                                 if(game->consumeFullscreenMenuToggle())gameInput(platform::F11);
                             }
                         }
+                    }else if(game && (game->commandWheelOpen() || game->inspectingObject())){
+                        // Thumb-button mappings stay active inside their
+                        // overlays even after normal mouse capture is released.
+                        const int mapped=bindings.logical(code);
+                        if(mapped==platform::T || mapped==platform::K)game->key(mapped);
                     }else if(captured)gameInput(bindings.logical(code));
                     break;
                 }
@@ -717,7 +729,16 @@ int main(int argc,char* argv[]) {
                     double amount=event.wheel.preciseY?event.wheel.preciseY:event.wheel.y;
                     if(event.wheel.direction==1)amount=-amount;
                     if(picker)picker->wheel(amount);
-                    else if(game && game->pauseMenuVisible() && amount!=0){
+                    else if(game && game->remapping() && amount!=0){
+                        // Binding capture takes precedence over settings
+                        // scrolling, so wheel directions are actually bindable.
+                        game->bindInput(amount>0?input::WheelUp:input::WheelDown);
+                    }
+                    else if(game && game->navigating() &&
+                            !game->commandWheelOpen() && !game->inspectingObject() &&
+                            amount!=0){
+                        // UI scroll stays in the active menu. Do not pass it
+                        // through to world-scale changes or material cycling.
                         game->menuScroll(amount>0?1:-1);
                     }
                     else if(amount!=0){
@@ -736,6 +757,11 @@ int main(int argc,char* argv[]) {
                     const int code=event.key.keysym.scancode;
                     if(event.key.repeat){
                         if(picker && code==Backspace)picker->key(code);
+                        else if(game && game->navigating() && !game->remapping() &&
+                                (code==Up || code==Down || code==Left || code==Right))
+                            game->menuInput(code,bindings.logical(code));
+                        // Never repeat one-shot gameplay actions like weapon
+                        // swaps, flashlights, zoom modes or the command wheel.
                         break;
                     }
                     if(picker)gameInput(code);
@@ -765,25 +791,47 @@ int main(int argc,char* argv[]) {
                 (!game->navigating()||wheelContext),
                 picker || (game && game->navigating() && !wheelContext));
             controller.updateTouchHold(dt);
+            // Losing focus cancels a pending bind. Otherwise returning from
+            // alt-tab with a held button could silently assign that button.
+            if(!focused && game && game->remapping())game->key(platform::Escape);
+            // Capture raw buttons only after a full release of the button
+            // used to enter capture mode. This also disables normal UI routing.
+            const bool capturingPad=focused && game && game->controllerRemapping();
+            const int newGamepadCode=controller.capturePhysical(capturingPad);
+            if(capturingPad && newGamepadCode>=0)
+                game->bindGamepadInput(newGamepadCode);
             if(game){
+                game->setGamepadConnected(controller.connected());
                 game->setTouchpadAvailable(controller.hasTouchSurface());
                 const auto& gyro=controller.gyroSample();
                 game->setGyroStatus(gyro.available,gyro.valid);
                 game->setNorthTouchCursor(controller.touchDown(),controller.touchX(),controller.touchY());
-                if(game->commandWheelOpen() && controller.commandWheelHeld())
+                // An SDL gesture can move and release entirely within one
+                // frame. Apply its FINAL direction, including the cancel zone,
+                // before executing the wheel action.
+                if(game->commandWheelOpen() &&
+                   (controller.commandWheelHeld() || controller.commandWheelReleased()))
                     game->selectCommandWheel(controller.commandWheelDirection());
-                if(controller.commandWheelReleased() && game->commandWheelOpen())
-                    game->executeCommandWheel();
+                if(controller.commandWheelReleased() && game->commandWheelOpen()){
+                    // Cancel takes priority over release in the same frame.
+                    if(controller.pressed(Controller::Back) ||
+                       controller.pressed(Controller::Start))game->cancelCommandWheel();
+                    else game->executeCommandWheel();
+                }
                 else if(controller.commandWheelStarted() && captured)
                     game->openCommandWheel();
             }
             // Quick View/Create = inventory, hold = command wheel.
             // The same menu is available on keyboard T and the touchpad hold.
             const bool viewNow=controller.held(Controller::View);
-            if(game && focused && captured && !game->navigating() && viewNow && !viewWasDown){
-                viewHeldSeconds=0;viewOpenedWheel=false;
+            // Only a fresh View/Create press can arm its long hold.
+            // Returning from alt-tab with the button held is not a new press.
+            if(game && focused && captured && !game->navigating() &&
+               controller.pressed(Controller::View)){
+                viewHeldSeconds=0;viewOpenedWheel=false;viewArmed=true;
             }
-            if(game && focused && captured && !game->navigating() && viewNow && !viewOpenedWheel){
+            if(game && focused && captured && !game->navigating() &&
+               viewNow && viewArmed && !viewOpenedWheel){
                 viewHeldSeconds+=dt;
                 if(viewHeldSeconds>=.42){
                     game->openCommandWheel();
@@ -791,15 +839,37 @@ int main(int argc,char* argv[]) {
                 }
             }
             if(viewWasDown && !viewNow){
-                if(game && viewOpenedWheel && game->commandWheelOpen())game->executeCommandWheel();
-                else if(game && !viewOpenedWheel && !game->navigating() && focused)
+                if(game && viewArmed && viewOpenedWheel && game->commandWheelOpen()){
+                    const bool cancel=controller.pressed(Controller::Back) ||
+                        controller.pressed(Controller::Start);
+                    if(focused && !cancel)game->executeCommandWheel();
+                    else game->cancelCommandWheel();
+                }else if(game && viewArmed && !viewOpenedWheel && !game->navigating() && focused)
                     game->key(platform::Tab);
-                viewHeldSeconds=0;viewOpenedWheel=false;
+                viewHeldSeconds=0;viewOpenedWheel=viewArmed=false;
             }
-            if(!game || !focused){viewHeldSeconds=0;viewOpenedWheel=false;}
+            // Neither a touch-held nor View-held command may execute after
+            // losing window focus. Close the wheel rather than retaining it.
+            if(game && !focused && game->commandWheelOpen())game->cancelCommandWheel();
+            if(!game || !focused || (!captured && !viewOpenedWheel)){
+                viewHeldSeconds=0;viewOpenedWheel=viewArmed=false;
+            }
             viewWasDown=viewNow;
             using Pad=Controller;
-            if(game && game->commandWheelOpen()){
+            const bool menuActive=focused && controller.connected() &&
+                !(game && game->remapping()) && (picker ||
+                (game && game->navigating() &&
+                 !game->commandWheelOpen() && !game->inspectingObject()));
+            const auto menuMove=menuNavigation.step(
+                controller.axis(0),controller.axis(1),
+                controller.held(Pad::DUp),controller.held(Pad::DDown),
+                controller.held(Pad::DLeft),controller.held(Pad::DRight),
+                dt,menuActive);
+            if(game && capturingPad){
+                // Options/Menu is always a recoverable Cancel, regardless
+                // of the player's custom gamepad layout.
+                if(controller.pressed(Pad::Start))game->key(platform::Escape);
+            }else if(game && game->commandWheelOpen()){
                 if(controller.pressed(Pad::Back) || controller.pressed(Pad::Start))
                     game->cancelCommandWheel();
                 else{
@@ -829,12 +899,22 @@ int main(int argc,char* argv[]) {
                 }
             }else if(picker || (game && game->navigating())){
                 // SDL gamepad slots: Xbox A/B/X/Y = PS5 Cross/Circle/Square/Triangle.
-                // The D-pad navigates menus on both controller families.
-                const auto menuKey=[&](int key){if(picker)picker->key(key);else game->key(key);};
-                if(controller.pressed(Pad::DUp))menuKey(platform::Up);
-                if(controller.pressed(Pad::DDown))menuKey(platform::Down);
-                if(controller.pressed(Pad::DLeft))menuKey(platform::Left);
-                if(controller.pressed(Pad::DRight))menuKey(platform::Right);
+                // Left stick and D-pad share deliberate, repeatable menu
+                // directions; they never drive menus while exploring.
+                // Key capture accepts actual keyboard/mouse events, not
+                // synthesized navigation keys from a held gamepad. B/Circle
+                // can still cancel capture without assigning a new binding.
+                const auto menuKey=[&](int key){
+                    if(picker)picker->key(key);
+                    else if(!game->remapping() || key==platform::Escape)game->key(key);
+                };
+                switch(menuMove){
+                    case gamepad::MenuDirection::Up:menuKey(platform::Up);break;
+                    case gamepad::MenuDirection::Down:menuKey(platform::Down);break;
+                    case gamepad::MenuDirection::Left:menuKey(platform::Left);break;
+                    case gamepad::MenuDirection::Right:menuKey(platform::Right);break;
+                    case gamepad::MenuDirection::None:break;
+                }
                 if(controller.pressed(Pad::Jump))menuKey(platform::Enter);
                 if(controller.pressed(Pad::Back) || controller.pressed(Pad::Start))menuKey(platform::Escape);
                 if(game && controller.pressed(Pad::View))menuKey(platform::Tab);
@@ -879,6 +959,9 @@ int main(int argc,char* argv[]) {
                     if(controller.touchpadClicked() || sticksTime)game->key(platform::P);
                 }
             }
+            // Mouse clicks already consume this request in the SDL event loop.
+            // A controller can now activate the same fullscreen menu row.
+            if(game && game->consumeFullscreenMenuToggle())gameInput(platform::F11);
             if(!running || (picker && picker->finished()) || (game && game->finished()))break;
             if(picker){
                 if(const auto selected=picker->selection()){
@@ -913,16 +996,19 @@ int main(int argc,char* argv[]) {
                     controls.ahead=int(held(W))-held(S);controls.across=int(held(D))-held(A);
                     controls.rise=int(held(Space)&&!keys[RAlt])-held(Q);
                     controls.crouch=held(Shift);controls.jump=held(Space)&&!keys[RAlt];
-                    // Brisk input is a press latch, computed after analog movement.
-                    controls.aim=held(input::Secondary) || controller.held(Pad::Aim);
-                    controls.fire=held(input::Primary) || controller.held(Pad::Fire);
+                    // Menu confirmation, reconnection and focus restoration
+                    // must not leak held gamepad actions into gameplay.
+                    // Movement sticks remain analog; gameplay buttons wait
+                    // for a release if held when the context was entered.
+                    controls.aim=held(input::Secondary) || controller.gameplayHeld(Pad::Aim);
+                    controls.fire=held(input::Primary) || controller.gameplayHeld(Pad::Fire);
                     controls.ahead=std::clamp(controls.ahead-controller.axis(1),-1.0,1.0);
                     controls.across=std::clamp(controls.across+controller.axis(0),-1.0,1.0);
-                    controls.crouch|=controller.held(Pad::Crouch);
-                    controls.brisk=sprint.update(held(Control) || controller.held(Pad::Sprint),
+                    controls.crouch|=controller.gameplayHeld(Pad::Crouch);
+                    controls.brisk=sprint.update(held(Control) || controller.gameplayHeld(Pad::Sprint),
                         std::hypot(controls.ahead,controls.across),true,dt);
-                    controls.jump|=controller.held(Pad::Jump);
-                    if(controller.held(Pad::Jump))controls.rise=1;
+                    controls.jump|=controller.gameplayHeld(Pad::Jump);
+                    if(controller.gameplayHeld(Pad::Jump))controls.rise=1;
                     const double x=controller.axis(2),y=controller.axis(3);
                     if(x!=0 || y!=0)game->look(x*dt*740,y*dt*650,true);
                 }

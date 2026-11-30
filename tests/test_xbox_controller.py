@@ -15,7 +15,7 @@ class XboxTests(unittest.TestCase):
                          'Pad::Weapon))game->key(platform::X)',
                          'Pad::Back))game->controllerInteractOrAscend()',
                          'Pad::Jump))menuKey(platform::Enter)',
-                         'controller.held(Pad::Jump)',
+                         'controller.gameplayHeld(Pad::Jump)',
                          'Pad::Aim))game->button(3)',
                          'Pad::Fire))game->button(1)',
                          'game->key(platform::P)',

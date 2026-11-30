@@ -289,16 +289,16 @@ bool Game::atGenerator() const {return level<0 && legacyRig && built && length(f
 
 void Game::openCommandWheel(){
     if(!wantsCapture())return;
-    commandWheelIndex=0;commandWheelOpenFlag=true;
+    commandWheelIndex=-1;commandWheelOpenFlag=true;
 }
 void Game::selectCommandWheel(int index){
-    if(commandWheelOpenFlag)commandWheelIndex=(index%6+6)%6;
+    if(commandWheelOpenFlag)commandWheelIndex=index<0?-1:(index%6+6)%6;
 }
 void Game::pointCommandWheel(float x,float y){
     if(!commandWheelOpenFlag || !std::isfinite(x) || !std::isfinite(y))return;
     const double dx=double(x)-fieldWidth*.5;
     const double dy=fieldHeight*.5-double(y);
-    if(std::hypot(dx,dy)<50.0)return;
+    if(std::hypot(dx,dy)<50.0){selectCommandWheel(-1);return;}
     const double angle=std::atan2(dy,dx);
     selectCommandWheel((int(std::lround(angle*3./Pi))+6)%6);
 }
@@ -306,6 +306,7 @@ void Game::executeCommandWheel(){
     if(!commandWheelOpenFlag)return;
     const int action=commandWheelIndex;
     commandWheelOpenFlag=false;
+    if(action<0 || action>=6)return; // Releasing in the dead zone cancels.
     switch(action){
         case 0:beginInspection();break;
         case 1:key(platform::Tab);break;
@@ -973,15 +974,24 @@ void Game::key(int key) {
         else if(key==Enter)purchaseNorth();
         return;
     }
+    if(gamepadBindingCapture){
+        if(key==Escape)gamepadBindingCapture=false;
+        return;
+    }
     if(bindingCapture){bindInput(key);return;}
     if(settingsPage){
         if(key==Escape){settingsPage=settingsPage==1?0:1;return;}
         if(settingsPage==1){
-            if(key==Enter || key==T)settingsPage=2;
+            if(key==T)settingsPage=2;
             if(key==G)settingsPage=3;
             if(key==M)tuxedoKittenMeow();
+            if(key==Enter){
+                if(settingsRow==7)settingsPage=2;
+                else if(settingsRow==8)settingsPage=3;
+                else if(settingsRow==9)tuxedoKittenMeow();
+            }
             if(key==Up)settingsRow=std::max(0,settingsRow-1);
-            if(key==Down)settingsRow=std::min(6,settingsRow+1);
+            if(key==Down)settingsRow=std::min(9,settingsRow+1);
             if(key==Left || key==Right){
                 const int dir=key==Right?1:-1;
                 if(settingsRow==0)sensitivity=std::clamp(sensitivity+dir*.1,.4,2.6);
@@ -1004,10 +1014,31 @@ void Game::key(int key) {
             }
             if(key>=One && key<=Four)renderer.graphics().preset(key-One);
         }else{
-            if(key==Up)bindingRow=std::max(0,bindingRow-1);
-            if(key==Down)bindingRow=std::min(int(input::actions.size())-1,bindingRow+1);
-            if(key==Enter && input::actions[bindingRow].first!=G)bindingCapture=true;
-            if(key==Backspace){bindings->reset();if(!bindings->save())message("Could not save controls");}
+            if(key==Tab){
+                controlTab=1-controlTab;
+                bindingCapture=gamepadBindingCapture=false;
+                return;
+            }
+            if(controlTab==0){
+                if(key==Up)bindingRow=std::max(0,bindingRow-1);
+                if(key==Down)bindingRow=std::min(int(input::actions.size())-1,bindingRow+1);
+                if(key==Enter && input::actions[bindingRow].first!=G)bindingCapture=true;
+                if(key==Backspace){
+                    bindings->reset();
+                    if(!bindings->save())message("Could not save controls");
+                }
+            }else{
+                if(key==Up)gamepadRow=std::max(0,gamepadRow-1);
+                if(key==Down)gamepadRow=std::min(int(gamepad::actions.size())-1,gamepadRow+1);
+                if(key==Enter && !gamepad::reserved(gamepad::actions[gamepadRow].role)){
+                    if(gamepadConnected)gamepadBindingCapture=true;
+                    else message("Connect a controller to remap");
+                }
+                if(key==Backspace){
+                    gamepadBindings->reset();
+                    if(!gamepadBindings->save())message("Could not save controller controls");
+                }
+            }
         }
         return;
     }
@@ -1015,7 +1046,7 @@ void Game::key(int key) {
         if(machineConsole){machineConsole.reset();}
         else if(inventory){inventory=false;}
         else if(crafting||materials||electrical||map){crafting=materials=electrical=map=false;}
-        else paused=!paused;
+        else {paused=!paused;if(paused)pauseSelection=0;}
         return;
     }
     if(paused){
@@ -1028,13 +1059,45 @@ void Game::key(int key) {
             }else message("Could not save this world. Your session is still open.");
             return;
         }
-        if(key==Enter)paused=false;
-        if(key==Up)sensitivity=std::min(2.6,sensitivity+0.1);
-        if(key==Down)sensitivity=std::max(0.4,sensitivity-0.1);
+        if(key==Up)pauseSelection=std::max(0,pauseSelection-1);
+        if(key==Down)pauseSelection=std::min(4,pauseSelection+1);
+        if(key==Enter){
+            // Every visible pause option is reachable without a keyboard.
+            // Preserve the same save-or-stay path as the original shortcuts.
+            switch(pauseSelection){
+                case 0:paused=false;break;
+                case 1:this->key(R);break;
+                case 2:this->key(T);break;
+                case 3:toggleFullscreenFromMenu=true;break;
+                case 4:this->key(worldTitle.empty()?Q:W);break;
+            }
+            return;
+        }
         if(key==R){level=family=-1;feet={0.5,29,-7.1};yaw=Pi;pitch=-0.16;vertical.reset();zoom=goalZoom=0;precision=0;paused=false;world.stream(floorCell(feet),2);}
         return;
     }
-    if(inventory){if(key==Tab)inventory=false;return;}
+    if(inventory){
+        if(key==Tab){inventory=false;return;}
+        // Controller arrows and keyboard arrows browse actual owned items;
+        // empty slots are never focus targets.
+        std::vector<int> owned;
+        for(int id=1;id<ItemLimit;++id)if(bag[id]>0)owned.push_back(id);
+        if(!owned.empty()){
+            inventoryFocus=std::clamp(inventoryFocus,0,int(owned.size())-1);
+            if(key==Up)inventoryFocus=std::max(0,inventoryFocus-1);
+            if(key==Down)inventoryFocus=std::min(int(owned.size())-1,inventoryFocus+1);
+            if(key==Left)inventoryFocus=std::max(0,inventoryFocus-16);
+            if(key==Right)inventoryFocus=std::min(int(owned.size())-1,inventoryFocus+16);
+            if(key==Enter || key==Space){
+                const int id=owned[std::size_t(inventoryFocus)];
+                if(std::find(placement.begin(),placement.end(),id)!=placement.end()){
+                    selectMaterial(id);
+                    inventory=false;
+                }else message("This item is stored but cannot be placed");
+            }
+        }
+        return;
+    }
     if(machineConsole){operateMachine(key);return;}
     if(crafting){
         if(key==C)crafting=false;
@@ -1073,7 +1136,7 @@ void Game::key(int key) {
     if(key==Plus)wheel(1);
     if(key==Minus)wheel(-1);
     if(key==F3)debug=!debug;
-    if(key==V){flying=!flying;vertical.reset();message(flying?"Flight on  |  "+keyName(Space)+" up, "+keyName(Q)+" down":"Flight off");}
+    if(key==V){flying=!flying;vertical.reset();message(flying?"Flight on  |  "+bindings->name(Space)+" up, "+bindings->name(Q)+" down":"Flight off");}
     if(key>=One && key<=Seven)selected=key-One;
     if(key==LeftBracket || key==RightBracket){
         const int count=int(placement.size()),step=key==RightBracket?1:-1;
@@ -1120,7 +1183,20 @@ void Game::key(int key) {
         collect(true);
         if(before!=(level<0?world.revision():layer(family,level).blocks().revision()))noticeWitness(point);
     }
-    if(key==Tab)inventory=true;
+    if(key==Tab){
+        inventory=true;
+        inventoryFocus=0;
+        const int equipped=placement[selected];
+        for(int id=1;id<ItemLimit;++id){
+            if(bag[id]>0){
+                if(id==equipped)break;
+                ++inventoryFocus;
+            }
+        }
+        int count=0;
+        for(int id=1;id<ItemLimit;++id)if(bag[id]>0)++count;
+        inventoryFocus=count>0?std::clamp(inventoryFocus,0,count-1):0;
+    }
     if(key==G)rollLoot();
     // Keyboard players must also be able to reload the new rifle magazine.
     // Unarmed R retains its existing generator and machine-control action.
@@ -2246,9 +2322,32 @@ void panel(Renderer& r,float x,float y,float width,float height) {
 }
 constexpr Color goldInk{0.99f,0.85f,0.62f},creamInk{0.99f,0.91f,0.78f},
     menuInk{0.17f,0.100f,0.062f},menuMuted{0.31f,0.215f,0.14f},menuAccent{0.41f,0.095f,0.07f};
+
+// A selected row is visibly LIFTED above the surrounding panel, not just
+// recolored. Shared by mouse, keyboard and controller selection alike.
+void raisedMenuButton(Renderer& r,float x,float y,float w,float h,float s,
+                      bool selected,bool hovered=false){
+    const Color quiet{.92f,.82f,.66f,.42f};
+    if(selected){
+        r.rect(x+3*s,y+4*s,w,h,{.035f,.025f,.085f,.69f}); // cast shadow
+        r.rect(x,y-3*s,w,h,{.14f,.13f,.28f,.98f});       // lifted face
+        r.line(x+2*s,y-3*s,w-4*s,2*s,{.89f,.76f,.47f,.99f});
+        r.line(x+2*s,y+h-4*s,w-4*s,1.5f*s,{.56f,.40f,.77f,.93f});
+        r.rect(x+2*s,y-1*s,4*s,h-5*s,{.97f,.78f,.38f,.96f});
+        r.diamond(x+13*s,y+(h-4*s)*.5f,5*s,8*s,goldInk);
+        r.diamond(x+w-15*s,y+(h-4*s)*.5f,5*s,8*s,{.72f,.58f,1.f,.96f});
+    }else{
+        r.rect(x,y,w,h,hovered?Color{.66f,.54f,.77f,.48f}:quiet);
+        r.line(x+2*s,y+1*s,w-4*s,1*s,{.97f,.91f,.79f,.46f});
+        r.line(x+2*s,y+h-2*s,w-4*s,1*s,{.34f,.20f,.35f,.24f});
+    }
+}
+float liftedTextY(bool selected,float s){return selected?-3*s:0.f;}
 void menuFrame(Renderer& r,float x,float y,float w,float h,float s,std::string_view title){
     const Color edge{0.65f,0.42f,0.21f},shadow{0.055f,0.035f,0.024f,0.80f};
     const Color leather{0.16f,0.082f,0.054f,0.94f};
+    r.rect(x+w+2*s,y+9*s,8*s,h,{.025f,.021f,.055f,.64f});
+    r.rect(x+8*s,y+h+2*s,w,9*s,{.025f,.021f,.055f,.64f});
     r.rect(x+w,y+8*s,6*s,h,shadow);
     r.rect(x+6*s,y+h,w,8*s,shadow);
     r.rect(x,y,w,43*s,leather);
@@ -2258,6 +2357,17 @@ void menuFrame(Renderer& r,float x,float y,float w,float h,float s,std::string_v
     r.vellum(x+9*s,y+42*s,w-18*s,h-51*s,{0.89f,0.73f,0.52f,0.86f});
     r.rect(x+11*s,y+7*s,w-22*s,33*s,{0.12f,0.072f,0.046f,0.91f});
     r.line(x+12*s,y+46*s,w-24*s,1.5f*s,edge);
+    r.rect(x+12*s,y+45*s,std::min(102.f*s,w*.23f),2*s,{.69f,.52f,.98f,.87f});
+    r.line(x+17*s,y+h-17*s,w-34*s,1*s,{.36f,.26f,.52f,.24f});
+    if(h>270*s){
+        // Faint inset rails and a few instrument-like ticks add depth
+        // without reducing readability of the parchment content.
+        r.line(x+17*s,y+53*s,1*s,h-78*s,{.39f,.29f,.54f,.17f});
+        r.line(x+w-18*s,y+53*s,1*s,h-78*s,{.39f,.29f,.54f,.17f});
+        for(int i=0;i<5;++i)
+            r.rect(x+w-(36+i*11)*s,y+32*s,6*s,2*s,
+                   i==0?Color{.95f,.74f,.44f,.93f}:Color{.68f,.48f,.93f,.46f});
+    }
     for(float inset:{0.f,4.f,9.f}){
         const float d=inset*s,t=std::max(1.f,(inset==4?2.f:1.f)*s);
         const auto color=inset==4?edge:Color{0.86f,0.63f,0.33f,0.90f};
@@ -2322,8 +2432,10 @@ void Game::drawCraft(float s){
     for(int rowIndex=0;rowIndex<15 && first+rowIndex<int(available.size());rowIndex++){
         const int i=available[first+rowIndex];
         const auto& r=recipes[i];
-        const float row=y+(86+rowIndex*27)*s;
-        if(i==recipe)renderer.rect(x+17*s,row,w-34*s,26*s,{0.40f,0.25f,0.12f,0.93f});
+        const auto tile=menuui::craftRow(rowIndex,fieldWidth,fieldHeight);
+        const float row=tile.y;
+        const bool selected=i==recipe;
+        raisedMenuButton(renderer,tile.x,tile.y,tile.w,tile.h,s,selected);
         bool eligible=(r.kiln?bag[Kiln]>0:true) && (workshop==Workshop::House?workshopCell && housePower(*workshopCell)>=0.025:
             prismRecipe(r.makes)?press:machineRecipe(r.makes)?crafterInRange:atCamp);
         std::string ingredients;
@@ -2332,11 +2444,15 @@ void Game::drawCraft(float s){
             ingredients+=std::to_string(n)+" "+materialName(id);
             eligible=eligible && bag[id]>=std::int64_t(n)*FullBlock;
         }
-        renderer.text(x+26*s,row,r.label,i==recipe?goldInk:menuInk,0.88f*s);
-        renderer.text(x+330*s,row+2*s,ingredients,i==recipe?creamInk:eligible?menuInk:menuMuted,0.67f*s);
+        const float lift=liftedTextY(selected,s);
+        renderer.text(x+32*s,row+lift,r.label,selected?creamInk:menuInk,0.86f*s);
+        renderer.text(x+330*s,row+2*s+lift,ingredients,
+                      selected?goldInk:eligible?menuInk:menuMuted,0.67f*s);
     }
     renderer.line(x+20*s,y+h-50*s,w-40*s,1,rule);
-    renderer.text(x+25*s,y+h-39*s,"ENTER  Craft        ESC  Close",menuInk,0.82f*s);
+    renderer.text(x+25*s,y+h-39*s,
+                  "L STICK / D-PAD Browse    A / ENTER Craft    B / ESC Back",
+                  menuInk,.72f*s);
     if(available.size()>15){
         const float bar=405*s*15/available.size();
         const float at=86*s+405*s*first/available.size();
@@ -2349,17 +2465,24 @@ void Game::drawMaterials(float s){
     const float w=590*s,h=407*s,x=(fieldWidth-w)*0.5f,y=(fieldHeight-h)*0.5f;
     menuFrame(renderer,x,y,w,h,s,"Build Materials");
     renderer.text(x+21*s,y+50*s,"One resource places one cube at your current scale.",menuInk,0.81f*s);
-    const int first=std::clamp((picker/2-3)*2,0,int(buildPalette.size())-11);
+    const int first=menuui::paletteFirst(picker,int(buildPalette.size()));
     for(int i=first;i<std::min(first+12,int(buildPalette.size()));i++){
         const int row=i-first;
-        const float xx=x+(21+(row%2)*277)*s,yy=y+(87+(row/2)*36)*s;
+        const auto tile=menuui::materialTile(row,fieldWidth,fieldHeight);
+        const float xx=tile.x,yy=tile.y;
         const int id=buildPalette[i];
-        if(i==picker)renderer.rect(xx,yy,262*s,31*s,{0.44f,0.28f,0.14f,0.91f});
-        renderer.text(xx+9*s,yy+2*s,materialName(id),i==picker?goldInk:menuInk,0.84f*s);
-        renderer.text(xx+180*s,yy+2*s,amount(bag[id]),i==picker?creamInk:bag[id]?menuInk:menuMuted,0.78f*s);
+        const bool selected=i==picker;
+        raisedMenuButton(renderer,tile.x,tile.y,tile.w,tile.h,s,selected);
+        const float lift=liftedTextY(selected,s);
+        renderer.text(xx+16*s,yy+2*s+lift,materialName(id),
+                      selected?creamInk:menuInk,0.84f*s);
+        renderer.text(xx+180*s,yy+2*s+lift,amount(bag[id]),
+                      selected?goldInk:bag[id]?menuInk:menuMuted,0.78f*s);
     }
     renderer.line(x+21*s,y+h-49*s,w-42*s,1,rule);
-    renderer.text(x+21*s,y+h-39*s,"ARROWS  Move      ENTER  Select      H / ESC  Close",menuMuted,0.79f*s);
+    renderer.text(x+21*s,y+h-39*s,
+                  "L STICK / D-PAD Move    A / ENTER Select    B / ESC Back",
+                  menuMuted,.70f*s);
 }
 void Game::drawMap(float s){
     const float w=390*s,h=414*s,ax=(fieldWidth-w)*0.5f,ay=(fieldHeight-h)*0.5f;
@@ -2501,13 +2624,28 @@ void Game::drawHud(){
     if(inventory){
         const float w=656*s,h=515*s,x=(width-w)/2,y=(height-h)/2;
         menuFrame(renderer,x,y,w,h,s,"Inventory");
-        int row=0;
-        for(int id=1;id<ItemLimit;id++)if(bag[id]>0){
-            const float xx=x+25*s+(row/16)*208*s,yy=y+63*s+(row%16)*25*s;
-            renderer.text(xx,yy,std::string(materialName(id))+"  "+amount(bag[id]),id==item?goldInk:menuInk,0.70f*s);
-            row++;
+        std::vector<int> owned;
+        for(int id=1;id<ItemLimit;++id)if(bag[id]>0)owned.push_back(id);
+        if(owned.empty())renderer.text(x+25*s,y+65*s,"Backpack is empty",menuInk,0.88f*s);
+        else{
+            const int focus=std::clamp(inventoryFocus,0,int(owned.size())-1);
+            constexpr int perPage=48;
+            const int first=(focus/perPage)*perPage;
+            const int last=std::min(first+perPage,int(owned.size()));
+            for(int i=first;i<last;++i){
+                const int offset=i-first,id=owned[i];
+                const auto tile=menuui::inventoryTile(offset,int(width),int(height));
+                const bool selected=i==focus;
+                raisedMenuButton(renderer,tile.x,tile.y,tile.w,tile.h,s,selected);
+                renderer.text(tile.x+11*s,tile.y+2*s+liftedTextY(selected,s),
+                    std::string(materialName(id))+"  "+amount(bag[id]),
+                    selected?creamInk:menuInk,.68f*s);
+            }
+            renderer.text(x+25*s,y+h-32*s,
+                "L STICK / D-PAD  Browse    PAGE "+std::to_string(first/perPage+1)+
+                " / "+std::to_string((owned.size()+perPage-1)/perPage)+
+                "    A / ENTER Select  |  TAB / B Back",menuMuted,.70f*s);
         }
-        if(!row)renderer.text(x+25*s,y+65*s,"Backpack is empty",menuInk,0.88f*s);
     }
     if(statusTime>0 && !crafting && !materials && !machineConsole){
         const float tw=renderer.textWidth(status,0.86f*s),y=strip-38*s;
@@ -2533,8 +2671,8 @@ void Game::drawHud(){
         menuFrame(renderer,x,y,w,h,s,"Generator Controls");
         renderer.text(x+22*s,y+62*s,"UP/DOWN      "+number(generator.rpm,0)+" rpm target",menuInk,0.91f*s);
         renderer.text(x+22*s,y+95*s,"LEFT/RIGHT   "+std::to_string(generator.turns)+" coil turns",menuInk,0.91f*s);
-        renderer.text(x+22*s,y+128*s,keyName(platform::I)+"            Test load "+(generator.test?"connected":"open"),menuInk,0.91f*s);
-        renderer.text(x+22*s,y+161*s,keyName(platform::M)+"            "+(generator.field==0?"Magnet removed":generator.field>0.1?"Strong magnet":"Lodestone magnet"),menuInk,0.91f*s);
+        renderer.text(x+22*s,y+128*s,bindings->name(platform::I)+"            Test load "+(generator.test?"connected":"open"),menuInk,0.91f*s);
+        renderer.text(x+22*s,y+161*s,bindings->name(platform::M)+"            "+(generator.field==0?"Magnet removed":generator.field>0.1?"Strong magnet":"Lodestone magnet"),menuInk,0.91f*s);
         renderer.text(x+22*s,y+198*s,"ENTER / ESC   Back",menuMuted,0.85f*s);
     }
     if(commandWheelOpenFlag)drawCommandWheel(s);
@@ -2544,19 +2682,26 @@ void Game::drawHud(){
         const float w=440*s,h=(worldTitle.empty()?263:300)*s,x=(width-w)/2,y=(height-h)/2;
         menuFrame(renderer,x,y,w,h,s,"!Scale");
         renderer.text(x+w-240*s,y+11*s,std::string("v")+scaleversion::Current+" | Reblebro4200",creamInk,0.78f*s);
+        // Draw exactly the same hit rectangles used by mouse selection.
+        // The current controller selection lifts with a bevel and shadow.
+        const std::array<std::string,5> pauseLabels={
+            "ENTER   Resume","R       Return to camp","T       Settings",
+            keyName(platform::F11)+"      Fullscreen",
+            worldTitle.empty()?"Q       Desktop":"W       Main Menu"
+        };
         for(int i=0;i<5;++i){
             const auto row=menuui::pauseRow(i,width,height,!worldTitle.empty());
-            if(row.contains(menuMouseX,menuMouseY))
-                renderer.rect(row.x,row.y,row.w,row.h-1*s,{.30f,.20f,.13f,.94f});
+            const bool selected=i==pauseSelection;
+            raisedMenuButton(renderer,row.x,row.y,row.w,row.h-1*s,s,selected,
+                             row.contains(menuMouseX,menuMouseY));
+            const float lift=liftedTextY(selected,s);
+            renderer.text(row.x+20*s,row.y+9*s+lift,pauseLabels[i],
+                          selected?creamInk:menuInk,.94f*s);
+            if(selected)renderer.text(row.x+row.w-95*s,row.y+11*s+lift,
+                                      "A / ENTER",goldInk,.69f*s);
         }
-        renderer.text(x+22*s,y+62*s,"ENTER   Resume",menuInk,1.0f*s);
-        renderer.text(x+22*s,y+97*s,"R       Return to camp",menuInk,1.0f*s);
-        renderer.text(x+22*s,y+132*s,"T       Settings",menuInk,1.0f*s);
-        renderer.text(x+22*s,y+167*s,keyName(platform::F11)+"      Fullscreen",menuInk,1.0f*s);
-        // Main Menu saves and opens the world-select home screen. Desktop is
-        // available there. Direct-save sessions lack that screen, so they keep
-        // an explicit Desktop exit rather than a nonfunctional Main Menu link.
-        renderer.text(x+22*s,y+202*s,worldTitle.empty()?"Q       Desktop":"W       Main Menu",menuInk,1.0f*s);
+        renderer.text(x+22*s,y+(worldTitle.empty()?238:285)*s,
+                      "L STICK / D-PAD select   A / CROSS confirm",menuMuted,.70f*s);
         if(!worldTitle.empty()){
             renderer.text(x+22*s,y+248*s,worldTitle,menuMuted,0.82f*s);
             if(world.seed)renderer.text(x+22*s,y+267*s,"Seed "+std::to_string(*world.seed),menuMuted,0.70f*s);
@@ -2566,6 +2711,18 @@ void Game::drawHud(){
 
 void Game::menuInput(int physical,int logical){
     using namespace platform;
+    // The command wheel and inspector are real rebindable actions.
+    // Only fixed navigation keys should retain their physical meaning here:
+    // an old T/K physical key reassigned to another action must NOT close
+    // the overlay once its action has been remapped.
+    if(commandWheelOpenFlag || objectInspection){
+        if(physical==Escape || physical==Enter || physical==Space ||
+           physical==Left || physical==Right || physical==Up || physical==Down)
+            key(physical);
+        else if(logical==T || logical==K)
+            key(logical);
+        return;
+    }
     if(settingsPage || paused){key(physical);return;}
     const int close=inventory?Tab:crafting?C:materials?H:electrical?R:map?M:machineConsole||northTerminal?E:0;
     if(logical && (logical==close || (electrical && (logical==I || logical==M)))){key(logical);return;}
@@ -2575,6 +2732,10 @@ void Game::menuInput(int physical,int logical){
 }
 
 void Game::bindInput(int physical){
+    if(gamepadBindingCapture){
+        if(physical==platform::Escape)gamepadBindingCapture=false;
+        return; // Keyboard/mouse must not leak into controller capture.
+    }
     if(!bindingCapture)return;
     if(physical==platform::Escape){bindingCapture=false;return;}
     if(!input::Bindings::assignable(physical))return;
@@ -2585,9 +2746,18 @@ void Game::bindInput(int physical){
     if(!bindings->save())message("Could not save controls");
 }
 
+void Game::bindGamepadInput(int physical){
+    if(!gamepadBindingCapture)return;
+    if(!gamepadBindings->assign(std::size_t(gamepadRow),physical)){
+        message("That controller button is reserved");return;
+    }
+    gamepadBindingCapture=false;
+    if(!gamepadBindings->save())message("Could not save controller controls");
+}
+
 void Game::settingsClick(float mouseX,float mouseY,int width,int height){
     menuHover(mouseX,mouseY);
-    if(bindingCapture)return; // binding capture belongs to the keybind workflow
+    if(bindingCapture || gamepadBindingCapture)return; // Capture owns input.
     const float s=std::clamp(std::min(width/1280.0f,height/720.0f),0.63f,2.2f);
     const auto hit=[&](float x,float y,float w,float h){
         return mouseX>=x && mouseX<x+w && mouseY>=y && mouseY<y+h;
@@ -2595,19 +2765,69 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
     if(northTerminal){
         const float w=560*s,h=333*s,x=(width-w)/2,y=(height-h)/2;
         if(hit(x+20*s,y+61*s,w-40*s,212*s)){
-            northShopRow=std::clamp(int((mouseY-y-61*s)/(53*s)),0,3);
-            purchaseNorth();
+            const int chosen=std::clamp(int((mouseY-y-61*s)/(53*s)),0,3);
+            // A new hover/focus should not spend resources on the first click.
+            // A second click on the focused offer confirms the purchase.
+            if(chosen==northShopRow)purchaseNorth();
+            else northShopRow=chosen;
         }else if(hit(x+20*s,y+286*s,w-40*s,31*s))northTerminal=false;
         return;
     }
     if(!settingsPage && paused){
         const int action=menuui::hitPause(mouseX,mouseY,width,height,!worldTitle.empty());
+        if(action>=0)pauseSelection=action;
         switch(action){
             case 0:key(platform::Enter);break;
             case 1:key(platform::R);break;
             case 2:key(platform::T);break;
             case 3:toggleFullscreenFromMenu=true;break;
             case 4:key(worldTitle.empty()?platform::Q:platform::W);break;
+        }
+        return;
+    }
+    if(crafting && !settingsPage){
+        std::vector<int> available;
+        for(int i=0;i<int(recipes.size());++i)
+            if(visibleRecipe(i))available.push_back(i);
+        const auto selected=std::find(available.begin(),available.end(),recipe)-available.begin();
+        const int first=std::clamp(int(selected)-8,0,std::max(0,int(available.size())-15));
+        for(int row=0;row<15 && first+row<int(available.size());++row){
+            if(!menuui::craftRow(row,width,height).contains(mouseX,mouseY))continue;
+            const int chosen=available[std::size_t(first+row)];
+            if(chosen==recipe)craft(); // second click / selected recipe activates
+            else recipe=chosen;        // first click moves focus only
+            return;
+        }
+        return;
+    }
+    if(materials && !settingsPage){
+        const int first=menuui::paletteFirst(picker,int(buildPalette.size()));
+        for(int index=first;index<std::min(first+12,int(buildPalette.size()));++index){
+            if(!menuui::materialTile(index-first,width,height).contains(mouseX,mouseY))
+                continue;
+            if(index==picker){
+                selectMaterial(buildPalette[std::size_t(index)]);
+                materials=false;
+            }else picker=index;
+            return;
+        }
+        return;
+    }
+    if(inventory && !settingsPage){
+        std::vector<int> owned;
+        for(int id=1;id<ItemLimit;++id)if(bag[id]>0)owned.push_back(id);
+        if(owned.empty())return;
+        const int focus=std::clamp(inventoryFocus,0,int(owned.size())-1);
+        const int first=(focus/48)*48;
+        for(int index=first;index<std::min(first+48,int(owned.size()));++index){
+            const int offset=index-first;
+            const auto tile=menuui::inventoryTile(offset,width,height);
+            if(!tile.contains(mouseX,mouseY))continue;
+            // First click focuses; clicking the already focused item selects
+            // it just like A/Enter. This prevents accidental item switches.
+            if(inventoryFocus==index)key(platform::Enter);
+            else inventoryFocus=index;
+            return;
         }
         return;
     }
@@ -2619,10 +2839,17 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         const int action=menuui::hitSettingsHome(mouseX,mouseY,width,height);
         switch(action){
             case 0:case 1:case 2:case 3:case 4:case 5:case 6:
-                settingsRow=action;key(mouseX<x+w/2?platform::Left:platform::Right);break;
-            case 7:key(platform::Enter);break;
-            case 8:key(platform::G);break;
-            case 9:tuxedoKittenMeow();break;
+                // Clicking the label should focus a setting, not silently
+                // decrease it. Only the visible arrow targets change values.
+                settingsRow=action;
+                if(mouseX>=x+(w-232*s) && mouseX<x+(w-199*s))
+                    key(platform::Left);
+                else if(mouseX>=x+(w-44*s) && mouseX<x+(w-17*s))
+                    key(platform::Right);
+                break;
+            case 7:settingsRow=7;key(platform::Enter);break;
+            case 8:settingsRow=8;key(platform::G);break;
+            case 9:settingsRow=9;tuxedoKittenMeow();break;
         }
         return;
     }
@@ -2642,34 +2869,70 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         return;
     }
     if(settingsPage!=2)return;
+    if(hit(x+17*s,y+54*s,275*s,30*s)){controlTab=0;return;}
+    if(hit(x+303*s,y+54*s,275*s,30*s)){controlTab=1;return;}
     if(hit(x+17*s,y+498*s,w-34*s,28*s)){key(platform::Backspace);return;}
-    if(!hit(x+15*s,y+62*s,w-30*s,14*28*s))return;
-    const int first=std::clamp(bindingRow-6,0,int(input::actions.size())-14);
-    bindingRow=std::min(int(input::actions.size())-1,first+int((mouseY-y-62*s)/(28*s)));
-    if(input::actions[bindingRow].first!=platform::G)bindingCapture=true;
+    if(!hit(x+15*s,y+102*s,w-30*s,12*28*s))return;
+    const int offset=int((mouseY-y-102*s)/(28*s));
+    if(controlTab==0){
+        const int first=std::clamp(bindingRow-5,0,int(input::actions.size())-12);
+        bindingRow=std::min(int(input::actions.size())-1,first+offset);
+        if(input::actions[bindingRow].first!=platform::G)bindingCapture=true;
+    }else{
+        const int first=std::clamp(gamepadRow-5,0,int(gamepad::actions.size())-12);
+        gamepadRow=std::min(int(gamepad::actions.size())-1,first+offset);
+        if(!gamepad::reserved(gamepad::actions[gamepadRow].role)){
+            if(gamepadConnected)gamepadBindingCapture=true;
+            else message("Connect a controller to remap");
+        }
+    }
 }
 void Game::menuScroll(int steps){
-    if(bindingCapture || steps==0)return;
+    if(bindingCapture || gamepadBindingCapture || steps==0)return;
     if(settingsPage==3)graphicsRow=std::clamp(graphicsRow-steps*3,0,GraphicsOptions::Count-1);
-    else if(settingsPage==2)bindingRow=std::clamp(bindingRow-steps*3,0,int(input::actions.size())-1);
+    else if(settingsPage==2){
+        if(controlTab==0)
+            bindingRow=std::clamp(bindingRow-steps*3,0,int(input::actions.size())-1);
+        else gamepadRow=std::clamp(gamepadRow-steps*3,0,int(gamepad::actions.size())-1);
+    }else if(inventory){
+        int count=0;
+        for(int id=1;id<ItemLimit;++id)if(bag[id]>0)++count;
+        if(count>0)inventoryFocus=std::clamp(inventoryFocus-steps*3,0,count-1);
+    }else if(crafting){
+        // Reuse the exact visible-recipe navigation rules used by arrows.
+        for(int i=0;i<std::min(std::abs(steps)*2,10);++i)
+            key(steps>0?platform::Up:platform::Down);
+    }else if(materials){
+        picker=std::clamp(picker-steps*2,0,int(buildPalette.size())-1);
+    }else if(northTerminal){
+        northShopRow=std::clamp(northShopRow-steps,0,3);
+    }
 }
 
 void Game::drawSettings(float s){
     const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?468:settingsPage==3?570:550)*s,x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
-    menuFrame(renderer,x,y,w,h,s,settingsPage==1?"Settings":settingsPage==3?"Graphics":"Keybinds");
+    const std::string heading=settingsPage==1?"Settings":settingsPage==3?"Graphics":
+        controlTab==0?"Controls: "+std::string(input::category(input::actions[bindingRow].first)):
+                      "Controls: Gamepad";
+    menuFrame(renderer,x,y,w,h,s,heading);
     renderer.text(x+w-124*s,y+13*s,"[ ESC Back ]",menuMuted,0.72f*s);
     if(settingsPage==3){
         constexpr std::array<const char*,GraphicsOptions::Count> names={"3D resolution / supersampling","Antialiasing","Bloom","Canopy shadows","God rays","Render distance","Microscopic texture detail","Foliage sprigs","VSync","FPS limit","Ambient occlusion","Shadow distance","Anisotropic filtering","Shadow filtering","Filmic tone mapping","Exposure (filmic)","Bloom threshold","Bloom quality","Rendering API (on restart)"};
         const int first=std::clamp(graphicsRow-11,0,GraphicsOptions::Count-12);
         for(int i=first;i<first+12;i++){
             const float row=y+(61+(i-first)*34)*s;
-            if(i==graphicsRow)renderer.rect(x+17*s,row,w-34*s,32*s,{.37f,.23f,.13f});
-            renderer.text(x+25*s,row+5*s,names[i],i==graphicsRow?goldInk:menuInk,.83f*s);
-            renderer.text(x+459*s,row+5*s,"<",creamInk,.9f*s);
-            renderer.text(x+480*s,row+5*s,renderer.graphicsLabel(i),creamInk,.83f*s);
-            renderer.text(x+635*s,row+5*s,">",creamInk,.9f*s);
+            const bool selected=i==graphicsRow;
+            raisedMenuButton(renderer,x+17*s,row,w-34*s,32*s,s,selected);
+            const float lift=liftedTextY(selected,s);
+            renderer.text(x+28*s,row+5*s+lift,names[i],selected?creamInk:menuInk,.83f*s);
+            renderer.text(x+459*s,row+5*s+lift,"<",selected?goldInk:menuMuted,.9f*s);
+            renderer.text(x+480*s,row+5*s+lift,renderer.graphicsLabel(i),
+                          selected?creamInk:menuInk,.83f*s);
+            renderer.text(x+635*s,row+5*s+lift,">",selected?goldInk:menuMuted,.9f*s);
         }
-        renderer.text(x+25*s,y+476*s,"UP/DOWN select   LEFT/RIGHT change   ESC Back",menuMuted,.78f*s);
+        renderer.text(x+25*s,y+476*s,
+                      "L STICK / D-PAD Select   LEFT/RIGHT Adjust   B / ESC Back",
+                      menuMuted,.72f*s);
         renderer.text(x+25*s,y+503*s,"1 Low  2 Standard  3 High  4 Ultra",menuMuted,.78f*s);
         renderer.text(x+25*s,y+530*s,graphicsRow==18?"API selection requires restart; DX11/12 use GL fallback":"BACKSPACE Restore defaults | Click to reset",menuMuted,.72f*s);
         if(renderer.postprocessingUnavailable())
@@ -2681,21 +2944,58 @@ void Game::drawSettings(float s){
         return;
     }
     if(settingsPage==1){
-        if(settingsRow>=0 && settingsRow<=6)
-            renderer.rect(x+17*s,y+(52+settingsRow*38)*s,w-34*s,36*s,{.27f,.20f,.13f,.85f});
-        renderer.text(x+25*s,y+65*s,"Mouse sensitivity  "+number(sensitivity*100,0)+"%  LEFT/RIGHT",menuInk,.86f*s);
-        renderer.text(x+25*s,y+103*s,"Joystick sensitivity  "+number(joystickSensitivity*100,0)+"%  LEFT/RIGHT",menuInk,.86f*s);
-        renderer.text(x+25*s,y+141*s,"3D resolution  "+std::to_string(renderer.renderScale())+"%  LEFT/RIGHT",menuInk,.86f*s);
-        renderer.text(x+25*s,y+179*s,std::string("Gyro aim (ADS only)  ")+(gyroAimEnabled?"ON":"OFF")+"  LEFT/RIGHT",menuInk,.86f*s);
-        renderer.text(x+25*s,y+217*s,"Gyro aim sensitivity  "+number(gyroAimSensitivity*100,0)+"%  LEFT/RIGHT",menuInk,.86f*s);
-        renderer.text(x+25*s,y+255*s,std::string("Gyro inspection  ")+(gyroInspectEnabled?"ON":"OFF")+"  LEFT/RIGHT",menuInk,.86f*s);
-        renderer.text(x+25*s,y+293*s,"Gyro inspection speed  "+number(gyroInspectSensitivity*100,0)+"%  LEFT/RIGHT",menuInk,.86f*s);
-        renderer.rect(x+17*s,y+325*s,w-34*s,34*s,{.37f,.23f,.13f});
-        renderer.text(x+25*s,y+330*s,"Keybinds                         ENTER",creamInk,.94f*s);
-        renderer.rect(x+17*s,y+364*s,w-34*s,34*s,{.37f,.23f,.13f});
-        renderer.text(x+25*s,y+369*s,"Graphics                              G",creamInk,.94f*s);
-        renderer.rect(x+17*s,y+402*s,w-34*s,34*s,{.12f,.16f,.17f,.96f});
-        renderer.text(x+25*s,y+410*s,"TUXEDO KITTEN    [ MEOW ]    M",creamInk,.84f*s);
+        const std::array<std::string,7> settingsLabels={
+            "Mouse sensitivity","Joystick sensitivity","3D resolution",
+            "Gyro aim (ADS only)","Gyro aim sensitivity",
+            "Gyro inspection  ","Gyro inspection speed"
+        };
+        const std::array<std::string,7> values={
+            number(sensitivity*100,0)+"%",number(joystickSensitivity*100,0)+"%",
+            std::to_string(renderer.renderScale())+"%",
+            gyroAimEnabled?"ON":"OFF",number(gyroAimSensitivity*100,0)+"%",
+            gyroInspectEnabled?"ON":"OFF",number(gyroInspectSensitivity*100,0)+"%"
+        };
+        const std::array<float,7> meter={
+            float(std::clamp((sensitivity-.4)/2.2,0.,1.)),
+            float(std::clamp((joystickSensitivity-.35)/2.65,0.,1.)),
+            float(std::clamp((renderer.renderScale()-25)/175.,0.,1.)),
+            gyroAimEnabled?1.f:0.f,
+            float(std::clamp((gyroAimSensitivity-.2)/2.8,0.,1.)),
+            gyroInspectEnabled?1.f:0.f,
+            float(std::clamp((gyroInspectSensitivity-.2)/2.8,0.,1.))
+        };
+        for(int i=0;i<7;++i){
+            const bool selected=settingsRow==i;
+            const float top=y+(52+i*38)*s;
+            const float lift=liftedTextY(selected,s);
+            raisedMenuButton(renderer,x+17*s,top,w-34*s,36*s,s,selected);
+            renderer.text(x+29*s,top+10*s+lift,settingsLabels[i],
+                          selected?creamInk:menuInk,.82f*s);
+            renderer.text(x+w-218*s,top+9*s+lift,"<",
+                          selected?goldInk:menuMuted,.84f*s);
+            renderer.text(x+w-194*s,top+10*s+lift,values[i],
+                          selected?goldInk:menuInk,.76f*s);
+            // Fine-grained meter showing the value of the focused setting.
+            const float barX=x+w-141*s,barY=top+17*s+lift;
+            renderer.rect(barX,barY,97*s,6*s,
+                          selected?Color{.43f,.36f,.55f,.95f}:Color{.43f,.32f,.46f,.24f});
+            if(meter[i]>0)
+                renderer.rect(barX,barY,97*s*meter[i],6*s,
+                              selected?Color{.91f,.72f,1.f,.98f}:Color{.57f,.40f,.72f,.83f});
+            if(selected)renderer.text(x+w-35*s,top+9*s+lift,">",goldInk,.84f*s);
+        }
+        const std::array<const char*,3> settingsButtons={
+            "Controls & Button Mapping      ENTER","Graphics                              G",
+            "TUXEDO KITTEN    [ MEOW ]    M"
+        };
+        for(int i=7;i<10;++i){
+            const bool selected=settingsRow==i;
+            const float top=y+(325+(i-7)*39-(i==9?1:0))*s;
+            raisedMenuButton(renderer,x+17*s,top,w-34*s,34*s,s,selected);
+            renderer.text(x+29*s,top+7*s+liftedTextY(selected,s),
+                          settingsButtons[i-7],selected?creamInk:menuInk,
+                          i==9?.82f*s:.90f*s);
+        }
         renderer.text(x+25*s,y+446*s,
             std::string(touchSurfaceConnected?"Touchpad: FOUND":"Touchpad: NOT DETECTED")+
             "   |   "+(gyroSensorSampling?"Gyro: SAMPLING":
@@ -2703,18 +3003,55 @@ void Game::drawSettings(float s){
             menuMuted,.70f*s);
         return;
     }
-    const int first=std::clamp(bindingRow-6,0,int(input::actions.size())-14);
-    for(int i=first;i<std::min(int(input::actions.size()),first+14);i++){
-        const float row=y+(62+(i-first)*28)*s;
-        const bool selected=i==bindingRow;
-        if(selected)renderer.rect(x+17*s,row,w-34*s,27*s,{0.37f,0.23f,0.13f});
-        renderer.text(x+25*s,row+3*s,input::actions[i].second,selected?goldInk:menuInk,0.86f*s);
-        renderer.text(x+367*s,row+3*s,selected && bindingCapture?"Press a key or button":keyName(input::actions[i].first),
-            selected?creamInk:menuMuted,0.83f*s);
+    raisedMenuButton(renderer,x+17*s,y+54*s,275*s,30*s,s,controlTab==0);
+    raisedMenuButton(renderer,x+303*s,y+54*s,275*s,30*s,s,controlTab==1);
+    renderer.text(x+34*s,y+62*s+liftedTextY(controlTab==0,s),
+                  "KEYBOARD + MOUSE",controlTab==0?creamInk:menuInk,.80f*s);
+    renderer.text(x+320*s,y+62*s+liftedTextY(controlTab==1,s),
+                  "GAMEPAD  (TAB to switch)",controlTab==1?creamInk:menuInk,.78f*s);
+    renderer.line(x+21*s,y+91*s,w-42*s,1*s,{.37f,.27f,.49f,.36f});
+    renderer.text(x+30*s,y+87*s,"ACTION",menuMuted,.55f*s);
+    renderer.text(x+361*s,y+87*s,"CURRENT INPUT",menuMuted,.55f*s);
+    const int active=controlTab==0?bindingRow:gamepadRow;
+    const int count=controlTab==0?int(input::actions.size()):int(gamepad::actions.size());
+    const int first=std::clamp(active-5,0,count-12);
+    for(int i=first;i<std::min(count,first+12);i++){
+        const float row=y+(102+(i-first)*28)*s;
+        const bool selected=i==active;
+        raisedMenuButton(renderer,x+17*s,row,w-34*s,27*s,s,selected);
+        const float lift=liftedTextY(selected,s);
+        if(controlTab==0){
+            renderer.text(x+31*s,row+3*s+lift,input::actions[i].second,
+                          selected?creamInk:menuInk,0.80f*s);
+            renderer.text(x+360*s,row+3*s+lift,selected && bindingCapture?
+                          "Press key / mouse":bindings->name(input::actions[i].first),
+                          selected?goldInk:menuMuted,0.78f*s);
+        }else{
+            const auto& action=gamepad::actions[i];
+            renderer.text(x+31*s,row+3*s+lift,action.label,selected?creamInk:menuInk,.79f*s);
+            const std::string bound=gamepad::reserved(action.role)?
+                gamepad::physicalName(action.defaultCode)+" [FIXED]":
+                gamepad::physicalName(gamepadBindings->physical(action.role));
+            renderer.text(x+355*s,row+3*s+lift,selected && gamepadBindingCapture?
+                          "Press a gamepad button":bound,
+                          selected?goldInk:menuMuted,.76f*s);
+        }
     }
-    renderer.text(x+25*s,y+470*s,"Click an action or use UP/DOWN and ENTER",menuMuted,0.80f*s);
-    renderer.text(x+25*s,y+501*s,"BACKSPACE  Reset defaults       ESC  Back",menuMuted,0.80f*s);
-    if(statusTime>0 && (status=="Could not save controls" || status=="Choose a key or mouse button for a held action" || status=="G is reserved for loot rolls"))renderer.text(x+25*s,y+522*s,status,menuAccent,0.75f*s);
+    renderer.text(x+25*s,y+470*s,controlTab==0?
+                  (bindingCapture?"Press a key or mouse button  |  ESC cancels":
+                   "ENTER / CLICK Rebind   |   Used keys swap"):
+                  (gamepadBindingCapture?"Release, then press a button  |  Options cancels":
+                   gamepadConnected?"ENTER / CLICK Rebind   |   Triggers and stick clicks":
+                                    "Connect Xbox / DualSense to remap"),
+                  menuMuted,.76f*s);
+    renderer.text(x+25*s,y+501*s,"BACKSPACE Reset this tab   |   ESC Cancel / back",menuMuted,.76f*s);
+    if(statusTime>0 && (status=="Could not save controls" ||
+        status=="Could not save controller controls" ||
+        status=="That controller button is reserved" ||
+        status=="Connect a controller to remap" ||
+        status=="Choose a key or mouse button for a held action" ||
+        status=="G is reserved for loot rolls"))
+        renderer.text(x+25*s,y+522*s,status,menuAccent,0.75f*s);
 }
 
 void Game::drawCommandWheel(float s){
@@ -2723,16 +3060,22 @@ void Game::drawCommandWheel(float s){
         "INSPECT","INVENTORY","MAP","CRAFT","FLASHLIGHT","MATERIALS"
     };
     renderer.rect(cx-86*s,cy-18*s,172*s,36*s,{.07f,.08f,.17f,.95f});
-    renderer.text(cx-70*s,cy-10*s,"COMMAND WHEEL",creamInk,.88f*s);
+    renderer.text(cx-70*s,cy-10*s,
+                  commandWheelIndex<0?"CHOOSE ACTION":"COMMAND WHEEL",
+                  creamInk,.88f*s);
     for(int i=0;i<6;++i){
         const double angle=i*Pi/3.;
         const float x=cx+std::cos(angle)*198*s-67*s;
         const float y=cy-std::sin(angle)*132*s-19*s;
-        renderer.rect(x,y,134*s,39*s,i==commandWheelIndex?
-                      Color{.39f,.20f,.59f,.96f}:Color{.10f,.12f,.23f,.91f});
-        renderer.text(x+9*s,y+12*s,labels[i],i==commandWheelIndex?creamInk:menuInk,.78f*s);
+        const bool selected=i==commandWheelIndex;
+        raisedMenuButton(renderer,x,y,134*s,39*s,s,selected);
+        renderer.text(x+18*s,y+12*s+liftedTextY(selected,s),labels[i],
+                      selected?creamInk:menuInk,.78f*s);
     }
-    renderer.text(cx-156*s,cy+183*s,"RELEASE PAD / ENTER SELECT     ESC CANCEL",menuMuted,.7f*s);
+    renderer.text(cx-156*s,cy+183*s,
+                  commandWheelIndex<0?"CENTER = CANCEL    SLIDE TO SELECT":
+                  "RELEASE PAD / A / ENTER SELECT    B / ESC CANCEL",
+                  menuMuted,.7f*s);
 }
 void Game::drawInspectionHud(float s){
     const float cx=fieldWidth*.5f;
@@ -2759,18 +3102,23 @@ void Game::drawNorthTerminal(float s){
     for(int row=0;row<4;++row){
         const float yy=y+(61+row*53)*s;
         const auto offer=northOffer(row,magazineLevel,damageLevel,autoFireEnabled);
-        renderer.rect(x+18*s,yy,w-36*s,48*s,row==northShopRow?
-            Color{.29f,.16f,.38f,.95f}:Color{.10f,.10f,.15f,.88f});
-        renderer.text(x+27*s,yy+3*s,offer.name,row==northShopRow?creamInk:menuInk,.88f*s);
+        const bool selected=row==northShopRow;
+        raisedMenuButton(renderer,x+18*s,yy,w-36*s,48*s,s,selected);
+        const float lift=liftedTextY(selected,s);
+        renderer.text(x+37*s,yy+3*s+lift,offer.name,
+                      selected?creamInk:menuInk,.88f*s);
         const std::string cost=offer.maxed?"MAX / UNLOCKED":
             "Iron "+std::to_string(offer.iron)+"  Copper "+std::to_string(offer.copper)+
             "  Quartz "+std::to_string(offer.quartz);
-        renderer.text(x+27*s,yy+25*s,cost,offer.maxed?mint:menuMuted,.73f*s);
+        renderer.text(x+37*s,yy+25*s+lift,cost,
+                      offer.maxed?mint:selected?goldInk:menuMuted,.73f*s);
     }
     renderer.text(x+25*s,y+276*s,"In inventory: "+std::to_string(bag[Iron]/FullBlock)+" Iron  "+
         std::to_string(bag[Copper]/FullBlock)+" Copper  "+std::to_string(bag[Quartz]/FullBlock)+" Quartz",
         menuMuted,.74f*s);
-    renderer.text(x+25*s,y+302*s,"UP/DOWN select    ENTER buy    ESC back",menuInk,.79f*s);
+    renderer.text(x+25*s,y+302*s,
+                  "L STICK / D-PAD Select    A / ENTER Buy    B / ESC Back",
+                  menuInk,.68f*s);
     if(northTouchCursor){
         const float px=x+(28+northTouchX*500)*s,py=y+(61+northTouchY*212)*s;
         renderer.rect(px-6*s,py-1*s,13*s,3*s,{.94f,.59f,1.f,.96f});
@@ -2810,7 +3158,7 @@ void Game::drawMachine(float s) const{
     if(progress>0)renderer.rect(left,y+125*s,(w-44*s)*std::min(progress,1.0),6*s,mint);
     renderer.text(left,y+146*s,action,menuInk,0.84f*s);
     if(statusTime>0)paragraph(renderer,left,y+178*s,w-44*s,status,menuAccent,0.77f*s);
-    renderer.text(left,y+220*s,keyName(platform::E)+" / ESC  Close",menuMuted,0.80f*s);
+    renderer.text(left,y+220*s,bindings->name(platform::E)+" / ESC  Close",menuMuted,0.80f*s);
 }
 
 void Game::draw(int width,int height) {
