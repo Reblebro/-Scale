@@ -145,6 +145,23 @@ void Game::makeFortressDetails(){
         stone.tube({x,14.2,z},{x,15.3,z},.12,Steel,iron,8);
         stone.stone({x,15.42,z},.23,Quartz,{.65f,.68f,.70f},4,8);
       }
+    // Carved bastion doorway lintels visibly mark the new REAL inner gates.
+    // Every cap sits at y>=4 on solid turret masonry, so no decoration
+    // blocks the three-leaf pedestrian openings below it. All six reuse the
+    // single immutable citadel art mesh instead of six new uploads.
+    const Color gateLimestone{.60f,.55f,.45f};
+    const auto bastionCap=[&](Vec lo,Vec hi,Vec crest){
+        stone.box(lo,hi,Stone,gateLimestone);
+        stone.stone(crest,.15,BrassTexture,bronze,4,7);
+    };
+    bastionCap({9.88,4.04,3.53},{10.15,4.42,4.47},{10.17,4.51,4.0});
+    bastionCap({29.84,4.04,3.53},{30.12,4.42,4.47},{29.80,4.51,4.0});
+    bastionCap({29.84,4.04,28.53},{30.12,4.42,29.47},{29.80,4.51,29.0});
+    bastionCap({3.53,4.04,23.84},{4.47,4.42,24.12},{4.0,4.51,23.80});
+    // The two keep-side watch-alley doors are held beneath the same real
+    // bastion crown and face into the now-navigable service corridor.
+    bastionCap({36.53,4.04,9.88},{37.47,4.42,10.15},{37.0,4.51,10.17});
+    bastionCap({36.53,4.04,23.84},{37.47,4.42,24.12},{37.0,4.51,23.80});
     // Leaded glass windows and warm metal framing on the keep.
     for(int z:{13,21}){
         stone.box({35.82,4.3,double(z)-.44},{36.0,7.3,double(z)+.44},Lamp,{.40f,.26f,.13f});
@@ -415,6 +432,16 @@ void Game::makeFortressDetails(){
         hut.tube({double(x),1.,double(z)},{double(x),7.,double(z)},.095,Timber,oak,7);
         hut.stone({double(x),7.1,double(z)},.21,BrassTexture,trim,4,8);
     }
+    // Inward-facing entrances to BOTH watchtowers and the guardhouse
+    // service passage are physical air shafts. Their architectural crowns
+    // project from supported y=4 structure, above pedestrian headroom.
+    for(double x:{8.,15.}){
+        hut.box({x-.20,4.08,16.47},{x+.20,4.39,17.53},Timber,oak);
+        hut.stone({x+(x<12?.24:-.24),4.48,17.0},.16,
+                  BrassTexture,trim,4,7);
+    }
+    hut.box({16.80,4.08,2.77},{19.20,4.42,3.12},Timber,oak);
+    hut.box({17.70,4.47,2.74},{18.30,4.73,3.10},BrassTexture,trim);
     for(double z:{5.5,17.5}){
         lanternart::post(hut,torch,{8,1,z},2.8,1);
     }
