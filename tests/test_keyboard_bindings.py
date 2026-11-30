@@ -24,6 +24,8 @@ class KeyboardBindingTests(unittest.TestCase):
         self.assertIn("key(logical);",game)
         self.assertIn("input::category(input::actions[bindingRow].first)",game)
         self.assertIn("Used keys swap",game)
+        self.assertIn("bindings->name(input::actions[i].first)",game)
+        self.assertNotIn("keyName(input::actions[i].first)",game)
         self.assertIn("game->bindInput(amount>0?input::WheelUp:input::WheelDown);",main)
         self.assertIn("game && game->navigating() && !game->remapping()",main)
         self.assertIn("game->menuInput(code,bindings.logical(code));",main)
