@@ -134,6 +134,13 @@ int main(){
                 if(i>0){
                     const double gap=std::hypot(road.x-previous.x,road.z-previous.z);
                     assert(gap<4*cell);
+                    // Distinct samples of one physical road column may not
+                    // disagree about pavement height; an upper Dirt cell
+                    // would otherwise obstruct the lower one's headroom.
+                    const bool sameColumn=
+                        std::floor(road.x/cell)==std::floor(previous.x/cell) &&
+                        std::floor(road.z/cell)==std::floor(previous.z/cell);
+                    if(sameColumn)assert(std::abs(road.y-previous.y)<.01*cell);
                 }
                 previous=road;
             }
