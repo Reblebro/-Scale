@@ -787,9 +787,12 @@ int main(int argc,char* argv[]) {
                 (!game->navigating()||wheelContext),
                 picker || (game && game->navigating() && !wheelContext));
             controller.updateTouchHold(dt);
+            // Losing focus cancels a pending bind. Otherwise returning from
+            // alt-tab with a held button could silently assign that button.
+            if(!focused && game && game->remapping())game->key(platform::Escape);
             // Capture raw buttons only after a full release of the button
             // used to enter capture mode. This also disables normal UI routing.
-            const bool capturingPad=game && game->controllerRemapping();
+            const bool capturingPad=focused && game && game->controllerRemapping();
             const int newGamepadCode=controller.capturePhysical(capturingPad);
             if(capturingPad && newGamepadCode>=0)
                 game->bindGamepadInput(newGamepadCode);
