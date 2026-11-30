@@ -160,6 +160,7 @@ int main(){
     pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.5f,.3f));
     pad.sample(false,false,true);
     assert(pad.swipe()==Swipe::None);
+    pad.sample(true,true); // Resume focus after the preceding focus-loss test.
     // Passive gyro support: SDL reports angular rate but nothing moves the
     // game camera or fires the weapon. The snapshot is read-only.
     auto gyro=pad.gyroSample();
