@@ -229,6 +229,50 @@ int main(){
     assert(!pad.touchpadClicked() && pad.swipe()==Swipe::None);
     pad.beginFrame();pad.sample(true,true);
     assert(!pad.commandWheelReleased());
+    // A stationary hold must not implicitly choose Inspect (index zero).
+    auto openAtCenter=[&](){
+        fingers[0]={true,.5f,.5f};
+        pad.beginFrame();
+        pad.touchEvent(event(platform::ControllerTouchpadDown,42,0,.5f,.5f));
+        pad.sample(true,true);pad.updateTouchHold(.08);
+        for(int i=0;i<4;++i){
+            pad.beginFrame();pad.sample(true,true);pad.updateTouchHold(.08);
+        }
+        assert(pad.commandWheelHeld() && pad.commandWheelDirection()==-1);
+    };
+    openAtCenter();
+    fingers[0].down=false;
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.5f,.5f));
+    pad.sample(true,true);
+    assert(pad.commandWheelReleased() && pad.commandWheelDirection()==-1);
+    assert(!pad.touchpadClicked());
+    // Motion away, back into the dead zone, and release can all arrive
+    // between rendered frames. Final selection must be Cancel, not Craft.
+    openAtCenter();
+    fingers[0].down=false;
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.18f,.5f));
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.5f,.5f));
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.5f,.5f));
+    pad.sample(true,true);
+    assert(pad.commandWheelReleased() && pad.commandWheelDirection()==-1);
+    assert(!pad.touchpadClicked());
+    // Additional fingers while a wheel is active cancel rather than
+    // rotating the centroid into a potentially destructive action.
+    openAtCenter();
+    fingers[1]={true,.75f,.5f};
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadDown,42,1,.75f,.5f));
+    pad.sample(true,true);
+    assert(pad.commandWheelReleased() && !pad.commandWheelHeld());
+    assert(pad.commandWheelDirection()==-1 && !pad.touchpadClicked());
+    fingers[0].down=fingers[1].down=false;
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,1,.75f,.5f));
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.5f,.5f));
+    pad.sample(true,true);
+    assert(!pad.touchpadClicked());
     // Existing fast swipes remain one-shot and never open the wheel.
     fingers[0]={true,.5f,.8f};
     pad.beginFrame();
