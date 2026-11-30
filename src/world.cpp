@@ -1150,8 +1150,19 @@ void overworldFortressTests(const std::filesystem::path& path){
     check(at(20,4,33)==Air,"north gate has no passable arch");
     check(at(25,2,12)==Stone,"keep wall missing");
     check(at(25,2,17)==Air,"keep door blocked");
-    check(at(29,12,17)==Timber,"tiered keep roof missing");
-    check(at(4,12,4)==Stone,"bastion parapet missing");
+    check(at(29,16,17)==Timber,"tiered keep roof missing");
+    check(at(4,16,4)==Stone,"bastion parapet missing");
+    check(at(0,13,8)==Stone,"raised exterior city wall not physically solid");
+    check(at(35,14,17)==Stone,"raised keep wall incomplete");
+    check(at(16,9,7)==Timber,"large forge roof did not generate");
+    check(at(13,9,25)==Timber,"large guildhall roof did not generate");
+    for(int y=1;y<=4;++y){
+        check(at(17,y,11)==Air && at(18,y,11)==Air,
+              "enlarged forge doorway blocked");
+        check(at(13,y,23)==Air && at(14,y,23)==Air,
+              "enlarged guildhall doorway blocked");
+    }
+
     // Real-world collision test, not just the ideal blueprint: vegetation
     // and steep seeded terrain must be cleared from every usable guardroom.
     for(int y=1;y<=3;++y){
@@ -1188,6 +1199,10 @@ void overworldFortressTests(const std::filesystem::path& path){
         check(atSite(12,0,11)!=Air,"goblin village has no walkable courtyard");
         if(settlement::Territories::district(village)==0){
             check(atSite(0,4,7)==Stone,"faction citadel curtain wall missing");
+            check(atSite(0,13,8)==Stone,"scaled faction rampart missing");
+            check(atSite(29,16,17)==Timber,"scaled faction keep roof missing");
+            check(atSite(17,9,7)==Timber,"scaled faction forge roof missing");
+            check(atSite(13,9,25)==Timber,"scaled faction guildhall roof missing");
             for(int y=1;y<=3;++y){
                 for(int x=7;x<=9;++x)
                     check(atSite(x,y,4)==Air,"faction citadel southwest guardroom blocked");
@@ -1204,6 +1219,9 @@ void overworldFortressTests(const std::filesystem::path& path){
             }
         }else{
             check(atSite(0,3,6)==Stone || atSite(0,3,6)==Clay,"faction outpost defensive wall missing");
+            check(atSite(0,9,6)!=Air,"raised outpost rampart missing");
+            check(atSite(18,10,5)==Timber,"raised outpost guardhouse roof missing");
+            check(atSite(5,10,17)==Timber,"raised outpost watchtower deck missing");
             for(int y=1;y<=3;++y){
                 check(atSite(8,y,17)==Air,"faction outpost west watchtower sealed");
                 check(atSite(15,y,17)==Air,"faction outpost east watchtower sealed");
