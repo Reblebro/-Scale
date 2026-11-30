@@ -152,10 +152,83 @@ void Game::makeFortressDetails(){
                         {36.03,double(y),double(z)+.4},.055,BrassTexture,bronze,6);
         stone.tube({36.04,4.3,double(z)},{36.04,7.3,double(z)},.06,BrassTexture,bronze,6);
     }
-    // Timber roof shingles on a peaked stepped stone keep.
-    for(int z=10;z<=24;z+=2)for(int x=27;x<=34;x+=2){
-        const double height=12.35+.6*(1.-std::abs(x-30.5)/5.);
-        inset({double(x),height,double(z)},{double(x)+1.82,height+.11,double(z)+1.92},RoofingTexture,wood);
+    // A tiered slate-and-timber keep roof follows the *real* structural
+    // roof blocks at y=12,13,14. The previous free-floating flat shingles
+    // intersected the top two roof levels, making the keep look unfinished.
+    const Color slate{.26f,.29f,.32f},weathered{.34f,.35f,.36f},
+                roofCopper{.49f,.34f,.19f},beam{.22f,.16f,.11f};
+    for(int layer=0;layer<3;++layer){
+        const int left=27+layer,right=34-layer;
+        const int front=layer==2?13:10+layer;
+        const int back=layer==2?21:24-layer;
+        const double top=13.10+layer;
+        for(int z=front;z<=back;z+=2)
+            for(int x=left;x<=right;x+=2){
+                const bool light=((x*17+z*29+layer*11)&3)==0;
+                inset({double(x)-.04,top,double(z)-.07},
+                      {double(std::min(x+2,right+1))+.04,top+.12,
+                       double(std::min(z+2,back+1))+.07},
+                      RoofingTexture,light?weathered:slate);
+            }
+        // Continuous dressed fascia and bronze drip rails.
+        for(double z:{double(front)-.08,double(back)+.96}){
+            stone.tube({double(left)-.16,top-.12,z},
+                       {double(right)+1.18,top-.12,z},
+                       .105,Timber,beam,8);
+            stone.tube({double(left)-.12,top+.08,z},
+                       {double(right)+1.12,top+.08,z},
+                       .050,BrassTexture,roofCopper,7);
+        }
+    }
+    for(int z=13;z<=21;z+=4){
+        stone.box({29.08,15.23,double(z)-.08},
+                  {32.88,15.43,double(std::min(z+4,22))},
+                  RoofingTexture,slate);
+        stone.stone({31.0,15.53,double(z)},.15,
+                    BrassTexture,roofCopper,4,7);
+    }
+    // Great roof struts and a high, visible iron ridge standard.
+    for(double z:{11.,17.,23.}){
+        for(double x:{26.25,35.75}){
+            stone.tube({x,10.2,z},{x,12.92,z},.13,Timber,beam,8);
+            stone.box({x-.27,12.72,z-.33},{x+.27,12.98,z+.33},
+                      Stone,{.42f,.42f,.40f});
+        }
+    }
+    stone.tube({31.0,15.44,17.},{31.0,18.2,17.},.12,Steel,iron,8);
+    stone.stone({31.,18.29,17.},.32,Quartz,{.55f,.46f,.30f},5,8);
+    stone.tube({31.,17.78,17.},{33.2,17.78,17.},.055,
+               BrassTexture,roofCopper,8);
+    stone.quad({31.18,17.72,17.},{33.1,17.70,17.},
+               {32.47,15.96,17.},{31.20,16.13,17.},
+               ClothTexture,{.39f,.12f,.09f});
+    // North gate is as important a landmark as the west entrance. Align
+    // its visible stone voussoirs above the physical six-cell-high gap.
+    for(int k=0;k<14;++k){
+        const double a=Pi*double(k)/14.,b=Pi*double(k+1)/14.;
+        const double x1=20.-3.7*std::cos(a),x2=20.-3.7*std::cos(b);
+        const double h1=6.20+2.55*std::sin(a),h2=6.20+2.55*std::sin(b);
+        stone.tube({x1,h1,33.28},{x2,h2,33.28},
+                   k==6||k==7?.27:.17,Stone,masonry,8);
+    }
+    for(double x:{15.8,24.2}){
+        stone.tube({x,1.0,33.28},{x,8.35,33.28},
+                   .25,Stone,masonry,8);
+        stone.box({x-.40,8.02,33.0},{x+.40,8.45,33.52},
+                  BrassTexture,bronze);
+    }
+    stone.box({18.65,9.21,33.11},{21.35,9.52,33.42},
+              BrassTexture,bronze);
+    // Attached shields and vertical metal bindings break up the keep's
+    // enormous blank east wall without covering its actual window openings.
+    for(double z:{11.0,17.0,23.0}){
+        stone.box({36.10,7.82,z-.72},{36.28,9.19,z+.72},
+                  BrassTexture,iron);
+        stone.quad({36.32,8.91,z-.53},{36.32,8.91,z+.53},
+                   {36.34,7.94,z+.32},{36.34,7.94,z-.32},
+                   ClothTexture,{.48f,.18f,.11f});
+        stone.tube({36.35,8.95,z-.57},{36.35,8.95,z+.57},
+                   .052,BrassTexture,bronze,7);
     }
     // Hand-made pennants, exposed banner stays and hanging brass lanterns.
     for(Vec p:std::array<Vec,4>{{{3,10,12},{3,10,22},{37,10,12},{37,10,22}}}){
