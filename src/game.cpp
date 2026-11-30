@@ -1030,8 +1030,10 @@ void Game::key(int key) {
             }else{
                 if(key==Up)gamepadRow=std::max(0,gamepadRow-1);
                 if(key==Down)gamepadRow=std::min(int(gamepad::actions.size())-1,gamepadRow+1);
-                if(key==Enter && !gamepad::reserved(gamepad::actions[gamepadRow].role))
-                    gamepadBindingCapture=true;
+                if(key==Enter && !gamepad::reserved(gamepad::actions[gamepadRow].role)){
+                    if(gamepadConnected)gamepadBindingCapture=true;
+                    else message("Connect a controller to remap");
+                }
                 if(key==Backspace){
                     gamepadBindings->reset();
                     if(!gamepadBindings->save())message("Could not save controller controls");
@@ -2824,11 +2826,20 @@ void Game::drawSettings(float s){
         }
     }
     renderer.text(x+25*s,y+470*s,controlTab==0?
-                  "ENTER / CLICK Rebind   |   Keys swap if occupied":
-                  "ENTER / CLICK Rebind   |   Stick buttons + triggers",
+                  (bindingCapture?"Press a key or mouse button  |  ESC cancels":
+                   "ENTER / CLICK Rebind   |   Used keys swap"):
+                  (gamepadBindingCapture?"Release, then press a button  |  Options cancels":
+                   gamepadConnected?"ENTER / CLICK Rebind   |   Triggers and stick clicks":
+                                    "Connect Xbox / DualSense to remap"),
                   menuMuted,.76f*s);
     renderer.text(x+25*s,y+501*s,"BACKSPACE Reset this tab   |   ESC Cancel / back",menuMuted,.76f*s);
-    if(statusTime>0 && (status=="Could not save controls" || status=="Choose a key or mouse button for a held action" || status=="G is reserved for loot rolls"))renderer.text(x+25*s,y+522*s,status,menuAccent,0.75f*s);
+    if(statusTime>0 && (status=="Could not save controls" ||
+        status=="Could not save controller controls" ||
+        status=="That controller button is reserved" ||
+        status=="Connect a controller to remap" ||
+        status=="Choose a key or mouse button for a held action" ||
+        status=="G is reserved for loot rolls"))
+        renderer.text(x+25*s,y+522*s,status,menuAccent,0.75f*s);
 }
 
 void Game::drawCommandWheel(float s){
