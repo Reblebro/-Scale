@@ -1066,10 +1066,10 @@ void Game::key(int key) {
             // Preserve the same save-or-stay path as the original shortcuts.
             switch(pauseSelection){
                 case 0:paused=false;break;
-                case 1:key(R);break;
-                case 2:key(T);break;
+                case 1:this->key(R);break;
+                case 2:this->key(T);break;
                 case 3:toggleFullscreenFromMenu=true;break;
-                case 4:key(worldTitle.empty()?Q:W);break;
+                case 4:this->key(worldTitle.empty()?Q:W);break;
             }
             return;
         }
