@@ -134,6 +134,36 @@ inline void keepFacades(Geometry& g){
             }
     }
 }
+// Texture exposed bastion cell faces without visually closing their doors.
+inline void bastionFacades(Geometry& g){
+    using settlement::Fortress;
+    for(int cx:{4,Fortress::width-5})for(int cz:{4,Fortress::depth-5})
+        for(int y=1;y<=18;++y)
+            for(int z=std::max(0,cz-5);z<=std::min(Fortress::depth-1,cz+5);++z)
+                for(int x=std::max(0,cx-5);x<=std::min(Fortress::width-1,cx+5);++x){
+                    if(!Fortress::turret(x,z))continue;
+                    const int id=Fortress::material(x,y,z);
+                    if(id!=Stone && id!=Clay)continue;
+                    const Color tint=dressedStone(x,y,z);
+                    const double xx=double(x),yy=double(y),zz=double(z);
+                    if(Fortress::material(x-1,y,z)==Air)
+                        g.quad({xx-.07,yy,zz},{xx-.07,yy,zz+1.},
+                               {xx-.07,yy+1.,zz+1.},{xx-.07,yy+1.,zz},
+                               FortressMasonryTexture,tint);
+                    if(Fortress::material(x+1,y,z)==Air)
+                        g.quad({xx+1.07,yy,zz},{xx+1.07,yy+1.,zz},
+                               {xx+1.07,yy+1.,zz+1.},{xx+1.07,yy,zz+1.},
+                               FortressMasonryTexture,tint);
+                    if(Fortress::material(x,y,z-1)==Air)
+                        g.quad({xx,yy,zz-.07},{xx,yy+1.,zz-.07},
+                               {xx+1.,yy+1.,zz-.07},{xx+1.,yy,zz-.07},
+                               FortressMasonryTexture,tint);
+                    if(Fortress::material(x,y,z+1)==Air)
+                        g.quad({xx,yy,zz+1.07},{xx+1.,yy,zz+1.07},
+                               {xx+1.,yy+1.,zz+1.07},{xx,yy+1.,zz+1.07},
+                               FortressMasonryTexture,tint);
+                }
+}
 inline void fortressWalls(Geometry& g){
     wallSkin(g,settlement::Fortress::width,settlement::Fortress::depth,16,
         [](int x,int y,int z){return settlement::Fortress::material(x,y,z);});
