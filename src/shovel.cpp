@@ -1,6 +1,5 @@
 #include "world.hpp"
-#include <queue>
-#include <unordered_set>
+#include "mining-search.hpp"
 
 namespace {
 constexpr std::array<Cell,4> corners={{{0,0,0},{1,0,0},{1,0,1},{0,0,1}}};
@@ -293,20 +292,27 @@ std::int64_t World::wholeStroke(Vec point,int tier,int material,bool deposit,std
         }
         return true;
     };
-    std::unordered_map<Cell,bool,CellHash> eligibleCache;
-    if(count!=1)eligibleCache.reserve(256);
-    const auto eligible=[&](Cell p){
-        // A one-voxel cut will only examine each candidate once; avoid a
-        // hash table allocation entirely for the common precise-mine case.
-        if(count==1)return evaluate(p);
-        const auto [it,inserted]=eligibleCache.try_emplace(p,false);
-        if(inserted)it->second=evaluate(p);
-        return it->second;
-    };
     const auto distance=[&](Cell p){const Vec d=p.v()+Vec{.5,.5,.5}-center;return dot(d,d);};
-    // A stack-backed nearest-first heap costs O(125) to construct and only
-    // O(log 125) per rejected candidate, instead of sorting all 125 entries
-    // on every click. The ordinal preserves deterministic z/y/x tie order.
+    // This fast path computes the closest cell in constant time. If it is
+    // usable, no 125-position scan, heap, hash table, or flood fill is needed.
+    const Cell nearest=miningsearch::nearestInFive(anchor,center);
+    if(count==1 && evaluate(nearest) &&
+       (!deposit || std::any_of(Sides.begin(),Sides.end(),
+                      [&](Cell d){return sample(level,nearest+d).solid();}))){
+        apply({level,nearest,deposit?material:int(Air)});
+        return FullBlock;
+    }
+    // Never re-evaluate a rejected nearest chip: permission predicates must
+    // not change the outcome within a single mining transaction.
+    const auto rejectedNearest=count==1?std::optional<Cell>{nearest}:std::nullopt;
+    // Fixed 13^3 cache replaces two allocation-heavy hash tables for the
+    // 64-cell connected brush. Invalid coordinates never reach the index.
+    miningsearch::StrokeFlags flags;
+    const auto eligible=[&](Cell p){
+        if(!valid(p))return false;
+        if(count==1)return evaluate(p);
+        return flags.eligible(p,anchor,evaluate);
+    };
     struct Candidate {double distance;Cell cell;int ordinal;};
     std::array<Candidate,125> nearby{};
     int total=0;
@@ -318,53 +324,44 @@ std::int64_t World::wholeStroke(Vec point,int tier,int material,bool deposit,std
     const auto later=[](const Candidate& a,const Candidate& b){
         return a.distance==b.distance?a.ordinal>b.ordinal:a.distance>b.distance;
     };
-    std::optional<Cell> start,rejectedNearest;
-    if(count==1){
-        // Most precise cuts hit the single closest voxel. A linear scan
-        // avoids even building a heap; blocked hits still get the complete
-        // deterministic nearest-first search below.
-        const auto first=std::min_element(nearby.begin(),nearby.end(),[&](const Candidate& a,const Candidate& b){
-            return later(b,a);
-        });
-        const Cell p=first->cell;
-        if(eligible(p) && (!deposit || std::any_of(Sides.begin(),Sides.end(),
-                         [&](Cell d){return sample(level,p+d).solid();})))start=p;
-        else rejectedNearest=p;
-    }
-    if(!start){
-        std::make_heap(nearby.begin(),nearby.end(),later);
-        while(total>0){
-            std::pop_heap(nearby.begin(),nearby.begin()+total,later);
-            const Cell p=nearby[--total].cell;
-            // A rejected nearest cell was already evaluated this stroke;
-            // do not call the allowed predicate twice for that same voxel.
-            if(rejectedNearest && p==*rejectedNearest)continue;
-            if(!eligible(p))continue;
-            if(deposit && !std::any_of(Sides.begin(),Sides.end(),[&](Cell d){return sample(level,p+d).solid();}))continue;
-            start=p;break;
-        }
+    std::make_heap(nearby.begin(),nearby.end(),later);
+    std::optional<Cell> start;
+    while(total>0){
+        std::pop_heap(nearby.begin(),nearby.begin()+total,later);
+        const Cell p=nearby[--total].cell;
+        if(rejectedNearest && p==*rejectedNearest)continue;
+        if(!eligible(p))continue;
+        if(deposit && !std::any_of(Sides.begin(),Sides.end(),
+                     [&](Cell d){return sample(level,p+d).solid();}))continue;
+        start=p;break;
     }
     if(!start)return 0;
-    // At the deepest tier, a stroke changes one voxel. Skip heap setup
-    // and irrelevant neighbor checks but keep all normal edit semantics.
     if(count==1){
         apply({level,*start,deposit?material:int(Air)});
         return FullBlock;
     }
     const auto nearer=[&](Cell a,Cell b){const double da=distance(a),db=distance(b);return da==db?a>b:da>db;};
-    std::priority_queue<Cell,std::vector<Cell>,decltype(nearer)> frontier(nearer);
-    std::unordered_set<Cell,CellHash> seen;
-    seen.reserve(256);
-    const auto enqueue=[&](Cell p){if(valid(p) && seen.insert(p).second && eligible(p))frontier.push(p);};
+    // At most 63 expanded cells can enqueue six neighbors each before
+    // the 64th result. Stack-backed heaps keep the brush allocation-free.
+    std::array<Cell,1+6*64> frontier{};
+    int frontierSize=0;
+    std::array<Cell,64> cells{};
+    int cellSize=0;
+    const auto enqueue=[&](Cell p){
+        if(valid(p) && flags.markSeen(p,anchor) && eligible(p)){
+            frontier[frontierSize++]=p;
+            std::push_heap(frontier.begin(),frontier.begin()+frontierSize,nearer);
+        }
+    };
     enqueue(*start);
-    std::vector<Cell> cells;
-    cells.reserve(count);
-    while(!frontier.empty() && int(cells.size())<count){
-        const Cell p=frontier.top();frontier.pop();cells.push_back(p);
-        if(int(cells.size())==count)break;
-        for(auto d:Sides)enqueue(p+d);
+    while(frontierSize>0 && cellSize<count){
+        std::pop_heap(frontier.begin(),frontier.begin()+frontierSize,nearer);
+        const Cell p=frontier[--frontierSize];
+        cells[cellSize++]=p;
+        if(cellSize==count)break;
+        for(const Cell d:Sides)enqueue(p+d);
     }
-    if(int(cells.size())!=count)return 0;
-    for(auto p:cells)apply({level,p,deposit?material:int(Air)});
+    if(cellSize!=count)return 0;
+    for(int i=0;i<cellSize;++i)apply({level,cells[i],deposit?material:int(Air)});
     return FullBlock;
 }

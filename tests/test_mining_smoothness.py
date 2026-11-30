@@ -11,28 +11,32 @@ class MiningSmoothnessTests(unittest.TestCase):
         cls.game=(ROOT/"src/game.cpp").read_text()
         cls.header=(ROOT/"src/game.hpp").read_text()
 
-    def test_mining_uses_nearest_first_and_caches_eligibility(self):
+    def test_mining_uses_bounded_allocation_free_search_and_exact_fallback(self):
         stroke=self.shovel.split('std::int64_t World::wholeStroke(',1)[1]
+        self.assertIn('#include "mining-search.hpp"',self.shovel)
+        self.assertIn('miningsearch::nearestInFive(anchor,center)',stroke)
+        self.assertIn('if(count==1 && evaluate(nearest)',stroke)
+        self.assertIn('miningsearch::StrokeFlags flags;',stroke)
+        self.assertIn('flags.eligible(p,anchor,evaluate)',stroke)
+        self.assertIn('flags.markSeen(p,anchor)',stroke)
         self.assertIn('std::make_heap(nearby.begin(),nearby.end(),later);',stroke)
         self.assertIn('std::pop_heap(nearby.begin(),nearby.begin()+total,later);',stroke)
         self.assertIn('a.distance==b.distance?a.ordinal>b.ordinal',stroke)
-        self.assertIn('std::unordered_map<Cell,bool,CellHash> eligibleCache;',stroke)
-        self.assertIn('if(count==1)return evaluate(p);',stroke)
-        self.assertIn('if(count==1){',stroke)
-        self.assertIn('std::min_element(nearby.begin(),nearby.end()',stroke)
-        self.assertIn('else rejectedNearest=p;',stroke)
         self.assertIn('if(rejectedNearest && p==*rejectedNearest)continue;',stroke)
-        self.assertIn('eligibleCache.try_emplace(p,false)',stroke)
-        self.assertIn('start=p;break;',stroke)
-        self.assertNotIn('std::stable_sort(nearby.begin(),nearby.end()',stroke)
+        self.assertIn('std::array<Cell,1+6*64> frontier{};',stroke)
+        self.assertIn('std::array<Cell,64> cells{};',stroke)
+        self.assertNotIn('std::unordered_map<Cell,bool,CellHash>',stroke)
+        self.assertNotIn('std::unordered_set<Cell,CellHash>',stroke)
+        self.assertNotIn('std::priority_queue<Cell',stroke)
 
     def test_one_chip_does_not_build_a_64_cell_search_queue(self):
         stroke=self.shovel.split('std::int64_t World::wholeStroke(',1)[1]
-        fast=stroke.index('if(count==1){')
-        queue=stroke.index('std::priority_queue<Cell,std::vector<Cell>')
+        fast=stroke.index('if(count==1 && evaluate(nearest)')
+        queue=stroke.index('std::array<Cell,1+6*64> frontier{};')
         self.assertLess(fast,queue)
+        self.assertIn('apply({level,nearest,deposit?material:int(Air)});',stroke)
         self.assertIn('apply({level,*start,deposit?material:int(Air)});',stroke)
-        self.assertIn('if(int(cells.size())!=count)return 0;',stroke)
+        self.assertIn('if(cellSize!=count)return 0;',stroke)
 
     def test_mining_has_shorter_visual_coalescing_than_generation(self):
         self.assertIn('lastPlayerTerrainRevision=world.revision();',self.game)
