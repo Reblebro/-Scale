@@ -64,6 +64,11 @@ int main(){
     }
     assert(Fortress::material(Fortress::width-1,4,17)==Stone);
     assert(Fortress::material(40,4,17)==Air);
+    // Keep a proper outer courtyard around the compact inhabited district.
+    // These are clear, playable spaces measured in physical fine cells.
+    static_assert(Fortress::width-2-36>=16); // keep to east curtain wall
+    static_assert(Fortress::depth-2-
+                  (Fortress::cityHouses[1].z+Fortress::cityHouses[1].depth)>=18);
     // Both outpost layouts must be internally navigable, not just visually
     // ornate. Their old watchtower "embrasures" were one leaf high, leaving
     // sealed tower rooms. The south-gate type also had a trapped service alley.
