@@ -432,28 +432,28 @@ void Game::makeFortressDetails(){
     // Distinct outpost architecture, not a shrunk duplicate of the citadel.
     Geometry hut,torch;
     const Color oak{.35f,.26f,.15f},trim{.55f,.45f,.29f};
-    // Outpost roof slats are attached to the physical roof at y=7-10.
+    // Outpost roof slats are attached to the physical roof at y=10-13.
     // The old mesh was a sheet at y=4, visibly suspended mid-house.
     for(int z=3;z<=10;z+=2){
-        hut.box({14.05,7.14,double(z)},{21.9,7.32,double(z)+1.4},
+        hut.box({14.05,10.14,double(z)},{21.9,10.32,double(z)+1.4},
                 RoofingTexture,oak);
-        hut.box({15.05,8.06,double(z)+.06},{20.95,8.25,double(z)+1.35},
+        hut.box({15.05,11.06,double(z)+.06},{20.95,11.25,double(z)+1.35},
                 RoofingTexture,{.29f,.22f,.17f});
-        hut.box({17.05,9.02,double(z)+.11},{18.95,9.24,double(z)+1.30},
+        hut.box({17.05,12.02,double(z)+.11},{18.95,12.24,double(z)+1.30},
                 RoofingTexture,{.38f,.27f,.17f});
         for(double x:{14.,21.})
-            hut.tube({x,7.13,double(z)},{x,7.13,double(z)+1.4},
+            hut.tube({x,10.13,double(z)},{x,10.13,double(z)+1.4},
                      .11,Timber,oak,6);
     }
     for(int z=3;z<=10;z+=3)
-        hut.tube({17.95,9.40,double(z)},{17.95,9.40,double(z)+2.1},
+        hut.tube({17.95,12.40,double(z)},{17.95,12.40,double(z)+2.1},
                  .13,BrassTexture,trim,8);
     for(int x:{3,5,18,20})for(int z:{4,18}){
         // The rear support at (18,4) would look like a solid pole behind
         // the newly opened guardhouse service door at (17..18,3).
         if(x==18 && z==4)continue;
-        hut.tube({double(x),1.,double(z)},{double(x),7.,double(z)},.095,Timber,oak,7);
-        hut.stone({double(x),7.1,double(z)},.21,BrassTexture,trim,4,8);
+        hut.tube({double(x),1.,double(z)},{double(x),10.,double(z)},.095,Timber,oak,7);
+        hut.stone({double(x),10.1,double(z)},.21,BrassTexture,trim,4,8);
     }
     // Inward-facing entrances to BOTH watchtowers and the guardhouse
     // service passage are physical air shafts. Their architectural crowns
@@ -480,23 +480,36 @@ void Game::makeFortressDetails(){
     // Geometry aligns with physical watchtower cells and does not block gates.
     for(double x:{5.,18.}){
         for(int z=14;z<=20;z+=2){
-            hut.box({x-3.15,7.20,double(z)},{x+3.15,7.32,double(z)+1.66},
+            hut.box({x-3.15,10.20,double(z)},{x+3.15,10.32,double(z)+1.66},
                     RoofingTexture,{.31f,.26f,.19f});
         }
         for(double dx:{-2.75,2.75})for(double dz:{-2.75,2.75}){
-            hut.tube({x+dx,7.1,17+dz},{x+dx,9.0,17+dz},.12,Timber,oak,7);
-            hut.stone({x+dx,9.03,17+dz},.22,BrassTexture,trim,5,8);
+            hut.tube({x+dx,10.1,17+dz},{x+dx,12.0,17+dz},.12,Timber,oak,7);
+            hut.stone({x+dx,12.03,17+dz},.22,BrassTexture,trim,5,8);
         }
         for(double dz:{-2.8,2.8}){
-            hut.tube({x-2.7,8.3,17+dz},{x+2.7,8.3,17+dz},
+            hut.tube({x-2.7,11.3,17+dz},{x+2.7,11.3,17+dz},
                      .085,Timber,trim,8);
         }
     }
     // Layered cross-braces under the accessible gate lintel, off the aisle.
     for(double z:{8.,16.}){
-        hut.tube({21.5,1.1,z},{21.5,6.6,z},.18,Timber,oak,8);
-        hut.box({21.24,6.3,z-.34},{21.76,6.75,z+.34},
+        hut.tube({21.5,1.1,z},{21.5,9.6,z},.18,Timber,oak,8);
+        hut.box({21.24,9.3,z-.34},{21.76,9.75,z+.34},
                 BrassTexture,trim);
+    }
+    // Raised dressed-stone bands accent real taller outpost masonry,
+    // sharing the same draw mesh and leaving both public gates clear.
+    for(int y:{7,9}){
+        for(int z=3;z<settlement::Territories::outpostDepth-2;z+=4){
+            hut.box({-.20,double(y),double(z)},
+                    {.10,double(y)+.27,double(z)+3.55},Stone,{.48f,.47f,.43f});
+            if(z<8 || z>15)hut.box({22.91,double(y),double(z)},
+                    {23.21,double(y)+.27,double(z)+3.55},Stone,{.48f,.47f,.43f});
+        }
+        for(int x=3;x<settlement::Territories::outpostWidth-2;x+=4)
+            hut.box({double(x),double(y),22.88},
+                    {double(x)+3.55,double(y)+.27,23.18},Stone,{.46f,.45f,.42f});
     }
     // Each outpost is lit and ornamented differently at its ACTUAL gate.
     // District 1 enters from the east; district 2 enters from the south.
@@ -511,24 +524,24 @@ void Game::makeFortressDetails(){
         // projecting timbers all attach to the real timber watch decks.
         for(double cx:{5.,18.}){
             for(double dz:{14.18,19.82}){
-                art.box({cx-2.88,6.82,dz-.19},{cx+2.88,7.11,dz+.19},
+                art.box({cx-2.88,9.82,dz-.19},{cx+2.88,10.11,dz+.19},
                         Timber,darkWood);
-                art.tube({cx-2.72,8.26,dz},{cx+2.72,8.26,dz},
+                art.tube({cx-2.72,11.26,dz},{cx+2.72,11.26,dz},
                          .10,Timber,oak,8);
             }
             for(double dx:{-2.72,2.72}){
-                art.tube({cx+dx,8.18,14.28},{cx+dx,8.18,19.72},
+                art.tube({cx+dx,11.18,14.28},{cx+dx,11.18,19.72},
                          .095,Timber,darkWood,8);
                 for(double dz:{14.32,19.68}){
-                    art.tube({cx+dx,7.17,dz},{cx+dx,8.47,dz},
+                    art.tube({cx+dx,10.17,dz},{cx+dx,11.47,dz},
                              .13,Timber,oak,8);
-                    art.box({cx+dx-.23,8.44,dz-.23},
-                            {cx+dx+.23,8.63,dz+.23},Stone,trim);
+                    art.box({cx+dx-.23,11.44,dz-.23},
+                            {cx+dx+.23,11.63,dz+.23},Stone,trim);
                 }
             }
             // Narrow pennants break the square tower skyline without
             // introducing invisible collision above the walkable deck.
-            const Vec mast{cx,8.1,17.};
+            const Vec mast{cx,11.1,17.};
             art.tube(mast,mast+Vec{0,3.1,0},.085,Timber,darkWood,8);
             art.stone(mast+Vec{0,3.14,0},.16,BrassTexture,trim,5,8);
             art.tube(mast+Vec{0,2.75,0},mast+Vec{1.35,2.75,0},
@@ -543,15 +556,15 @@ void Game::makeFortressDetails(){
         // Visible gable rim around the actual roof layers: all beams have
         // real timber underneath. A chimney sits over the supported back wall.
         for(double z:{3.13,9.88}){
-            art.tube({14.1,7.42,z},{21.8,7.42,z},
+            art.tube({14.1,10.42,z},{21.8,10.42,z},
                      .12,Timber,darkWood,7);
-            art.tube({15.15,8.40,z},{20.8,8.40,z},
+            art.tube({15.15,11.40,z},{20.8,11.40,z},
                      .11,Timber,darkWood,7);
-            art.tube({17.15,9.48,z},{18.8,9.48,z},
+            art.tube({17.15,12.48,z},{18.8,12.48,z},
                      .085,BrassTexture,trim,8);
         }
-        art.box({19.2,8.02,8.2},{20.4,10.32,9.4},Stone,{.42f,.40f,.36f});
-        art.box({19.05,10.30,8.05},{20.55,10.59,9.55},
+        art.box({19.2,11.02,8.2},{20.4,13.32,9.4},Stone,{.42f,.40f,.36f});
+        art.box({19.05,13.30,8.05},{20.55,13.59,9.55},
                 Stone,{.54f,.50f,.42f});
         for(double y:{4.1,5.6}){
             // Dark horizontal oak-and-iron bond above each wall, stopped
