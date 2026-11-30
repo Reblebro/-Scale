@@ -1817,13 +1817,12 @@ int Game::prepareMatterDetails(const World& matter,std::array<DetailMesh,FineDep
         const auto revision=matter.detailVersion(desired,i+1);
         const bool moved=!sameBounds(cache.area,desired);
         if(!cache.valid || moved || cache.revision!=revision){
-            // Fast microscopic edits otherwise force a full detail remesh on
-            // every frame. Keep the last valid mesh for at most 90ms during
-            // incremental construction; camera movement remains immediate.
-            const bool streaming=modernWorld && level<0 && precision==FineDepth &&
-                territoryReady && territoryBuildStage<settlement::Territories::VillageCount+8;
+            // Both construction and rapid mining can invalidate a complete
+            // microscopic mesh several times per second. Coalesce redraws of
+            // the SAME cached bounds for 90ms, without delaying physical voxel
+            // edits or collision. Movement/new geometry still builds promptly.
             const auto now=std::chrono::steady_clock::now();
-            const bool defer=streaming && cache.valid && !moved &&
+            const bool defer=modernWorld && level<0 && cache.valid && !moved &&
                 now-cache.lastUpload<std::chrono::milliseconds(90);
             if(!defer){
                 // Keep the coarser mesh until the new detail mesh is ready.
