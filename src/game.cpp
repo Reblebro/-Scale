@@ -1076,7 +1076,21 @@ void Game::key(int key) {
         if(key==R){level=family=-1;feet={0.5,29,-7.1};yaw=Pi;pitch=-0.16;vertical.reset();zoom=goalZoom=0;precision=0;paused=false;world.stream(floorCell(feet),2);}
         return;
     }
-    if(inventory){if(key==Tab)inventory=false;return;}
+    if(inventory){
+        if(key==Tab){inventory=false;return;}
+        // Controller arrows and keyboard arrows browse actual owned items;
+        // empty slots are never focus targets.
+        int owned=0;
+        for(int id=1;id<ItemLimit;++id)if(bag[id]>0)++owned;
+        if(owned>0){
+            inventoryFocus=std::clamp(inventoryFocus,0,owned-1);
+            if(key==Up)inventoryFocus=std::max(0,inventoryFocus-1);
+            if(key==Down)inventoryFocus=std::min(owned-1,inventoryFocus+1);
+            if(key==Left)inventoryFocus=std::max(0,inventoryFocus-16);
+            if(key==Right)inventoryFocus=std::min(owned-1,inventoryFocus+16);
+        }
+        return;
+    }
     if(machineConsole){operateMachine(key);return;}
     if(crafting){
         if(key==C)crafting=false;
@@ -2584,13 +2598,29 @@ void Game::drawHud(){
     if(inventory){
         const float w=656*s,h=515*s,x=(width-w)/2,y=(height-h)/2;
         menuFrame(renderer,x,y,w,h,s,"Inventory");
-        int row=0;
-        for(int id=1;id<ItemLimit;id++)if(bag[id]>0){
-            const float xx=x+25*s+(row/16)*208*s,yy=y+63*s+(row%16)*25*s;
-            renderer.text(xx,yy,std::string(materialName(id))+"  "+amount(bag[id]),id==item?goldInk:menuInk,0.70f*s);
-            row++;
+        std::vector<int> owned;
+        for(int id=1;id<ItemLimit;++id)if(bag[id]>0)owned.push_back(id);
+        if(owned.empty())renderer.text(x+25*s,y+65*s,"Backpack is empty",menuInk,0.88f*s);
+        else{
+            const int focus=std::clamp(inventoryFocus,0,int(owned.size())-1);
+            constexpr int perPage=48;
+            const int first=(focus/perPage)*perPage;
+            const int last=std::min(first+perPage,int(owned.size()));
+            for(int i=first;i<last;++i){
+                const int offset=i-first,id=owned[i];
+                const float xx=x+(23+(offset/16)*208)*s;
+                const float yy=y+(63+(offset%16)*25)*s;
+                const bool selected=i==focus;
+                raisedMenuButton(renderer,xx,yy,197*s,23*s,s,selected);
+                renderer.text(xx+11*s,yy+2*s+liftedTextY(selected,s),
+                    std::string(materialName(id))+"  "+amount(bag[id]),
+                    selected?creamInk:menuInk,.68f*s);
+            }
+            renderer.text(x+25*s,y+h-32*s,
+                "L STICK / D-PAD  Browse    PAGE "+std::to_string(first/perPage+1)+
+                " / "+std::to_string((owned.size()+perPage-1)/perPage)+
+                "    TAB / B  Back",menuMuted,.70f*s);
         }
-        if(!row)renderer.text(x+25*s,y+65*s,"Backpack is empty",menuInk,0.88f*s);
     }
     if(statusTime>0 && !crafting && !materials && !machineConsole){
         const float tw=renderer.textWidth(status,0.86f*s),y=strip-38*s;
