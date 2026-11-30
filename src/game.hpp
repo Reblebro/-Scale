@@ -171,6 +171,22 @@ class Game {
     bool useGoblinChestVillage();
     double goblinHit(Vec eye,Vec ray,double reach) const;
     Mesh fortressTrim,fortressFlames;
+    // Shared untouched skins are reused across all twelve settlements.
+    // Only a mined city's *stone facing* gets a site-local replacement.
+    std::array<Mesh,3> sharedCityMasonry;
+    struct CityMasonryCache {
+        Mesh mesh;
+        Cell anchor{};
+        std::uint64_t revision{};
+        bool valid=false;
+        std::chrono::steady_clock::time_point lastBuild{};
+    };
+    std::array<CityMasonryCache,settlement::Territories::VillageCount> cityMasonry;
+    std::array<std::uint64_t,settlement::Territories::VillageCount> cityMasonryEdits{};
+    std::size_t cityObservedEditCount{};
+    Vec cityObservedFocus=settlement::Territories::NoFocus;
+    bool cityFocusInitialized=false;
+    void trackCityMasonryEdits();
     // Tiny heraldry meshes are faction-specific; do not replicate the much
     // larger structural meshes four times just to change a banner color.
     std::array<Mesh,settlement::Territories::Factions> citadelHeraldry,outpostHeraldry;
