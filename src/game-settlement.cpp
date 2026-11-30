@@ -75,7 +75,10 @@ void Game::makeFortressDetails(){
             const double shade=.43+.07*std::sin(double(z*31+y*11));
             for(int x:{0,settlement::Fortress::width-1}){
                 // Do not conceal either open gateway with fake stones.
-                if(settlement::Fortress::westGate(x,z0) && y<=7)continue;
+                // The relief spans THREE cells, not just z0. The old test
+                // looked only at its first coordinate, so blocks crossed
+                // the open west arch and appeared as broken/floating walls.
+                if(x==0 && y<=7 && z0<21 && z0+3>13)continue;
                 const double xx=x==0?-.12:settlement::Fortress::width-.88;
                 inset({xx,y-.08,z0+.10},{xx+.16,y+1.66,z0+2.78},
                       Stone,{float(shade),float(shade*.98),float(shade*.92)});
@@ -87,7 +90,8 @@ void Game::makeFortressDetails(){
             const int x0=std::clamp(x+offset,2,settlement::Fortress::width-4);
             const double shade=.43+.065*std::cos(double(x*23+y*7));
             for(int z:{0,settlement::Fortress::depth-1}){
-                if(settlement::Fortress::northGate(x0,z) && y<=7)continue;
+                if(z==settlement::Fortress::depth-1 &&
+                   y<=7 && x0<24 && x0+3>17)continue;
                 const double zz=z==0?-.11:settlement::Fortress::depth-.88;
                 inset({x0+.12,y-.08,zz},{x0+2.76,y+1.65,zz+.14},
                       Stone,{float(shade),float(shade*.96),float(shade*.91)});
@@ -168,10 +172,22 @@ void Game::makeFortressDetails(){
     // Distinct outpost architecture, not a shrunk duplicate of the citadel.
     Geometry hut,torch;
     const Color oak{.35f,.26f,.15f},trim{.55f,.45f,.29f};
+    // Outpost roof slats are attached to the physical roof at y=7-10.
+    // The old mesh was a sheet at y=4, visibly suspended mid-house.
     for(int z=3;z<=10;z+=2){
-        hut.box({14.0,4.,double(z)},{21.9,4.18,double(z)+1.4},RoofingTexture,oak);
-        hut.tube({13.8,7.,double(z)},{22.0,7.,double(z)},.11,Timber,oak,6);
+        hut.box({14.05,7.14,double(z)},{21.9,7.32,double(z)+1.4},
+                RoofingTexture,oak);
+        hut.box({15.05,8.06,double(z)+.06},{20.95,8.25,double(z)+1.35},
+                RoofingTexture,{.29f,.22f,.17f});
+        hut.box({17.05,9.02,double(z)+.11},{18.95,9.24,double(z)+1.30},
+                RoofingTexture,{.38f,.27f,.17f});
+        for(double x:{14.,21.})
+            hut.tube({x,7.13,double(z)},{x,7.13,double(z)+1.4},
+                     .11,Timber,oak,6);
     }
+    for(int z=3;z<=10;z+=3)
+        hut.tube({17.95,9.40,double(z)},{17.95,9.40,double(z)+2.1},
+                 .13,BrassTexture,trim,8);
     for(int x:{3,5,18,20})for(int z:{4,18}){
         hut.tube({double(x),1.,double(z)},{double(x),7.,double(z)},.095,Timber,oak,7);
         hut.stone({double(x),7.1,double(z)},.21,BrassTexture,trim,4,8);
@@ -181,7 +197,32 @@ void Game::makeFortressDetails(){
     }
     for(int z=3;z<settlement::Territories::outpostDepth-3;z+=3){
         hut.box({-.14,2.,double(z)},{.08,3.55,double(z)+2.1},Stone,{.49f,.47f,.39f});
+        // Keep the east gate genuinely open from z=9 to z=14. This trim
+        // is shared by outpost types, so never draw a fake blocking panel.
+        if(z<15 && z+2.1>9)continue;
         hut.box({23.0,2.,double(z)},{23.2,3.55,double(z)+2.1},Stone,{.49f,.47f,.39f});
+    }
+    // Visible fortified upper platforms, timber handrails and metal braces.
+    // Geometry aligns with physical watchtower cells and does not block gates.
+    for(double x:{5.,18.}){
+        for(int z=14;z<=20;z+=2){
+            hut.box({x-3.15,7.20,double(z)},{x+3.15,7.32,double(z)+1.66},
+                    RoofingTexture,{.31f,.26f,.19f});
+        }
+        for(double dx:{-2.75,2.75})for(double dz:{-2.75,2.75}){
+            hut.tube({x+dx,7.1,17+dz},{x+dx,9.0,17+dz},.12,Timber,oak,7);
+            hut.stone({x+dx,9.03,17+dz},.22,BrassTexture,trim,5,8);
+        }
+        for(double dz:{-2.8,2.8}){
+            hut.tube({x-2.7,8.3,17+dz},{x+2.7,8.3,17+dz},
+                     .085,Timber,trim,8);
+        }
+    }
+    // Layered cross-braces under the accessible gate lintel, off the aisle.
+    for(double z:{8.,16.}){
+        hut.tube({21.5,1.1,z},{21.5,6.6,z},.18,Timber,oak,8);
+        hut.box({21.24,6.3,z-.34},{21.76,6.75,z+.34},
+                BrassTexture,trim);
     }
     hamletTrim.upload(hut);hamletFlames.upload(torch);
 }
