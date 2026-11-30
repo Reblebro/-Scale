@@ -20,6 +20,20 @@ int main(){
                                           std::pair{6,293.f},std::pair{7,337.f},
                                           std::pair{8,376.f},std::pair{9,414.f}})
             assert(menuui::hitSettingsHome(x+100*s,y+offsetY*s,width,height)==action);
+        // Every inventory tile is exactly where its raised selection is drawn.
+        // Different columns must remain non-overlapping at every tested DPI.
+        for(int slot=0;slot<48;++slot){
+            const auto tile=menuui::inventoryTile(slot,width,height);
+            const float cx=tile.x+tile.w*.5f,cy=tile.y+tile.h*.5f;
+            assert(tile.contains(cx,cy));
+            assert(!tile.contains(tile.x-1,cy));
+            assert(!tile.contains(tile.x+tile.w+1,cy));
+            for(int other=0;other<48;++other){
+                if(other==slot)continue;
+                const auto adjacent=menuui::inventoryTile(other,width,height);
+                assert(!adjacent.contains(cx,cy));
+            }
+        }
         const auto home=menuui::homeDesktop(width,height);
         assert(home.contains(home.x+home.w*.5f,home.y+home.h*.5f));
         assert(!home.contains(home.x-1,home.y-1));
