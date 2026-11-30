@@ -620,7 +620,7 @@ int main(int argc,char* argv[]) {
         input::SprintLatch sprint;
         gamepad::GyroMotion gyroMotion;
         double viewHeldSeconds=0;
-        bool viewWasDown=false,viewOpenedWheel=false;
+        bool viewWasDown=false,viewOpenedWheel=false,viewArmed=false;
         bool running=true,captured=false,fullscreen=window.fullscreen;
         bool focused=(SDL_GetWindowFlags(window.handle)&0x200)!=0;
         auto last=std::chrono::steady_clock::now();
@@ -786,10 +786,14 @@ int main(int argc,char* argv[]) {
             // Quick View/Create = inventory, hold = command wheel.
             // The same menu is available on keyboard T and the touchpad hold.
             const bool viewNow=controller.held(Controller::View);
-            if(game && focused && captured && !game->navigating() && viewNow && !viewWasDown){
-                viewHeldSeconds=0;viewOpenedWheel=false;
+            // Only a fresh View/Create press can arm its long hold.
+            // Returning from alt-tab with the button held is not a new press.
+            if(game && focused && captured && !game->navigating() &&
+               controller.pressed(Controller::View)){
+                viewHeldSeconds=0;viewOpenedWheel=false;viewArmed=true;
             }
-            if(game && focused && captured && !game->navigating() && viewNow && !viewOpenedWheel){
+            if(game && focused && captured && !game->navigating() &&
+               viewNow && viewArmed && !viewOpenedWheel){
                 viewHeldSeconds+=dt;
                 if(viewHeldSeconds>=.42){
                     game->openCommandWheel();
@@ -797,15 +801,23 @@ int main(int argc,char* argv[]) {
                 }
             }
             if(viewWasDown && !viewNow){
-                if(game && viewOpenedWheel && game->commandWheelOpen())game->executeCommandWheel();
-                else if(game && !viewOpenedWheel && !game->navigating() && focused)
+                if(game && viewArmed && viewOpenedWheel && game->commandWheelOpen()){
+                    if(focused)game->executeCommandWheel();
+                    else game->cancelCommandWheel();
+                }else if(game && viewArmed && !viewOpenedWheel && !game->navigating() && focused)
                     game->key(platform::Tab);
-                viewHeldSeconds=0;viewOpenedWheel=false;
+                viewHeldSeconds=0;viewOpenedWheel=viewArmed=false;
             }
-            if(!game || !focused){viewHeldSeconds=0;viewOpenedWheel=false;}
+            // Neither a touch-held nor View-held command may execute after
+            // losing window focus. Close the wheel rather than retaining it.
+            if(game && !focused && game->commandWheelOpen())game->cancelCommandWheel();
+            if(!game || !focused || (!captured && !viewOpenedWheel)){
+                viewHeldSeconds=0;viewOpenedWheel=viewArmed=false;
+            }
             viewWasDown=viewNow;
             using Pad=Controller;
-            const bool menuActive=focused && !(game && game->remapping()) && (picker ||
+            const bool menuActive=focused && controller.connected() &&
+                !(game && game->remapping()) && (picker ||
                 (game && game->navigating() &&
                  !game->commandWheelOpen() && !game->inspectingObject()));
             const auto menuMove=menuNavigation.step(
