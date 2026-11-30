@@ -27,7 +27,7 @@ int main(int argc,char** argv){
     auto context=SDL_GL_CreateContext(window);if(!context)throw std::runtime_error(SDL_GetError());
     {
         Renderer renderer("assets");
-        for(int tier:{1,4,8}){
+        for(int tier:{1,2,3,4,5,6,7,8}){
             const double size=1.0/subdivisions(tier);
             // Large world coordinates plus small local vertices test the
             // camera-relative phase rather than world-position float rounding.
