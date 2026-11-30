@@ -107,6 +107,15 @@ private:
             // Keep click suppression until sample() checks the release edge.
             return;
         }
+        // Once the radial wheel is active, any extra contact is an
+        // ambiguous gesture. Cancel rather than interpret the centroid as
+        // a command, even if all fingers lift in the same rendered frame.
+        if(commandHeld && contacts!=1){
+            commandHeld=false;commandReleased=true;commandDirection=-1;
+            touchHoldSeconds=0;
+            mode=Mode::Locked;blocked=suppressClick=true;pendingClick=false;
+            return;
+        }
         if(contacts>2){
             mode=Mode::Locked;blocked=suppressClick=true;pendingClick=false;return;
         }
