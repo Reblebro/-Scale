@@ -123,6 +123,25 @@ int main(){
     buttons[0]=1;pad.sample(true,false,true);
     assert(pad.pressed(Controller::Jump));
     buttons[0]=0;frame();
+    // A/Cross may be held while it confirms Resume. The button must not
+    // jump or ascend until the player releases and presses it again.
+    buttons[0]=1;pad.sample(true,false,true);
+    assert(!pad.gameplayHeld(Controller::Jump));
+    pad.sample(true,true);
+    assert(pad.held(Controller::Jump) && !pad.gameplayHeld(Controller::Jump));
+    frame();
+    assert(!pad.gameplayHeld(Controller::Jump));
+    buttons[0]=0;frame();
+    buttons[0]=1;frame();
+    assert(pad.pressed(Controller::Jump) && pad.gameplayHeld(Controller::Jump));
+    // A held fire trigger is similarly blocked after menu exit.
+    axes[5]=26000;pad.sample(true,false,true);
+    pad.sample(true,true);
+    assert(pad.held(Controller::Fire) && !pad.gameplayHeld(Controller::Fire));
+    axes[5]=0;frame();
+    axes[5]=26000;frame();
+    assert(pad.gameplayHeld(Controller::Fire));
+    axes[5]=0;buttons[0]=0;frame();
     // Device removal can precede SDL's hotplug callback. Never leave a
     // stale button, stick movement or touch capability active meanwhile.
     buttons[0]=1;axes[0]=24576;frame();
