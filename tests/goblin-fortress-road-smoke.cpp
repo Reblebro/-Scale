@@ -43,6 +43,32 @@ int main(){
                     assert(Territories::villageMaterial(village,x,y,z)==Air);
         }
     }
+    // City expansion occupies existing blueprint cells. Forge and guildhall
+    // have solid walls and roof tiers, real openings and unobstructed plazas.
+    static_assert(Fortress::cityHouses.size()==2);
+    for(const auto& house:Fortress::cityHouses){
+        const int center=house.x+house.width/2;
+        const int face=house.doorNorth?house.z+house.depth-1:house.z;
+        for(int y=1;y<=3;++y){
+            assert(Fortress::material(center,y,face)==Air);
+            assert(Fortress::material(center-1,y,face)==Air);
+        }
+        for(int z=house.z;z<house.z+house.depth;++z)
+            for(int x=house.x;x<house.x+house.width;++x){
+                assert(Fortress::material(x,6,z)==Timber);
+                if(x==house.x||x==house.x+house.width-1||
+                   z==house.z||z==house.z+house.depth-1){
+                    // Solid timber lintels are installed above the door.
+                    assert(Fortress::material(x,5,z)!=Air);
+                }
+            }
+    }
+    for(int z=15;z<=19;++z)for(int x=2;x<=23;++x)
+        for(int y=1;y<=3;++y)
+            assert(Fortress::material(x,y,z)==Air);
+    for(int z=20;z<=33;++z)for(int x=19;x<=21;++x)
+        for(int y=1;y<=3;++y)
+            assert(Fortress::material(x,y,z)==Air);
     // Roads only begin when both their own capital and linked outpost
     // have completed their physical foundations, regardless of build order.
     constexpr std::array<int,Territories::VillageCount> construction{
