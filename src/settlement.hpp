@@ -79,7 +79,7 @@ struct ConstructionBudget {
 // the surface's metre-sized terrain and not in a separate portal dimension.
 // One citadel unit is precisely one world leaf at FineDepth.
 struct Fortress {
-    static constexpr int width=40,depth=34,height=17;
+    static constexpr int width=40,depth=34,height=23;
     static constexpr int floorY=0;
     static constexpr double cell=1.0/subdivisions(FineDepth);
     static constexpr double x0=14.5,z0=2.5;
@@ -136,8 +136,8 @@ struct Fortress {
     // terrain pass or any extra synchronous voxel placements.
     struct CityHouse {int x,z,width,depth;bool doorNorth,forge;};
     static constexpr std::array<CityHouse,2> cityHouses{{
-        {15,5,7,7,true,true},   // stone forge by the southern inner yard
-        {10,23,6,7,false,false} // timber guildhall facing the northern plaza
+        {14,5,9,7,true,true},   // stone forge by the southern inner yard
+        {10,23,8,7,false,false} // timber guildhall facing the northern plaza
     }};
     static constexpr bool cityHouseContains(CityHouse h,int x,int z){
         return x>=h.x && x<h.x+h.width && z>=h.z && z<h.z+h.depth;
@@ -147,20 +147,20 @@ struct Fortress {
         const bool edge=rx==0||rx==h.width-1||rz==0||rz==h.depth-1;
         const bool door=(rx==h.width/2-1||rx==h.width/2) &&
                         (h.doorNorth?rz==h.depth-1:rz==0);
-        if(edge && y<=5){
-            // Wide, actually traversable entrances; a decorative door mesh
-            // must never replace a physical opening.
-            if(door && y<=3)return Air;
-            if(y==3 && (rx==0||rx==h.width-1) && rz==h.depth/2)return Air;
-            if(y==5)return Timber;
-            return y==2&&(x+z)%4==0?Clay:Stone;
+        // Player-proportioned, taller Nordic stone-and-timber city halls.
+        if(edge && y<=8){
+            if(door && y<=4)return Air; // player-safe four-leaf entry
+            if(y==6 && rx!=0 && rx!=h.width-1 &&
+               rz==h.depth-1 && !h.doorNorth && rx%3==0)return Air;
+            if(y==8)return Timber; // physical roof-bearing wall beam
+            return y<=4?(y==2&&(x+z)%4==0?Clay:Stone):Timber;
         }
-        if(y==6)return Timber; // continuous ceiling supports the roof
-        if(y==7 && rx>=1&&rx<h.width-1 && rz>=1&&rz<h.depth-1)
+        if(y==9)return Timber; // complete attic ceiling
+        if(y==10 && rx>=1&&rx<h.width-1 && rz>=1&&rz<h.depth-1)
             return h.forge?Clay:Timber;
-        if(h.forge && rx==h.width-2 && rz==2 && y>=8&&y<=10)
-            return Stone; // flue attached to the actual y=7 roof
-        if(y==8 && rx==h.width/2 && rz>=2 && rz<h.depth-2)return Timber;
+        if(y==11 && rx==h.width/2 && rz>=2 && rz<h.depth-2)return Timber;
+        if(h.forge && rx==h.width-2 && rz==2 && y>=11&&y<=14)
+            return Stone; // supported stone flue
         // A wall-mounted furnace rather than a loose obstruction in the aisle.
         if(h.forge && rx==1 && rz>=2&&rz<=3 && y==1)return Stone;
         if(h.forge && rx==1 && rz==2 && y==2)return Quartz;
@@ -182,9 +182,9 @@ struct Fortress {
         const bool corner=(rx==0||rx==s.width-1) && (rz==0||rz==s.depth-1);
         // Four real posts and a continuous supported roof. The front is
         // completely open at head height, so patrons can approach the stall.
-        if(corner && y>=1 && y<=3)return Timber;
-        if(y==4)return Timber;
-        if(y==5 && rx==s.width/2)return Clay; // attached roof ridge
+        if(corner && y>=1 && y<=4)return Timber;
+        if(y==5)return Timber;
+        if(y==6 && rx==s.width/2)return Clay; // attached roof ridge
         // Counters are on the REAR wall, leaving the avenue-facing aisle free.
         if(y==1 && rz==(s.facesNorth?0:s.depth-1) &&
            rx>=1 && rx<s.width-1)return Stone;
@@ -214,16 +214,14 @@ struct Fortress {
         // a contrasting keystone and machicolation above its lintel.
         if(wall){
             if(entry){
-                if(y<=6)return Air;
-                // A six-high passage needs a THREE-course solid arch head;
-                // the old single course at y=7 left floating battlements.
-                if(y<=9)return y==7 && (x+z)%3==0?Clay:Stone;
-            }else if(y<=9){
-                if(y==4 && ((x+z)%11==0))return Clay;
-                return (y==8 && (x+z)%6==0)?Timber:Stone;
+                if(y<=7)return Air; // taller but unobstructed official gates
+                if(y<=13)return y==8 && (x+z)%3==0?Clay:Stone;
+            }else if(y<=13){
+                if(y==4 && (x+z)%11==0)return Clay;
+                return (y==8 || y==12) && (x+z)%6==0?Timber:Stone;
             }
-            if(y==10)return Stone; // continuous parapet shelf
-            if(y==11 && (x+z)%3==0)return Stone; // supported merlons
+            if(y==14)return Stone; // real supported curtain wall-walk
+            if(y==15 && (x+z)%3==0)return Stone; // crown merlons
         }
         // Heavy octagonal corner bastions: hollow interiors, stepped caps,
         // crenellated upper rings and narrow defensive arrow slits.
@@ -234,30 +232,30 @@ struct Fortress {
             const int dx=std::min(std::abs(x-4),std::abs(x-(width-5)));
             const int dz=std::min(std::abs(z-4),std::abs(z-(depth-5)));
             const bool ring=(dx>=3||dz>=3||dx+dz>=6);
-            if(y<=11 && ring){
+            if(y<=15 && ring){
                 if(y==5 && dx==4 && dz<=1)return Air;
                 return (y%5==0 && (x+z)%3==0)?Clay:Stone;
             }
-            if(y==12)return Stone;
-            if(y==13 && ((x+z)%2==0))return Stone;
-            if(y==14 && ring && ((x+z)%6==0))return Stone;
+            if(y==16)return Stone;
+            if(y==17)return Stone; // continuous support for parapet
+            if(y==18 && ring && (x+z)%6==0)return Stone;
         }
         // Two-level stone keep with projecting corner piers, a reachable
         // western entry, mullioned windows, and a tiered dark roof.
         if(keep(x,z)){
             const bool edge=x<=26||x>=35||z<=9||z>=25;
-            const bool window=(y==5 || y==6) &&
+            const bool window=(y==8 || y==9) &&
                 ((x==35 && (z==13||z==21)) || (z==25 && (x==29||x==33)));
-            if(edge && y<=10){
-                if(door(x,z) && y<=6)return Air;
+            if(edge && y<=14){
+                if(door(x,z) && y<=7)return Air;
                 if(window)return Air;
                 if(y==3 && (x+z)%5==0)return Clay;
                 return Stone;
             }
-            if(y==11 || (y==12 && x>=27 && x<=34 && z>=10 && z<=24))return Timber;
-            if(y==13 && x>=28 && x<=33 && z>=11 && z<=23)return Timber;
-            if(y==14 && x>=29 && x<=32 && z>=13 && z<=21)return Clay;
-            if((x==27||x==34) && (z==10||z==24) && y<=12)return Stone;
+            if(y==15 || (y==16 && x>=27 && x<=34 && z>=10 && z<=24))return Timber;
+            if(y==17 && x>=28 && x<=33 && z>=11 && z<=23)return Timber;
+            if(y==18 && x>=29 && x<=32 && z>=13 && z<=21)return Clay;
+            if((x==27||x==34) && (z==10||z==24) && y<=16)return Stone;
         }
         for(const auto& house:cityHouses)if(cityHouseContains(house,x,z))
             return cityHouseMaterial(house,x,y,z);
@@ -360,7 +358,7 @@ struct Fortress {
 // Coordinates are stable for a world seed and never depend on spawn order.
 struct Territories {
     static constexpr int Factions=4, VillagesPerFaction=3, VillageCount=12;
-    static constexpr int outpostWidth=24,outpostDepth=23;
+    static constexpr int outpostWidth=24,outpostDepth=23,outpostHeight=18;
     // Runtime focus is explicit and belongs to the Game instance. No global
     // player-following origin, shared mutable world state or unstable RNG.
     static constexpr Vec NoFocus{1e99,0,0};
@@ -573,7 +571,7 @@ struct Territories {
         return v;
     }
     static int villageMaterial(int village,int x,int y,int z){
-        if(x<0||x>=outpostWidth||z<0||z>=outpostDepth||y<0||y>=13)return Air;
+        if(x<0||x>=outpostWidth||z<0||z>=outpostDepth||y<0||y>=outpostHeight)return Air;
         const int districtId=district(village);
         // Roads meet a distinct, hard-packed cobbled forecourt. Never emit
         // Plank/RoofTile here: fine World::apply only accepts terrain IDs.
@@ -589,13 +587,13 @@ struct Territories {
         // Real six-cell-thick palisades with defensive parapets. Six-wide
         // gateways have four leaves of free headroom and supported lintels.
         if(wall){
-            if(gate && y<=4)return Air;
-            if(y<=5)return (x+z+y)%9==0?Clay:Stone;
+            if(gate && y<=6)return Air;
+            if(y<=9)return (x+z+y)%9==0?Clay:Stone;
             // Continuous crown courses support individually spaced merlons
             // and timber caps, including the span above each open gateway.
-            if(y==6)return Stone;
-            if(y==7 && (x+z)%3==0)return Stone;
-            if(y==8 && (x+z)%6==0)return Timber;
+            if(y==10)return Stone;
+            if(y==11 && (x+z)%3==0)return Stone;
+            if(y==12 && (x+z)%6==0)return Timber;
         }
         // Two raised lookout platforms with buttressed legs, roof caps,
         // timber handrails and staggered merlons. Center stays hollow.
@@ -603,7 +601,7 @@ struct Territories {
             const int dx=std::abs(x-cx),dz=std::abs(z-cz);
             if(dx>3||dz>3)return Air;
             const bool edge=dx==3||dz==3;
-            if(y<=6 && edge){
+            if(y<=9 && edge){
                 // Guardrooms are real spaces, not sealed decorative voids.
                 // The doors face the court, while the outer face retains its
                 // narrow y=3 arrow embrasure for defense.
@@ -612,9 +610,9 @@ struct Territories {
                 if(y==3 && dx==3 && dz==0)return Air; // narrow embrasure
                 return (x+z+y)%7==0?Clay:Stone;
             }
-            if(y==7)return Timber;
-            if(y==8 && edge && ((x+z)&1)==0)return Stone;
-            if(y==9 && (dx==2||dz==2) && ((x+z)%3==0))return Timber;
+            if(y==10)return Timber;
+            if(y==11 && edge)return Stone;
+            if(y==12 && edge && (x+z)%3==0)return Timber;
             return Air;
         };
         for(int towerIndex=0;towerIndex<2;++towerIndex){
@@ -626,19 +624,19 @@ struct Territories {
         // hovering board. A western doorway connects to the courtyard.
         if(x>=14 && x<=21 && z>=3 && z<=10){
             const bool edge=x==14||x==21||z==3||z==10;
-            if(edge && y<=6){
-                if(x==14 && z>=5 && z<=7 && y<=4)return Air;
+            if(edge && y<=9){
+                if(x==14 && z>=5 && z<=7 && y<=5)return Air;
                 // Service door faces the gate apron. Without it, the southern
                 // outpost traps a five-cell passage between the guardhouse,
                 // gate brace and curtain wall.
-                if(z==3 && x>=17 && x<=18 && y<=3)return Air;
-                if(y==5 && (x+z)%9==0)return Air; // window
+                if(z==3 && x>=17 && x<=18 && y<=5)return Air;
+                if(y==7 && (x+z)%9==0)return Air; // high window
                 return (x+z+y)%9==0?Clay:Timber;
             }
-            if(y==7)return Timber;
-            if(y==8 && x>=15 && x<=20)return (z%3==0)?Clay:Timber;
-            if(y==9 && x>=17 && x<=18)return Timber;
-            if(y==10 && x>=17 && x<=18 && z%3==0)return Clay;
+            if(y==10)return Timber;
+            if(y==11 && x>=15 && x<=20)return (z%3==0)?Clay:Timber;
+            if(y==12 && x>=17 && x<=18)return Timber;
+            if(y==13 && x>=17 && x<=18 && z%3==0)return Clay;
         }
         // Road-facing gate braces and watch posts, built on their own feet.
         if((x==3||x==5) && (z==4||z==12) && y<=5)return y==5?Stone:Timber;
