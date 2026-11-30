@@ -2781,7 +2781,6 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         return;
     }
     if(inventory && !settingsPage){
-        const float w=656*s,h=515*s,x=(width-w)*.5f,y=(height-h)*.5f;
         std::vector<int> owned;
         for(int id=1;id<ItemLimit;++id)if(bag[id]>0)owned.push_back(id);
         if(owned.empty())return;
