@@ -25,6 +25,9 @@ class KeyboardBindingTests(unittest.TestCase):
         self.assertIn("input::category(input::actions[bindingRow].first)",game)
         self.assertIn("Used keys swap",game)
         self.assertIn("game->bindInput(amount>0?input::WheelUp:input::WheelDown);",main)
+        self.assertIn("game && game->navigating() && !game->remapping()",main)
+        self.assertIn("game->menuInput(code,bindings.logical(code));",main)
+        self.assertIn("(code==Up || code==Down || code==Left || code==Right)",main)
 
     def test_existing_saved_controls_are_not_overwritten(self):
         source=(ROOT/"src/controls.hpp").read_text()
