@@ -2749,7 +2749,7 @@ void Game::drawInspectionObject(){
     const double size=level>=0?innerSize():body();
     const Vec at=camera()+viewDirection(yaw,pitch)*(.96*size);
     renderer.overlay(false);
-    const double scale=inspectionRifle?rifleart::Scale*size*.69:.40*size;
+    const double scale=inspectionRifle?.42*size:.40*size;
     renderer.draw(inspectionRifle?rifle:inspectionMesh,at,scale,
                   Pi-yaw+inspectionYaw,nullptr,1.2f,0,0,false,inspectionPitch);
 }
