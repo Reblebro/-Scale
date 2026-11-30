@@ -38,6 +38,8 @@ jobs:
           /tmp/scale-menu-nav-smoke
           c++ -std=c++20 -O0 -Wall -Wextra -Werror tests/keyboard-bindings-smoke.cpp -o /tmp/scale-keyboard-bindings
           /tmp/scale-keyboard-bindings
+          c++ -std=c++20 -O0 -Wall -Wextra -Werror tests/gamepad-bindings-smoke.cpp -o /tmp/scale-gamepad-bindings
+          /tmp/scale-gamepad-bindings
       - name: Build game and run full Python regressions
         run: |
           set -euo pipefail
@@ -66,3 +68,6 @@ jobs:
           cl /nologo /std:c++20 /EHsc /W4 /WX /I src tests\keyboard-bindings-smoke.cpp /Fe:keyboard-bindings-smoke.exe
           if errorlevel 1 exit /b 1
           keyboard-bindings-smoke.exe
+          cl /nologo /std:c++20 /EHsc /W4 /WX /I src tests\gamepad-bindings-smoke.cpp /Fe:gamepad-bindings-smoke.exe
+          if errorlevel 1 exit /b 1
+          gamepad-bindings-smoke.exe
