@@ -62,6 +62,14 @@ jobs:
             src/world.cpp src/shovel.cpp src/settlement.cpp src/render.cpp \
             -Wl,-l:libSDL2-2.0.so.0 -o /tmp/scale-mining-smoothness
           /tmp/scale-mining-smoothness
+      - name: Fine-scale mining edit invalidation across all tiers
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -pthread -Wall -Wextra -Werror -Isrc \
+            tests/mining-detail-invalidation-smoke.cpp \
+            src/world.cpp src/shovel.cpp src/settlement.cpp src/render.cpp \
+            -Wl,-l:libSDL2-2.0.so.0 -o /tmp/scale-mining-detail-invalidation
+          /tmp/scale-mining-detail-invalidation
       - name: Full Linux game build
         run: bash ./build.sh
       - name: Python regression suite
