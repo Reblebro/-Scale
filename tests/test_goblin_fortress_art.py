@@ -130,6 +130,16 @@ class FortressArtTests(unittest.TestCase):
         self.assertIn("stone.tube({31.0,19.44,17.},{31.0,22.2,17.}",self.art)
         self.assertNotIn("12.35+.6*(1.-std::abs(x-30.5)/5.)",self.art)
 
+    def test_nordic_gables_have_attached_trusses(self):
+        # Sloped roof meshes must be joined to physical attic roof courses.
+        self.assertIn('stone.quad({roofLeft,roofLow,frontZ}',self.art)
+        self.assertIn('stone.quad({roofPeak,roofHigh,frontZ}',self.art)
+        self.assertIn('stone.tube({roofPeak,roofHigh,frontZ}',self.art)
+        self.assertIn('hut.quad({ox,11.50,roofFront}',self.art)
+        self.assertIn('hut.quad({ridge,15.60,roofFront}',self.art)
+        self.assertIn('hut.tube({ridge,15.60,roofFront}',self.art)
+        self.assertIn('feet=settlement::Fortress::point(18,23,4,*world.seed);',self.art)
+
     def test_four_factions_have_reused_distinct_clan_heraldry(self):
         self.assertIn("std::array<Mesh,settlement::Territories::Factions> citadelHeraldry,outpostHeraldry;",self.header)
         self.assertIn("for(int faction=0;faction<settlement::Territories::Factions;++faction)",self.art)
