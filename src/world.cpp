@@ -1185,9 +1185,16 @@ void overworldFortressTests(const std::filesystem::path& path){
                 const Vec road=settlement::Territories::roadPoint(village,t,seed);
                 const Cell cell=floorCell((road+Vec{0,.1*settlement::Fortress::cell,0})*n);
                 check(game.sample(FineDepth,cell).id==Dirt,"allied dirt road has a gap");
-                for(int dy=1;dy<=3;++dy)
-                    check(game.sample(FineDepth,cell+Cell{0,dy,0}).id==Air,
-                          "goblin road lost its headroom");
+                for(int dy=1;dy<=3;++dy){
+                    const int obstacle=game.sample(FineDepth,cell+Cell{0,dy,0}).id;
+                    if(obstacle!=Air)
+                        throw std::runtime_error("goblin road headroom blocked: village="+
+                            std::to_string(village)+", t="+std::to_string(t)+
+                            ", dy="+std::to_string(dy)+", material="+
+                            std::to_string(obstacle)+", cell="+
+                            std::to_string(cell.x)+"/"+std::to_string(cell.y)+
+                            "/"+std::to_string(cell.z));
+                }
                 if(t!=0. && t!=1.)++roadCount;
             }
         }
