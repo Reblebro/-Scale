@@ -1016,7 +1016,7 @@ void Game::key(int key) {
         if(machineConsole){machineConsole.reset();}
         else if(inventory){inventory=false;}
         else if(crafting||materials||electrical||map){crafting=materials=electrical=map=false;}
-        else paused=!paused;
+        else {paused=!paused;if(paused)pauseSelection=0;}
         return;
     }
     if(paused){
@@ -1029,9 +1029,20 @@ void Game::key(int key) {
             }else message("Could not save this world. Your session is still open.");
             return;
         }
-        if(key==Enter)paused=false;
-        if(key==Up)sensitivity=std::min(2.6,sensitivity+0.1);
-        if(key==Down)sensitivity=std::max(0.4,sensitivity-0.1);
+        if(key==Up)pauseSelection=std::max(0,pauseSelection-1);
+        if(key==Down)pauseSelection=std::min(4,pauseSelection+1);
+        if(key==Enter){
+            // Every visible pause option is reachable without a keyboard.
+            // Preserve the same save-or-stay path as the original shortcuts.
+            switch(pauseSelection){
+                case 0:paused=false;break;
+                case 1:key(R);break;
+                case 2:key(T);break;
+                case 3:toggleFullscreenFromMenu=true;break;
+                case 4:key(worldTitle.empty()?Q:W);break;
+            }
+            return;
+        }
         if(key==R){level=family=-1;feet={0.5,29,-7.1};yaw=Pi;pitch=-0.16;vertical.reset();zoom=goalZoom=0;precision=0;paused=false;world.stream(floorCell(feet),2);}
         return;
     }
@@ -2547,7 +2558,9 @@ void Game::drawHud(){
         renderer.text(x+w-240*s,y+11*s,std::string("v")+scaleversion::Current+" | Reblebro4200",creamInk,0.78f*s);
         for(int i=0;i<5;++i){
             const auto row=menuui::pauseRow(i,width,height,!worldTitle.empty());
-            if(row.contains(menuMouseX,menuMouseY))
+            if(i==pauseSelection)
+                renderer.rect(row.x,row.y,row.w,row.h-1*s,{.37f,.23f,.13f,.94f});
+            else if(row.contains(menuMouseX,menuMouseY))
                 renderer.rect(row.x,row.y,row.w,row.h-1*s,{.30f,.20f,.13f,.94f});
         }
         renderer.text(x+22*s,y+62*s,"ENTER   Resume",menuInk,1.0f*s);
@@ -2558,6 +2571,8 @@ void Game::drawHud(){
         // available there. Direct-save sessions lack that screen, so they keep
         // an explicit Desktop exit rather than a nonfunctional Main Menu link.
         renderer.text(x+22*s,y+202*s,worldTitle.empty()?"Q       Desktop":"W       Main Menu",menuInk,1.0f*s);
+        renderer.text(x+22*s,y+(worldTitle.empty()?238:285)*s,
+                      "L STICK / D-PAD select   A / CROSS confirm",menuMuted,.70f*s);
         if(!worldTitle.empty()){
             renderer.text(x+22*s,y+248*s,worldTitle,menuMuted,0.82f*s);
             if(world.seed)renderer.text(x+22*s,y+267*s,"Seed "+std::to_string(*world.seed),menuMuted,0.70f*s);
@@ -2603,6 +2618,7 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
     }
     if(!settingsPage && paused){
         const int action=menuui::hitPause(mouseX,mouseY,width,height,!worldTitle.empty());
+        if(action>=0)pauseSelection=action;
         switch(action){
             case 0:key(platform::Enter);break;
             case 1:key(platform::R);break;
