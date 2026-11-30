@@ -20,7 +20,10 @@ class KeyboardBindingTests(unittest.TestCase):
         self.assertIn('keys[i]=action==Control?Shift:action==Shift?Control:action;',bindings)
         self.assertIn("if(physical==RControl)return logical(Control);",bindings)
         self.assertIn("if(physical==229)return logical(Shift);",bindings)
-        self.assertIn("key(logical==T || logical==K?logical:physical);",game)
+        self.assertIn("else if(logical==T || logical==K)",game)
+        self.assertIn("key(logical);",game)
+        self.assertIn("input::category(input::actions[bindingRow].first)",game)
+        self.assertIn("Used keys swap",game)
         self.assertIn("game->bindInput(amount>0?input::WheelUp:input::WheelDown);",main)
 
     def test_existing_saved_controls_are_not_overwritten(self):
