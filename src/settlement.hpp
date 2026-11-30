@@ -225,6 +225,17 @@ struct Territories {
     static int faction(int village){return village/VillagesPerFaction;}
     static bool enemies(int first,int second){return faction(first)!=faction(second);}
     static int district(int village){return village%VillagesPerFaction;}
+    static constexpr int roadVillage(int road){
+        return road/2*VillagesPerFaction+1+road%2;
+    }
+    static bool readyRoad(int road,const std::array<int,VillageCount>& order,int completed){
+        if(road<0 || road>=8)return false;
+        const int village=roadVillage(road);
+        const int capital=faction(village)*VillagesPerFaction;
+        const auto end=order.begin()+std::clamp(completed,0,VillageCount);
+        return std::find(order.begin(),end,capital)!=end &&
+               std::find(order.begin(),end,village)!=end;
+    }
     static Vec capital(int group,std::uint64_t seed,Vec focus=NoFocus){
         if(localRegion(focus)){
             // All four clans are within one discoverable fine-scale district.
