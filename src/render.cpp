@@ -539,6 +539,55 @@ void main() {
         }
     }else if(layer==58 || layer==59 || layer==65 || layer==68){
         albedo=tint;
+    }else if(layer>=69 && layer<=71){
+        // Original procedural city materials reuse the existing geology map:
+        // no external textures, new allocations or per-frame texture uploads.
+        vec2 uv=tex;
+        float footprint=max(length(dFdx(uv)),length(dFdy(uv)));
+        float broad=texture(geology,vec3(uv*.71,.29)).r;
+        float grit=texture(geology,vec3(uv*5.6,.43)).r;
+        float fine=surfaceQuality>=2?texture(geology,vec3(uv*19.2,.61)).r:grit;
+        float relief=.5;
+        if(layer==69){
+            // Broken, offset limestone blocks with seams, pitting and chips.
+            vec2 brick=uv*vec2(1.75,1.38);
+            brick.x+=mod(floor(brick.y),2.)*.5;
+            vec2 edge=min(fract(brick),1.-fract(brick));
+            float seam=1.-smoothstep(.018,.083,min(edge.x,edge.y));
+            float chip=1.-smoothstep(.27,.43,grit);
+            float id=fract(sin(dot(floor(brick),vec2(127.1,311.7)))*43758.5453);
+            vec3 pale=vec3(.90,.89,.84);
+            albedo=tint*pale*(.70+.34*broad+.16*grit+.10*fine);
+            albedo*=mix(.83,1.17,id);
+            albedo=mix(albedo,albedo*vec3(.27,.28,.26),seam*.93);
+            albedo*=1.-.21*chip*(1.-seam);
+            relief=(.26+.40*grit+.34*fine)*(1.-.75*seam);
+        }else if(layer==70){
+            // Long oak grain, knots and naturally dark saw-cut edges.
+            float sweep=uv.x*3.8+.35*sin(uv.y*4.4+broad*2.8);
+            float rings=.5+.5*cos(sweep*18.0+grit*5.5);
+            float knot=smoothstep(.78,.93,broad)*.18;
+            float cut=1.-smoothstep(.025,.075,min(fract(uv.x*2.3),
+                                                  1.-fract(uv.x*2.3)));
+            albedo=tint*vec3(1.06,.94,.78)*(.57+.31*broad+.17*rings+.11*fine);
+            albedo*=1.-.20*cut-.16*knot;
+            relief=.26+.40*rings+.34*grit;
+        }else{
+            // Fitted slate shingles with staggered joints and light weathering.
+            vec2 tile=uv*vec2(1.75,2.85);
+            tile.x+=mod(floor(tile.y),2.)*.5;
+            vec2 edge=min(fract(tile),1.-fract(tile));
+            float grout=1.-smoothstep(.015,.075,min(edge.x,edge.y));
+            float id=fract(sin(dot(floor(tile),vec2(223.6,163.9)))*39487.16);
+            float scratch=.5+.5*sin((uv.x+grit*.035)*92.);
+            albedo=tint*vec3(.71,.78,.85)*(.75+.23*broad+.09*fine+.05*scratch);
+            albedo*=mix(.77,1.12,id);
+            albedo=mix(albedo,albedo*.32,grout*.88);
+            if(surfaceQuality>=2)albedo+=vec3(.02,.045,.028)*smoothstep(.75,.95,broad);
+            relief=(.3+.40*grit+.30*fine)*(1.-.65*grout);
+        }
+        if(surfaceQuality>=2 && footprint<.38)
+            faceNormal=materialNormal(surface,normalize(faceNormal),relief,.005);
     }else if(layer>=53 && layer<=57){
         // Character-local procedural materials. Unlike the first-person rifle,
         // these use normal world lighting, including the canopy and lanterns.
