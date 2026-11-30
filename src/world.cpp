@@ -733,11 +733,12 @@ MatterVolume World::apply(Edit edit,bool record) {
     changedRoots[root]=revision_;
     auto& tierVersions=changedRootLevels[root];
     for(int tier=edit.level;tier<=FineDepth;++tier)tierVersions[tier]=revision_;
-    // The coarse tile also owns an exact micro-mesh overlay. Without tile
-    // invalidation generated fortress walls and roads can remain absent or
-    // stale until some unrelated coarse terrain edit rebuilds the tile.
-    // Tree/shadow revisions below stay restricted to coarse changes.
-    {
+    // Microscopic architecture updates the matching fine detail meshes
+    // through changedRootLevels/detailVersion, not the 32-meter macro tile.
+    // Rebuilding a forest mesh for each fortress voxel causes stalls, and
+    // must not invalidate neighboring macro chunks (world regression).
+    // The exact fine renderer uses the same revisions for visible geometry.
+    if(edit.level<=3){
         changedTiles[{tile.x,0,tile.z}]=revision_;
         // Face meshes share edges; tile seams need their diagonal owner.
         const int lx=root.x-tile.x*32,lz=root.z-tile.z*32;
