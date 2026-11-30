@@ -394,7 +394,8 @@ struct Territories {
             if(y==9 && (dx==2||dz==2) && ((x+z)%3==0))return Timber;
             return Air;
         };
-        for(const auto [tx,tz]:{std::pair{5,17},std::pair{18,17}}){
+        for(int towerIndex=0;towerIndex<2;++towerIndex){
+            const int tx=towerIndex?18:5,tz=17;
             const int part=tower(tx,tz);
             if(part!=Air)return part;
         }
