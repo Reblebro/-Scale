@@ -206,5 +206,45 @@ int main(){
     gyroPresent=true;pad.reconnect();
     assert(pad.gyroSample().available);
     pad.sample(true,true);assert(pad.gyroSample().valid);
+    // Long-hold activates the wheel; touching for less time does not.
+    fingers[0]={true,.5f,.5f};
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadDown,42,0,.5f,.5f));
+    pad.sample(true,true);pad.updateTouchHold(.08);
+    assert(!pad.commandWheelStarted() && pad.touchDown());
+    for(int i=0;i<4;++i){
+        pad.beginFrame();pad.sample(true,true);pad.updateTouchHold(.08);
+    }
+    assert(pad.commandWheelStarted() && pad.commandWheelHeld());
+    pad.beginFrame();
+    fingers[0].x=.18f;
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.18f,.5f));
+    pad.sample(true,true);
+    assert(pad.commandWheelDirection()==3); // left = craft
+    fingers[0].down=false;
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.18f,.5f));
+    pad.sample(true,true);
+    assert(pad.commandWheelReleased() && !pad.commandWheelHeld());
+    assert(!pad.touchpadClicked() && pad.swipe()==Swipe::None);
+    pad.beginFrame();pad.sample(true,true);
+    assert(!pad.commandWheelReleased());
+    // Existing fast swipes remain one-shot and never open the wheel.
+    fingers[0]={true,.5f,.8f};
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadDown,42,0,.5f,.8f));
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.5f,.35f));
+    fingers[0].down=false;
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.5f,.35f));
+    pad.sample(true,true);pad.updateTouchHold(.08);
+    assert(pad.swipe()==Swipe::Day && !pad.commandWheelStarted());
+    // Menu contacts never open the gameplay command wheel.
+    pad.sample(true,false,true);
+    fingers[0]={true,.5f,.5f};
+    for(int i=0;i<7;++i){
+        pad.beginFrame();pad.sample(true,false,true);pad.updateTouchHold(.08);
+    }
+    assert(!pad.commandWheelStarted() && !pad.commandWheelHeld());
+    fingers[0].down=false;pad.sample(true,false,true);
     std::cout<<"PASS DualSense snapshots, SDL events, and passive unmapped gyro lifecycle\\n";
 }
