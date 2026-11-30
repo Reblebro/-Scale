@@ -590,6 +590,9 @@ int main(int argc,char* argv[]) {
             save=save.parent_path()/"campaigns"/"0.6.0"/"world.save";
         }
         input::Bindings bindings(noSave || save.empty()?std::filesystem::path{}:sharedControls);
+        // Separate configuration preserves keyboard mappings and all old saves.
+        gamepad::Bindings gamepadBindings(noSave || save.empty()?std::filesystem::path{}:
+                                          std::filesystem::path(sharedControls.string()+".gamepad"));
         std::unique_ptr<SaveLock> lock;
         std::unique_ptr<Game> game;
         std::unique_ptr<WorldPicker> picker;
@@ -604,6 +607,7 @@ int main(int argc,char* argv[]) {
                 next->enableWorldPicker(chosen==options.end()?"Expedition":chosen->name);
             }
             next->useBindings(bindings);
+            next->useGamepadBindings(gamepadBindings);
             activeSave=path;
             lock=std::move(owned);
             game=std::move(next);
@@ -616,6 +620,7 @@ int main(int argc,char* argv[]) {
         else openWorld(noSave?std::filesystem::path{}:save);
 
         Controller controller;
+        controller.useBindings(gamepadBindings);
         gamepad::MenuNavigator menuNavigation;
         input::SprintLatch sprint;
         gamepad::GyroMotion gyroMotion;
@@ -782,6 +787,12 @@ int main(int argc,char* argv[]) {
                 (!game->navigating()||wheelContext),
                 picker || (game && game->navigating() && !wheelContext));
             controller.updateTouchHold(dt);
+            // Capture raw buttons only after a full release of the button
+            // used to enter capture mode. This also disables normal UI routing.
+            const bool capturingPad=game && game->controllerRemapping();
+            const int newGamepadCode=controller.capturePhysical(capturingPad);
+            if(capturingPad && newGamepadCode>=0)
+                game->bindGamepadInput(newGamepadCode);
             if(game){
                 game->setTouchpadAvailable(controller.hasTouchSurface());
                 const auto& gyro=controller.gyroSample();
@@ -846,7 +857,11 @@ int main(int argc,char* argv[]) {
                 controller.held(Pad::DUp),controller.held(Pad::DDown),
                 controller.held(Pad::DLeft),controller.held(Pad::DRight),
                 dt,menuActive);
-            if(game && game->commandWheelOpen()){
+            if(game && capturingPad){
+                // Options/Menu is always a recoverable Cancel, regardless
+                // of the player's custom gamepad layout.
+                if(controller.pressed(Pad::Start))game->key(platform::Escape);
+            }else if(game && game->commandWheelOpen()){
                 if(controller.pressed(Pad::Back) || controller.pressed(Pad::Start))
                     game->cancelCommandWheel();
                 else{
