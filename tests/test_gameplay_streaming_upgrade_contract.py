@@ -40,6 +40,7 @@ class GameplayUpgradeContracts(unittest.TestCase):
     def test_separate_joystick_setting(self):
         game=get("src/game.cpp");main=get("src/main.cpp")
         self.assertIn('out<<"joysticklook "',game)
-        self.assertIn('"Joystick sensitivity  "',game)
+        self.assertIn('"Joystick sensitivity"',game)
+        self.assertIn("const std::array<float,7> meter={",game)
         self.assertIn("game->look(x*dt*740,y*dt*650,true)",main)
 if __name__=="__main__":unittest.main()
