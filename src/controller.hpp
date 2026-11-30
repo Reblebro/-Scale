@@ -203,6 +203,9 @@ public:
         disableGyro();
         if(pad)SDL_GameControllerClose(pad);
         pad=open();discoverGyro();previous.fill(false);current.fill(false);resetTouch(true);
+        // A new controller can connect with a button already held. Treat
+        // its first sample as the baseline, never as a new button press.
+        scope=Scope::None;
         sawTouchEvent=sawButtonRelease=releaseEventAwaitingPolledState=false;
     }
     double axis(int index) const{
@@ -256,7 +259,13 @@ public:
         current[Aim]=axis(4)>.28;current[Fire]=axis(5)>.28;
         current[Touchpad]=SDL_GameControllerGetButton(pad,20)!=0;
         const Scope next=gameplay?Scope::Gameplay:menus?Scope::Menu:Scope::None;
-        if(next!=scope){resetTouch(true);scope=next;}
+        if(next!=scope){
+            resetTouch(true);
+            scope=next;
+            // Focus restoration and gameplay/menu transitions must not
+            // synthesize a fresh press from buttons already held.
+            previous=current;
+        }
         if(scope==Scope::None){resetTouch(true);return;}
         if(!sawTouchEvent)sampleTouch(); // Snapshot fallback for SDL backends without events.
         const bool released=sawButtonRelease ||
