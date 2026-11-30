@@ -14,7 +14,7 @@ constexpr int FirstMouse=512;
 constexpr int Primary=513,Sample=514,Secondary=515,WheelUp=520,WheelDown=521;
 inline constexpr auto actions=std::to_array<std::pair<int,std::string_view>>({
     {W,"Move forward"}, {S,"Move back"}, {A,"Strafe left"}, {D,"Strafe right"},
-    {Control,"Brisk movement"}, {Shift,"Crouch"}, {Space,"Jump / fly up"}, {Q,"Fly down"},
+    {Control,"Sprint (press to latch)"}, {Shift,"Crouch"}, {Space,"Jump / fly up"}, {Q,"Fly down"},
     {V,"Toggle flight"}, {Plus,"Shrink"}, {Minus,"Grow"}, {B,"Ascend a realm"},
     {Primary,"Mine / fire"}, {Secondary,"Interact / place / aim"}, {Sample,"Sample material"},
     {E,"Interact"}, {F,"Flashlight"}, {G,"Roll loot (fixed)"}, {C,"Camp workbench"}, {H,"Build materials"},
@@ -24,14 +24,23 @@ inline constexpr auto actions=std::to_array<std::pair<int,std::string_view>>({
     {One,"Select dirt"}, {Two,"Select stone"}, {Three,"Select timber"}, {Four,"Select clay"},
     {Five,"Select cable"}, {Six,"Select lamp"}, {Seven,"Select switch"},
     {F3,"Performance display"}, {F7,"Render resolution"}, {F8,"Mouse capture mode"}, {F11,"Fullscreen"},
-    {WheelUp,"Shrink with wheel"}, {WheelDown,"Grow with wheel"}
+    {WheelUp,"Shrink with wheel"}, {WheelDown,"Grow with wheel"},
+    // Appended only: serialized binding slots are positional and must not move.
+    {T,"Command wheel"}, {K,"Inspect object"}
 });
+// v1/v2/v3 files have no slots for the two contextual commands.
+inline constexpr std::size_t LegacyActionCount=actions.size()-2;
 struct Bindings {
     std::array<int,actions.size()> keys{};
     std::filesystem::path file;
     explicit Bindings(std::filesystem::path file={}):file(std::move(file)){reset();load();}
     void reset(){
-        for(std::size_t i=0;i<keys.size();i++)keys[i]=actions[i].first;
+        for(std::size_t i=0;i<keys.size();i++){
+            const int action=actions[i].first;
+            // Familiar PC layout for NEW players only. Existing saved controls
+            // are loaded unchanged (including their original Ctrl/Shift setup).
+            keys[i]=action==Control?Shift:action==Shift?Control:action;
+        }
     }
     int physical(int logical) const{
         for(std::size_t i=0;i<keys.size();i++)if(actions[i].first==logical)return keys[i];
@@ -39,8 +48,10 @@ struct Bindings {
     }
     int logical(int physical) const{
         for(std::size_t i=0;i<keys.size();i++)if(keys[i]==physical)return actions[i].first;
-        const int alias=physical==RControl?Control:physical==229?Shift:0;
-        if(alias && this->physical(alias)==alias)return alias;
+        // Right modifiers act as the left counterparts of whichever action
+        // currently owns them, even when Sprint and Crouch were swapped.
+        if(physical==RControl)return logical(Control);
+        if(physical==229)return logical(Shift);
         return 0;
     }
     static bool assignable(int code){
@@ -56,7 +67,8 @@ struct Bindings {
         return !heldAction(action) || (physical!=WheelUp && physical!=WheelDown);
     }
     bool assign(std::size_t index,int code){
-        if(!validFor(actions[index].first,code))return false;
+        if(index>=keys.size() || !assignable(code) ||
+           !validFor(actions[index].first,code))return false;
         const auto previous=std::find(keys.begin(),keys.end(),code);
         if(previous!=keys.end()){
             const auto other=std::size_t(previous-keys.begin());
@@ -70,8 +82,8 @@ struct Bindings {
         const int code=physical(logical);
         if(code>=Primary && code<=517)return (buttons&(1u<<(code-Primary)))!=0;
         if(code<=0 || code>=FirstMouse)return false;
-        return keyboard[code] || (logical==Control && code==Control && keyboard[RControl]) ||
-            (logical==Shift && code==Shift && keyboard[229]);
+        return keyboard[code] || (code==Control && keyboard[RControl]) ||
+            (code==Shift && keyboard[229]);
     }
     std::string name(int action) const{
         const int code=physical(action);
@@ -91,13 +103,13 @@ struct Bindings {
         if(!(config>>tag))return;
         if(tag=="SCALE-CONTROLS-1"){
             auto previous=keys;
-            for(std::size_t i=0;i<actions.size();i++){
+            for(std::size_t i=0;i<LegacyActionCount;i++){
                 if(actions[i].first==Tab)continue;
                 if(!(config>>previous[i]) || !assignable(previous[i]))return;
             }
             const auto oldMine=std::find_if(actions.begin(),actions.end(),[](const auto& row){return row.first==F;});
             const auto miningIndex=std::size_t(oldMine-actions.begin());
-            for(std::size_t i=0;i<actions.size();i++){
+            for(std::size_t i=0;i<LegacyActionCount;i++){
                 const int action=actions[i].first;
                 if(action==F || action==Tab)continue;
                 const int code=action==I?(previous[miningIndex]==F?I:previous[miningIndex]):previous[i];
@@ -105,10 +117,14 @@ struct Bindings {
             }
             return;
         }
-        if(tag!="SCALE-CONTROLS-2" && tag!="SCALE-CONTROLS-3")return;
+        if(tag!="SCALE-CONTROLS-2" && tag!="SCALE-CONTROLS-3" &&
+           tag!="SCALE-CONTROLS-4")return;
         auto parsed=keys;
-        for(int& code:parsed)if(!(config>>code) || !assignable(code))return;
-        for(auto at=parsed.begin();at!=parsed.end();++at)if(std::find(parsed.begin(),at,*at)!=at)return;
+        const std::size_t count=tag=="SCALE-CONTROLS-4"?actions.size():LegacyActionCount;
+        for(std::size_t i=0;i<count;i++)
+            if(!(config>>parsed[i]) || !assignable(parsed[i]))return;
+        for(std::size_t i=0;i<count;i++)
+            if(std::find(parsed.begin(),parsed.begin()+i,parsed[i])!=parsed.begin()+i)return;
         if(tag=="SCALE-CONTROLS-2"){
             const auto g=std::find_if(actions.begin(),actions.end(),[](const auto& row){return row.first==G;});
             const auto old=std::find(parsed.begin(),parsed.end(),G);
@@ -131,7 +147,28 @@ struct Bindings {
             }
             parsed[slot]=G;
         }
-        for(std::size_t i=0;i<parsed.size();i++)if(!validFor(actions[i].first,parsed[i]))return;
+        // Old versions let players assign T/K to other actions, because the
+        // wheel/inspector were not in the binding menu. Preserve those user
+        // choices and give the newly bindable commands free fallback keys.
+        for(std::size_t i=count;i<parsed.size();i++){
+            if(std::find(parsed.begin(),parsed.begin()+i,parsed[i])!=parsed.begin()+i){
+                const int preferred=i==LegacyActionCount?66:67; // F9 / F10
+                if(std::find(parsed.begin(),parsed.begin()+i,preferred)==parsed.begin()+i)
+                    parsed[i]=preferred;
+                else {
+                    bool found=false;
+                    for(int code=4;code<512;code++){
+                        if(assignable(code) &&
+                           std::find(parsed.begin(),parsed.begin()+i,code)==parsed.begin()+i){
+                            parsed[i]=code;found=true;break;
+                        }
+                    }
+                    if(!found)return;
+                }
+            }
+        }
+        for(std::size_t i=0;i<parsed.size();i++)
+            if(!validFor(actions[i].first,parsed[i]))return;
         keys=parsed;
     }
     bool save() const{
@@ -142,7 +179,7 @@ struct Bindings {
         auto pending=file;
         pending+=".tmp";
         std::ofstream config(pending);
-        config<<"SCALE-CONTROLS-3\n";
+        config<<"SCALE-CONTROLS-4\n";
         for(int key:keys)config<<key<<' ';
         config<<'\n';
         config.close();
