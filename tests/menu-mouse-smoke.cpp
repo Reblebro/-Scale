@@ -3,7 +3,7 @@
 #include <iostream>
 #include <utility>
 int main(){
-    for(const auto [width,height]: {std::pair{1280,720},std::pair{960,540},std::pair{2560,1440}}){
+    for(const auto& [width,height]: {std::pair{1280,720},std::pair{960,540},std::pair{2560,1440}}){
         for(int row=0;row<5;row++){
             const auto rectangle=menuui::pauseRow(row,width,height,true);
             assert(menuui::hitPause(rectangle.x+rectangle.w*.5f,rectangle.y+rectangle.h*.5f,width,height,true)==row);
@@ -16,7 +16,7 @@ int main(){
         }
         const auto s=menuui::scale(width,height);
         const auto x=(width-596*s)/2,y=(height-468*s)/2;
-        for(const auto [action,offsetY]: {std::pair{0,65.f},std::pair{1,103.f},std::pair{2,141.f},
+        for(const auto& [action,offsetY]: {std::pair{0,65.f},std::pair{1,103.f},std::pair{2,141.f},
                                           std::pair{3,179.f},std::pair{4,217.f},std::pair{5,255.f},
                                           std::pair{6,293.f},std::pair{7,337.f},
                                           std::pair{8,376.f},std::pair{9,414.f}})
