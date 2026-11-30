@@ -40,10 +40,30 @@ class CitySurfaceTests(unittest.TestCase):
         self.assertIn('if(id!=Stone && id!=Clay)continue;',self.surface)
         self.assertIn('settlement::Fortress::material(x,y,z)',self.surface)
         self.assertIn('settlement::Territories::villageMaterial(district,x,y,z)',self.surface)
-        self.assertIn('goblincityart::fortressWalls(stone);',self.art)
-        self.assertIn('goblincityart::outpostWalls(art,variant+1);',self.art)
-        self.assertIn('goblincityart::keepFacades(stone);',self.art)
-        self.assertIn('goblincityart::bastionFacades(stone);',self.art)
+        self.assertIn('goblincityart::originalMasonry(pristineCity,0);',self.art)
+        self.assertIn('goblincityart::originalMasonry(pristineOutpost,variant+1);',self.art)
+        self.assertIn('goblincityart::keepTrim(stone);',self.art)
+        self.assertIn('goblincityart::physicalMasonry(rebuilt,world,anchor,district);',self.art)
+        self.assertNotIn('goblincityart::fortressWalls(stone);',self.art)
+        self.assertNotIn('goblincityart::outpostWalls(art,variant+1);',self.art)
+
+    def test_mined_stone_facade_refreshes_only_in_edited_city(self):
+        # The underlying block is authoritative, never its old blueprint.
+        self.assertIn('world.sample(FineDepth,base+Cell{x,y,z}).id;',self.surface)
+        self.assertIn('keepStoneFacades(g,material);',self.surface)
+        self.assertIn('bastionFacades(g,material);',self.surface)
+        self.assertIn('if(cityMasonryEdits[index]){',self.art)
+        self.assertIn('renderer.draw(*masonry,origin,settlement::Fortress::cell);',self.art)
+        self.assertIn('renderer.draw(ornament,origin,settlement::Fortress::cell);',self.art)
+        self.assertIn('now-cached.lastBuild>=std::chrono::milliseconds(90)',self.art)
+
+    def test_procedural_build_does_not_rebuild_every_other_fortress(self):
+        self.assertIn('cityObservedEditCount=edits.size();',self.art)
+        self.assertIn('if(cityObservedEditCount==edits.size())return;',self.art)
+        self.assertIn('const Box changed=Leaf{edit.position,edit.level,edit.id}.bounds();',self.art)
+        self.assertIn('if(footprint.intersects(changed))',self.art)
+        self.assertIn('sharedCityMasonry[0].upload(pristineCity);',self.art)
+        self.assertIn('sharedCityMasonry[variant+1].upload(pristineOutpost);',self.art)
 
     def test_shingles_timbers_and_physical_windows(self):
         self.assertIn('goblincityart::roofShingles(stone,',self.art)
