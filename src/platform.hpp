@@ -111,7 +111,7 @@ constexpr Uint32 ControllerAdded=0x653,ControllerRemoved=0x654,ControllerRemappe
 constexpr Uint32 ControllerTouchpadDown=0x656,ControllerTouchpadMotion=0x657,ControllerTouchpadUp=0x658;
 constexpr int SensorGyro=2; // SDL_SENSOR_GYRO
 constexpr int Center=0x2fff0000;
-enum Key { A=4,B=5,C=6,D=7,E=8,F=9,G=10,H=11,I=12,M=16,N=17,P=19,Q=20,R=21,S=22,T=23,V=25,W=26,X=27,Z=29,
+enum Key { A=4,B=5,C=6,D=7,E=8,F=9,G=10,H=11,I=12,K=14,M=16,N=17,P=19,Q=20,R=21,S=22,T=23,V=25,W=26,X=27,Z=29,
     One=30,Two=31,Three=32,Four=33,Five=34,Six=35,Seven=36, Enter=40,Escape=41,Backspace=42, Tab=43,
     Space=44, Minus=45, Plus=46,LeftBracket=47,RightBracket=48, F3=60,F7=64,F8=65,F11=68,Right=79,Left=80,Down=81,Up=82, Control=224, Shift=225, RControl=228, RAlt=230 };
 }
