@@ -9,6 +9,7 @@
 #include "atmosphere.hpp"
 #include "trail-world.hpp"
 #include "ground-detail.hpp"
+#include "scenic-lighting.hpp"
 #include "lantern-art.hpp"
 #include <fstream>
 #include <chrono>
