@@ -282,7 +282,8 @@ public:
     Swipe swipe() const{return gesture;}
     int scrubSteps() const{return scrubEvent;}
     bool touchpadClicked() const{return clickEvent;}
-    bool hasTouchSurface() const{return pad && SDL_GameControllerGetAttached(pad) &&
+    bool connected() const{return pad && SDL_GameControllerGetAttached(pad);}
+    bool hasTouchSurface() const{return connected() &&
         SDL_GameControllerGetNumTouchpads(pad)>0;}
     // Long hold takes priority only after a stationary finger has remained
     // for 380 ms. Fast swipes still retain all their original bindings.
