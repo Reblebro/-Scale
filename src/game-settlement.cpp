@@ -316,7 +316,7 @@ void Game::makeFortressDetails(){
         for(int k=0;k<3;++k){
             const double x=sx+1.48+.75*k;
             stone.stone({x,1.84,rearZ},.22,
-                        k==1?BrassTexture:Stone,
+                        k==1?int(BrassTexture):int(Stone),
                         k==1?bronze:Color{.47f,.38f,.28f},5,6);
         }
     }
