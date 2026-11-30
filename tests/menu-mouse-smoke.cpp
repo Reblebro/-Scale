@@ -21,6 +21,13 @@ int main(){
                                           std::pair{6,293.f},std::pair{7,337.f},
                                           std::pair{8,376.f},std::pair{9,414.f}})
             assert(menuui::hitSettingsHome(x+100*s,y+offsetY*s,width,height)==action);
+        // Two-column material paging must begin with a left-column item and
+        // keep the focused item visible, including partial final pages.
+        for(int count=1;count<=48;++count)for(int cursor=0;cursor<count;++cursor){
+            const int first=menuui::paletteFirst(cursor,count);
+            assert(first>=0 && first%2==0);
+            assert(first<=cursor && cursor<first+12);
+        }
         // Crafting and material palette button surfaces must use exactly
         // their rendered geometry, with no collisions between adjacent tiles.
         for(int slot=0;slot<15;++slot){
