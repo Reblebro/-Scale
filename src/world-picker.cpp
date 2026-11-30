@@ -119,12 +119,17 @@ void frame(Renderer& r,const Area& box,float s){
     r.line(x+w-38*s,y+h-15*s,23*s,1.1f*s,lightRule);
 }
 void button(Renderer& r,Area a,float s,std::string_view title,bool primary){
-    const Color dark{.063f,.083f,.091f,.96f},active{.44f,.16f,.16f,.96f};
-    r.rect(a.x,a.y,a.w,a.h,primary?active:dark);
-    r.rect(a.x,a.y,3*s,a.h,primary?gold:rule);
-    r.line(a.x,a.y+a.h-1.2f*s,a.w,1.2f*s,primary?rust:rule);
+    const Color dark{.063f,.083f,.091f,.96f},active{.23f,.16f,.31f,.98f};
+    const float lift=primary?-3*s:0.f;
+    r.rect(a.x+3*s,a.y+5*s,a.w,a.h,{.012f,.012f,.028f,.69f});
+    r.rect(a.x,a.y+lift,a.w,a.h,primary?active:dark);
+    r.rect(a.x,a.y+lift,4*s,a.h,primary?gold:rule);
+    r.line(a.x+3*s,a.y+lift,a.w-6*s,2*s,primary?gold:lightRule);
+    r.line(a.x+3*s,a.y+a.h-2*s+lift,a.w-6*s,1.5f*s,primary?rust:rule);
+    r.rect(a.x+a.w-18*s,a.y+lift+14*s,7*s,7*s,primary?gold:rule);
     const float font=.81f*s;
-    r.text(a.x+(a.w-r.textWidth(title,font))*.5f,a.y+8*s,title,primary?pale:gold,font);
+    r.text(a.x+(a.w-r.textWidth(title,font))*.5f,a.y+8*s+lift,
+           title,primary?pale:gold,font);
 }
 double pickerGroundHeight(double x,double z){
     const double ridge=.12+.065*std::sin(x*1.16-z*.28)+.07*std::cos(z*.80+x*.33);
@@ -805,19 +810,24 @@ void WorldPicker::draw(int width,int height){
             const auto index=first+row;
             const bool chosen=index==cursor,isNew=index==entries.size();
             const float top=l.rowY+row*l.rowH;
-            renderer.rect(l.x+20*s,top,l.w-40*s,l.rowH-5*s,
-                chosen?Color{.18f,.13f,.13f,.97f}:Color{.069f,.084f,.091f,.92f});
+            const float lift=chosen?-3*s:0.f;
+            if(chosen)renderer.rect(l.x+23*s,top+5*s,l.w-40*s,l.rowH-5*s,
+                                    {.016f,.014f,.040f,.78f});
+            renderer.rect(l.x+20*s,top+lift,l.w-40*s,l.rowH-5*s,
+                chosen?Color{.18f,.14f,.31f,.98f}:Color{.069f,.084f,.091f,.92f});
             if(chosen){
-                renderer.rect(l.x+20*s,top,4*s,l.rowH-5*s,rust);
-                renderer.line(l.x+24*s,top,l.w-44*s,1*s,{.38f,.25f,.22f});
+                renderer.rect(l.x+20*s,top+lift,4*s,l.rowH-5*s,gold);
+                renderer.line(l.x+24*s,top+lift,l.w-44*s,2*s,{.77f,.62f,.98f,.87f});
+                renderer.rect(l.x+l.w-23*s,top+lift+6*s,3*s,l.rowH-17*s,gold);
             }
             const std::string indexLabel=isNew?"+":(index<9?"0":"")+std::to_string(index+1);
-            renderer.text(l.x+35*s,top+6*s,indexLabel,chosen?gold:subtle,.70f*s);
-            renderer.text(l.x+80*s,top+4*s,isNew?"New World":entries[index].name,
+            renderer.text(l.x+35*s,top+6*s+lift,indexLabel,chosen?gold:subtle,.70f*s);
+            renderer.text(l.x+80*s,top+4*s+lift,isNew?"New World":entries[index].name,
                 chosen?pale:Color{.72f,.74f,.73f},.84f*s);
             const std::string detail=isNew?"CREATE A NEW EXPEDITION":!entries[index].saved?"NOT YET EXPLORED":
                 entries[index].played.empty()?"SAVED CAMPAIGN":"LAST SAVED  "+entries[index].played;
-            renderer.text(l.x+80*s,top+27*s,detail,chosen?gold:subtle,.63f*s);
+            renderer.text(l.x+80*s,top+27*s+lift,detail,chosen?gold:subtle,.63f*s);
+            if(chosen)renderer.text(l.x+l.w-113*s,top+27*s+lift,"A / ENTER",gold,.58f*s);
         }
         if(entries.size()+1<=3){
             const bool newSlot=cursor>=entries.size();
@@ -877,7 +887,7 @@ void WorldPicker::draw(int width,int height){
         const auto desktop=menuui::homeDesktop(width,height);
         button(renderer,{desktop.x,desktop.y,desktop.w,desktop.h},s,"DESKTOP",false);
     }
-    renderer.text(px(216),py(678),"MOUSE SELECT  /  ENTER CONFIRM",subtle,.67f*s);
+    renderer.text(px(216),py(678),"L STICK / D-PAD SELECT  |  A / ENTER CONFIRM",subtle,.64f*s);
     if(!updaterDisplay.empty())
         renderer.text(px(580),py(679),updaterDisplay,gold,.62f*s);
     renderer.text(px(1060),py(679),"BY REBLEBRO4200",subtle,.62f*s);
