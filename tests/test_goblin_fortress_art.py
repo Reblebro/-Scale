@@ -15,6 +15,7 @@ class FortressArtTests(unittest.TestCase):
         cls.art=(ROOT/"src/game-settlement.cpp").read_text()
         cls.header=(ROOT/"src/game.hpp").read_text()
         cls.structure=(ROOT/"src/settlement.hpp").read_text()
+        cls.generator=(ROOT/"src/settlement.cpp").read_text()
 
     def test_finest_tier_only_renders_ornament_overlay(self):
         self.assertIn("settlement::showFineFortressTrim(zoom,precision)",self.art)
@@ -38,6 +39,13 @@ class FortressArtTests(unittest.TestCase):
         self.assertIn('territoryOrder=settlement::Territories::constructionOrder(',self.art)
         self.assertIn('static std::array<int,VillageCount> constructionOrder(Vec viewer,',self.structure)
         self.assertIn('if(sites[0]!=capital && sites[1]!=capital)',self.structure)
+
+    def test_sparse_construction_budgets_writes_and_air_scans_separately(self):
+        self.assertIn('struct ConstructionBudget {',self.structure)
+        self.assertIn('maxScanned(maxEdits*4)',self.structure)
+        self.assertIn('ConstructionBudget budget(maxCells);',self.generator)
+        self.assertIn('while(cursor<total && budget.hasCapacity())',self.generator)
+        self.assertIn('budget.visit(needsEdit);',self.generator)
 
     def test_ready_roads_share_build_budget_in_every_batch(self):
         begin=self.art.index('void Game::updateMicroDistrict()')
