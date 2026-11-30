@@ -69,6 +69,16 @@ int main(){
     for(int x=17;x<=23;++x)for(int z:{32,33})
         for(int y=7;y<=9;++y)
             assert(Fortress::material(x,y,z)!=Air);
+    for(int z=0;z<Fortress::depth;++z)
+        for(int x=0;x<Fortress::width;++x){
+            const bool wall=x<2 || x>=Fortress::width-2 ||
+                            z<2 || z>=Fortress::depth-2;
+            if(wall && Fortress::material(x,11,z)==Stone)
+                assert(Fortress::material(x,10,z)!=Air);
+            if(Fortress::material(x,14,z)==Stone &&
+               Fortress::turret(x,z))
+                assert(Fortress::material(x,13,z)!=Air);
+        }
     for(int district=1;district<=2;++district)
         for(int z=0;z<Territories::outpostDepth;++z)
             for(int x=0;x<Territories::outpostWidth;++x){
