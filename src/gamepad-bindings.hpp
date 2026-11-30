@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -47,6 +48,7 @@ inline std::string physicalName(int code){
 
 struct Bindings {
     std::array<int,18> mapping{};
+    std::uint64_t revision=0; // changed mappings must not generate new press edges
     std::filesystem::path file;
     explicit Bindings(std::filesystem::path path={}):file(std::move(path)){
         reset();load();
@@ -54,6 +56,7 @@ struct Bindings {
     void reset(){
         mapping.fill(-1);
         for(const auto& a:actions)mapping[a.role]=a.defaultCode;
+        ++revision;
     }
     int physical(int role) const {
         return role>=0 && role<int(mapping.size())?mapping[role]:-1;
@@ -70,6 +73,7 @@ struct Bindings {
             *other=mapping[role]; // swap: never silently duplicate an input
         }
         mapping[role]=code;
+        ++revision;
         return true;
     }
     bool save() const {
@@ -106,6 +110,7 @@ struct Bindings {
                 if(incoming.mapping[actions[i].role]==incoming.mapping[actions[j].role])
                     return;
         mapping=incoming.mapping;
+        ++revision;
     }
 };
 } // namespace gamepad
