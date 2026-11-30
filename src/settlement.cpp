@@ -125,8 +125,11 @@ bool Territories::installRoadSlice(World& world,std::uint64_t seed,int village,V
         if(cache.village!=village || cache.seed!=seed || cache.step!=step ||
            cache.focus.x!=focus.x || cache.focus.y!=focus.y || cache.focus.z!=focus.z){
             const Vec p=roadPoint(village,t,seed,focus);
+            // Centered tangent also works at t=1; forward-only differences
+            // collapsed to zero there and omitted the last five paving cells.
+            const Vec before=roadPoint(village,std::max(0.,t-.001),seed,focus);
             const Vec ahead=roadPoint(village,std::min(1.,t+.001),seed,focus);
-            const Vec dir=ahead-p;
+            const Vec dir=ahead-before;
             const double length=std::hypot(dir.x,dir.z);
             cache={seed,village,step,focus,p,length<1e-12?Vec{}:Vec{dir.z/length,0,-dir.x/length},
                    length>=1e-12};
