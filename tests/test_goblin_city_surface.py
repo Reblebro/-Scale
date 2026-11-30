@@ -26,6 +26,16 @@ class CitySurfaceTests(unittest.TestCase):
         self.assertNotIn('albedo=mix(albedo,albedo*vec3(.27,.28,.26)',masonry)
         self.assertIn('static_assert(FortressMasonryTexture==69',self.surface)
 
+    def test_no_black_base_grid_and_blended_stone_colours(self):
+        self.assertIn('The exposed fortress blocks already receive continuous',self.art)
+        self.assertNotIn('Scored limestone courses, alternating quoin blocks',self.art)
+        self.assertNotIn('Offset-cut ashlar masonry',self.art)
+        self.assertNotIn('BrassTexture,{.23f,.23f,.23f}',self.art)
+        self.assertNotIn('inset({x-.17,y+.34,z+.5}',self.art)
+        self.assertIn('const float smooth=.40f*sample(x,y,z)',self.surface)
+        self.assertIn('const float v=.81f+.09f*smooth;',self.surface)
+        self.assertIn('FortressMasonryTexture,limestone);',self.art)
+
     def test_real_wall_cells_only_never_paint_across_city_gates(self):
         self.assertIn('if(id!=Stone && id!=Clay)continue;',self.surface)
         self.assertIn('settlement::Fortress::material(x,y,z)',self.surface)
