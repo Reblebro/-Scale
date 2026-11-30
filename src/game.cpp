@@ -2782,6 +2782,34 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         }
         return;
     }
+    if(crafting && !settingsPage){
+        std::vector<int> available;
+        for(int i=0;i<int(recipes.size());++i)
+            if(visibleRecipe(i))available.push_back(i);
+        const auto selected=std::find(available.begin(),available.end(),recipe)-available.begin();
+        const int first=std::clamp(int(selected)-8,0,std::max(0,int(available.size())-15));
+        for(int row=0;row<15 && first+row<int(available.size());++row){
+            if(!menuui::craftRow(row,width,height).contains(mouseX,mouseY))continue;
+            const int chosen=available[std::size_t(first+row)];
+            if(chosen==recipe)craft(); // second click / selected recipe activates
+            else recipe=chosen;        // first click moves focus only
+            return;
+        }
+        return;
+    }
+    if(materials && !settingsPage){
+        const int first=std::clamp((picker/2-3)*2,0,int(buildPalette.size())-11);
+        for(int index=first;index<std::min(first+12,int(buildPalette.size()));++index){
+            if(!menuui::materialTile(index-first,width,height).contains(mouseX,mouseY))
+                continue;
+            if(index==picker){
+                selectMaterial(buildPalette[std::size_t(index)]);
+                materials=false;
+            }else picker=index;
+            return;
+        }
+        return;
+    }
     if(inventory && !settingsPage){
         std::vector<int> owned;
         for(int id=1;id<ItemLimit;++id)if(bag[id]>0)owned.push_back(id);
