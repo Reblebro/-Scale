@@ -23,6 +23,14 @@ inline int hitPause(float x,float y,int width,int height,bool hasWorld){
         if(pauseRow(row,width,height,hasWorld).contains(x,y))return row;
     return -1;
 }
+// Keep two-column palettes aligned to complete rows, even when the final
+// page has fewer than twelve items. This same window is used by hit testing
+// and drawing so the focused tile never moves to the opposite column.
+inline int paletteFirst(int selected,int count){
+    if(count<=12)return 0;
+    const int last=((count-12+1)/2)*2;
+    return std::clamp((selected/2-3)*2,0,last);
+}
 // Both crafting and the two-column build palette use the same geometry for
 // rendering and input. The raised face is decorative; hitboxes stay stable.
 inline Rect craftRow(int visibleRow,int width,int height){
