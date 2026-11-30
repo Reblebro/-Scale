@@ -20,6 +20,22 @@ int main(){
                                           std::pair{6,293.f},std::pair{7,337.f},
                                           std::pair{8,376.f},std::pair{9,414.f}})
             assert(menuui::hitSettingsHome(x+100*s,y+offsetY*s,width,height)==action);
+        // Crafting and material palette button surfaces must use exactly
+        // their rendered geometry, with no collisions between adjacent tiles.
+        for(int slot=0;slot<15;++slot){
+            const auto box=menuui::craftRow(slot,width,height);
+            const float cx=box.x+box.w*.5f,cy=box.y+box.h*.5f;
+            assert(box.contains(cx,cy));
+            for(int other=0;other<15;++other)
+                if(slot!=other)assert(!menuui::craftRow(other,width,height).contains(cx,cy));
+        }
+        for(int slot=0;slot<12;++slot){
+            const auto box=menuui::materialTile(slot,width,height);
+            const float cx=box.x+box.w*.5f,cy=box.y+box.h*.5f;
+            assert(box.contains(cx,cy));
+            for(int other=0;other<12;++other)
+                if(slot!=other)assert(!menuui::materialTile(other,width,height).contains(cx,cy));
+        }
         // Every inventory tile is exactly where its raised selection is drawn.
         // Different columns must remain non-overlapping at every tested DPI.
         for(int slot=0;slot<48;++slot){
