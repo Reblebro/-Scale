@@ -30,7 +30,8 @@ int trailHand(Vec p){
     const int gridZ=int(std::floor(p.z));
     return ((gridX^gridZ)&1)?-1:1;
 }
-void trailFixture(Geometry& posts,Geometry& flames,Vec p){
+void trailFixture(Geometry& posts,Geometry& flames,Vec p,double foundationBottom){
+    lanternart::groundedFooting(posts,p,foundationBottom);
     lanternart::post(posts,flames,p,2.20,trailHand(p));
 }
 
@@ -1719,7 +1720,8 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     mesh.groundCover.upload(groundCover);mesh.groundCover.terrainSurface=true;
     mesh.groundCover.twoSidedLeaf=true;
     if(forestMesh)for(Vec p:cachedTrail(chunk))
-        trailFixture(trailPosts,trailFlames,p-origin.v());
+        trailFixture(trailPosts,trailFlames,p-origin.v(),
+                     natural::trailFoundationBottom(world,p)-origin.y);
     mesh.trailPosts.upload(trailPosts);mesh.trailFlames.upload(trailFlames);
     mesh.version=world.meshVersion(chunk);mesh.depth=depth;mesh.proxyOnly=proxyOnly;
 }
