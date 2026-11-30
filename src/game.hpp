@@ -48,6 +48,9 @@ struct Chunks {
 struct DetailMesh {
     Bounds area;
     Mesh geometry;
+    // Keep the voxel stencil allocation across rapid mining redraws.
+    struct RenderCell {std::uint8_t material{};bool exact{};};
+    std::vector<RenderCell> scratch;
     std::uint64_t revision=0;
     // Throttle refresh while thousands of micro-settlement edits stream in.
     // Collision/voxel state stays immediate; only the visible mesh can lag.
@@ -73,6 +76,12 @@ class Game {
     const std::vector<Vec>& cachedTrail(Cell tile);
     std::unordered_map<Cell,bool,CellHash> visited;
     std::array<DetailMesh,FineDepth> detail;
+    // User-originated terrain edits refresh the local visual mesh sooner;
+    // procedural fortress construction keeps its cheaper 90 ms coalescer.
+    std::chrono::steady_clock::time_point lastPlayerTerrainAt{};
+    Vec lastPlayerTerrainPoint{};
+    std::uint64_t lastPlayerTerrainRevision{};
+    void notePlayerTerrainEdit(Vec point);
     Electrical network;
     GeneratorState generator;
     Mesh portal,focalPortal,gateMote;
