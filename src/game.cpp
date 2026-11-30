@@ -2806,7 +2806,14 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         const int action=menuui::hitSettingsHome(mouseX,mouseY,width,height);
         switch(action){
             case 0:case 1:case 2:case 3:case 4:case 5:case 6:
-                settingsRow=action;key(mouseX<x+w/2?platform::Left:platform::Right);break;
+                // Clicking the label should focus a setting, not silently
+                // decrease it. Only the visible arrow targets change values.
+                settingsRow=action;
+                if(mouseX>=x+(w-232*s) && mouseX<x+(w-199*s))
+                    key(platform::Left);
+                else if(mouseX>=x+(w-44*s) && mouseX<x+(w-17*s))
+                    key(platform::Right);
+                break;
             case 7:settingsRow=7;key(platform::Enter);break;
             case 8:settingsRow=8;key(platform::G);break;
             case 9:settingsRow=9;tuxedoKittenMeow();break;
@@ -2919,6 +2926,8 @@ void Game::drawSettings(float s){
             raisedMenuButton(renderer,x+17*s,top,w-34*s,36*s,s,selected);
             renderer.text(x+29*s,top+10*s+lift,settingsLabels[i],
                           selected?creamInk:menuInk,.82f*s);
+            renderer.text(x+w-218*s,top+9*s+lift,"<",
+                          selected?goldInk:menuMuted,.84f*s);
             renderer.text(x+w-194*s,top+10*s+lift,values[i],
                           selected?goldInk:menuInk,.76f*s);
             // Fine-grained meter showing the value of the focused setting.
