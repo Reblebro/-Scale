@@ -49,69 +49,28 @@ void Game::makeFortressDetails(){
     const Color iron{.24f,.26f,.28f},bronze{.53f,.39f,.21f},
         masonry{.48f,.48f,.45f},wood{.30f,.25f,.19f};
     const auto inset=[&](Vec lo,Vec hi,int material,Color tint){stone.box(lo,hi,material,tint);};
-    // Scored limestone courses, alternating quoin blocks and iron tie bars.
-    for(int z=2;z<settlement::Fortress::depth-2;z+=3){
-        for(int x:{2,settlement::Fortress::width-3}){
-            for(int y=1;y<=8;y+=3){
-                inset({x-.12,double(y),z+.1},{x+.12,y+.34,z+2.7},Stone,masonry);
-                inset({x-.17,y+.34,z+.5},{x+.17,y+.42,z+2.1},BrassTexture,iron);
-            }
-        }
-    }
-    for(int x=2;x<settlement::Fortress::width-2;x+=3){
-        for(int z:{2,settlement::Fortress::depth-3}){
-            for(int y=1;y<=8;y+=3){
-                inset({x+.1,double(y),z-.13},{x+2.7,y+.34,z+.13},Stone,masonry);
-                inset({x+.55,y+.35,z-.18},{x+2.25,y+.41,z+.18},BrassTexture,iron);
-            }
-        }
-    }
-    // Offset-cut ashlar masonry. A thin surface relief gives the wall the
-    // shape of hundreds of fitted blocks rather than a giant flat polygon.
-    for(int y=1;y<=9;y+=2){
-        const int offset=(y/2)%2;
-        for(int z=2;z<settlement::Fortress::depth-2;z+=3){
-            const int z0=std::clamp(z+offset,2,settlement::Fortress::depth-3);
-            if(z0+2>=settlement::Fortress::depth-2)continue;
-            const double shade=.43+.07*std::sin(double(z*31+y*11));
-            for(int x:{0,settlement::Fortress::width-1}){
-                // Do not conceal either open gateway with fake stones.
-                // The relief spans THREE cells, not just z0. The old test
-                // looked only at its first coordinate, so blocks crossed
-                // the open west arch and appeared as broken/floating walls.
-                if(x==0 && y<=7 && z0<21 && z0+3>13)continue;
-                const double xx=x==0?-.12:settlement::Fortress::width-.88;
-                inset({xx,y-.08,z0+.10},{xx+.16,y+1.66,z0+2.78},
-                      Stone,{float(shade),float(shade*.98),float(shade*.92)});
-                inset({xx-.02,y-.10,z0+.07},{xx+.18,y-.02,z0+2.78},
-                      BrassTexture,{.23f,.23f,.23f});
-            }
-        }
-        for(int x=2;x<settlement::Fortress::width-2;x+=3){
-            const int x0=std::clamp(x+offset,2,settlement::Fortress::width-4);
-            const double shade=.43+.065*std::cos(double(x*23+y*7));
-            for(int z:{0,settlement::Fortress::depth-1}){
-                if(z==settlement::Fortress::depth-1 &&
-                   y<=7 && x0<24 && x0+3>17)continue;
-                const double zz=z==0?-.11:settlement::Fortress::depth-.88;
-                inset({x0+.12,y-.08,zz},{x0+2.76,y+1.65,zz+.14},
-                      Stone,{float(shade),float(shade*.96),float(shade*.91)});
-            }
-        }
-    }
+    // The exposed fortress blocks already receive continuous GPU-textured
+    // limestone. Legacy inset ashlar rectangles and dark metal ties painted
+    // an artificial black checkerboard across the lower ramparts, obscuring
+    // the real stone. Avoid any secondary wall grid at ground level.
     // Each wall has deep projecting buttresses with chiseled sills and caps.
     for(int z=6;z<settlement::Fortress::depth-3;z+=7){
         if(z>11&&z<23)continue; // west arch must remain clear
         for(double x:{-1.35,double(settlement::Fortress::width)+.35}){
-            stone.tube({x,1.,double(z)},{x,8.5,double(z)},.47,Stone,masonry,8);
-            stone.box({x-.54,8.3,z-.58},{x+.54,8.8,z+.58},BrassTexture,iron);
+            // Subtle stone buttresses share the limestone material,
+            // rather than rendering as isolated dark vertical rods.
+            const Color limestone{.83f,.82f,.79f};
+            stone.box({x-.35,1.,double(z)-.46},
+                      {x+.35,8.5,double(z)+.46},
+                      FortressMasonryTexture,limestone);
+            stone.box({x-.48,8.3,z-.55},{x+.48,8.8,z+.55},
+                      FortressMasonryTexture,limestone);
         }
     }
     // Underside details on the battlements and real dark arrow openings.
     for(int i=4;i<settlement::Fortress::width-4;i+=6){
         for(double z:{-.34,double(settlement::Fortress::depth)-.66}){
             inset({double(i)-.65,9.15,z},{double(i)+1.15,9.42,z+.40},Stone,masonry);
-            inset({double(i)-.05,8.0,z-.02},{double(i)+.12,8.87,z+.43},Steel,iron);
         }
     }
     // Taller Nordic curtain wall relief follows the actual 14-leaf
