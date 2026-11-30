@@ -90,6 +90,34 @@ int main(){
     for(int z=20;z<=33;++z)for(int x=19;x<=21;++x)
         for(int y=1;y<=3;++y)
             assert(Fortress::material(x,y,z)==Air);
+    // Sparse upper air is scanned rather than charged as a physical edit.
+    // This budget is shared with the live construction loop, and every
+    // position must be visited exactly once in stable blueprint order.
+    for(int village=0;village<3;++village){
+        const bool major=village==0;
+        const int w=major?Fortress::width:Territories::outpostWidth;
+        const int d=major?Fortress::depth:Territories::outpostDepth;
+        const int h=major?Fortress::height:13;
+        const std::size_t rows=h+4,total=std::size_t(w)*d*rows;
+        std::size_t cursor=0,oldRounds=(total+7)/8,newRounds=0;
+        while(cursor<total){
+            settlement::ConstructionBudget budget(8);
+            while(cursor<total && budget.hasCapacity()){
+                const int y=int(cursor%rows)-4;
+                const std::size_t column=cursor/rows;
+                const int x=int(column%w),z=int(column/w);
+                const int material=y<0?Stone:major?Fortress::material(x,y,z):
+                                      Territories::villageMaterial(village,x,y,z);
+                budget.visit(material!=Air);
+                ++cursor;
+            }
+            assert(budget.scanned<=32 && budget.edits<=8);
+            assert(budget.scanned>=budget.edits);
+            ++newRounds;
+        }
+        assert(cursor==total);
+        assert(newRounds<oldRounds); // sparse districts require fewer stages
+    }
     // Roads only begin when both their own capital and linked outpost
     // have completed their physical foundations, regardless of build order.
     constexpr std::array<int,Territories::VillageCount> construction{
