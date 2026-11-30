@@ -3486,8 +3486,8 @@ void Game::previewGraphics(const std::filesystem::path& path){
     if(graphicsRow!=2 || renderer.graphics().bloom!=1)throw std::runtime_error("Graphics mouse adjustment failed");
     key(Four);image("graphics-menu",2);
     key(Escape);if(settingsPage!=1)throw std::runtime_error("Graphics back navigation failed");
-    const float catScale=.75f, catX=(960-596*catScale)/2,catY=(540-298*catScale)/2;
-    settingsClick(catX+125*catScale,catY+266*catScale,960,540);
+    const float catScale=.75f, catX=(960-596*catScale)/2,catY=(540-468*catScale)/2;
+    settingsClick(catX+125*catScale,catY+414*catScale,960,540);
     if(settingsPage!=1)throw std::runtime_error("Kitten meow click navigated away from Settings");
     image("tuxedo-kitten-settings",2);
     key(Escape);key(Escape);if(settingsPage || paused)throw std::runtime_error("Graphics menu did not close");
