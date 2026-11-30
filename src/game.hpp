@@ -171,6 +171,9 @@ class Game {
     bool useGoblinChestVillage();
     double goblinHit(Vec eye,Vec ray,double reach) const;
     Mesh fortressTrim,fortressFlames;
+    // Tiny heraldry meshes are faction-specific; do not replicate the much
+    // larger structural meshes four times just to change a banner color.
+    std::array<Mesh,settlement::Territories::Factions> citadelHeraldry,outpostHeraldry;
     // East-gate and south-gate outposts have different physical blueprints.
     // Never draw an east-gate facade across a south-gate entrance.
     std::array<Mesh,2> hamletTrim,hamletFlames;
