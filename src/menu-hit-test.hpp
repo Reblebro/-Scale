@@ -23,6 +23,19 @@ inline int hitPause(float x,float y,int width,int height,bool hasWorld){
         if(pauseRow(row,width,height,hasWorld).contains(x,y))return row;
     return -1;
 }
+// Both crafting and the two-column build palette use the same geometry for
+// rendering and input. The raised face is decorative; hitboxes stay stable.
+inline Rect craftRow(int visibleRow,int width,int height){
+    const float s=scale(width,height),w=740*s,h=575*s;
+    const float x=(width-w)*.5f,y=(height-h)*.5f;
+    return {x+17*s,y+(86+visibleRow*27)*s,w-34*s,26*s};
+}
+inline Rect materialTile(int visibleIndex,int width,int height){
+    const float s=scale(width,height),w=590*s,h=407*s;
+    const float x=(width-w)*.5f,y=(height-h)*.5f;
+    return {x+(21+(visibleIndex%2)*277)*s,
+            y+(87+(visibleIndex/2)*36)*s,262*s,31*s};
+}
 // The inventory's three-column, sixteen-row pages share pixel-perfect
 // hitboxes with rendering. Never include the decorative raised shadow.
 inline Rect inventoryTile(int slot,int width,int height){
