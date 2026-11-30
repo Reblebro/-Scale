@@ -719,6 +719,11 @@ int main(int argc,char* argv[]) {
                     double amount=event.wheel.preciseY?event.wheel.preciseY:event.wheel.y;
                     if(event.wheel.direction==1)amount=-amount;
                     if(picker)picker->wheel(amount);
+                    else if(game && game->remapping() && amount!=0){
+                        // Binding capture takes precedence over settings
+                        // scrolling, so wheel directions are actually bindable.
+                        game->bindInput(amount>0?input::WheelUp:input::WheelDown);
+                    }
                     else if(game && game->pauseMenuVisible() && amount!=0){
                         game->menuScroll(amount>0?1:-1);
                     }
