@@ -149,7 +149,10 @@ struct Fortress {
                         (h.doorNorth?rz==h.depth-1:rz==0);
         // Player-proportioned, taller Nordic stone-and-timber city halls.
         if(edge && y<=8){
-            if(door && y<=4)return Air; // player-safe four-leaf entry
+            if(door && y<=4)return Air;
+            // Real upper-storey windows, aligned with the facade's frames.
+            if((rx==0 || rx==h.width-1) &&
+               (rz==2 || rz==h.depth-3) && (y==5 || y==6))return Air; // player-safe four-leaf entry
             if(y==6 && rx!=0 && rx!=h.width-1 &&
                rz==h.depth-1 && !h.doorNorth && rx%3==0)return Air;
             if(y==8)return Timber; // physical roof-bearing wall beam
