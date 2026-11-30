@@ -2618,7 +2618,11 @@ void Game::drawSettings(float s){
         renderer.rect(x+28*s,y+260*s,3*s,2*s,{.48f,.94f,.70f,.99f});
         renderer.rect(x+36*s,y+260*s,3*s,2*s,{.48f,.94f,.70f,.99f});
         renderer.text(x+55*s,y+256*s,"TUXEDO KITTEN     [ MEOW ]     M",creamInk,.84f*s);
-        renderer.text(x+25*s,y+285*s,touchSurfaceConnected?"DualSense touch surface: DETECTED":"Touch surface: NOT DETECTED (Steam Input / driver)",menuMuted,.65f*s);
+        renderer.text(x+25*s,y+285*s,
+            std::string(touchSurfaceConnected?"Touchpad: FOUND":"Touchpad: NOT DETECTED")+
+            "   |   "+(gyroSensorSampling?"Gyro: SAMPLING (unmapped)":
+                     gyroSensorConnected?"Gyro: FOUND (unmapped)":"Gyro: NOT DETECTED"),
+            menuMuted,.65f*s);
         return;
     }
     const int first=std::clamp(bindingRow-6,0,int(input::actions.size())-14);

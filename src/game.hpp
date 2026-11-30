@@ -293,7 +293,7 @@ class Game {
     int settingsPage{},bindingRow{},graphicsRow{};
     bool bindingCapture{};
     bool toggleFullscreenFromMenu{};
-    bool touchSurfaceConnected{};
+    bool touchSurfaceConnected{},gyroSensorConnected{},gyroSensorSampling{};
     float menuMouseX=-1,menuMouseY=-1;
 
     void drawSettings(float scale);
@@ -393,6 +393,9 @@ public:
     void button(int button,bool crouchOverride=false);
     void useBindings(input::Bindings& active){bindings=&active;}
     void setTouchpadAvailable(bool available){touchSurfaceConnected=available;}
+    void setGyroStatus(bool available,bool sampling){
+        gyroSensorConnected=available;gyroSensorSampling=sampling;
+    }
     bool remapping() const {return bindingCapture;}
     bool navigating() const {return paused || inventory || crafting || materials || electrical || map || machineConsole || northTerminal;}
     void bindInput(int physical);

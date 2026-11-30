@@ -29,8 +29,47 @@ public:
         Grow=9,Shrink=10,DUp=11,DDown=12,DLeft=13,DRight=14,Aim=15,Fire=16,Touchpad=17
     };
     enum class Swipe { None, Day, Night, PreviousMaterial, NextMaterial, Map, Flashlight };
+    // Raw sensor capability only. No gameplay/menu action consumes these rates.
+    struct GyroSample {
+        bool available=false,enabled=false,valid=false;
+        // Angular rates: X=pitch, Y=yaw, Z=roll (radians per second).
+        std::array<float,3> radiansPerSecond{};
+    };
 private:
     Swipe gesture=Swipe::None;
+    GyroSample gyroReading{};
+    void disableGyro(){
+        if(pad && gyroReading.enabled)
+            SDL_GameControllerSetSensorEnabled(pad,platform::SensorGyro,0);
+        gyroReading.enabled=gyroReading.valid=false;
+        gyroReading.radiansPerSecond.fill(0.f);
+    }
+    void discoverGyro(){
+        gyroReading={};
+        if(pad && SDL_GameControllerGetAttached(pad))
+            gyroReading.available=SDL_GameControllerHasSensor(pad,platform::SensorGyro)!=0;
+    }
+    void sampleGyro(bool focused){
+        if(!pad || !focused || !gyroReading.available ||
+           !SDL_GameControllerGetAttached(pad)){
+            disableGyro();
+            return;
+        }
+        if(!gyroReading.enabled){
+            if(SDL_GameControllerSetSensorEnabled(pad,platform::SensorGyro,1)!=0){
+                gyroReading.valid=false;
+                gyroReading.radiansPerSecond.fill(0.f);
+                return;
+            }
+            gyroReading.enabled=true;
+        }
+        float rates[3]{};
+        const bool good=SDL_GameControllerGetSensorData(pad,platform::SensorGyro,rates,3)==0 &&
+            std::all_of(std::begin(rates),std::end(rates),[](float v){return std::isfinite(v);});
+        gyroReading.valid=good;
+        if(good)gyroReading.radiansPerSecond={rates[0],rates[1],rates[2]};
+        else gyroReading.radiansPerSecond.fill(0.f);
+    }
     SDL_GameController* open(){
         for(int i=0;i<SDL_NumJoysticks();++i)
             if(SDL_IsGameController(i))if(auto* result=SDL_GameControllerOpen(i))return result;
@@ -117,14 +156,15 @@ private:
         return joystick && SDL_JoystickInstanceID(joystick)==which;
     }
 public:
-    Controller(){if(SDL_InitSubSystem(0x2000)==0)pad=open();}
-    ~Controller(){if(pad)SDL_GameControllerClose(pad);}
+    Controller(){if(SDL_InitSubSystem(0x2000)==0)pad=open();discoverGyro();}
+    ~Controller(){disableGyro();if(pad)SDL_GameControllerClose(pad);}
     Controller(const Controller&)=delete;
     Controller& operator=(const Controller&)=delete;
     void reconnect(){
         if(pad && SDL_GameControllerGetAttached(pad))return;
+        disableGyro();
         if(pad)SDL_GameControllerClose(pad);
-        pad=open();previous.fill(false);current.fill(false);resetTouch(true);
+        pad=open();discoverGyro();previous.fill(false);current.fill(false);resetTouch(true);
         sawTouchEvent=sawButtonRelease=releaseEventAwaitingPolledState=false;
     }
     double axis(int index) const{
@@ -168,6 +208,8 @@ public:
         if(!frameStarted)beginFrame(); // Keep standalone tests and callers safe.
         frameStarted=false;
         previous=current;current.fill(false);
+        // Passive sensor capture, independent of and unused by gameplay actions.
+        sampleGyro(focused);
         if(!pad || !focused){resetTouch(true);scope=Scope::None;
             releaseEventAwaitingPolledState=false;return;}
         for(int i=0;i<15;++i)current[i]=SDL_GameControllerGetButton(pad,i)!=0;
@@ -192,4 +234,5 @@ public:
     int scrubSteps() const{return scrubEvent;}
     bool touchpadClicked() const{return clickEvent;}
     bool hasTouchSurface() const{return pad && SDL_GameControllerGetNumTouchpads(pad)>0;}
+    const GyroSample& gyroSample() const{return gyroReading;}
 };
