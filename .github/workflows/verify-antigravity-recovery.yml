@@ -22,12 +22,20 @@ jobs:
         with:
           persist-credentials: false
       - name: Install SDL runtime and native compiler prerequisites
-        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
       - name: Native fortress geometry including finest-tier transition contract
         run: |
           set -euo pipefail
           c++ -std=c++20 -O1 -Wall -Wextra -Werror tests/goblin-fortress-road-smoke.cpp -o /tmp/scale-fortress-smoke
           /tmp/scale-fortress-smoke
+      - name: Continuous daylight palette and low-cost renderer validation
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -Wall -Wextra -Werror -Isrc tests/scenic-lighting-smoke.cpp -o /tmp/scale-scenic-palette
+          /tmp/scale-scenic-palette
+          c++ -std=c++20 -O1 -Isrc tests/scenic-lighting-gl-smoke.cpp src/render.cpp -lSDL2 -o /tmp/scale-scenic-gl
+          mkdir -p /tmp/scale-scenic-previews
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a /tmp/scale-scenic-gl /tmp/scale-scenic-previews
       - name: Full Linux game build
         run: bash ./build.sh
       - name: Python regression suite
