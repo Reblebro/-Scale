@@ -974,6 +974,10 @@ void Game::key(int key) {
         else if(key==Enter)purchaseNorth();
         return;
     }
+    if(gamepadBindingCapture){
+        if(key==Escape)gamepadBindingCapture=false;
+        return;
+    }
     if(bindingCapture){bindInput(key);return;}
     if(settingsPage){
         if(key==Escape){settingsPage=settingsPage==1?0:1;return;}
@@ -1010,10 +1014,29 @@ void Game::key(int key) {
             }
             if(key>=One && key<=Four)renderer.graphics().preset(key-One);
         }else{
-            if(key==Up)bindingRow=std::max(0,bindingRow-1);
-            if(key==Down)bindingRow=std::min(int(input::actions.size())-1,bindingRow+1);
-            if(key==Enter && input::actions[bindingRow].first!=G)bindingCapture=true;
-            if(key==Backspace){bindings->reset();if(!bindings->save())message("Could not save controls");}
+            if(key==Tab){
+                controlTab=1-controlTab;
+                bindingCapture=gamepadBindingCapture=false;
+                return;
+            }
+            if(controlTab==0){
+                if(key==Up)bindingRow=std::max(0,bindingRow-1);
+                if(key==Down)bindingRow=std::min(int(input::actions.size())-1,bindingRow+1);
+                if(key==Enter && input::actions[bindingRow].first!=G)bindingCapture=true;
+                if(key==Backspace){
+                    bindings->reset();
+                    if(!bindings->save())message("Could not save controls");
+                }
+            }else{
+                if(key==Up)gamepadRow=std::max(0,gamepadRow-1);
+                if(key==Down)gamepadRow=std::min(int(gamepad::actions.size())-1,gamepadRow+1);
+                if(key==Enter && !gamepad::reserved(gamepad::actions[gamepadRow].role))
+                    gamepadBindingCapture=true;
+                if(key==Backspace){
+                    gamepadBindings->reset();
+                    if(!gamepadBindings->save())message("Could not save controller controls");
+                }
+            }
         }
         return;
     }
@@ -2608,6 +2631,10 @@ void Game::menuInput(int physical,int logical){
 }
 
 void Game::bindInput(int physical){
+    if(gamepadBindingCapture){
+        if(physical==platform::Escape)gamepadBindingCapture=false;
+        return; // Keyboard/mouse must not leak into controller capture.
+    }
     if(!bindingCapture)return;
     if(physical==platform::Escape){bindingCapture=false;return;}
     if(!input::Bindings::assignable(physical))return;
@@ -2618,9 +2645,18 @@ void Game::bindInput(int physical){
     if(!bindings->save())message("Could not save controls");
 }
 
+void Game::bindGamepadInput(int physical){
+    if(!gamepadBindingCapture)return;
+    if(!gamepadBindings->assign(std::size_t(gamepadRow),physical)){
+        message("That controller button is reserved");return;
+    }
+    gamepadBindingCapture=false;
+    if(!gamepadBindings->save())message("Could not save controller controls");
+}
+
 void Game::settingsClick(float mouseX,float mouseY,int width,int height){
     menuHover(mouseX,mouseY);
-    if(bindingCapture)return; // binding capture belongs to the keybind workflow
+    if(bindingCapture || gamepadBindingCapture)return; // Capture owns input.
     const float s=std::clamp(std::min(width/1280.0f,height/720.0f),0.63f,2.2f);
     const auto hit=[&](float x,float y,float w,float h){
         return mouseX>=x && mouseX<x+w && mouseY>=y && mouseY<y+h;
@@ -2683,9 +2719,13 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
     if(input::actions[bindingRow].first!=platform::G)bindingCapture=true;
 }
 void Game::menuScroll(int steps){
-    if(bindingCapture || steps==0)return;
+    if(bindingCapture || gamepadBindingCapture || steps==0)return;
     if(settingsPage==3)graphicsRow=std::clamp(graphicsRow-steps*3,0,GraphicsOptions::Count-1);
-    else if(settingsPage==2)bindingRow=std::clamp(bindingRow-steps*3,0,int(input::actions.size())-1);
+    else if(settingsPage==2){
+        if(controlTab==0)
+            bindingRow=std::clamp(bindingRow-steps*3,0,int(input::actions.size())-1);
+        else gamepadRow=std::clamp(gamepadRow-steps*3,0,int(gamepad::actions.size())-1);
+    }
 }
 
 void Game::drawSettings(float s){
