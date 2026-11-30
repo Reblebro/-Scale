@@ -901,6 +901,10 @@ void Game::drawGoblinVillage(const View& view){
         const Mesh& masonry=capital?fortressTrim:hamletTrim[variant];
         const Mesh& fire=capital?fortressFlames:hamletFlames[variant];
         renderer.draw(masonry,origin,settlement::Fortress::cell);
+        const int faction=settlement::Territories::faction(activeGoblinVillage);
+        renderer.draw(capital?citadelHeraldry[std::size_t(faction)]:
+                              outpostHeraldry[std::size_t(faction)],
+                      origin,settlement::Fortress::cell);
         renderer.draw(fire,origin,settlement::Fortress::cell,0,nullptr,1.65f);
     }
     auto& primary=goblin();const Vec chest=guardChest();
