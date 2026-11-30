@@ -2724,7 +2724,9 @@ void Game::drawCommandWheel(float s){
         "INSPECT","INVENTORY","MAP","CRAFT","FLASHLIGHT","MATERIALS"
     };
     renderer.rect(cx-86*s,cy-18*s,172*s,36*s,{.07f,.08f,.17f,.95f});
-    renderer.text(cx-70*s,cy-10*s,"COMMAND WHEEL",creamInk,.88f*s);
+    renderer.text(cx-70*s,cy-10*s,
+                  commandWheelIndex<0?"CHOOSE ACTION":"COMMAND WHEEL",
+                  creamInk,.88f*s);
     for(int i=0;i<6;++i){
         const double angle=i*Pi/3.;
         const float x=cx+std::cos(angle)*198*s-67*s;
@@ -2733,7 +2735,10 @@ void Game::drawCommandWheel(float s){
                       Color{.39f,.20f,.59f,.96f}:Color{.10f,.12f,.23f,.91f});
         renderer.text(x+9*s,y+12*s,labels[i],i==commandWheelIndex?creamInk:menuInk,.78f*s);
     }
-    renderer.text(cx-156*s,cy+183*s,"RELEASE PAD / ENTER SELECT     ESC CANCEL",menuMuted,.7f*s);
+    renderer.text(cx-156*s,cy+183*s,
+                  commandWheelIndex<0?"CENTER = CANCEL    SLIDE TO SELECT":
+                  "RELEASE PAD / ENTER SELECT     ESC CANCEL",
+                  menuMuted,.7f*s);
 }
 void Game::drawInspectionHud(float s){
     const float cx=fieldWidth*.5f;
