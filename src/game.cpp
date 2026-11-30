@@ -2789,11 +2789,14 @@ void Game::drawSettings(float s){
         const int first=std::clamp(graphicsRow-11,0,GraphicsOptions::Count-12);
         for(int i=first;i<first+12;i++){
             const float row=y+(61+(i-first)*34)*s;
-            if(i==graphicsRow)renderer.rect(x+17*s,row,w-34*s,32*s,{.37f,.23f,.13f});
-            renderer.text(x+25*s,row+5*s,names[i],i==graphicsRow?goldInk:menuInk,.83f*s);
-            renderer.text(x+459*s,row+5*s,"<",creamInk,.9f*s);
-            renderer.text(x+480*s,row+5*s,renderer.graphicsLabel(i),creamInk,.83f*s);
-            renderer.text(x+635*s,row+5*s,">",creamInk,.9f*s);
+            const bool selected=i==graphicsRow;
+            raisedMenuButton(renderer,x+17*s,row,w-34*s,32*s,s,selected);
+            const float lift=liftedTextY(selected,s);
+            renderer.text(x+28*s,row+5*s+lift,names[i],selected?creamInk:menuInk,.83f*s);
+            renderer.text(x+459*s,row+5*s+lift,"<",selected?goldInk:menuMuted,.9f*s);
+            renderer.text(x+480*s,row+5*s+lift,renderer.graphicsLabel(i),
+                          selected?creamInk:menuInk,.83f*s);
+            renderer.text(x+635*s,row+5*s+lift,">",selected?goldInk:menuMuted,.9f*s);
         }
         renderer.text(x+25*s,y+476*s,"UP/DOWN select   LEFT/RIGHT change   ESC Back",menuMuted,.78f*s);
         renderer.text(x+25*s,y+503*s,"1 Low  2 Standard  3 High  4 Ultra",menuMuted,.78f*s);
@@ -2807,24 +2810,34 @@ void Game::drawSettings(float s){
         return;
     }
     if(settingsPage==1){
-        if(settingsRow>=0 && settingsRow<=6)
-            renderer.rect(x+17*s,y+(52+settingsRow*38)*s,w-34*s,36*s,{.27f,.20f,.13f,.85f});
-        renderer.text(x+25*s,y+65*s,"Mouse sensitivity  "+number(sensitivity*100,0)+"%  LEFT/RIGHT",menuInk,.86f*s);
-        renderer.text(x+25*s,y+103*s,"Joystick sensitivity  "+number(joystickSensitivity*100,0)+"%  LEFT/RIGHT",menuInk,.86f*s);
-        renderer.text(x+25*s,y+141*s,"3D resolution  "+std::to_string(renderer.renderScale())+"%  LEFT/RIGHT",menuInk,.86f*s);
-        renderer.text(x+25*s,y+179*s,std::string("Gyro aim (ADS only)  ")+(gyroAimEnabled?"ON":"OFF")+"  LEFT/RIGHT",menuInk,.86f*s);
-        renderer.text(x+25*s,y+217*s,"Gyro aim sensitivity  "+number(gyroAimSensitivity*100,0)+"%  LEFT/RIGHT",menuInk,.86f*s);
-        renderer.text(x+25*s,y+255*s,std::string("Gyro inspection  ")+(gyroInspectEnabled?"ON":"OFF")+"  LEFT/RIGHT",menuInk,.86f*s);
-        renderer.text(x+25*s,y+293*s,"Gyro inspection speed  "+number(gyroInspectSensitivity*100,0)+"%  LEFT/RIGHT",menuInk,.86f*s);
-        renderer.rect(x+17*s,y+325*s,w-34*s,34*s,
-                      settingsRow==7?Color{.52f,.33f,.15f}:Color{.37f,.23f,.13f});
-        renderer.text(x+25*s,y+330*s,"Controls & Button Mapping      ENTER",creamInk,.94f*s);
-        renderer.rect(x+17*s,y+364*s,w-34*s,34*s,
-                      settingsRow==8?Color{.52f,.33f,.15f}:Color{.37f,.23f,.13f});
-        renderer.text(x+25*s,y+369*s,"Graphics                              G",creamInk,.94f*s);
-        renderer.rect(x+17*s,y+402*s,w-34*s,34*s,
-                      settingsRow==9?Color{.52f,.33f,.15f,.96f}:Color{.12f,.16f,.17f,.96f});
-        renderer.text(x+25*s,y+410*s,"TUXEDO KITTEN    [ MEOW ]    M",creamInk,.84f*s);
+        const std::array<std::string,7> settingsLabels={
+            "Mouse sensitivity  "+number(sensitivity*100,0)+"%  LEFT/RIGHT",
+            "Joystick sensitivity  "+number(joystickSensitivity*100,0)+"%  LEFT/RIGHT",
+            "3D resolution  "+std::to_string(renderer.renderScale())+"%  LEFT/RIGHT",
+            std::string("Gyro aim (ADS only)  ")+(gyroAimEnabled?"ON":"OFF")+"  LEFT/RIGHT",
+            "Gyro aim sensitivity  "+number(gyroAimSensitivity*100,0)+"%  LEFT/RIGHT",
+            std::string("Gyro inspection  ")+(gyroInspectEnabled?"ON":"OFF")+"  LEFT/RIGHT",
+            "Gyro inspection speed  "+number(gyroInspectSensitivity*100,0)+"%  LEFT/RIGHT"
+        };
+        for(int i=0;i<7;++i){
+            const bool selected=settingsRow==i;
+            const float top=y+(52+i*38)*s;
+            raisedMenuButton(renderer,x+17*s,top,w-34*s,36*s,s,selected);
+            renderer.text(x+29*s,top+10*s+liftedTextY(selected,s),
+                          settingsLabels[i],selected?creamInk:menuInk,.82f*s);
+        }
+        const std::array<const char*,3> settingsButtons={
+            "Controls & Button Mapping      ENTER","Graphics                              G",
+            "TUXEDO KITTEN    [ MEOW ]    M"
+        };
+        for(int i=7;i<10;++i){
+            const bool selected=settingsRow==i;
+            const float top=y+(325+(i-7)*39-(i==9?1:0))*s;
+            raisedMenuButton(renderer,x+17*s,top,w-34*s,34*s,s,selected);
+            renderer.text(x+29*s,top+7*s+liftedTextY(selected,s),
+                          settingsButtons[i-7],selected?creamInk:menuInk,
+                          i==9?.82f*s:.90f*s);
+        }
         renderer.text(x+25*s,y+446*s,
             std::string(touchSurfaceConnected?"Touchpad: FOUND":"Touchpad: NOT DETECTED")+
             "   |   "+(gyroSensorSampling?"Gyro: SAMPLING":
@@ -2832,34 +2845,35 @@ void Game::drawSettings(float s){
             menuMuted,.70f*s);
         return;
     }
-    renderer.rect(x+17*s,y+35*s,275*s,24*s,
-                  controlTab==0?Color{.42f,.28f,.16f,.94f}:Color{.12f,.16f,.17f,.94f});
-    renderer.rect(x+303*s,y+35*s,275*s,24*s,
-                  controlTab==1?Color{.42f,.28f,.16f,.94f}:Color{.12f,.16f,.17f,.94f});
-    renderer.text(x+29*s,y+39*s,"KEYBOARD + MOUSE",controlTab==0?creamInk:menuMuted,.80f*s);
-    renderer.text(x+318*s,y+39*s,"GAMEPAD  (TAB to switch)",controlTab==1?creamInk:menuMuted,.78f*s);
+    raisedMenuButton(renderer,x+17*s,y+35*s,275*s,24*s,s,controlTab==0);
+    raisedMenuButton(renderer,x+303*s,y+35*s,275*s,24*s,s,controlTab==1);
+    renderer.text(x+34*s,y+39*s+liftedTextY(controlTab==0,s),
+                  "KEYBOARD + MOUSE",controlTab==0?creamInk:menuInk,.80f*s);
+    renderer.text(x+320*s,y+39*s+liftedTextY(controlTab==1,s),
+                  "GAMEPAD  (TAB to switch)",controlTab==1?creamInk:menuInk,.78f*s);
     const int active=controlTab==0?bindingRow:gamepadRow;
     const int count=controlTab==0?int(input::actions.size()):int(gamepad::actions.size());
     const int first=std::clamp(active-6,0,count-14);
     for(int i=first;i<std::min(count,first+14);i++){
         const float row=y+(62+(i-first)*28)*s;
         const bool selected=i==active;
-        if(selected)renderer.rect(x+17*s,row,w-34*s,27*s,{0.37f,0.23f,0.13f});
+        raisedMenuButton(renderer,x+17*s,row,w-34*s,27*s,s,selected);
+        const float lift=liftedTextY(selected,s);
         if(controlTab==0){
-            renderer.text(x+25*s,row+3*s,input::actions[i].second,
-                          selected?goldInk:menuInk,0.81f*s);
-            renderer.text(x+360*s,row+3*s,selected && bindingCapture?
+            renderer.text(x+31*s,row+3*s+lift,input::actions[i].second,
+                          selected?creamInk:menuInk,0.80f*s);
+            renderer.text(x+360*s,row+3*s+lift,selected && bindingCapture?
                           "Press key / mouse":keyName(input::actions[i].first),
-                          selected?creamInk:menuMuted,0.78f*s);
+                          selected?goldInk:menuMuted,0.78f*s);
         }else{
             const auto& action=gamepad::actions[i];
-            renderer.text(x+25*s,row+3*s,action.label,selected?goldInk:menuInk,.79f*s);
+            renderer.text(x+31*s,row+3*s+lift,action.label,selected?creamInk:menuInk,.79f*s);
             const std::string bound=gamepad::reserved(action.role)?
                 gamepad::physicalName(action.defaultCode)+" [FIXED]":
                 gamepad::physicalName(gamepadBindings->physical(action.role));
-            renderer.text(x+355*s,row+3*s,selected && gamepadBindingCapture?
+            renderer.text(x+355*s,row+3*s+lift,selected && gamepadBindingCapture?
                           "Press a gamepad button":bound,
-                          selected?creamInk:menuMuted,.76f*s);
+                          selected?goldInk:menuMuted,.76f*s);
         }
     }
     renderer.text(x+25*s,y+470*s,controlTab==0?
