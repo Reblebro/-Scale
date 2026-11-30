@@ -2854,20 +2854,42 @@ void Game::drawSettings(float s){
     }
     if(settingsPage==1){
         const std::array<std::string,7> settingsLabels={
-            "Mouse sensitivity  "+number(sensitivity*100,0)+"%  LEFT/RIGHT",
-            "Joystick sensitivity  "+number(joystickSensitivity*100,0)+"%  LEFT/RIGHT",
-            "3D resolution  "+std::to_string(renderer.renderScale())+"%  LEFT/RIGHT",
-            std::string("Gyro aim (ADS only)  ")+(gyroAimEnabled?"ON":"OFF")+"  LEFT/RIGHT",
-            "Gyro aim sensitivity  "+number(gyroAimSensitivity*100,0)+"%  LEFT/RIGHT",
-            std::string("Gyro inspection  ")+(gyroInspectEnabled?"ON":"OFF")+"  LEFT/RIGHT",
-            "Gyro inspection speed  "+number(gyroInspectSensitivity*100,0)+"%  LEFT/RIGHT"
+            "Mouse sensitivity","Joystick sensitivity","3D resolution",
+            "Gyro aim (ADS only)","Gyro aim sensitivity",
+            "Gyro inspection  ","Gyro inspection speed"
+        };
+        const std::array<std::string,7> values={
+            number(sensitivity*100,0)+"%",number(joystickSensitivity*100,0)+"%",
+            std::to_string(renderer.renderScale())+"%",
+            gyroAimEnabled?"ON":"OFF",number(gyroAimSensitivity*100,0)+"%",
+            gyroInspectEnabled?"ON":"OFF",number(gyroInspectSensitivity*100,0)+"%"
+        };
+        const std::array<float,7> meter={
+            float(std::clamp((sensitivity-.4)/2.2,0.,1.)),
+            float(std::clamp((joystickSensitivity-.35)/2.65,0.,1.)),
+            float(std::clamp((renderer.renderScale()-25)/175.,0.,1.)),
+            gyroAimEnabled?1.f:0.f,
+            float(std::clamp((gyroAimSensitivity-.2)/2.8,0.,1.)),
+            gyroInspectEnabled?1.f:0.f,
+            float(std::clamp((gyroInspectSensitivity-.2)/2.8,0.,1.))
         };
         for(int i=0;i<7;++i){
             const bool selected=settingsRow==i;
             const float top=y+(52+i*38)*s;
+            const float lift=liftedTextY(selected,s);
             raisedMenuButton(renderer,x+17*s,top,w-34*s,36*s,s,selected);
-            renderer.text(x+29*s,top+10*s+liftedTextY(selected,s),
-                          settingsLabels[i],selected?creamInk:menuInk,.82f*s);
+            renderer.text(x+29*s,top+10*s+lift,settingsLabels[i],
+                          selected?creamInk:menuInk,.82f*s);
+            renderer.text(x+w-194*s,top+10*s+lift,values[i],
+                          selected?goldInk:menuInk,.76f*s);
+            // Fine-grained meter showing the value of the focused setting.
+            const float barX=x+w-141*s,barY=top+17*s+lift;
+            renderer.rect(barX,barY,97*s,6*s,
+                          selected?Color{.43f,.36f,.55f,.95f}:Color{.43f,.32f,.46f,.24f});
+            if(meter[i]>0)
+                renderer.rect(barX,barY,97*s*meter[i],6*s,
+                              selected?Color{.91f,.72f,1.f,.98f}:Color{.57f,.40f,.72f,.83f});
+            if(selected)renderer.text(x+w-35*s,top+9*s+lift,">",goldInk,.84f*s);
         }
         const std::array<const char*,3> settingsButtons={
             "Controls & Button Mapping      ENTER","Graphics                              G",
