@@ -4,13 +4,13 @@ This is an **opt-in draft** for `Reblebro/-Scale`, not a production release pipe
 
 ## What it does
 
-1. The project owner submits **one GitHub issue** describing a feature or bug. That same issue can be created directly from a connected ChatGPT conversation. Applying the `scale-swarm` label dispatches the team.
+1. The project owner submits **one GitHub issue** describing a feature or bug. That same issue can be created directly from a connected ChatGPT conversation. Prefixing its title with `[SWARM]` dispatches the team automatically; alternatively applying the `scale-swarm` label dispatches it.
 2. GitHub Actions gets the **development candidate** `feature/goblin-fortress-road-rebuild` and asks a free-model OpenCode planning session to split the requested feature into five independent bounded assignments. The fixed roles are world, creatures, graphics, interface and quality. A role that isn't applicable is assigned independent read-only research or verification.
 3. Five separate GitHub-hosted Linux runners execute the assignments in parallel. Each gets a fresh checkout, an isolated branch, and no GitHub publishing credential while the model is editing. An agent that modifies files outside its approved scope is rejected.
 4. Each worker publishes a separate **draft pull request**, with its model-generated report and its code. Drafts are not merged, released or pushed to `main` automatically.
 5. The lead reviews the PRs, checks conflicts and tests integration in dependency order, then offers a single playable candidate for hardware/visual checking.
 
-**Only owner-authored issues labelled by the owner are accepted.** The workflow cannot start until this workflow and its Python script are merged to the repository's default branch. A `scale-swarm` GitHub label must exist.
+**Only owner-authored issues activated by the owner are accepted.** The workflow cannot start until this workflow and its Python script are merged to the repository's default branch. The `[SWARM]` title prefix works without creating a label; the optional `scale-swarm` label needs to exist before use.
 
 ## Free, not unlimited
 
