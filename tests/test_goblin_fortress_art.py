@@ -16,6 +16,10 @@ class FortressArtTests(unittest.TestCase):
         cls.header=(ROOT/"src/game.hpp").read_text()
         cls.structure=(ROOT/"src/settlement.hpp").read_text()
 
+    def test_finest_tier_only_renders_ornament_overlay(self):
+        self.assertIn("settlement::showFineFortressTrim(zoom,precision)",self.art)
+        self.assertIn("return precision==FineDepth && zoom>=FineDepth-0.5;",self.structure)
+
     def test_outpost_gate_facing_has_distinct_rendered_meshes(self):
         self.assertIn("std::array<Mesh,2> hamletTrim,hamletFlames;",self.header)
         self.assertIn("for(int variant=0;variant<2;++variant)",self.art)
