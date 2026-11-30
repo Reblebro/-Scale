@@ -289,16 +289,16 @@ bool Game::atGenerator() const {return level<0 && legacyRig && built && length(f
 
 void Game::openCommandWheel(){
     if(!wantsCapture())return;
-    commandWheelIndex=0;commandWheelOpenFlag=true;
+    commandWheelIndex=-1;commandWheelOpenFlag=true;
 }
 void Game::selectCommandWheel(int index){
-    if(commandWheelOpenFlag)commandWheelIndex=(index%6+6)%6;
+    if(commandWheelOpenFlag)commandWheelIndex=index<0?-1:(index%6+6)%6;
 }
 void Game::pointCommandWheel(float x,float y){
     if(!commandWheelOpenFlag || !std::isfinite(x) || !std::isfinite(y))return;
     const double dx=double(x)-fieldWidth*.5;
     const double dy=fieldHeight*.5-double(y);
-    if(std::hypot(dx,dy)<50.0)return;
+    if(std::hypot(dx,dy)<50.0){selectCommandWheel(-1);return;}
     const double angle=std::atan2(dy,dx);
     selectCommandWheel((int(std::lround(angle*3./Pi))+6)%6);
 }
@@ -306,6 +306,7 @@ void Game::executeCommandWheel(){
     if(!commandWheelOpenFlag)return;
     const int action=commandWheelIndex;
     commandWheelOpenFlag=false;
+    if(action<0 || action>=6)return; // Releasing in the dead zone cancels.
     switch(action){
         case 0:beginInspection();break;
         case 1:key(platform::Tab);break;
