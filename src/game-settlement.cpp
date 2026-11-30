@@ -383,6 +383,7 @@ void Game::makeFortressDetails(){
     // No independent runtime generation or additional world edits.
     goblincityart::fortressWalls(stone);
     goblincityart::keepFacades(stone);
+    goblincityart::bastionFacades(stone);
     for(const auto& house:settlement::Fortress::cityHouses){
         goblincityart::houseTimbers(stone,house);
         const double x=double(house.x),z=double(house.z),w=double(house.width),
