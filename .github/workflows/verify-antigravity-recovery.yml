@@ -62,6 +62,12 @@ jobs:
             src/world.cpp src/shovel.cpp src/settlement.cpp src/render.cpp \
             -Wl,-l:libSDL2-2.0.so.0 -o /tmp/scale-mining-smoothness
           /tmp/scale-mining-smoothness
+      - name: Deterministic mining target order
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -Wall -Wextra -Werror -Isrc \
+            tests/mining-nearest-order-smoke.cpp -o /tmp/scale-mining-order
+          /tmp/scale-mining-order
       - name: Fine-scale mining edit invalidation across all tiers
         run: |
           set -euo pipefail
