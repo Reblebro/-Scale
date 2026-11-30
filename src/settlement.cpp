@@ -79,7 +79,7 @@ bool Territories::installVillageSlice(World& world,std::uint64_t seed,int villag
     if(village<0 || village>=VillageCount)return true;
     const int n=subdivisions(FineDepth);
     // The anchor depends on terrain noise; compute once per village stage,
-    // not for every tiny 8-voxel slice in a frame.
+    // not for every tiny eight-voxel slice in a frame.
     struct AnchorCache {std::uint64_t seed=0;int village=-1;Vec focus{};Cell start{};};
     static thread_local AnchorCache cache;
     if(cache.village!=village || cache.seed!=seed ||
@@ -92,23 +92,41 @@ bool Territories::installVillageSlice(World& world,std::uint64_t seed,int villag
     const int d=major?Fortress::depth:outpostDepth;
     const int h=major?Fortress::height:13;
     const std::size_t rows=std::size_t(h+4);
-    const std::size_t total=std::size_t(d)*w*rows;
+    // Each column starts at y=-4 and can require up to 96 support edits.
+    // Keep the support depth in the *per-village* cursor instead of doing
+    // those edits synchronously in one supposedly eight-cell batch.
+    // Phases 0..95: support; 96: physical blueprint cell; 97: next cell.
+    constexpr std::size_t phases=98;
+    const std::size_t total=std::size_t(d)*w*rows*phases;
     ConstructionBudget budget(maxCells);
-    // Previously every already-empty air voxel spent one of only 4-8 cells
-    // available to this stage per scheduler batch. Cap writes separately from
-    // no-op scans; keep the cursor in the exact same deterministic order.
     while(cursor<total && budget.hasCapacity()){
-        const int y=int(cursor%rows)-4;
-        const std::size_t column=cursor/rows;
+        const std::size_t sample=cursor/phases,phase=cursor%phases;
+        const int y=int(sample%rows)-4;
+        const std::size_t column=sample/rows;
         const int x=int(column%w),z=int(column/w);
-        const int material=y<0?Stone:major?Fortress::material(x,y,z):villageMaterial(village,x,y,z);
         const Cell pos=start+Cell{x,y,z};
-        if(y==-4)footing(world,pos-Cell{0,1,0});
-        const bool needsEdit=world.sample(FineDepth,pos).id!=material ||
-            (material!=Air && !world.architectural({pos,FineDepth,material}));
-        if(needsEdit)world.apply({FineDepth,pos,material,{},material!=Air},false);
-        budget.visit(needsEdit);
-        ++cursor;
+        if(phase<96){
+            if(y!=-4){cursor=sample*phases+96;continue;}
+            const Cell below=pos-Cell{0,int(phase)+1,0};
+            if(world.sample(FineDepth,below).solid()){
+                budget.visit(false);
+                cursor=sample*phases+96;
+            }else{
+                world.apply({FineDepth,below,Stone,{},true},false);
+                budget.visit(true);
+                ++cursor;
+            }
+        }else if(phase==96){
+            const int material=y<0?Stone:major?Fortress::material(x,y,z):
+                               villageMaterial(village,x,y,z);
+            const bool needed=world.sample(FineDepth,pos).id!=material ||
+                (material!=Air && !world.architectural({pos,FineDepth,material}));
+            if(needed)world.apply({FineDepth,pos,material,{},material!=Air},false);
+            budget.visit(needed);
+            ++cursor;
+        }else{
+            cursor=(sample+1)*phases;
+        }
     }
     return cursor>=total;
 }
