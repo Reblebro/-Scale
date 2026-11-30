@@ -276,13 +276,20 @@ class Game {
     void openWorkshop(Workshop mode,std::optional<Cell> position={});
     bool visibleRecipe(int index) const;
     double housePower(Cell position) const;
-    Mesh bench,benchDistant,rotor,coil,grid,fixture,lampGlow,selectedBox,shaftMesh;
+    Mesh bench,benchDistant,rotor,coil,grid,fixture,lampGlow,selectedBox,shaftMesh,inspectionMesh;
     Vec feet{0.5,29,-7.1};
     double yaw=Pi,pitch=-0.16,zoom{},goalZoom{},playTime{},fileTimer{};
     double solarClock=solarcycle::InitialClock;
     mobility::Vertical vertical;
     int precision{},lesson{},recipe{},selected{},picker{},northShopRow{};
     bool grounded{},built{},wired{},crawled{},paused{},crafting{},materials{},electrical{},map{},night{},debug{},northTerminal{};
+    bool commandWheelOpenFlag=false,objectInspection=false,inspectionRifle=false;
+    int commandWheelIndex=0,inspectionMaterial=Stone;
+    double inspectionYaw=.45,inspectionPitch=-.12;
+    bool gyroAimEnabled=false,gyroInspectEnabled=false;
+    double gyroAimSensitivity=.8,gyroInspectSensitivity=.8;
+    bool northTouchCursor=false;
+    float northTouchX=.5f,northTouchY=.5f;
     bool previousJump{},dirtyGrid=true,done{};
     int fieldWidth=1280,fieldHeight=720;
     int usedTurns=0, pickUses=96;
@@ -334,6 +341,10 @@ class Game {
     void reloadRifle();
     void purchaseNorth();
     void drawNorthTerminal(float s);
+    void drawCommandWheel(float s);
+    void drawInspectionHud(float s);
+    void drawInspectionObject();
+    void beginInspection();
     void makeExpeditionModels();
     void makeParentScenery();
     void moveInput(double dt,Vec wish);
@@ -396,8 +407,23 @@ public:
     void setGyroStatus(bool available,bool sampling){
         gyroSensorConnected=available;gyroSensorSampling=sampling;
     }
+    // Contextual inputs have keyboard, mouse and ordinary gamepad fallbacks.
+    bool commandWheelOpen() const{return commandWheelOpenFlag;}
+    bool inspectingObject() const{return objectInspection;}
+    bool northTerminalOpen() const{return northTerminal;}
+    bool gyroAimAllowed() const{return gyroAimEnabled && armed && !objectInspection && wantsCapture();}
+    bool gyroInspectionAllowed() const{return gyroInspectEnabled && objectInspection;}
+    double gyroAimGain() const{return gyroAimSensitivity;}
+    double gyroInspectGain() const{return gyroInspectSensitivity;}
+    void openCommandWheel();
+    void selectCommandWheel(int index);
+    void executeCommandWheel();
+    void cancelCommandWheel(){commandWheelOpenFlag=false;}
+    void rotateInspection(double dx,double dy);
+    void applyGyroAim(double yawDelta,double pitchDelta);
+    void setNorthTouchCursor(bool down,float x,float y);
     bool remapping() const {return bindingCapture;}
-    bool navigating() const {return paused || inventory || crafting || materials || electrical || map || machineConsole || northTerminal;}
+    bool navigating() const {return paused || inventory || crafting || materials || electrical || map || machineConsole || northTerminal || commandWheelOpenFlag || objectInspection;}
     void bindInput(int physical);
     void settingsClick(float x,float y,int width,int height);
     void menuHover(float x,float y){menuMouseX=x;menuMouseY=y;}
@@ -425,7 +451,7 @@ public:
     void previewModern(const std::filesystem::path& path);
     void previewGraphics(const std::filesystem::path& path);
     void verifySession(const std::filesystem::path& data);
-    bool wantsCapture() const {return !paused && !inventory && !crafting && !materials && !electrical && !map && !machineConsole && !done;}
+    bool wantsCapture() const {return !paused && !inventory && !crafting && !materials && !electrical && !map && !machineConsole && !northTerminal && !commandWheelOpenFlag && !objectInspection && !done;}
     bool finished() const {return done;}
     void enableWorldPicker(std::string title){worldTitle=std::move(title);}
     bool requestsWorldPicker() const {return pickWorld;}
