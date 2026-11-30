@@ -67,6 +67,13 @@ class RaisedMenuFocusTests(unittest.TestCase):
         self.assertIn("controller.axis(0),controller.axis(1)",main)
         self.assertIn("case gamepad::MenuDirection::Up:menuKey(platform::Up);",main)
 
+    def test_two_column_material_palette_starts_on_whole_rows(self):
+        game=read("src/game.cpp")
+        geometry=read("src/menu-hit-test.hpp")
+        self.assertIn("inline int paletteFirst(int selected,int count)",geometry)
+        self.assertEqual(game.count("menuui::paletteFirst(picker,int(buildPalette.size()))"),2)
+        self.assertNotIn("int(buildPalette.size())-11",game)
+
     def test_crafting_and_material_buttons_are_clickable(self):
         game=read("src/game.cpp")
         geometry=read("src/menu-hit-test.hpp")
