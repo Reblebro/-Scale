@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform.hpp"
+#include "gamepad-bindings.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -9,7 +10,11 @@
 // Touch-surface gestures are tracked independently from the physical button 20.
 class Controller {
     SDL_GameController* pad{};
+    gamepad::Bindings defaults{},*mapping=&defaults;
     std::array<bool,18> previous{},current{},blockedGameplay{};
+    // 0..20 = SDL buttons; 21/22 = LT/RT digital threshold crossings.
+    std::array<bool,23> rawPrevious{},rawCurrent{};
+    bool captureActive=false,captureNeutral=false;
     enum class Mode { Idle, One, Two, Locked };
     enum class DualMode { Undecided, Scrub };
     Mode mode=Mode::Idle;
@@ -189,6 +194,14 @@ public:
     ~Controller(){disableGyro();if(pad)SDL_GameControllerClose(pad);}
     Controller(const Controller&)=delete;
     Controller& operator=(const Controller&)=delete;
+    void useBindings(gamepad::Bindings& active){
+        mapping=&active;
+        previous.fill(false);current.fill(false);
+        blockedGameplay.fill(false);
+        rawPrevious.fill(false);rawCurrent.fill(false);
+        captureActive=captureNeutral=false;
+        scope=Scope::None;
+    }
     void reconnect(){
         if(pad && SDL_GameControllerGetAttached(pad)){
             // SDL remap notifications may expose/hide the gyro without a
@@ -203,6 +216,8 @@ public:
         disableGyro();
         if(pad)SDL_GameControllerClose(pad);
         pad=open();discoverGyro();previous.fill(false);current.fill(false);
+        rawPrevious.fill(false);rawCurrent.fill(false);
+        captureActive=captureNeutral=false;
         blockedGameplay.fill(false);resetTouch(true);
         // A new controller can connect with a button already held. Treat
         // its first sample as the baseline, never as a new button press.
@@ -251,14 +266,24 @@ public:
         if(!frameStarted)beginFrame(); // Keep standalone tests and callers safe.
         frameStarted=false;
         previous=current;current.fill(false);
+        rawPrevious=rawCurrent;rawCurrent.fill(false);
         // Passive sensor capture, independent of and unused by gameplay actions.
         sampleGyro(focused);
         if(!pad || !focused || !SDL_GameControllerGetAttached(pad)){
             resetTouch(true);scope=Scope::None;
             releaseEventAwaitingPolledState=false;return;}
-        for(int i=0;i<15;++i)current[i]=SDL_GameControllerGetButton(pad,i)!=0;
-        current[Aim]=axis(4)>.28;current[Fire]=axis(5)>.28;
-        current[Touchpad]=SDL_GameControllerGetButton(pad,20)!=0;
+        for(int i=0;i<15;++i)rawCurrent[i]=SDL_GameControllerGetButton(pad,i)!=0;
+        rawCurrent[20]=SDL_GameControllerGetButton(pad,20)!=0;
+        rawCurrent[21]=axis(4)>.28;rawCurrent[22]=axis(5)>.28;
+        // Game actions read logical roles, not hard-coded physical buttons.
+        // Start and touchpad click remain dedicated recovery/gesture inputs.
+        for(const auto& action:gamepad::actions){
+            const int code=mapping->physical(action.role);
+            const int raw=code==gamepad::TriggerLeft?21:
+                          code==gamepad::TriggerRight?22:code;
+            current[action.role]=raw>=0 && raw<int(rawCurrent.size()) &&
+                                 rawCurrent[raw];
+        }
         const Scope next=gameplay?Scope::Gameplay:menus?Scope::Menu:Scope::None;
         if(next!=scope){
             resetTouch(true);
@@ -284,6 +309,37 @@ public:
         }
         if(touchCount==0 && !current[Touchpad])suppressClick=false;
         if(!current[Touchpad])releaseEventAwaitingPolledState=false;
+    }
+    // Capture arms only after all buttons/triggers have been released.
+    // Pressing A to begin capture cannot bind A by accident.
+    int capturePhysical(bool active){
+        if(!active || !connected()){
+            captureActive=captureNeutral=false;
+            return -1;
+        }
+        if(!captureActive){
+            captureActive=true;captureNeutral=false;
+            return -1;
+        }
+        bool neutral=true;
+        for(int code=0;code<int(rawCurrent.size());++code)
+            if(gamepad::validPhysical(code==21?gamepad::TriggerLeft:
+                                       code==22?gamepad::TriggerRight:code) &&
+               rawCurrent[code])neutral=false;
+        if(!captureNeutral){
+            if(neutral)captureNeutral=true;
+            return -1;
+        }
+        for(int code=0;code<int(rawCurrent.size());++code){
+            const int physical=code==21?gamepad::TriggerLeft:
+                               code==22?gamepad::TriggerRight:code;
+            if(gamepad::validPhysical(physical) &&
+               rawCurrent[code] && !rawPrevious[code]){
+                captureActive=captureNeutral=false;
+                return physical;
+            }
+        }
+        return -1;
     }
     bool held(Button button) const{return current[button];}
     bool gameplayHeld(Button button) const{
