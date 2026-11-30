@@ -1080,14 +1080,21 @@ void Game::key(int key) {
         if(key==Tab){inventory=false;return;}
         // Controller arrows and keyboard arrows browse actual owned items;
         // empty slots are never focus targets.
-        int owned=0;
-        for(int id=1;id<ItemLimit;++id)if(bag[id]>0)++owned;
-        if(owned>0){
-            inventoryFocus=std::clamp(inventoryFocus,0,owned-1);
+        std::vector<int> owned;
+        for(int id=1;id<ItemLimit;++id)if(bag[id]>0)owned.push_back(id);
+        if(!owned.empty()){
+            inventoryFocus=std::clamp(inventoryFocus,0,int(owned.size())-1);
             if(key==Up)inventoryFocus=std::max(0,inventoryFocus-1);
-            if(key==Down)inventoryFocus=std::min(owned-1,inventoryFocus+1);
+            if(key==Down)inventoryFocus=std::min(int(owned.size())-1,inventoryFocus+1);
             if(key==Left)inventoryFocus=std::max(0,inventoryFocus-16);
-            if(key==Right)inventoryFocus=std::min(owned-1,inventoryFocus+16);
+            if(key==Right)inventoryFocus=std::min(int(owned.size())-1,inventoryFocus+16);
+            if(key==Enter || key==Space){
+                const int id=owned[std::size_t(inventoryFocus)];
+                if(std::find(placement.begin(),placement.end(),id)!=placement.end()){
+                    selectMaterial(id);
+                    inventory=false;
+                }else message("This item is stored but cannot be placed");
+            }
         }
         return;
     }
@@ -1176,7 +1183,20 @@ void Game::key(int key) {
         collect(true);
         if(before!=(level<0?world.revision():layer(family,level).blocks().revision()))noticeWitness(point);
     }
-    if(key==Tab)inventory=true;
+    if(key==Tab){
+        inventory=true;
+        inventoryFocus=0;
+        const int equipped=placement[selected];
+        for(int id=1;id<ItemLimit;++id){
+            if(bag[id]>0){
+                if(id==equipped)break;
+                ++inventoryFocus;
+            }
+        }
+        int count=0;
+        for(int id=1;id<ItemLimit;++id)if(bag[id]>0)++count;
+        inventoryFocus=count>0?std::clamp(inventoryFocus,0,count-1):0;
+    }
     if(key==G)rollLoot();
     // Keyboard players must also be able to reload the new rifle magazine.
     // Unarmed R retains its existing generator and machine-control action.
@@ -2623,7 +2643,7 @@ void Game::drawHud(){
             renderer.text(x+25*s,y+h-32*s,
                 "L STICK / D-PAD  Browse    PAGE "+std::to_string(first/perPage+1)+
                 " / "+std::to_string((owned.size()+perPage-1)/perPage)+
-                "    TAB / B  Back",menuMuted,.70f*s);
+                "    A / ENTER Select  |  TAB / B Back",menuMuted,.70f*s);
         }
     }
     if(statusTime>0 && !crafting && !materials && !machineConsole){
@@ -2761,6 +2781,26 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         }
         return;
     }
+    if(inventory && !settingsPage){
+        const float w=656*s,h=515*s,x=(width-w)*.5f,y=(height-h)*.5f;
+        std::vector<int> owned;
+        for(int id=1;id<ItemLimit;++id)if(bag[id]>0)owned.push_back(id);
+        if(owned.empty())return;
+        const int focus=std::clamp(inventoryFocus,0,int(owned.size())-1);
+        const int first=(focus/48)*48;
+        for(int index=first;index<std::min(first+48,int(owned.size()));++index){
+            const int offset=index-first;
+            const float xx=x+(23+(offset/16)*208)*s;
+            const float yy=y+(63+(offset%16)*25)*s;
+            if(!hit(xx,yy,197*s,23*s))continue;
+            // First click focuses; clicking the already focused item selects
+            // it just like A/Enter. This prevents accidental item switches.
+            if(inventoryFocus==index)key(platform::Enter);
+            else inventoryFocus=index;
+            return;
+        }
+        return;
+    }
     if(!settingsPage)return;
     const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?468:settingsPage==3?570:550)*s;
     const float x=(width-w)/2,y=(height-h)/2;
@@ -2804,8 +2844,10 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
     }else{
         const int first=std::clamp(gamepadRow-5,0,int(gamepad::actions.size())-12);
         gamepadRow=std::min(int(gamepad::actions.size())-1,first+offset);
-        if(!gamepad::reserved(gamepad::actions[gamepadRow].role))
-            gamepadBindingCapture=true;
+        if(!gamepad::reserved(gamepad::actions[gamepadRow].role)){
+            if(gamepadConnected)gamepadBindingCapture=true;
+            else message("Connect a controller to remap");
+        }
     }
 }
 void Game::menuScroll(int steps){
