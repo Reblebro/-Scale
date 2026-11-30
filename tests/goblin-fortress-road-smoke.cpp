@@ -37,6 +37,28 @@ int main(){
                     assert(Territories::villageMaterial(village,x,y,z)==Air);
         }
     }
+    // Roads only begin when both their own capital and linked outpost
+    // have completed their physical foundations, regardless of build order.
+    constexpr std::array<int,Territories::VillageCount> construction{
+        2,1,0, 5,4,3, 8,7,6, 11,10,9
+    };
+    for(int road=0;road<8;++road){
+        assert(!Territories::readyRoad(road,construction,2));
+        assert(Territories::readyRoad(road,construction,12));
+        const int village=Territories::roadVillage(road);
+        const int capital=Territories::faction(village)*Territories::VillagesPerFaction;
+        int villageSeen=-1,capitalSeen=-1;
+        for(int i=0;i<Territories::VillageCount;++i){
+            if(construction[i]==village)villageSeen=i;
+            if(construction[i]==capital)capitalSeen=i;
+        }
+        const int ready=std::max(villageSeen,capitalSeen)+1;
+        assert(!Territories::readyRoad(road,construction,ready-1));
+        assert(Territories::readyRoad(road,construction,ready));
+        assert(Territories::roadVillage(road)!=capital);
+    }
+    assert(!Territories::readyRoad(-1,construction,12));
+    assert(!Territories::readyRoad(8,construction,12));
     assert(Fortress::material(0,3,16)==Air); // open west portal
     assert(Fortress::material(20,4,33)==Air); // open north portal
     assert(Fortress::material(4,12,4)==Stone); // bastion remains intact
