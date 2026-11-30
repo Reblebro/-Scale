@@ -958,16 +958,19 @@ int main(int argc,char* argv[]) {
                     controls.ahead=int(held(W))-held(S);controls.across=int(held(D))-held(A);
                     controls.rise=int(held(Space)&&!keys[RAlt])-held(Q);
                     controls.crouch=held(Shift);controls.jump=held(Space)&&!keys[RAlt];
-                    // Brisk input is a press latch, computed after analog movement.
-                    controls.aim=held(input::Secondary) || controller.held(Pad::Aim);
-                    controls.fire=held(input::Primary) || controller.held(Pad::Fire);
+                    // Menu confirmation, reconnection and focus restoration
+                    // must not leak held gamepad actions into gameplay.
+                    // Movement sticks remain analog; gameplay buttons wait
+                    // for a release if held when the context was entered.
+                    controls.aim=held(input::Secondary) || controller.gameplayHeld(Pad::Aim);
+                    controls.fire=held(input::Primary) || controller.gameplayHeld(Pad::Fire);
                     controls.ahead=std::clamp(controls.ahead-controller.axis(1),-1.0,1.0);
                     controls.across=std::clamp(controls.across+controller.axis(0),-1.0,1.0);
-                    controls.crouch|=controller.held(Pad::Crouch);
-                    controls.brisk=sprint.update(held(Control) || controller.held(Pad::Sprint),
+                    controls.crouch|=controller.gameplayHeld(Pad::Crouch);
+                    controls.brisk=sprint.update(held(Control) || controller.gameplayHeld(Pad::Sprint),
                         std::hypot(controls.ahead,controls.across),true,dt);
-                    controls.jump|=controller.held(Pad::Jump);
-                    if(controller.held(Pad::Jump))controls.rise=1;
+                    controls.jump|=controller.gameplayHeld(Pad::Jump);
+                    if(controller.gameplayHeld(Pad::Jump))controls.rise=1;
                     const double x=controller.axis(2),y=controller.axis(3);
                     if(x!=0 || y!=0)game->look(x*dt*740,y*dt*650,true);
                 }
