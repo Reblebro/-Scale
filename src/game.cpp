@@ -2891,6 +2891,18 @@ void Game::menuScroll(int steps){
         if(controlTab==0)
             bindingRow=std::clamp(bindingRow-steps*3,0,int(input::actions.size())-1);
         else gamepadRow=std::clamp(gamepadRow-steps*3,0,int(gamepad::actions.size())-1);
+    }else if(inventory){
+        int count=0;
+        for(int id=1;id<ItemLimit;++id)if(bag[id]>0)++count;
+        if(count>0)inventoryFocus=std::clamp(inventoryFocus-steps*3,0,count-1);
+    }else if(crafting){
+        // Reuse the exact visible-recipe navigation rules used by arrows.
+        for(int i=0;i<std::min(std::abs(steps)*2,10);++i)
+            key(steps>0?platform::Up:platform::Down);
+    }else if(materials){
+        picker=std::clamp(picker-steps*2,0,int(buildPalette.size())-1);
+    }else if(northTerminal){
+        northShopRow=std::clamp(northShopRow-steps,0,3);
     }
 }
 
