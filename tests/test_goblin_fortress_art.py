@@ -45,7 +45,21 @@ class FortressArtTests(unittest.TestCase):
         self.assertIn('maxScanned(maxEdits*4)',self.structure)
         self.assertIn('ConstructionBudget budget(maxCells);',self.generator)
         self.assertIn('while(cursor<total && budget.hasCapacity())',self.generator)
-        self.assertIn('budget.visit(needsEdit);',self.generator)
+        self.assertIn('budget.visit(needed);',self.generator)
+
+    def test_foundations_resume_within_the_real_edit_budget(self):
+        # Legacy footing() could make 96 uncounted writes from one cell.
+        village=self.generator.split('bool Territories::installVillageSlice(',1)[1].split('bool Territories::installRoadSlice(',1)[0]
+        road=self.generator.split('bool Territories::installRoadSlice(',1)[1].split('void Territories::install(',1)[0]
+        for builder in (village,road):
+            self.assertIn('ConstructionBudget budget(maxCells);',builder)
+            self.assertIn('budget.visit(true);',builder)
+            self.assertIn('while(cursor<total && budget.hasCapacity())',builder)
+            self.assertNotIn('footing(world,',builder)
+        self.assertIn('constexpr std::size_t phases=98;',village)
+        self.assertIn('constexpr std::size_t phases=200;',road)
+        self.assertIn('cursor=sample*phases+96;',road)
+        self.assertIn('cursor=sample*phases+196;',road)
 
     def test_ready_roads_share_build_budget_in_every_batch(self):
         begin=self.art.index('void Game::updateMicroDistrict()')
