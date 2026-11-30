@@ -67,6 +67,20 @@ class RaisedMenuFocusTests(unittest.TestCase):
         self.assertIn("controller.axis(0),controller.axis(1)",main)
         self.assertIn("case gamepad::MenuDirection::Up:menuKey(platform::Up);",main)
 
+    def test_crafting_and_material_buttons_are_clickable(self):
+        game=read("src/game.cpp")
+        geometry=read("src/menu-hit-test.hpp")
+        self.assertIn("inline Rect craftRow(int visibleRow,int width,int height)",geometry)
+        self.assertIn("inline Rect materialTile(int visibleIndex,int width,int height)",geometry)
+        self.assertIn("menuui::craftRow(rowIndex,fieldWidth,fieldHeight)",game)
+        self.assertIn("menuui::materialTile(row,fieldWidth,fieldHeight)",game)
+        self.assertIn("menuui::craftRow(row,width,height).contains(mouseX,mouseY)",game)
+        self.assertIn("menuui::materialTile(index-first,width,height).contains(mouseX,mouseY)",game)
+        self.assertIn("if(chosen==recipe)craft();",game)
+        self.assertIn("else recipe=chosen;",game)
+        self.assertIn("if(index==picker){",game)
+        self.assertIn("selectMaterial(buildPalette[std::size_t(index)]);",game)
+
     def test_inventory_selection_is_actionable_and_mouse_matches_focus(self):
         game=read("src/game.cpp")
         menu=read("src/menu-hit-test.hpp")
