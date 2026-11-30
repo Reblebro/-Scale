@@ -113,6 +113,26 @@ void Game::makeFortressDetails(){
             inset({double(i)-.05,8.0,z-.02},{double(i)+.12,8.87,z+.43},Steel,iron);
         }
     }
+    // Taller Nordic curtain wall relief follows the actual 14-leaf
+    // ramparts; variation comes from shared vertex colors, not per-clan
+    // duplicated meshes or additional fine-world edits.
+    for(int y=10;y<=14;y+=2){
+        for(int x=2;x<settlement::Fortress::width-2;x+=4){
+            const Color dye=(x+y)%8?Color{.44f,.45f,.43f}:Color{.58f,.57f,.51f};
+            for(double z:{-.20,double(settlement::Fortress::depth)-.80})
+                stone.box({double(x),double(y)+.03,z},
+                          {double(x)+3.70,double(y)+.38,z+.22},Stone,dye);
+        }
+        for(int z=2;z<settlement::Fortress::depth-2;z+=4){
+            for(double x:{-.20,double(settlement::Fortress::width)-.80})
+                stone.box({x,double(y)+.03,double(z)},
+                          {x+.22,double(y)+.38,double(z)+3.70},Stone,masonry);
+        }
+    }
+    for(int x=3;x<settlement::Fortress::width-2;x+=4)
+        for(double z:{-.35,double(settlement::Fortress::depth)-.65})
+            stone.box({double(x)-.34,14.74,z-.16},
+                      {double(x)+.34,15.26,z+.16},Stone,masonry);
     // The entrance has a visible keystone arch rather than a horizontal
     // beam. Side pilasters carry bronze reinforced capitals.
     for(int z:{12,21}){
@@ -137,13 +157,13 @@ void Game::makeFortressDetails(){
       for(double z:{4.,double(settlement::Fortress::depth-5)}){
         for(int j=0;j<8;j++){
             const double a=j*Pi/4, b=(j+1)*Pi/4;
-            Vec u{x+4.8*std::cos(a),12.25,z+4.8*std::sin(a)};
-            Vec v{x+4.8*std::cos(b),12.25,z+4.8*std::sin(b)};
+            Vec u{x+4.8*std::cos(a),16.25,z+4.8*std::sin(a)};
+            Vec v{x+4.8*std::cos(b),16.25,z+4.8*std::sin(b)};
             stone.tube(u,v,.23,BrassTexture,iron,7);
         }
         stone.stone({x,14.2,z},.42,BrassTexture,bronze,5,9);
-        stone.tube({x,14.2,z},{x,15.3,z},.12,Steel,iron,8);
-        stone.stone({x,15.42,z},.23,Quartz,{.65f,.68f,.70f},4,8);
+        stone.tube({x,18.2,z},{x,19.3,z},.12,Steel,iron,8);
+        stone.stone({x,19.42,z},.23,Quartz,{.65f,.68f,.70f},4,8);
       }
     // Carved bastion doorway lintels visibly mark the new REAL inner gates.
     // Every cap sits at y>=4 on solid turret masonry, so no decoration
@@ -164,10 +184,10 @@ void Game::makeFortressDetails(){
     bastionCap({36.53,4.04,23.84},{37.47,4.42,24.12},{37.0,4.51,23.80});
     // Leaded glass windows and warm metal framing on the keep.
     for(int z:{13,21}){
-        stone.box({35.82,4.3,double(z)-.44},{36.0,7.3,double(z)+.44},Lamp,{.40f,.26f,.13f});
-        for(int y=5;y<=7;y++)stone.tube({36.03,double(y),double(z)-.4},
+        stone.box({35.82,7.3,double(z)-.44},{36.0,10.3,double(z)+.44},Lamp,{.40f,.26f,.13f});
+        for(int y=8;y<=10;y++)stone.tube({36.03,double(y),double(z)-.4},
                         {36.03,double(y),double(z)+.4},.055,BrassTexture,bronze,6);
-        stone.tube({36.04,4.3,double(z)},{36.04,7.3,double(z)},.06,BrassTexture,bronze,6);
+        stone.tube({36.04,7.3,double(z)},{36.04,10.3,double(z)},.06,BrassTexture,bronze,6);
     }
     // A tiered slate-and-timber keep roof follows the *real* structural
     // roof blocks at y=12,13,14. The previous free-floating flat shingles
@@ -178,7 +198,7 @@ void Game::makeFortressDetails(){
         const int left=27+layer,right=34-layer;
         const int front=layer==2?13:10+layer;
         const int back=layer==2?21:24-layer;
-        const double top=13.10+layer;
+        const double top=17.10+layer;
         for(int z=front;z<=back;z+=2)
             for(int x=left;x<=right;x+=2){
                 const bool light=((x*17+z*29+layer*11)&3)==0;
@@ -198,26 +218,26 @@ void Game::makeFortressDetails(){
         }
     }
     for(int z=13;z<=21;z+=4){
-        stone.box({29.08,15.23,double(z)-.08},
-                  {32.88,15.43,double(std::min(z+4,22))},
+        stone.box({29.08,19.23,double(z)-.08},
+                  {32.88,19.43,double(std::min(z+4,22))},
                   RoofingTexture,slate);
-        stone.stone({31.0,15.53,double(z)},.15,
+        stone.stone({31.0,19.53,double(z)},.15,
                     BrassTexture,roofCopper,4,7);
     }
     // Great roof struts and a high, visible iron ridge standard.
     for(double z:{11.,17.,23.}){
         for(double x:{26.25,35.75}){
-            stone.tube({x,10.2,z},{x,12.92,z},.13,Timber,beam,8);
-            stone.box({x-.27,12.72,z-.33},{x+.27,12.98,z+.33},
+            stone.tube({x,14.2,z},{x,16.92,z},.13,Timber,beam,8);
+            stone.box({x-.27,16.72,z-.33},{x+.27,16.98,z+.33},
                       Stone,{.42f,.42f,.40f});
         }
     }
-    stone.tube({31.0,15.44,17.},{31.0,18.2,17.},.12,Steel,iron,8);
-    stone.stone({31.,18.29,17.},.32,Quartz,{.55f,.46f,.30f},5,8);
-    stone.tube({31.,17.78,17.},{33.2,17.78,17.},.055,
+    stone.tube({31.0,19.44,17.},{31.0,22.2,17.},.12,Steel,iron,8);
+    stone.stone({31.,22.29,17.},.32,Quartz,{.55f,.46f,.30f},5,8);
+    stone.tube({31.,21.78,17.},{33.2,21.78,17.},.055,
                BrassTexture,roofCopper,8);
-    stone.quad({31.18,17.72,17.},{33.1,17.70,17.},
-               {32.47,15.96,17.},{31.20,16.13,17.},
+    stone.quad({31.18,21.72,17.},{33.1,21.70,17.},
+               {32.47,19.96,17.},{31.20,20.13,17.},
                ClothTexture,{.39f,.12f,.09f});
     // North gate is as important a landmark as the west entrance. Align
     // its visible stone voussoirs above the physical six-cell-high gap.
@@ -269,16 +289,16 @@ void Game::makeFortressDetails(){
                                       Color{.32f,.22f,.14f};
         const Color cornice{.55f,.44f,.30f};
         // The eaves sit ON the full y=6 physical roof, not in midair.
-        stone.box({x-.24,6.08,z-.24},{x+w+.24,6.29,z+d+.24},
+        stone.box({x-.24,9.08,z-.24},{x+w+.24,9.29,z+d+.24},
                   RoofingTexture,roof);
-        stone.box({x+.76,7.04,z+.74},{x+w-.76,7.25,z+d-.74},
+        stone.box({x+.76,10.04,z+.74},{x+w-.76,10.25,z+d-.74},
                   RoofingTexture,roof);
-        stone.tube({x+double(house.width/2)+.5,8.12,z+1.6},
-                   {x+double(house.width/2)+.5,8.12,z+d-1.6},
+        stone.tube({x+double(house.width/2)+.5,11.12,z+1.6},
+                   {x+double(house.width/2)+.5,11.12,z+d-1.6},
                    .19,BrassTexture,cornice,8);
         for(double cx:{x+.15,x+w-.15})for(double cz:{z+.15,z+d-.15}){
-            stone.tube({cx,1.0,cz},{cx,5.95,cz},.20,Stone,masonry,8);
-            stone.box({cx-.29,5.65,cz-.29},{cx+.29,6.13,cz+.29},
+            stone.tube({cx,1.0,cz},{cx,8.95,cz},.20,Stone,masonry,8);
+            stone.box({cx-.29,8.65,cz-.29},{cx+.29,9.13,cz+.29},
                       BrassTexture,bronze);
         }
         const double front=house.doorNorth?z+d-.65:z-.35;
@@ -291,10 +311,10 @@ void Game::makeFortressDetails(){
                        .07,Timber,wood,7);
         // The forge's chimney is anchored to roof cells at (x+w-2,z+2).
         if(house.forge){
-            stone.box({x+w-2.17,8.03,z+1.79},
-                      {x+w-1.83,10.35,z+2.21},Stone,masonry);
-            stone.box({x+w-2.32,10.19,z+1.67},
-                      {x+w-1.68,10.46,z+2.33},BrassTexture,iron);
+            stone.box({x+w-2.17,11.03,z+1.79},
+                      {x+w-1.83,14.35,z+2.21},Stone,masonry);
+            stone.box({x+w-2.32,14.19,z+1.67},
+                      {x+w-1.68,14.46,z+2.33},BrassTexture,iron);
         }
     }
     // Permanent cobbled market: cloth roofs, timber bracing and occupied
@@ -310,21 +330,21 @@ void Game::makeFortressDetails(){
         // A real four-post timber frame supports the layered roof.
         for(double px:{sx+.25,sx+sw-.25})
             for(double pz:{sz+.25,sz+sd-.25}){
-                stone.tube({px,1.03,pz},{px,4.23,pz},.14,Timber,wood,7);
-                stone.box({px-.22,3.95,pz-.22},{px+.22,4.30,pz+.22},
+                stone.tube({px,1.03,pz},{px,5.23,pz},.14,Timber,wood,7);
+                stone.box({px-.22,4.95,pz-.22},{px+.22,5.30,pz+.22},
                           BrassTexture,bronze);
             }
-        stone.box({sx-.18,4.05,sz-.21},{sx+sw+.18,4.27,sz+sd+.21},
+        stone.box({sx-.18,5.05,sz-.21},{sx+sw+.18,5.27,sz+sd+.21},
                   RoofingTexture,awning);
-        stone.box({sx+sw/2.-.33,5.03,sz+.30},
-                  {sx+sw/2.+.33,5.20,sz+sd-.30},
+        stone.box({sx+sw/2.-.33,6.03,sz+.30},
+                  {sx+sw/2.+.33,6.20,sz+sd-.30},
                   RoofingTexture,{.52f,.37f,.21f});
         // The striped fringe hangs above a 3-cell-high pedestrian passage.
         for(int k=0;k<stall.width;++k){
             const double x=sx+k;
             const Color stripe=k%2?awning:Color{.68f,.54f,.31f};
-            stone.quad({x,4.08,frontZ},{x+1.,4.08,frontZ},
-                       {x+1.,3.55,frontZ+.03},{x,3.55,frontZ+.03},
+            stone.quad({x,5.08,frontZ},{x+1.,5.08,frontZ},
+                       {x+1.,4.55,frontZ+.03},{x,4.55,frontZ+.03},
                        ClothTexture,stripe);
         }
         // A stocked stone counter is anchored to the actual rear row.
