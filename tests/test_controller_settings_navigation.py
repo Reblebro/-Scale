@@ -28,7 +28,7 @@ class ControllerSettingsNavigation(unittest.TestCase):
     def test_button_baseline_after_focus_or_reconnect(self):
         controller=(ROOT/"src/controller.hpp").read_text()
         smoke=(ROOT/"tests/dualsense-gesture-smoke.cpp").read_text()
-        self.assertIn("previous=current;\n        }\n        if(scope==Scope::None)",controller)
+        self.assertIn("previous=current;\n            // Buttons consumed by a menu",controller)
         self.assertIn("scope=Scope::None;\n        sawTouchEvent=",controller)
         self.assertIn("frame(false,true);\n    frame(true,true);",smoke)
         self.assertIn("connected=true;pad.reconnect();\n    buttons[0]=1;",smoke)
