@@ -2399,7 +2399,8 @@ void Game::drawCraft(float s){
         const int i=available[first+rowIndex];
         const auto& r=recipes[i];
         const float row=y+(86+rowIndex*27)*s;
-        if(i==recipe)renderer.rect(x+17*s,row,w-34*s,26*s,{0.40f,0.25f,0.12f,0.93f});
+        const bool selected=i==recipe;
+        raisedMenuButton(renderer,x+17*s,row,w-34*s,26*s,s,selected);
         bool eligible=(r.kiln?bag[Kiln]>0:true) && (workshop==Workshop::House?workshopCell && housePower(*workshopCell)>=0.025:
             prismRecipe(r.makes)?press:machineRecipe(r.makes)?crafterInRange:atCamp);
         std::string ingredients;
@@ -2408,8 +2409,10 @@ void Game::drawCraft(float s){
             ingredients+=std::to_string(n)+" "+materialName(id);
             eligible=eligible && bag[id]>=std::int64_t(n)*FullBlock;
         }
-        renderer.text(x+26*s,row,r.label,i==recipe?goldInk:menuInk,0.88f*s);
-        renderer.text(x+330*s,row+2*s,ingredients,i==recipe?creamInk:eligible?menuInk:menuMuted,0.67f*s);
+        const float lift=liftedTextY(selected,s);
+        renderer.text(x+32*s,row+lift,r.label,selected?creamInk:menuInk,0.86f*s);
+        renderer.text(x+330*s,row+2*s+lift,ingredients,
+                      selected?goldInk:eligible?menuInk:menuMuted,0.67f*s);
     }
     renderer.line(x+20*s,y+h-50*s,w-40*s,1,rule);
     renderer.text(x+25*s,y+h-39*s,"ENTER  Craft        ESC  Close",menuInk,0.82f*s);
@@ -2430,9 +2433,13 @@ void Game::drawMaterials(float s){
         const int row=i-first;
         const float xx=x+(21+(row%2)*277)*s,yy=y+(87+(row/2)*36)*s;
         const int id=buildPalette[i];
-        if(i==picker)renderer.rect(xx,yy,262*s,31*s,{0.44f,0.28f,0.14f,0.91f});
-        renderer.text(xx+9*s,yy+2*s,materialName(id),i==picker?goldInk:menuInk,0.84f*s);
-        renderer.text(xx+180*s,yy+2*s,amount(bag[id]),i==picker?creamInk:bag[id]?menuInk:menuMuted,0.78f*s);
+        const bool selected=i==picker;
+        raisedMenuButton(renderer,xx,yy,262*s,31*s,s,selected);
+        const float lift=liftedTextY(selected,s);
+        renderer.text(xx+16*s,yy+2*s+lift,materialName(id),
+                      selected?creamInk:menuInk,0.84f*s);
+        renderer.text(xx+180*s,yy+2*s+lift,amount(bag[id]),
+                      selected?goldInk:bag[id]?menuInk:menuMuted,0.78f*s);
     }
     renderer.line(x+21*s,y+h-49*s,w-42*s,1,rule);
     renderer.text(x+21*s,y+h-39*s,"ARROWS  Move      ENTER  Select      H / ESC  Close",menuMuted,0.79f*s);
@@ -2906,9 +2913,10 @@ void Game::drawCommandWheel(float s){
         const double angle=i*Pi/3.;
         const float x=cx+std::cos(angle)*198*s-67*s;
         const float y=cy-std::sin(angle)*132*s-19*s;
-        renderer.rect(x,y,134*s,39*s,i==commandWheelIndex?
-                      Color{.39f,.20f,.59f,.96f}:Color{.10f,.12f,.23f,.91f});
-        renderer.text(x+9*s,y+12*s,labels[i],i==commandWheelIndex?creamInk:menuInk,.78f*s);
+        const bool selected=i==commandWheelIndex;
+        raisedMenuButton(renderer,x,y,134*s,39*s,s,selected);
+        renderer.text(x+18*s,y+12*s+liftedTextY(selected,s),labels[i],
+                      selected?creamInk:menuInk,.78f*s);
     }
     renderer.text(cx-156*s,cy+183*s,
                   commandWheelIndex<0?"CENTER = CANCEL    SLIDE TO SELECT":
@@ -2940,13 +2948,16 @@ void Game::drawNorthTerminal(float s){
     for(int row=0;row<4;++row){
         const float yy=y+(61+row*53)*s;
         const auto offer=northOffer(row,magazineLevel,damageLevel,autoFireEnabled);
-        renderer.rect(x+18*s,yy,w-36*s,48*s,row==northShopRow?
-            Color{.29f,.16f,.38f,.95f}:Color{.10f,.10f,.15f,.88f});
-        renderer.text(x+27*s,yy+3*s,offer.name,row==northShopRow?creamInk:menuInk,.88f*s);
+        const bool selected=row==northShopRow;
+        raisedMenuButton(renderer,x+18*s,yy,w-36*s,48*s,s,selected);
+        const float lift=liftedTextY(selected,s);
+        renderer.text(x+37*s,yy+3*s+lift,offer.name,
+                      selected?creamInk:menuInk,.88f*s);
         const std::string cost=offer.maxed?"MAX / UNLOCKED":
             "Iron "+std::to_string(offer.iron)+"  Copper "+std::to_string(offer.copper)+
             "  Quartz "+std::to_string(offer.quartz);
-        renderer.text(x+27*s,yy+25*s,cost,offer.maxed?mint:menuMuted,.73f*s);
+        renderer.text(x+37*s,yy+25*s+lift,cost,
+                      offer.maxed?mint:selected?goldInk:menuMuted,.73f*s);
     }
     renderer.text(x+25*s,y+276*s,"In inventory: "+std::to_string(bag[Iron]/FullBlock)+" Iron  "+
         std::to_string(bag[Copper]/FullBlock)+" Copper  "+std::to_string(bag[Quartz]/FullBlock)+" Quartz",
