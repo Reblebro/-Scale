@@ -2712,11 +2712,21 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         return;
     }
     if(settingsPage!=2)return;
+    if(hit(x+17*s,y+35*s,275*s,25*s)){controlTab=0;return;}
+    if(hit(x+303*s,y+35*s,275*s,25*s)){controlTab=1;return;}
     if(hit(x+17*s,y+498*s,w-34*s,28*s)){key(platform::Backspace);return;}
     if(!hit(x+15*s,y+62*s,w-30*s,14*28*s))return;
-    const int first=std::clamp(bindingRow-6,0,int(input::actions.size())-14);
-    bindingRow=std::min(int(input::actions.size())-1,first+int((mouseY-y-62*s)/(28*s)));
-    if(input::actions[bindingRow].first!=platform::G)bindingCapture=true;
+    const int offset=int((mouseY-y-62*s)/(28*s));
+    if(controlTab==0){
+        const int first=std::clamp(bindingRow-6,0,int(input::actions.size())-14);
+        bindingRow=std::min(int(input::actions.size())-1,first+offset);
+        if(input::actions[bindingRow].first!=platform::G)bindingCapture=true;
+    }else{
+        const int first=std::clamp(gamepadRow-6,0,int(gamepad::actions.size())-14);
+        gamepadRow=std::min(int(gamepad::actions.size())-1,first+offset);
+        if(!gamepad::reserved(gamepad::actions[gamepadRow].role))
+            gamepadBindingCapture=true;
+    }
 }
 void Game::menuScroll(int steps){
     if(bindingCapture || gamepadBindingCapture || steps==0)return;
@@ -2731,7 +2741,8 @@ void Game::menuScroll(int steps){
 void Game::drawSettings(float s){
     const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?468:settingsPage==3?570:550)*s,x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
     const std::string heading=settingsPage==1?"Settings":settingsPage==3?"Graphics":
-        "Keybinds: "+std::string(input::category(input::actions[bindingRow].first));
+        controlTab==0?"Controls: "+std::string(input::category(input::actions[bindingRow].first)):
+                      "Controls: Gamepad";
     menuFrame(renderer,x,y,w,h,s,heading);
     renderer.text(x+w-124*s,y+13*s,"[ ESC Back ]",menuMuted,0.72f*s);
     if(settingsPage==3){
@@ -2768,7 +2779,7 @@ void Game::drawSettings(float s){
         renderer.text(x+25*s,y+293*s,"Gyro inspection speed  "+number(gyroInspectSensitivity*100,0)+"%  LEFT/RIGHT",menuInk,.86f*s);
         renderer.rect(x+17*s,y+325*s,w-34*s,34*s,
                       settingsRow==7?Color{.52f,.33f,.15f}:Color{.37f,.23f,.13f});
-        renderer.text(x+25*s,y+330*s,"Keybinds                         ENTER",creamInk,.94f*s);
+        renderer.text(x+25*s,y+330*s,"Controls & Button Mapping      ENTER",creamInk,.94f*s);
         renderer.rect(x+17*s,y+364*s,w-34*s,34*s,
                       settingsRow==8?Color{.52f,.33f,.15f}:Color{.37f,.23f,.13f});
         renderer.text(x+25*s,y+369*s,"Graphics                              G",creamInk,.94f*s);
@@ -2782,17 +2793,41 @@ void Game::drawSettings(float s){
             menuMuted,.70f*s);
         return;
     }
-    const int first=std::clamp(bindingRow-6,0,int(input::actions.size())-14);
-    for(int i=first;i<std::min(int(input::actions.size()),first+14);i++){
+    renderer.rect(x+17*s,y+35*s,275*s,24*s,
+                  controlTab==0?Color{.42f,.28f,.16f,.94f}:Color{.12f,.16f,.17f,.94f});
+    renderer.rect(x+303*s,y+35*s,275*s,24*s,
+                  controlTab==1?Color{.42f,.28f,.16f,.94f}:Color{.12f,.16f,.17f,.94f});
+    renderer.text(x+29*s,y+39*s,"KEYBOARD + MOUSE",controlTab==0?creamInk:menuMuted,.80f*s);
+    renderer.text(x+318*s,y+39*s,"GAMEPAD  (TAB to switch)",controlTab==1?creamInk:menuMuted,.78f*s);
+    const int active=controlTab==0?bindingRow:gamepadRow;
+    const int count=controlTab==0?int(input::actions.size()):int(gamepad::actions.size());
+    const int first=std::clamp(active-6,0,count-14);
+    for(int i=first;i<std::min(count,first+14);i++){
         const float row=y+(62+(i-first)*28)*s;
-        const bool selected=i==bindingRow;
+        const bool selected=i==active;
         if(selected)renderer.rect(x+17*s,row,w-34*s,27*s,{0.37f,0.23f,0.13f});
-        renderer.text(x+25*s,row+3*s,input::actions[i].second,selected?goldInk:menuInk,0.86f*s);
-        renderer.text(x+367*s,row+3*s,selected && bindingCapture?"Press a key or button":keyName(input::actions[i].first),
-            selected?creamInk:menuMuted,0.83f*s);
+        if(controlTab==0){
+            renderer.text(x+25*s,row+3*s,input::actions[i].second,
+                          selected?goldInk:menuInk,0.81f*s);
+            renderer.text(x+360*s,row+3*s,selected && bindingCapture?
+                          "Press key / mouse":keyName(input::actions[i].first),
+                          selected?creamInk:menuMuted,0.78f*s);
+        }else{
+            const auto& action=gamepad::actions[i];
+            renderer.text(x+25*s,row+3*s,action.label,selected?goldInk:menuInk,.79f*s);
+            const std::string bound=gamepad::reserved(action.role)?
+                gamepad::physicalName(action.defaultCode)+" [FIXED]":
+                gamepad::physicalName(gamepadBindings->physical(action.role));
+            renderer.text(x+355*s,row+3*s,selected && gamepadBindingCapture?
+                          "Press a gamepad button":bound,
+                          selected?creamInk:menuMuted,.76f*s);
+        }
     }
-    renderer.text(x+25*s,y+470*s,"ENTER / CLICK  Rebind  |  Used keys swap",menuMuted,0.80f*s);
-    renderer.text(x+25*s,y+501*s,"BACKSPACE  Defaults     ESC  Back / cancel",menuMuted,0.80f*s);
+    renderer.text(x+25*s,y+470*s,controlTab==0?
+                  "ENTER / CLICK Rebind   |   Keys swap if occupied":
+                  "ENTER / CLICK Rebind   |   Stick buttons + triggers",
+                  menuMuted,.76f*s);
+    renderer.text(x+25*s,y+501*s,"BACKSPACE Reset this tab   |   ESC Cancel / back",menuMuted,.76f*s);
     if(statusTime>0 && (status=="Could not save controls" || status=="Choose a key or mouse button for a held action" || status=="G is reserved for loot rolls"))renderer.text(x+25*s,y+522*s,status,menuAccent,0.75f*s);
 }
 
