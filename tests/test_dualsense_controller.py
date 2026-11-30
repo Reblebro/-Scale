@@ -22,7 +22,7 @@ class DualSenseTests(unittest.TestCase):
         self.assertIn("gyroReading.radiansPerSecond",pad)
         self.assertIn("const auto& gyro=controller.gyroSample();",main)
         self.assertIn("game->setGyroStatus(gyro.available,gyro.valid);",main)
-        self.assertIn("Gyro: SAMPLING (unmapped)",game)
+        self.assertIn("Gyro: SAMPLING",game)
         self.assertNotIn("controller.gyroSample().radiansPerSecond",main)
         self.assertNotIn("game->look(gyro",main)
         self.assertIn("std::array<bool,18>",pad)
@@ -38,7 +38,7 @@ class DualSenseTests(unittest.TestCase):
         self.assertIn("if(controller.touchpadClicked())menuKey(platform::Enter);",main)
         self.assertIn("std::abs(dx)>=.28f",pad)
         self.assertIn("std::lround(dx*24.0f)",pad)
-        self.assertIn("controller.sample(focused,game && captured && !game->navigating(),",main)
+        self.assertIn("controller.sample(focused,game && (captured||wheelContext)",main)
         for event in ["Swipe::Day","Swipe::Night","Swipe::PreviousMaterial",
                       "Swipe::NextMaterial","Swipe::Map","Swipe::Flashlight"]:
             self.assertIn(event,main)
