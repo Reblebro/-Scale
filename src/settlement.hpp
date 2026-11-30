@@ -113,6 +113,17 @@ struct Fortress {
     static bool northGate(int x,int z){return z>=depth-2 && x>=17 && x<=23;}
     static bool keep(int x,int z){return x>=25 && x<=36 && z>=8 && z<=26;}
     static bool door(int x,int z){return x<=26 && z>=15 && z<=19;}
+    // Each bastion has a hollow guardroom and a five-cell masonry shell.
+    // Open ONLY inward-facing three-leaf passages: two southern entries,
+    // the northwest stair corridor, northeast entry, and doors into the
+    // previously isolated east watch alley behind the keep.
+    // None of these cuts reach either outer defensive wall.
+    static constexpr bool bastionDoor(int x,int z){
+        return (z==4 && ((x>=7&&x<=9)||(x>=30&&x<=32))) ||
+               (z==29 && x>=30&&x<=32) ||
+               (x==4 && z>=24&&z<=26) ||
+               (x==37 && ((z>=7&&z<=9)||(z>=24&&z<=26)));
+    }
     static bool turret(int x,int z){
         for(int cx:{4,width-5})for(int cz:{4,depth-5}){
             const int dx=std::abs(x-cx),dz=std::abs(z-cz);
@@ -217,6 +228,9 @@ struct Fortress {
         // Heavy octagonal corner bastions: hollow interiors, stepped caps,
         // crenellated upper rings and narrow defensive arrow slits.
         if(turret(x,z)){
+            // No ghost guardrooms: openings are actual Air matter, not
+            // decorative decals pretending a solid wall is a doorway.
+            if(y>=1 && y<=3 && bastionDoor(x,z))return Air;
             const int dx=std::min(std::abs(x-4),std::abs(x-(width-5)));
             const int dz=std::min(std::abs(z-4),std::abs(z-(depth-5)));
             const bool ring=(dx>=3||dz>=3||dx+dz>=6);
