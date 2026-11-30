@@ -327,19 +327,14 @@ void Game::updateMicroDistrict(){
     // Eight road jobs have independent cursors. A nearby pair of finished
     // settlements can connect now rather than waiting for all twelve forts.
     // Each update still budgets at most 80 individual construction cells.
-    const auto builtSite=[&](int village){
-        const auto end=territoryOrder.begin()+std::min(stage,settlement::Territories::VillageCount);
-        return std::find(territoryOrder.begin(),end,village)!=end;
-    };
     for(int batch=0;batch<10;batch++){
         if(stage<settlement::Territories::VillageCount){
             int villageCells=8;
             if(batch==0){
                 for(int road=0;road<8;++road){
                     if(territoryRoadDone[road])continue;
-                    const int village=(road/2)*settlement::Territories::VillagesPerFaction+1+road%2;
-                    const int capital=(road/2)*settlement::Territories::VillagesPerFaction;
-                    if(!builtSite(capital) || !builtSite(village))continue;
+                    if(!settlement::Territories::readyRoad(road,territoryOrder,stage))continue;
+                    const int village=settlement::Territories::roadVillage(road);
                     territoryRoadDone[road]=settlement::Territories::installRoadSlice(
                         world,*world.seed,village,territoryFocus,territoryRoadCursors[road],4);
                     villageCells=4; // Trade four village cells for four road cells.
@@ -351,7 +346,7 @@ void Game::updateMicroDistrict(){
                 territoryBuildCursor,villageCells);
         }else{
             const int road=stage-settlement::Territories::VillageCount;
-            const int village=(road/2)*settlement::Territories::VillagesPerFaction+1+road%2;
+            const int village=settlement::Territories::roadVillage(road);
             done=territoryRoadDone[road] || settlement::Territories::installRoadSlice(
                 world,*world.seed,village,territoryFocus,territoryRoadCursors[road],4);
             territoryRoadDone[road]=done;
