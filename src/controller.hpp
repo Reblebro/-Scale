@@ -161,7 +161,16 @@ public:
     Controller(const Controller&)=delete;
     Controller& operator=(const Controller&)=delete;
     void reconnect(){
-        if(pad && SDL_GameControllerGetAttached(pad))return;
+        if(pad && SDL_GameControllerGetAttached(pad)){
+            // SDL remap notifications may expose/hide the gyro without a
+            // physical disconnect, notably when Steam Input changes profile.
+            const bool available=SDL_GameControllerHasSensor(pad,platform::SensorGyro)!=0;
+            if(available!=gyroReading.available){
+                disableGyro();
+                gyroReading.available=available;
+            }
+            return;
+        }
         disableGyro();
         if(pad)SDL_GameControllerClose(pad);
         pad=open();discoverGyro();previous.fill(false);current.fill(false);resetTouch(true);
