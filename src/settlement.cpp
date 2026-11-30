@@ -57,7 +57,7 @@ void Territories::installVillage(World& world,std::uint64_t seed,int village,Vec
     const bool major=district(village)==0;
     const int w=major?Fortress::width:outpostWidth;
     const int d=major?Fortress::depth:outpostDepth;
-    const int h=major?Fortress::height:13;
+    const int h=major?Fortress::height:outpostHeight;
     for(int z=0;z<d;z++)for(int x=0;x<w;x++)for(int y=-4;y<h;y++){
         const int material=y<0?Stone:major?Fortress::material(x,y,z):villageMaterial(village,x,y,z);
         const Cell pos=start+Cell{x,y,z};
@@ -90,7 +90,7 @@ bool Territories::installVillageSlice(World& world,std::uint64_t seed,int villag
     const bool major=district(village)==0;
     const int w=major?Fortress::width:outpostWidth;
     const int d=major?Fortress::depth:outpostDepth;
-    const int h=major?Fortress::height:13;
+    const int h=major?Fortress::height:outpostHeight;
     const std::size_t rows=std::size_t(h+4);
     // Each column starts at y=-4 and can require up to 96 support edits.
     // Keep the support depth in the *per-village* cursor instead of doing
