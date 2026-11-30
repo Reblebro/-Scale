@@ -2465,7 +2465,7 @@ void Game::drawMaterials(float s){
     const float w=590*s,h=407*s,x=(fieldWidth-w)*0.5f,y=(fieldHeight-h)*0.5f;
     menuFrame(renderer,x,y,w,h,s,"Build Materials");
     renderer.text(x+21*s,y+50*s,"One resource places one cube at your current scale.",menuInk,0.81f*s);
-    const int first=std::clamp((picker/2-3)*2,0,int(buildPalette.size())-11);
+    const int first=menuui::paletteFirst(picker,int(buildPalette.size()));
     for(int i=first;i<std::min(first+12,int(buildPalette.size()));i++){
         const int row=i-first;
         const auto tile=menuui::materialTile(row,fieldWidth,fieldHeight);
@@ -2798,7 +2798,7 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         return;
     }
     if(materials && !settingsPage){
-        const int first=std::clamp((picker/2-3)*2,0,int(buildPalette.size())-11);
+        const int first=menuui::paletteFirst(picker,int(buildPalette.size()));
         for(int index=first;index<std::min(first+12,int(buildPalette.size()));++index){
             if(!menuui::materialTile(index-first,width,height).contains(mouseX,mouseY))
                 continue;
