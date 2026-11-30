@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <queue>
+#include <utility>
 
 // Header-only deterministic geometry check, safe on Linux and Windows.
 int main(){
@@ -42,6 +44,68 @@ int main(){
                 for(int y=1;y<=4;++y)
                     assert(Territories::villageMaterial(village,x,y,z)==Air);
         }
+    }
+    // Bastion guardrooms and the eastern watch alley used to be isolated:
+    // each had a physical roof, but no opening through its five-cell shell.
+    // Verify *all* walkable courtyard cells share one connected component.
+    static_assert(Fortress::bastionDoor(8,4));
+    static_assert(Fortress::bastionDoor(31,29));
+    static_assert(Fortress::bastionDoor(4,25));
+    static_assert(Fortress::bastionDoor(37,8));
+    static_assert(!Fortress::bastionDoor(0,16));
+    constexpr int cityWidth=Fortress::width, cityDepth=Fortress::depth;
+    std::array<std::array<bool,cityDepth>,cityWidth> reached{};
+    std::queue<std::pair<int,int>> open;
+    assert(Fortress::walkableCityCell(20,17));
+    open.push({20,17});
+    reached[20][17]=true;
+    std::size_t connected=0;
+    while(!open.empty()){
+        const auto [x,z]=open.front();open.pop();
+        ++connected;
+        for(const auto [dx,dz]:{std::pair{1,0},std::pair{-1,0},
+                               std::pair{0,1},std::pair{0,-1}}){
+            const int nx=x+dx,nz=z+dz;
+            if(nx<0 || nx>=cityWidth || nz<0 || nz>=cityDepth ||
+               reached[nx][nz] || !Fortress::walkableCityCell(nx,nz))continue;
+            reached[nx][nz]=true;
+            open.push({nx,nz});
+        }
+    }
+    std::size_t walkable=0;
+    for(int x=2;x<cityWidth-2;++x)for(int z=2;z<cityDepth-2;++z)
+        if(Fortress::walkableCityCell(x,z)){
+            ++walkable;
+            assert(reached[x][z]); // no trapped guards or sealed inner rooms
+        }
+    assert(connected==walkable && connected>=800);
+    for(const auto [x,z]:{std::pair{4,4},std::pair{35,4},
+                          std::pair{4,29},std::pair{35,29},
+                          std::pair{18,8},std::pair{12,26},
+                          std::pair{30,17},std::pair{37,17}}){
+        assert(Fortress::walkableCityCell(x,z));
+        assert(reached[x][z]);
+    }
+    // Internal guardroom entries keep three leaves of headroom, with a
+    // solid supported stone lintel. The city's outer skin remains intact.
+    for(int x=7;x<=9;++x)for(int y=1;y<=3;++y)
+        assert(Fortress::material(x,y,4)==Air);
+    for(int z:{4,29})for(int x=30;x<=32;++x)
+        for(int y=1;y<=3;++y)
+            assert(Fortress::material(x,y,z)==Air);
+    for(int z=24;z<=26;++z)for(int y=1;y<=3;++y)
+        assert(Fortress::material(4,y,z)==Air);
+    for(int z:{7,8,9,24,25,26})for(int y=1;y<=3;++y)
+        assert(Fortress::material(37,y,z)==Air);
+    for(int z=0;z<cityDepth;++z)for(int y=1;y<=3;++y){
+        assert(Fortress::material(0,y,z)==
+               (Fortress::westGate(0,z)?Air:Stone));
+        assert(Fortress::material(cityWidth-1,y,z)!=Air);
+    }
+    for(int x=0;x<cityWidth;++x)for(int y=1;y<=3;++y){
+        assert(Fortress::material(x,y,0)!=Air);
+        assert(Fortress::material(x,y,cityDepth-1)==
+               (Fortress::northGate(x,cityDepth-1)?Air:Stone));
     }
     // City expansion occupies existing blueprint cells. Forge and guildhall
     // have solid walls and roof tiers, real openings and unobstructed plazas.
