@@ -197,6 +197,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Refuse to publish artifacts from a superseded commit even if
+          # GitHub runners overlap when a new commit arrives.
+          CURRENT_HEAD="$(gh api repos/"$GITHUB_REPOSITORY"/git/ref/heads/release/v0.8.22-gyro-prerelease --jq '.object.sha')"
+          test "$CURRENT_HEAD" = "$GITHUB_SHA" || {
+            echo 'Preview branch advanced: refusing stale prerelease upload'
+            exit 1
+          }
           if gh release view v0.8.22 >/dev/null 2>&1; then
             echo 'v0.8.22 already exists; refusing to overwrite prerelease assets'
             exit 1
