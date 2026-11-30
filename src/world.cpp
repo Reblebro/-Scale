@@ -1206,9 +1206,14 @@ void overworldFortressTests(const std::filesystem::path& path){
     {
         World staged(path);staged.setSeed(seed);staged.sculptedTerrain=true;
         std::size_t cursor=0;int steps=0;
-        while(!settlement::Territories::installVillageSlice(staged,seed,1,
-                       settlement::Territories::NoFocus,cursor,37)){
-            if(++steps>3000)throw std::runtime_error("Budgeted village never finished");
+        while(true){
+            const auto before=staged.revision();
+            const bool complete=settlement::Territories::installVillageSlice(
+                staged,seed,1,settlement::Territories::NoFocus,cursor,8);
+            check(staged.revision()-before<=8,
+                  "Budgeted village exceeded its per-frame physical edit allowance");
+            if(complete)break;
+            if(++steps>10000)throw std::runtime_error("Budgeted village never finished");
         }
         const Cell base=floorCell(settlement::Territories::origin(1,seed)*n);
         for(int x:{0,4,12,17,23})for(int z:{0,6,11,18,22})for(int y:{0,3,6,10}){
@@ -1234,6 +1239,32 @@ void overworldFortressTests(const std::filesystem::path& path){
             const Cell cell=floorCell((road+Vec{0,.1*settlement::Fortress::cell,0})*n);
             check(staged.sample(FineDepth,cell).id==Dirt,
                   "Budgeted road has gaps compared with full generation");
+        }
+        // Roadside markers contain their own foundations and three visible
+        // authored voxels. A paused phase must never silently skip them.
+        for(int step:{32,64,96,128,160,192,224}){
+            constexpr int samples=260;
+            const double t=double(step)/samples;
+            const Vec at=settlement::Territories::roadPoint(1,t,seed);
+            const Vec before=settlement::Territories::roadPoint(1,t-.001,seed);
+            const Vec after=settlement::Territories::roadPoint(1,t+.001,seed);
+            const Vec dir=after-before;
+            const double len=std::hypot(dir.x,dir.z);
+            check(len>1e-10,"Road marker has no tangent");
+            const Vec normal{dir.z/len,0,-dir.x/len};
+            const int side=(step/32)%2?1:-1;
+            const Cell base=floorCell((at+normal*(side*4*settlement::Fortress::cell)+
+                                       Vec{0,.1*settlement::Fortress::cell,0})*n);
+            for(int rise=0;rise<3;++rise){
+                const int expected=rise==2?Quartz:rise==1?Timber:Stone;
+                const Cell pos=base+Cell{0,rise,0};
+                check(staged.sample(FineDepth,pos).id==expected,
+                      "Budgeted road lost a roadside marker");
+                check(staged.sample(FineDepth,pos).id==game.sample(FineDepth,pos).id,
+                      "Budgeted marker differs from immediate generation");
+            }
+            check(staged.sample(FineDepth,base-Cell{0,1,0}).solid(),
+                  "Budgeted marker has no physical footing");
         }
     }
     for(int a=0;a<settlement::Territories::VillageCount;a++)
