@@ -778,8 +778,12 @@ int main(int argc,char* argv[]) {
                 if(game->commandWheelOpen() &&
                    (controller.commandWheelHeld() || controller.commandWheelReleased()))
                     game->selectCommandWheel(controller.commandWheelDirection());
-                if(controller.commandWheelReleased() && game->commandWheelOpen())
-                    game->executeCommandWheel();
+                if(controller.commandWheelReleased() && game->commandWheelOpen()){
+                    // Cancel takes priority over release in the same frame.
+                    if(controller.pressed(Controller::Back) ||
+                       controller.pressed(Controller::Start))game->cancelCommandWheel();
+                    else game->executeCommandWheel();
+                }
                 else if(controller.commandWheelStarted() && captured)
                     game->openCommandWheel();
             }
@@ -802,7 +806,9 @@ int main(int argc,char* argv[]) {
             }
             if(viewWasDown && !viewNow){
                 if(game && viewArmed && viewOpenedWheel && game->commandWheelOpen()){
-                    if(focused)game->executeCommandWheel();
+                    const bool cancel=controller.pressed(Controller::Back) ||
+                        controller.pressed(Controller::Start);
+                    if(focused && !cancel)game->executeCommandWheel();
                     else game->cancelCommandWheel();
                 }else if(game && viewArmed && !viewOpenedWheel && !game->navigating() && focused)
                     game->key(platform::Tab);
