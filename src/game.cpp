@@ -3021,7 +3021,7 @@ void Game::drawSettings(float s){
             renderer.text(x+31*s,row+3*s+lift,input::actions[i].second,
                           selected?creamInk:menuInk,0.80f*s);
             renderer.text(x+360*s,row+3*s+lift,selected && bindingCapture?
-                          "Press key / mouse":keyName(input::actions[i].first),
+                          "Press key / mouse":bindings->name(input::actions[i].first),
                           selected?goldInk:menuMuted,0.78f*s);
         }else{
             const auto& action=gamepad::actions[i];
