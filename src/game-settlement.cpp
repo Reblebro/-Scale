@@ -891,7 +891,7 @@ void Game::drawGoblin(const View& view){
 void Game::drawGoblinVillage(const View& view){
     const auto* site=modernWorld?settlement::site(level):nullptr;if(!site)return;
     const auto visible=[&](Vec point,double radius,double height){return view.sees({point-Vec{radius,0,radius},point+Vec{radius,height,radius}},double(fieldWidth)/fieldHeight,view.fog);};
-    if(level<0 && world.seed && zoom>=FineDepth-2 &&
+    if(level<0 && world.seed && settlement::showFineFortressTrim(zoom,precision) &&
        settlement::Territories::near(view.camera,activeGoblinVillage,*world.seed,150,territoryFocus)){
         const Vec origin=settlement::Territories::origin(activeGoblinVillage,*world.seed,territoryFocus);
         const int district=settlement::Territories::district(activeGoblinVillage);
