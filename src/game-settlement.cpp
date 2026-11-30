@@ -1078,6 +1078,7 @@ void Game::trackCityMasonryEdits(){
         for(auto& cached:cityMasonry)cached.valid=false;
         cityObservedEditCount=0;
         cityObservedFocus=territoryFocus;
+        cityObservedSeed=*world.seed;
         cityFocusInitialized=true;
     }
     // Sliced procedural construction is record=false. Only edits recorded
