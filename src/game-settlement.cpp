@@ -819,6 +819,13 @@ void Game::updateGoblinVillage(double dt){
                 // Villages patrol their own courtyards. One scout may use a
                 // faction dirt road, never a road into hostile territory.
                 guard.patrolGoal=guardChest()+shift*factor;
+                if(level<0 && world.seed &&
+                   settlement::Territories::district(activeGoblinVillage)==0){
+                    const Vec origin=settlement::Territories::origin(
+                        activeGoblinVillage,*world.seed,territoryFocus);
+                    guard.patrolGoal=settlement::Fortress::patrolTarget(
+                        guard.patrolGoal,origin);
+                }
                 if(level<0 && world.seed && role==1 && guard.patrolIndex%9==0){
                     const int neighbor=settlement::Territories::faction(activeGoblinVillage)*3+
                         (settlement::Territories::district(activeGoblinVillage)==0?1:0);
