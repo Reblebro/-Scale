@@ -74,6 +74,12 @@ class RaisedMenuFocusTests(unittest.TestCase):
         self.assertEqual(game.count("menuui::paletteFirst(picker,int(buildPalette.size()))"),2)
         self.assertNotIn("int(buildPalette.size())-11",game)
 
+    def test_north_armory_clicks_focus_before_spending_resources(self):
+        game=read("src/game.cpp")
+        self.assertIn("if(chosen==northShopRow)purchaseNorth();",game)
+        self.assertIn("else northShopRow=chosen;",game)
+        self.assertNotIn("northShopRow=std::clamp(int((mouseY-y-61*s)/(53*s)),0,3);",game)
+
     def test_crafting_and_material_buttons_are_clickable(self):
         game=read("src/game.cpp")
         geometry=read("src/menu-hit-test.hpp")
