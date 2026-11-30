@@ -2107,11 +2107,10 @@ void Game::drawField(){
         view.dayCycle=true;view.sun=solar.sun;view.shadowSun=solarcycle::shadowSun(solarClock);
         view.daylight=float(solar.day);view.twilight=float(solar.twilight);
         view.shadowWeight=float(solarcycle::smooth(.08,.32,solar.sun.y));
-        view.ambient=float(std::lerp(.115,.95,solar.day));
-        const Color dark{.021f,.038f,.065f},bright{.36f,.58f,.66f};
-        view.sky={float(std::lerp(dark.r,bright.r,solar.day)+.12*solar.twilight),
-                  float(std::lerp(dark.g,bright.g,solar.day)+.025*solar.twilight),
-                  float(std::lerp(dark.b,bright.b,solar.day))};
+        const auto palette=sceniclighting::at(solar.day,solar.twilight);
+        view.ambient=palette.ambient;
+        view.sky=palette.sky;
+        view.sunTint=palette.sunlight;
         view.skyMode=1;
         view.forestLighting=world.seed && world.sculptedTerrain && precision<=2 &&
             view.shadowWeight>0 && view.shadowSun.y>.04;
