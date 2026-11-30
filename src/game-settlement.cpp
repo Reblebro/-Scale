@@ -176,13 +176,21 @@ void Game::makeFortressDetails(){
         stone.stone(crest,.15,BrassTexture,bronze,4,7);
     };
     bastionCap({9.88,4.04,3.53},{10.15,4.42,4.47},{10.17,4.51,4.0});
-    bastionCap({29.84,4.04,3.53},{30.12,4.42,4.47},{29.80,4.51,4.0});
-    bastionCap({29.84,4.04,28.53},{30.12,4.42,29.47},{29.80,4.51,29.0});
-    bastionCap({3.53,4.04,23.84},{4.47,4.42,24.12},{4.0,4.51,23.80});
-    // The two keep-side watch-alley doors are held beneath the same real
-    // bastion crown and face into the now-navigable service corridor.
-    bastionCap({36.53,4.04,9.88},{37.47,4.42,10.15},{37.0,4.51,10.17});
-    bastionCap({36.53,4.04,23.84},{37.47,4.42,24.12},{37.0,4.51,23.80});
+    const double eastShift=settlement::Fortress::width-40.;
+    const double northShift=settlement::Fortress::depth-34.;
+    bastionCap({29.84+eastShift,4.04,3.53},
+               {30.12+eastShift,4.42,4.47},{29.80+eastShift,4.51,4.0});
+    bastionCap({29.84+eastShift,4.04,28.53+northShift},
+               {30.12+eastShift,4.42,29.47+northShift},
+               {29.80+eastShift,4.51,29.0+northShift});
+    bastionCap({3.53,4.04,23.84+northShift},
+               {4.47,4.42,24.12+northShift},{4.0,4.51,23.80+northShift});
+    // Decorative guardroom caps follow the physical, shifted doors.
+    bastionCap({36.53+eastShift,4.04,9.88},
+               {37.47+eastShift,4.42,10.15},{37.0+eastShift,4.51,10.17});
+    bastionCap({36.53+eastShift,4.04,23.84+northShift},
+               {37.47+eastShift,4.42,24.12+northShift},
+               {37.0+eastShift,4.51,23.80+northShift});
     // Leaded glass windows and warm metal framing on the keep.
     for(int z:{13,21}){
         stone.box({35.82,7.3,double(z)-.44},{36.0,10.3,double(z)+.44},Lamp,{.40f,.26f,.13f});
@@ -240,22 +248,25 @@ void Game::makeFortressDetails(){
     stone.quad({31.18,21.72,17.},{33.1,21.70,17.},
                {32.47,19.96,17.},{31.20,20.13,17.},
                ClothTexture,{.39f,.12f,.09f});
+    const double northFacadeZ=double(settlement::Fortress::depth)-.72;
+    const double northWallZ=double(settlement::Fortress::depth)-1.;
     // North gate is as important a landmark as the west entrance. Align
     // its visible stone voussoirs above the physical six-cell-high gap.
     for(int k=0;k<14;++k){
         const double a=Pi*double(k)/14.,b=Pi*double(k+1)/14.;
         const double x1=20.-3.7*std::cos(a),x2=20.-3.7*std::cos(b);
         const double h1=6.20+2.55*std::sin(a),h2=6.20+2.55*std::sin(b);
-        stone.tube({x1,h1,33.28},{x2,h2,33.28},
+        stone.tube({x1,h1,northFacadeZ},{x2,h2,northFacadeZ},
                    k==6||k==7?.27:.17,Stone,masonry,8);
     }
     for(double x:{15.8,24.2}){
-        stone.tube({x,1.0,33.28},{x,8.35,33.28},
+        stone.tube({x,1.0,northFacadeZ},{x,8.35,northFacadeZ},
                    .25,Stone,masonry,8);
-        stone.box({x-.40,8.02,33.0},{x+.40,8.45,33.52},
+        stone.box({x-.40,8.02,northWallZ},{x+.40,8.45,northWallZ+.52},
                   BrassTexture,bronze);
     }
-    stone.box({18.65,9.21,33.11},{21.35,9.52,33.42},
+    stone.box({18.65,9.21,northWallZ+.11},
+              {21.35,9.52,northWallZ+.42},
               BrassTexture,bronze);
     // Attached shields and vertical metal bindings break up the keep's
     // enormous blank east wall without covering its actual window openings.
@@ -435,14 +446,17 @@ void Game::makeFortressDetails(){
                 citadel.stone({cx-.38+.24*stud,4.93,z+.16},.052,
                               BrassTexture,outline,4,6);
         }
-        // North face shield over the real lintel.
-        citadel.quad({19.05,11.59,33.51},{20.95,11.59,33.51},
-                     {20.73,9.78,33.52},{19.27,9.78,33.52},
-                     ClothTexture,dye);
-        citadel.tube({19.10,11.65,33.55},{20.90,11.65,33.55},
+        // Faction banner is mounted on the NEW northern gateway, not
+        // floating above the old courtyard footprint.
+        const double northBanner=double(settlement::Fortress::depth)-.49;
+        citadel.quad({19.05,11.59,northBanner},{20.95,11.59,northBanner},
+                     {20.73,9.78,northBanner+.01},
+                     {19.27,9.78,northBanner+.01},ClothTexture,dye);
+        citadel.tube({19.10,11.65,northBanner+.04},
+                     {20.90,11.65,northBanner+.04},
                      .080,BrassTexture,outline,8);
         for(int i=0;i<=faction;++i)
-            citadel.stone({19.52+i*.34,10.81,33.60},.11,
+            citadel.stone({19.52+i*.34,10.81,northBanner+.09},.11,
                           BrassTexture,outline,4,7);
 
         // Outpost: heraldry hangs from the actual front watch-deck rail,
