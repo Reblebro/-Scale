@@ -63,6 +63,47 @@ int main(){
                 }
             }
     }
+    // The first city expansion must not strand guards in newly erected
+    // masonry. Existing patrol destinations are relative to the city chest.
+    constexpr std::array<Vec,16> patrolPosts{{
+        {-3,0,2},{-5,0,5},{0,0,7},{3,0,7},
+        {2,0,-1},{-2,0,-1},{-4,0,-2},{1,0,4},
+        {-6,0,9},{4,0,10},{-7,0,0},{6,0,2},
+        {-1,0,11},{5,0,-3},{-3,0,10},{0,0,-3}
+    }};
+    const std::uint64_t patrolSeed=62108432;
+    const Vec citadelOrigin=Fortress::origin(patrolSeed);
+    int redirected=0;
+    for(const Vec shift:patrolPosts){
+        const Vec wanted=citadelOrigin+Vec{20+shift.x,1,17+shift.z}*cell;
+        const Vec safe=Fortress::patrolTarget(wanted,citadelOrigin);
+        const Vec local=(safe-citadelOrigin)/cell;
+        assert(Fortress::walkableCityCell(int(std::floor(local.x)),
+                                          int(std::floor(local.z))));
+        if(std::hypot(safe.x-wanted.x,safe.z-wanted.z)>.01*cell)++redirected;
+    }
+    assert(redirected>=1); // keep wall at (25,14) cannot be a patrol goal
+    // Existing two house interiors remain accessible through real doors.
+    for(const auto& house:Fortress::cityHouses){
+        const Vec desired=Fortress::point(house.x+house.width/2.,1,
+                                          house.z+house.depth/2.,patrolSeed);
+        const Vec chest=Fortress::point(20,1,17,patrolSeed);
+        const Vec via=Fortress::passage(chest,desired,patrolSeed);
+        const Vec route=(via-citadelOrigin)/cell;
+        assert(std::hypot(via.x-desired.x,via.z-desired.z)>1.5*cell);
+        assert(route.x>house.x && route.x<house.x+house.width);
+        assert(house.doorNorth?route.z>house.z+house.depth:
+                               route.z<house.z);
+        const Vec near=Fortress::point(route.x,1,route.z,patrolSeed);
+        const Vec inside=Fortress::passage(near,desired,patrolSeed);
+        const Vec inner=(inside-citadelOrigin)/cell;
+        assert(house.doorNorth?inner.z<house.z+house.depth:
+                               inner.z>house.z);
+    }
+    for(int z=19;z<=23;++z)for(int x=12;x<=13;++x)
+        assert(Fortress::material(x,0,z)!=Air);
+    for(int z=11;z<=19;++z)for(int x=17;x<=18;++x)
+        assert(Fortress::material(x,0,z)!=Air);
     // Market roofs are substantial, supported structures, but every stall
     // has a head-clear public approach and an unobstructed road connection.
     static_assert(Fortress::cityStalls.size()==2);
