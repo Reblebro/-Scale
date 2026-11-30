@@ -13,11 +13,14 @@ class MiningSmoothnessTests(unittest.TestCase):
 
     def test_mining_uses_nearest_first_and_caches_eligibility(self):
         stroke=self.shovel.split('std::int64_t World::wholeStroke(',1)[1]
-        self.assertIn('std::stable_sort(nearby.begin(),nearby.end()',stroke)
+        self.assertIn('std::make_heap(nearby.begin(),nearby.end(),later);',stroke)
+        self.assertIn('std::pop_heap(nearby.begin(),nearby.begin()+total,later);',stroke)
+        self.assertIn('a.distance==b.distance?a.ordinal>b.ordinal',stroke)
         self.assertIn('std::unordered_map<Cell,bool,CellHash> eligibleCache;',stroke)
+        self.assertIn('if(count==1)return evaluate(p);',stroke)
         self.assertIn('eligibleCache.try_emplace(p,false)',stroke)
         self.assertIn('start=p;break;',stroke)
-        self.assertNotIn('if(!start || distance(p)<distance(*start))start=p;',stroke)
+        self.assertNotIn('std::stable_sort(nearby.begin(),nearby.end()',stroke)
 
     def test_one_chip_does_not_build_a_64_cell_search_queue(self):
         stroke=self.shovel.split('std::int64_t World::wholeStroke(',1)[1]
