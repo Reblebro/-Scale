@@ -20,10 +20,18 @@ inline std::uint32_t hash(int a,int b,int c){
     return x^(x>>16);
 }
 inline Color dressedStone(int x,int y,int z){
-    const float w=float(hash(x,y,z)%997)/997.f;
-    const float v=.73f+.29f*w;
-    const float moss=y<=3 && (hash(z,y,x)%11==0)? .12f:0.f;
-    return {v*(1.f-.43f*moss),v*(.99f+.12f*moss),v*(.94f-.25f*moss)};
+    // Blend neighboring stones instead of tinting every cell independently.
+    // Keep subtle stone-to-stone variation; geology supplies fine texture.
+    const auto sample=[](int a,int b,int c){
+        return float(hash(a,b,c)%997)/997.f;
+    };
+    const float smooth=.40f*sample(x,y,z)+
+         .15f*(sample(x-1,y,z)+sample(x+1,y,z)+
+                sample(x,y,z-1)+sample(x,y,z+1));
+    const float v=.81f+.09f*smooth;
+    const float moss=y<=3 && (hash(z,y,x)%11==0)? .025f:0.f;
+    return {v*(1.f-.28f*moss),v*(.99f+.09f*moss),
+            v*(.95f-.16f*moss)};
 }
 // Only real solid fortress cells receive this facing. The open gates remain
 // transparent, and the physical, mineable voxel grid is never changed.
