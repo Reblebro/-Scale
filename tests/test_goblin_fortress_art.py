@@ -1,0 +1,51 @@
+"""Fortress art must match the supported physical fortress blueprints.
+
+Structural C++ smoke checks verify real terrain cells and clearance. These
+source contracts catch ornamental geometry regressing to a shared, misaligned
+gate facade or floating roof decoration.
+"""
+from pathlib import Path
+import unittest
+
+ROOT=Path(__file__).resolve().parents[1]
+
+class FortressArtTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.art=(ROOT/"src/game-settlement.cpp").read_text()
+        cls.header=(ROOT/"src/game.hpp").read_text()
+        cls.structure=(ROOT/"src/settlement.hpp").read_text()
+
+    def test_outpost_gate_facing_has_distinct_rendered_meshes(self):
+        self.assertIn("std::array<Mesh,2> hamletTrim,hamletFlames;",self.header)
+        self.assertIn("for(int variant=0;variant<2;++variant)",self.art)
+        self.assertIn("const bool east=variant==0;",self.art)
+        self.assertIn("const int variant=std::clamp(district-1,0,1);",self.art)
+        self.assertIn("hamletTrim[variant].upload(art);",self.art)
+        self.assertIn("hamletFlames[variant].upload(flames);",self.art)
+        self.assertIn("const Mesh& masonry=capital?fortressTrim:hamletTrim[variant];",self.art)
+        self.assertNotIn("capital?fortressTrim:hamletTrim,",self.art)
+
+    def test_gate_decoration_is_above_real_walkway(self):
+        self.assertIn("const double h1=4.95+1.20*std::sin(a);",self.art)
+        self.assertIn("const double h2=4.95+1.20*std::sin(b);",self.art)
+        self.assertIn("art.tube({23.22,h1,v1},{23.22,h2,v2}",self.art)
+        self.assertIn("art.tube({v1,h1,-.20},{v2,h2,-.20}",self.art)
+        self.assertIn("if(gate && y<=4)return Air;",self.structure)
+        self.assertIn("if(y<=6)return Air;",self.structure)
+
+    def test_keep_roof_follows_physical_steps(self):
+        self.assertIn("const double top=13.10+layer;",self.art)
+        self.assertIn("for(int layer=0;layer<3;++layer)",self.art)
+        self.assertIn("const int front=layer==2?13:10+layer;",self.art)
+        self.assertIn("stone.tube({31.0,15.44,17.},{31.0,18.2,17.}",self.art)
+        self.assertNotIn("12.35+.6*(1.-std::abs(x-30.5)/5.)",self.art)
+
+    def test_watchtower_details_have_attached_supports(self):
+        self.assertIn("for(double cx:{5.,18.})",self.art)
+        self.assertIn("art.box({cx-2.88,6.82,dz-.19}",self.art)
+        self.assertIn("art.tube({cx+dx,7.17,dz},{cx+dx,8.47,dz}",self.art)
+        self.assertIn("lanternart::post(art,flames",self.art)
+
+if __name__=="__main__":
+    unittest.main()
