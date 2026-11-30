@@ -95,6 +95,16 @@ int main(){
     assert(pad.pressed(Controller::Jump)&&pad.pressed(Controller::Back)&&pad.pressed(Controller::Context));
     assert(pad.pressed(Controller::Weapon)&&pad.pressed(Controller::Grow)&&pad.pressed(Controller::Shrink));
     buttons[0]=buttons[1]=buttons[2]=buttons[3]=buttons[9]=buttons[10]=0;frame();
+    // Device removal can precede SDL's hotplug callback. Never leave a
+    // stale button, stick movement or touch capability active meanwhile.
+    buttons[0]=1;axes[0]=24576;frame();
+    assert(pad.held(Controller::Jump) && pad.axis(0)>.5);
+    connected=false;frame();
+    assert(!pad.held(Controller::Jump) && !pad.pressed(Controller::Jump));
+    assert(pad.axis(0)==0 && !pad.hasTouchSurface());
+    connected=true;pad.reconnect();
+    buttons[0]=0;axes[0]=0;frame();
+    assert(!pad.held(Controller::Jump) && pad.hasTouchSurface());
     // Virtual Xbox exposes no touch surface. Neither fingers nor gestures required for click.
     touchSupported=false;buttons[20]=1;frame();
     buttons[20]=0;frame();assert(pad.touchpadClicked());
