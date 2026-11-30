@@ -79,7 +79,7 @@ struct ConstructionBudget {
 // the surface's metre-sized terrain and not in a separate portal dimension.
 // One citadel unit is precisely one world leaf at FineDepth.
 struct Fortress {
-    static constexpr int width=40,depth=34,height=23;
+    static constexpr int width=56,depth=50,height=23;
     static constexpr int floorY=0;
     static constexpr double cell=1.0/subdivisions(FineDepth);
     static constexpr double x0=14.5,z0=2.5;
@@ -119,10 +119,12 @@ struct Fortress {
     // previously isolated east watch alley behind the keep.
     // None of these cuts reach either outer defensive wall.
     static constexpr bool bastionDoor(int x,int z){
-        return (z==4 && ((x>=7&&x<=9)||(x>=30&&x<=32))) ||
-               (z==29 && x>=30&&x<=32) ||
-               (x==4 && z>=24&&z<=26) ||
-               (x==37 && ((z>=7&&z<=9)||(z>=24&&z<=26)));
+        // Bastion guardroom access follows the expanded outer defenses.
+        const int east=width-5,north=depth-5;
+        return (z==4 && ((x>=7&&x<=9)||(x>=east-5&&x<=east-3))) ||
+               (z==north && x>=east-5&&x<=east-3) ||
+               (x==4 && z>=north-5&&z<=north-3) ||
+               (x==width-3 && ((z>=7&&z<=9)||(z>=north-5&&z<=north-3)));
     }
     static bool turret(int x,int z){
         for(int cx:{4,width-5})for(int cz:{4,depth-5}){
@@ -197,8 +199,18 @@ struct Fortress {
         if(x<0 || x>=width || z<0 || z>=depth || y<0 || y>=height)return Air;
         // Individually laid courtyard stones and a contrasting central road.
         if(y==0){
-            if((x>=2 && x<=23 && z>=15 && z<=19) || (x>=17 && x<=22 && z>=19))
+            // Keep the original tightly knit buildings, but make the outer
+            // courtyard generous. A paved northern processional avenue and
+            // eastern promenade connect the relocated perimeter.
+            const bool northAvenue=x>=17 && x<=22 && z>=19;
+            const bool eastPromenade=x>=19 && x<=width-3 && z>=30 && z<=33;
+            if((x>=2 && x<=23 && z>=15 && z<=19) ||
+               northAvenue || eastPromenade)
                 return (x%4==0 && z%3==0)?Clay:Stone;
+            // Garden ground in the new ward adds breathing room and contrast
+            // without extra structures, collision meshes or generation passes.
+            if(x>=40 || z>=34)
+                return (x*13+z*7)%11==0?Clay:Grass;
             // Two narrow guild/forge access lanes link the public boulevard
             // to real doorway cells. They remain flush with the main paving.
             const bool guildWalk=(x>=12 && x<=13 && z>=19 && z<=23);
@@ -546,7 +558,7 @@ struct Territories {
         const Vec a=from+Vec{region==1?24.5:12.,0,
                              region==1?11.5:-.5}*c;
         const Vec b=to+Vec{region==1?-.5:20.,0,
-                           region==1?16.5:33.5}*c;
+                           region==1?16.5:double(Fortress::depth)-.5}*c;
         t=std::clamp(t,0.,1.);
         Vec v=a+(b-a)*t;
         const double bend=6*c*std::sin(Pi*t);
