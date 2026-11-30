@@ -1152,6 +1152,18 @@ void overworldFortressTests(const std::filesystem::path& path){
     check(at(25,2,17)==Air,"keep door blocked");
     check(at(29,12,17)==Timber,"tiered keep roof missing");
     check(at(4,12,4)==Stone,"bastion parapet missing");
+    // Real-world collision test, not just the ideal blueprint: vegetation
+    // and steep seeded terrain must be cleared from every usable guardroom.
+    for(int y=1;y<=3;++y){
+        for(int x=7;x<=9;++x)
+            check(at(x,y,4)==Air,"southwest bastion doorway blocked");
+        for(int z:{4,29})for(int x=30;x<=32;++x)
+            check(at(x,y,z)==Air,"eastern bastion doorway blocked");
+        for(int z=24;z<=26;++z)
+            check(at(4,y,z)==Air,"northwest bastion doorway blocked");
+        for(int z:{7,8,9,24,25,26})
+            check(at(37,y,z)==Air,"keep-side watch alley blocked");
+    }
     const auto start=settlement::Fortress::point(20,1.01,17,seed);
     check(!game.overlaps(start,1.45*settlement::Fortress::cell,1.44),
           "micro citadel goblin spawn overlaps a wall");
@@ -1176,8 +1188,28 @@ void overworldFortressTests(const std::filesystem::path& path){
         check(atSite(12,0,11)!=Air,"goblin village has no walkable courtyard");
         if(settlement::Territories::district(village)==0){
             check(atSite(0,4,7)==Stone,"faction citadel curtain wall missing");
+            for(int y=1;y<=3;++y){
+                for(int x=7;x<=9;++x)
+                    check(atSite(x,y,4)==Air,"faction citadel southwest guardroom blocked");
+                for(int z:{4,29})for(int x=30;x<=32;++x)
+                    check(atSite(x,y,z)==Air,"faction citadel eastern guardroom blocked");
+                for(int z=24;z<=26;++z)
+                    check(atSite(4,y,z)==Air,"faction citadel northwest guardroom blocked");
+                for(int z:{7,8,9,24,25,26})
+                    check(atSite(37,y,z)==Air,"faction citadel east watch alley blocked");
+                for(int x:{17,18})
+                    check(atSite(x,y,11)==Air,"faction citadel forge doorway blocked");
+                for(int x:{12,13})
+                    check(atSite(x,y,23)==Air,"faction citadel guildhall doorway blocked");
+            }
         }else{
             check(atSite(0,3,6)==Stone || atSite(0,3,6)==Clay,"faction outpost defensive wall missing");
+            for(int y=1;y<=3;++y){
+                check(atSite(8,y,17)==Air,"faction outpost west watchtower sealed");
+                check(atSite(15,y,17)==Air,"faction outpost east watchtower sealed");
+                for(int x:{17,18})
+                    check(atSite(x,y,3)==Air,"faction outpost service doorway blocked");
+            }
             // The last centerline sample used to be skipped because the
             // forward tangent vanished at t=1. Both gate thresholds must be
             // paved and have three clear cells above the packed surface.
