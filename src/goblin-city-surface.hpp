@@ -74,14 +74,14 @@ inline void wallSkin(Geometry& g,int width,int depth,int height,Material materia
         }
     }
 }
-// Stone keep facade, timber-banded piers, and individually dressed roof tiles.
-inline void keepFacades(Geometry& g){
-    using settlement::Fortress;
+// Mutable stone facades are distinct from immutable timber and roof trim.
+template<class Material>
+inline void keepStoneFacades(Geometry& g,Material material){
     for(int y=1;y<=14;++y){
         for(int z=8;z<=26;++z){
             for(int x:{25,36}){
-                const int material=Fortress::material(x,y,z);
-                if(material!=Stone && material!=Clay)continue;
+                const int id=material(x,y,z);
+                if(id!=Stone && id!=Clay)continue;
                 const double xx=x==25?24.935:37.065;
                 const double yy=double(y),zz=double(z);
                 const Color shade=dressedStone(x,y,z);
@@ -97,8 +97,8 @@ inline void keepFacades(Geometry& g){
         }
         for(int x=26;x<=35;++x){
             for(int z:{8,26}){
-                const int material=Fortress::material(x,y,z);
-                if(material!=Stone && material!=Clay)continue;
+                const int id=material(x,y,z);
+                if(id!=Stone && id!=Clay)continue;
                 const double zz=z==8?7.935:27.065;
                 const double xx=double(x),yy=double(y);
                 const Color shade=dressedStone(x,y,z);
@@ -113,6 +113,8 @@ inline void keepFacades(Geometry& g){
             }
         }
     }
+}
+inline void keepTrim(Geometry& g){
     const Color oak{.37f,.30f,.24f};
     for(int z:{8,26}){
         const double zz=z==8?7.82:27.18;
@@ -143,30 +145,31 @@ inline void keepFacades(Geometry& g){
     }
 }
 // Texture exposed bastion cell faces without visually closing their doors.
-inline void bastionFacades(Geometry& g){
+template<class Material>
+inline void bastionFacades(Geometry& g,Material material){
     using settlement::Fortress;
     for(int cx:{4,Fortress::width-5})for(int cz:{4,Fortress::depth-5})
         for(int y=1;y<=18;++y)
             for(int z=std::max(0,cz-5);z<=std::min(Fortress::depth-1,cz+5);++z)
                 for(int x=std::max(0,cx-5);x<=std::min(Fortress::width-1,cx+5);++x){
                     if(!Fortress::turret(x,z))continue;
-                    const int id=Fortress::material(x,y,z);
+                    const int id=material(x,y,z);
                     if(id!=Stone && id!=Clay)continue;
                     const Color tint=dressedStone(x,y,z);
                     const double xx=double(x),yy=double(y),zz=double(z);
-                    if(Fortress::material(x-1,y,z)==Air)
+                    if(material(x-1,y,z)==Air)
                         g.quad({xx-.07,yy,zz},{xx-.07,yy,zz+1.},
                                {xx-.07,yy+1.,zz+1.},{xx-.07,yy+1.,zz},
                                FortressMasonryTexture,tint);
-                    if(Fortress::material(x+1,y,z)==Air)
+                    if(material(x+1,y,z)==Air)
                         g.quad({xx+1.07,yy,zz},{xx+1.07,yy+1.,zz},
                                {xx+1.07,yy+1.,zz+1.},{xx+1.07,yy,zz+1.},
                                FortressMasonryTexture,tint);
-                    if(Fortress::material(x,y,z-1)==Air)
+                    if(material(x,y,z-1)==Air)
                         g.quad({xx,yy,zz-.07},{xx,yy+1.,zz-.07},
                                {xx+1.,yy+1.,zz-.07},{xx+1.,yy,zz-.07},
                                FortressMasonryTexture,tint);
-                    if(Fortress::material(x,y,z+1)==Air)
+                    if(material(x,y,z+1)==Air)
                         g.quad({xx,yy,zz+1.07},{xx+1.,yy,zz+1.07},
                                {xx+1.,yy+1.,zz+1.07},{xx,yy+1.,zz+1.07},
                                FortressMasonryTexture,tint);
@@ -180,6 +183,34 @@ inline void outpostWalls(Geometry& g,int district){
     wallSkin(g,settlement::Territories::outpostWidth,
             settlement::Territories::outpostDepth,13,
         [district](int x,int y,int z){return settlement::Territories::villageMaterial(district,x,y,z);});
+}
+// On edited structures, stone facing follows the actual mineable voxels.
+// Physical-world samples are never requested for untouched shared skins.
+inline void physicalMasonry(Geometry& g,const World& world,Cell base,int district){
+    const auto material=[&](int x,int y,int z){
+        return world.sample(FineDepth,base+Cell{x,y,z}).id;
+    };
+    if(district==0){
+        wallSkin(g,settlement::Fortress::width,settlement::Fortress::depth,
+                 16,material);
+        keepStoneFacades(g,material);
+        bastionFacades(g,material);
+    }else{
+        wallSkin(g,settlement::Territories::outpostWidth,
+                 settlement::Territories::outpostDepth,13,material);
+    }
+}
+// Initial, untouched city geometry is built once and reused for all factions.
+inline void originalMasonry(Geometry& g,int district){
+    if(district==0){
+        fortressWalls(g);
+        keepStoneFacades(g,[](int x,int y,int z){
+            return settlement::Fortress::material(x,y,z);
+        });
+        bastionFacades(g,[](int x,int y,int z){
+            return settlement::Fortress::material(x,y,z);
+        });
+    }else outpostWalls(g,district);
 }
 inline void roofShingles(Geometry& g,double left,double peak,double right,
                          double z0,double z1,double low,double high,int salt){
