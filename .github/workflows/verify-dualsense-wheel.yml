@@ -1,4 +1,4 @@
-name: Verify DualSense wheel fixes
+name: Verify controller and menu UI
 
 on:
   push:
@@ -40,6 +40,8 @@ jobs:
           /tmp/scale-keyboard-bindings
           c++ -std=c++20 -O0 -Wall -Wextra -Werror tests/gamepad-bindings-smoke.cpp -o /tmp/scale-gamepad-bindings
           /tmp/scale-gamepad-bindings
+          c++ -std=c++20 -O0 -Wall -Wextra -Werror tests/menu-mouse-smoke.cpp -o /tmp/scale-menu-mouse-smoke
+          /tmp/scale-menu-mouse-smoke
       - name: Build game and run full Python regressions
         run: |
           set -euo pipefail
@@ -71,3 +73,6 @@ jobs:
           cl /nologo /std:c++20 /EHsc /W4 /WX /I src tests\gamepad-bindings-smoke.cpp /Fe:gamepad-bindings-smoke.exe
           if errorlevel 1 exit /b 1
           gamepad-bindings-smoke.exe
+          cl /nologo /std:c++20 /EHsc /W4 /WX /I src tests\menu-mouse-smoke.cpp /Fe:menu-mouse-smoke.exe
+          if errorlevel 1 exit /b 1
+          menu-mouse-smoke.exe
