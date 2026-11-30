@@ -42,6 +42,7 @@ struct View {
     double near=0.025,far=160,fog=75;
     Color sky{0.34f,0.55f,0.62f};
     float ambient=0.62f;
+    Color sunTint{1,1,1}; // neutral at midday; warmer near the horizon
     float fov=1.0f;
     int skyMode=0;
     float torchRange=0;
