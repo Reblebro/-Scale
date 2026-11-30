@@ -378,5 +378,19 @@ int main(){
     assert(pad.capturePhysical(true)==-1);
     buttons[6]=0;pad.sample(true,false,true);
     assert(pad.capturePhysical(false)==-1);
+    // The newly assigned button is still being held on the following
+    // frame. A mapping revision must NOT turn it into a second menu Confirm.
+    gamepad::Bindings revised;
+    pad.useBindings(revised);
+    buttons[0]=buttons[1]=0;pad.sample(true,false,true);
+    buttons[1]=1;pad.sample(true,false,true);
+    assert(pad.pressed(Controller::Back));
+    assert(revised.assign(0,1)); // B now maps to Jump / Confirm
+    pad.sample(true,false,true);
+    assert(pad.held(Controller::Jump) && !pad.pressed(Controller::Jump));
+    buttons[1]=0;pad.sample(true,false,true);
+    buttons[1]=1;pad.sample(true,false,true);
+    assert(pad.pressed(Controller::Jump)); // a genuine new press
+    buttons[1]=0;pad.sample(true,false,true);
     std::cout<<"PASS DualSense snapshots, SDL events, remapped buttons and gyro lifecycle\\n";
 }
