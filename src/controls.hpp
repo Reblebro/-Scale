@@ -17,19 +17,34 @@ inline constexpr auto actions=std::to_array<std::pair<int,std::string_view>>({
     {Control,"Sprint (press to latch)"}, {Shift,"Crouch"}, {Space,"Jump / fly up"}, {Q,"Fly down"},
     {V,"Toggle flight"}, {Plus,"Shrink"}, {Minus,"Grow"}, {B,"Ascend a realm"},
     {Primary,"Mine / fire"}, {Secondary,"Interact / place / aim"}, {Sample,"Sample material"},
-    {E,"Interact"}, {F,"Flashlight"}, {G,"Roll loot (fixed)"}, {C,"Camp workbench"}, {H,"Build materials"},
-    {X,"Equip / cycle weapon"}, {Z,"Inspect integrated rifle sight"}, {I,"Mine shortcut"}, {Tab,"Inventory"},
-    {R,"Reload rifle / machine controls"}, {M,"Survey map"}, {P,"Skip day / night"},
+    {E,"Interact"}, {F,"Flashlight"}, {G,"Roll loot (fixed)"}, {C,"Open camp workbench"}, {H,"Build palette"},
+    {X,"Equip / cycle weapon"}, {Z,"Rifle optic information"}, {I,"Collect targeted material"}, {Tab,"Inventory"},
+    {R,"Reload rifle / machine controls"}, {M,"Map"}, {P,"Skip day / night"},
     {LeftBracket,"Previous material"}, {RightBracket,"Next material"},
     {One,"Select dirt"}, {Two,"Select stone"}, {Three,"Select timber"}, {Four,"Select clay"},
     {Five,"Select cable"}, {Six,"Select lamp"}, {Seven,"Select switch"},
-    {F3,"Performance display"}, {F7,"Render resolution"}, {F8,"Mouse capture mode"}, {F11,"Fullscreen"},
+    {F3,"Performance display"}, {F7,"Cycle render resolution"}, {F8,"Toggle mouse capture"}, {F11,"Fullscreen"},
     {WheelUp,"Shrink with wheel"}, {WheelDown,"Grow with wheel"},
     // Appended only: serialized binding slots are positional and must not move.
     {T,"Command wheel"}, {K,"Inspect object"}
 });
 // v1/v2/v3 files have no slots for the two contextual commands.
 inline constexpr std::size_t LegacyActionCount=actions.size()-2;
+// The menu groups controls without changing their serialized slot order.
+inline constexpr std::string_view category(int action){
+    switch(action){
+        case W:case S:case A:case D:case Control:case Shift:
+        case Space:case Q:case V:case B:return "Movement";
+        case Primary:case Secondary:case Sample:case E:case F:
+        case G:case X:case Z:case I:case R:return "Actions & combat";
+        case C:case H:case Plus:case Minus:case LeftBracket:
+        case RightBracket:case One:case Two:case Three:case Four:
+        case Five:case Six:case Seven:case WheelUp:case WheelDown:
+            return "Building & materials";
+        case Tab:case M:case P:case T:case K:return "Menus & shortcuts";
+        default:return "Display & system";
+    }
+}
 struct Bindings {
     std::array<int,actions.size()> keys{};
     std::filesystem::path file;
