@@ -1217,9 +1217,17 @@ void overworldFortressTests(const std::filesystem::path& path){
                   "Budgeted village differs from full-generation geometry");
         }
         cursor=0;steps=0;
-        while(!settlement::Territories::installRoadSlice(staged,seed,1,
-                       settlement::Territories::NoFocus,cursor,13)){
-            if(++steps>500)throw std::runtime_error("Budgeted road never finished");
+        // A four-cell road slice used to hide dozens of synchronous footing
+        // edits inside each sample. A real update must honor its edit budget,
+        // including buried support blocks and marker construction.
+        while(true){
+            const auto before=staged.revision();
+            const bool complete=settlement::Territories::installRoadSlice(
+                staged,seed,1,settlement::Territories::NoFocus,cursor,4);
+            check(staged.revision()-before<=4,
+                  "Budgeted road exceeded its per-frame physical edit allowance");
+            if(complete)break;
+            if(++steps>10000)throw std::runtime_error("Budgeted road never finished");
         }
         for(double t:{0.,.1,.3,.5,.7,.9,1.}){
             const auto road=settlement::Territories::roadPoint(1,t,seed);
