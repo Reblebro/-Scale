@@ -1,4 +1,4 @@
-# !Scale gamepad controls | Xbox and PS5 DualSense (v0.8.22)
+# !Scale gamepad controls | Xbox and PS5 DualSense (v0.8.23)
 
 SDL2 maps the Xbox and DualSense face-button positions to the same game commands. Sprint (Control/L3) arms on a press and automatically disengages when movement stops. Repeated sprint presses while moving do not disable it. Joystick look sensitivity is independently adjustable in Settings.
 
@@ -28,14 +28,25 @@ One-finger swipes also navigate menus (up/down/left/right), and a physical touch
 
 The **touchpad click** on DualSense is SDL2's button 20 (`SDL_CONTROLLER_BUTTON_TOUCHPAD`). It responds to release as a physical click; finger gestures are separate and never double-trigger. Xbox reports no touchpad button, retaining its separate L3+R3 shortcut. The PS button remains system-reserved; no attempt is made to capture the PlayStation Home button.
 
-**Platform note:** Steam Input configured to present a virtual Xbox/XInput pad may not forward the DualSense's physical touchpad click to SDL2. All ordinary gameplay buttons still work; special touchpad support requires the click to be passed through as SDL2 gamepad button 20. USB and Bluetooth physical controller behavior hasn't been certified on a real DualSense yet. Touch gestures are supported with dead zones, directional checks, menu/focus cancellation and safe reconnects. Adaptive trigger resistance, haptic feedback, gyro aiming and the built-in speaker are not implemented.
+**Platform note:** Steam Input configured to present a virtual Xbox/XInput pad may not forward the DualSense's physical touchpad click to SDL2. All ordinary gameplay buttons still work; special touchpad support requires the click to be passed through as SDL2 gamepad button 20. USB and Bluetooth physical controller behavior hasn't been certified on a real DualSense yet. Touch gestures are supported with dead zones, directional checks, menu/focus cancellation and safe reconnects. Adaptive trigger resistance, haptic feedback and the built-in speaker are not implemented. Optional gyro aiming and inspection are available in the v0.8.23 technical preview, disabled by default.
 
-### Gyroscope groundwork (v0.8.22 prerelease)
+### Gyroscope groundwork (v0.8.23 prerelease)
 When a controller reports SDL2's gyroscope sensor, !Scale enables and samples its
 X/Y/Z angular-rate readings (pitch/yaw/roll) in radians per second, and
 disables reporting while the game is unfocused or the controller disconnects.
 Non-finite or failed readings are discarded. Settings shows whether a gyro is
-detected and sampling. **Gyro readings are intentionally unmapped**: they cannot
-aim, move, fire, control menus, or trigger any in-game action. The implementation
+detected and sampling. **The v0.8.22 version leaves gyro readings unmapped.** In the v0.8.23 preview, opt-in mappings are limited to aiming down sights and a separate object-inspection viewer. The implementation
 leaves room to choose a future behavior after testing the hardware. Steam Input
 or a virtual Xbox profile may conceal the sensor from SDL2.
+
+### v0.8.23 contextual controls (technical preview)
+
+| Activity | DualSense extra | Xbox, keyboard, mouse fallback |
+|---|---|---|
+| Exploring | Hold one finger still on touchpad for 380 ms, slide to command, release | Hold View/Create for 420 ms, select with right stick; T and arrow keys/mouse/Enter |
+| Aiming with rifle | Enable gyro ADS aiming in Settings; tilt to fine-adjust view | Regular right stick / mouse |
+| Inspecting an object | Enable gyro inspection in Settings; rotate controller to turn 3D preview | K or wheel to open; right stick, mouse drag, arrow keys |
+| North's armory | Touch and move on pad to select shop row; click to purchase | Mouse, D-pad and Enter |
+| Flying aircraft (future only) | No gyro aircraft behavior exists yet | Traditional flight controls when developed |
+
+Quick swipe up/down still selects day/night; quick horizontal swipes still cycle materials. Long-hold is recognized only without significant finger travel and suppresses accidental click/day-night actions. Command wheel and inspection pause ordinary in-world controls while open. Individual gyro options default OFF.

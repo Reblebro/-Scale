@@ -1,4 +1,4 @@
-"""Rehearse 0.7.20 -> 0.8.22 metadata and prevent accidental stable promotion.
+"""Rehearse 0.7.20 -> 0.8.23 metadata and prevent accidental stable promotion.
 
 Does not contact GitHub; uses synthetic world/font fixtures and therefore cannot
 replace validation of a genuine full game release on Windows and Linux.
@@ -33,20 +33,20 @@ class ReleaseCompatibilityTests(unittest.TestCase):
             z.writestr('assets/font.gray', b'F' * 46080)
             z.writestr('assets/menu.gray', b'M' * 78336)
             z.writestr('updater/scale_update.py', (self.source / 'updater/scale_update.py').read_bytes())
-            z.writestr('scale-update.json', json.dumps({'schema': 1, 'version': 'v0.8.22',
+            z.writestr('scale-update.json', json.dumps({'schema': 1, 'version': 'v0.8.23',
                                                            'world': 'inherit', 'world_format': 'terrain-rows-v1'}))
-        self.report = inspect(self.zip, 'v0.8.22', 'linux')
+        self.report = inspect(self.zip, 'v0.8.23', 'linux')
         digest = hashlib.sha256(self.zip.read_bytes()).hexdigest()
         self.asset = {
-            'name':'Scale-v0.8.22-Linux-x64-update.zip',
+            'name':'Scale-v0.8.23-Linux-x64-update.zip',
             'size':self.zip.stat().st_size,
             'digest':'sha256:'+digest,
             'state':'uploaded',
-            'browser_download_url':'https://github.com/Reblebro/-Scale/releases/download/v0.8.22/Scale-v0.8.22-Linux-x64-update.zip'
+            'browser_download_url':'https://github.com/Reblebro/-Scale/releases/download/v0.8.23/Scale-v0.8.23-Linux-x64-update.zip'
         }
 
     def release(self, prerelease):
-        return {'tag_name':'v0.8.22','draft':False,'prerelease':prerelease,'assets':[self.asset]}
+        return {'tag_name':'v0.8.23','draft':False,'prerelease':prerelease,'assets':[self.asset]}
 
     def fetch(self, _asset, dest):
         shutil.copyfile(self.zip,dest)
@@ -58,10 +58,10 @@ class ReleaseCompatibilityTests(unittest.TestCase):
 
     def test_hypothetical_stable_release_rehearses_activate_and_rollback(self):
         result=updater.update(self.root,'linux',get=lambda:self.release(False),fetch=self.fetch,force=True)
-        self.assertEqual(result,'staged v0.8.22')
-        self.assertEqual(updater.activate_pending(self.root,'linux'),'activated v0.8.22')
-        self.assertEqual(updater.installed(self.root,'linux')[1],(0,8,22))
-        self.assertEqual(updater.rollback_failed_launch(self.root,'linux','v0.8.22'),'rolled-back v0.8.22')
+        self.assertEqual(result,'staged v0.8.23')
+        self.assertEqual(updater.activate_pending(self.root,'linux'),'activated v0.8.23')
+        self.assertEqual(updater.installed(self.root,'linux')[1],(0,8,23))
+        self.assertEqual(updater.rollback_failed_launch(self.root,'linux','v0.8.23'),'rolled-back v0.8.23')
         self.assertEqual(updater.installed(self.root,'linux')[1],(0,7,20))
         self.assertEqual(updater.update(self.root,'linux',get=lambda:self.release(False),fetch=self.fetch,force=True),'blocked-release')
 
