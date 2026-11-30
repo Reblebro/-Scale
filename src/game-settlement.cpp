@@ -349,11 +349,12 @@ void Game::makeFortressDetails(){
                         k==1?bronze:Color{.47f,.38f,.28f},5,6);
         }
     }
-    // Static shared textured stone, slate roofs and exposed timber joinery.
-    // No independent runtime generation or additional world edits.
-    goblincityart::fortressWalls(stone);
-    goblincityart::keepFacades(stone);
-    goblincityart::bastionFacades(stone);
+    // The expensive shared roofs and joinery stay immutable. Stone facades
+    // are a separate shared mesh that can be replaced after mining.
+    goblincityart::keepTrim(stone);
+    Geometry pristineCity;
+    goblincityart::originalMasonry(pristineCity,0);
+    sharedCityMasonry[0].upload(pristineCity);
     for(const auto& house:settlement::Fortress::cityHouses){
         goblincityart::houseTimbers(stone,house);
         const double x=double(house.x),z=double(house.z),w=double(house.width),
@@ -538,9 +539,9 @@ void Game::makeFortressDetails(){
     // Keep the base roof, lookout decks and masonry shared to save memory.
     for(int variant=0;variant<2;++variant){
         Geometry art=hut,flames=torch;
-        // The two outpost gate orientations have different solid walls.
-        // Skin only physical masonry: neither exterior gate is covered.
-        goblincityart::outpostWalls(art,variant+1);
+        Geometry pristineOutpost;
+        goblincityart::originalMasonry(pristineOutpost,variant+1);
+        sharedCityMasonry[variant+1].upload(pristineOutpost);
         goblincityart::roofShingles(art,14.1,18.,21.9,2.75,10.25,
                                    11.50,15.60,107+variant*19);
         const bool east=variant==0;
@@ -1064,10 +1065,51 @@ std::array<Vec,2> Game::goblinFootTargets(settlement::Guard& guard){
     return targets;
 }
 
+void Game::trackCityMasonryEdits(){
+    if(!world.seed)return;
+    const bool newDistrict=!cityFocusInitialized ||
+        territoryFocus.x!=cityObservedFocus.x ||
+        territoryFocus.y!=cityObservedFocus.y ||
+        territoryFocus.z!=cityObservedFocus.z;
+    const auto& edits=world.edits();
+    if(newDistrict || edits.size()<cityObservedEditCount){
+        cityMasonryEdits.fill(0);
+        for(auto& cached:cityMasonry)cached.valid=false;
+        cityObservedEditCount=0;
+        cityObservedFocus=territoryFocus;
+        cityFocusInitialized=true;
+    }
+    // Sliced procedural construction is record=false. Only edits recorded
+    // by players (or restored from saves) mark specific sites as dynamic.
+    if(cityObservedEditCount==edits.size())return;
+    for(std::size_t i=cityObservedEditCount;i<edits.size();++i){
+        const auto& edit=edits[i];
+        const Box changed=Leaf{edit.position,edit.level,edit.id}.bounds();
+        for(int village=0;village<settlement::Territories::VillageCount;++village){
+            const int district=settlement::Territories::district(village);
+            const Vec origin=settlement::Territories::origin(
+                village,*world.seed,territoryFocus);
+            const double scale=settlement::Fortress::cell;
+            const int w=district==0?settlement::Fortress::width:
+                                  settlement::Territories::outpostWidth;
+            const int d=district==0?settlement::Fortress::depth:
+                                  settlement::Territories::outpostDepth;
+            const int h=district==0?settlement::Fortress::height:
+                                  settlement::Territories::outpostHeight;
+            const Box footprint{origin,origin+Vec{w*scale,h*scale,d*scale}};
+            if(footprint.intersects(changed))
+                cityMasonryEdits[village]=std::max<std::uint64_t>(
+                    1,world.revision());
+        }
+    }
+    cityObservedEditCount=edits.size();
+}
+
 void Game::drawGoblin(const View& view){
     if(level>=0 || !modernWorld || !world.seed){drawGoblinVillage(view);return;}
     const int previous=activeGoblinVillage;
     if(!territoryReady)return;
+    trackCityMasonryEdits();
     for(int stage=0;stage<std::min(territoryBuildStage,settlement::Territories::VillageCount);stage++){
         const int village=territoryOrder[stage];
         if(!settlement::Territories::near(view.camera,village,*world.seed,135,territoryFocus))continue;
@@ -1086,9 +1128,30 @@ void Game::drawGoblinVillage(const View& view){
         const bool capital=district==0;
         const int variant=std::clamp(district-1,0,1);
         // Each mesh respects that outpost's physical doorway orientation.
-        const Mesh& masonry=capital?fortressTrim:hamletTrim[variant];
+        const Mesh& ornament=capital?fortressTrim:hamletTrim[variant];
         const Mesh& fire=capital?fortressFlames:hamletFlames[variant];
-        renderer.draw(masonry,origin,settlement::Fortress::cell);
+        const std::size_t index=std::size_t(activeGoblinVillage);
+        const int skin=capital?0:variant+1;
+        const Mesh* masonry=&sharedCityMasonry[skin];
+        if(cityMasonryEdits[index]){
+            auto& cached=cityMasonry[index];
+            const Cell anchor=floorCell(origin*subdivisions(FineDepth));
+            const auto now=std::chrono::steady_clock::now();
+            if(!cached.valid || cached.anchor!=anchor ||
+               (cached.revision!=cityMasonryEdits[index] &&
+                now-cached.lastBuild>=std::chrono::milliseconds(90))){
+                Geometry rebuilt;
+                goblincityart::physicalMasonry(rebuilt,world,anchor,district);
+                cached.mesh.upload(rebuilt);
+                cached.anchor=anchor;
+                cached.revision=cityMasonryEdits[index];
+                cached.valid=true;
+                cached.lastBuild=now;
+            }
+            if(cached.valid && cached.anchor==anchor)masonry=&cached.mesh;
+        }
+        renderer.draw(*masonry,origin,settlement::Fortress::cell);
+        renderer.draw(ornament,origin,settlement::Fortress::cell);
         const int faction=settlement::Territories::faction(activeGoblinVillage);
         renderer.draw(capital?citadelHeraldry[std::size_t(faction)]:
                               outpostHeraldry[std::size_t(faction)],
