@@ -1147,7 +1147,12 @@ void overworldFortressTests(const std::filesystem::path& path){
     check(at(20,0,17)!=Air,"tier-eight courtyard floor missing");
     check(at(0,3,8)==Stone,"tier-eight curtain wall missing");
     check(at(0,3,16)==Air,"west gate has no passable arch");
-    check(at(20,4,33)==Air,"north gate has no passable arch");
+    check(at(settlement::Fortress::width-1,4,17)==Stone,
+          "expanded east wall did not move away from the keep");
+    check(at(40,4,17)==Air,"the old eastern wall still traps the city");
+    check(at(20,0,settlement::Fortress::depth-3)!=Air,
+          "northern public avenue has no actual floor");
+    check(at(20,4,settlement::Fortress::depth-1)==Air,"north gate has no passable arch");
     check(at(25,2,12)==Stone,"keep wall missing");
     check(at(25,2,17)==Air,"keep door blocked");
     check(at(29,16,17)==Timber,"tiered keep roof missing");
@@ -1168,12 +1173,17 @@ void overworldFortressTests(const std::filesystem::path& path){
     for(int y=1;y<=3;++y){
         for(int x=7;x<=9;++x)
             check(at(x,y,4)==Air,"southwest bastion doorway blocked");
-        for(int z:{4,29})for(int x=30;x<=32;++x)
+        for(int z:{4,settlement::Fortress::depth-5})
+            for(int x=settlement::Fortress::width-10;
+                    x<=settlement::Fortress::width-8;++x)
             check(at(x,y,z)==Air,"eastern bastion doorway blocked");
-        for(int z=24;z<=26;++z)
+        for(int z=settlement::Fortress::depth-10;
+                z<=settlement::Fortress::depth-8;++z)
             check(at(4,y,z)==Air,"northwest bastion doorway blocked");
-        for(int z:{7,8,9,24,25,26})
-            check(at(37,y,z)==Air,"keep-side watch alley blocked");
+        for(int z:{7,8,9,settlement::Fortress::depth-10,
+                       settlement::Fortress::depth-9,settlement::Fortress::depth-8})
+            check(at(settlement::Fortress::width-3,y,z)==Air,
+                  "moved eastern guardroom access blocked");
     }
     const auto start=settlement::Fortress::point(20,1.01,17,seed);
     check(!game.overlaps(start,1.45*settlement::Fortress::cell,1.44),
@@ -1199,6 +1209,10 @@ void overworldFortressTests(const std::filesystem::path& path){
         check(atSite(12,0,11)!=Air,"goblin village has no walkable courtyard");
         if(settlement::Territories::district(village)==0){
             check(atSite(0,4,7)==Stone,"faction citadel curtain wall missing");
+            check(atSite(settlement::Fortress::width-1,4,17)==Stone,
+                  "faction citadel eastern perimeter missing");
+            check(atSite(20,0,settlement::Fortress::depth-3)!=Air,
+                  "faction citadel northern avenue missing");
             check(atSite(0,13,8)==Stone,"scaled faction rampart missing");
             check(atSite(29,16,17)==Timber,"scaled faction keep roof missing");
             check(atSite(17,9,7)==Timber,"scaled faction forge roof missing");
@@ -1206,12 +1220,17 @@ void overworldFortressTests(const std::filesystem::path& path){
             for(int y=1;y<=3;++y){
                 for(int x=7;x<=9;++x)
                     check(atSite(x,y,4)==Air,"faction citadel southwest guardroom blocked");
-                for(int z:{4,29})for(int x=30;x<=32;++x)
+                for(int z:{4,settlement::Fortress::depth-5})
+            for(int x=settlement::Fortress::width-10;
+                    x<=settlement::Fortress::width-8;++x)
                     check(atSite(x,y,z)==Air,"faction citadel eastern guardroom blocked");
-                for(int z=24;z<=26;++z)
+                for(int z=settlement::Fortress::depth-10;
+                z<=settlement::Fortress::depth-8;++z)
                     check(atSite(4,y,z)==Air,"faction citadel northwest guardroom blocked");
-                for(int z:{7,8,9,24,25,26})
-                    check(atSite(37,y,z)==Air,"faction citadel east watch alley blocked");
+                for(int z:{7,8,9,settlement::Fortress::depth-10,
+                       settlement::Fortress::depth-9,settlement::Fortress::depth-8})
+                    check(atSite(settlement::Fortress::width-3,y,z)==Air,
+                          "faction citadel eastern bastion access blocked");
                 for(int x:{17,18})
                     check(atSite(x,y,11)==Air,"faction citadel forge doorway blocked");
                 for(int x:{12,13})
