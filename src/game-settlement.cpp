@@ -240,6 +240,46 @@ void Game::makeFortressDetails(){
     }
     for(Vec p:std::array<Vec,4>{{{7,1,11},{7,1,22},{21,1,7},{21,1,28}}})
         lanternart::post(stone,light,p,3.7,1);
+    // First goblin-city block: a forge and guildhall, complete with layered
+    // roofs, bonded corners and raised guild signs. These decorate actual
+    // solid cityHouseMaterial cells, so they do not float or occlude doors.
+    // Both houses reuse the ONE immutable fortress mesh across all factions.
+    for(const auto& house:settlement::Fortress::cityHouses){
+        const double x=double(house.x),z=double(house.z);
+        const double w=double(house.width),d=double(house.depth);
+        const double center=x+w/2.;
+        const Color roof=house.forge?Color{.22f,.24f,.28f}:
+                                      Color{.32f,.22f,.14f};
+        const Color cornice{.55f,.44f,.30f};
+        // The eaves sit ON the full y=6 physical roof, not in midair.
+        stone.box({x-.24,6.08,z-.24},{x+w+.24,6.29,z+d+.24},
+                  RoofingTexture,roof);
+        stone.box({x+.76,7.04,z+.74},{x+w-.76,7.25,z+d-.74},
+                  RoofingTexture,roof);
+        stone.tube({x+double(house.width/2)+.5,8.12,z+1.6},
+                   {x+double(house.width/2)+.5,8.12,z+d-1.6},
+                   .19,BrassTexture,cornice,8);
+        for(double cx:{x+.15,x+w-.15})for(double cz:{z+.15,z+d-.15}){
+            stone.tube({cx,1.0,cz},{cx,5.95,cz},.20,Stone,masonry,8);
+            stone.box({cx-.29,5.65,cz-.29},{cx+.29,6.13,cz+.29},
+                      BrassTexture,bronze);
+        }
+        const double front=house.doorNorth?z+d-.65:z-.35;
+        stone.box({center-1.55,4.31,front-.23},{center+1.55,4.52,front+.23},
+                  Timber,wood);
+        stone.box({center-.77,4.67,front-.16},{center+.77,5.16,front+.16},
+                  BrassTexture,bronze);
+        for(double dx:{-1.38,1.38})
+            stone.tube({center+dx,4.48,front},{center+dx,5.86,front},
+                       .07,Timber,wood,7);
+        // The forge's chimney is anchored to roof cells at (x+w-2,z+2).
+        if(house.forge){
+            stone.box({x+w-2.17,8.03,z+1.79},
+                      {x+w-1.83,10.35,z+2.21},Stone,masonry);
+            stone.box({x+w-2.32,10.19,z+1.67},
+                      {x+w-1.68,10.46,z+2.33},BrassTexture,iron);
+        }
+    }
     fortressTrim.upload(stone);
     fortressFlames.upload(light);
     // Four goblin factions need legible individual silhouettes and colors,
@@ -271,6 +311,17 @@ void Game::makeFortressDetails(){
             for(int i=0;i<=faction;++i)
                 citadel.stone({-.84,10.78-i*.26,z+.87},.085,
                               BrassTexture,outline,4,7);
+        }
+        // Guild insignia above each physical city-house doorway, colored
+        // for this clan. Plaques do not intrude into the three-cell passage.
+        for(const auto& house:settlement::Fortress::cityHouses){
+            const double cx=house.x+house.width/2.;
+            const double z=house.doorNorth?house.z+house.depth-.31:house.z-.37;
+            citadel.box({cx-.62,4.76,z-.09},{cx+.62,5.09,z+.09},
+                        ClothTexture,dye);
+            for(int stud=0;stud<=faction;++stud)
+                citadel.stone({cx-.38+.24*stud,4.93,z+.16},.052,
+                              BrassTexture,outline,4,6);
         }
         // North face shield over the real lintel.
         citadel.quad({19.05,11.59,33.51},{20.95,11.59,33.51},
@@ -594,16 +645,19 @@ void Game::updateMicroDistrict(){
     for(int batch=0;batch<10;batch++){
         if(stage<settlement::Territories::VillageCount){
             int villageCells=8;
-            if(batch==0){
-                for(int road=0;road<8;++road){
-                    if(territoryRoadDone[road])continue;
-                    if(!settlement::Territories::readyRoad(road,territoryOrder,stage))continue;
-                    const int village=settlement::Territories::roadVillage(road);
-                    territoryRoadDone[road]=settlement::Territories::installRoadSlice(
-                        world,*world.seed,village,territoryFocus,territoryRoadCursors[road],4);
-                    villageCells=4; // Trade four village cells for four road cells.
-                    break;
-                }
+            // The previous once-per-update road slot could take thousands
+            // of frames before a completed pair received its connecting road.
+            // Split EACH batch between a ready road and the next citadel:
+            // at most 40 road + 40 village cells per update, under the SAME
+            // 850us wall-clock cap and 80-cell global edit budget.
+            for(int road=0;road<8;++road){
+                if(territoryRoadDone[road])continue;
+                if(!settlement::Territories::readyRoad(road,territoryOrder,stage))continue;
+                const int village=settlement::Territories::roadVillage(road);
+                territoryRoadDone[road]=settlement::Territories::installRoadSlice(
+                    world,*world.seed,village,territoryFocus,territoryRoadCursors[road],4);
+                villageCells=4;
+                break;
             }
             done=settlement::Territories::installVillageSlice(
                 world,*world.seed,territoryOrder[stage],territoryFocus,
