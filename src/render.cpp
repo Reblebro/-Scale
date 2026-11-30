@@ -388,7 +388,8 @@ vec3 groundColor(vec3 p,vec3 normal,out float relief){
 // Stable world-space microstructure. Frequency changes only by fixed powers
 // of four; the fractional zoom blends adjacent bands rather than stretching
 // a texture with the camera. CPU phase retains precision at microscopic tiers.
-vec3 microstructure(vec3 pigment){
+vec3 microstructure(vec3 pigment,out float microHeight,out float microInfluence){
+    microHeight=.5;microInfluence=0.;
     if(detailAmount<=0.0)return pigment;
     float distanceFade=1.0-smoothstep(5.0,24.0,length(surface)*detailInvBody);
     vec3 anisotropy=layer==8?vec3(1.0,.125,1.0):vec3(1.0);
@@ -402,6 +403,8 @@ vec3 microstructure(vec3 pigment){
     float coarse=textureGrad(geology,q+phase0,dx,dy).r;
     float fine=textureGrad(geology,q*4.0+phase1,dx*4.0,dy*4.0).r;
     float grain=mix(coarse,fine,detailBlend);
+    microHeight=grain;
+    microInfluence=detailAmount*distanceFade;
     float contrast=layer==1 || layer==9?.72:layer==8?.87:1.0;
     float amount=detailAmount*distanceFade*contrast;
     float relief=(grain-.5)*1.10;
@@ -412,7 +415,10 @@ vec3 microstructure(vec3 pigment){
 // Screen-space derivatives create relief without extra collision geometry.
 // Derivative fade keeps the grain stable as the player walks away.
 vec3 materialNormal(vec3 p,vec3 normal,float height,float strength){
-    vec3 dx=dFdx(p),dy=dFdy(p);
+    // Scale derivatives to PLAYER units. Fixed world-space determinant
+    // thresholds made the relief disappear around microscopic tiers 5-8.
+    vec3 relative=p*detailInvBody;
+    vec3 dx=dFdx(relative),dy=dFdy(relative);
     vec3 a=cross(dy,normal),b=cross(normal,dx);
     float det=dot(dx,a);
     float footprint=max(length(dx),length(dy));
@@ -511,16 +517,33 @@ void main() {
     }
     vec3 albedo;
     if(terrainSurface && ((layer>=1 && layer<=13 && layer!=11) || layer==15 || layer==42)){
-        float relief;
-        albedo=microstructure(groundColor(terrainPosition,normalize(faceNormal),relief));
+        float relief,microHeight,microInfluence;
+        albedo=microstructure(groundColor(terrainPosition,normalize(faceNormal),relief),
+                             microHeight,microInfluence);
+        // The same zoom-stable grain already sampled for albedo also gives
+        // Standard/High modes visible small-scale surface relief.
+        if(surfaceQuality>0){
+            float microBlend=smoothstep(4.,64.,detailInvBody)*
+                             clamp(microInfluence,0.,1.)*.70;
+            relief=mix(relief,microHeight,microBlend);
+        }
         // Reuse pigment samples for normal relief rather than duplicate bark fetches.
         if(surfaceQuality==3){
-            vec3 q=terrainPosition*(layer==8?vec3(3.8,.16,3.8):vec3(2.5));
-            vec3 qx=dFdx(surface)*(layer==8?vec3(3.8,.16,3.8):vec3(2.5));
-            vec3 qy=dFdy(surface)*(layer==8?vec3(3.8,.16,3.8):vec3(2.5));
-            float footprint=max(length(qx),length(qy));
+            // At full size, preserve the existing geological fine texture.
+            // At very small sizes, reuse camera-relative microHeight rather
+            // than sampling a nearly constant metre-scale geology volume.
+            float grit=microHeight;
+            if(detailInvBody<64.){
+                vec3 axis=layer==8?vec3(3.8,.16,3.8):vec3(2.5);
+                vec3 q=terrainPosition*axis;
+                vec3 qx=dFdx(surface)*axis,qy=dFdy(surface)*axis;
+                float macroGrain=textureGrad(geology,q+vec3(.19,.37,.67),qx,qy).r;
+                grit=mix(macroGrain,microHeight,
+                         smoothstep(4.,64.,detailInvBody));
+            }
+            float footprint=max(length(dFdx(surface)*detailInvBody),
+                                length(dFdy(surface)*detailInvBody));
             float fade=1.-smoothstep(.025,.12,footprint);
-            float grit=textureGrad(geology,q+vec3(.19,.37,.67),qx,qy).r;
             albedo*=1.+(grit-.5)*.34*fade;
             relief=mix(relief,grit,.22*fade);
         }
