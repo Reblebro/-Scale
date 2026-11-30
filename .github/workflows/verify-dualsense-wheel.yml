@@ -11,6 +11,12 @@ on:
 permissions:
   contents: read
 
+# A PR update also emits a branch push. Only the newest verification
+# for this candidate should consume runner time.
+concurrency:
+  group: verify-wheel-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   linux:
     runs-on: ubuntu-24.04
