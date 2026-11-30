@@ -2792,17 +2792,17 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         return;
     }
     if(settingsPage!=2)return;
-    if(hit(x+17*s,y+35*s,275*s,25*s)){controlTab=0;return;}
-    if(hit(x+303*s,y+35*s,275*s,25*s)){controlTab=1;return;}
+    if(hit(x+17*s,y+54*s,275*s,30*s)){controlTab=0;return;}
+    if(hit(x+303*s,y+54*s,275*s,30*s)){controlTab=1;return;}
     if(hit(x+17*s,y+498*s,w-34*s,28*s)){key(platform::Backspace);return;}
-    if(!hit(x+15*s,y+62*s,w-30*s,14*28*s))return;
-    const int offset=int((mouseY-y-62*s)/(28*s));
+    if(!hit(x+15*s,y+102*s,w-30*s,12*28*s))return;
+    const int offset=int((mouseY-y-102*s)/(28*s));
     if(controlTab==0){
-        const int first=std::clamp(bindingRow-6,0,int(input::actions.size())-14);
+        const int first=std::clamp(bindingRow-5,0,int(input::actions.size())-12);
         bindingRow=std::min(int(input::actions.size())-1,first+offset);
         if(input::actions[bindingRow].first!=platform::G)bindingCapture=true;
     }else{
-        const int first=std::clamp(gamepadRow-6,0,int(gamepad::actions.size())-14);
+        const int first=std::clamp(gamepadRow-5,0,int(gamepad::actions.size())-12);
         gamepadRow=std::min(int(gamepad::actions.size())-1,first+offset);
         if(!gamepad::reserved(gamepad::actions[gamepadRow].role))
             gamepadBindingCapture=true;
@@ -2888,17 +2888,20 @@ void Game::drawSettings(float s){
             menuMuted,.70f*s);
         return;
     }
-    raisedMenuButton(renderer,x+17*s,y+35*s,275*s,24*s,s,controlTab==0);
-    raisedMenuButton(renderer,x+303*s,y+35*s,275*s,24*s,s,controlTab==1);
-    renderer.text(x+34*s,y+39*s+liftedTextY(controlTab==0,s),
+    raisedMenuButton(renderer,x+17*s,y+54*s,275*s,30*s,s,controlTab==0);
+    raisedMenuButton(renderer,x+303*s,y+54*s,275*s,30*s,s,controlTab==1);
+    renderer.text(x+34*s,y+62*s+liftedTextY(controlTab==0,s),
                   "KEYBOARD + MOUSE",controlTab==0?creamInk:menuInk,.80f*s);
-    renderer.text(x+320*s,y+39*s+liftedTextY(controlTab==1,s),
+    renderer.text(x+320*s,y+62*s+liftedTextY(controlTab==1,s),
                   "GAMEPAD  (TAB to switch)",controlTab==1?creamInk:menuInk,.78f*s);
+    renderer.line(x+21*s,y+91*s,w-42*s,1*s,{.37f,.27f,.49f,.36f});
+    renderer.text(x+30*s,y+87*s,"ACTION",menuMuted,.55f*s);
+    renderer.text(x+361*s,y+87*s,"CURRENT INPUT",menuMuted,.55f*s);
     const int active=controlTab==0?bindingRow:gamepadRow;
     const int count=controlTab==0?int(input::actions.size()):int(gamepad::actions.size());
-    const int first=std::clamp(active-6,0,count-14);
-    for(int i=first;i<std::min(count,first+14);i++){
-        const float row=y+(62+(i-first)*28)*s;
+    const int first=std::clamp(active-5,0,count-12);
+    for(int i=first;i<std::min(count,first+12);i++){
+        const float row=y+(102+(i-first)*28)*s;
         const bool selected=i==active;
         raisedMenuButton(renderer,x+17*s,row,w-34*s,27*s,s,selected);
         const float lift=liftedTextY(selected,s);
