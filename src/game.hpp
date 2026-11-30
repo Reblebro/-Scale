@@ -302,7 +302,7 @@ class Game {
     bool bindingCapture{},gamepadBindingCapture{};
     gamepad::Bindings fallbackGamepadBindings{},*gamepadBindings=&fallbackGamepadBindings;
     bool toggleFullscreenFromMenu{};
-    bool touchSurfaceConnected{},gyroSensorConnected{},gyroSensorSampling{};
+    bool touchSurfaceConnected{},gyroSensorConnected{},gyroSensorSampling{},gamepadConnected{};
     float menuMouseX=-1,menuMouseY=-1;
 
     void drawSettings(float scale);
@@ -406,6 +406,7 @@ public:
     void button(int button,bool crouchOverride=false);
     void useBindings(input::Bindings& active){bindings=&active;}
     void useGamepadBindings(gamepad::Bindings& active){gamepadBindings=&active;}
+    void setGamepadConnected(bool connected){gamepadConnected=connected;}
     void setTouchpadAvailable(bool available){touchSurfaceConnected=available;}
     void setGyroStatus(bool available,bool sampling){
         gyroSensorConnected=available;gyroSensorSampling=sampling;
