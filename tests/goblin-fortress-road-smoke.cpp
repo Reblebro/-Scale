@@ -186,6 +186,13 @@ int main(){
     // have solid walls and roof tiers, real openings and unobstructed plazas.
     static_assert(Fortress::cityHouses.size()==2);
     for(const auto& house:Fortress::cityHouses){
+        // New upper-storey side windows are real holes beneath continuous
+        // supported timber roof bearers, not painted glass over solid stone.
+        for(int x:{house.x,house.x+house.width-1})
+            for(int z:{house.z+2,house.z+house.depth-3}){
+                for(int y:{5,6})assert(Fortress::material(x,y,z)==Air);
+                assert(Fortress::material(x,8,z)==Timber);
+            }
         const int center=house.x+house.width/2;
         const int face=house.doorNorth?house.z+house.depth-1:house.z;
         for(int y=1;y<=3;++y){
