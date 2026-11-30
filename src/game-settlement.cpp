@@ -429,6 +429,9 @@ void Game::makeFortressDetails(){
         hut.tube({17.95,9.40,double(z)},{17.95,9.40,double(z)+2.1},
                  .13,BrassTexture,trim,8);
     for(int x:{3,5,18,20})for(int z:{4,18}){
+        // The rear support at (18,4) would look like a solid pole behind
+        // the newly opened guardhouse service door at (17..18,3).
+        if(x==18 && z==4)continue;
         hut.tube({double(x),1.,double(z)},{double(x),7.,double(z)},.095,Timber,oak,7);
         hut.stone({double(x),7.1,double(z)},.21,BrassTexture,trim,4,8);
     }
@@ -442,9 +445,10 @@ void Game::makeFortressDetails(){
     }
     hut.box({16.80,4.08,2.77},{19.20,4.42,3.12},Timber,oak);
     hut.box({17.70,4.47,2.74},{18.30,4.73,3.10},BrassTexture,trim);
-    for(double z:{5.5,17.5}){
-        lanternart::post(hut,torch,{8,1,z},2.8,1);
-    }
+    // Keep the west watchtower's new physical inner entrance at (8,17)
+    // visually clear: its old lantern was a ghost post across the door.
+    lanternart::post(hut,torch,{8,1,5.5},2.8,1);
+    lanternart::post(hut,torch,{10,1,19.5},2.8,1);
     for(int z=3;z<settlement::Territories::outpostDepth-3;z+=3){
         hut.box({-.14,2.,double(z)},{.08,3.55,double(z)+2.1},Stone,{.49f,.47f,.39f});
         // Keep the east gate genuinely open from z=9 to z=14. This trim
