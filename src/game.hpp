@@ -417,6 +417,7 @@ public:
     double gyroInspectGain() const{return gyroInspectSensitivity;}
     void openCommandWheel();
     void selectCommandWheel(int index);
+    void pointCommandWheel(float x,float y);
     void executeCommandWheel();
     void cancelCommandWheel(){commandWheelOpenFlag=false;}
     void rotateInspection(double dx,double dy);
