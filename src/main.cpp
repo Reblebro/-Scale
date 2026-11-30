@@ -805,7 +805,7 @@ int main(int argc,char* argv[]) {
             if(!game || !focused){viewHeldSeconds=0;viewOpenedWheel=false;}
             viewWasDown=viewNow;
             using Pad=Controller;
-            const bool menuActive=focused && (picker ||
+            const bool menuActive=focused && !(game && game->remapping()) && (picker ||
                 (game && game->navigating() &&
                  !game->commandWheelOpen() && !game->inspectingObject()));
             const auto menuMove=menuNavigation.step(
@@ -845,7 +845,13 @@ int main(int argc,char* argv[]) {
                 // SDL gamepad slots: Xbox A/B/X/Y = PS5 Cross/Circle/Square/Triangle.
                 // Left stick and D-pad share deliberate, repeatable menu
                 // directions; they never drive menus while exploring.
-                const auto menuKey=[&](int key){if(picker)picker->key(key);else game->key(key);};
+                // Key capture accepts actual keyboard/mouse events, not
+                // synthesized navigation keys from a held gamepad. B/Circle
+                // can still cancel capture without assigning a new binding.
+                const auto menuKey=[&](int key){
+                    if(picker)picker->key(key);
+                    else if(!game->remapping() || key==platform::Escape)game->key(key);
+                };
                 switch(menuMove){
                     case gamepad::MenuDirection::Up:menuKey(platform::Up);break;
                     case gamepad::MenuDirection::Down:menuKey(platform::Down);break;
