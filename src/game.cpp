@@ -2112,6 +2112,7 @@ void Game::drawField(){
     // The former 90-degree vertical lens miniaturized everyday props beside
     // monumental trees. Calibrate the normal-sized surface, not micro-realms.
     if(modernWorld && precision==0)view.fov=grounddetail::SurfaceProjection;
+    view.fov*=std::array<float,5>{1.24f,1.12f,1.f,.89f,.79f}[renderer.graphics().fovScale];
     view.far=200;view.fog=std::lerp(122.0,37.0,std::min(1.0,zoom/2));
     if(modernWorld && precision>=4){
         view.fog=std::lerp(37.0,22.0,double(precision-4)/(FineDepth-4));
@@ -2939,8 +2940,9 @@ void Game::drawSettings(float s){
     const std::string heading=settingsPage==1?"Settings":settingsPage==3?"Graphics":
         controlTab==0?"Controls: "+std::string(input::category(input::actions[bindingRow].first)):
                       "Controls: Gamepad";
-    menuFrame(renderer,x,y,w,h,s,heading);
-    renderer.text(x+w-124*s,y+13*s,"[ ESC Back ]",menuMuted,0.72f*s);
+    const float menuScale=settingsPage==3?dash.s:s;
+    menuFrame(renderer,x,y,w,h,menuScale,heading);
+    renderer.text(x+w-150*menuScale,y+13*menuScale,"[ ESC Back ]",menuMuted,.72f*menuScale);
     if(settingsPage==3){
         const float k=dash.s;
         // All 36 options live in three fixed-height columns. Focus moves,
@@ -5268,6 +5270,7 @@ void Game::drawMicro(){
     const auto& info=micro::details(level);
     const auto eye=camera(),dir=viewDirection(yaw,pitch),right=unit(cross(dir,{0,1,0}));
     View view{eye,dir,right,cross(right,dir)};
+    view.fov*=std::array<float,5>{1.24f,1.12f,1.f,.89f,.79f}[renderer.graphics().fovScale];
     view.ambient=modernWorld?(level==0?.76f:.80f):(level>=4?.84f:.86f);
     // The room uses a stable local light direction rather than the surface
     // world's day/night clock. Only local terrain casts these shadows.

@@ -13,12 +13,24 @@ int main(int argc,char** argv){
     const fs::path out=argc>1?argv[1]:fs::temp_directory_path()/"scale-graphics-options-smoke";
     fs::create_directories(out);
     GraphicsOptions settings;
-    settings.preset(3);settings.adjust(0,1);settings.fps=3;settings.save(out/"graphics.txt");
+    settings.preset(3);settings.adjust(0,1);settings.fps=3;
+    settings.motionBlur=2;settings.depthOfField=1;settings.grain=2;
+    settings.saturation=4;settings.weaponFX=1;
+    settings.save(out/"graphics.txt");
     GraphicsOptions restored;restored.load(out/"graphics.txt");
     check(settings==restored,"graphics settings did not persist");
     {std::ofstream f(out/"bad.txt");f<<"SCALE_GRAPHICS 1\n999 2 99 4 9 8 7 6 4 12 42 42\n";}
     restored.load(out/"bad.txt");check(restored.resolution==200 && restored.occlusion==4 && restored.fps==4,"invalid settings not clamped");
-    fs::remove(out/"graphics.txt");fs::remove(out/"bad.txt");
+    {std::ofstream legacy(out/"v4.txt");legacy<<"SCALE_GRAPHICS 4\n";
+     for(int i=0;i<19;i++)legacy<<GraphicsOptions{}.value(i)<<' ';legacy<<'\n';}
+    GraphicsOptions oldProfile;oldProfile.load(out/"v4.txt");
+    check(oldProfile.motionBlur==0 && oldProfile.depthOfField==0 &&
+          oldProfile.saturation==2 && oldProfile.weaponFX==2,
+          "v4 profile did not retain neutral defaults");
+    GraphicsOptions ultra;ultra.preset(3);
+    check(ultra.motionBlur==0 && ultra.depthOfField==0 && ultra.grain==0,
+          "Ultra preset must not force cinematic blur or grain");
+    fs::remove(out/"graphics.txt");fs::remove(out/"bad.txt");fs::remove(out/"v4.txt");
     check(SDL_Init(platform::InitVideo)==0,SDL_GetError());
     SDL_GL_SetAttribute(17,3);SDL_GL_SetAttribute(18,3);SDL_GL_SetAttribute(21,1);SDL_GL_SetAttribute(6,24);
     auto* window=SDL_CreateWindow("graphics smoke",0,0,640,360,platform::OpenGL|platform::Hidden);check(window,SDL_GetError());
@@ -82,6 +94,14 @@ int main(int argc,char** argv){
         check(std::accumulate(bloom.begin(),bloom.end(),0LL)>std::accumulate(base.begin(),base.end(),0LL),"bloom no effect");
         r.graphics().bloom=0;r.graphics().occlusion=3;render("ao.ppm",1);auto ao=pixels("ao.ppm");
         check(std::accumulate(ao.begin(),ao.end(),0LL)<std::accumulate(base.begin(),base.end(),0LL),"AO no effect");
+        r.graphics().preset(1);r.graphics().saturation=0;render("desaturated.ppm",1);
+        check(pixels("desaturated.ppm")!=base,"saturation setting did not change rendered image");
+        r.graphics().preset(1);r.graphics().temperature=4;render("warm.ppm",1);
+        check(pixels("warm.ppm")!=base,"white balance setting did not change rendered image");
+        r.graphics().preset(1);r.graphics().vignette=3;render("vignette.ppm",1);
+        check(pixels("vignette.ppm")!=base,"vignette setting did not change rendered image");
+        r.graphics().preset(1);r.graphics().grain=2;render("grain.ppm",1);
+        check(pixels("grain.ppm")!=base,"film grain setting did not change rendered image");
         r.graphics().preset(3);render("ultra.ppm",1);pixels("ultra.ppm");
         r.graphics().preset(0);render("low.ppm",1);pixels("low.ppm");
         r.graphics().resolution=25;render("quarter.ppm",1);pixels("quarter.ppm");

@@ -1,0 +1,43 @@
+"""All visible options must work without a graphics menu scroll or fake toggles."""
+from pathlib import Path
+import unittest
+R=Path(__file__).resolve().parents[1]
+
+class GraphicsDashboardContracts(unittest.TestCase):
+    def test_shared_grid_navigation_and_clicks(self):
+        game=(R/'src/game.cpp').read_text()
+        layout=(R/'src/graphics-dashboard.hpp').read_text()
+        self.assertIn('constexpr int Columns=3, Rows=12, Count=Columns*Rows;',layout)
+        self.assertIn('inline constexpr std::array<int,Count> VisualOrder',layout)
+        self.assertIn('graphicsui::row(dash,visual)',game)
+        self.assertIn('graphicsui::hit(layout,mouseX,mouseY)',game)
+        self.assertIn('graphicsui::position(selected)',game)
+        self.assertIn('graphicsui::step(graphicsRow,1)',game)
+        self.assertIn('graphicsui::column(graphicsRow)',game)
+        self.assertNotIn('std::clamp(graphicsRow-11',game)
+        self.assertNotIn('first+12',game[game.index('void Game::drawSettings('):game.index('void Game::drawSettings(')+5500])
+
+    def test_real_effects_and_legacy_settings(self):
+        render=(R/'src/render.cpp').read_text()
+        header=(R/'src/render.hpp').read_text()
+        self.assertIn('static constexpr int Count=36;',header)
+        self.assertIn('out<<"SCALE_GRAPHICS 5',render)
+        self.assertIn('version<=4?19:Count',render)
+        self.assertIn('cameraMotion',render)
+        for prop in ('sharpen','grain','vignette','motionBlur','depthOfField',
+                     'deband','saturation','contrast','gamma','temperature',
+                     'aoPower','aoRadius','bloomPower','bloomRadius','toneCurve'):
+            self.assertIn('&GraphicsOptions::'+prop,render)
+        self.assertIn('if(motionMode>0 &&',render)
+        self.assertIn('if(dofMode>0)',render)
+        self.assertIn('if(sharpenMode>0)',render)
+        self.assertIn('extraPost(graphics_)',render)
+        self.assertIn('view.fov*=std::array<float,5>',(R/'src/game.cpp').read_text())
+
+    def test_no_cinematic_effects_forced(self):
+        render=(R/'src/render.cpp').read_text()
+        self.assertIn('Motion blur, depth of field and grain are always opt-in',render)
+        self.assertIn('const int quality=renderer.graphics().weaponFX;', (R/'src/game-expedition.cpp').read_text())
+
+if __name__=='__main__':
+    unittest.main()

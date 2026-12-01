@@ -108,6 +108,9 @@ class Renderer {
     bool scaledScene=false;
     void beginScene();
     View view;
+    View priorView{}; // Used only for optional camera-motion post effect.
+    bool hasPriorView=false;
+    Vec cameraMotion{}; // normalized screen-space camera angular displacement
     std::array<Light,8> fieldLights{};
     double viewFog{};
     unsigned activeField{};

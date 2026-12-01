@@ -840,6 +840,10 @@ uniform sampler2D scene,sceneDepth;
 uniform vec2 texel;
 uniform int aa,bloom,occlusion,logDepth,hdr,bloomQuality;
 uniform float exposure,bloomThreshold;
+uniform float bloomIntensity,bloomSpread,aoStrength,aoScale;
+uniform float saturationScale,contrastScale,gammaScale,warmShift,framePhase;
+uniform int sharpenMode,grainMode,vignetteMode,motionMode,dofMode,debandMode,toneMode;
+uniform vec2 cameraMotion;
 uniform vec2 outputTexel;
 uniform float nearPlane,farPlane,aspect,fov;
 float depthAt(vec2 uv){
@@ -866,7 +870,7 @@ float ambientOcclusion(vec2 uv){
     if(normalLength<1e-20)return 0.;
     vec3 normal=crossNormal/normalLength;
     float radius=clamp(z*.035,nearPlane*4.,max(nearPlane*4.,1.6*max(nearPlane/.025,.001)));
-    vec2 extent=vec2(fov/aspect,fov)*radius/(2.*z);
+    vec2 extent=vec2(fov/aspect,fov)*radius/(2.*z)*aoScale;
     extent=clamp(extent,texel*2.,texel*24.);
     float sum=0.;int count=occlusion==1?4:occlusion==2?8:occlusion==3?12:24;
     float precisionStep=logDepth!=0?z*log(farPlane/nearPlane)*2e-7:z*z/nearPlane*2e-7;
@@ -927,26 +931,104 @@ void main(){
             float y=luma(outer);result=(y<low || y>high)?inner:outer;
         }
     }
-    if(occlusion>0)result*=1.-ambientOcclusion(uv);
+    // Camera angular motion, not object interpolation: the default is OFF.
+    // Depth testing avoids dragging the foreground across its background.
+    // HUD glyphs are drawn later, after postprocess, and never blurred.
+    if(motionMode>0 && dot(cameraMotion,cameraMotion)>1e-9){
+        vec2 flow=cameraMotion*float(motionMode)*.55;
+        flow*=min(1.,(outputTexel.x*14.)/max(length(flow),1e-7));
+        float centerDepth=depthAt(uv);
+        if(centerDepth<farPlane*.98){
+            vec3 blur=result;float weight=1.;
+            for(int i=-3;i<=3;i++){
+                if(i==0)continue;
+                if(motionMode==1 && abs(i)>1)continue;
+                if(motionMode==2 && abs(i)>2)continue;
+                vec2 sampleUv=clamp(uv+flow*float(i)/3.,texel*.5,1.-texel*.5);
+                float sampleDepth=depthAt(sampleUv);
+                if(abs(sampleDepth-centerDepth)>max(centerDepth*.045,nearPlane*3.))continue;
+                float influence=1.-.16*float(abs(i));
+                blur+=texture(scene,sampleUv).rgb*influence;
+                weight+=influence;
+            }
+            result=mix(result,blur/weight,.52);
+        }
+    }
+    // Bounded focus-plane depth blur. The aim point at screen center remains
+    // sharp; optional out-of-focus surroundings sample only 6 directions.
+    if(dofMode>0){
+        float focus=depthAt(vec2(.5));
+        float depth=depthAt(uv);
+        if(focus<farPlane*.98 && depth<farPlane*.98){
+            float separation=abs(log2(max(depth,nearPlane)/max(focus,nearPlane)));
+            float radius=clamp(separation*float(dofMode)*.95,0.,3.2);
+            if(radius>.38){
+                vec3 sum=result;
+                float mass=1.;
+                for(int i=0;i<6;i++){
+                    float a=float(i)*1.04719755;
+                    vec2 offset=vec2(cos(a),sin(a))*outputTexel*radius;
+                    vec2 sampleUv=clamp(uv+offset,texel*.5,1.-texel*.5);
+                    float sampleDepth=depthAt(sampleUv);
+                    if(abs(sampleDepth-depth)>max(depth*.08,nearPlane*5.))continue;
+                    sum+=texture(scene,sampleUv).rgb;
+                    mass+=1.;
+                }
+                result=mix(result,sum/mass,clamp(radius/3.2,0.,.72));
+            }
+        }
+    }
+    if(sharpenMode>0){
+        vec3 n=texture(scene,uv+vec2(0.,texel.y)).rgb;
+        vec3 s=texture(scene,uv-vec2(0.,texel.y)).rgb;
+        vec3 e=texture(scene,uv+vec2(texel.x,0.)).rgb;
+        vec3 w=texture(scene,uv-vec2(texel.x,0.)).rgb;
+        vec3 average=(n+s+e+w)*.25;
+        vec3 low=min(min(n,s),min(e,w)),high=max(max(n,s),max(e,w));
+        result=clamp(result+(result-average)*float(sharpenMode)*.065,low,high);
+    }
+    if(occlusion>0)result*=1.-ambientOcclusion(uv)*aoStrength;
     if(bloom>0){
         vec3 glow=vec3(0);float total=0.;
         // Fixed, bounded screen-space glow; no motion history or blur of the scene.
         int directions=bloomQuality==0?4:bloomQuality==1?8:16;
         for(int i=0;i<16;i++){
             if(i>=directions)break;
-            float a=float(i)*6.2831853/float(directions);vec2 d=vec2(cos(a),sin(a))*texel;
+            float a=float(i)*6.2831853/float(directions);vec2 d=vec2(cos(a),sin(a))*texel*bloomSpread;
             glow+=bright(texture(scene,uv+d*3.0).rgb)*.65;
             glow+=bright(texture(scene,uv+d*8.0).rgb)*.35;
             if(bloomQuality==2){glow+=bright(texture(scene,uv+d*16.0).rgb)*.25;total+=.25;}
             total+=1.;
         }
-        result+=glow/total*float(bloom)*.10;
+        result+=glow/total*float(bloom)*.10*bloomIntensity;
     }
     if(hdr!=0){
-        // Existing scene shading is display-oriented. Float storage preserves
-        // highlights above 1; a soft shoulder maps them onto an SDR display.
+        // Established filmic map stays exactly unchanged on its default.
         vec3 x=max(result*exposure,vec3(0));
-        result=(x*(2.51*x+.03))/(x*(2.43*x+.59)+.14);
+        if(toneMode==0)result=x/(1.+x);
+        else if(toneMode==2)result=1.-exp(-x);
+        else result=(x*(2.51*x+.03))/(x*(2.43*x+.59)+.14);
+    }
+    // Color grading only when non-neutral: exact existing imagery remains
+    // unchanged after loading a v4 settings file.
+    result=(result-.5)*contrastScale+.5;
+    float luminance=luma(result);
+    result=mix(vec3(luminance),result,saturationScale);
+    result*=vec3(1.+warmShift,.999,1.-warmShift);
+    result=pow(max(result,vec3(0.)),vec3(1./gammaScale));
+    if(vignetteMode>0){
+        vec2 centered=uv*2.-1.;
+        float edge=smoothstep(.35,1.65,dot(centered,centered));
+        result*=1.-edge*float(vignetteMode)*.065;
+    }
+    if(grainMode>0 || debandMode>0){
+        // Film grain changes frame to frame. Debanding uses stable pixel
+        // dithering, with lower amplitude, to reduce color banding.
+        vec2 pixel= floor(uv/outputTexel);
+        float stable=fract(sin(dot(pixel,vec2(12.9898,78.233)))*43758.5453)-.5;
+        float moving=fract(sin(dot(pixel+vec2(framePhase*1.37,framePhase*.73),
+                                         vec2(39.346,11.135)))*47453.5453)-.5;
+        result+=moving*float(grainMode)*.006+stable*float(debandMode)*.0015;
     }
     pixel=vec4(clamp(result,0.,1.),1);
 }
@@ -1396,6 +1478,11 @@ constexpr std::array<int,GraphicsOptions::Count> high={
     200,5,3,5,4,3,3,3,1,4,4,3,4,3,1,4,4,2,3,
     4,4,4,4,4,3,3,3,3,4,3,4,4,4,3,2,3};
 constexpr std::array<const char*,4> quality={"Off","Low","Standard","High"};
+bool extraPost(const GraphicsOptions& g){
+    return g.sharpen!=0 || g.saturation!=2 || g.contrast!=2 ||
+        g.gamma!=2 || g.temperature!=2 || g.grain!=0 || g.vignette!=0 ||
+        g.motionBlur!=0 || g.depthOfField!=0 || g.deband!=0;
+}
 }
 int GraphicsOptions::value(int row) const{return this->*options.at(row);}
 void GraphicsOptions::adjust(int row,int direction){
@@ -1627,7 +1714,8 @@ void Renderer::beginScene(){
     const int width=plan.width,height=plan.height;
     effectiveResolutionPercent_=plan.effectivePercent;
     limitedByDriver_=plan.driverLimited;
-    scaledScene=graphics_.resolution!=100 || graphics_.aa || graphics_.bloom || graphics_.occlusion || graphics_.hdr;
+    scaledScene=graphics_.resolution!=100 || graphics_.aa || graphics_.bloom ||
+        graphics_.occlusion || graphics_.hdr || extraPost(graphics_);
     if(!scaledScene){
         limitedByDriver_=false;
         effectiveResolutionPercent_=graphics_.resolution;
@@ -1717,6 +1805,17 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
         glDeleteSync(fence);
         fence=nullptr;
     }
+    cameraMotion={};
+    if(hasPriorView && graphics_.motionBlur>0 && width>0 && height>0){
+        const double dt=v.effectTime-priorView.effectTime;
+        const double straight=dot(priorView.forward,v.forward);
+        if(dt>0.0005 && dt<.11 && straight>.985 &&
+           length(v.camera-priorView.camera)<std::max(.5,v.detailBody*3.0)){
+            cameraMotion={dot(priorView.forward,v.right)*v.fov/(double(width)/height)*.5,
+                          dot(priorView.forward,v.up)*v.fov*.5,0};
+        }
+    }
+    priorView=v;hasPriorView=true;
     view=v;width_=width;height_=height;hud.clear();
     canopyActive=false;creatureActive=false;
     beginScene();glClearColor(v.sky.r,v.sky.g,v.sky.b,1);
@@ -2071,7 +2170,8 @@ void Renderer::finishHud() {
             glBindFramebuffer(ReadFramebuffer,msTarget);glBindFramebuffer(DrawFramebuffer,sceneTarget);
             glBlitFramebuffer(0,0,sceneWidth,sceneHeight,0,0,sceneWidth,sceneHeight,0x4000|0x0100,0x2600);
         }
-        if(graphics_.aa || graphics_.bloom || graphics_.occlusion || graphics_.hdr || graphics_.resolution!=100){
+        if(graphics_.aa || graphics_.bloom || graphics_.occlusion ||
+           graphics_.hdr || graphics_.resolution!=100 || extraPost(graphics_)){
             glBindFramebuffer(Framebuffer,0);glViewport(0,0,width_,height_);
             glDisable(Depth);glDisable(Blend);glDisable(CullFace);glUseProgram(postProgram);
             glActiveTexture(0x84c5);glBindTexture(Texture,sceneColor);
@@ -2089,6 +2189,24 @@ void Renderer::finishHud() {
             glUniform1f(uni(postProgram,"exposure"),std::array<float,5>{.65f,.8f,1.f,1.25f,1.5f}[graphics_.exposure]);
             glUniform1f(uni(postProgram,"bloomThreshold"),std::array<float,5>{.40f,.53f,.66f,.80f,1.f}[graphics_.bloomThreshold]);
             glUniform1i(uni(postProgram,"aa"),!msActive && graphics_.aa>=2?1:graphics_.aa);glUniform1i(uni(postProgram,"bloom"),graphics_.bloom);
+            glUniform1i(uni(postProgram,"sharpenMode"),graphics_.sharpen);
+            glUniform1i(uni(postProgram,"grainMode"),graphics_.grain);
+            glUniform1i(uni(postProgram,"vignetteMode"),graphics_.vignette);
+            glUniform1i(uni(postProgram,"motionMode"),graphics_.motionBlur);
+            glUniform1i(uni(postProgram,"dofMode"),graphics_.depthOfField);
+            glUniform1i(uni(postProgram,"debandMode"),graphics_.deband);
+            glUniform1i(uni(postProgram,"toneMode"),graphics_.toneCurve);
+            glUniform2f(uni(postProgram,"cameraMotion"),cameraMotion.x,cameraMotion.y);
+            glUniform1f(uni(postProgram,"aoStrength"),.5f*graphics_.aoPower);
+            glUniform1f(uni(postProgram,"aoScale"),.5f*graphics_.aoRadius);
+            glUniform1f(uni(postProgram,"bloomIntensity"),.5f*graphics_.bloomPower);
+            glUniform1f(uni(postProgram,"bloomSpread"),
+                std::array<float,4>{.70f,1.f,1.5f,2.f}[graphics_.bloomRadius]);
+            glUniform1f(uni(postProgram,"saturationScale"),1.f+.15f*(graphics_.saturation-2));
+            glUniform1f(uni(postProgram,"contrastScale"),1.f+.15f*(graphics_.contrast-2));
+            glUniform1f(uni(postProgram,"gammaScale"),1.f+.12f*(graphics_.gamma-2));
+            glUniform1f(uni(postProgram,"warmShift"),.035f*(graphics_.temperature-2));
+            glUniform1f(uni(postProgram,"framePhase"),float(std::fmod(view.effectTime*60.0,4096.)));
             glBindVertexArray(hudVao);glDrawArrays(Triangles,0,3);
             glBindTexture(Texture,0);glActiveTexture(0x84c5);glBindTexture(Texture,0);glActiveTexture(0x84c0);
         }else{

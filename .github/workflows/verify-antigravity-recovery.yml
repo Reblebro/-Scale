@@ -21,6 +21,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Entire 36-setting dashboard layout and graphics contracts
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -Wall -Wextra -Werror -Isrc tests/graphics-dashboard-smoke.cpp -o /tmp/scale-graphics-dashboard
+          /tmp/scale-graphics-dashboard
+          python3 -m unittest tests.test_graphics_dashboard -v
       - name: Pulse projectile timing, surface semantics and bounded GPU effects
         run: |
           set -euo pipefail
