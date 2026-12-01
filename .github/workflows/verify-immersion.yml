@@ -5,20 +5,70 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
-  slope-diagnosis:
+  world-contact:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Inspect original failed native slope at every tier
+          fetch-depth: 0
+      - name: Compile matched original and candidate World implementations
         run: |
-          c++ -std=c++20 -O2 -pthread tests/immersion-slope-diagnosis.cpp src/world.cpp src/settlement.cpp -o /tmp/immersion-slope
-          /tmp/immersion-slope | tee immersion-slope.log
+          set -euo pipefail
+          mkdir -p witness
+          git show abe8853d7b70a5c768df5c49023bd705b68ba1cf:src/world.cpp > /tmp/immersion-baseline-world.cpp
+          flags="-std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc"
+          c++ $flags tests/immersion-world-contact.cpp /tmp/immersion-baseline-world.cpp -o /tmp/immersion-baseline
+          c++ $flags tests/immersion-world-contact.cpp src/world.cpp -o /tmp/immersion-candidate
+          c++ $flags tests/immersion-slope-diagnosis.cpp /tmp/immersion-baseline-world.cpp -o /tmp/immersion-old-slope
+          c++ $flags tests/immersion-slope-diagnosis.cpp src/world.cpp -o /tmp/immersion-new-slope
+          sha256sum /tmp/immersion-{baseline,candidate,old-slope,new-slope} | tee witness/binary-sha256.txt
+      - name: Original slope evidence and matched native query trace
+        run: |
+          set -euo pipefail
+          /tmp/immersion-old-slope | tee witness/original-slope.txt
+          /tmp/immersion-new-slope | tee witness/candidate-slope.txt
+          /tmp/immersion-baseline | tee witness/baseline.txt
+          /tmp/immersion-candidate strict | tee witness/candidate.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: immersion-slope-diagnosis
-          path: immersion-slope.log
+          name: immersion-world-contact-witness
+          path: witness/
+  native-game:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install runtime dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+      - name: Obtain exact verified terrain assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 46594671865 --name scale-linux-v0.8.24-preview-candidate --dir exact
+          echo '2669162549c731124d9e698ca22aa3a937744223d568b66ce8d42a94d30c6a60  exact/Scale-v0.8.24-Linux-x64.zip' | sha256sum -c -
+          unzip -q exact/Scale-v0.8.24-Linux-x64.zip -d exact/game
+      - name: Build and run actual cumulative gameplay tests
+        run: |
+          set -euo pipefail
+          bash ./build.sh
+          cp scale-frontier exact/game/scale-frontier
+          mkdir -p witness profile/{data,config,cache,tmp}
+          sha256sum scale-frontier > witness/native-sha256.txt
+          export XDG_DATA_HOME="$PWD/profile/data" XDG_CONFIG_HOME="$PWD/profile/config" XDG_CACHE_HOME="$PWD/profile/cache" TMPDIR="$PWD/profile/tmp" SCALE_DISABLE_UPDATE_CHECKS=1 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
+          cd exact/game
+          ./scale-frontier --version
+          ./scale-frontier --self-test 2>&1 | tee ../../witness/self-test.txt
+          timeout 480 xvfb-run -a ./scale-frontier --software --play-test 2>&1 | tee ../../witness/play-test.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: immersion-native-game-witness
+          path: witness/

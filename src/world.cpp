@@ -947,6 +947,31 @@ std::optional<TerrainStone> World::shapedPiece(Leaf leaf) const {
 }
 
 std::optional<Hit> World::ray(Vec origin,Vec direction,int level,double reach) const {
+    if(level<0 || level>FineDepth)return {};
+    // The sparse root tree owns the surface, not the selected mining tier.
+    // Walk root cells once and resolve heterogeneous roots through their
+    // canonical leaves. Only project the contact into a finer target cell.
+    if(level>0){
+        auto hit=ray(origin,direction,0,reach);
+        if(!hit || hit->level>=level)return hit;
+        const auto directionUnit=unit(direction);
+        const auto point=origin+directionUnit*hit->distance;
+        const int factor=subdivisions(level-hit->level);
+        const Cell lower=hit->cell*factor;
+        const Cell upper=lower+Cell{factor-1,factor-1,factor-1};
+        Vec scaled=point*subdivisions(level);
+        for(int axis=0;axis<3;++axis){
+            if(directionUnit[axis]!=0)
+                scaled[axis]=std::nextafter(scaled[axis],
+                    directionUnit[axis]>0?std::numeric_limits<double>::infinity():
+                                          -std::numeric_limits<double>::infinity());
+        }
+        auto cell=floorCell(scaled);
+        for(int axis=0;axis<3;++axis)
+            cell[axis]=std::clamp(cell[axis],lower[axis],upper[axis]);
+        hit->cell=cell;hit->previous=cell+hit->normal;hit->level=level;
+        return hit;
+    }
     const auto ray=unit(direction);
     if(length(ray)<0.5 || reach<=0)return {};
     const int n=subdivisions(level);
