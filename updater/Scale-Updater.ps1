@@ -320,6 +320,44 @@ function Snapshot-Saves([string]$tag) {
     }
 }
 
+# Explicit .NET process ownership; no Start-Process wrapper, no reliance on
+# $LASTEXITCODE from a different invocation, and no inherited output pipe.
+function Invoke-NativeValidation([string]$exe,[string]$arguments,[string]$folder,[int]$timeout=60000) {
+    $info=[Diagnostics.ProcessStartInfo]::new()
+    $info.FileName=$exe
+    $info.Arguments=$arguments
+    $info.WorkingDirectory=$folder
+    $info.UseShellExecute=$false
+    $info.CreateNoWindow=$true
+    $info.RedirectStandardOutput=$true
+    $info.RedirectStandardError=$true
+    $process=[Diagnostics.Process]::new()
+    $process.StartInfo=$info
+    try {
+        if (-not $process.Start()) { throw "Could not start native validation $arguments" }
+        # Force the handle to be retained before the short-lived process exits.
+        $null=$process.Handle
+        $stdout=$process.StandardOutput.ReadToEndAsync()
+        $stderr=$process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit($timeout)) {
+            try { $process.Kill(); $null=$process.WaitForExit(5000) } catch { }
+            throw "Native validation $arguments timed out after $timeout ms"
+        }
+        $code=$process.ExitCode
+        if (-not $stdout.Wait(5000) -or -not $stderr.Wait(5000)) {
+            throw "Native validation $arguments output did not close"
+        }
+        $out=$stdout.Result.Trim()
+        $err=$stderr.Result.Trim()
+        if ($code -ne 0) {
+            $details=("$out $err").Trim()
+            if ($details.Length -gt 1000) { $details=$details.Substring(0,1000) }
+            throw "Native validation $arguments failed (exit $code): $details"
+        }
+        return $out
+    } finally { $process.Dispose() }
+}
+
 function Validate-Game([string]$folder) {
     $exe = Game-Exe $folder
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'ZIP has no Windows executable' }
@@ -331,21 +369,16 @@ function Validate-Game([string]$folder) {
             throw "Missing terrain row $i"
         }
     }
-    # An installer must never wait forever for a broken build's self-check.
-    $process = Start-Process -FilePath $exe -ArgumentList @('--check-install') -WorkingDirectory $folder -PassThru -NoNewWindow
-    try {
-        if (-not $process.WaitForExit(60000)) {
-            try { $process.Kill() } catch { }
-            throw 'New build --check-install exceeded 60 seconds'
-        }
-        if ($process.ExitCode -ne 0) { throw 'New build failed --check-install' }
-    } finally { $process.Dispose() }
+    # Own the native process handle from Start through ExitCode. The previous
+    # Start-Process -PassThru / WaitForExit path rejected real successful
+    # Windows builds in all three historical upgrade scenarios.
+    $null=Invoke-NativeValidation $exe '--check-install' $folder
     $metadata = Join-Path $folder 'scale-update.json'
     if (Test-Path -LiteralPath $metadata) {
         $info = Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json
         if ($info.version -match '^v\d+\.\d+\.\d+$') {
-            $reported = & $exe --version 2>$null
-            if ($LASTEXITCODE -ne 0 -or ([string]$reported).Trim() -cne ('!Scale ' + ([string]$info.version).Substring(1))) {
+            $reported=Invoke-NativeValidation $exe '--version' $folder
+            if ($reported.Trim() -cne ('!Scale ' + ([string]$info.version).Substring(1))) {
                 throw 'Executable version does not match the published release metadata'
             }
         }

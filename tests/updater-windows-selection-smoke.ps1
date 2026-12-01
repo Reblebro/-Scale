@@ -7,6 +7,16 @@ try {
     [IO.Directory]::CreateDirectory($root) | Out-Null
     . $source -Root $root -SkipUpdate -Force -Delegated | Out-Null
     [IO.Directory]::CreateDirectory($State) | Out-Null
+    # Real Windows native child processes, not a stub of the validation API.
+    # Fast-exiting console applications must retain their true exit status.
+    $cmd=Join-Path $env:SystemRoot 'System32/cmd.exe'
+    $output=Invoke-NativeValidation $cmd '/d /c echo native-validation-ok' $root
+    if ($output -cne 'native-validation-ok') { throw "Native output capture failed: $output" }
+    $rejected=$false
+    try { $null=Invoke-NativeValidation $cmd '/d /c exit 7' $root }
+    catch { $rejected=$_.Exception.Message -match 'exit 7' }
+    if (-not $rejected) { throw 'Native nonzero exit status was lost' }
+
     function Set-Channel([string]$channel) {
         [IO.File]::WriteAllText((Join-Path $Root 'scale-update.json'),
             (@{schema=1;version='v0.8.24';world='bundled';channel=$channel} | ConvertTo-Json -Compress))

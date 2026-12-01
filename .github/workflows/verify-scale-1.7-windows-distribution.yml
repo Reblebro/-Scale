@@ -46,6 +46,9 @@ jobs:
           - old: v0.8.20
             new: v0.8.21
             mode: shipped
+          - old: v0.8.20
+            new: v0.8.21
+            mode: candidate
           - old: v0.7.20
             new: v0.8.21
             mode: candidate
