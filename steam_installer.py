@@ -24,6 +24,7 @@ import zipfile
 
 OWNER_REPO = 'Reblebro/-Scale'
 API = f'https://api.github.com/repos/{OWNER_REPO}/releases/latest'
+CATALOG_API = f'https://api.github.com/repos/{OWNER_REPO}/releases?per_page=100'
 TAG = re.compile(r'^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')
 MAX_ARCHIVE = 2_000_000_000
 MAX_UNCOMPRESSED = 4_000_000_000
@@ -105,36 +106,65 @@ def choose_library(explicit: str | None) -> Path:
     return found[0]
 
 
-def fetch_release(platform: str) -> tuple[dict, dict]:
-    req = urllib.request.Request(API, headers={
-        'Accept': 'application/vnd.github+json', 'User-Agent': 'Scale-Steam-Installer/1.0'})
-    with urllib.request.urlopen(req, timeout=12) as response:
-        body = response.read(512 * 1024 + 1)
-    if len(body) > 512 * 1024:
-        raise InstallError('GitHub release response is too large')
-    release = json.loads(body)
-    if not isinstance(release, dict) or release.get('draft') or release.get('prerelease'):
-        raise InstallError('GitHub did not return a published stable release')
-    tag = release.get('tag_name', '')
-    if not isinstance(tag, str) or not TAG.fullmatch(tag):
-        raise InstallError('Invalid release tag')
-    # Full packages only. Delta packages depend on an existing world installation.
-    names = [f'!Scale-{tag}-{platform}-x64.zip', f'Scale-{tag}-{platform}-x64.zip']
-    for name in names:
-        for asset in release.get('assets', []):
-            if asset.get('name') == name and asset.get('state', 'uploaded') == 'uploaded':
-                from urllib.parse import urlsplit
-                uri = urlsplit(asset.get('browser_download_url', ''))
-                if (uri.scheme != 'https' or uri.hostname != 'github.com' or uri.port not in (None, 443)
-                        or uri.username or uri.password or uri.query or uri.fragment
-                        or uri.path != f'/{OWNER_REPO}/releases/download/{tag}/{name}'):
-                    raise InstallError('Unexpected release download URL')
-                if (not isinstance(asset.get('size'), int) or not 0 < asset['size'] <= MAX_ARCHIVE
-                        or not re.fullmatch(r'sha256:[a-fA-F0-9]{64}', str(asset.get('digest', '')))):
-                    raise InstallError('Stable release asset lacks valid size and SHA-256 digest')
-                return release, asset
-    raise InstallError(f'No complete {platform} game ZIP is published for {tag}')
+def _fetch_release_json(url: str, limit: int) -> dict | list:
+    request = urllib.request.Request(url, headers={
+        'Accept': 'application/vnd.github+json', 'User-Agent': 'Scale-Steam-Installer/1.1'})
+    with urllib.request.urlopen(request, timeout=12) as response:
+        body = response.read(limit + 1)
+    if len(body) > limit:
+        raise InstallError('GitHub release metadata is too large')
+    return json.loads(body)
 
+
+def _eligible_stable_asset(release: dict, platform: str) -> dict | None:
+    if not isinstance(release, dict) or release.get('draft') or release.get('prerelease'):
+        return None
+    tag = release.get('tag_name')
+    if not isinstance(tag, str) or not TAG.fullmatch(tag):
+        return None
+    names = (f'!Scale-{tag}-{platform}-x64.zip', f'Scale-{tag}-{platform}-x64.zip')
+    for name in names:
+        for asset in release.get('assets', ()):
+            if asset.get('name') != name or asset.get('state', 'uploaded') != 'uploaded':
+                continue
+            from urllib.parse import urlsplit
+            uri = urlsplit(asset.get('browser_download_url', ''))
+            if (uri.scheme != 'https' or uri.hostname != 'github.com' or uri.port not in (None, 443)
+                    or uri.username or uri.password or uri.query or uri.fragment
+                    or uri.path != f'/{OWNER_REPO}/releases/download/{tag}/{name}'):
+                raise InstallError('Unexpected release download URL')
+            if (not isinstance(asset.get('size'), int) or not 0 < asset['size'] <= MAX_ARCHIVE
+                    or not re.fullmatch(r'sha256:[a-fA-F0-9]{64}', str(asset.get('digest', '')))):
+                raise InstallError('Stable release asset lacks valid size and SHA-256 digest')
+            return asset
+    return None
+
+
+def fetch_release(platform: str) -> tuple[dict, dict]:
+    if platform not in ('Linux', 'Windows'):
+        raise InstallError('Unsupported operating system: ' + platform)
+    latest = _fetch_release_json(API, 512 * 1024)
+    if not isinstance(latest, dict) or latest.get('draft') or latest.get('prerelease'):
+        raise InstallError('GitHub did not return a published stable release')
+    direct = _eligible_stable_asset(latest, platform)
+    if direct is not None:
+        return latest, direct
+    # A newer Linux-only release is not a Windows release. An installer
+    # cannot assume /latest carries both platforms' complete game packages.
+    # Enumerate older stable tags but NEVER choose preview or update-only ZIPs.
+    catalog = _fetch_release_json(CATALOG_API, 2 * 1024 * 1024)
+    if not isinstance(catalog, list):
+        raise InstallError('GitHub release catalog is invalid')
+    candidates = []
+    for release in catalog:
+        asset = _eligible_stable_asset(release, platform)
+        if asset is not None:
+            parsed = TAG.fullmatch(release['tag_name'])
+            candidates.append((tuple(int(part) for part in parsed.groups()), release, asset))
+    if not candidates:
+        raise InstallError(f'No complete stable {platform} game ZIP is available')
+    _, release, asset = max(candidates, key=lambda candidate: candidate[0])
+    return release, asset
 
 def download(asset: dict, out: Path) -> None:
     req = urllib.request.Request(asset['browser_download_url'], headers={'User-Agent':'Scale-Steam-Installer/1.0'})
