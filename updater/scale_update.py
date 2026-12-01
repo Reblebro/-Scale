@@ -394,12 +394,27 @@ def _record_failure(folder: Path, now: float, error: Exception) -> None:
                _delay_from_http_error(error, now))
     _set_retry_state(folder, {"count": count, "until": now + wait})
 
+# Never distribute player-generated content, even if accidentally nested
+# under an otherwise legal assets/ directory. Procedural world/row-N.bin
+# terrain resources are separate from saved worlds and remain permitted.
+PRIVATE_NAMES = frozenset({
+    'world.save', 'world.save.lock', 'worlds', 'campaigns', 'savegames',
+    'saves', 'profiles', 'playerdata', 'player.json', 'inventory.json',
+    'graphics.txt', 'controls', 'controls.gamepad', 'seed.txt', 'name.txt',
+    '.scale-updates',
+})
+
+def private_payload(parts) -> bool:
+    return any(component.casefold() in PRIVATE_NAMES for component in parts[1:])
+
 def valid_parts(name: str) -> tuple[str, ...]:
     if "\\" in name or "\x00" in name or name.startswith("/") or re.match(r"^[a-zA-Z]:", name):
         raise UpdateError("Unsafe archive path")
     parts = PurePosixPath(name).parts
     if not parts or any(p in (".", "..") for p in name.split("/")):
         raise UpdateError("Unsafe archive path")
+    if private_payload(parts):
+        raise UpdateError("Release contains player-generated state: " + name)
     if parts[0] not in ("world", "assets", "updater") and (len(parts) != 1 or parts[0] not in ROOT_FILES):
         raise UpdateError("Unexpected file in release archive: " + name)
     if any(p in ("", ".", "..") or p.endswith(" ") or p.endswith(".") or ":" in p for p in parts):

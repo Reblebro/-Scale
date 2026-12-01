@@ -24,6 +24,19 @@ ALLOWED_ROOT = {'scale-frontier', '!Scale.exe', 'SDL2.dll',
 ALLOWED_UPDATER = {'updater/scale_update.py', 'updater/Scale-Updater.ps1'}
 TERRAIN_ROW = re.compile(r'world/row-(-?(?:0|[1-9][0-9]*))\.bin\Z')
 
+# Never distribute player-generated content, even if accidentally nested
+# under an otherwise legal assets/ directory. Procedural world/row-N.bin
+# terrain resources are separate from saved worlds and remain permitted.
+PRIVATE_NAMES = frozenset({
+    'world.save', 'world.save.lock', 'worlds', 'campaigns', 'savegames',
+    'saves', 'profiles', 'playerdata', 'player.json', 'inventory.json',
+    'graphics.txt', 'controls', 'controls.gamepad', 'seed.txt', 'name.txt',
+    '.scale-updates',
+})
+
+def private_payload(parts) -> bool:
+    return any(component.casefold() in PRIVATE_NAMES for component in parts[1:])
+
 def validate_game_payload(names):
     for name in names:
         if name.startswith('/') or '\\' in name or '..' in name.split('/'):
@@ -31,6 +44,8 @@ def validate_game_payload(names):
         if name in {'world/', 'assets/', 'updater/'}:
             continue
         parts = name.rstrip('/').split('/')
+        if private_payload(parts):
+            raise ValueError('Release contains player-generated state: ' + name)
         if len(parts) == 1:
             if name not in ALLOWED_ROOT:
                 raise ValueError('Release contains forbidden root file or player save: ' + name)

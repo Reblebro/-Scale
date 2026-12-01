@@ -152,6 +152,19 @@ def download(asset: dict, out: Path) -> None:
         raise InstallError('GitHub download failed size or SHA-256 verification')
 
 
+# Never distribute player-generated content, even if accidentally nested
+# under an otherwise legal assets/ directory. Procedural world/row-N.bin
+# terrain resources are separate from saved worlds and remain permitted.
+PRIVATE_NAMES = frozenset({
+    'world.save', 'world.save.lock', 'worlds', 'campaigns', 'savegames',
+    'saves', 'profiles', 'playerdata', 'player.json', 'inventory.json',
+    'graphics.txt', 'controls', 'controls.gamepad', 'seed.txt', 'name.txt',
+    '.scale-updates',
+})
+
+def private_payload(parts) -> bool:
+    return any(component.casefold() in PRIVATE_NAMES for component in parts[1:])
+
 def inspect_zip(archive: Path, platform: str, expected_tag: str | None) -> str:
     with zipfile.ZipFile(archive) as z:
         members = z.infolist()
@@ -162,6 +175,8 @@ def inspect_zip(archive: Path, platform: str, expected_tag: str | None) -> str:
             name = info.filename
             p = PurePosixPath(name)
             parts = name.split('/')
+            if private_payload(p.parts):
+                raise InstallError('Player saves cannot be packaged: ' + name)
             if (not name or name.startswith('/') or '\\' in name or '\x00' in name
                     or any(part in ('.', '..') or (part == '' and pos != len(parts) - 1)
                            for pos, part in enumerate(parts))

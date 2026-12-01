@@ -22,6 +22,22 @@ class FreshInstallWorldTests(unittest.TestCase):
             for filename in extra:out.writestr(filename,b'personal world')
         return path
 
+    def test_reject_player_state_hidden_inside_assets(self):
+        samples = (
+            'assets/worlds/3/world.save',
+            'assets/Campaigns/0.6.0/world.save',
+            'assets/profiles/player.json',
+            'assets/backup/graphics.txt',
+            'assets/backup/controls.gamepad',
+            'assets/.scale-updates/current.txt',
+            'assets/private/seed.txt',
+        )
+        for name in samples:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, 'player-generated'):
+                    package_release.build(self.source([name]),self.root/'release.zip',
+                                          'windows','v0.8.24','update',False)
+
     def test_reject_world_saves_and_profiles(self):
         for name in ('world/world.save','worlds/1/world.save',
                      'campaigns/0.6.0/world.save','name.txt',
