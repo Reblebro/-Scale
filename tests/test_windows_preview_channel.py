@@ -10,7 +10,8 @@ class WindowsPreviewTests(unittest.TestCase):
         self.assertIn("if ($metadata.schema -eq 1 -and $metadata.channel -ceq 'preview')",ps)
         self.assertIn("if ($channel -eq 'preview') { $PreviewApi } else { $Api }",ps)
         self.assertIn("if ($channel -ne 'preview' -and ($release.draft -or $release.prerelease))",ps)
-        self.assertIn("Sort-Object Version -Descending",ps)
+        self.assertIn("Find-WindowsCompatibleRelease $release ($channel -eq 'preview')",ps)
+        self.assertIn("if (-not $best -or $ver -gt $best.Version)",ps)
 
     def test_windows_packaging_explicitly_marks_preview(self):
         build=(ROOT/'Build-Windows.ps1').read_text()

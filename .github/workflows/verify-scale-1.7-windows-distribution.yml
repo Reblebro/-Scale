@@ -1,0 +1,98 @@
+name: '!Scale Windows distribution acceptance'
+
+on:
+  push:
+    branches:
+      - qa/scale-1.7-windows-distribution
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  windows-selection:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse production updater and new test scripts
+        shell: pwsh
+        run: |
+          foreach ($path in @('updater/Scale-Updater.ps1','tests/updater-windows-selection-smoke.ps1','tests/historical_release_acceptance_windows.ps1')) {
+            $tokens=$null; $errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path).Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count -ne 0) { throw "$path : $($errors -join '; ')" }
+          }
+      - name: Existing Windows launcher handoff and new selection regressions
+        shell: pwsh
+        run: |
+          python -m unittest tests.test_auto_update_handoff tests.test_windows_preview_channel tests.test_fresh_install_worlds -v
+          if ($LASTEXITCODE -ne 0) { throw 'Python updater contracts failed' }
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/updater-windows-handoff-smoke.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Existing native Windows updater smoke failed' }
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/updater-windows-selection-smoke.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'New native Windows selection smoke failed' }
+
+  historical-windows:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - old: v0.8.20
+            new: v0.8.21
+            mode: shipped
+          - old: v0.7.20
+            new: v0.8.21
+            mode: candidate
+          - old: v0.8.23
+            new: v0.8.24
+            mode: preview
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retrieve pinned historical ZIPs and release metadata
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD_TAG: ${{ matrix.old }}
+          NEW_TAG: ${{ matrix.new }}
+          TEST_MODE: ${{ matrix.mode }}
+        run: |
+          New-Item -ItemType Directory -Force historical | Out-Null
+          gh release download $env:OLD_TAG --pattern "Scale-$env:OLD_TAG-Windows-x64.zip" --dir historical
+          if ($LASTEXITCODE -ne 0) { throw 'Historical Windows ZIP unavailable' }
+          gh api "repos/Reblebro/-Scale/releases/tags/$env:OLD_TAG" > "historical/$env:OLD_TAG.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Historical release metadata unavailable' }
+          if ($env:TEST_MODE -eq 'preview') {
+            gh run download 46565149106 --name scale-windows-v0.8.24-preview-candidate --dir historical
+            if ($LASTEXITCODE -ne 0) { throw 'Exact verified baseline Windows CI candidate unavailable' }
+            $zip=Get-Item -LiteralPath "historical/Scale-$env:NEW_TAG-Windows-x64.zip"
+            $sha=(Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            # Synthetic metadata for an unpublished release; never posted to GitHub.
+            @{tag_name=$env:NEW_TAG;draft=$false;prerelease=$true;assets=@(@{
+              name=$zip.Name;size=$zip.Length;state='uploaded';digest="sha256:$sha";
+              browser_download_url="https://github.com/Reblebro/-Scale/releases/download/$env:NEW_TAG/$($zip.Name)"
+            })} | ConvertTo-Json -Depth 5 | Set-Content "historical/$env:NEW_TAG.json" -Encoding UTF8
+            python release_gate.py $zip.FullName --tag $env:NEW_TAG --platform windows
+            if ($LASTEXITCODE -ne 0) { throw 'Candidate package preflight failed' }
+          } else {
+            gh release download $env:NEW_TAG --pattern "Scale-$env:NEW_TAG-Windows-x64.zip" --dir historical
+            if ($LASTEXITCODE -ne 0) { throw 'Target stable ZIP unavailable' }
+            gh api "repos/Reblebro/-Scale/releases/tags/$env:NEW_TAG" > "historical/$env:NEW_TAG.json"
+            if ($LASTEXITCODE -ne 0) { throw 'Target stable release metadata unavailable' }
+          }
+      - name: Native Windows historical upgrade, preservation, quarantine and launcher
+        shell: pwsh
+        env:
+          OLD_TAG: ${{ matrix.old }}
+          NEW_TAG: ${{ matrix.new }}
+          TEST_MODE: ${{ matrix.mode }}
+        run: |
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/historical_release_acceptance_windows.ps1 -OldTag $env:OLD_TAG -NewTag $env:NEW_TAG -Mode $env:TEST_MODE -OldZip "historical/Scale-$env:OLD_TAG-Windows-x64.zip" -OldMetadata "historical/$env:OLD_TAG.json" -NewZip "historical/Scale-$env:NEW_TAG-Windows-x64.zip" -NewMetadata "historical/$env:NEW_TAG.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows historical acceptance failed' }

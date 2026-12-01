@@ -424,34 +424,38 @@ function Check-Update {
             Set-UpdateStatus 'offline'
             return 'offline'
         }
-        if ($channel -eq 'preview') {
-            # Preview is opt-in. Highest compatible semantic version wins,
-            # independent of the order returned by the GitHub releases API.
-            $candidates=@()
-            foreach ($entry in @($release)) {
-                if (-not $entry -or $entry.draft) { continue }
-                try { $v=Parse-Version ([string]$entry.tag_name) } catch { continue }
-                $tagName='v'+$v.ToString(3)
-                $names=@("Scale-$tagName-Windows-x64-update.zip",
-                         "Scale-$tagName-Windows-x64.zip",
-                         "!Scale-$tagName-Windows-x64-update.zip",
-                         "!Scale-$tagName-Windows-x64.zip")
-                $matches=@($entry.assets | Where-Object { $_.name -in $names -and $_.state -eq 'uploaded' })
-                if ($matches.Count -gt 0) { $candidates+=@{ Version=$v; Release=$entry } }
-            }
-            if ($candidates.Count -eq 0) {
-                Clear-Retry-State
-                Set-UpdateStatus 'no-compatible-asset'
-                return 'no-compatible-asset'
-            }
-            $release=($candidates | Sort-Object Version -Descending | Select-Object -First 1).Release
-        }
+        # Select the final platform-compatible, checksum-bearing asset before
+        # comparing versions or applying quarantine. A fallback must not
+        # bypass the blocked-release check, and a broken newest preview
+        # must not conceal an older, valid Windows package.
         if ($channel -ne 'preview' -and ($release.draft -or $release.prerelease)) {
             Clear-Retry-State
             return 'no-stable-release'
         }
-        if ($release.draft) { return 'no-stable-release' }
-        $latest = Parse-Version $release.tag_name
+        $compatible=Find-WindowsCompatibleRelease $release ($channel -eq 'preview')
+        if (-not $compatible -and $channel -ne 'preview') {
+            try {
+                $catalog=Invoke-RestMethod -Uri $PreviewApi -Headers @{
+                    'User-Agent'='Scale-Standalone-Updater/1.1'
+                    'Accept'='application/vnd.github+json'
+                } -TimeoutSec 8
+                $compatible=Find-WindowsCompatibleRelease $catalog $false
+            } catch {
+                Register-UpdateFailure $_.Exception
+                Log-Update "Compatible stable catalog check failed: $($_.Exception.Message)"
+                Set-UpdateStatus 'offline'
+                return 'offline'
+            }
+        }
+        if (-not $compatible) {
+            [IO.File]::WriteAllText($last,[string]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()))
+            Clear-Retry-State
+            Set-UpdateStatus 'no-compatible-asset'
+            return 'no-compatible-asset'
+        }
+        $release=$compatible.Release
+        $latest=$compatible.Version
+        $asset=$compatible.Asset
         $current = Current-Game
         # Protect local v0.8.xx source builds even without a manifest or an
         # -alpha suffix. Both launcher checks and menu checks use this guard.
@@ -478,41 +482,6 @@ function Check-Update {
         $blocked = Join-Path $State 'blocked.txt'
         if ((Test-Path -LiteralPath $blocked -PathType Leaf) -and
             ([IO.File]::ReadAllText($blocked)).Trim() -ceq $tag) { Set-UpdateStatus 'blocked-release'; return 'blocked-release' }
-        $names = @("Scale-$tag-Windows-x64-update.zip", "Scale-$tag-Windows-x64.zip", "!Scale-$tag-Windows-x64-update.zip", "!Scale-$tag-Windows-x64.zip")
-        $asset = $null
-        foreach ($wanted in $names) {
-            $asset = $release.assets | Where-Object { $_.name -ceq $wanted -and $_.state -eq 'uploaded' } | Select-Object -First 1
-            if ($asset) { break }
-        }
-        if (-not $asset -and $channel -ne 'preview') {
-            # Never promote a preview when a newer stable release lacks
-            # Windows files. Search only compatible stable versions.
-            try {
-                $catalog=Invoke-RestMethod -Uri $PreviewApi -Headers @{
-                    'User-Agent'='Scale-Standalone-Updater/1.1'
-                    'Accept'='application/vnd.github+json'
-                } -TimeoutSec 8
-                $compatible=Find-WindowsCompatibleRelease $catalog $false
-                if ($compatible) {
-                    $release=$compatible.Release
-                    $latest=$compatible.Version
-                    $tag='v'+$latest.ToString(3)
-                    $asset=$compatible.Asset
-                }
-            } catch {
-                Register-UpdateFailure $_.Exception
-                Log-Update "Compatible stable catalog check failed: $($_.Exception.Message)"
-                Set-UpdateStatus 'offline'
-                return 'offline'
-            }
-        }
-        if (-not $asset) { [IO.File]::WriteAllText($last,[string]$now); Clear-Retry-State; Set-UpdateStatus 'no-compatible-asset'; return 'no-compatible-asset' }
-        if ($latest -le $current.Version) {
-            [IO.File]::WriteAllText($last,[string]$now)
-            Clear-Retry-State
-            Set-UpdateStatus 'up-to-date'
-            return 'up-to-date'
-        }
         $link = [uri]$asset.browser_download_url
         if ($link.Scheme -ne 'https' -or $link.Host -ne 'github.com' -or
             $link.AbsolutePath -cne ("/Reblebro/-Scale/releases/download/$tag/" + [string]$asset.name) -or
