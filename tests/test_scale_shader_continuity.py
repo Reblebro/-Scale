@@ -25,7 +25,7 @@ class ShrinkTierShaderTests(unittest.TestCase):
 
     def test_deep_tier_normal_derivatives_do_not_collapse_to_zero(self):
         # Typical per-pixel player-relative surface step. The historical
-        # fixed world-space det threshold loses normal relief below tier 5.
+        # fixed world-space det of 1e-12 collapses at tier 7 for this pixel step.
         pixel_in_body_units=0.015
         threshold=1e-12
         for tier in range(9):
@@ -33,8 +33,10 @@ class ShrinkTierShaderTests(unittest.TestCase):
             old_det=(body*pixel_in_body_units)**2
             new_det=((body*pixel_in_body_units)/body)**2
             self.assertGreater(new_det,threshold)
-            if tier>=5:
+            if tier>=7:
                 self.assertLess(old_det,threshold)
+            else:
+                self.assertGreater(old_det,threshold)
 
     def test_zoom_stable_grain_reused_for_visible_standard_relief(self):
         shader=self.render
