@@ -35,8 +35,9 @@ int main(){
     std::vector<double> oldTime,newTime;std::size_t rebuilt=0,reused=0;
     for(int i=0;i<52;i++){
         const auto root=roots[std::size_t((i/2)*17)%roots.size()];
-        const Cell chip=root*n+Cell{i%4==0?0:n/2,n-1,i%6==0?n-1:n/2};
-        w.apply({FineDepth,chip,i%2==0?Air:Stone,{},true});
+        const Cell chip=root*n+Cell{(i/2)%2==0?0:n/2,n-1,(i/2)%3==0?n-1:n/2};
+        const auto delta=w.apply({FineDepth,chip,i%2==0?Air:Stone,{},true});
+        require(i%2==0?delta<0:delta>0,"each paired edit/revert changes matter");
         require(!cache.current(w,initial),"old queued revision may not publish");
         Geometry old;terrain::RootPatchCache::Batch next;
         auto a=[&]{auto start=Clock::now();old=whole(w,roots,origin);return std::chrono::duration<double,std::micro>(Clock::now()-start).count();};
@@ -54,6 +55,9 @@ int main(){
     require(!cache.current(w,initial),"clear invalidates queued batch");
     auto cleared=cache.prepare(w,roots,origin,{1,1,1});
     same(cleared.geometry,whole(w,roots,origin));
+    cache.reset();
+    auto fresh=cache.prepare(w,roots,origin,{1,1,1});
+    require(!cache.current(w,cleared) && cache.current(w,fresh),"reset epoch rejects earlier queued mesh at identical world revision");
     std::cout<<"PASS: 52 edit/revert batches, exact vertex equality, seam halo, stale publish rejection and clear/rebuild\n"
              <<"PATCH samples="<<oldTime.size()<<" roots=64 baseline_p95_us="<<p95(oldTime)
              <<" cache_p95_us="<<p95(newTime)<<" rebuilt="<<rebuilt<<" reused="<<reused

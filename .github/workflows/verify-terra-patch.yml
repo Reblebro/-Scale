@@ -1,0 +1,27 @@
+name: Terra bounded patch geometry experiment
+on:
+  push:
+    branches: [qa/terra-patch-witness]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  patch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native mesh dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Build and test matched patch-local workload
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/terra-root-patch.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/patch
+          /tmp/patch | tee terra-patch-metrics.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: terra-patch-metrics
+          path: terra-patch-metrics.txt
