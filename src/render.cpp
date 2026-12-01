@@ -30,7 +30,7 @@ using U64=std::uint64_t;
     X(void,BufferSubData,U,P,P,const void*) X(void,DeleteBuffers,I,const U*) X(void,EnableVertexAttribArray,U) \
     X(void,VertexAttribPointer,U,I,U,B,I,const void*) X(void,DrawArrays,U,I,I) X(void,DrawElements,U,I,U,const void*) \
     X(I,GetUniformLocation,U,const char*) X(void,Uniform1i,I,I) X(void,Uniform1f,I,F) \
-    X(void,Uniform2f,I,F,F) X(void,Uniform3f,I,F,F,F) X(void,Uniform4fv,I,I,const F*) \
+    X(void,Uniform2f,I,F,F) X(void,Uniform3f,I,F,F,F) X(void,Uniform3fv,I,I,const F*) X(void,Uniform4fv,I,I,const F*) \
     X(void,ActiveTexture,U) X(void,GenTextures,I,U*) X(void,BindTexture,U,U) \
     X(void,GetIntegerv,U,I*) X(void,GetFloatv,U,F*) X(U,GetError) X(const B*,GetStringi,U,U) X(void,TexParameterf,U,U,F) X(void,TexParameteri,U,U,I) X(void,PixelStorei,U,I) X(void,GenerateMipmap,U) \
     X(void,TexImage2D,U,I,I,I,I,I,U,U,const void*) X(void,TexImage3D,U,I,I,I,I,I,I,U,U,const void*) \

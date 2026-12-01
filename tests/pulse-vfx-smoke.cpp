@@ -21,7 +21,7 @@ int main(){
     const Vec n=outwardNormal({},direction);
     assert(length(n+direction)<1e-10);
     const Vec edge=outwardNormal({1.,0.,0.},direction);
-    assert(edge==Vec{1.,0.,0.});
+    assert((edge==Vec{1.,0.,0.}));
     const auto cold=tint(Impact::Terrain), flesh=tint(Impact::Creature);
     assert(cold.b>cold.r && flesh.r>flesh.b);
     std::cout<<"Pulse VFX: collision type, normal, lifecycle and bounded quality PASS\n";

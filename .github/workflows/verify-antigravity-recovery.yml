@@ -21,6 +21,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Pulse projectile timing, surface semantics and bounded GPU effects
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -Wall -Wextra -Werror -Isrc tests/pulse-vfx-smoke.cpp -o /tmp/scale-pulse-vfx
+          /tmp/scale-pulse-vfx
+          python3 -m unittest tests.test_pulse_vfx_contract -v
       - name: Fresh installs, updater channels and menu-restart contracts
         run: |
           python3 -m unittest tests.test_fresh_install_worlds tests.test_menu_reentry_update tests.test_preview_update_channel tests.test_windows_preview_channel -v
