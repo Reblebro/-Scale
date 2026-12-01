@@ -23,7 +23,7 @@ public:
         runs.push_back({{side,face.level,p[axis]+side%2,face.material,recess},p[v],p[u],p[u]+1});
     }
 
-    void draw(Geometry& out,Vec origin,Color tint){
+    void draw(Geometry& out,Vec origin,Color tint,bool exact=false){
         std::sort(runs.begin(),runs.end(),[](const Run& a,const Run& b){
             return std::tie(a.surface,a.row,a.left)<std::tie(b.surface,b.row,b.left);
         });
@@ -53,8 +53,8 @@ public:
             c[v]=d[v]=double(bottom)/scale-origin[v];
             const float shade=recess?0.74f:1.0f;
             const Color color{tint.r*shade,tint.g*shade,tint.b*shade};
-            if(side%2)chippedQuad(out,a,b,c,d,side,material,color,float(scale),origin);
-            else chippedQuad(out,a,d,c,b,side,material,color,float(scale),origin);
+            if(side%2)chippedQuad(out,a,b,c,d,side,material,color,float(scale),origin,exact);
+            else chippedQuad(out,a,d,c,b,side,material,color,float(scale),origin,exact);
         }
     }
 };
@@ -150,13 +150,13 @@ inline void editedRoot(Geometry& out,const World& world,Cell root,Vec origin,Col
         }
         return true;
     });
-    faces.draw(out,origin,tint);
+    faces.draw(out,origin,tint,world.sculptedTerrain);
 }
 
 inline void immediateBoundary(Geometry& out,const World& world,Leaf leaf,int side,Vec origin,Color color){
     boundary(out,world,leaf,side,origin,color,[&](Leaf face){
         const double size=1.0/subdivisions(face.level);
-        chippedSquare(out,face.position.v()*size-origin,size,side,face.material,color,origin);
+        chippedSquare(out,face.position.v()*size-origin,size,side,face.material,color,origin,world.sculptedTerrain);
     });
 }
 }

@@ -65,7 +65,7 @@ inline std::vector<double> surfaceCuts(Vec start,Vec edge,Vec worldOrigin){
 }
 
 inline void chippedQuad(Geometry& out,Vec a,Vec b,Vec c,Vec d,int side,int material,
-                        Color color,float repeat,Vec worldOrigin={}){
+                        Color color,float repeat,Vec worldOrigin={},bool exact=false){
     const Vec edgeU=b-a,edgeV=d-a;
     const double width=length(edgeU),height=length(edgeV);
     if(!sculptable(material) || material==CampTile || width<1.0/256 || height<1.0/256){
@@ -76,17 +76,21 @@ inline void chippedQuad(Geometry& out,Vec a,Vec b,Vec c,Vec d,int side,int mater
     const auto vs=surfaceCuts(a,edgeV,worldOrigin);
     for(std::size_t j=1;j<vs.size();++j)for(std::size_t i=1;i<us.size();++i){
         const double u0=us[i-1],u1=us[i],v0=vs[j-1],v1=vs[j];
-        const Vec p=warpedSurfacePoint(a+edgeU*u0+edgeV*v0,worldOrigin);
-        const Vec q=warpedSurfacePoint(a+edgeU*u1+edgeV*v0,worldOrigin);
-        const Vec r=warpedSurfacePoint(a+edgeU*u1+edgeV*v1,worldOrigin);
-        const Vec t=warpedSurfacePoint(a+edgeU*u0+edgeV*v1,worldOrigin);
-        Vec center=warpedSurfacePoint(a+edgeU*((u0+u1)*0.5)+edgeV*((v0+v1)*0.5),worldOrigin);
+        // Collision-owned modern surfaces retain their exact shared plane.
+        // Geological shape comes from World::shapedPiece and TerrainRoof;
+        // color tessellation can enrich a surface without moving its shell.
+        const auto surface=[&](Vec point){return exact?point:warpedSurfacePoint(point,worldOrigin);};
+        const Vec p=surface(a+edgeU*u0+edgeV*v0);
+        const Vec q=surface(a+edgeU*u1+edgeV*v0);
+        const Vec r=surface(a+edgeU*u1+edgeV*v1);
+        const Vec t=surface(a+edgeU*u0+edgeV*v1);
+        Vec center=surface(a+edgeU*((u0+u1)*0.5)+edgeV*((v0+v1)*0.5));
         const Vec worldCenter=center+worldOrigin;
         const double grit=surfaceNoise(worldCenter,3);
         // Small local crests and crevices stop long dirt sides from reading
         // as flat textured rectangles. This has no gameplay collision effect.
         const double relief=std::min({width*(u1-u0),height*(v1-v0),0.5})*0.075*grit;
-        center[side/2]+=(side%2?1.0:-1.0)*relief;
+        if(!exact)center[side/2]+=(side%2?1.0:-1.0)*relief;
         const double wall=1.0-std::abs(unit(cross(q-p,t-p)).y);
         const float tone=float(0.93+0.08*surfaceNoise(worldCenter,4)-0.10*wall);
         const Color tint{color.r*tone,color.g*tone*float(1-0.04*wall),
@@ -99,13 +103,13 @@ inline void chippedQuad(Geometry& out,Vec a,Vec b,Vec c,Vec d,int side,int mater
 }
 
 inline void chippedSquare(Geometry& out,Vec start,double size,int side,int material,
-                          Color color,Vec worldOrigin={}){
+                          Color color,Vec worldOrigin={},bool exact=false){
     const int axis=side/2,u=(axis+1)%3,v=(axis+2)%3;
     Vec a=start;
     if(side%2)a[axis]+=size;
     Vec b=a,c=a,d=a;
     b[u]+=size;c[u]+=size;c[v]+=size;d[v]+=size;
-    if(side%2)chippedQuad(out,a,b,c,d,side,material,color,float(1/size),worldOrigin);
-    else chippedQuad(out,a,d,c,b,side,material,color,float(1/size),worldOrigin);
+    if(side%2)chippedQuad(out,a,b,c,d,side,material,color,float(1/size),worldOrigin,exact);
+    else chippedQuad(out,a,d,c,b,side,material,color,float(1/size),worldOrigin,exact);
 }
 }

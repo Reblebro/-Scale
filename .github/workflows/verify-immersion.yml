@@ -15,6 +15,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Install native mesh build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       - name: Compile matched original and candidate World implementations
         run: |
           set -euo pipefail
@@ -25,7 +27,8 @@ jobs:
           c++ $flags tests/immersion-world-contact.cpp src/world.cpp -o /tmp/immersion-candidate
           c++ $flags tests/immersion-slope-diagnosis.cpp /tmp/immersion-baseline-world.cpp -o /tmp/immersion-old-slope
           c++ $flags tests/immersion-slope-diagnosis.cpp src/world.cpp -o /tmp/immersion-new-slope
-          sha256sum /tmp/immersion-{baseline,candidate,old-slope,new-slope} | tee witness/binary-sha256.txt
+          c++ $flags tests/immersion-exact-mesh.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/immersion-exact-mesh
+          sha256sum /tmp/immersion-{baseline,candidate,old-slope,new-slope,exact-mesh} | tee witness/binary-sha256.txt
       - name: Original slope evidence and matched native query trace
         run: |
           set -euo pipefail
@@ -33,6 +36,7 @@ jobs:
           /tmp/immersion-new-slope | tee witness/candidate-slope.txt
           /tmp/immersion-baseline | tee witness/baseline.txt
           /tmp/immersion-candidate strict | tee witness/candidate.txt
+          /tmp/immersion-exact-mesh | tee witness/exact-mesh.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
