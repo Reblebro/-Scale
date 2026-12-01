@@ -69,7 +69,14 @@ struct GraphicsOptions {
     void load(const std::filesystem::path& file);
     void save(const std::filesystem::path& file) const;
 };
-struct Light { Vec position; float strength=0; bool trail=false; };
+struct Light {
+    Vec position;
+    float strength=0;
+    bool trail=false;
+    // Linear tint for one of eight existing GLSL lights. Defaults preserve
+    // the warm light used by lanterns and older saved-game scenes.
+    Color tint{1.f,.79f,.49f};
+};
 class Renderer {
     std::array<unsigned,4> worldPrograms{};
     unsigned hudProgram{},skyProgram{},atlas{},geology{},northAtlas{},font{},menuFont{},hudVao{},hudBuffer{};

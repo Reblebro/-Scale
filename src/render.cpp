@@ -275,6 +275,7 @@ uniform sampler2DArray materials;
 uniform sampler2D northSkin;
 uniform vec3 sky;
 uniform vec4 lamps[8];
+uniform vec3 lampTint[8];
 uniform float trailRadius;
 uniform int lightCount;
 uniform vec3 gateLights[2];
@@ -726,9 +727,9 @@ void main() {
             if(d2>=trailRadius*trailRadius)continue;
             float fall=1.0-d2/(trailRadius*trailRadius);
             float facing=.48+.52*max(0.0,dot(normalize(faceNormal),delta/max(sqrt(d2),.001)));
-            light+=vec3(1.0,.68,.34)*(-lamps[i].w)*fall*fall*facing;
+            light+=lampTint[i]*(-lamps[i].w)*fall*fall*facing;
         }else if(d2<30.303)
-            light+=vec3(1.0,0.79,0.49)*lamps[i].w*(1.0-d2*0.033)/(1.0+d2*0.4);
+            light+=lampTint[i]*lamps[i].w*(1.0-d2*0.033)/(1.0+d2*0.4);
     }
     for(int i=0;i<gateLightCount;i++){
         vec3 delta=gateLights[i]-surface;float d2=dot(delta,delta);
@@ -1906,12 +1907,15 @@ void Renderer::configureField(unsigned shader){
     uvec(shader,"up",view.up);
     uvec(shader,"sky",{view.sky.r,view.sky.g,view.sky.b});
     F lights[32]{};
+    F lightTints[24]{};
     int count=0;
     for(const auto& lamp:fieldLights){
         if(lamp.strength<=0)continue;
         const Vec offset=lamp.position-view.camera;
         lights[count*4]=offset.x;lights[count*4+1]=offset.y;
         lights[count*4+2]=offset.z;lights[count*4+3]=lamp.trail?-lamp.strength:lamp.strength;
+        const Color tint=lamp.trail?Color{1.f,.68f,.34f}:lamp.tint;
+        lightTints[count*3]=tint.r;lightTints[count*3+1]=tint.g;lightTints[count*3+2]=tint.b;
         ++count;
     }
     glUniform1f(uni(shader,"trailRadius"),float(natural::TrailLightRadius));
@@ -1919,7 +1923,10 @@ void Renderer::configureField(unsigned shader){
     glUniform1f(uni(shader,"effectTime"),float(std::fmod(view.effectTime,1200.)));
     glUniform1i(uni(shader,"gateLightCount"),std::clamp(view.gateLightCount,0,2));
     for(int i=0;i<std::clamp(view.gateLightCount,0,2);i++)uvec(shader,i?"gateLights[1]":"gateLights[0]",view.gateLights[i]-view.camera);
-    if(count)glUniform4fv(uni(shader,"lamps"),count,lights);
+    if(count){
+        glUniform4fv(uni(shader,"lamps"),count,lights);
+        glUniform3fv(uni(shader,"lampTint"),count,lightTints);
+    }
 }
 
 void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const Cut* cut,float emissive,

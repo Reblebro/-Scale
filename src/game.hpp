@@ -3,6 +3,7 @@
 #include "witness-cover.hpp"
 #include "witness-horror.hpp"
 #include "render.hpp"
+#include "pulse-vfx.hpp"
 #include "north-art.hpp"
 #include "world.hpp"
 #include "micro.hpp"
@@ -100,6 +101,8 @@ class Game {
     struct GroveMesh {Mesh full,proxy;};
     std::array<GroveMesh,4> villageGrove;
     Mesh hostileModel,hostileProxy,villagePath,rifle,sightModel,rifleGlow,rifleLens,roundModel,flashModel,parentScenery,northScreen;
+    // Shared immutable high-detail VFX meshes, not per-frame uploads.
+    Mesh pulseWake,pulseCore,pulseShock,pulseSparks,pulseEmber,pulseScorch,pulseMuzzle;
     std::array<Mesh,2> northModels;
     std::array<northart::Rig,2> northRigs;
     Geometry northPosed;
@@ -289,7 +292,13 @@ class Game {
     int magazineCapacity() const{return RifleMagazineCapacity+4*magazineLevel;}
     double rifleReloadRemaining{},fireCooldown{};
     bool armed{},sightOn{},crouched{},aiming{},portalZoom{},combatEnabled=true;
-    struct Bolt { Vec from{},to{};double age=1;bool absorbed{};double scale=1;int family=-2,level=-2; };
+    struct Bolt {
+        Vec from{},to{};double age=1;bool absorbed{};double scale=1;
+        int family=-2,level=-2;
+        pulsefx::Impact impact=pulsefx::Impact::None;
+        Vec normal{};std::uint32_t seed{};
+    };
+    std::uint32_t shotSequence{};
     std::array<Bolt,12> bolts{};
     std::size_t nextBolt{};
     struct DepthPoint {Vec feet{};double yaw{},pitch{},zoom{};};
