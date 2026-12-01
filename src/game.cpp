@@ -2225,7 +2225,8 @@ void Game::drawField(){
         // Keep the existing single rebuild/frame budget. Construction
         // batches cannot trigger a rebuild on every voxel. The exact
         // revision is consumed only after an actual mesh upload.
-        const bool exactDue=exactEdited && now-mesh.lastTerrainUpload>=
+        const bool treeEdited=mesh.treeReady && mesh.treeVersion!=world.treeVersion(tile);
+        const bool exactDue=(exactEdited || treeEdited) && now-mesh.lastTerrainUpload>=
             std::chrono::milliseconds(localPlayer?32:180);
         const bool remake=mesh.depth<0 || edited || exactDue ||
             (!outer && (mesh.proxyOnly || depth+4<mesh.depth));
@@ -4310,7 +4311,40 @@ void Game::verifyModern(const std::filesystem::path& data){
     feet={97,60.0,94.5};
     for(int x=95;x<101;x++)for(int z=93;z<=95;z++)world.apply({0,{x,58,z},Dirt});
     const Vec bed{96.95,59,94.5},pile{98.5,59,94.5};
-    bag[Dirt]=0;selectMaterial(Dirt);aim(bed);button(1);
+    bag[Dirt]=0;selectMaterial(Dirt);aim(bed);
+    // Record real target/material and obstruction at the failed scoop
+    // coordinates. Correct only independently demonstrated canopy intrusion.
+    const auto scoopTrace=[&](const char* phase){
+        const Vec eye=camera();
+        std::cerr<<"TERRA scoop "<<phase<<" feet="<<feet.x<<","<<feet.y<<","<<feet.z
+            <<" eye="<<eye.x<<","<<eye.y<<","<<eye.z<<" tier="<<precision
+            <<" capture="<<wantsCapture()<<" armed="<<armed<<" overlap="<<overlapsField(feet,body())
+            <<" target="<<(target?materialName(target->id):"miss")
+            <<" distance="<<(target?target->distance:-1)<<" dirt="<<bag[Dirt]
+            <<" revision="<<world.revision()<<" status="<<status<<"\n";
+    };
+    scoopTrace("original");
+    const bool forestObstruction=target && (target->id==Timber || target->id==Leaves);
+    if(forestObstruction || overlapsField(feet,body())){
+        const auto hull=World::playerBox(feet,body(),hullHeight());
+        world.visitMatter(hull,[&](Leaf leaf){
+            std::cerr<<"TERRA scoop hull "<<leaf.position.x<<","<<leaf.position.y<<","<<leaf.position.z
+                <<" "<<materialName(leaf.material)<<"\n";return true;
+        });
+        // Test-only: restore the old open-air authored dirt-bed fixture.
+        clearTestVolume({94,59,91},{102,65,97});
+        aim(bed);
+        scoopTrace("cleared");
+    }
+    check(target && harvestMaterial(target->id)==Dirt && !overlapsField(feet,body()),
+          "dirt scoop uses unobstructed actual dirt target");
+    const auto editStart=std::chrono::steady_clock::now();
+    const auto priorEdit=world.revision();
+    button(1);
+    const auto editUs=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-editStart).count();
+    scoopTrace("after");
+    std::cerr<<"TERRA input-to-edit CPU us="<<editUs<<" revisionBefore="<<priorEdit
+        <<" revisionAfter="<<world.revision()<<"\n";
     const auto gathered=bag[Dirt];
     check(gathered==FullBlock,"primary action scoops one whole unit of dirt into inventory");
     aim(pile);button(3);

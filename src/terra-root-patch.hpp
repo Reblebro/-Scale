@@ -11,6 +11,7 @@ class RootPatchCache {
     struct Entry {std::uint64_t stamp;Geometry geometry;};
     std::map<Cell,Entry> entries;
     std::size_t vertices{};
+    std::uint64_t epoch{};
     static constexpr std::size_t MaxRoots=128, MaxVertices=1000000;
     const World* owner{};
     std::optional<std::uint64_t> seed;
@@ -18,8 +19,8 @@ class RootPatchCache {
     int lattice{};
 public:
     std::size_t rebuilt{},reused{};
-    void reset(){entries.clear();vertices=0;owner=nullptr;}
-    struct Batch {Geometry geometry;std::uint64_t revision{};};
+    void reset(){entries.clear();vertices=0;owner=nullptr;++epoch;}
+    struct Batch {Geometry geometry;std::uint64_t revision{},epoch{};};
     Batch prepare(const World& world,const std::vector<Cell>& roots,Vec origin,Color tint){
         if(owner!=&world || seed!=world.seed || sculpted!=world.sculptedTerrain || lattice!=world.latticeFrom)
             reset();
@@ -28,7 +29,7 @@ public:
         // geometry is root-local, so only the translation varies; tint is
         // intentionally fixed here, matching the explicit test workload.
         if(tint.r!=1 || tint.g!=1 || tint.b!=1 || tint.a!=1)throw std::invalid_argument("prototype requires white tint");
-        Batch out;out.revision=world.revision();rebuilt=reused=0;
+        Batch out;out.revision=world.revision();out.epoch=epoch;rebuilt=reused=0;
         for(Cell root:roots){
             const int n=subdivisions(FineDepth);
             const Cell corner=root*n;
@@ -58,7 +59,7 @@ public:
     // A queued batch may be consumed only at the precise revision it was
     // prepared from. In this prototype no actual GL upload is performed.
     bool current(const World& world,const Batch& batch) const {
-        return owner==&world && world.revision()==batch.revision &&
+        return owner==&world && world.revision()==batch.revision && batch.epoch==epoch &&
             seed==world.seed && sculpted==world.sculptedTerrain && lattice==world.latticeFrom;
     }
     std::size_t cachedRoots()const{return entries.size();}

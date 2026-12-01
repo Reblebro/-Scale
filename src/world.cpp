@@ -734,6 +734,7 @@ MatterVolume World::apply(Edit edit,bool record) {
            (!edit.architectural || architectural({edit.position,edit.level,edit.id})))return 0;
     }
     const auto priorPattern=edit.level>3?pattern(root):BlockPattern{};
+    const bool leavesLivingMesh=edit.level>3 && uneditedTreeMaterial(root)!=Air;
     const auto* roof=rawRoof(root);
     const bool profiled=roof && roof->covers(root.y) && !treeThroughRoof(root);
     if(profiled)disturbed.insert(root);
@@ -786,6 +787,17 @@ MatterVolume World::apply(Edit edit,bool record) {
                 for(int dx=(lx==0?-1:0);dx<=(lx==31?1:0);++dx)
                     changedTreeTiles[{tile.x+dx,0,tile.z+dz}]=revision_;
         }
+    }
+    // The first microscopic edit transfers a natural tree root from the
+    // rounded forest shell to authoritative exact leaf geometry. Even if
+    // the macro terrain revision remains unchanged, the old tree shell
+    // must not coexist with the new exact mesh. The dual stencil samples
+    // one adjacent root, including diagonals at tile corners.
+    if(leavesLivingMesh && uneditedTreeMaterial(root)==Air){
+        const int lx=root.x-tile.x*32,lz=root.z-tile.z*32;
+        for(int dz=(lz==0?-1:0);dz<=(lz==31?1:0);++dz)
+            for(int dx=(lx==0?-1:0);dx<=(lx==31?1:0);++dx)
+                changedTreeTiles[{tile.x+dx,0,tile.z+dz}]=revision_;
     }
     return delta;
 }

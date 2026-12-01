@@ -125,6 +125,8 @@ jobs:
           /tmp/invalidation
           c++ $flags tests/terra-root-patch.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/patch
           /tmp/patch | tee terra-patch-metrics.txt
+          c++ $flags tests/terra-tree-ownership.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/tree
+          /tmp/tree
       - uses: actions/upload-artifact@v4
         if: always()
         with:
