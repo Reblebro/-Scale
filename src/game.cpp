@@ -4116,6 +4116,12 @@ void Game::verifyModern(const std::filesystem::path& data){
     // Encounter with the physical miniature citadel, not the old metre-sized
     // surface fortress. All positions, ranges and combat are tier-eight.
     const double fortUnit=settlement::Fortress::cell;
+    // This legacy encounter predates streamed settlement construction.
+    // Build the same fixed deterministic territory used by the patrol
+    // witness, then exercise the actual guard update and combat paths.
+    settlement::Territories::installVillage(world,*world.seed,0);
+    territoryReady=true;territoryBuildStage=1;territoryOrder[0]=0;
+    activeGoblinVillage=0;
     feet=settlement::Fortress::point(18,1.01,17,*world.seed);
     zoom=goalZoom=FineDepth;precision=FineDepth;witness.active=false;
     world.stream(floorCell(feet),2);
@@ -4131,7 +4137,12 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(useGoblinChest() && !guard.looted,"nearby living goblin locks its chest");
     weapon=PulseRifle;armed=true;
     aim(guard.feet+Vec{0,0.8*fortUnit,0});
-    fire();fire();check(guard.health==0,"rifle shots defeat the chest guard");
+    check(rifleLoaded>=2 && bag[PulseRounds]>=2*FullBlock,"guard encounter has two loaded rounds");
+    const auto guardShotStart=shotSequence;
+    const auto guardAmmoStart=bag[PulseRounds];
+    fire();fire();
+    check(shotSequence==guardShotStart+2 && bag[PulseRounds]==guardAmmoStart-2*FullBlock &&
+          guard.health==0,"rifle shots defeat the chest guard");
     armed=false;
     // The chest now has a three-guardian party. Preserve the old primary
     // rifle-hit test and explicitly mark the other two defeated before looting.

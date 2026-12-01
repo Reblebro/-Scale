@@ -1,0 +1,144 @@
+name: v0.8.24 Immersion release candidate
+on:
+  push:
+    branches: [release/v0.8.24-immersion]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+      - name: Obtain verified existing world assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 46594671865 --name scale-linux-v0.8.24-preview-candidate --dir exact
+          echo '2669162549c731124d9e698ca22aa3a937744223d568b66ce8d42a94d30c6a60  exact/Scale-v0.8.24-Linux-x64.zip' | sha256sum -c -
+          unzip -q exact/Scale-v0.8.24-Linux-x64.zip -d exact/game
+      - name: Build and package exact candidate
+        run: |
+          set -euo pipefail
+          bash ./build.sh
+          test "$(./scale-frontier --version)" = '!Scale 0.8.24'
+          python3 -m unittest discover -s tests -p 'test_*.py' -q
+          mkdir -p witness release
+          cp scale-frontier exact/game/scale-frontier
+          (cd exact/game && zip -q -r ../../raw.zip scale-frontier assets world)
+          python3 package_release.py --input raw.zip --output release/Scale-v0.8.24-Linux-x64.zip --platform linux --version v0.8.24 --kind bootstrap --channel preview
+          python3 release_gate.py release/Scale-v0.8.24-Linux-x64.zip --tag v0.8.24 --platform linux
+          sha256sum scale-frontier release/*.zip > witness/linux-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: immersion-linux-candidate
+          path: release/Scale-v0.8.24-Linux-x64.zip
+          if-no-files-found: error
+      - name: Verify actual packaged native game
+        run: |
+          set -euo pipefail
+          mkdir -p profile/{data,config,cache,tmp}
+          export XDG_DATA_HOME="$PWD/profile/data" XDG_CONFIG_HOME="$PWD/profile/config" XDG_CACHE_HOME="$PWD/profile/cache" TMPDIR="$PWD/profile/tmp" SCALE_DISABLE_UPDATE_CHECKS=1 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
+          unzip -q release/Scale-v0.8.24-Linux-x64.zip -d installed
+          cd installed
+          ./scale-frontier --check-install
+          ./scale-frontier --self-test 2>&1 | tee ../witness/self-test.txt
+          timeout 600 xvfb-run -a ./scale-frontier --software --play-test 2>&1 | tee ../witness/play-test.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: immersion-linux-witness
+          path: witness/
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Obtain identical verified terrain assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 46594671865 --name scale-linux-v0.8.24-preview-candidate --dir exact
+          if ($LASTEXITCODE -ne 0) { throw 'Missing verified asset' }
+          if ((Get-FileHash exact/Scale-v0.8.24-Linux-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '2669162549c731124d9e698ca22aa3a937744223d568b66ce8d42a94d30c6a60') { throw 'Asset digest mismatch' }
+      - name: Verify real Windows updater handoff
+        shell: pwsh
+        run: |
+          python -m unittest tests.test_auto_update_handoff tests.test_windows_preview_channel tests.test_fresh_install_worlds -v
+          if ($LASTEXITCODE -ne 0) { throw 'Updater contracts failed' }
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/updater-windows-handoff-smoke.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Updater native handoff failed' }
+      - name: Compile actual Windows package and exercise native models and DirectX
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "exact\Scale-v0.8.24-Linux-x64.zip" -OutputDirectory "release" -Channel preview -RunDirectXValidation
+      - name: Windows package gate
+        shell: pwsh
+        run: |
+          python release_gate.py release/Scale-v0.8.24-Windows-x64.zip --tag v0.8.24 --platform windows
+          if ($LASTEXITCODE -ne 0) { throw 'Windows package gate failed' }
+          Get-FileHash release/Scale-v0.8.24-Windows-x64.zip -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: immersion-windows-candidate
+          path: release/Scale-v0.8.24-Windows-x64.zip
+          if-no-files-found: error
+  contact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install mesh build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Verify exact geometry and cross-tier contact
+        run: |
+          set -euo pipefail
+          flags="-std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc"
+          c++ $flags tests/immersion-world-contact.cpp src/world.cpp -o /tmp/contact
+          /tmp/contact strict
+          c++ $flags tests/immersion-exact-mesh.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/mesh
+          /tmp/mesh
+  publish-preview:
+    needs: [linux,windows,contact]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: immersion-linux-candidate
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: immersion-windows-candidate
+          path: release
+      - name: Publish verified preview only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/git/ref/heads/release/v0.8.24-immersion --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh release view --json tagName --jq .tagName)" = v0.8.21
+          if gh release view v0.8.24 >/dev/null 2>&1; then
+            echo 'Existing release is immutable; refusing publication'
+            exit 1
+          fi
+          test -s release/Scale-v0.8.24-Linux-x64.zip
+          test -s release/Scale-v0.8.24-Windows-x64.zip
+          (cd release && sha256sum *.zip > SHA256SUMS.txt)
+          gh release create v0.8.24 release/*.zip release/SHA256SUMS.txt --target "$GITHUB_SHA" --title "v0.8.24 (Immersion preview)" --notes "Faster cross-scale terrain contact, more consistent microscopic mining geometry, controller and update refinements. Experimental preview; physical hardware verification remains pending." --prerelease --latest=false
