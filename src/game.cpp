@@ -2225,7 +2225,8 @@ void Game::drawField(){
         // Keep the existing single rebuild/frame budget. Construction
         // batches cannot trigger a rebuild on every voxel. The exact
         // revision is consumed only after an actual mesh upload.
-        const bool exactDue=exactEdited && now-mesh.lastTerrainUpload>=
+        const bool treeEdited=mesh.treeReady && mesh.treeVersion!=world.treeVersion(tile);
+        const bool exactDue=(exactEdited || treeEdited) && now-mesh.lastTerrainUpload>=
             std::chrono::milliseconds(localPlayer?32:180);
         const bool remake=mesh.depth<0 || edited || exactDue ||
             (!outer && (mesh.proxyOnly || depth+4<mesh.depth));
