@@ -99,3 +99,43 @@ jobs:
         run: |
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/historical_release_acceptance_windows.ps1 -OldTag $env:OLD_TAG -NewTag $env:NEW_TAG -Mode $env:TEST_MODE -OldZip "historical/Scale-$env:OLD_TAG-Windows-x64.zip" -OldMetadata "historical/$env:OLD_TAG.json" -NewZip "historical/Scale-$env:NEW_TAG-Windows-x64.zip" -NewMetadata "historical/$env:NEW_TAG.json"
           if ($LASTEXITCODE -ne 0) { throw 'Native Windows historical acceptance failed' }
+
+
+  windows-installer:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse actual standalone installer and acceptance harness
+        shell: pwsh
+        run: |
+          foreach ($path in @('Install-Scale-to-Steam.ps1','tests/windows-installer-acceptance.ps1')) {
+            $tokens=$null; $errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path).Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count -ne 0) { throw "$path : $($errors -join '; ')" }
+          }
+      - name: Retrieve actual stable and preview packages
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force historical | Out-Null
+          foreach ($tag in @('v0.8.20','v0.8.21','v0.8.23')) {
+            gh release download $tag --pattern "Scale-$tag-Windows-x64.zip" --dir historical
+            if ($LASTEXITCODE -ne 0) { throw "ZIP unavailable: $tag" }
+            $release=gh api "repos/Reblebro/-Scale/releases/tags/$tag" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw "Release metadata unavailable: $tag" }
+            $file=Get-Item -LiteralPath "historical/Scale-$tag-Windows-x64.zip"
+            $asset=@($release.assets | Where-Object { $_.name -ceq $file.Name })
+            if ($asset.Count -ne 1 -or $asset[0].size -ne $file.Length -or
+                $asset[0].digest -cne ('sha256:'+(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant())) {
+                throw "Published archive provenance failed: $tag"
+            }
+          }
+      - name: Actual clean install, preview rejection and safe replacement
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/windows-installer-acceptance.ps1 -OldZip historical/Scale-v0.8.20-Windows-x64.zip -NewZip historical/Scale-v0.8.21-Windows-x64.zip -PreviewZip historical/Scale-v0.8.23-Windows-x64.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Actual standalone Windows installer acceptance failed' }
