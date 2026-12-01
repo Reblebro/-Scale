@@ -1,5 +1,5 @@
 from pathlib import Path
-p=Path(__file__).resolve().parent
+p=Path(__file__).resolve().parents[1]
 
 def replace(name,needle,new,required=1):
  f=p/name;s=f.read_text(); assert s.count(needle)==required,(name,needle,s.count(needle));f.write_text(s.replace(needle,new))

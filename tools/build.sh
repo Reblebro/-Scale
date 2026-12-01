@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-cd -- "$(dirname -- "$0")"
+cd -- "$(dirname -- "$0")/.."
 output=$(mktemp .scale-frontier.XXXXXX)
 trap 'rm -f -- "$output"' EXIT HUP INT TERM
 c++ -std=c++20 -pthread -O2 -Wall -Wextra -Wpedantic \

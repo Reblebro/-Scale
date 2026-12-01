@@ -5,7 +5,7 @@ if (( $# != 1 )); then
     printf 'Usage: %s PATH_TO_LINUX_ZIP\n' "$0" >&2
     exit 2
 fi
-source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+source_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
 linux_zip=$(realpath -e -- "$1")
 output_dir=$(dirname -- "$linux_zip")
 package_name='!Scale-v0.7.0-Windows-x64.zip'

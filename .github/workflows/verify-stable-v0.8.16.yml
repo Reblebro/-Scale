@@ -26,9 +26,9 @@ jobs:
         run: |
           set -euo pipefail
           test -f src/scale-version.hpp
-          test -f release_gate.py
-          test -f package_release.py
-          test -f Play-!Scale.sh
+          test -f tools/release_gate.py
+          test -f tools/package_release.py
+          test -f tools/Play-!Scale.sh
           test -f updater/scale_update.py
           grep -Fq '"0.8.21"' src/scale-version.hpp
           grep -Fq '#include "scale-version.hpp"' src/main.cpp
@@ -58,7 +58,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash ./build.sh
+          bash tools/build.sh
           test "$(./scale-frontier --version)" = '!Scale 0.8.21'
           ./scale-frontier --dx-scene-report
           python3 -m unittest discover -s tests -p 'test_*.py' -q
@@ -85,8 +85,8 @@ jobs:
                       archive.write(filename,filename.as_posix())
           PY
           mkdir -p release
-          python3 package_release.py --input /tmp/scale-linux-unwrapped.zip --output release/Scale-v0.8.21-Linux-x64.zip --platform linux --version v0.8.21 --kind bootstrap
-          python3 release_gate.py release/Scale-v0.8.21-Linux-x64.zip --platform linux --tag v0.8.21
+          python3 tools/package_release.py --input /tmp/scale-linux-unwrapped.zip --output release/Scale-v0.8.21-Linux-x64.zip --platform linux --version v0.8.21 --kind bootstrap
+          python3 tools/release_gate.py release/Scale-v0.8.21-Linux-x64.zip --platform linux --tag v0.8.21
       - uses: actions/upload-artifact@v4
         with:
           name: scale-linux-release
@@ -107,7 +107,7 @@ jobs:
       - name: Require matching updated Windows build script
         shell: pwsh
         run: |
-          if (-not (Select-String -Path Build-Windows.ps1 -SimpleMatch '$Release = ''v0.8.21''' -Quiet)) { throw 'Updated v0.8.21 Windows build script is missing' }
+          if (-not (Select-String -Path tools/Build-Windows.ps1 -SimpleMatch '$Release = ''v0.8.21''' -Quiet)) { throw 'Updated v0.8.21 Windows build script is missing' }
           if (-not (Test-Path 'updater/Scale-Updater.ps1')) { throw 'Windows updater is missing' }
       - name: Inspect installed v0.7.20 Windows update compatibility
         shell: pwsh
@@ -130,13 +130,13 @@ jobs:
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-          powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "linux-release\Scale-v0.8.21-Linux-x64.zip" -OutputDirectory "windows-release" -RunDirectXValidation
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/Build-Windows.ps1 -LinuxZip "linux-release\Scale-v0.8.21-Linux-x64.zip" -OutputDirectory "windows-release" -RunDirectXValidation
       - name: Verify Windows ZIP and embedded metadata
         shell: pwsh
         run: |
           $f = Get-ChildItem windows-release -Filter '*Windows-x64.zip' | Select-Object -First 1
           if (-not $f) { throw 'Windows release archive missing' }
-          python release_gate.py $f.FullName --tag v0.8.21 --platform windows
+          python tools/release_gate.py $f.FullName --tag v0.8.21 --platform windows
           if ($LASTEXITCODE -ne 0) { throw 'Windows release gate failed' }
       - name: Verify direct Windows launch enables updater by default
         shell: pwsh
@@ -201,7 +201,7 @@ jobs:
           for platform,names in bundles.items():
               with ZipFile(root/f'Scale-v0.8.21-{platform}-Steam-Installer.zip','w',ZIP_DEFLATED) as z:
                   for filename in names:
-                      z.write(filename,filename)
+                      z.write(Path('tools') / filename,filename)
                   z.writestr('START-HERE.txt',
                       'Windows: extract this folder then double-click Install-Scale-to-Steam.cmd.\\n' if platform=='Windows' else
                       'Linux: extract this folder then run Install-Scale-to-Steam.sh.\\n'

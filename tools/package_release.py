@@ -11,7 +11,8 @@ from pathlib import Path
 import re
 import zipfile
 
-BASE = Path(__file__).resolve().parent
+BASE = Path(__file__).resolve().parents[1]
+TOOLS = Path(__file__).resolve().parent
 
 def build(source, output, platform, version, kind, reuse_world, world_reference=None):
     if platform not in ('linux', 'windows'):
@@ -69,10 +70,10 @@ def build(source, output, platform, version, kind, reuse_world, world_reference=
             launch_info = zipfile.ZipInfo(launcher)
             launch_info.external_attr = 0o100755 << 16 if platform == 'linux' else 0o100644 << 16
             launch_info.compress_type = zipfile.ZIP_DEFLATED
-            dst.writestr(launch_info, (BASE / launcher).read_bytes())
+            dst.writestr(launch_info, (TOOLS / launcher).read_bytes())
             dst.writestr(updater, (BASE / updater).read_bytes())
             if platform == 'windows':
-                dst.writestr('Recover-!Scale.cmd', (BASE / 'Recover-!Scale.cmd').read_bytes())
+                dst.writestr('Recover-!Scale.cmd', (TOOLS / 'Recover-!Scale.cmd').read_bytes())
             dst.writestr('scale-update.json',json.dumps({'schema':1,'version':version,'world':'bundled'},sort_keys=True))
             note = ('!Scale automatic updates\n\n'
                     + ('Launch with Play-!Scale.sh (or configure Steam to launch it).\n' if platform == 'linux'
