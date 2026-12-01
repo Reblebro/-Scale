@@ -28,6 +28,46 @@ inline constexpr std::array<const char*,Count> Names{{
     "Occlusion strength","Occlusion radius","FOV relative scale",
     "Color debanding","Tone curve","Weapon particle density"
 }};
+// Context-sensitive guidance keeps the full grid self-explanatory without
+// forcing a scrolling help pane or misleading GPU-performance promises.
+inline constexpr std::array<const char*,Count> Hints{{
+    "Resolution: GPU-heavy. 100% is native; higher values supersample.",
+    "Anti-aliasing: MSAA is true hardware multisampling where supported.",
+    "Bloom: optional HDR glow around bright lights and muzzle flashes.",
+    "Canopy shadows: higher atlas sizes use more GPU memory.",
+    "Sun rays: atmospheric canopy shafts, NOT hardware ray tracing.",
+    "Render distance: changes fog and visible world detail.",
+    "Micro detail: higher settings resolve smaller terrain patterns.",
+    "Foliage: controls leaf and undergrowth mesh density.",
+    "VSync: prevents tearing; may increase input latency.",
+    "FPS cap: balance smoothness, GPU load and electricity.",
+    "Ambient occlusion: more samples cost GPU time; optional.",
+    "Shadow distance: longer ranges increase shadow workload.",
+    "Texture filtering: sharper angled surfaces, little modern GPU cost.",
+    "Shadow softness: more filter taps increase GPU cost.",
+    "Filmic SDR: compresses highlights instead of clipping them.",
+    "Exposure: adjusts scene brightness when filmic mapping is enabled.",
+    "Bloom threshold: sets which bright pixels receive a glow.",
+    "Bloom quality: higher samples reduce artifacts at extra cost.",
+    "Render backend: only the active backend renders; preview APIs may fall back.",
+    "Sharpen: edge-aware spatial sharpening, not DLSS.",
+    "Saturation: neutral at 100%; grading without additional geometry.",
+    "Contrast: neutral at 100%; retains all scene geometry.",
+    "Gamma: neutral at 100%; affects midtone presentation.",
+    "White balance: choose warmer or cooler scene coloration.",
+    "Film grain: optional screen-space noise; disabled by default.",
+    "Vignette: optional subtle corner darkening; disabled by default.",
+    "Camera blur: optional angular-motion blur, not object motion vectors.",
+    "Depth of field: optional focus-plane blur with bounded depth samples.",
+    "Bloom intensity: brightness of the existing glow pass.",
+    "Bloom spread: wider highlight halo; only active if bloom is enabled.",
+    "Occlusion strength: depth-based contact shadow intensity.",
+    "Occlusion radius: increases distance sampled by ambient occlusion.",
+    "FOV scale: relative to the calibrated in-game lens; no gameplay zoom.",
+    "Debanding: tiny stable dither to smooth displayed gradients.",
+    "Tone curve: choose the highlight rolloff in filmic mode.",
+    "Weapon FX: capped tracer/debris density independent of world detail."
+}};
 inline constexpr std::array<const char*,Columns> Headings{{
     "01  DISPLAY & IMAGE","02  LIGHT & SHADOW","03  DETAIL & CINEMA"
 }};

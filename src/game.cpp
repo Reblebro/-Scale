@@ -2941,60 +2941,90 @@ void Game::drawSettings(float s){
         controlTab==0?"Controls: "+std::string(input::category(input::actions[bindingRow].first)):
                       "Controls: Gamepad";
     const float menuScale=settingsPage==3?dash.s:s;
-    menuFrame(renderer,x,y,w,h,menuScale,heading);
-    renderer.text(x+w-150*menuScale,y+13*menuScale,"[ ESC Back ]",menuMuted,.72f*menuScale);
+    if(settingsPage==3){
+        // Dedicated dark telemetry-style instrument panel. The pause,
+        // settings-home and control panels retain their familiar layout.
+        renderer.rect(x+8*menuScale,y+9*menuScale,w,h,{.009f,.014f,.027f,.70f});
+        renderer.rect(x,y,w,h,{.021f,.036f,.063f,.965f});
+        renderer.line(x,y,w,2*menuScale,{.52f,.73f,.91f,.90f});
+        renderer.line(x,y+h-3*menuScale,w,2*menuScale,{.19f,.36f,.51f,.88f});
+        renderer.rect(x+17*menuScale,y+12*menuScale,4*menuScale,24*menuScale,
+                      {.83f,.70f,.46f,.92f});
+        renderer.title(x+33*menuScale,y+7*menuScale,"GRAPHICS",creamInk,1.03f*menuScale);
+        renderer.text(x+248*menuScale,y+15*menuScale,
+                      "36 VIDEO SETTINGS   /   LIVE CONFIGURATION",
+                      {.69f,.81f,.89f},.70f*menuScale);
+    }else menuFrame(renderer,x,y,w,h,menuScale,heading);
+    renderer.text(x+w-150*menuScale,y+13*menuScale,"[ ESC Back ]",
+                  settingsPage==3?Color{.78f,.85f,.91f}:menuMuted,.72f*menuScale);
     if(settingsPage==3){
         const float k=dash.s;
         // All 36 options live in three fixed-height columns. Focus moves,
         // but the viewport never scrolls or hides an option.
-        renderer.rect(x+12*k,y+52*k,w-24*k,497*k,{.095f,.082f,.13f,.13f});
+        renderer.rect(x+12*k,y+52*k,w-24*k,497*k,{.042f,.066f,.106f,.72f});
+        const Color quietInk{.73f,.80f,.88f},selectedInk{.98f,.96f,.84f},
+            accentInk{.97f,.78f,.48f},subduedInk{.47f,.60f,.72f};
         for(int group=0;group<graphicsui::Columns;++group){
             const float gx=x+(18+390*group)*k;
-            renderer.rect(gx,y+61*k,374*k,28*k,{.16f,.11f,.20f,.92f});
-            renderer.line(gx,y+87*k,374*k,2*k,{.64f,.46f,.85f,.70f});
-            renderer.text(gx+10*k,y+64*k,graphicsui::Headings[group],goldInk,.76f*k);
+            renderer.rect(gx,y+61*k,374*k,28*k,{.075f,.12f,.18f,.96f});
+            renderer.line(gx,y+87*k,374*k,2*k,{.39f,.66f,.82f,.65f});
+            renderer.text(gx+10*k,y+64*k,graphicsui::Headings[group],accentInk,.76f*k);
         }
         for(int visual=0;visual<graphicsui::Count;++visual){
             const int i=graphicsui::VisualOrder[visual];
             const auto box=graphicsui::row(dash,visual);
             const bool selected=i==graphicsRow;
             const bool hovered=box.contains(menuMouseX,menuMouseY);
-            raisedMenuButton(renderer,box.x,box.y,box.w,box.h,k,selected,hovered);
-            const float lift=liftedTextY(selected,k);
+            renderer.rect(box.x,box.y,box.w,box.h,
+                selected?Color{.105f,.20f,.29f,.99f}:
+                hovered?Color{.082f,.15f,.22f,.98f}:
+                        Color{.060f,.096f,.15f,.90f});
+            renderer.line(box.x+3*k,box.y+box.h-1*k,box.w-6*k,1*k,
+                          selected?Color{.42f,.72f,.88f,.90f}:Color{.25f,.40f,.54f,.34f});
+            if(selected)renderer.rect(box.x,box.y,3*k,box.h,accentInk);
+            const float lift=selected?-1*k:0;
             const float labelSize=.63f*k;
             renderer.text(box.x+12*k,box.y+7*k+lift,graphicsui::Names[i],
-                          selected?creamInk:menuInk,labelSize);
-            renderer.text(box.x+243*k,box.y+7*k+lift,"<",selected?goldInk:menuMuted,.75f*k);
+                          selected?selectedInk:quietInk,labelSize);
+            renderer.text(box.x+243*k,box.y+7*k+lift,"<",
+                          selected?accentInk:subduedInk,.75f*k);
             const auto value=renderer.graphicsLabel(i);
             const float valueSize=(value.size()>13?.52f:.63f)*k;
             renderer.text(box.x+259*k,box.y+7*k+lift,value,
-                          selected?goldInk:menuInk,valueSize);
-            renderer.text(box.x+355*k,box.y+7*k+lift,">",selected?goldInk:menuMuted,.75f*k);
+                          selected?accentInk:quietInk,valueSize);
+            renderer.text(box.x+355*k,box.y+7*k+lift,">",
+                          selected?accentInk:subduedInk,.75f*k);
         }
         for(int i=0;i<4;++i){
             const auto button=graphicsui::preset(dash,i);
-            raisedMenuButton(renderer,button.x,button.y,button.w,button.h,k,false,
-                             button.contains(menuMouseX,menuMouseY));
+            renderer.rect(button.x,button.y,button.w,button.h,
+                          button.contains(menuMouseX,menuMouseY)?
+                          Color{.12f,.25f,.34f,.95f}:Color{.08f,.13f,.20f,.93f});
+            renderer.line(button.x,button.y+button.h-2*k,button.w,1*k,
+                          {.44f,.61f,.76f,.72f});
             const std::array<const char*,4> presets={"1   LOW","2   STANDARD","3   HIGH","4   ULTRA"};
-            renderer.text(button.x+10*k,button.y+6*k,presets[i],menuInk,.66f*k);
+            renderer.text(button.x+10*k,button.y+6*k,presets[i],quietInk,.66f*k);
         }
         const auto reset=graphicsui::reset(dash);
-        raisedMenuButton(renderer,reset.x,reset.y,reset.w,reset.h,k,false,
-                         reset.contains(menuMouseX,menuMouseY));
-        renderer.text(reset.x+10*k,reset.y+6*k,"RESET DEFAULTS",menuInk,.67f*k);
-        renderer.text(x+24*k,y+608*k,
-                      "UP/DOWN  Select    LEFT/RIGHT  Adjust    TAB  Next column    ESC  Back",
-                      menuMuted,.74f*k);
-        renderer.text(x+24*k,y+632*k,
-                      "Motion blur / depth of field default OFF  |  No invented RTX/DLSS switches",
-                      menuMuted,.66f*k);
+        renderer.rect(reset.x,reset.y,reset.w,reset.h,
+                      reset.contains(menuMouseX,menuMouseY)?
+                      Color{.12f,.25f,.34f,.95f}:Color{.08f,.13f,.20f,.93f});
+        renderer.line(reset.x,reset.y+reset.h-2*k,reset.w,1*k,
+                      {.44f,.61f,.76f,.72f});
+        renderer.text(reset.x+10*k,reset.y+6*k,"RESET DEFAULTS",quietInk,.67f*k);
+        renderer.text(x+24*k,y+605*k,
+                      graphicsui::Hints[std::clamp(graphicsRow,0,GraphicsOptions::Count-1)],
+                      {.85f,.87f,.82f},.73f*k);
+        renderer.text(x+24*k,y+634*k,
+                      "UP/DOWN Select    LEFT/RIGHT Adjust    TAB Next column    ESC Back   |   Blur OFF by default",
+                      subduedInk,.66f*k);
         std::string status="Changes are saved automatically";
         if(renderer.postprocessingUnavailable())status="Post effects bypassed: framebuffer unavailable";
         else if(renderer.renderScaleLimitedByDriver())
             status="GPU limit: effective resolution "+std::to_string(renderer.effectiveRenderScale())+"%";
         else if(graphicsRow==18 || renderer.graphics().backend!=renderer.activeBackend())
             status="Rendering API requires restart; DX11/DX12 still experimental";
-        renderer.text(x+730*k,y+568*k,status,menuMuted,.62f*k);
+        renderer.text(x+730*k,y+568*k,status,subduedInk,.57f*k);
         return;
     }
     if(settingsPage==1){
