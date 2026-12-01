@@ -31,6 +31,17 @@ class FreshInstallWorldTests(unittest.TestCase):
                     package_release.build(self.source([name]),self.root/'release.zip',
                                           'windows','v0.8.24','update',False)
 
+    def test_windows_source_accepts_known_linux_wrapper_files(self):
+        source=self.source(['Play-!Scale.sh','scale-update.json',
+                            'UPDATER-README.txt','updater/scale_update.py'])
+        package_release.build(source,self.root/'release.zip','windows','v0.8.24',
+                              'update',False)
+        with zipfile.ZipFile(self.root/'release.zip') as bundle:
+            names=set(bundle.namelist())
+        self.assertNotIn('Play-!Scale.sh',names)
+        self.assertNotIn('UPDATER-README.txt',names)
+        self.assertIn('updater/Scale-Updater.ps1',names)
+
     def test_terrain_rows_are_allowed_but_worlds_are_not(self):
         package_release.build(self.source(),self.root/'release.zip',
                               'windows','v0.8.24','update',False)

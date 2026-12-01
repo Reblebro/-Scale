@@ -15,15 +15,20 @@ BASE = Path(__file__).resolve().parent
 
 # World rows are required procedural terrain data. Personal worlds, saves,
 # profiles, crash logs and update caches must NEVER enter a release ZIP.
+# Windows inputs expand a Linux bootstrap. Only known wrapper files may
+# pass through source validation: they are discarded and regenerated below.
 ALLOWED_ROOT = {'scale-frontier', '!Scale.exe', 'SDL2.dll',
-                'SDL2-LICENSE.txt', 'README.txt', 'README.md'}
+                'SDL2-LICENSE.txt', 'README.txt', 'README.md',
+                'scale-update.json', 'Play-!Scale.sh', 'Play-!Scale.cmd',
+                'UPDATER-README.txt', 'Start Here.txt', 'Recover-!Scale.cmd'}
+ALLOWED_UPDATER = {'updater/scale_update.py', 'updater/Scale-Updater.ps1'}
 TERRAIN_ROW = re.compile(r'world/row-(-?(?:0|[1-9][0-9]*))\.bin\Z')
 
 def validate_game_payload(names):
     for name in names:
         if name.startswith('/') or '\\' in name or '..' in name.split('/'):
             raise ValueError('Unsafe input ZIP member: ' + name)
-        if name in {'world/', 'assets/'}:
+        if name in {'world/', 'assets/', 'updater/'}:
             continue
         parts = name.rstrip('/').split('/')
         if len(parts) == 1:
@@ -34,6 +39,8 @@ def validate_game_payload(names):
             if not match or not -64 <= int(match.group(1)) < 64:
                 raise ValueError('Release world/ may contain generated terrain rows only: ' + name)
         elif parts[0] == 'assets':
+            pass
+        elif parts[0] == 'updater' and name in ALLOWED_UPDATER:
             pass
         else:
             raise ValueError('Release contains player state or unexpected directory: ' + name)
