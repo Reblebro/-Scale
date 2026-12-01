@@ -1,29 +1,21 @@
-# !Scale gamepad controls | Xbox and PS5 DualSense (v0.8.21)
+# Controller controls
 
-SDL2 maps the Xbox and DualSense face-button positions to the same game commands. Sprint (Control/L3) arms on a press and automatically disengages when movement stops. Repeated sprint presses while moving do not disable it. Joystick look sensitivity is independently adjustable in Settings.
-
-| Gameplay | Xbox controller | PS5 DualSense |
+| Action | Xbox | DualSense |
 |---|---|---|
-| Jump / menu confirm | A | Cross (×) |
-| Interact / menu back | B | Circle (○) |
-| Reload rifle / crafting when no rifle equipped | X | Square (□) |
-| Switch or holster weapon | Y | Triangle (△) |
+| Jump / confirm | A | Cross |
+| Interact / back | B | Circle |
+| Reload / craft | X | Square |
+| Weapon | Y | Triangle |
 | Fire / mine | RT | R2 |
 | Aim / place | LT | L2 |
-| Grow | LB | L1 |
-| Shrink | RB | R1 |
-| Walk and look | Left and right sticks | Left and right sticks |
-| Sprint and crouch | L3 / R3 | L3 / R3 |
-| Map and flashlight | D-pad ↑ / ↓ | D-pad ↑ / ↓ |
-| Material selection | D-pad ← / → | D-pad ← / → |
-| Inventory | View | Create |
-| Pause | Menu | Options |
-| Skip day/night | Click both sticks L3 + R3 | **Click the touchpad** (both sticks also work) |
-| Set noon / midnight | Same L3+R3 toggle | **One-finger swipe up / down** |
-| Previous / next material | D-pad left / right | **One-finger swipe left / right** |
-| Open map / flashlight | D-pad up / down | **Two-finger swipe up / down** |
-| Scrub time | Not applicable | **Two-finger horizontal drag** (30-minute steps, 12 hours across pad) |
+| Grow / shrink | LB / RB | L1 / R1 |
+| Move / look | Left / right stick | Left / right stick |
+| Sprint / crouch | L3 / R3 | L3 / R3 |
+| Map / flashlight | D-pad up / down | D-pad up / down |
+| Materials | D-pad left / right | D-pad left / right |
+| Inventory / pause | View / Menu | Create / Options |
+| Toggle day/night | L3 + R3 | Touchpad click |
 
-The **touchpad click** on DualSense is SDL2's button 20 (`SDL_CONTROLLER_BUTTON_TOUCHPAD`). It responds to release as a physical click; finger gestures are separate and never double-trigger. Xbox reports no touchpad button, retaining its separate L3+R3 shortcut. The PS button remains system-reserved; no attempt is made to capture the PlayStation Home button.
+DualSense gestures: one-finger vertical swipes set noon/midnight; horizontal swipes select materials. Two-finger vertical swipes open map/flashlight; horizontal drag scrubs time.
 
-**Platform note:** Steam Input configured to present a virtual Xbox/XInput pad may not forward the DualSense's physical touchpad click to SDL2. All ordinary gameplay buttons still work; special touchpad support requires the click to be passed through as SDL2 gamepad button 20. USB and Bluetooth physical controller behavior hasn't been certified on a real DualSense yet. Touch gestures are supported with dead zones, directional checks, menu/focus cancellation and safe reconnects. Adaptive trigger resistance, haptic feedback, gyro aiming and the built-in speaker are not implemented.
+Steam Input may hide touchpad or gyro data. Physical controller testing is pending. [Detailed stable controls](https://github.com/Reblebro/-Scale/blob/4a16f7a2efeee7a0ed5f03b764a3d60fe114de1a/CONTROLLER-LAYOUT.md).
