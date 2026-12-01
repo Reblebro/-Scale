@@ -1248,7 +1248,7 @@ void overworldFortressTests(const std::filesystem::path& path){
                           "faction citadel eastern bastion access blocked");
                 for(int x:{17,18})
                     check(atSite(x,y,11)==Air,"faction citadel forge doorway blocked");
-                for(int x:{12,13})
+                for(int x:{13,14})
                     check(atSite(x,y,23)==Air,"faction citadel guildhall doorway blocked");
             }
         }else{
