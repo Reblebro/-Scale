@@ -117,6 +117,25 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a \
             ./scale-frontier --preview-graphics /tmp/scale-graphics-preview/settings
           test -s /tmp/scale-graphics-preview/settings-graphics-menu.ppm
+      - name: Package cumulative Linux v0.8.24 prerelease candidate
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          mkdir -p linux-candidate
+          zip -q -r linux-candidate/scale-raw.zip scale-frontier assets world README.md
+          python3 package_release.py \
+            --input linux-candidate/scale-raw.zip \
+            --output linux-candidate/Scale-v0.8.24-Linux-x64.zip \
+            --platform linux --version v0.8.24 --kind bootstrap --channel preview
+          python3 release_gate.py linux-candidate/Scale-v0.8.24-Linux-x64.zip \
+            --tag v0.8.24 --platform linux
+          rm linux-candidate/scale-raw.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scale-linux-v0.8.24-preview-candidate
+          path: linux-candidate/Scale-v0.8.24-Linux-x64.zip
+          if-no-files-found: error
+          retention-days: 7
 
   windows:
     runs-on: windows-2022
@@ -155,19 +174,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Retrieve published 0.8.23 terrain assets for build input
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          New-Item -ItemType Directory -Force -Path linux-base | Out-Null
-          gh release download v0.8.23 --pattern 'Scale-v0.8.23-Linux-x64.zip' --dir linux-base
-          if ($LASTEXITCODE -ne 0) { throw 'Published Linux asset unavailable' }
+      - name: Use the matching verified Linux v0.8.24 candidate assets
+        uses: actions/download-artifact@v4
+        with:
+          name: scale-linux-v0.8.24-preview-candidate
+          path: linux-base
       - name: Compile and exercise Windows game with current candidate source
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-          powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "linux-base\Scale-v0.8.23-Linux-x64.zip" -OutputDirectory "windows-candidate" -Channel preview -RunDirectXValidation
+          powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "linux-base\Scale-v0.8.24-Linux-x64.zip" -OutputDirectory "windows-candidate" -Channel preview -RunDirectXValidation
       - name: Validate real Windows package contains no saved worlds
         shell: pwsh
         run: |
@@ -185,7 +201,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows installer did not preserve clean preview channel' }
       - uses: actions/upload-artifact@v4
         with:
-          name: scale-windows-candidate-verified
+          name: scale-windows-v0.8.24-preview-candidate
           path: windows-candidate/Scale-v0.8.24-Windows-x64.zip
           if-no-files-found: error
           retention-days: 7
