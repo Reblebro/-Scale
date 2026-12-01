@@ -17,6 +17,6 @@ Keep the extracted game folder intact. An OpenGL 3.3-capable graphics driver is 
 
 ## Controls
 
-WASD to move, mouse to look, scroll to shrink or grow. Tab opens inventory; Esc opens settings. [Controller layout](CONTROLLER-LAYOUT.md).
+WASD to move, mouse to look, scroll to shrink or grow. Tab opens inventory; Esc opens settings. [Controller layout](docs/CONTROLLER-LAYOUT.md).
 
 Stable updates are automatic through the launcher. Previews are experimental. Saves are local.
