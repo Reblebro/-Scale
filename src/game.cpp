@@ -4222,9 +4222,28 @@ void Game::verifyModern(const std::filesystem::path& data){
                 <<" distance="<<(hit?hit->distance:-1)<<"\n";
         }
     };
-    terraTrace("before");
+    terraTrace("original occupied fixture");
+    check(overlapsField(witness.feet,4.15,2.25/4.15) &&
+          sweepField(witness.feet,4.15,1,-.002,2.25/4.15)==0,
+          "the original falling fixture intersects generated forest matter");
+    // The prior authored fixtures were open air before the tall seeded forest.
+    // Construct the controlled air volume explicitly, in this temporary
+    // acceptance world only. Never remove these trees in the live generator.
+    const auto clearTestVolume=[&](Cell lo,Cell hi){
+        for(int z=lo.z;z<=hi.z;++z)for(int x=lo.x;x<=hi.x;++x)
+            for(int y=lo.y;y<=hi.y;++y)
+                if(world.sample(0,{x,y,z}).amount)world.apply({0,{x,y,z},Air});
+    };
+    clearTestVolume({38,61,84},{54,70,93});
+    for(int x=47;x<=52;x++)for(int z=86;z<=90;z++)
+        world.apply({0,{x,60,z},Stone,{},true});
+    check(!overlapsField(witness.feet,4.15,5./4.15),
+          "falling witness starts with clear standing hull");
+    check(std::abs(sweepField(witness.feet,4.15,1,-.002,2.25/4.15)+.002)<1e-10,
+          "unsupported witness has no immediate downward obstruction");
+    terraTrace("clear before");
     updateWitness(1.0/60);
-    terraTrace("after");
+    terraTrace("clear after");
     check(witness.falling && witness.feet.y<64,"unsupported witness starts falling");
     for(int i=0;i<90;i++)updateWitness(1.0/60);
     check(!witness.falling && std::abs(witness.feet.y-61)<0.0001,
@@ -4232,9 +4251,12 @@ void Game::verifyModern(const std::filesystem::path& data){
 
     feet={99.5,59.001,97.5};yaw=-Pi/2;
     world.stream(floorCell(feet),2);
+    // Explicit authored corridor, rather than assuming the modern canopy
+    // leaves the old fixed low-ceiling navigation fixture empty.
+    clearTestVolume({97,59,86},{138,66,106});
     for(int x=103;x<=136;x++)for(int z=88;z<=104;z++){
-        world.apply({0,{x,58,z},Stone});
-        world.apply({0,{x,62,z},Stone});
+        world.apply({0,{x,58,z},Stone,{},true});
+        world.apply({0,{x,62,z},Stone,{},true});
     }
     witness.feet={132.5,59.001,97.5};witness.heading=-Pi/2;
     double distanceWalked=0;
@@ -4257,11 +4279,12 @@ void Game::verifyModern(const std::filesystem::path& data){
     // Start against it and require a continuous route past one of its ends.
     feet={108.5,58.001,135.5};yaw=Pi/2;pitch=0;
     world.stream(floorCell(feet),2);
+    clearTestVolume({70,58,124},{110,66,148});
     for(int x=72;x<=91;x++)for(int z=126;z<=146;z++){
-        world.apply({0,{x,57,z},Stone});
-        world.apply({0,{x,61,z},Stone});
+        world.apply({0,{x,57,z},Stone,{},true});
+        world.apply({0,{x,61,z},Stone,{},true});
         if(x==79 && z>=132 && z<=139)
-            for(int y=58;y<=60;y++)world.apply({0,{x,y,z},Stone});
+            for(int y=58;y<=60;y++)world.apply({0,{x,y,z},Stone,{},true});
     }
     double longestPause=0;
     for(int hz:{30,60,120}){

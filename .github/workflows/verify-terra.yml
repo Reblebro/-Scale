@@ -2,6 +2,7 @@ name: Terra frozen witness diagnosis
 on:
   push:
     branches: [qa/terra-continuous-world]
+    paths: ['tests/terra-witness-support.cpp']
   workflow_dispatch:
 permissions:
   contents: read
