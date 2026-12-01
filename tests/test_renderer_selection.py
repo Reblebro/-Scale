@@ -22,12 +22,12 @@ class BackendSelectionTests(unittest.TestCase):
 
     def test_render_setting_is_backward_compatible(self):
         source = (ROOT/'src/render.cpp').read_text()
-        self.assertIn('"SCALE_GRAPHICS 4', source)
-        self.assertIn('version==2?18:Count', source)
-        self.assertIn('version!=3 && version!=4', source)
+        self.assertIn('"SCALE_GRAPHICS 5', source)
+        self.assertIn('version<=4?19:Count', source)
+        self.assertIn('version<1 || version>5', source)
         self.assertIn('const int savedBackend=backend', source)
-        self.assertIn('"DX11 (preview)"', source)
-        self.assertIn('"DX12 (preview)"', source)
+        self.assertIn('"DX11 preview"', source)
+        self.assertIn('"DX12 preview"', source)
 
     def test_menu_handlers_cover_core_mouse_actions(self):
         game=(ROOT/'src/game.cpp').read_text()
