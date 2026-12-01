@@ -987,8 +987,8 @@ void main(){
         vec3 low=min(min(n,s),min(e,w)),high=max(max(n,s),max(e,w));
         result=clamp(result+(result-average)*float(sharpenMode)*.065,low,high);
     }
-    if(occlusion>0)result*=1.-ambientOcclusion(uv)*aoStrength;
-    if(bloom>0){
+    if(occlusion>0 && aoStrength>0.)result*=1.-ambientOcclusion(uv)*aoStrength;
+    if(bloom>0 && bloomIntensity>0.){
         vec3 glow=vec3(0);float total=0.;
         // Fixed, bounded screen-space glow; no motion history or blur of the scene.
         int directions=bloomQuality==0?4:bloomQuality==1?8:16;
@@ -1014,7 +1014,7 @@ void main(){
     result=(result-.5)*contrastScale+.5;
     float luminance=luma(result);
     result=mix(vec3(luminance),result,saturationScale);
-    result*=vec3(1.+warmShift,.999,1.-warmShift);
+    result*=vec3(1.+warmShift,1.0,1.-warmShift);
     result=pow(max(result,vec3(0.)),vec3(1./gammaScale));
     if(vignetteMode>0){
         vec2 centered=uv*2.-1.;
@@ -1512,10 +1512,11 @@ std::string GraphicsOptions::label(int row) const{
         case 18:return std::array<const char*,4>{
             "OpenGL 3.3","Vulkan/Zink","DX11 preview","DX12 preview"}[v];
         case 19:return std::array<const char*,5>{"Off","Subtle","Low","Medium","High"}[v];
-        case 20:case 21:case 22:return std::to_string(100+(v-2)*15)+"%";
+        case 20:case 21:return std::to_string(100+(v-2)*15)+"%";
+        case 22:return std::to_string(100+(v-2)*12)+"%";
         case 23:return std::array<const char*,5>{"Cooler","Cool","Neutral","Warm","Warmer"}[v];
         case 24:case 25:case 26:case 27:case 33:return quality[v];
-        case 28:case 30:case 31:return std::to_string(100+(v-2)*25)+"%";
+        case 28:case 30:case 31:return std::to_string(v*50)+"%";
         case 29:return std::array<const char*,4>{"Tight","Default","Wide","Cinematic"}[v];
         case 32:return std::to_string(100+(v-2)*10)+"%";
         case 34:return std::array<const char*,3>{"Reinhard","Filmic","Neutral"}[v];

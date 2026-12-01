@@ -2112,7 +2112,7 @@ void Game::drawField(){
     // The former 90-degree vertical lens miniaturized everyday props beside
     // monumental trees. Calibrate the normal-sized surface, not micro-realms.
     if(modernWorld && precision==0)view.fov=grounddetail::SurfaceProjection;
-    view.fov*=std::array<float,5>{1.24f,1.12f,1.f,.89f,.79f}[renderer.graphics().fovScale];
+    view.fov*=std::array<float,5>{1.25f,1.111111f,1.f,.909091f,.833333f}[renderer.graphics().fovScale];
     view.far=200;view.fog=std::lerp(122.0,37.0,std::min(1.0,zoom/2));
     if(modernWorld && precision>=4){
         view.fog=std::lerp(37.0,22.0,double(precision-4)/(FineDepth-4));
@@ -5300,7 +5300,7 @@ void Game::drawMicro(){
     const auto& info=micro::details(level);
     const auto eye=camera(),dir=viewDirection(yaw,pitch),right=unit(cross(dir,{0,1,0}));
     View view{eye,dir,right,cross(right,dir)};
-    view.fov*=std::array<float,5>{1.24f,1.12f,1.f,.89f,.79f}[renderer.graphics().fovScale];
+    view.fov*=std::array<float,5>{1.25f,1.111111f,1.f,.909091f,.833333f}[renderer.graphics().fovScale];
     view.ambient=modernWorld?(level==0?.76f:.80f):(level>=4?.84f:.86f);
     // The room uses a stable local light direction rather than the surface
     // world's day/night clock. Only local terrain casts these shadows.
