@@ -113,3 +113,46 @@ jobs:
         shell: pwsh
         run: |
           python -m unittest tests.test_fresh_install_worlds tests.test_menu_reentry_update tests.test_windows_preview_channel -v
+
+  windows-native:
+    needs: [linux, windows]
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retrieve published 0.8.23 terrain assets for build input
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force -Path linux-base | Out-Null
+          gh release download v0.8.23 --pattern 'Scale-v0.8.23-Linux-x64.zip' --dir linux-base
+          if ($LASTEXITCODE -ne 0) { throw 'Published Linux asset unavailable' }
+      - name: Compile and exercise Windows game with current candidate source
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "linux-base\Scale-v0.8.23-Linux-x64.zip" -OutputDirectory "windows-candidate" -Channel preview -RunDirectXValidation
+      - name: Validate real Windows package contains no saved worlds
+        shell: pwsh
+        run: |
+          $zip='windows-candidate/Scale-v0.8.23-Windows-x64.zip'
+          python release_gate.py $zip --tag v0.8.23 --platform windows
+          if ($LASTEXITCODE -ne 0) { throw 'Windows full ZIP failed release safety gate' }
+          @'
+          from zipfile import ZipFile
+          with ZipFile('windows-candidate/Scale-v0.8.23-Windows-x64.zip') as z:
+              names=z.namelist()
+              assert not any('world.save' in name or name.startswith('worlds/') for name in names)
+              import json
+              assert json.loads(z.read('scale-update.json'))['channel']=='preview'
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Windows installer did not preserve clean preview channel' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scale-windows-candidate-verified
+          path: windows-candidate/Scale-v0.8.23-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
