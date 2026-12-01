@@ -90,7 +90,7 @@ int main(){
         std::size_t connected=0,walkable=0;
         while(!pending.empty()){
             const auto [x,z]=pending.front();pending.pop();++connected;
-            for(const auto [dx,dz]:{std::pair{1,0},std::pair{-1,0},
+            for(const auto& [dx,dz]:{std::pair{1,0},std::pair{-1,0},
                                     std::pair{0,1},std::pair{0,-1}}){
                 const int nx=x+dx,nz=z+dz;
                 if(nx<0 || nx>=ow || nz<0 || nz>=od || visited[nx][nz] ||
@@ -138,7 +138,7 @@ int main(){
     while(!open.empty()){
         const auto [x,z]=open.front();open.pop();
         ++connected;
-        for(const auto [dx,dz]:{std::pair{1,0},std::pair{-1,0},
+        for(const auto& [dx,dz]:{std::pair{1,0},std::pair{-1,0},
                                std::pair{0,1},std::pair{0,-1}}){
             const int nx=x+dx,nz=z+dz;
             if(nx<0 || nx>=cityWidth || nz<0 || nz>=cityDepth ||
@@ -154,7 +154,7 @@ int main(){
             assert(reached[x][z]); // no trapped guards or sealed inner rooms
         }
     assert(connected==walkable && connected>=800);
-    for(const auto [x,z]:{std::pair{4,4},std::pair{35,4},
+    for(const auto& [x,z]:{std::pair{4,4},std::pair{35,4},
                           std::pair{4,Fortress::depth-5},
                           std::pair{Fortress::width-5,Fortress::depth-5},
                           std::pair{18,8},std::pair{12,26},
