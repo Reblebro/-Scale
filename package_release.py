@@ -45,7 +45,9 @@ def validate_game_payload(names):
         else:
             raise ValueError('Release contains player state or unexpected directory: ' + name)
 
-def build(source, output, platform, version, kind, reuse_world, world_reference=None):
+def build(source, output, platform, version, kind, reuse_world, world_reference=None, channel='stable'):
+    if channel not in ('stable', 'preview'):
+        raise ValueError('Invalid update channel')
     if platform not in ('linux', 'windows'):
         raise ValueError('Platform must be linux or windows')
     if not re.fullmatch(r'v\d+\.\d+\.\d+', version):
@@ -106,7 +108,7 @@ def build(source, output, platform, version, kind, reuse_world, world_reference=
             dst.writestr(updater, (BASE / updater).read_bytes())
             if platform == 'windows':
                 dst.writestr('Recover-!Scale.cmd', (BASE / 'Recover-!Scale.cmd').read_bytes())
-            dst.writestr('scale-update.json',json.dumps({'schema':1,'version':version,'world':'bundled'},sort_keys=True))
+            dst.writestr('scale-update.json',json.dumps({'schema':1,'version':version,'world':'bundled','channel':channel},sort_keys=True))
             note = ('!Scale automatic updates\n\n'
                     + ('Launch with Play-!Scale.sh (or configure Steam to launch it).\n' if platform == 'linux'
                        else 'Double-click Play-!Scale.cmd instead of !Scale.exe.\n')
@@ -123,7 +125,7 @@ def build(source, output, platform, version, kind, reuse_world, world_reference=
             # Every game version carries its own updater, allowing the stable
             # launcher to delegate to newer code on subsequent launches.
             dst.writestr(updater, (BASE / updater).read_bytes())
-            manifest = {'schema': 1, 'version': version, 'world': 'inherit' if reuse_world else 'bundled'}
+            manifest = {'schema': 1, 'version': version, 'world': 'inherit' if reuse_world else 'bundled', 'channel': channel}
             if reuse_world:
                 manifest['world_format'] = 'terrain-rows-v1'
             dst.writestr('scale-update.json', json.dumps(manifest, sort_keys=True))
@@ -137,12 +139,13 @@ def main():
     parser.add_argument('--platform', choices=['linux','windows'], required=True)
     parser.add_argument('--version', required=True)
     parser.add_argument('--kind', choices=['bootstrap','update'], required=True)
+    parser.add_argument('--channel', choices=['stable','preview'], default='stable')
     parser.add_argument('--reuse-world', action='store_true', help='Reuse old terrain only if every row matches the baseline')
     parser.add_argument('--world-reference', type=Path, help='Required baseline full ZIP for --reuse-world')
     parser.add_argument('--no-preflight', action='store_true',
                         help='development fixtures only; NEVER publish an unverified ZIP')
     args = parser.parse_args()
-    build(args.input, args.output, args.platform, args.version, args.kind, args.reuse_world,args.world_reference)
+    build(args.input, args.output, args.platform, args.version, args.kind, args.reuse_world,args.world_reference,args.channel)
     if not args.no_preflight:
         from release_gate import inspect
         try:

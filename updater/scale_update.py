@@ -28,9 +28,12 @@ import zipfile
 
 OWNER, REPO = "Reblebro", "-Scale"
 API = f"https://api.github.com/repos/{OWNER}/{REPO}/releases/latest"
+PREVIEW_API = f"https://api.github.com/repos/{OWNER}/{REPO}/releases?per_page=20"
 VERSION_PATTERN = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 CHECK_INTERVAL = 3600  # regular launch: at most one successful check per hour
-MENU_CHECK_INTERVAL = 600  # main-menu reentry: no more than six successful checks per hour
+MENU_CHECK_INTERVAL = 600  # stable: main menu check cache
+PREVIEW_CHECK_INTERVAL = 60
+PREVIEW_MENU_INTERVAL = 15
 BACKOFF_INITIAL = 30
 BACKOFF_CAP = 1800  # cap network-failure retries at 30 minutes
 MAX_DOWNLOAD_SECONDS = 600  # avoid a stalled connection running forever
@@ -95,25 +98,43 @@ def installed(root: Path, platform: str) -> tuple[Path, tuple[int, int, int]]:
     return root, root_version
 
 
-def get_release(urlopen=urllib.request.urlopen) -> dict:
-    req = urllib.request.Request(API, headers={
+def release_channel(root: Path, active: Path) -> str:
+    """The experimental channel must be explicitly requested in a manifest."""
+    for folder in (root, active):
+        manifest = folder / "scale-update.json"
+        try:
+            if manifest.is_file() and not manifest.is_symlink():
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+                if data.get("schema") == 1 and data.get("channel") == "preview":
+                    return "preview"
+        except (OSError, ValueError, UnicodeError):
+            pass
+    return "stable"
+
+
+def get_release(urlopen=urllib.request.urlopen, *, preview=False) -> dict | list:
+    req = urllib.request.Request(PREVIEW_API if preview else API, headers={
         "User-Agent": "Scale-Standalone-Updater/1.0",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
     with urlopen(req, timeout=4) as response:
-        data = response.read(512 * 1024 + 1)
-        if len(data) > 512 * 1024:
+        limit = 2 * 1024 * 1024 if preview else 512 * 1024
+        data = response.read(limit + 1)
+        if len(data) > limit:
             raise UpdateError("GitHub release metadata too large")
     result = json.loads(data)
-    if not isinstance(result, dict) or not isinstance(result.get("assets"), list):
+    if preview and not isinstance(result, list):
+        raise UpdateError("Invalid preview catalog")
+    if not preview and (not isinstance(result, dict) or not isinstance(result.get("assets"), list)):
         raise UpdateError("Invalid release metadata")
     return result
 
 
-def choose_asset(release: dict, platform: str) -> tuple[tuple[int, int, int], dict] | None:
+def choose_asset(release: dict, platform: str, allow_prerelease=False) -> tuple[tuple[int, int, int], dict] | None:
     if release.get("draft") or release.get("prerelease"):
-        return None
+        if release.get("draft") or not allow_prerelease:
+            return None
     latest = version(release["tag_name"])
     # Prefer small update bundles, but permit complete ZIP releases too.
     legacy_names = (platform_asset(latest, platform, "-update"), platform_asset(latest, platform))
@@ -137,6 +158,22 @@ def choose_asset(release: dict, platform: str) -> tuple[tuple[int, int, int], di
                     raise UpdateError("Release must publish a SHA-256 asset digest")
                 return latest, item
     return None
+
+
+def select_compatible_release(catalog: dict | list, platform: str, preview: bool):
+    if isinstance(catalog, dict):
+        return choose_asset(catalog, platform, allow_prerelease=preview)
+    compatible = []
+    for release in catalog:
+        if not isinstance(release, dict):
+            continue
+        try:
+            item = choose_asset(release, platform, allow_prerelease=preview)
+            if item is not None:
+                compatible.append(item)
+        except (KeyError, ValueError, TypeError, UpdateError):
+            continue
+    return max(compatible, key=lambda pair: pair[0]) if compatible else None
 
 
 def _download_fingerprint(asset: dict) -> tuple[int, str]:
@@ -550,6 +587,7 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
     """Try one update. Return a status string; never block the existing game on failure."""
     root = root.resolve()
     base, current = installed(root, platform)
+    preview = release_channel(root, base) == "preview"
     if not executable(base, platform).exists():
         raise UpdateError("Could not find existing game in " + str(base))
     folder = state(root)
@@ -569,7 +607,9 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
         if last.exists() and not force:
             try:
                 age = now - float(last.read_text())
-                if 0 <= age < (MENU_CHECK_INTERVAL if menu_check else CHECK_INTERVAL):
+                ttl = ((PREVIEW_MENU_INTERVAL if menu_check else PREVIEW_CHECK_INTERVAL)
+                       if preview else (MENU_CHECK_INTERVAL if menu_check else CHECK_INTERVAL))
+                if 0 <= age < ttl:
                     return "check-cached"
             except (ValueError, OSError):
                 pass
@@ -577,14 +617,14 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
             return "retry-backoff"
         update_status(root, "checking")
         try:
-            release = get()
+            release = get_release(preview=preview) if get is get_release else get()
         except (OSError, ValueError, urllib.error.URLError, json.JSONDecodeError, UpdateError) as e:
             _record_failure(folder, now, e)
             update_status(root, "offline")
             log(root, "GitHub unavailable: " + str(e))
             return "offline"
         try:
-            candidate = choose_asset(release, platform)
+            candidate = select_compatible_release(release, platform, preview)
             if candidate is None:
                 last.write_text(str(now))
                 _set_retry_state(folder, None)
@@ -612,8 +652,8 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
             if latest <= current:
                 last.write_text(str(now))
                 _set_retry_state(folder, None)
-                update_status(root, "up-to-date")
-                return "up-to-date"
+                update_status(root, "up-to-date-preview" if preview else "up-to-date")
+                return "up-to-date-preview" if preview else "up-to-date"
             tag = version_name(latest)
             blocked = folder / "blocked.txt"
             if blocked.is_file() and not blocked.is_symlink() and blocked.read_text(encoding="ascii").strip() == tag:
