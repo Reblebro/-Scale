@@ -1,0 +1,40 @@
+{
+  "id": 462075328,
+  "tag_name": "v0.7.20",
+  "name": "v0.7.20",
+  "body": "Stable !Scale v0.7.20. Windows and Linux native builds verified by CI. Includes stable-only background update staging, next-launch activation and recovery. Native hardware RTX and DLSS are not implemented.",
+  "prerelease": false,
+  "draft": false,
+  "assets": [
+    {
+      "id": 807142418,
+      "name": "Scale-v0.7.20-Linux-x64-update.zip",
+      "digest": "sha256:87bbf2cf47f660a70c1fff83b22827d74400687887c9f0464fcc1cba3285f221",
+      "size": 1318334
+    },
+    {
+      "id": 807142427,
+      "name": "Scale-v0.7.20-Linux-x64.zip",
+      "digest": "sha256:19c50a57cbd882c7d3e3e5c75bbb7e950e38e40e6d2cfe966c4a4bb9ed4e2955",
+      "size": 86126941
+    },
+    {
+      "id": 807142411,
+      "name": "Scale-v0.7.20-matching-source.zip",
+      "digest": "sha256:88daaa49f34c93a1e42d1f5dff7baa883e4bd0576b052fb29ba19ec5f730220f",
+      "size": 448121
+    },
+    {
+      "id": 807142419,
+      "name": "Scale-v0.7.20-Windows-x64.zip",
+      "digest": "sha256:80ad6ff8113537e52ba0404b8f7119281a31ea5d65aa23df80aec2bba1e17b49",
+      "size": 86783642
+    },
+    {
+      "id": 807142430,
+      "name": "SHA256SUMS.txt",
+      "digest": "sha256:1bf575a7eebee32d6f79b8513b001c1c3e7ef5015809e0fe49f62efde97efc62",
+      "size": 395
+    }
+  ]
+}

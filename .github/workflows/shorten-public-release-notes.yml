@@ -1,0 +1,42 @@
+name: Shorten published preview release notes
+on:
+  push:
+    branches: [docs/public-copy-cleanup]
+permissions:
+  contents: write
+jobs:
+  notes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and update description fields only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          root=pathlib.Path("archive")
+          def api(path, *args):
+              return json.loads(subprocess.check_output(["gh","api",path,*args],text=True))
+          repo="repos/Reblebro/-Scale"
+          latest=api(repo+"/releases/latest")["id"]
+          def identity(x):
+              return {k:x[k] for k in ("id","tag_name","name","prerelease","draft")} | {"assets":[{k:a[k] for k in ("id","name","digest","size")} for a in x["assets"]]}
+          plans=json.loads((root/"release-note-edits.json").read_text())
+          assert {p["tag"] for p in plans}=={"v0.8.22","v0.8.23"}
+          for p in plans:
+              path=repo+"/releases/"+str(p["id"])
+              old=json.loads((root/"releases"/(str(p["id"])+".json")).read_text())
+              current=api(path)
+              assert current["tag_name"]==p["tag"] and current["prerelease"] and not current["draft"]
+              assert identity(current)==identity(old), "release changed since archive"
+              assert current["body"] in (old["body"],p["body"]), "release notes changed concurrently"
+              if current["body"]!=p["body"]:
+                  changed=api(path,"--method","PATCH","-f","body="+p["body"])
+                  assert identity(changed)==identity(current) and changed["body"]==p["body"]
+              print("Updated description only:",p["tag"])
+          assert api(repo+"/releases/latest")["id"]==latest
+          PY

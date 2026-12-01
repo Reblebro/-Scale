@@ -1,0 +1,28 @@
+{
+  "id": 461268547,
+  "tag_name": "0.7",
+  "name": "v0.7.0",
+  "body": "",
+  "prerelease": false,
+  "draft": false,
+  "assets": [
+    {
+      "id": 803045183,
+      "name": "Scale-v0.7.0-Linux-x64.zip",
+      "digest": "sha256:7e5f6ed6f967e1690dc1ab2618e40bc460d4e63c6f0d0979e84de2de4deb2da4",
+      "size": 115213932
+    },
+    {
+      "id": 803036739,
+      "name": "Scale-v0.7.0-Windows-x64.zip",
+      "digest": "sha256:7f598c0e8f9b677aae19c2b93c51bcb581fd5ec5af10cc3686a5b074e4c128f4",
+      "size": 116619146
+    },
+    {
+      "id": 803036227,
+      "name": "SHA256SUMS.txt",
+      "digest": "sha256:5aea42c2788295d4539d021f3c02b810be293040a9716a5f622d85d16b44f661",
+      "size": 190
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "id": 462665895,
+  "tag_name": "v0.8.19",
+  "name": "v0.8.19",
+  "body": "Stable !Scale v0.8.19: PS5 DualSense touchpad-click toggles day/night. Cross jumps, Circle interacts, Square reloads/crafts and Triangle changes weapons. Xbox controls remain compatible. Stable-only auto-updates, verified Windows/Linux game and Steam-library installers.",
+  "prerelease": false,
+  "draft": false,
+  "assets": [
+    {
+      "id": 809882365,
+      "name": "Scale-v0.8.19-Linux-Steam-Installer.zip",
+      "digest": "sha256:6007dd00f5856d5eaf796207993b2ec233a8c5c7f1db5119115d76b90f481fd1",
+      "size": 5907
+    },
+    {
+      "id": 809882361,
+      "name": "Scale-v0.8.19-Linux-x64.zip",
+      "digest": "sha256:1555bf9c17cdd5ca1890710884126011829a97ca7ea51374b6143f6204487892",
+      "size": 86179163
+    },
+    {
+      "id": 809882362,
+      "name": "Scale-v0.8.19-Windows-Steam-Installer.zip",
+      "digest": "sha256:b0388f9103ffdb62ec33cc8c95254da95b8d125a21bb10f8443f7a57db9ee2c6",
+      "size": 4213
+    },
+    {
+      "id": 809882366,
+      "name": "Scale-v0.8.19-Windows-x64.zip",
+      "digest": "sha256:5f5dda188b542ac1d8048d4d9723dc1928ba3a93e148ecda8a079aa4ba9c54bf",
+      "size": 86843942
+    },
+    {
+      "id": 809882369,
+      "name": "SHA256SUMS.txt",
+      "digest": "sha256:7497df6c15bd021f5ac58bc13906df4d4a74a6c6254f434d8c00c6f860e71155",
+      "size": 404
+    }
+  ]
+}

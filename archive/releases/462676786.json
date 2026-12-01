@@ -1,0 +1,40 @@
+{
+  "id": 462676786,
+  "tag_name": "v0.8.20",
+  "name": "v0.8.20",
+  "body": "Stable !Scale v0.8.20: DualSense gestures include day/night swipes, material selection, two-finger map/flashlight and 30-minute clock scrub. Physical touchpad click toggles time; Xbox inputs unchanged. Verified Linux and Windows packages.",
+  "prerelease": false,
+  "draft": false,
+  "assets": [
+    {
+      "id": 809937210,
+      "name": "Scale-v0.8.20-Linux-Steam-Installer.zip",
+      "digest": "sha256:3ab201f7d7276f128bb438a302803c570c7e665273836b6c6522927c5f91cb53",
+      "size": 5907
+    },
+    {
+      "id": 809937215,
+      "name": "Scale-v0.8.20-Linux-x64.zip",
+      "digest": "sha256:427bb724239b87ec14b4a6423907386e43af3a2f038a8c1af303defb25cbc320",
+      "size": 86180202
+    },
+    {
+      "id": 809937212,
+      "name": "Scale-v0.8.20-Windows-Steam-Installer.zip",
+      "digest": "sha256:2a74849d284af1d34d25c7cb6ee00831396e536d8f5f0ba27e31871ceb5402a9",
+      "size": 4213
+    },
+    {
+      "id": 809937206,
+      "name": "Scale-v0.8.20-Windows-x64.zip",
+      "digest": "sha256:b19106fc78919c32f29688de5c5cf968a367c53878723a4198adfa74f0bbb582",
+      "size": 86845263
+    },
+    {
+      "id": 809937208,
+      "name": "SHA256SUMS.txt",
+      "digest": "sha256:34eae8ff36ba3dd1df4981104d447e1c0c3e9b52f7d13757bf9ed1fd88acf2dd",
+      "size": 404
+    }
+  ]
+}

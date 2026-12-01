@@ -1,0 +1,40 @@
+{
+  "id": 462583164,
+  "tag_name": "v0.8.16",
+  "name": "v0.8.16",
+  "body": "Stable !Scale v0.8.16. Linux and Windows full game packages, release validation and stable-only GitHub auto-update launchers. Use Play-!Scale.sh or Play-!Scale.cmd to enable future updates.",
+  "prerelease": false,
+  "draft": false,
+  "assets": [
+    {
+      "id": 809482518,
+      "name": "Scale-v0.8.16-Linux-Steam-Installer.zip",
+      "digest": "sha256:8b16ad05b3f42139528288a668bab83bff336e054268af37033170db8e0c7b62",
+      "size": 5907
+    },
+    {
+      "id": 809482520,
+      "name": "Scale-v0.8.16-Linux-x64.zip",
+      "digest": "sha256:74ee45d1b03270da638a6a75d14b9aa066763a669ec773aecfa56a1554287a95",
+      "size": 86175895
+    },
+    {
+      "id": 809482519,
+      "name": "Scale-v0.8.16-Windows-Steam-Installer.zip",
+      "digest": "sha256:f1d0277bfe53e033a5b10ad46cf63f28aecb6b6587d26358b81f27791a73d335",
+      "size": 4213
+    },
+    {
+      "id": 809482522,
+      "name": "Scale-v0.8.16-Windows-x64.zip",
+      "digest": "sha256:c5aa55964ebf17676eae73a790091459553f9507f2c7ff7a9203c8ec6785dc1f",
+      "size": 86840367
+    },
+    {
+      "id": 809482521,
+      "name": "SHA256SUMS.txt",
+      "digest": "sha256:d5d716b25a510678823711bd2404740b5468ed339d5731521fd84a8bd018950c",
+      "size": 404
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "id": 454493948,
+  "tag_name": "Pre",
+  "name": "!Scale v0.6.0",
+  "body": "Did some stuffs. Doing some more stuffs.",
+  "prerelease": true,
+  "draft": false,
+  "assets": [
+    {
+      "id": 779307743,
+      "name": "build-windows.yml",
+      "digest": "sha256:5c8271ffe9694e802276e1aeb2a066c9e56feea1a6661bf9b8da1fcd5e89321c",
+      "size": 1954
+    },
+    {
+      "id": 779302725,
+      "name": "Scale-v0.6.0-Linux-x64.zip",
+      "digest": "sha256:bbf5d4ad3bc2efb42b9d2443043f1c9756a99aa580a4ee6e60a5c2a544007782",
+      "size": 85389327
+    },
+    {
+      "id": 779307695,
+      "name": "Scale-v0.6.0-Linux-x64.zip.sha256",
+      "digest": "sha256:9e9e1331d6368c15a1ca4e3cedc907c00537795e0d56279952d99faf5f66cd8c",
+      "size": 94
+    },
+    {
+      "id": 779307713,
+      "name": "Scale-v0.6.0-Windows-Build-Source.zip",
+      "digest": "sha256:4235f64f226b6a9aef772a7341d03a07f59f9110a02cb2bd762c83c8ca394c31",
+      "size": 151472
+    }
+  ]
+}

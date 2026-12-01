@@ -1,0 +1,6 @@
+# Fix incomplete microscopic fortress meshes and prioritize connected roads
+
+Original PR: https://github.com/Reblebro/-Scale/pull/7
+Head: 6efb07904897475f22efc5913a80e49cf17fd030
+
+Independent Seth.Main assistance for !Scale 1.3. User reports v0.8.18 floating/gapped forts, missing roads, and structures persisting while growing. Based on v0.8.20 commit 278d8b5. Found fine edits invalidated detail but not the tile's exact leaf mesh; restore tile invalidation with a 250ms construction throttle and retain tree revision isolation. Interleave local factions' roads, correct final road tangent, use valid Timber instead of rejected Plank terrain ID, extend foundations toward solid support (bounded 128 additional fine cells), distinguish generated architectural shapes from naturally sculpted rock, and gate goblin props at coarse zoom. Adds focused native regression and isolated CI (no publication). Remaining risk: full exact tile rebuild cost, steep slopes beyond support cap, physical fine voxel visibility during zoom, and existing stale save edits require live verification. Please integrate with ongoing sprint/controller/world streaming work after CI and gameplay review; do not overwrite existing stable release.

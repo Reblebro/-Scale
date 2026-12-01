@@ -1,0 +1,12 @@
+[
+  {
+    "id": 462792223,
+    "tag": "v0.8.23",
+    "body": "- DualSense command wheel, optional gyro aiming and 3D item inspection.\n- Touchpad navigation in North's armory; keyboard, mouse and Xbox alternatives remain.\n\nExperimental preview. Gyro is off by default; physical controller testing is pending. Stable players will not receive this automatically."
+  },
+  {
+    "id": 462774596,
+    "tag": "v0.8.22",
+    "body": "- Experimental DualSense gyro detection and sampling.\n- More reliable touchpad gestures and menu controls.\n\nNo gyro-controlled gameplay yet. Physical controller testing is pending. Not an automatic stable update."
+  }
+]

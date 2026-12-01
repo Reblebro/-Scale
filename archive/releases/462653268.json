@@ -1,0 +1,40 @@
+{
+  "id": 462653268,
+  "tag_name": "v0.8.18",
+  "name": "v0.8.18",
+  "body": "Stable !Scale v0.8.18: Xbox A jump, Y weapon change, X reload/crafting, 12-shot pulse rifle magazine, full controller mapping and default auto-updates from the game executable. Includes verified Linux and Windows game packages plus Steam-library installers.",
+  "prerelease": false,
+  "draft": false,
+  "assets": [
+    {
+      "id": 809819193,
+      "name": "Scale-v0.8.18-Linux-Steam-Installer.zip",
+      "digest": "sha256:5eebad7ace55c39ee4b6dafa275ed85ebc388e97c9eb7f51cc3b41c7a40a3f50",
+      "size": 5907
+    },
+    {
+      "id": 809819205,
+      "name": "Scale-v0.8.18-Linux-x64.zip",
+      "digest": "sha256:a647ae74dba32cc8a49fbc434ab5c120326008048afe91f5b26f44cbcd8b791c",
+      "size": 86179062
+    },
+    {
+      "id": 809819196,
+      "name": "Scale-v0.8.18-Windows-Steam-Installer.zip",
+      "digest": "sha256:6442b4869dd466cc9a6fe24900e9cd0b0e77443ec00358333f4335bc414951f7",
+      "size": 4213
+    },
+    {
+      "id": 809819198,
+      "name": "Scale-v0.8.18-Windows-x64.zip",
+      "digest": "sha256:c5fefc2f767f9b7719a7534b42bc11271e5e59c9887435cc0165ac392b2b14c3",
+      "size": 86843959
+    },
+    {
+      "id": 809819194,
+      "name": "SHA256SUMS.txt",
+      "digest": "sha256:c12fd4d2b2b4b2c9a066958b337d5cd341e7e6c94dba4fbf9494bac6f877bf9a",
+      "size": 404
+    }
+  ]
+}

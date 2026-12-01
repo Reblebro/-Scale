@@ -1,0 +1,28 @@
+{
+  "id": 462774596,
+  "tag_name": "v0.8.22",
+  "name": "v0.8.22 (DualSense gyro technical preview)",
+  "body": "# !Scale v0.8.22 prerelease | Passive DualSense gyroscope\n\nThis is a **technical preview**, not an automatic stable update.\n\n## What is included\n\n- SDL2 2.0.14+ discovery of `SDL_SENSOR_GYRO` on supported controllers.\n- Opt-in sensor activation while !Scale is focused, automatic deactivation\n  when unfocused, and cleanup when the controller disconnects.\n- Passive sample of X/Y/Z angular velocity (pitch/yaw/roll), in radians/second.\n- Detection of unsupported controllers, failed enable/read operations,\n  and non-finite sensor values; invalid readings are discarded.\n- A non-interactive status indicator in Settings:\n  `Gyro: SAMPLING (unmapped)`, `Gyro: FOUND (unmapped)`, or\n  `Gyro: NOT DETECTED`.\n- The DualSense touchpad event reliability/menu-gesture improvements from PR #9.\n- Gamepad fallback: Xbox and virtual Xbox profiles retain their prior bindings.\n\n## Explicitly not implemented\n\nGyro has **no game controls yet**. It cannot move the player, alter the\ncamera or rifle aim, trigger actions, navigate menus, or fire weapons.\nSensor samples are only available to the controller subsystem for future\nexperimentation. No orientation integration, calibration UI, accelerometer,\nhaptics, or adaptive triggers are implemented in this preview.\n\nHardware gyro accessibility depends on SDL's active gamepad driver. Steam Input\nemulating an Xbox controller may conceal gyroscope reporting. Tests run with\nsimulated SDL inputs; physical DualSense USB/Bluetooth behavior is not yet\ncertified.\n\n## Safety and release channel\n\nGitHub tag: `v0.8.22`, flagged **prerelease** with Latest=false.\nStable channel remains `v0.8.21`. The normal auto-updater uses GitHub's\nstable Latest endpoint and will not roll out this preview automatically.\n\nLinux and Windows preview ZIPs and SHA256SUMS are built and published only\nif both platform verification jobs succeed. Steam installers are intentionally\nomitted because their scripts install the stable release channel.\n",
+  "prerelease": true,
+  "draft": false,
+  "assets": [
+    {
+      "id": 810429121,
+      "name": "Scale-v0.8.22-Linux-x64.zip",
+      "digest": "sha256:849e5683404f7b463e5901601fb98e42b4bc0a332f69fccb1ecc021cb0b392df",
+      "size": 86190203
+    },
+    {
+      "id": 810429118,
+      "name": "Scale-v0.8.22-Windows-x64.zip",
+      "digest": "sha256:e12f160cde23e55bcbb8c601ff2a00f404899f9b67e84a520369e5c98e5d27f9",
+      "size": 86857926
+    },
+    {
+      "id": 810429119,
+      "name": "SHA256SUMS.txt",
+      "digest": "sha256:3e573ab1dbb86074a3403c6dff7b94af868ac8033782284f3a46a091554f4de5",
+      "size": 190
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "id": 462698556,
+  "tag_name": "v0.8.21",
+  "name": "v0.8.21",
+  "body": "Stable !Scale v0.8.21: improved press-to-sprint controller latch, independent saved joystick sensitivity, faster directional terrain prefetch and fort building, stronger God, 12-round rifle and North armory with magazine, damage, automatic fire and ammo purchases. Retired pistol safely migrated. Verified Linux/Windows builds.",
+  "prerelease": false,
+  "draft": false,
+  "assets": [
+    {
+      "id": 810041713,
+      "name": "Scale-v0.8.21-Linux-Steam-Installer.zip",
+      "digest": "sha256:a68681eb3d2fbd69feb351cdf868669d1b046da193ebb7e30f60cc5aebe5bfa7",
+      "size": 5907
+    },
+    {
+      "id": 810041707,
+      "name": "Scale-v0.8.21-Linux-x64.zip",
+      "digest": "sha256:b4c18cf7c75eac443c1a849bcd7c629fa51bce0cbdb2f357e566c3ab2382ed7a",
+      "size": 86188654
+    },
+    {
+      "id": 810041701,
+      "name": "Scale-v0.8.21-Windows-Steam-Installer.zip",
+      "digest": "sha256:d6b38ac96e89246b3653cac8e612996f9a06cb5b3421a6e1e6b283d75e999d29",
+      "size": 4213
+    },
+    {
+      "id": 810041712,
+      "name": "Scale-v0.8.21-Windows-x64.zip",
+      "digest": "sha256:24f646d5d782ebcbaf47e121917bd97fc7924b4a531046051d2a88b0108c7ccd",
+      "size": 86855875
+    },
+    {
+      "id": 810041711,
+      "name": "SHA256SUMS.txt",
+      "digest": "sha256:e8d365e2aafd19d492e5d14cdc05f1a9b0c467550390f003007a3f0013b39bc9",
+      "size": 404
+    }
+  ]
+}

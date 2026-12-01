@@ -1,0 +1,16 @@
+{
+  "id": 454200896,
+  "tag_name": "pre",
+  "name": "!Scale v0.5.6",
+  "body": "Render distance was too low and Scaling didnt go small enough. Camp blocks are now unbreakable. Soon moving everything away from blocky textures.\r\nGoing  to attempt making more... meshy areas of mass instead of cubes. I hate cubes.",
+  "prerelease": true,
+  "draft": false,
+  "assets": [
+    {
+      "id": 777874473,
+      "name": "Scale.zip",
+      "digest": "sha256:09dd086760b5fe21a831f6b80ba6f3a323aa75a9f0e24ed59584b1d44a389b94",
+      "size": 87626322
+    }
+  ]
+}
