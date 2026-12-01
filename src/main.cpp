@@ -653,6 +653,11 @@ int main(int argc,char* argv[]) {
         int exitCode=0;
         bool focused=(SDL_GetWindowFlags(window.handle)&0x200)!=0;
         auto last=std::chrono::steady_clock::now();
+        // The main menu must keep discovering releases even if nobody opens
+        // a world or restarts the game. This is purely asynchronous staging:
+        // it never activates an executable while a game owns its saves.
+        constexpr auto MenuUpdateRefresh=std::chrono::seconds(90);
+        auto nextMenuUpdateCheck=last+MenuUpdateRefresh;
         while(running){
             SDL_Event event{};
             int motionX=0,motionY=0;
@@ -1002,6 +1007,7 @@ int main(int argc,char* argv[]) {
                 picker=std::make_unique<WorldPicker>(renderer,save,activeSave);
                 picker->setUpdaterRoot(base);
                 checkStableReleasesAtMenu(base);
+                nextMenuUpdateCheck=now+MenuUpdateRefresh;
             }
             const bool next=game && focused && game->wantsCapture();
             if(next!=captured){captured=next;window.capture(captured);motionX=motionY=0;mouseMoved=false;}
@@ -1050,7 +1056,14 @@ int main(int argc,char* argv[]) {
                 }else gyroMotion.reset();
                 if(!captured)sprint.reset();
                 game->update(dt,controls,elapsed);
-            }else { sprint.reset();picker->update(dt); }
+            }else {
+                sprint.reset();
+                picker->update(dt);
+                if(now>=nextMenuUpdateCheck){
+                    nextMenuUpdateCheck=now+MenuUpdateRefresh;
+                    checkStableReleasesAtMenu(base);
+                }
+            }
             // Returning from a world has destroyed Game and released SaveLock.
             // Only then may the launcher promote a fully staged build.
             if(picker && stagedUpdateAtMenu(base)){

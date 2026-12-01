@@ -14,6 +14,18 @@ class MenuRestartContracts(unittest.TestCase):
         self.assertLess(code.index('game.reset();\n                lock.reset();'),
                         code.index('picker=std::make_unique<WorldPicker>(renderer,save,activeSave);'))
 
+    def test_staying_on_menu_keeps_checking_in_background(self):
+        code=(ROOT/'src/main.cpp').read_text()
+        self.assertIn('constexpr auto MenuUpdateRefresh=std::chrono::seconds(90);',code)
+        self.assertIn('auto nextMenuUpdateCheck=last+MenuUpdateRefresh;',code)
+        self.assertIn('if(now>=nextMenuUpdateCheck){',code)
+        self.assertIn('nextMenuUpdateCheck=now+MenuUpdateRefresh;',code)
+        self.assertIn('checkStableReleasesAtMenu(base);',code)
+        self.assertLess(code.index('picker->update(dt);'),code.index('if(now>=nextMenuUpdateCheck){'))
+        menu_logic=code[code.index('if(now>=nextMenuUpdateCheck){'):code.index('// Returning from a world has destroyed Game')]
+        self.assertNotIn('--activate-pending',menu_logic)
+        self.assertNotIn('Promote-Pending',menu_logic)
+
     def test_windows_relaunch_keeps_session_mutex(self):
         code=(ROOT/'updater/Scale-Updater.ps1').read_text()
         self.assertIn('for ($launchAttempt=0; $launchAttempt -lt 2; $launchAttempt++)',code)
