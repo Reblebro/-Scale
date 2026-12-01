@@ -304,7 +304,7 @@ std::int64_t World::wholeStroke(Vec point,int tier,int material,bool deposit,std
     }
     // Never re-evaluate a rejected nearest chip: permission predicates must
     // not change the outcome within a single mining transaction.
-    const auto rejectedNearest=count==1?std::optional<Cell>{nearest}:std::nullopt;
+    const bool rejectedNearest=count==1;
     // Fixed 13^3 cache replaces two allocation-heavy hash tables for the
     // 64-cell connected brush. Invalid coordinates never reach the index.
     miningsearch::StrokeFlags flags;
@@ -329,7 +329,7 @@ std::int64_t World::wholeStroke(Vec point,int tier,int material,bool deposit,std
     while(total>0){
         std::pop_heap(nearby.begin(),nearby.begin()+total,later);
         const Cell p=nearby[--total].cell;
-        if(rejectedNearest && p==*rejectedNearest)continue;
+        if(rejectedNearest && p==nearest)continue;
         if(!eligible(p))continue;
         if(deposit && !std::any_of(Sides.begin(),Sides.end(),
                      [&](Cell d){return sample(level,p+d).solid();}))continue;

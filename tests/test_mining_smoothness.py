@@ -22,7 +22,7 @@ class MiningSmoothnessTests(unittest.TestCase):
         self.assertIn('std::make_heap(nearby.begin(),nearby.end(),later);',stroke)
         self.assertIn('std::pop_heap(nearby.begin(),nearby.begin()+total,later);',stroke)
         self.assertIn('a.distance==b.distance?a.ordinal>b.ordinal',stroke)
-        self.assertIn('if(rejectedNearest && p==*rejectedNearest)continue;',stroke)
+        self.assertIn('if(rejectedNearest && p==nearest)continue;',stroke)
         self.assertIn('std::array<Cell,1+6*64> frontier{};',stroke)
         self.assertIn('std::array<Cell,64> cells{};',stroke)
         self.assertNotIn('std::unordered_map<Cell,bool,CellHash>',stroke)
