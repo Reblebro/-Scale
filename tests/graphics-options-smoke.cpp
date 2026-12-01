@@ -22,7 +22,8 @@ int main(int argc,char** argv){
     {std::ofstream f(out/"bad.txt");f<<"SCALE_GRAPHICS 1\n999 2 99 4 9 8 7 6 4 12 42 42\n";}
     restored.load(out/"bad.txt");check(restored.resolution==200 && restored.occlusion==4 && restored.fps==4,"invalid settings not clamped");
     {std::ofstream legacy(out/"v4.txt");legacy<<"SCALE_GRAPHICS 4\n";
-     for(int i=0;i<19;i++)legacy<<GraphicsOptions{}.value(i)<<' ';legacy<<'\n';}
+     for(int i=0;i<19;i++){legacy<<GraphicsOptions{}.value(i)<<' ';}
+     legacy<<'\n';}
     GraphicsOptions oldProfile;oldProfile.load(out/"v4.txt");
     check(oldProfile.motionBlur==0 && oldProfile.depthOfField==0 &&
           oldProfile.saturation==2 && oldProfile.weaponFX==2,
