@@ -415,6 +415,12 @@ def valid_parts(name: str) -> tuple[str, ...]:
         raise UpdateError("Unsafe archive path")
     if private_payload(parts):
         raise UpdateError("Release contains player-generated state: " + name)
+    if parts[0] == "world" and len(parts) > 1:
+        if len(parts) != 2:
+            raise UpdateError("World directory may only contain procedural terrain rows")
+        match = re.fullmatch(r"row-(-?(?:0|[1-9][0-9]*))\.bin", parts[1])
+        if not match or not -64 <= int(match.group(1)) < 64:
+            raise UpdateError("Release world/ may contain only procedural terrain rows: " + name)
     if parts[0] not in ("world", "assets", "updater") and (len(parts) != 1 or parts[0] not in ROOT_FILES):
         raise UpdateError("Unexpected file in release archive: " + name)
     if any(p in ("", ".", "..") or p.endswith(" ") or p.endswith(".") or ":" in p for p in parts):

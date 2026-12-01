@@ -43,6 +43,14 @@ class FreshInstallWorldTests(unittest.TestCase):
         with self.assertRaisesRegex(scale_update.UpdateError, 'player-generated'):
             scale_update.valid_parts('assets/worlds/1/world.save')
 
+    def test_updater_rejects_nonprocedural_world_row(self):
+        from updater import scale_update
+        for name in ('world/row-64.bin', 'world/row--65.bin',
+                     'world/secret.dat', 'world/deep/row-0.bin'):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(scale_update.UpdateError, 'procedural terrain'):
+                    scale_update.valid_parts(name)
+
     def test_release_gate_rejects_hidden_saved_world(self):
         import release_gate
         with self.assertRaisesRegex(release_gate.ReleaseGateError, 'player-generated'):
