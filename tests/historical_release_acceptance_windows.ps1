@@ -84,7 +84,7 @@ try {
     $newAsset=Verify-Archive $newZip $newRelease $NewTag ($Mode -eq 'preview')
     # A path with spaces and Steam's ordinary directory hierarchy, but no
     # Steam-managed environment: this is the standalone updater's path.
-    $root=Join-Path $temp 'steamapps/common/!Scale test'
+    $root=Join-Path $temp ('steamapps/common/!Scale test '+$(if ($Mode -eq 'recovery') { [string][char]0x00E9 } else { 'ascii' }))
     [IO.Directory]::CreateDirectory($root) | Out-Null
     $env:LOCALAPPDATA=Join-Path $temp 'profile/local'
     $env:APPDATA=Join-Path $temp 'profile/roaming'
@@ -141,7 +141,11 @@ try {
             }
         } finally { $held.Dispose() }
         & $repair -InstallRoot $root
+        Remove-Item -LiteralPath (Join-Path $root 'Play-!Scale.cmd') -Force
         & $repair -InstallRoot $root
+        if (-not (Test-Path -LiteralPath (Join-Path $root 'Play-!Scale.cmd') -PathType Leaf)) {
+            throw 'Missing launcher was not recovered'
+        }
         if ((Get-FileHash -LiteralPath ($shipped+'.continuum-original') -Algorithm SHA256).Hash -cne $oldHash -or
             (Get-FileHash -LiteralPath (Join-Path $root '!Scale.exe') -Algorithm SHA256).Hash -cne $oldExeHash) {
             throw 'Recovery failed to preserve original updater or original game'
@@ -331,7 +335,7 @@ exit $code
  } catch {
     # The updater intentionally returns a short status to the player. Retain
     # its precise diagnostic before deleting the isolated test installation.
-    $diagnostic=Join-Path $temp 'steamapps/common/!Scale test/.scale-updates/update.log'
+    $diagnostic=Join-Path $root '.scale-updates/update.log'
     if (Test-Path -LiteralPath $diagnostic -PathType Leaf) {
         Write-Host '--- updater transaction log ---'
         Get-Content -LiteralPath $diagnostic -Tail 80 | ForEach-Object { Write-Host $_ }

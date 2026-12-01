@@ -14,11 +14,24 @@ int main(int argc,char** argv){
     fs::create_directories(out);
     GraphicsOptions settings;
     settings.preset(3);settings.adjust(0,1);settings.fps=3;
-    settings.motionBlur=2;settings.depthOfField=1;settings.grain=2;
+    settings.depthOfField=1;settings.grain=2;
     settings.saturation=4;settings.weaponFX=1;
     settings.save(out/"graphics.txt");
     GraphicsOptions restored;restored.load(out/"graphics.txt");
     check(settings==restored,"graphics settings did not persist");
+    // Load an actual v5 file with old angular blur enabled. All neighboring
+    // options survive migration; the reserved slot is always serialized zero.
+    {std::ofstream f(out/"v5-old.txt");f<<"SCALE_GRAPHICS 5\n";
+     for(int i=0;i<GraphicsOptions::Count;i++)f<<(i==26?3:settings.value(i))<<' ';}
+    GraphicsOptions migrated;migrated.load(out/"v5-old.txt");
+    check(migrated==settings && migrated.motionBlur==0,"legacy blur migration changed other options");
+    migrated.adjust(26,1);
+    check(migrated.value(26)==0 && migrated.label(26)=="Disabled","motion blur can be reenabled");
+    migrated.motionBlur=3;migrated.save(out/"v5-new.txt");
+    GraphicsOptions reloaded;reloaded.load(out/"v5-new.txt");
+    check(reloaded==settings && reloaded.motionBlur==0,"legacy field was saved enabled");
+    fs::remove(out/"v5-old.txt");fs::remove(out/"v5-new.txt");
+
     {std::ofstream f(out/"bad.txt");f<<"SCALE_GRAPHICS 1\n999 2 99 4 9 8 7 6 4 12 42 42\n";}
     restored.load(out/"bad.txt");check(restored.resolution==200 && restored.occlusion==4 && restored.fps==4,"invalid settings not clamped");
     {std::ofstream legacy(out/"v4.txt");legacy<<"SCALE_GRAPHICS 4\n";
@@ -83,6 +96,10 @@ int main(int argc,char** argv){
             return p;
         };
         render("default.ppm",1);auto base=pixels("default.ppm");
+        r.graphics().motionBlur=3;render("legacy-blur-disabled.ppm",1);
+        check(pixels("legacy-blur-disabled.ppm")==base,"legacy motion field affected actual pixels");
+        r.graphics().motionBlur=0;
+
         r.graphics().aa=1;render("fxaa.ppm",1);auto aa=pixels("fxaa.ppm");check(aa!=base,"FXAA no effect");
         // Request actual multisampling, not a renamed post filter. Drivers may cap it.
         r.graphics().aa=3;render("msaa4.ppm",1);check(r.activeSamples()>=2,"no actual multisample target");

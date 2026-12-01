@@ -83,7 +83,7 @@ exit /b %ERRORLEVEL%
     $receipt=Join-Path $State 'continuum-recovery.json'
     $tmp=$receipt+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
     [IO.File]::WriteAllText($tmp,$record)
-    if (Test-Path -LiteralPath $receipt) { [IO.File]::Replace($tmp,$receipt,$null) } else { [IO.File]::Move($tmp,$receipt) }
+    if (Test-Path -LiteralPath $receipt) { Replace-StateFile $tmp $receipt } else { [IO.File]::Move($tmp,$receipt) }
     Write-Host 'Recovery complete. Original updater retained; game files and saves were not replaced. Next normal launch checks stable releases.'
 } finally {
     if ($lock) { $lock.Dispose() }

@@ -17,6 +17,19 @@ try {
     catch { $rejected=$_.Exception.Message -match 'exit 7' }
     if (-not $rejected) { throw 'Native nonzero exit status was lost' }
 
+    Set-UpdateStatus 'checking'
+    Set-UpdateStatus 'up-to-date'
+    if (([IO.File]::ReadAllText((Join-Path $State 'status.txt'))).Trim() -cne 'up-to-date') {
+        throw 'Atomic replacement of an existing status failed'
+    }
+    $old=Join-Path $State 'atomic-test.txt'
+    $new=Join-Path $State 'atomic-test-new.txt'
+    [IO.File]::WriteAllText($old,'old')
+    [IO.File]::WriteAllText($new,'new')
+    Replace-StateFile $new $old
+    if ([IO.File]::ReadAllText($old) -cne 'new' -or (Test-Path -LiteralPath $new)) {
+        throw 'Atomic state replacement failed'
+    }
     function Set-Channel([string]$channel) {
         [IO.File]::WriteAllText((Join-Path $Root 'scale-update.json'),
             (@{schema=1;version='v0.8.24';world='bundled';channel=$channel} | ConvertTo-Json -Compress))

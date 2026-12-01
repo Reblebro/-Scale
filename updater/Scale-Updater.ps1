@@ -77,6 +77,14 @@ function Log-Update([string]$message) {
     }
     [IO.File]::AppendAllText($file, "$(Get-Date -Format s) $message`n")
 }
+# Windows PowerShell 5.1 may coerce $null to an empty path in File.Replace.
+# Always supply a real, unique backup path. Retain it if replacement fails;
+# a successful replacement is atomic and its disposable backup is removed.
+function Replace-StateFile([string]$source,[string]$destination) {
+    $backup=$destination+'.atomic-'+[guid]::NewGuid().ToString('N')+'.bak'
+    [IO.File]::Replace($source,$destination,$backup)
+    Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+}
 function Set-UpdateStatus([string]$message) {
     if ($message -cnotmatch '^[a-z0-9 .-]{1,80}$') { return }
     try {
@@ -84,7 +92,7 @@ function Set-UpdateStatus([string]$message) {
         $target = Join-Path $State 'status.txt'
         $temp = Join-Path $State ('status-' + [guid]::NewGuid().ToString('N') + '.tmp')
         [IO.File]::WriteAllText($temp,"$message`n")
-        if (Test-Path -LiteralPath $target) { [IO.File]::Replace($temp,$target,$null) }
+        if (Test-Path -LiteralPath $target) { Replace-StateFile $temp $target }
         else { [IO.File]::Move($temp,$target) }
     } catch { }
 }
@@ -123,7 +131,7 @@ function Register-UpdateFailure($failure) {
         $temp = Join-Path $State ('retry-' + [guid]::NewGuid().ToString('N') + '.tmp')
         [IO.File]::WriteAllText($temp,$record)
         if (Test-Path -LiteralPath (Join-Path $State 'retry-state.json')) {
-            [IO.File]::Replace($temp,(Join-Path $State 'retry-state.json'),$null)
+            Replace-StateFile $temp (Join-Path $State 'retry-state.json')
         } else { [IO.File]::Move($temp,(Join-Path $State 'retry-state.json')) }
     } catch { try { Log-Update "Could not persist retry state: $($_.Exception.Message)" } catch { } }
 }
@@ -602,7 +610,7 @@ function Check-Update {
         $pending = Join-Path $State 'pending.txt'
         $temporary = Join-Path $State ("pending-" + [guid]::NewGuid().ToString('N'))
         [IO.File]::WriteAllText($temporary,"$tag`n")
-        if (Test-Path -LiteralPath $pending) { [IO.File]::Replace($temporary,$pending,$null) }
+        if (Test-Path -LiteralPath $pending) { Replace-StateFile $temporary $pending }
         else { [IO.File]::Move($temporary,$pending) }
         [IO.File]::WriteAllText($last,[string]$now)
         Clear-Retry-State
@@ -694,11 +702,11 @@ function Promote-Pending {
             $receiptPath = Join-Path $State 'startup-check.txt'
             $receiptTmp = Join-Path $State ('startup-' + [guid]::NewGuid().ToString('N') + '.tmp')
             [IO.File]::WriteAllText($receiptTmp,"$tag`n")
-            if (Test-Path -LiteralPath $receiptPath) { [IO.File]::Replace($receiptTmp,$receiptPath,$null) }
+            if (Test-Path -LiteralPath $receiptPath) { Replace-StateFile $receiptTmp $receiptPath }
             else { [IO.File]::Move($receiptTmp,$receiptPath) }
             $temp = Join-Path $State ("pointer-" + [guid]::NewGuid().ToString('N'))
             [IO.File]::WriteAllText($temp,"$tag`n")
-            if (Test-Path -LiteralPath $Pointer) { [IO.File]::Replace($temp,$Pointer,$null) }
+            if (Test-Path -LiteralPath $Pointer) { Replace-StateFile $temp $Pointer }
             else { [IO.File]::Move($temp,$Pointer) }
             Remove-Item -LiteralPath $pending -Force
             Set-UpdateStatus "activated $tag"
@@ -745,7 +753,7 @@ function Recover-From-FailedStartup([string]$gameDirectory) {
             if (-not (Test-Path -LiteralPath (Game-Exe $oldFolder) -PathType Leaf)) { return }
             $temp=Join-Path $State ("pointer-"+[guid]::NewGuid().ToString('N'))
             [IO.File]::WriteAllText($temp,"$oldTag`n")
-            [IO.File]::Replace($temp,$Pointer,$null)
+            Replace-StateFile $temp $Pointer
         } else { return }
         Remove-Item -LiteralPath $receiptPath -Force
         [IO.File]::WriteAllText((Join-Path $State 'blocked.txt'),"$badTag`n")

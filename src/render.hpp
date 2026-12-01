@@ -63,6 +63,7 @@ struct GraphicsOptions {
         vsync=1, fps=3, occlusion=0, shadowRange=2, anisotropy=0, shadowFilter=1,
         hdr=0, exposure=2, bloomThreshold=2, bloomQuality=1, backend=0;
     // Display-neutral defaults maintain the exact original picture.
+    // motionBlur is a legacy v5 migration field; rendering never reads it.
     int sharpen=0,saturation=2,contrast=2,gamma=2,temperature=2,
         grain=0,vignette=0,motionBlur=0,depthOfField=0,
         bloomPower=2,bloomRadius=1,aoPower=2,aoRadius=2,
@@ -108,9 +109,6 @@ class Renderer {
     bool scaledScene=false;
     void beginScene();
     View view;
-    View priorView{}; // Used only for optional camera-motion post effect.
-    bool hasPriorView=false;
-    Vec cameraMotion{}; // normalized screen-space camera angular displacement
     std::array<Light,8> fieldLights{};
     double viewFog{};
     unsigned activeField{};
