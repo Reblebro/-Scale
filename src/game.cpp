@@ -2579,7 +2579,11 @@ void Game::drawSettings(float s){
     menuFrame(renderer,x,y,w,h,s,settingsPage==1?"Settings":settingsPage==3?"Graphics":"Keybinds");
     renderer.text(x+w-124*s,y+13*s,"[ ESC Back ]",menuMuted,0.72f*s);
     if(settingsPage==3){
-        constexpr std::array<const char*,GraphicsOptions::Count> names={"3D resolution / supersampling","Antialiasing","Bloom","Canopy shadows","God rays","Render distance","Microscopic texture detail","Foliage sprigs","VSync","FPS limit","Ambient occlusion","Shadow distance","Anisotropic filtering","Shadow filtering","Filmic tone mapping","Exposure (filmic)","Bloom threshold","Bloom quality","Rendering API (on restart)"};
+        constexpr std::array<const char*,GraphicsOptions::Count> names={"3D resolution / supersampling","Antialiasing","Bloom","Canopy shadows","God rays","Render distance","Microscopic texture detail","Foliage sprigs","VSync","FPS limit","Ambient occlusion","Shadow distance","Anisotropic filtering","Shadow filtering","Filmic tone mapping","Exposure (filmic)","Bloom threshold","Bloom quality","Rendering API (on restart)"
+#ifdef SCALE_EXPERIMENTAL_RT
+        ,"RTX ray-traced shadows"
+#endif
+        };
         const int first=std::clamp(graphicsRow-11,0,GraphicsOptions::Count-12);
         for(int i=first;i<first+12;i++){
             const float row=y+(61+(i-first)*34)*s;
@@ -2695,7 +2699,13 @@ void Game::draw(int width,int height) {
     if(level>=0)drawMicro();
     else drawField();
     renderer.drawSky();
+#ifdef SCALE_EXPERIMENTAL_RT
+    renderer.experimentalRayCaptureOverlay(true);
+#endif
     drawWeapon();
+#ifdef SCALE_EXPERIMENTAL_RT
+    renderer.experimentalRayCaptureOverlay(false);
+#endif
     drawHud();
     renderer.finishHud();
 }
@@ -3316,6 +3326,205 @@ void Game::previewWitness(const std::filesystem::path& path){
     std::cout<<"Verified pursuit acquires the visible player and retains the last sighting behind cover.\n";
 }
 
+#ifdef SCALE_EXPERIMENTAL_RT
+#ifdef SCALE_EXPERIMENTAL_DLSS
+void Game::previewDLSS(const std::filesystem::path& path){
+    using Clock=std::chrono::steady_clock;
+    if(!modernWorld||!world.seed)throw std::runtime_error("DLSS preview requires a modern world");
+    renderer.graphics().preset(0);
+    renderer.graphics().shadows=2;renderer.graphics().aa=0;renderer.graphics().resolution=100;
+    const auto seed=*world.seed;
+    double z=44;
+    while(z<100&&(!natural::trailLand(0,z,seed)||!natural::trailLand(0,z+12,seed)))z+=2;
+    if(z>=100)throw std::runtime_error("DLSS preview: no suitable trail");
+    const double x=natural::trailX(0,z,seed);
+    world.stream(floorCell({x,30,z}),2);
+    feet={x,natural::surfaceHeight(x,z,seed)+.01,z};
+    if(const auto* roof=world.roof(floorCell(feet)))feet.y=roof->height(x-std::floor(x),z-std::floor(z))+.01;
+    yaw=std::atan2(natural::trailX(0,z+18,seed)-x,-18.0);pitch=-.12;
+    level=family=-1;zoom=goalZoom=0;precision=0;
+    solarClock=solarcycle::CycleSeconds*.5;night=false;witness.active=false;
+    renderer.experimentalRayEnabled(true);
+    unsigned combined=0;
+    for(int i=0;i<12;++i){
+        auto start=Clock::now();draw(1280,720);renderer.settle();
+        if(!renderer.experimentalDLSSActive())throw std::runtime_error("DLSS hardware verification failed: no genuine NGX output; see preceding log");
+        auto shadow=renderer.experimentalDLSSShadowPixels();combined+=shadow>0;
+        std::cout<<"DLSS hardware frame "<<i<<" ms="<<std::chrono::duration<double,std::milli>(Clock::now()-start).count()
+            <<" RTX="<<renderer.experimentalRayActive()<<" combinedShadowPixels="<<shadow<<"\n";
+    }
+    if(!combined)throw std::runtime_error("combined hardware verification failed: no matched ray-shadow input");
+    capture(path);
+    std::cout<<"PASS: genuine gameplay NGX and ray-shadow input on "<<combined<<" of 12 frames\n";
+}
+#endif
+void Game::previewRay(const std::filesystem::path& path){
+    using Clock=std::chrono::steady_clock;
+    if(!modernWorld||!world.seed)throw std::runtime_error("RT preview requires a modern world");
+    // First validate the actual renderer's two-API composition on a fixed
+    // scene. This checks the same mesh uploads, draw, depth and HUD code
+    // used by gameplay, rather than just the standalone Vulkan shader.
+    renderer.graphics().preset(0);
+    // Both fixture variants use the same offscreen path and ray pixel grid.
+    renderer.graphics().resolution=50;
+    renderer.graphics().shadows=0;
+    renderer.graphics().aa=0;
+    renderer.graphics().bloom=0;
+    renderer.graphics().occlusion=0;
+    renderer.graphics().hdr=0;
+    Geometry floor,wall;
+    floor.quad({-12,0,-2},{-12,0,15},{12,0,15},{12,0,-2},Stone,{.8f,.8f,.8f});
+    wall.box({-.8,0,3.8},{.8,2,4.2},Stone,{.8f,.8f,.8f});
+    Mesh f,w;f.upload(floor);w.upload(wall);
+    View v;
+    v.camera={0,2,-5};v.forward={0,0,1};v.right={1,0,0};v.up={0,1,0};
+    v.near=.01;v.far=100;v.fog=100;v.sun=unit({-1,.65,.35});v.dayCycle=true;
+    const auto scene=[&](bool rt,const char* suffix){
+        renderer.experimentalRayEnabled(rt);
+        renderer.start(v,640,360);
+        renderer.faceCulling(false);
+        renderer.draw(f);renderer.draw(w);
+        renderer.finishHud();renderer.settle();
+        renderer.screenshot(path.string()+suffix);
+    };
+    // Exercise the actual user option, rather than only the diagnostic override.
+    renderer.graphics().adjust(19,-1);
+    scene(true,"-fixture-off.ppm");
+    if(renderer.experimentalRayActive()||renderer.graphicsLabel(19)!="Off")throw std::runtime_error("RTX setting did not disable rendering");
+    renderer.graphics().adjust(19,1);
+    scene(true,"-fixture-on.ppm");
+    if(renderer.graphicsLabel(19)!="Active")throw std::runtime_error("RTX menu status not active");
+    const auto settingsPath=std::filesystem::path(path.string()+"-graphics.txt");
+    renderer.graphics().adjust(19,-1);renderer.graphics().save(settingsPath);
+    GraphicsOptions restored;restored.load(settingsPath);
+    if(restored.rtxShadows!=0)throw std::runtime_error("RTX setting did not persist");
+    restored.preset(3);if(restored.rtxShadows!=0)throw std::runtime_error("preset changed RTX setting");
+    std::filesystem::remove(settingsPath);renderer.graphics().adjust(19,1);
+    std::cout<<"PASS actual RTX graphics setting off/on, status and persistence\n";
+    if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits()||!renderer.experimentalRayOccluded())
+        throw std::runtime_error("RT fixture did not composite shadow data");
+    std::cout<<"RT fixture hits="<<renderer.experimentalRayHits()<<" shadow="<<renderer.experimentalRayOccluded()<<"\n";
+    const View normal=v;
+    const Vec anchor{2000,40,-2000};
+    for(int tier:{1,2,4,8}){
+        const double u=std::pow(.25,tier);
+        v=normal;v.camera=anchor+normal.camera*u;v.detailBody=u;
+        v.near=normal.near*u;v.far=normal.far*u;v.fog=normal.fog*u;
+        for(bool enabled:{false,true}){
+            renderer.experimentalRayEnabled(enabled);
+            renderer.start(v,640,360);renderer.faceCulling(false);
+            renderer.draw(f,anchor,u);renderer.draw(w,anchor,u);
+            renderer.finishHud();renderer.settle();
+            renderer.screenshot(path.string()+"-micro-"+std::to_string(tier)+(enabled?"-on.ppm":"-off.ppm"));
+        }
+        if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits()||!renderer.experimentalRayOccluded())
+            throw std::runtime_error("micro RTX fixture failed tier "+std::to_string(tier));
+        std::cout<<"PASS micro ray fixture tier="<<tier<<" body="<<u<<" hits="<<renderer.experimentalRayHits()<<" shadows="<<renderer.experimentalRayOccluded()<<"\n";
+    }
+    v=normal;
+    // A fully cut-away opaque wall must no longer cast a ghost shadow.
+    const Cut removeWall{{-1,-.1,3.7},{1,2.1,4.3},0};
+    renderer.experimentalRayEnabled(true);
+    renderer.start(v,640,360);renderer.faceCulling(false);renderer.draw(f);
+    renderer.draw(w,{},1,0,&removeWall);
+    renderer.finishHud();renderer.settle();
+    if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits()||renderer.experimentalRayOccluded())
+        throw std::runtime_error("cut-away wall still casts ray shadows");
+    std::cout<<"PASS real clipped geometry: removed wall has zero shadow pixels\n";
+    // Now use the real seeded game world, camera, streamed meshes and HUD.
+    renderer.graphics().resolution=100;
+    const auto seed=*world.seed;
+    double z=44;
+    while(z<100&&(!natural::trailLand(0,z,seed)||!natural::trailLand(0,z+12,seed)))z+=2;
+    if(z>=100)throw std::runtime_error("RT preview: no suitable trail");
+    const double x=natural::trailX(0,z,seed);
+    world.stream(floorCell({x,30,z}),2);
+    feet={x,natural::surfaceHeight(x,z,seed)+.01,z};
+    if(const auto* roof=world.roof(floorCell(feet)))feet.y=roof->height(x-std::floor(x),z-std::floor(z))+.01;
+    yaw=std::atan2(natural::trailX(0,z+18,seed)-x,-18.0);pitch=-.12;
+    level=family=-1;zoom=goalZoom=0;precision=0;
+    solarClock=solarcycle::CycleSeconds*.5;night=false;witness.active=false;
+    renderer.experimentalRayEnabled(false);
+    for(int i=0;i<12;++i)draw(640,360);
+    renderer.settle();capture(path.string()+"-world-off.ppm");
+    renderer.experimentalRayEnabled(true);
+    for(int i=0;i<3;++i){
+        const auto begin=Clock::now();draw(640,360);renderer.settle();
+        std::cout<<"RT gameplay frame "<<i<<" ms="<<std::chrono::duration<double,std::milli>(Clock::now()-begin).count()
+            <<" vertices="<<renderer.experimentalRayVertices()<<" hits="<<renderer.experimentalRayHits()
+            <<" shadows="<<renderer.experimentalRayOccluded()
+            <<" builds="<<renderer.experimentalRayStats().builds
+            <<" reuses="<<renderer.experimentalRayStats().reuses
+            <<" blockBuilds="<<renderer.experimentalRayStats().blockBuilds
+            <<" blockReuses="<<renderer.experimentalRayStats().blockReuses
+            <<" pipelineBuilds="<<renderer.experimentalRayStats().pipelineBuilds<<"\n";
+    }
+    capture(path.string()+"-world-on.ppm");
+    if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits())
+        throw std::runtime_error("RT did not reach real gameplay");
+    std::cout<<"PASS: real gameplay ray-shadow composite\n";
+    // Build a temporary micro terrain patch in the real editable World.
+    // The camera is above the solid floor, aimed at the added fine wall.
+    const double cell=1.0/subdivisions(FineDepth);
+    const Cell base{21,58,-14};
+    world.stream(floorCell(base.v()),2);
+    world.apply({0,base,Stone});
+    const Vec surface=base.v()+Vec{.5,1,.5};
+    const Cell micro=floorCell(surface/cell);
+    for(int dz=-6;dz<=6;++dz)for(int dx=-6;dx<=6;++dx)
+        world.apply({FineDepth,micro+Cell{dx,0,dz},Stone});
+    for(int dx=-2;dx<=2;++dx)for(int dy=1;dy<=4;++dy)
+        world.apply({FineDepth,micro+Cell{dx,dy,4},Stone});
+    zoom=goalZoom=FineDepth;precision=FineDepth;
+    feet=surface+Vec{0,1.01*cell,-5*cell};yaw=Pi;pitch=-.15;
+    renderer.experimentalRayEnabled(false);
+    for(int i=0;i<FineDepth+4;++i)draw(640,360);
+    renderer.settle();capture(path.string()+"-streamed-micro-off.ppm");
+    renderer.experimentalRayEnabled(true);
+    draw(640,360);renderer.settle();capture(path.string()+"-streamed-micro-on.ppm");
+    if(!renderer.experimentalRayActive()||!renderer.experimentalRayHits())
+        throw std::runtime_error("RTX did not reach streamed micro terrain");
+    std::cout<<"PASS streamed micro terrain ray trace: tier="<<FineDepth<<" vertices="<<renderer.experimentalRayVertices()
+        <<" hits="<<renderer.experimentalRayHits()<<" shadows="<<renderer.experimentalRayOccluded()<<"\n";
+    zoom=goalZoom=0;precision=0;
+    if(std::getenv("SCALE_RT_REQUIRE_NVIDIA"))std::cout<<"PASS: NVIDIA hardware selected and actual gameplay ray shadows rendered\n";
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    renderer.experimentalRayEnabled(false);
+    renderer.experimentalMotionTest(true);
+    renderer.graphics().resolution=50;
+    v.camera={0,2,-5};
+    v.forestLighting=true;
+    renderer.graphics().shadows=2;
+    unsigned borrowedPasses=0;
+    auto motionFrame=[&](Vec shift){
+        renderer.start(v,640,360);
+        if(!renderer.beginCanopy(++borrowedPasses))throw std::runtime_error("motion fixture canopy pass unavailable");
+        renderer.shadowTree(w,shift);renderer.endCanopy();
+        if(!renderer.beginCreatureShadow({0,0,4},4))throw std::runtime_error("motion fixture creature pass unavailable");
+        renderer.shadowCreature(w,shift,1,0,0);renderer.endCreatureShadow();
+        renderer.faceCulling(false);renderer.draw(f);renderer.draw(w,shift);
+        bool reset=false;auto mv=renderer.experimentalMotionPixels(reset);
+        renderer.finishHud();return std::pair{std::move(mv),reset};
+    };
+    auto first=motionFrame({});if(!first.second)throw std::runtime_error("first motion frame did not reset");
+    auto stable=motionFrame({});if(stable.second)throw std::runtime_error("stable motion history reset");
+    for(float x:stable.first)if(std::abs(x)>.01f)throw std::runtime_error("stationary scene produced motion");
+    v.camera.x=.1;
+    auto moving=motionFrame({.1,0,0});
+    size_t positive=0,zero=0;
+    for(size_t i=0;i<moving.first.size();i+=2){positive+=moving.first[i]>.1f;zero+=std::abs(moving.first[i])<.001f;}
+    if(moving.second||!positive||!zero)throw std::runtime_error("camera and object motion did not separate");
+    std::cout<<"PASS live motion attachment: camera-moving pixels="<<positive<<" zero pixels="<<zero<<"\n";
+    std::cout<<"PASS motion attachment survives "<<borrowedPasses*2<<" borrowed shadow passes\n";
+    renderer.experimentalRayEnabled(true);
+    renderer.start(v,640,360);renderer.faceCulling(false);renderer.draw(f);renderer.draw(w);
+    const auto combined=renderer.experimentalCombinedInput();
+    if(!combined)throw std::runtime_error("combined ray and DLSS input had no verified shadow pixels");
+    std::cout<<"PASS real combined input: shadow pixels="<<combined<<"\n";
+    renderer.finishHud();renderer.experimentalMotionTest(false);
+#endif
+}
+#endif
 void Game::previewGraphics(const std::filesystem::path& path){
     // Hidden-mode integration test. The actual generated world and its real
     // renderer exercise the menu, not a mock UI or a second rendering engine.
