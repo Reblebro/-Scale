@@ -39,7 +39,7 @@ try {
     Remove-Item -LiteralPath (Join-Path $package 'Play-!Scale.sh') -ErrorAction SilentlyContinue
     $units = @('dx-native','main','contact-rig','world-picker','world','shovel','render','game','micro',
         'expedition','game-expedition','terrain-tests','atmosphere','settlement','game-settlement')
-    $sources = @($units | ForEach-Object { Join-Path $PSScriptRoot "src/$_.cpp" })
+    $sources = @($units | ForEach-Object { Join-Path (Split-Path -Parent $PSScriptRoot) "src/$_.cpp" })
     $exe = Join-Path $package '!Scale.exe'
     & cl.exe /nologo /std:c++20 /permissive- /EHsc /O2 /MT /utf-8 @sources "/Fe:$exe" /link /MACHINE:X64 (Join-Path $lib 'SDL2.lib') user32.lib d3d11.lib d3d12.lib dxgi.lib d3dcompiler.lib
     if ($LASTEXITCODE -ne 0) { throw 'Windows compiler/linker failed.' }

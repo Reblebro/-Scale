@@ -201,7 +201,7 @@ class RetryAndRollbackTests(unittest.TestCase):
         updater_dir.mkdir()
         shutil.copy2(Path(__file__).resolve().parents[1] / 'updater/scale_update.py', updater_dir / 'scale_update.py')
         launcher = self.root / 'Play-!Scale.sh'
-        shutil.copy2(Path(__file__).resolve().parents[1] / 'Play-!Scale.sh', launcher)
+        shutil.copy2(Path(__file__).resolve().parents[1] / 'tools/Play-!Scale.sh', launcher)
         launcher.chmod(0o755)
         bad = self.root / '.scale-updates/versions/v0.7.21/scale-frontier'
         bad.write_text('#!/bin/sh\nexit 37\n')

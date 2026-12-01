@@ -1,5 +1,5 @@
 from pathlib import Path
-p=Path(__file__).resolve().parent
+p=Path(__file__).resolve().parents[1]
 
 def change(name,old,new,count=1):
     f=p/name
