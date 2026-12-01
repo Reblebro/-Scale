@@ -109,6 +109,14 @@ jobs:
           cc -O3 src/worldgen.c -lm -o /tmp/scale-worldgen
           /tmp/scale-worldgen
           ./scale-frontier --self-test
+      - name: Real full-size graphics dashboard, mouse arrow controls and picture capture
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/scale-graphics-preview
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a \
+            ./scale-frontier --preview-graphics /tmp/scale-graphics-preview/settings
+          test -s /tmp/scale-graphics-preview/settings-graphics-menu.ppm
 
   windows:
     runs-on: windows-2022
