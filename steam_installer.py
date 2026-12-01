@@ -168,6 +168,10 @@ def inspect_zip(archive: Path, platform: str, expected_tag: str | None) -> str:
                     or any(':' in part or part.endswith((' ', '.')) for part in p.parts)
                     or (len(p.parts) == 1 and p.parts[0].endswith((':', ' ')))):
                 raise InstallError('Unsafe archive member: ' + name)
+            if p.parts[0] == 'world' and len(p.parts)>1 and not info.is_dir():
+                match = re.fullmatch(r'row-(-?(?:0|[1-9][0-9]*))\.bin', p.parts[-1])
+                if len(p.parts)!=2 or not match or not -64 <= int(match.group(1)) < 64:
+                    raise InstallError('Player saves cannot be packaged inside world/: ' + name)
             key = name.rstrip('/').casefold()
             if (p.parts[0] not in ('assets', 'world', 'updater')
                     and (len(p.parts) != 1 or p.parts[0] not in ROOT_FILES)):

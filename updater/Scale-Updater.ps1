@@ -608,6 +608,8 @@ if ($Launch) {
             [Console]::Error.WriteLine('!Scale: a game session is already running from this installation.')
             exit 2
         }
+    # Keep the session mutex across one safe menu-triggered restart.
+    for ($launchAttempt=0; $launchAttempt -lt 2; $launchAttempt++) {
     # Freeze the selected executable *before* starting the background worker.
     # The worker may promote current.txt while the current game is already playing.
     # No open save or running process is ever replaced or restarted.
@@ -615,7 +617,7 @@ if ($Launch) {
     $selected = Current-Game
     $game = Game-Exe $selected.Directory
     if (-not (Test-Path -LiteralPath $game -PathType Leaf)) { throw 'No runnable game found' }
-    if (-not $SkipUpdate) {
+    if (-not $SkipUpdate -and $launchAttempt -eq 0) {
         try {
             # File paths on Windows cannot contain literal double quotes.
             $workerArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
@@ -647,10 +649,20 @@ if ($Launch) {
         else { $env:SCALE_DISABLE_UPDATE_CHECKS=$priorDisabledMarker }
         Pop-Location
     }
-    if ($result -ne 0 -and ((Get-Date)-$start).TotalSeconds -lt 30) {
+    if ($result -eq 42 -and -not $SkipUpdate -and $launchAttempt -eq 0 -and
+        (Test-Path -LiteralPath (Join-Path $State 'pending.txt') -PathType Leaf)) {
+        Confirm-HealthyStartup $selected.Directory
+        $env:SCALE_UPDATE_RESTARTED='1'
+        Log-Update 'Safe main-menu update restart'
+        continue
+    }
+    if ($result -ne 0 -and $result -ne 42 -and ((Get-Date)-$start).TotalSeconds -lt 30) {
         Recover-From-FailedStartup $selected.Directory
     } else {
         Confirm-HealthyStartup $selected.Directory
+    }
+    if ($result -eq 42) { $result=0 }
+    break
     }
     } finally {
         if ($sessionOwned) { $session.ReleaseMutex() }
@@ -664,7 +676,7 @@ if (-not $Delegated) {
     $installedGame = Current-Game
     $future = Join-Path $installedGame.Directory 'updater/Scale-Updater.ps1'
     if ($installedGame.Directory -ne $Root -and (Test-Path -LiteralPath $future -PathType Leaf)) {
-        & $future -Root $Root -Force:$Force -SkipUpdate:$SkipUpdate -Delegated -BackgroundCheck:$BackgroundCheck -MenuCheck:$MenuCheck
+        & $future -Root $Root -Force:$Force -SkipUpdate:$SkipUpdate -Launch:$Launch -Delegated -BackgroundCheck:$BackgroundCheck -MenuCheck:$MenuCheck @GameArguments
         return
     }
 }

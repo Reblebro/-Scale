@@ -13,6 +13,31 @@ import zipfile
 
 BASE = Path(__file__).resolve().parent
 
+# World rows are required procedural terrain data. Personal worlds, saves,
+# profiles, crash logs and update caches must NEVER enter a release ZIP.
+ALLOWED_ROOT = {'scale-frontier', '!Scale.exe', 'SDL2.dll',
+                'SDL2-LICENSE.txt', 'README.txt', 'README.md'}
+TERRAIN_ROW = re.compile(r'world/row-(-?(?:0|[1-9][0-9]*))\.bin\Z')
+
+def validate_game_payload(names):
+    for name in names:
+        if name.startswith('/') or '\\' in name or '..' in name.split('/'):
+            raise ValueError('Unsafe input ZIP member: ' + name)
+        if name in {'world/', 'assets/'}:
+            continue
+        parts = name.rstrip('/').split('/')
+        if len(parts) == 1:
+            if name not in ALLOWED_ROOT:
+                raise ValueError('Release contains forbidden root file or player save: ' + name)
+        elif parts[0] == 'world':
+            match = TERRAIN_ROW.fullmatch(name)
+            if not match or not -64 <= int(match.group(1)) < 64:
+                raise ValueError('Release world/ may contain generated terrain rows only: ' + name)
+        elif parts[0] == 'assets':
+            pass
+        else:
+            raise ValueError('Release contains player state or unexpected directory: ' + name)
+
 def build(source, output, platform, version, kind, reuse_world, world_reference=None):
     if platform not in ('linux', 'windows'):
         raise ValueError('Platform must be linux or windows')
@@ -21,7 +46,7 @@ def build(source, output, platform, version, kind, reuse_world, world_reference=
     if source.resolve() == output.resolve():
         raise ValueError('Output cannot replace input')
     if kind == 'bootstrap' and reuse_world:
-        raise ValueError('Initial bootstrap ZIP needs the complete world')
+        raise ValueError('Initial bootstrap ZIP needs complete terrain assets')
     if reuse_world and world_reference is None:
         raise ValueError('Inherited-world updates require --world-reference (the prior full game ZIP)')
     if reuse_world:
@@ -43,12 +68,13 @@ def build(source, output, platform, version, kind, reuse_world, world_reference=
     output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(source) as src, zipfile.ZipFile(output, 'w') as dst:
         filenames = {i.filename for i in src.infolist()}
+        validate_game_payload(filenames)
         if executable not in filenames:
             raise ValueError('Source archive is missing ' + executable)
         if not any(n.startswith('assets/') and not n.endswith('/') for n in filenames):
             raise ValueError('Source archive is missing assets/')
         if kind == 'bootstrap' and not any(n.startswith('world/') and not n.endswith('/') for n in filenames):
-            raise ValueError('Bootstrap needs terrain rows')
+            raise ValueError('Bootstrap needs generated terrain rows')
         if platform == 'windows' and 'SDL2.dll' not in filenames:
             raise ValueError('Windows package must include SDL2.dll')
         for info in src.infolist():

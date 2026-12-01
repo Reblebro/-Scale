@@ -138,6 +138,29 @@ void checkStableReleasesAtMenu(const std::filesystem::path& executableBase) {
 #endif
 }
 
+// Only launchers activate staged updates. The game may request a controlled
+// restart at the world-free picker, after all active saves have been closed.
+constexpr int UpdateMenuRestart=42;
+bool stagedUpdateAtMenu(const std::filesystem::path& executableBase){
+    const char* restarted=std::getenv("SCALE_UPDATE_RESTARTED");
+    if(!std::getenv("SCALE_UPDATER_LAUNCHER") ||
+       std::getenv("SCALE_DISABLE_UPDATE_CHECKS") ||
+       (restarted && std::string_view(restarted)=="1") ||
+       std::getenv("SteamAppId") || std::getenv("SteamGameId"))return false;
+    auto root=executableBase;
+    if(root.parent_path().filename()=="versions" &&
+       root.parent_path().parent_path().filename()==".scale-updates")
+        root=root.parent_path().parent_path().parent_path();
+    std::ifstream pending(root/".scale-updates"/"pending.txt");
+    std::string tag;
+    if(!(pending>>tag) || tag.size()>40 || tag.size()<6 ||
+       tag.front()!='v' ||
+       tag.find_first_not_of("v0123456789.")!=std::string::npos ||
+       std::count(tag.begin(),tag.end(),'.')!=2)return false;
+    // The launcher will still verify signature, hash and executable identity.
+    return std::filesystem::is_regular_file(root/".scale-updates"/"versions"/tag/"scale-update.json");
+}
+
 // Backends are selected before any GL context is created. Until native GPU
 // command encoders are ported, only OpenGL and Linux Mesa's Vulkan/Zink GL
 // driver can actually render this scene. Never claim this uses native Vulkan,
@@ -627,6 +650,7 @@ int main(int argc,char* argv[]) {
         double viewHeldSeconds=0;
         bool viewWasDown=false,viewOpenedWheel=false,viewArmed=false;
         bool running=true,captured=false,fullscreen=window.fullscreen;
+        int exitCode=0;
         bool focused=(SDL_GetWindowFlags(window.handle)&0x200)!=0;
         auto last=std::chrono::steady_clock::now();
         while(running){
@@ -1027,6 +1051,12 @@ int main(int argc,char* argv[]) {
                 if(!captured)sprint.reset();
                 game->update(dt,controls,elapsed);
             }else { sprint.reset();picker->update(dt); }
+            // Returning from a world has destroyed Game and released SaveLock.
+            // Only then may the launcher promote a fully staged build.
+            if(picker && stagedUpdateAtMenu(base)){
+                exitCode=UpdateMenuRestart;
+                break;
+            }
             int width,height;SDL_GL_GetDrawableSize(window.handle,&width,&height);
             if(width>0 && height>0){
                 if(game)game->draw(width,height);
@@ -1042,6 +1072,6 @@ int main(int argc,char* argv[]) {
             else if(cap>0)std::this_thread::sleep_until(now+std::chrono::microseconds(1000000/cap));
             else if(dt<0.008)std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
-        return 0;
+        return exitCode;
     }catch(const std::exception& error){reportLaunchError(error.what(),interactive);return 1;}
 }

@@ -931,6 +931,10 @@ struct TestFolder {
 void worldLibraryTests(){
     TestFolder cleanup("scale-worlds-");
     const auto original=cleanup.folder/"world.save";
+    // A new profile has zero saved worlds until the player creates one.
+    WorldLibrary fresh(original);
+    if(!fresh.list().empty() || fs::exists(original) || fs::exists(cleanup.folder/"worlds"))
+        throw std::runtime_error("Fresh install unexpectedly contains a world");
     std::ofstream(original)<<"legacy data\n";
     WorldLibrary library(original);
     const auto secondary=library.create("  Delbert's Second  ","18446744073709551615");

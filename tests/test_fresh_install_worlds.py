@@ -1,0 +1,49 @@
+"""Fresh distributions cannot contain another player's save data."""
+from pathlib import Path
+import tempfile
+import unittest
+import zipfile
+import package_release
+import steam_installer as si
+
+class FreshInstallWorldTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+
+    def source(self, extra=()):
+        path=self.root/'source.zip'
+        with zipfile.ZipFile(path,'w') as out:
+            out.writestr('!Scale.exe',b'game')
+            out.writestr('SDL2.dll',b'library')
+            out.writestr('assets/menu.gray',b'font')
+            out.writestr('world/row-0.bin',b'terrain')
+            for filename in extra:out.writestr(filename,b'personal world')
+        return path
+
+    def test_reject_world_saves_and_profiles(self):
+        for name in ('world/world.save','worlds/1/world.save',
+                     'campaigns/0.6.0/world.save','name.txt',
+                     '.scale-updates/current.txt','world/seed.txt','world/row-999.bin'):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    package_release.build(self.source([name]),self.root/'release.zip',
+                                          'windows','v0.8.24','update',False)
+
+    def test_terrain_rows_are_allowed_but_worlds_are_not(self):
+        package_release.build(self.source(),self.root/'release.zip',
+                              'windows','v0.8.24','update',False)
+        with zipfile.ZipFile(self.root/'release.zip') as archive:
+            names=set(archive.namelist())
+        self.assertIn('world/row-0.bin',names)
+        self.assertFalse(any('world.save' in name or name.startswith('worlds/') for name in names))
+
+    def test_steam_extraction_rejects_saved_world(self):
+        with zipfile.ZipFile(self.root/'unsafe.zip','w') as archive:
+            archive.writestr('world/world.save',b'personal world')
+        with self.assertRaisesRegex(si.InstallError,'Player saves'):
+            si.inspect_zip(self.root/'unsafe.zip','Windows',None)
+
+if __name__=='__main__':
+    unittest.main()
