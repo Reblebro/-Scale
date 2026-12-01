@@ -4855,6 +4855,23 @@ void Game::verifySession(const std::filesystem::path& data){
     check(armed && weapon==PulseRifle && sightOn,"only rifle equipped with its integrated sight");
     key(X);check(!armed,"rifle can be holstered");
     key(X);key(Z);check(armed && weapon==PulseRifle && sightOn,"holstered rifle can be re-equipped");
+    // The legacy play-test predates magazines. Five crafted rounds in the
+    // inventory do not establish that the newly crafted rifle is loaded.
+    std::cout<<"Legacy combat witness: magazine="<<rifleLoaded
+             <<" total="<<bag[PulseRounds]/FullBlock<<'\n';
+    if(rifleLoaded==0){
+        const auto emptyAmmo=bag[PulseRounds];
+        const auto emptySequence=shotSequence;
+        fire();
+        check(bag[PulseRounds]==emptyAmmo && shotSequence==emptySequence,
+              "empty magazine cannot emit a round");
+        key(R);
+        check(rifleReloadRemaining>0,"reload crafted rifle through actual input");
+        for(int frame=0;frame<60;frame++)update(1.0/60,{});
+        check(rifleReloadRemaining==0 && bag[PulseRounds]==emptyAmmo,
+              "timed reload preserves total ammunition");
+    }
+    check(rifleLoaded==5,"legacy combat fixture has five loaded rounds");
     generator.rms2=10;
     for(int i=0;i<18;i++)updateExpedition(1.0/60);
     check(battery>0,"camp generator recharges wearable battery");
@@ -4895,11 +4912,17 @@ void Game::verifySession(const std::filesystem::path& data){
     auto& combatRoom=layer(family,level);
     check(combatRoom.set(shield,Stone),"place a test shield in crawler arena");
     aim(crawler.feet+Vec{0,0.79,0});
+    const auto shotBefore=shotSequence;
     button(1);
-    check(!critters.defeated[0] && bag[PulseRounds]==4LL*FullBlock,"terrain stops a fired round");
+    check(shotSequence==shotBefore+1 && rifleLoaded==4 && bag[PulseRounds]==4LL*FullBlock,
+          "shielded shot emits one round and conserves magazine accounting");
+    check(!critters.defeated[0] && crawler.health==60,"terrain stops a fired round");
     combatRoom.set(shield,Air);
     button(1);
-    check(critters.defeated[0] && bag[PulseRounds]==3LL*FullBlock,"one click fires one round and defeats the targeted crawler");
+    check(shotSequence==shotBefore+2 && rifleLoaded==3 &&
+          critters.defeated[0] && bag[PulseRounds]==3LL*FullBlock,
+          "one click fires one round and defeats the targeted crawler");
+    std::cout<<"PASS: shielded and exposed crawler, two rounds, magazine and inventory agree\n";
     saveFile=temporary;save();saveFile.clear();
     {
         Game restored(renderer,data,temporary);
