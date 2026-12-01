@@ -1,0 +1,1 @@
+Terra diagnostic baseline 68dd185d6f5bc377f6c0a56f901424556175de3a; main b29c2cb0 untouched. Integration lead owns game.cpp diagnostic and test code; no gameplay changes, no publication. Frozen exact package hash verified by workflow; symbolized original fixture trace; matched older World implementation controls. Current failure retained. No physical hardware claims.

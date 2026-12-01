@@ -4196,7 +4196,35 @@ void Game::verifyModern(const std::filesystem::path& data){
     for(int x=47;x<=52;x++)for(int z=86;z<=90;z++)world.apply({0,{x,60,z},Stone});
     witness={};witness.family=family;witness.level=level;witness.active=true;
     witness.feet={49.5,64,88.5};
+    // Frozen failing fixture: log actual geometry before making any correction.
+    const auto terraTrace=[&](const char* stage){
+        const double width=4.15*body();
+        const auto box=World::playerBox(witness.feet,width,2.25/4.15);
+        const auto tile=parent(floorCell(witness.feet),32);
+        std::cerr<<"TERRA "<<stage<<" seed="<<*world.seed<<" feet="<<witness.feet.x<<","<<witness.feet.y<<","<<witness.feet.z
+            <<" scale="<<body()<<" witnessScale="<<witness.scale<<" dt="<<1.0/60<<" fallSpeed="<<witness.fallSpeed
+            <<" falling="<<witness.falling<<" active="<<witness.active<<" climbing="<<witness.climbing
+            <<" groundedPose="<<witness.groundedPose<<" health="<<witnessHealth<<" capture="<<wantsCapture()
+            <<" hull="<<box.lo.x<<","<<box.lo.y<<","<<box.lo.z<<" -> "<<box.hi.x<<","<<box.hi.y<<","<<box.hi.z
+            <<" overlap="<<overlapsField(witness.feet,width,2.25/4.15)
+            <<" sweep="<<sweepField(witness.feet,width,1,-19.0/7200*body(),2.25/4.15)
+            <<" worldRevision="<<world.revision()<<" macro="<<world.meshVersion(tile)<<" exact="<<world.exactMeshVersion(tile)<<"\n";
+        world.visitMatter(box,[&](Leaf leaf){
+            std::cerr<<"TERRA hull leaf "<<leaf.position.x<<","<<leaf.position.y<<","<<leaf.position.z
+                <<" tier="<<leaf.level<<" id="<<materialName(leaf.material)
+                <<" roof="<<bool(world.leafRoof(leaf))<<" shaped="<<bool(world.shapedPiece(leaf))
+                <<" edited="<<world.altered(parent(leaf.position,subdivisions(leaf.level)))<<"\n";
+            return true;
+        });
+        for(double dx:{-.9,0.,.9})for(double dz:{-.9,0.,.9}){
+            const auto hit=world.ray(witness.feet+Vec{dx*body(),.01*body(),dz*body()},{0,-1,0},0,6*body());
+            std::cerr<<"TERRA support "<<dx<<","<<dz<<" "<<(hit?materialName(hit->id):"miss")
+                <<" distance="<<(hit?hit->distance:-1)<<"\n";
+        }
+    };
+    terraTrace("before");
     updateWitness(1.0/60);
+    terraTrace("after");
     check(witness.falling && witness.feet.y<64,"unsupported witness starts falling");
     for(int i=0;i<90;i++)updateWitness(1.0/60);
     check(!witness.falling && std::abs(witness.feet.y-61)<0.0001,
