@@ -28,11 +28,11 @@ import zipfile
 
 OWNER, REPO = "Reblebro", "-Scale"
 API = f"https://api.github.com/repos/{OWNER}/{REPO}/releases/latest"
-PREVIEW_API = f"https://api.github.com/repos/{OWNER}/{REPO}/releases?per_page=20"
+PREVIEW_API = f"https://api.github.com/repos/{OWNER}/{REPO}/releases?per_page=100"
 VERSION_PATTERN = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
-CHECK_INTERVAL = 3600  # regular launch: at most one successful check per hour
-MENU_CHECK_INTERVAL = 600  # stable: main menu check cache
-PREVIEW_CHECK_INTERVAL = 60
+CHECK_INTERVAL = 45  # relaunches notice newly published stable builds promptly
+MENU_CHECK_INTERVAL = 90  # avoid repetitive checks while browsing the menu
+PREVIEW_CHECK_INTERVAL = 25
 PREVIEW_MENU_INTERVAL = 15
 BACKOFF_INITIAL = 30
 BACKOFF_CAP = 1800  # cap network-failure retries at 30 minutes
@@ -129,6 +129,16 @@ def get_release(urlopen=urllib.request.urlopen, *, preview=False) -> dict | list
     if not preview and (not isinstance(result, dict) or not isinstance(result.get("assets"), list)):
         raise UpdateError("Invalid release metadata")
     return result
+
+
+def get_release_catalog() -> list:
+    """Fetch recent releases when /latest lacks an asset for this OS.
+
+    Do not treat the presence of a new Windows-only stable release as proof
+    that Linux already has a matching build, or vice versa. Only fully
+    published, compatible, digest-bearing assets are eligible.
+    """
+    return get_release(preview=True)
 
 
 def choose_asset(release: dict, platform: str, allow_prerelease=False) -> tuple[tuple[int, int, int], dict] | None:
@@ -583,7 +593,8 @@ def log(root: Path, message: str) -> None:
 
 
 def update(root: Path, platform: str, *, get=get_release, fetch=download,
-           validator=basic_validate, force=False, menu_check=False) -> str:
+           validator=basic_validate, force=False, menu_check=False,
+           get_catalog=get_release_catalog) -> str:
     """Try one update. Return a status string; never block the existing game on failure."""
     root = root.resolve()
     base, current = installed(root, platform)
@@ -625,6 +636,14 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
             return "offline"
         try:
             candidate = select_compatible_release(release, platform, preview)
+            if candidate is None and not preview:
+                # GitHub /releases/latest is global, not per-platform. A
+                # staged Windows-only release must not block an older
+                # complete Linux build (nor the other way around).
+                # Keep the stable filter even though the catalog mixes
+                # prereleases and release candidates.
+                catalog = get_catalog()
+                candidate = select_compatible_release(catalog, platform, False)
             if candidate is None:
                 last.write_text(str(now))
                 _set_retry_state(folder, None)
