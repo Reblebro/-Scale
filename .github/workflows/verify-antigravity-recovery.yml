@@ -136,6 +136,9 @@ jobs:
               throw "PowerShell syntax errors in $path"
             }
           }
+      - name: Windows auto-update handoff and stable-compatible release checks
+        shell: pwsh
+        run: python -m unittest tests.test_auto_update_handoff -v
       - name: Fresh-install save isolation and Windows updater contracts
         shell: pwsh
         run: |

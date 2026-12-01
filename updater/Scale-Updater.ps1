@@ -327,6 +327,479 @@ function Validate-Game([string]$folder) {
         }
     }
 }
+# Choose only an asset for the requested OS and release tag.
+# Stable catalog scans never include drafts or prereleases.
+function Find-WindowsCompatibleRelease($catalog, [bool]$allowPreview) {
+    $best=$null
+    foreach ($entry in @($catalog)) {
+        if (-not $entry -or $entry.draft -or ($entry.prerelease -and -not $allowPreview)) { continue }
+        try { $ver=Parse-Version ([string]$entry.tag_name) } catch { continue }
+        $tag='v'+$ver.ToString(3)
+        $names=@("Scale-$tag-Windows-x64-update.zip","Scale-$tag-Windows-x64.zip",
+                 "!Scale-$tag-Windows-x64-update.zip","!Scale-$tag-Windows-x64.zip")
+        foreach ($wanted in $names) {
+            $matching=@($entry.assets | Where-Object {
+                $_.name -ceq $wanted -and $_.state -eq 'uploaded' -and
+                $_.size -gt 0 -and $_.size -le 2000000000 -and
+                $_.digest -match '^sha256:[a-fA-F0-9]{64}
+    if ($env:SteamAppId -or $env:SteamGameId) { return 'steam-managed' }
+    [IO.Directory]::CreateDirectory($State) | Out-Null
+    # Keep an exclusive OS file handle for the whole transaction.
+    # Windows releases the lock automatically if the updater is terminated.
+    $lock = Join-Path $State 'update.lock'
+    try { $lockStream = [IO.File]::Open($lock,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::Write,[IO.FileShare]::None) }
+    catch { return 'already-checking' }
+    try {
+        # Remove abandoned staging files left by terminated updater processes.
+        Get-ChildItem -LiteralPath $State -Force -ErrorAction SilentlyContinue |
+            Where-Object { (($_.Name -match '^(stage-[0-9a-f]+|download-[0-9a-f]+\.zip)$' -and $_.LastWriteTimeUtc -lt (Get-Date).ToUniversalTime().AddHours(-1)) -or ($_.Name -match '^download-v[0-9]+\.[0-9]+\.[0-9]+\.part$' -and $_.LastWriteTimeUtc -lt (Get-Date).ToUniversalTime().AddDays(-30))) } |
+            ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -Recurse -ErrorAction SilentlyContinue }
+        $last = Join-Path $State 'last-check.txt'
+        if (-not $Force -and (Test-Path -LiteralPath $last)) {
+            [double]$ts = 0
+            if ([double]::TryParse(([IO.File]::ReadAllText($last)), [ref]$ts)) {
+                $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $ts
+                $ttl = if ((Update-Channel) -eq 'preview') {
+                    if ($MenuCheck) { 15 } else { 25 }
+                } else {
+                    if ($MenuCheck) { 90 } else { 45 }
+                }
+                if ($age -ge 0 -and $age -lt $ttl) { return 'check-cached' }
+            }
+        }
+        $retry = Get-Retry-State
+        if (-not $Force -and $retry -and [double]$retry.until -gt [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) {
+            return 'retry-backoff'
+        }
+        Set-UpdateStatus 'checking'
+        $channel=Update-Channel
+        try {
+            $endpoint=if ($channel -eq 'preview') { $PreviewApi } else { $Api }
+            $release = Invoke-RestMethod -Uri $endpoint -Headers @{'User-Agent'='Scale-Standalone-Updater/1.1';'Accept'='application/vnd.github+json'} -TimeoutSec 8
+        } catch {
+            Register-UpdateFailure $_.Exception
+            Log-Update "GitHub unavailable: $($_.Exception.Message)"
+            Set-UpdateStatus 'offline'
+            return 'offline'
+        }
+        if ($channel -eq 'preview') {
+            # Preview is opt-in. Highest compatible semantic version wins,
+            # independent of the order returned by the GitHub releases API.
+            $candidates=@()
+            foreach ($entry in @($release)) {
+                if (-not $entry -or $entry.draft) { continue }
+                try { $v=Parse-Version ([string]$entry.tag_name) } catch { continue }
+                $tagName='v'+$v.ToString(3)
+                $names=@("Scale-$tagName-Windows-x64-update.zip",
+                         "Scale-$tagName-Windows-x64.zip",
+                         "!Scale-$tagName-Windows-x64-update.zip",
+                         "!Scale-$tagName-Windows-x64.zip")
+                $matches=@($entry.assets | Where-Object { $_.name -in $names -and $_.state -eq 'uploaded' })
+                if ($matches.Count -gt 0) { $candidates+=@{ Version=$v; Release=$entry } }
+            }
+            if ($candidates.Count -eq 0) {
+                Clear-Retry-State
+                Set-UpdateStatus 'no-compatible-asset'
+                return 'no-compatible-asset'
+            }
+            $release=($candidates | Sort-Object Version -Descending | Select-Object -First 1).Release
+        }
+        if ($channel -ne 'preview' -and ($release.draft -or $release.prerelease)) {
+            Clear-Retry-State
+            return 'no-stable-release'
+        }
+        if ($release.draft) { return 'no-stable-release' }
+        $latest = Parse-Version $release.tag_name
+        $current = Current-Game
+        # Protect local v0.8.xx source builds even without a manifest or an
+        # -alpha suffix. Both launcher checks and menu checks use this guard.
+        try {
+            $actualBuild = & (Game-Exe $current.Directory) --version 2>$null
+            if ($LASTEXITCODE -eq 0 -and $actualBuild -match '^!Scale (\d+\.\d+\.\d+)(?:-[a-zA-Z0-9.-]+)?$') {
+                $actualVersion = Parse-Version $Matches[1]
+                if ($actualVersion -gt $current.Version -and $latest -le $actualVersion) {
+                    Clear-Retry-State
+                    Set-UpdateStatus 'development-build-newer'
+                    return 'development-build-newer'
+                }
+            }
+        } catch { }
+        $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        if ($latest -le $current.Version) {
+            [IO.File]::WriteAllText($last, [string]$now)
+            Clear-Retry-State
+            $resultStatus=if ($channel -eq 'preview') { 'up-to-date-preview' } else { 'up-to-date' }
+            Set-UpdateStatus $resultStatus
+            return $resultStatus
+        }
+        $tag = "v$($latest.Major).$($latest.Minor).$($latest.Build)"
+        $blocked = Join-Path $State 'blocked.txt'
+        if ((Test-Path -LiteralPath $blocked -PathType Leaf) -and
+            ([IO.File]::ReadAllText($blocked)).Trim() -ceq $tag) { Set-UpdateStatus 'blocked-release'; return 'blocked-release' }
+        $names = @("Scale-$tag-Windows-x64-update.zip", "Scale-$tag-Windows-x64.zip", "!Scale-$tag-Windows-x64-update.zip", "!Scale-$tag-Windows-x64.zip")
+        $asset = $null
+        foreach ($wanted in $names) {
+            $asset = $release.assets | Where-Object { $_.name -ceq $wanted -and $_.state -eq 'uploaded' } | Select-Object -First 1
+            if ($asset) { break }
+        }
+        if (-not $asset -and $channel -ne 'preview') {
+            # /latest is global. A Linux-only release is not an auto-update
+            # for Windows. Find the newest complete STABLE Windows release.
+            try {
+                $catalog=Invoke-RestMethod -Uri $PreviewApi -Headers @{
+                    'User-Agent'='Scale-Standalone-Updater/1.1'
+                    'Accept'='application/vnd.github+json'
+                } -TimeoutSec 8
+                $compatible=Find-WindowsCompatibleRelease $catalog $false
+                if ($compatible) {
+                    $release=$compatible.Release
+                    $latest=$compatible.Version
+                    $tag='v'+$latest.ToString(3)
+                    $asset=$compatible.Asset
+                }
+            } catch {
+                Register-UpdateFailure $_.Exception
+                Log-Update "Compatible stable catalog check failed: $($_.Exception.Message)"
+                Set-UpdateStatus 'offline'
+                return 'offline'
+            }
+        }
+        if (-not $asset) { [IO.File]::WriteAllText($last,[string]$now); Clear-Retry-State; Set-UpdateStatus 'no-compatible-asset'; return 'no-compatible-asset' }
+        # The fallback may be older than an already installed Windows build.
+        if ($latest -le $current.Version) {
+            [IO.File]::WriteAllText($last,[string]$now)
+            Clear-Retry-State
+            Set-UpdateStatus 'up-to-date'
+            return 'up-to-date'
+        }
+        $link = [uri]$asset.browser_download_url
+        if ($link.Scheme -ne 'https' -or $link.Host -ne 'github.com' -or
+            $link.AbsolutePath -cne ("/Reblebro/-Scale/releases/download/$tag/" + [string]$asset.name) -or
+            $link.Query -or $link.Fragment -or $link.UserInfo -or $link.Port -notin @(443,-1)) {
+            throw 'Unexpected GitHub asset URL'
+        }
+        if ($asset.size -le 0 -or $asset.size -gt 2000000000 -or $asset.digest -notmatch '^sha256:[A-Fa-f0-9]{64}$') {
+            throw 'Release asset needs a valid size and SHA-256 digest'
+        }
+        [IO.Directory]::CreateDirectory($Versions) | Out-Null
+        $target = Join-Path $Versions $tag
+        if (-not (Test-Path -LiteralPath $target)) {
+            $stage = Join-Path $State ("stage-" + [guid]::NewGuid().ToString('N'))
+            $package = Join-Path $State ("download-$tag.part")
+            [IO.Directory]::CreateDirectory($stage) | Out-Null
+            $downloadComplete = $false
+            try {
+                Write-Host "!Scale: downloading $tag from GitHub Releases..."
+                Set-UpdateStatus "downloading $tag"
+                $expectedDigest = ([string]$asset.digest).Substring(7).ToLowerInvariant()
+                Download-UpdatePackage $link $package ([long]$asset.size) $expectedDigest
+                Set-UpdateStatus "verifying $tag"
+                $downloadComplete = $true
+                $manifest = Extract-Checked $package $stage
+                if ([string]$manifest.version -cne $tag) { throw "Release archive version does not match $tag" }
+                if ($manifest.world -eq 'inherit') {
+                    if ($manifest.world_format -ne 'terrain-rows-v1') { throw 'Unknown world data format' }
+                    Inherit-World $current.Directory $stage
+                }
+                Validate-Game $stage
+                # Cache provenance ties the extracted version to the asset
+                # bytes whose digest was verified. Detect tag reuse.
+                $receipt = @{ tag=$tag; size=[long]$asset.size; sha256=$expectedDigest; asset=[string]$asset.name } | ConvertTo-Json -Compress
+                [IO.File]::WriteAllText((Join-Path $stage '.scale-asset-origin.json'), $receipt)
+                [IO.Directory]::Move($stage,$target)
+            } finally {
+                if ($downloadComplete -and (Test-Path -LiteralPath $package)) { Remove-Item -LiteralPath $package -Force }
+                if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Force -Recurse }
+            }
+        } else {
+            $onDisk = Join-Path $target 'scale-update.json'
+            if (-not (Test-Path -LiteralPath $onDisk)) { throw 'Versioned game lacks metadata' }
+            $onDiskMeta = Get-Content -LiteralPath $onDisk -Raw | ConvertFrom-Json
+            if ([string]$onDiskMeta.version -cne $tag) { throw 'Versioned game identity mismatch' }
+            $origin = Join-Path $target '.scale-asset-origin.json'
+            if (Test-Path -LiteralPath $origin -PathType Leaf) {
+                $saved = Get-Content -LiteralPath $origin -Raw | ConvertFrom-Json
+                $wantedDigest = ([string]$asset.digest).Substring(7).ToLowerInvariant()
+                if ([string]$saved.tag -cne $tag -or [long]$saved.size -ne [long]$asset.size -or
+                    [string]$saved.sha256 -cne $wantedDigest -or [string]$saved.asset -cne [string]$asset.name) {
+                    throw 'Published GitHub asset changed under the same release tag; refusing stale cached files'
+                }
+            }
+            Validate-Game $target
+        }
+        # Background work is stage-only. Never touch player saves while an
+        # active game process could be writing them. The next launch promotes.
+        $pending = Join-Path $State 'pending.txt'
+        $temporary = Join-Path $State ("pending-" + [guid]::NewGuid().ToString('N'))
+        [IO.File]::WriteAllText($temporary,"$tag`n")
+        if (Test-Path -LiteralPath $pending) { [IO.File]::Replace($temporary,$pending,$null) }
+        else { [IO.File]::Move($temporary,$pending) }
+        [IO.File]::WriteAllText($last,[string]$now)
+        Clear-Retry-State
+        Set-UpdateStatus "staged $tag"
+        Log-Update "Staged $tag for next launch"
+        return "staged $tag"
+    } catch {
+        Register-UpdateFailure $_.Exception
+        Set-UpdateStatus 'update-failed'
+        Log-Update "Update failed; current game untouched: $($_.Exception.Message)"
+        return 'update-failed'
+    } finally { $lockStream.Dispose() }
+}
+
+
+function Promote-Pending {
+    # Called synchronously before launching any world, never by the updater worker.
+    $pending = Join-Path $State 'pending.txt'
+    if (-not (Test-Path -LiteralPath $pending -PathType Leaf)) { return 'no-pending' }
+    # Never snapshot or activate while another !Scale process may be writing saves.
+    if (@(Get-Process -Name '!Scale' -ErrorAction SilentlyContinue).Count -gt 0) { return 'game-running' }
+    [IO.Directory]::CreateDirectory($State) | Out-Null
+    try { $lockStream = [IO.File]::Open((Join-Path $State 'update.lock'),
+        [IO.FileMode]::OpenOrCreate,[IO.FileAccess]::Write,[IO.FileShare]::None) }
+    catch { return 'update-in-progress' }
+    try {
+        try {
+            $tag = ([IO.File]::ReadAllText($pending)).Trim()
+            if ($tag -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Unsafe staged version tag' }
+            $newVersion = Parse-Version $tag
+            $current = Current-Game
+            if ($newVersion -le $current.Version) {
+                Remove-Item -LiteralPath $pending -Force
+                return 'already-current'
+            }
+            $folder = Join-Path $Versions $tag
+            $manifest = Join-Path $folder 'scale-update.json'
+            if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { throw 'Missing staged release manifest' }
+            $meta = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+            if ($meta.schema -ne 1 -or ([string]$meta.version) -cne $tag) { throw 'Staged release identity mismatch' }
+            Validate-Game $folder
+            Snapshot-Saves $tag
+            $previous = if ($current.Directory -eq $Root) { 'root' } else { 'v' + $current.Version.ToString(3) }
+            [IO.File]::WriteAllText((Join-Path $State 'previous.txt'),"$previous`n")
+            # Arm rollback for *one* fresh activation only. A later unrelated
+            # process failure must not undo a previously healthy installation.
+            $receiptPath = Join-Path $State 'startup-check.txt'
+            $receiptTmp = Join-Path $State ('startup-' + [guid]::NewGuid().ToString('N') + '.tmp')
+            [IO.File]::WriteAllText($receiptTmp,"$tag`n")
+            if (Test-Path -LiteralPath $receiptPath) { [IO.File]::Replace($receiptTmp,$receiptPath,$null) }
+            else { [IO.File]::Move($receiptTmp,$receiptPath) }
+            $temp = Join-Path $State ("pointer-" + [guid]::NewGuid().ToString('N'))
+            [IO.File]::WriteAllText($temp,"$tag`n")
+            if (Test-Path -LiteralPath $Pointer) { [IO.File]::Replace($temp,$Pointer,$null) }
+            else { [IO.File]::Move($temp,$Pointer) }
+            Remove-Item -LiteralPath $pending -Force
+            Set-UpdateStatus "activated $tag"
+            Log-Update "Activated $tag on natural launch"
+            return "activated $tag"
+        } catch {
+            Log-Update "Activation refused; old game retained: $($_.Exception.Message)"
+            # Quarantine just the failed version, not all future stable releases.
+            try {
+                $bad = ([IO.File]::ReadAllText($pending)).Trim()
+                if ($bad -match '^v\d+\.\d+\.\d+$') {
+                    [IO.File]::WriteAllText((Join-Path $State 'blocked.txt'),"$bad`n")
+                }
+                Remove-Item -LiteralPath $pending -Force
+            } catch { }
+            Set-UpdateStatus 'activation-failed'
+            return 'activation-failed'
+        }
+    } finally { $lockStream.Dispose() }
+}
+
+function Recover-From-FailedStartup([string]$gameDirectory) {
+    # Automatic rollback after a quick launch failure, never mid-session.
+    if ($gameDirectory -eq $Root) { return }
+    $badTag=Split-Path -Leaf $gameDirectory
+    if ($badTag -cnotmatch '^v\d+\.\d+\.\d+$') { return }
+    $previousPath=Join-Path $State 'previous.txt'
+    if (-not (Test-Path -LiteralPath $previousPath -PathType Leaf)) { return }
+    try { $lockStream=[IO.File]::Open((Join-Path $State 'update.lock'),
+            [IO.FileMode]::OpenOrCreate,[IO.FileAccess]::Write,[IO.FileShare]::None) }
+    catch { return }
+    try {
+        $currentTag=if (Test-Path -LiteralPath $Pointer -PathType Leaf) { ([IO.File]::ReadAllText($Pointer)).Trim() } else { '' }
+        if ($currentTag -cne $badTag) { return } # Another update may have completed meanwhile.
+        $receiptPath=Join-Path $State 'startup-check.txt'
+        if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf) -or
+            ([IO.File]::ReadAllText($receiptPath)).Trim() -cne $badTag) { return }
+        $oldTag=([IO.File]::ReadAllText($previousPath)).Trim()
+        if ($oldTag -eq 'root') {
+            if (-not (Test-Path -LiteralPath (Game-Exe $Root) -PathType Leaf)) { return }
+            Remove-Item -LiteralPath $Pointer -Force
+        } elseif ($oldTag -match '^v\d+\.\d+\.\d+$') {
+            $oldFolder=Join-Path $Versions $oldTag
+            if (-not (Test-Path -LiteralPath (Game-Exe $oldFolder) -PathType Leaf)) { return }
+            $temp=Join-Path $State ("pointer-"+[guid]::NewGuid().ToString('N'))
+            [IO.File]::WriteAllText($temp,"$oldTag`n")
+            [IO.File]::Replace($temp,$Pointer,$null)
+        } else { return }
+        Remove-Item -LiteralPath $receiptPath -Force
+        [IO.File]::WriteAllText((Join-Path $State 'blocked.txt'),"$badTag`n")
+        Set-UpdateStatus "rolled-back $badTag"
+        Log-Update "Startup failure; rolled back $badTag to $oldTag. No automatic restart."
+    } catch { try { Log-Update "Could not roll back failed startup: $($_.Exception.Message)" } catch { } }
+    finally { $lockStream.Dispose() }
+}
+
+function Confirm-HealthyStartup([string]$gameDirectory) {
+    if ($gameDirectory -eq $Root) { return }
+    $tag=Split-Path -Leaf $gameDirectory
+    if ($tag -cnotmatch '^v\d+\.\d+\.\d+$') { return }
+    try { $lockStream=[IO.File]::Open((Join-Path $State 'update.lock'),
+            [IO.FileMode]::OpenOrCreate,[IO.FileAccess]::Write,[IO.FileShare]::None) }
+    catch { return }
+    try {
+        $receipt=Join-Path $State 'startup-check.txt'
+        if (-not (Test-Path -LiteralPath $receipt -PathType Leaf)) { return }
+        $currentTag=if (Test-Path -LiteralPath $Pointer -PathType Leaf) { ([IO.File]::ReadAllText($Pointer)).Trim() } else { '' }
+        if ($currentTag -cne $tag -or ([IO.File]::ReadAllText($receipt)).Trim() -cne $tag) { return }
+        Remove-Item -LiteralPath $receipt -Force
+        Set-UpdateStatus "installed $tag"
+        Log-Update "Confirmed startup of $tag; rollback disarmed"
+    } finally { $lockStream.Dispose() }
+}
+
+# Optional explicit recovery for a late runtime failure, no restart required.
+if ($Rollback) {
+    $selected=Current-Game
+    if ($selected.Directory -eq $Root) { Write-Host 'Already using the base game.'; return }
+    Recover-From-FailedStartup $selected.Directory
+    Write-Host 'Rollback requested; saved worlds and version folders preserved.'
+    return
+}
+
+# Stable-only updates are checked once per launch and at most once hourly.
+# Never block the game startup on network, ZIP extraction, or a failure.
+if ($GameArguments.Count -gt 0 -and $GameArguments[0] -eq '--skip-update') {
+    $SkipUpdate = $true
+    $GameArguments = @($GameArguments | Select-Object -Skip 1)
+} elseif ($GameArguments.Count -gt 0 -and $GameArguments[0] -eq '--force-update') {
+    $Force = $true
+    $GameArguments = @($GameArguments | Select-Object -Skip 1)
+}
+# Handoff MUST occur before the root launcher acquires its session mutex.
+# Previously the root script delegated only background checks and ran its old
+# launch code forever, ignoring updater fixes bundled with the current game.
+if (-not $Delegated) {
+    $active=Current-Game
+    $next=Join-Path $active.Directory 'updater/Scale-Updater.ps1'
+    if ($active.Directory -ne $Root -and (Test-Path -LiteralPath $next -PathType Leaf)) {
+        try {
+            $meta=Get-Content -LiteralPath (Join-Path $active.Directory 'scale-update.json') -Raw | ConvertFrom-Json
+            if ($meta.schema -eq 1 -and [string]$meta.version -ceq ('v'+$active.Version.ToString(3))) {
+                & $next -Root $Root -Force:$Force -SkipUpdate:$SkipUpdate -Launch:$Launch -Delegated -BackgroundCheck:$BackgroundCheck -MenuCheck:$MenuCheck @GameArguments
+                if ($Launch) { exit $LASTEXITCODE }
+                return
+            }
+        } catch {
+            # No update may prevent an existing installation from launching.
+            try { Log-Update "Versioned updater handoff failed: $($_.Exception.Message)" } catch { }
+        }
+    }
+}
+if ($Launch) {
+    # Process enumeration alone has a check-to-start race: two launchers can
+    # both see 'no game running', then activate/update against the same saves.
+    # A named kernel mutex is tied to the canonical install path and held
+    # from BEFORE activation until AFTER game exit and startup confirmation.
+    $rootKey = [IO.Path]::GetFullPath($Root).TrimEnd([char[]]@('\','/')).ToUpperInvariant()
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $keyBytes = $hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($rootKey)) }
+    finally { $hash.Dispose() }
+    $sessionName = 'Local\ScaleSession-' + [BitConverter]::ToString($keyBytes).Replace('-','')
+    $session = [System.Threading.Mutex]::new($false, $sessionName)
+    $sessionOwned = $false
+    try {
+        try { $sessionOwned = $session.WaitOne(0) }
+        catch [Threading.AbandonedMutexException] { $sessionOwned = $true }
+        if (-not $sessionOwned) {
+            [Console]::Error.WriteLine('!Scale: a game session is already running from this installation.')
+            exit 2
+        }
+    # Keep the session mutex across one safe menu-triggered restart.
+    for ($launchAttempt=0; $launchAttempt -lt 2; $launchAttempt++) {
+    # Freeze the selected executable *before* starting the background worker.
+    # The worker may promote current.txt while the current game is already playing.
+    # No open save or running process is ever replaced or restarted.
+    if (-not $SkipUpdate) { $activation=Promote-Pending }
+    $selected = Current-Game
+    $game = Game-Exe $selected.Directory
+    if (-not (Test-Path -LiteralPath $game -PathType Leaf)) { throw 'No runnable game found' }
+    if (-not $SkipUpdate -and $launchAttempt -eq 0) {
+        try {
+            # File paths on Windows cannot contain literal double quotes.
+            $workerArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                '-File', ('"' + $PSCommandPath + '"'), '-Root', ('"' + $Root + '"'), '-BackgroundCheck')
+            if ($Force) { $workerArgs += '-Force' }
+            Start-Process -FilePath 'powershell.exe' -ArgumentList $workerArgs -WindowStyle Hidden | Out-Null
+        } catch {
+            # Even a failed updater bootstrap must never prevent the player from playing.
+            try { Log-Update "Background updater could not start: $($_.Exception.Message)" } catch { }
+        }
+    }
+    Push-Location $Root
+    $priorLauncherMarker=$env:SCALE_UPDATER_LAUNCHER
+    $priorDisabledMarker=$env:SCALE_DISABLE_UPDATE_CHECKS
+    $env:SCALE_UPDATER_LAUNCHER='1'
+    # --skip-update must suppress the in-game main-menu check as well.
+    if ($SkipUpdate) { $env:SCALE_DISABLE_UPDATE_CHECKS='1' }
+    $start=Get-Date
+    $result=1
+    try {
+        & $game @GameArguments
+        $result=$LASTEXITCODE
+    } catch {
+        try { Log-Update "Game process failed: $($_.Exception.Message)" } catch { }
+    } finally {
+        if ($null -eq $priorLauncherMarker) { Remove-Item Env:SCALE_UPDATER_LAUNCHER -ErrorAction SilentlyContinue }
+        else { $env:SCALE_UPDATER_LAUNCHER=$priorLauncherMarker }
+        if ($null -eq $priorDisabledMarker) { Remove-Item Env:SCALE_DISABLE_UPDATE_CHECKS -ErrorAction SilentlyContinue }
+        else { $env:SCALE_DISABLE_UPDATE_CHECKS=$priorDisabledMarker }
+        Pop-Location
+    }
+    if ($result -eq 42 -and -not $SkipUpdate -and $launchAttempt -eq 0 -and
+        (Test-Path -LiteralPath (Join-Path $State 'pending.txt') -PathType Leaf)) {
+        Confirm-HealthyStartup $selected.Directory
+        $env:SCALE_UPDATE_RESTARTED='1'
+        Log-Update 'Safe main-menu update restart'
+        continue
+    }
+    if ($result -ne 0 -and $result -ne 42 -and ((Get-Date)-$start).TotalSeconds -lt 30) {
+        Recover-From-FailedStartup $selected.Directory
+    } else {
+        Confirm-HealthyStartup $selected.Directory
+    }
+    if ($result -eq 42) { $result=0 }
+    break
+    }
+    } finally {
+        if ($sessionOwned) { $session.ReleaseMutex() }
+        $session.Dispose()
+    }
+    exit $result
+}
+$status = if ($SkipUpdate) { 'skipped-by-user' } else { Check-Update }
+if (-not $BackgroundCheck) { Write-Host "!Scale updater: $status" }
+
+            } | Select-Object -First 1)
+            if ($matching.Count -ne 1) { continue }
+            try {
+                $uri=[uri]$matching[0].browser_download_url
+                if ($uri.Scheme -ne 'https' -or $uri.Host -cne 'github.com' -or
+                    $uri.AbsolutePath -cne ("/Reblebro/-Scale/releases/download/$tag/" + $wanted) -or
+                    $uri.Query -or $uri.Fragment -or $uri.UserInfo -or $uri.Port -notin @(443,-1)) { continue }
+            } catch { continue }
+            if (-not $best -or $ver -gt $best.Version) {
+                $best=@{Release=$entry;Version=$ver;Asset=$matching[0]}
+            }
+            break
+        }
+    }
+    return $best
+}
+
 function Check-Update {
     if ($env:SteamAppId -or $env:SteamGameId) { return 'steam-managed' }
     [IO.Directory]::CreateDirectory($State) | Out-Null
