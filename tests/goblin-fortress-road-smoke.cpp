@@ -194,7 +194,8 @@ int main(){
         assert(Fortress::material(0,y,z)!=Air); // fifteen-leaf rampart
     for(int z=13;z<=20;++z)
         assert(Fortress::material(0,7,z)==Air); // full-width grand gate
-    for(int z:{4,29})for(int x:{4,35}){
+    for(int z:{4,Fortress::depth-5})for(int x:{4,Fortress::width-5}){
+        assert(Fortress::turret(x,z));
         assert(Fortress::material(x,16,z)==Stone);
         assert(Fortress::material(x,17,z)==Stone);
     }
