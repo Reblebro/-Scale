@@ -35,7 +35,11 @@ jobs:
           echo '2669162549c731124d9e698ca22aa3a937744223d568b66ce8d42a94d30c6a60  exact/Scale-v0.8.24-Linux-x64.zip' | sha256sum -c -
           unzip -q exact/Scale-v0.8.24-Linux-x64.zip -d exact/game
           chmod +x exact/game/scale-frontier
-      - name: Full native gameplay test on exact baseline
+      - name: Compile current source against verified historical terrain assets
+        run: |
+          bash ./build.sh
+          cp scale-frontier exact/game/scale-frontier
+      - name: Full native gameplay regression with explicit real reload
         run: |
           set -euo pipefail
           mkdir -p witness profile/{data,config,cache,tmp}
