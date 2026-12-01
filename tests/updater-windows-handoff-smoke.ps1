@@ -59,13 +59,21 @@ exit 29
     # A ZIP can only contain immutable procedural world rows. Reject hidden
     # personal data even when placed beneath an allowed assets/ directory.
     $malicious=Join-Path $root 'malicious.zip'
-    $tempInput=Join-Path $root 'malicious-input'
-    New-Item -ItemType Directory -Force -Path (Join-Path $tempInput 'assets/worlds') | Out-Null
-    [IO.File]::WriteAllText((Join-Path $tempInput 'assets/worlds/world.save'),'private data')
-    [IO.Compression.ZipFile]::CreateFromDirectory($tempInput,$malicious)
+    $archive=[IO.Compression.ZipFile]::Open($malicious,[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        # Explicitly use canonical POSIX ZIP member separators; Windows
+        # CreateFromDirectory may encode a different path format.
+        $member=$archive.CreateEntry('assets/worlds/world.save')
+        $writer=[IO.StreamWriter]::new($member.Open())
+        try { $writer.Write('private world bytes') } finally { $writer.Dispose() }
+    } finally { $archive.Dispose() }
     $rejected=$false
     try { Extract-Checked $malicious (Join-Path $root 'extract') | Out-Null }
-    catch { $rejected=([string]$_ -match 'player-generated state') }
-    if (-not $rejected) { throw 'Windows updater accepted a bundled player save' }
+    catch {
+        $reason=$_.Exception.Message
+        Write-Host ('Private-save rejection reason: '+$reason)
+        $rejected=$reason -match 'player-generated state'
+    }
+    if (-not $rejected) { throw 'Windows updater accepted a bundled player save or rejected it for an unexpected reason' }
     Write-Host 'PASS: OS-compatible release discovery, delegated launch and root self-repair'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
