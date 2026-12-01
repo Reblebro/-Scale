@@ -214,6 +214,16 @@ try {
     if (Test-Path -LiteralPath (Join-Path $State 'startup-check.txt')) { throw 'Healthy launch did not disarm rollback' }
     Assert-Data $profile
     Write-Host "PASS: $Mode $OldTag -> $NewTag, production staging, actual launcher identity and healthy startup receipt"
+ } catch {
+    # The updater intentionally returns a short status to the player. Retain
+    # its precise diagnostic before deleting the isolated test installation.
+    $diagnostic=Join-Path $temp 'steamapps/common/!Scale test/.scale-updates/update.log'
+    if (Test-Path -LiteralPath $diagnostic -PathType Leaf) {
+        Write-Host '--- updater transaction log ---'
+        Get-Content -LiteralPath $diagnostic -Tail 80 | ForEach-Object { Write-Host $_ }
+    }
+    Write-Host ('--- acceptance exception --- '+$_.Exception.ToString())
+    throw
 } finally {
     $env:LOCALAPPDATA=$priorLocal
     $env:APPDATA=$priorRoaming
