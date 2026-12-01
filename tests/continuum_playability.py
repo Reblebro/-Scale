@@ -180,7 +180,7 @@ def candidate(args):
         shutil.copy2(fixture,save)
         (save.parent/'name.txt').write_text('Historical native witness\n')
         initial=digest(save)
-        settings=save.parents[3]/'graphics.txt'
+        settings=Path(env['XDG_DATA_HOME'])/'scale-frontier/graphics.txt'
         settings.write_text('SCALE_GRAPHICS 1\n100 0 0 2 2 2 2 2 1 3 0 2\n')
         settings_hash=digest(settings)
         asset={'name':'Scale-v0.8.24-Linux-x64.zip','size':new.stat().st_size,
