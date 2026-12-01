@@ -103,6 +103,7 @@ class Game {
     Mesh hostileModel,hostileProxy,villagePath,rifle,sightModel,rifleGlow,rifleLens,roundModel,flashModel,parentScenery,northScreen;
     // Shared immutable high-detail VFX meshes, not per-frame uploads.
     Mesh pulseWake,pulseCore,pulseShock,pulseSparks,pulseEmber,pulseScorch,pulseMuzzle;
+    Mesh pulseSoil,pulseStone,pulseWood,pulseMetal,pulseCrystal,pulseFlesh;
     std::array<Mesh,2> northModels;
     std::array<northart::Rig,2> northRigs;
     Geometry northPosed;
@@ -297,6 +298,8 @@ class Game {
         int family=-2,level=-2;
         pulsefx::Impact impact=pulsefx::Impact::None;
         Vec normal{};std::uint32_t seed{};
+        pulsefx::SurfaceKind surface=pulsefx::SurfaceKind::Stone;
+        double flight=pulsefx::Flight;
     };
     std::uint32_t shotSequence{};
     std::array<Bolt,12> bolts{};
