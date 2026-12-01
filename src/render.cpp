@@ -1380,8 +1380,21 @@ constexpr std::array<int GraphicsOptions::*,GraphicsOptions::Count> options={
     &GraphicsOptions::shadows,&GraphicsOptions::rays,&GraphicsOptions::distance,
     &GraphicsOptions::detail,&GraphicsOptions::foliage,&GraphicsOptions::vsync,&GraphicsOptions::fps,
     &GraphicsOptions::occlusion,&GraphicsOptions::shadowRange,&GraphicsOptions::anisotropy,
-    &GraphicsOptions::shadowFilter,&GraphicsOptions::hdr,&GraphicsOptions::exposure,&GraphicsOptions::bloomThreshold,&GraphicsOptions::bloomQuality, &GraphicsOptions::backend};
-constexpr std::array<int,GraphicsOptions::Count> low={25,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},high={200,5,3,5,4,3,3,3,1,4,4,3,4,3,1,4,4,2,3};
+    &GraphicsOptions::shadowFilter,&GraphicsOptions::hdr,&GraphicsOptions::exposure,
+    &GraphicsOptions::bloomThreshold,&GraphicsOptions::bloomQuality,&GraphicsOptions::backend,
+    &GraphicsOptions::sharpen,&GraphicsOptions::saturation,&GraphicsOptions::contrast,
+    &GraphicsOptions::gamma,&GraphicsOptions::temperature,&GraphicsOptions::grain,
+    &GraphicsOptions::vignette,&GraphicsOptions::motionBlur,&GraphicsOptions::depthOfField,
+    &GraphicsOptions::bloomPower,&GraphicsOptions::bloomRadius,
+    &GraphicsOptions::aoPower,&GraphicsOptions::aoRadius,
+    &GraphicsOptions::fovScale,&GraphicsOptions::deband,&GraphicsOptions::toneCurve,
+    &GraphicsOptions::weaponFX};
+constexpr std::array<int,GraphicsOptions::Count> low={
+    25,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+constexpr std::array<int,GraphicsOptions::Count> high={
+    200,5,3,5,4,3,3,3,1,4,4,3,4,3,1,4,4,2,3,
+    4,4,4,4,4,3,3,3,3,4,3,4,4,4,3,2,3};
 constexpr std::array<const char*,4> quality={"Off","Low","Standard","High"};
 }
 int GraphicsOptions::value(int row) const{return this->*options.at(row);}
@@ -1410,7 +1423,16 @@ std::string GraphicsOptions::label(int row) const{
         case 16:return std::array<const char*,5>{"0.40","0.53","0.66","0.80","1.00"}[v];
         case 17:return std::array<const char*,3>{"Low","Standard","High"}[v];
         case 18:return std::array<const char*,4>{
-            "OpenGL 3.3","Vulkan/Zink","DX11 (preview)","DX12 (preview)"}[v];
+            "OpenGL 3.3","Vulkan/Zink","DX11 preview","DX12 preview"}[v];
+        case 19:return std::array<const char*,5>{"Off","Subtle","Low","Medium","High"}[v];
+        case 20:case 21:case 22:return std::to_string(100+(v-2)*15)+"%";
+        case 23:return std::array<const char*,5>{"Cooler","Cool","Neutral","Warm","Warmer"}[v];
+        case 24:case 25:case 26:case 27:case 33:return quality[v];
+        case 28:case 30:case 31:return std::to_string(100+(v-2)*25)+"%";
+        case 29:return std::array<const char*,4>{"Tight","Default","Wide","Cinematic"}[v];
+        case 32:return std::to_string(100+(v-2)*10)+"%";
+        case 34:return std::array<const char*,3>{"Reinhard","Filmic","Neutral"}[v];
+        case 35:return std::array<const char*,4>{"Minimal","Low","Detailed","Ultra"}[v];
     }
     return {};
 }
@@ -1419,15 +1441,16 @@ void GraphicsOptions::preset(int level){
     const int savedBackend=backend;
     *this=GraphicsOptions{};
     backend=savedBackend;
-    if(level==0){resolution=70;shadows=1;rays=0;distance=1;detail=1;foliage=1;fps=1;shadowRange=1;shadowFilter=0;}
-    if(level==2){aa=1;bloom=1;occlusion=1;shadows=3;rays=2;detail=3;anisotropy=3;shadowFilter=2;fps=3;}
-    if(level==3){resolution=100;aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=3;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;fps=3;}
+    if(level==0){resolution=70;shadows=1;rays=0;distance=1;detail=1;foliage=1;fps=1;shadowRange=1;shadowFilter=0;weaponFX=1;}
+    if(level==2){aa=1;bloom=1;occlusion=1;shadows=3;rays=2;detail=3;anisotropy=3;shadowFilter=2;fps=3;weaponFX=3;}
+    if(level==3){resolution=100;aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=3;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;fps=3;weaponFX=3;aoPower=3;aoRadius=3;bloomPower=3;bloomRadius=2;}
+    // Motion blur, depth of field and grain are always opt-in, including Ultra.
 }
 void GraphicsOptions::load(const std::filesystem::path& file){
     std::ifstream input(file);std::string magic;int version=0;
-    if(!(input>>magic>>version) || magic!="SCALE_GRAPHICS" || (version!=1 && version!=2 && version!=3 && version!=4))return;
+    if(!(input>>magic>>version) || magic!="SCALE_GRAPHICS" || (version<1 || version>5))return;
     GraphicsOptions candidate;
-    for(int i=0;i<(version==1?12:version==2?18:Count);i++){
+    for(int i=0;i<(version==1?12:version==2?18:version<=4?19:Count);i++){
         int v;if(!(input>>v))return;
         candidate.*options[i]=std::clamp(v,low[i],high[i]);
     }
@@ -1439,7 +1462,7 @@ void GraphicsOptions::save(const std::filesystem::path& file) const{
     if(error)return;
     auto temp=file;temp+=".tmp";
     std::ofstream out(temp,std::ios::trunc);
-    out<<"SCALE_GRAPHICS 4\n";for(int i=0;i<Count;i++)out<<value(i)<<' ';out<<'\n';out.close();
+    out<<"SCALE_GRAPHICS 5\n";for(int i=0;i<Count;i++)out<<value(i)<<' ';out<<'\n';out.close();
     if(out){std::filesystem::rename(temp,file,error);if(error)std::filesystem::remove(temp,error);}
 }
 

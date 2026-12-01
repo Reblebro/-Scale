@@ -59,9 +59,16 @@ struct View {
 };
 // User-selectable graphics settings, independent of saves and simulation.
 struct GraphicsOptions {
-    int resolution=100, aa=0, bloom=0, shadows=2, rays=2, distance=2, detail=2, foliage=2, vsync=1, fps=3, occlusion=0, shadowRange=2, anisotropy=0, shadowFilter=1, hdr=0, exposure=2, bloomThreshold=2, bloomQuality=1, backend=0; // requested: 0 OpenGL, 1 Vulkan/Zink, 2 Direct3D 11, 3 Direct3D 12 (requires restart; fallback while incomplete)
+    int resolution=100, aa=0, bloom=0, shadows=2, rays=2, distance=2, detail=2, foliage=2,
+        vsync=1, fps=3, occlusion=0, shadowRange=2, anisotropy=0, shadowFilter=1,
+        hdr=0, exposure=2, bloomThreshold=2, bloomQuality=1, backend=0;
+    // Display-neutral defaults maintain the exact original picture.
+    int sharpen=0,saturation=2,contrast=2,gamma=2,temperature=2,
+        grain=0,vignette=0,motionBlur=0,depthOfField=0,
+        bloomPower=2,bloomRadius=1,aoPower=2,aoRadius=2,
+        fovScale=2,deband=0,toneCurve=1,weaponFX=2;
     bool operator==(const GraphicsOptions&) const=default;
-    static constexpr int Count=19;
+    static constexpr int Count=36;
     int value(int row) const;
     void adjust(int row,int direction);
     void preset(int level);

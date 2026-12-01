@@ -316,10 +316,10 @@ void Game::drawExpedition(const View& view,double aspect){
 
 void Game::drawWeapon(){
     const auto eye=camera(),dir=viewDirection(yaw,pitch),right=unit(cross(dir,{0,1,0})),up=cross(right,dir);
-    const int quality=renderer.graphics().detail;
+    const int quality=renderer.graphics().weaponFX;
     const int bloom=renderer.graphics().bloom;
-    const int wakeCount=pulsefx::trailSamples(quality,bloom);
-    const int debrisCount=pulsefx::fragmentCount(quality,bloom);
+    const int wakeCount=pulsefx::trailSamples(quality,2);
+    const int debrisCount=pulsefx::fragmentCount(quality,2);
     for(const auto& bolt:bolts){
         if(bolt.age>=bolt.flight+pulsefx::MarkLife ||
            bolt.family!=family || bolt.level!=level)continue;

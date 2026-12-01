@@ -1,5 +1,6 @@
 #include "scale-version.hpp"
 #include "game.hpp"
+#include "graphics-dashboard.hpp"
 #include "menu-hit-test.hpp"
 #include "god-identity.hpp"
 #include "platform.hpp"
@@ -1013,8 +1014,9 @@ void Game::key(int key) {
                 else if(settingsRow==6)gyroInspectSensitivity=std::clamp(gyroInspectSensitivity+dir*.1,.2,3.);
             }
         }else if(settingsPage==3){
-            if(key==Up)graphicsRow=std::max(0,graphicsRow-1);
-            if(key==Down)graphicsRow=std::min(GraphicsOptions::Count-1,graphicsRow+1);
+            if(key==Up)graphicsRow=graphicsui::step(graphicsRow,-1);
+            if(key==Down)graphicsRow=graphicsui::step(graphicsRow,1);
+            if(key==Tab)graphicsRow=graphicsui::column(graphicsRow);
             if(key==Left)renderer.graphics().adjust(graphicsRow,-1);
             if(key==Right || key==Enter)renderer.graphics().adjust(graphicsRow,1);
             if(key==Backspace){
@@ -2853,9 +2855,9 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         return;
     }
     if(!settingsPage)return;
-    const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?468:settingsPage==3?570:550)*s;
+    const float w=596*s,h=(settingsPage==1?468:550)*s;
     const float x=(width-w)/2,y=(height-h)/2;
-    if(hit(x+w-138*s,y+5*s,128*s,33*s)){key(platform::Escape);return;}
+    if(settingsPage!=3 && hit(x+w-138*s,y+5*s,128*s,33*s)){key(platform::Escape);return;}
     if(settingsPage==1){
         const int action=menuui::hitSettingsHome(mouseX,mouseY,width,height);
         switch(action){
@@ -2875,18 +2877,18 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         return;
     }
     if(settingsPage==3){
-        if(hit(x+17*s,y+469*s,w-34*s,30*s)){key(platform::Escape);return;}
-        if(hit(x+17*s,y+503*s,w-34*s,28*s)){
-            const int part=int((mouseX-x-17*s)/(135*s));
-            if(part>=0 && part<=3)key(platform::One+part);
-            return;
+        const auto layout=graphicsui::frame(width,height);
+        if(graphicsui::back(layout).contains(mouseX,mouseY)){key(platform::Escape);return;}
+        for(int p=0;p<4;++p)if(graphicsui::preset(layout,p).contains(mouseX,mouseY)){
+            key(platform::One+p);return;
         }
-        if(hit(x+17*s,y+530*s,w-34*s,27*s)){key(platform::Backspace);return;}
-        if(!hit(x+17*s,y+61*s,w-34*s,12*34*s))return;
-        const int first=std::clamp(graphicsRow-11,0,GraphicsOptions::Count-12);
-        graphicsRow=std::clamp(first+int((mouseY-y-61*s)/(34*s)),0,GraphicsOptions::Count-1);
-        if(mouseX>=x+445*s && mouseX<x+480*s)key(platform::Left);
-        else if(mouseX>=x+610*s)key(platform::Right);
+        if(graphicsui::reset(layout).contains(mouseX,mouseY)){key(platform::Backspace);return;}
+        const int selected=graphicsui::hit(layout,mouseX,mouseY);
+        if(selected<0)return;
+        graphicsRow=selected;
+        const auto row=graphicsui::row(layout,graphicsui::position(selected));
+        if(mouseX>=row.x+232*layout.s && mouseX<row.x+255*layout.s)key(platform::Left);
+        else if(mouseX>=row.x+351*layout.s)key(platform::Right);
         return;
     }
     if(settingsPage!=2)return;
@@ -2910,7 +2912,7 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
 }
 void Game::menuScroll(int steps){
     if(bindingCapture || gamepadBindingCapture || steps==0)return;
-    if(settingsPage==3)graphicsRow=std::clamp(graphicsRow-steps*3,0,GraphicsOptions::Count-1);
+    if(settingsPage==3)graphicsRow=graphicsui::step(graphicsRow,-steps); // focus only; no scrolling viewport
     else if(settingsPage==2){
         if(controlTab==0)
             bindingRow=std::clamp(bindingRow-steps*3,0,int(input::actions.size())-1);
@@ -2931,37 +2933,66 @@ void Game::menuScroll(int steps){
 }
 
 void Game::drawSettings(float s){
-    const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?468:settingsPage==3?570:550)*s,x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
+    const auto dash=graphicsui::frame(fieldWidth,fieldHeight);
+    const float w=(settingsPage==3?dash.w:596*s),h=(settingsPage==3?dash.h:(settingsPage==1?468:550)*s),
+        x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
     const std::string heading=settingsPage==1?"Settings":settingsPage==3?"Graphics":
         controlTab==0?"Controls: "+std::string(input::category(input::actions[bindingRow].first)):
                       "Controls: Gamepad";
     menuFrame(renderer,x,y,w,h,s,heading);
     renderer.text(x+w-124*s,y+13*s,"[ ESC Back ]",menuMuted,0.72f*s);
     if(settingsPage==3){
-        constexpr std::array<const char*,GraphicsOptions::Count> names={"3D resolution / supersampling","Antialiasing","Bloom","Canopy shadows","God rays","Render distance","Microscopic texture detail","Foliage sprigs","VSync","FPS limit","Ambient occlusion","Shadow distance","Anisotropic filtering","Shadow filtering","Filmic tone mapping","Exposure (filmic)","Bloom threshold","Bloom quality","Rendering API (on restart)"};
-        const int first=std::clamp(graphicsRow-11,0,GraphicsOptions::Count-12);
-        for(int i=first;i<first+12;i++){
-            const float row=y+(61+(i-first)*34)*s;
-            const bool selected=i==graphicsRow;
-            raisedMenuButton(renderer,x+17*s,row,w-34*s,32*s,s,selected);
-            const float lift=liftedTextY(selected,s);
-            renderer.text(x+28*s,row+5*s+lift,names[i],selected?creamInk:menuInk,.83f*s);
-            renderer.text(x+459*s,row+5*s+lift,"<",selected?goldInk:menuMuted,.9f*s);
-            renderer.text(x+480*s,row+5*s+lift,renderer.graphicsLabel(i),
-                          selected?creamInk:menuInk,.83f*s);
-            renderer.text(x+635*s,row+5*s+lift,">",selected?goldInk:menuMuted,.9f*s);
+        const float k=dash.s;
+        // All 36 options live in three fixed-height columns. Focus moves,
+        // but the viewport never scrolls or hides an option.
+        renderer.rect(x+12*k,y+52*k,w-24*k,497*k,{.095f,.082f,.13f,.13f});
+        for(int group=0;group<graphicsui::Columns;++group){
+            const float gx=x+(18+390*group)*k;
+            renderer.rect(gx,y+61*k,374*k,28*k,{.16f,.11f,.20f,.92f});
+            renderer.line(gx,y+87*k,374*k,2*k,{.64f,.46f,.85f,.70f});
+            renderer.text(gx+10*k,y+64*k,graphicsui::Headings[group],goldInk,.76f*k);
         }
-        renderer.text(x+25*s,y+476*s,
-                      "L STICK / D-PAD Select   LEFT/RIGHT Adjust   B / ESC Back",
-                      menuMuted,.72f*s);
-        renderer.text(x+25*s,y+503*s,"1 Low  2 Standard  3 High  4 Ultra",menuMuted,.78f*s);
-        renderer.text(x+25*s,y+530*s,graphicsRow==18?"API selection requires restart; DX11/12 use GL fallback":"BACKSPACE Restore defaults | Click to reset",menuMuted,.72f*s);
-        if(renderer.postprocessingUnavailable())
-            renderer.text(x+25*s,y+549*s,"GPU framebuffer unavailable: post FX bypassed for now (settings kept)",menuMuted,.68f*s);
+        for(int visual=0;visual<graphicsui::Count;++visual){
+            const int i=graphicsui::VisualOrder[visual];
+            const auto box=graphicsui::row(dash,visual);
+            const bool selected=i==graphicsRow;
+            const bool hovered=box.contains(menuMouseX,menuMouseY);
+            raisedMenuButton(renderer,box.x,box.y,box.w,box.h,k,selected,hovered);
+            const float lift=liftedTextY(selected,k);
+            const float labelSize=.63f*k;
+            renderer.text(box.x+12*k,box.y+7*k+lift,graphicsui::Names[i],
+                          selected?creamInk:menuInk,labelSize);
+            renderer.text(box.x+243*k,box.y+7*k+lift,"<",selected?goldInk:menuMuted,.75f*k);
+            const auto value=renderer.graphicsLabel(i);
+            const float valueSize=(value.size()>13?.52f:.63f)*k;
+            renderer.text(box.x+259*k,box.y+7*k+lift,value,
+                          selected?goldInk:menuInk,valueSize);
+            renderer.text(box.x+355*k,box.y+7*k+lift,">",selected?goldInk:menuMuted,.75f*k);
+        }
+        for(int i=0;i<4;++i){
+            const auto button=graphicsui::preset(dash,i);
+            raisedMenuButton(renderer,button.x,button.y,button.w,button.h,k,false,
+                             button.contains(menuMouseX,menuMouseY));
+            const std::array<const char*,4> presets={"1   LOW","2   STANDARD","3   HIGH","4   ULTRA"};
+            renderer.text(button.x+10*k,button.y+6*k,presets[i],menuInk,.66f*k);
+        }
+        const auto reset=graphicsui::reset(dash);
+        raisedMenuButton(renderer,reset.x,reset.y,reset.w,reset.h,k,false,
+                         reset.contains(menuMouseX,menuMouseY));
+        renderer.text(reset.x+10*k,reset.y+6*k,"RESET DEFAULTS",menuInk,.67f*k);
+        renderer.text(x+24*k,y+608*k,
+                      "UP/DOWN  Select    LEFT/RIGHT  Adjust    TAB  Next column    ESC  Back",
+                      menuMuted,.74f*k);
+        renderer.text(x+24*k,y+632*k,
+                      "Motion blur / depth of field default OFF  |  No invented RTX/DLSS switches",
+                      menuMuted,.66f*k);
+        std::string status="Changes are saved automatically";
+        if(renderer.postprocessingUnavailable())status="Post effects bypassed: framebuffer unavailable";
         else if(renderer.renderScaleLimitedByDriver())
-            renderer.text(x+25*s,y+549*s,"GPU texture limit: effective render scale "+std::to_string(renderer.effectiveRenderScale())+"%",menuMuted,.68f*s);
+            status="GPU limit: effective resolution "+std::to_string(renderer.effectiveRenderScale())+"%";
         else if(graphicsRow==18 || renderer.graphics().backend!=renderer.activeBackend())
-            renderer.text(x+25*s,y+549*s,renderer.activeBackend()==1?"Active: Vulkan/Zink GL translation":"Active: OpenGL 3.3 | Other APIs are previews",menuMuted,.68f*s);
+            status="Rendering API requires restart; DX11/DX12 still experimental";
+        renderer.text(x+730*k,y+568*k,status,menuMuted,.62f*k);
         return;
     }
     if(settingsPage==1){
@@ -3858,8 +3889,10 @@ void Game::previewGraphics(const std::filesystem::path& path){
     if(!paused || settingsPage!=3)throw std::runtime_error("Graphics tab failed to open");
     key(One);if(renderer.graphics().resolution!=70)throw std::runtime_error("Low preset did not apply");
     graphicsRow=0;key(Right);if(renderer.graphics().resolution!=80)throw std::runtime_error("Resolution adjustment failed");
-    const float s=.75f,xMenu=(960-680*s)/2,yMenu=(540-570*s)/2;
-    settingsClick(xMenu+637*s,yMenu+(61+2*34+8)*s,960,540);
+    const auto menu=graphicsui::frame(960,540);
+    const auto bloomRow=graphicsui::row(menu,graphicsui::position(2));
+    settingsClick(bloomRow.x+bloomRow.w-12*menu.s,
+                  bloomRow.y+bloomRow.h*.5f,960,540);
     if(graphicsRow!=2 || renderer.graphics().bloom!=1)throw std::runtime_error("Graphics mouse adjustment failed");
     key(Four);image("graphics-menu",2);
     key(Escape);if(settingsPage!=1)throw std::runtime_error("Graphics back navigation failed");
