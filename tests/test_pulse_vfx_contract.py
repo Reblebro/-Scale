@@ -23,7 +23,7 @@ class PulseFxContracts(unittest.TestCase):
         assert 'pulsefx::build(wake,core,shock,sparks,ember,scorch,muzzle)' in game
         self.assertIn('pulseWake.upload(wake);',game)
         self.assertIn('pulsefx::trailSamples(quality,bloom)',game)
-        self.assertIn('pulsefx::impactVisible(bolt.impact,bolt.age)',game)
+        self.assertIn('pulsefx::impactVisible(bolt.impact,bolt.age,bolt.flight)',game)
         self.assertIn('if(added>=2',game)
         self.assertIn('pulsefx::fragmentOffset(normal,bolt.seed,i,life,bolt.scale)',game)
         self.assertIn('pulsefx::visualPitch(direction)',game)
