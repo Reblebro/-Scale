@@ -2,6 +2,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+import sys
 import zipfile
 import package_release
 import steam_installer as si
@@ -38,11 +39,13 @@ class FreshInstallWorldTests(unittest.TestCase):
                     package_release.build(self.source([name]),self.root/'release.zip',
                                           'windows','v0.8.24','update',False)
 
+    @unittest.skipIf(sys.platform == 'win32', 'Linux updater depends on fcntl')
     def test_linux_updater_rejects_hidden_saved_world(self):
         from updater import scale_update
         with self.assertRaisesRegex(scale_update.UpdateError, 'player-generated'):
             scale_update.valid_parts('assets/worlds/1/world.save')
 
+    @unittest.skipIf(sys.platform == 'win32', 'Linux updater depends on fcntl')
     def test_updater_rejects_nonprocedural_world_row(self):
         from updater import scale_update
         for name in ('world/row-64.bin', 'world/row--65.bin',
