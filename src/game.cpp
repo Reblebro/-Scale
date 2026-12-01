@@ -1592,7 +1592,7 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
                 continue;
             }
             const bool shape=terrain::mineral(block.id)||terrain::organic(block.id);
-            const bool bevel=shape && (!modernWorld || block.id!=Grass) && terrain::bevelCell(hash);
+            const bool bevel=!world.sculptedTerrain && shape && (!modernWorld || block.id!=Grass) && terrain::bevelCell(hash);
             const unsigned air=(bevel || (!modernWorld && terrain::mineral(block.id)))?
                 terrain::exposed([&](Cell d){return coarse(root+d).amount;}):0;
             const bool onFloor=terrain::mineral(block.id) && terrain::onFloor(air) &&
@@ -1621,7 +1621,7 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
             }
         }
     }
-    if(faces)faces->draw(near,origin,1.0,0.91f,0.14f);
+    if(faces)faces->draw(near,origin,1.0,0.91f,0.14f,1.0f,64,world.sculptedTerrain);
     const auto proxyHeight=[&](int x,int z){
         if(x>=0 && x<32 && z>=0 && z<32)return elevations[z*32+x]+1;
         int top=world.heightLimit()-1;
@@ -1733,7 +1733,8 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
         trailFixture(trailPosts,trailFlames,p-origin.v(),
                      natural::trailFoundationBottom(world,p)-origin.y);
     mesh.trailPosts.upload(trailPosts);mesh.trailFlames.upload(trailFlames);
-    mesh.version=world.meshVersion(chunk);mesh.depth=depth;mesh.proxyOnly=proxyOnly;
+    mesh.version=world.meshVersion(chunk);mesh.exactVersion=world.exactMeshVersion(chunk);
+    mesh.lastTerrainUpload=std::chrono::steady_clock::now();mesh.depth=depth;mesh.proxyOnly=proxyOnly;
 }
 
 void Game::finerMesh(const World& matter,DetailMesh& mesh,Bounds area,int level,std::uint64_t revision){
@@ -1814,7 +1815,7 @@ void Game::finerMesh(const World& matter,DetailMesh& mesh,Bounds area,int level,
                 }
 
             }
-    faces.draw(geometry,area.lo,size,0.78f,0.36f,1-0.027f*level,6);
+    faces.draw(geometry,area.lo,size,0.78f,0.36f,1-0.027f*level,6,matter.sculptedTerrain);
     mesh.geometry.uploadTerrain(geometry);mesh.area=area;mesh.revision=revision;mesh.valid=true;
 }
 
@@ -2214,7 +2215,19 @@ void Game::drawField(){
         auto& mesh=chunks[tile];
         const bool outer=radius>2;
         const bool edited=mesh.depth>=0 && mesh.version!=world.meshVersion(tile);
-        const bool remake=mesh.depth<0 || edited ||
+        const bool exactEdited=!outer && !mesh.proxyOnly && mesh.depth>=0 &&
+            mesh.exactVersion!=world.exactMeshVersion(tile);
+        const auto now=std::chrono::steady_clock::now();
+        const auto editTile=parent(floorCell(lastPlayerTerrainPoint),32);
+        const bool localPlayer=lastPlayerTerrainRevision &&
+            now-lastPlayerTerrainAt<std::chrono::milliseconds(350) &&
+            std::abs(editTile.x-tile.x)<=1 && std::abs(editTile.z-tile.z)<=1;
+        // Keep the existing single rebuild/frame budget. Construction
+        // batches cannot trigger a rebuild on every voxel. The exact
+        // revision is consumed only after an actual mesh upload.
+        const bool exactDue=exactEdited && now-mesh.lastTerrainUpload>=
+            std::chrono::milliseconds(localPlayer?32:180);
+        const bool remake=mesh.depth<0 || edited || exactDue ||
             (!outer && (mesh.proxyOnly || depth+4<mesh.depth));
         bool ready=true;
         if(modernWorld && world.seed && world.sculptedTerrain)
@@ -4014,13 +4027,48 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(grassChecked,"the starter area has a contoured grass test surface");
 
     world.stream({320,45,319},2);
-    const Cell column{319,0,319};
-    const auto* profile=world.roof(column);
+    const auto* original=world.roof({319,0,319});
     const auto* next=world.roof({320,0,319});
-    check(profile && next && std::abs(profile->height(1,0.37)-next->height(0,0.37))<1e-9,
+    check(original && next && std::abs(original->height(1,0.37)-next->height(0,0.37))<1e-9,
          "continuous terrain shares boundary vertices across chunks");
+    const Vec originalSpot{319.38,original->height(.38,.28),319.28};
+    const Cell originalStart=floorCell(originalSpot+Vec{0,.42,0});
+    if(world.treeThroughRoof(originalStart)){
+        const auto obstruction=world.ray(originalSpot+Vec{0,.42,0},{0,-1,0},0,.84);
+        check(obstruction && obstruction->id==Timber && obstruction->distance==0,
+              "the original slope fixture starts inside rooted timber");
+    }
+    // The modern forest can occupy the old fixed slope fixture. Select an
+    // exposed soil patch from authoritative material and roof ownership,
+    // independently of the ray/sweep results being tested below.
+    Cell column{};
+    const TerrainRoof* profile=nullptr;
+    for(int z=300;z<=340 && !profile;++z){
+        const Cell candidate{319,0,z};
+        const auto* roof=world.roof(candidate);
+        if(!roof || roof->high()-roof->low()<.02)continue;
+        bool clear=true;
+        for(double u:{.38,.58}){
+            const double height=roof->height(u,.28);
+            const int bed=int(std::floor(std::nextafter(height,-1e30)));
+            const Cell ground{candidate.x,bed,z};
+            const auto part=world.sample(0,ground);
+            if(!part.solid() || world.leafRoof({ground,0,part.id})!=roof)clear=false;
+            for(int y=bed-1;y<=int(std::ceil(height+.9));++y){
+                const Cell cell{candidate.x,y,z};
+                const auto material=world.sample(0,cell).id;
+                if(world.naturalTree(cell) || material==Timber || material==Leaves || material==Water)
+                    clear=false;
+                if(y>bed && material!=Air && world.leafRoof({cell,0,material})!=roof)
+                    clear=false;
+            }
+        }
+        if(clear){column=candidate;profile=roof;}
+    }
+    check(profile!=nullptr,"seeded seam has an unobstructed contoured slope");
     const double h=profile->height(0.38,0.28);
-    const Vec spot{319.38,h,319.28};
+    const Vec spot{column.x+.38,h,column.z+.28};
+    std::cout<<"Exposed slope witness: "<<spot.x<<" "<<spot.y<<" "<<spot.z<<"\n";
     const auto ray=world.ray(spot+Vec{0,0.42,0},{0,-1,0},0,0.84);
     check(ray && std::abs(ray->distance-0.42)<2e-7,"mining ray reaches the rendered slope");
     check(world.overlaps(spot-Vec{0,0.05,0},0.01) && !world.overlaps(spot+Vec{0,0.05,0},0.01),
@@ -4033,14 +4081,28 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(detail && std::abs(detail->distance-cellSize*2)<1e-7,"a fine ray resolves the same slope");
     check(world.apply({detail->level,detail->cell,Air})<0 &&
         !world.sample(detail->level,detail->cell).amount,"small edits remove the targeted solid cell");
-    const Vec adjacent{319.58,profile->height(0.58,0.28),319.28};
+    const Vec adjacent{column.x+.58,profile->height(0.58,0.28),column.z+.28};
     const auto intact=world.ray(adjacent+Vec{0,0.42,0},{0,-1,0},0,0.84);
     check(intact && std::abs(intact->distance-0.42)<2e-7 &&
         !world.overlaps(adjacent+Vec{0,0.05,0},0.01),"a microscopic cut leaves the surrounding slope intact");
     check(world.apply({detail->level,detail->cell,Quartz})>0 &&
         world.sample(detail->level,detail->cell).id==Quartz,"the excavated chip accepts a placed material");
 
-    const Cell stone{318,61,317};
+    // The old crystal test assumed air at a fixed canopy coordinate.
+    // Select a genuinely empty 7-cell stencil independently of shape/ray.
+    const auto emptyStencil=[&](Cell p){
+        if(world.sample(0,p).id!=Air)return false;
+        for(const auto side:Sides)if(world.sample(0,p+side).id!=Air)return false;
+        return true;
+    };
+    Cell stone{318,61,317};
+    if(!emptyStencil(stone)){
+        bool found=false;
+        for(int y=60;y<=63 && !found;++y)for(int z=300;z<=340 && !found;++z)
+            for(int x=312;x<=326 && !found;++x)
+                if(emptyStencil({x,y,z})){stone={x,y,z};found=true;}
+        check(found,"isolated crystal has an unobstructed physical stencil");
+    }
     world.apply({0,stone+Cell{0,-1,0},Stone});
     world.apply({0,stone,Quartz});
     check(world.shapedPiece({stone,0,Quartz}).has_value(),"an isolated quartz block forms a shaped crystal");

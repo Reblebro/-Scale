@@ -97,6 +97,8 @@ class World {
     std::unordered_set<Cell,CellHash> disturbed;
     std::unordered_map<Cell,TerrainRoof,CellHash> localRoofs;
     std::unordered_map<Cell,std::uint64_t,CellHash> changedTiles,changedTreeTiles,changedRoots;
+    // Exact surfaces own sub-tier edits independently of macro proxy revisions.
+    std::unordered_map<Cell,std::uint64_t,CellHash> changedExactTiles;
     // Per-detail-tier invalidation: a nanoscopic write must not force an
     // entire low-resolution mesh pyramid to rebuild on every frame.
     std::unordered_map<Cell,std::array<std::uint64_t,FineDepth+1>,CellHash> changedRootLevels;
@@ -162,6 +164,7 @@ public:
     std::map<Cell,std::vector<Edit>> saveChunks() const;
     auto revision() const { return revision_; }
     std::uint64_t meshVersion(Cell tile) const;
+    std::uint64_t exactMeshVersion(Cell tile) const;
     std::uint64_t detailVersion(Bounds area,int level) const;
 };
 

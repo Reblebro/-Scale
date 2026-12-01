@@ -642,7 +642,7 @@ MatterVolume World::write(Node& current,int layer,const Edit& edit,bool profile)
     return current.amount-previous;
 }
 
-void World::clearEdits() { disturbed.clear(); modified.clear(); changes.clear(); changedTiles.clear(); changedTreeTiles.clear(); changedRoots.clear(); changedRootLevels.clear(); revision_++; }
+void World::clearEdits() { disturbed.clear(); modified.clear(); changes.clear(); changedTiles.clear(); changedExactTiles.clear(); changedTreeTiles.clear(); changedRoots.clear(); changedRootLevels.clear(); revision_++; }
 
 std::map<Cell,std::vector<Edit>> World::saveChunks() const {
     std::map<Cell,std::vector<Edit>> result;
@@ -666,6 +666,11 @@ std::map<Cell,std::vector<Edit>> World::saveChunks() const {
 std::uint64_t World::meshVersion(Cell tile) const {
     auto found=changedTiles.find({tile.x,0,tile.z});
     return found==changedTiles.end()?0:found->second;
+}
+
+std::uint64_t World::exactMeshVersion(Cell tile) const {
+    const auto found=changedExactTiles.find({tile.x,0,tile.z});
+    return found==changedExactTiles.end()?0:found->second;
 }
 
 std::uint64_t World::treeVersion(Cell tile) const {
@@ -728,6 +733,7 @@ MatterVolume World::apply(Edit edit,bool record) {
         if(!existing.divided && existing.material==edit.id && !leafRoof({edit.position,edit.level,edit.id}) &&
            (!edit.architectural || architectural({edit.position,edit.level,edit.id})))return 0;
     }
+    const auto priorPattern=edit.level>3?pattern(root):BlockPattern{};
     const auto* roof=rawRoof(root);
     const bool profiled=roof && roof->covers(root.y) && !treeThroughRoof(root);
     if(profiled)disturbed.insert(root);
@@ -747,12 +753,26 @@ MatterVolume World::apply(Edit edit,bool record) {
     revision_++;
     changedRoots[root]=revision_;
     auto& tierVersions=changedRootLevels[root];
-    for(int tier=edit.level;tier<=FineDepth;++tier)tierVersions[tier]=revision_;
-    // Microscopic architecture updates the matching fine detail meshes
-    // through changedRootLevels/detailVersion, not the 32-meter macro tile.
-    // Rebuilding a forest mesh for each fortress voxel causes stalls, and
-    // must not invalidate neighboring macro chunks (world regression).
-    // The exact fine renderer uses the same revisions for visible geometry.
+    int firstDirty=edit.level;
+    if(edit.level>3){
+        const int n=subdivisions(edit.level);
+        const Cell local=edit.position-root*n;
+        const auto current=pattern(root);
+        // A coarse detail stencil changes when a root becomes exact or a
+        // fine edit touches a root boundary. Interior edits of a root that
+        // is already exact do not repeatedly invalidate every coarse tier.
+        if(current.material!=priorPattern.material || current.mask!=priorPattern.mask ||
+           current.refined!=priorPattern.refined ||
+           local.x==0 || local.x==n-1 || local.y==0 || local.y==n-1 ||
+           local.z==0 || local.z==n-1)firstDirty=0;
+        const int lx=root.x-tile.x*32,lz=root.z-tile.z*32;
+        for(int dz=(lz==0?-1:0);dz<=(lz==31?1:0);++dz)
+            for(int dx=(lx==0?-1:0);dx<=(lx==31?1:0);++dx)
+                changedExactTiles[{tile.x+dx,0,tile.z+dz}]=revision_;
+    }
+    for(int tier=firstDirty;tier<=FineDepth;++tier)tierVersions[tier]=revision_;
+    // Deep edits leave the macro/proxy revision alone, but mark their exact
+    // geometry owner and any adjoining tile; rendering coalesces uploads.
     if(edit.level<=3){
         changedTiles[{tile.x,0,tile.z}]=revision_;
         // Face meshes share edges; tile seams need their diagonal owner.
@@ -947,6 +967,31 @@ std::optional<TerrainStone> World::shapedPiece(Leaf leaf) const {
 }
 
 std::optional<Hit> World::ray(Vec origin,Vec direction,int level,double reach) const {
+    if(level<0 || level>FineDepth)return {};
+    // The sparse root tree owns the surface, not the selected mining tier.
+    // Walk root cells once and resolve heterogeneous roots through their
+    // canonical leaves. Only project the contact into a finer target cell.
+    if(level>0){
+        auto hit=ray(origin,direction,0,reach);
+        if(!hit || hit->level>=level)return hit;
+        const auto directionUnit=unit(direction);
+        const auto point=origin+directionUnit*hit->distance;
+        const int factor=subdivisions(level-hit->level);
+        const Cell lower=hit->cell*factor;
+        const Cell upper=lower+Cell{factor-1,factor-1,factor-1};
+        Vec scaled=point*subdivisions(level);
+        for(int axis=0;axis<3;++axis){
+            if(directionUnit[axis]!=0)
+                scaled[axis]=std::nextafter(scaled[axis],
+                    directionUnit[axis]>0?std::numeric_limits<double>::infinity():
+                                          -std::numeric_limits<double>::infinity());
+        }
+        auto cell=floorCell(scaled);
+        for(int axis=0;axis<3;++axis)
+            cell[axis]=std::clamp(cell[axis],lower[axis],upper[axis]);
+        hit->cell=cell;hit->previous=cell+hit->normal;hit->level=level;
+        return hit;
+    }
     const auto ray=unit(direction);
     if(length(ray)<0.5 || reach<=0)return {};
     const int n=subdivisions(level);

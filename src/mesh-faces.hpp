@@ -31,7 +31,7 @@ public:
         slice.material[j*span[u]+i]=static_cast<std::uint8_t>(material);
     }
     void draw(Geometry& geometry,Cell seed,double spacing=1.0,
-              float minTone=0.88f,float variation=0.14f,float green=1.0f,int maxWidth=64){
+              float minTone=0.88f,float variation=0.14f,float green=1.0f,int maxWidth=64,bool exact=false){
         for(int side=0;side<6;side++){
             const int axis=side/2,u=(axis+1)%3,v=(axis+2)%3;
             for(int n=0;n<span[axis];n++){
@@ -63,9 +63,9 @@ public:
                     const Color color{tone,tone*green,tone};
                     const Vec worldOrigin=seed.v()*spacing;
                     if(side%2)terrain::chippedQuad(geometry,a*spacing,b*spacing,c*spacing,d*spacing,
-                        side,id,color,float(1/spacing),worldOrigin);
+                        side,id,color,float(1/spacing),worldOrigin,exact);
                     else terrain::chippedQuad(geometry,a*spacing,d*spacing,c*spacing,b*spacing,
-                        side,id,color,float(1/spacing),worldOrigin);
+                        side,id,color,float(1/spacing),worldOrigin,exact);
                     i=end-1;
                 }
                 slice=Slice{};
