@@ -204,7 +204,71 @@ try {
     # activation. Production never clears a failed user's tag automatically.
     Remove-Item -LiteralPath (Join-Path $State 'blocked.txt') -Force
     Assert-Outcome (Check-Update) "staged $NewTag"
-    Assert-Outcome (Promote-Pending) "activated $NewTag"
+    if ($Mode -eq 'preview') {
+        # The actual historical Windows executable starts PowerShell and
+        # waits as a bootstrap process. Use a test-only wrapper to ask its
+        # production launcher for --version instead of opening a GUI.
+        # The real update functions, process ancestry and mutex are unchanged.
+        $wrapper=Join-Path $root 'updater/Scale-Updater.ps1'
+        $real=Join-Path $root 'updater/Scale-Acceptance-Real.ps1'
+        Copy-Item -LiteralPath $updaterPath -Destination $real -Force
+        $wrapperCode=@'
+param([string]$Root,[switch]$Launch)
+$ErrorActionPreference='Stop'
+if (-not $Launch) { exit 92 }
+[IO.File]::WriteAllText((Join-Path $Root 'qa-bootstrap-ready.txt'),'ready')
+$deadline=[DateTime]::UtcNow.AddSeconds(25)
+while (-not (Test-Path -LiteralPath (Join-Path $Root 'qa-bootstrap-go.txt'))) {
+    if ([DateTime]::UtcNow -gt $deadline) { exit 93 }
+    Start-Sleep -Milliseconds 50
+}
+# Disable discovery only; staging is complete, and promotion must run.
+$env:SCALE_DISABLE_UPDATE_CHECKS='1'
+$actual=Join-Path $PSScriptRoot 'Scale-Acceptance-Real.ps1'
+$result=& $actual -Root $Root -Launch -Delegated -GameArguments '--version' 2>&1
+$code=$LASTEXITCODE
+[IO.File]::WriteAllText((Join-Path $Root 'qa-bootstrap-result.txt'),($result | Out-String))
+exit $code
+'@
+        [IO.File]::WriteAllText($wrapper,$wrapperCode)
+        $direct=[Diagnostics.Process]::new()
+        $direct.StartInfo.FileName=Join-Path $root '!Scale.exe'
+        $direct.StartInfo.WorkingDirectory=$root
+        $direct.StartInfo.UseShellExecute=$false
+        $direct.StartInfo.CreateNoWindow=$true
+        $previousDisable=$env:SCALE_DISABLE_UPDATE_CHECKS
+        try {
+            Remove-Item Env:SCALE_DISABLE_UPDATE_CHECKS -ErrorAction SilentlyContinue
+            if (-not $direct.Start()) { throw 'Could not start actual historical executable directly' }
+            $null=$direct.Handle
+        } finally { $env:SCALE_DISABLE_UPDATE_CHECKS=$previousDisable }
+        try {
+            $deadline=[DateTime]::UtcNow.AddSeconds(15)
+            $ready=Join-Path $root 'qa-bootstrap-ready.txt'
+            while (-not (Test-Path -LiteralPath $ready -PathType Leaf)) {
+                if ($direct.HasExited -or [DateTime]::UtcNow -gt $deadline) { throw 'Direct executable did not delegate to launcher' }
+                Start-Sleep -Milliseconds 50
+            }
+            # From an unrelated process the same executable is not exempt.
+            Assert-Outcome (Promote-Pending) 'game-running'
+            Assert-Data $profile
+            [IO.File]::WriteAllText((Join-Path $root 'qa-bootstrap-go.txt'),'go')
+            if (-not $direct.WaitForExit(60000)) { throw 'Direct-launch update did not complete' }
+            if ($direct.ExitCode -ne 0) { throw "Direct executable launcher failed: $($direct.ExitCode)" }
+            $identity=Get-Content -LiteralPath (Join-Path $root 'qa-bootstrap-result.txt') -Raw
+            if (-not (@($identity -split "\r?\n" | ForEach-Object { $_.Trim() }) -ccontains ('!Scale '+$NewTag.Substring(1)))) {
+                throw "Direct launch did not run activated version: $identity"
+            }
+            if ((Current-Game).Version.ToString(3) -cne $NewTag.Substring(1)) { throw 'Direct-launch bootstrap failed to promote' }
+            if (Test-Path -LiteralPath (Join-Path $State 'startup-check.txt')) { throw 'Direct launch did not confirm startup' }
+            Write-Host 'PASS: actual Windows double-click bootstrap promotes; unrelated game process blocks promotion'
+        } finally {
+            if (-not $direct.HasExited) { try { $direct.Kill(); $null=$direct.WaitForExit(5000) } catch {} }
+            $direct.Dispose()
+        }
+    } else {
+        Assert-Outcome (Promote-Pending) "activated $NewTag"
+    }
     $out=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $updaterPath -Root $root -Launch -SkipUpdate -GameArguments '--version' 2>&1
     $exit=$LASTEXITCODE
     $out | ForEach-Object { Write-Host $_ }
