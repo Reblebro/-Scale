@@ -1,8 +1,10 @@
 # !Scale installer for Windows 10/11 (PowerShell 5.1, .NET Framework 4.7+).
 # Installs complete releases only. Remote downloads are SHA-256 verified;
-# a caller-provided local archive is structurally and natively validated.
+# local archives must also match official stable release metadata, fetched
+# from GitHub or explicitly supplied as a trusted offline metadata file.
 param(
     [string]$Archive = '',
+    [string]$ReleaseMetadata = '',
     [string]$SteamLibrary = '',
     [switch]$Replace,
     [switch]$DryRun
@@ -14,6 +16,44 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $api='https://api.github.com/repos/Reblebro/-Scale/releases/latest'
 
 function Fail([string]$Message) { throw "INSTALL BLOCKED: $Message" }
+function Get-StableWindowsAsset($release,[string]$expectedTag) {
+    if (-not $release -or $release.draft -ne $false -or $release.prerelease -ne $false) {
+        Fail 'Stable installer cannot install a preview package or draft release'
+    }
+    $tag=[string]$release.tag_name
+    if ($tag -cnotmatch '^v\d+\.\d+\.\d+$' -or ($expectedTag -and $tag -cne $expectedTag)) {
+        Fail 'Release metadata does not match archive version'
+    }
+    foreach ($name in @("!Scale-$tag-Windows-x64.zip","Scale-$tag-Windows-x64.zip")) {
+        foreach ($asset in @($release.assets | Where-Object { $_.name -ceq $name -and $_.state -eq 'uploaded' })) {
+            if ($asset.digest -notmatch '^sha256:[0-9a-fA-F]{64}$' -or
+                [long]$asset.size -le 0 -or [long]$asset.size -gt 2000000000L) { continue }
+            $expectedUrl="https://github.com/Reblebro/-Scale/releases/download/$tag/$name"
+            if ($asset.browser_download_url -cne $expectedUrl) { continue }
+            return $asset
+        }
+    }
+    return $null
+}
+function Verify-LocalRelease([string]$path,[string]$tag) {
+    if ($ReleaseMetadata) {
+        # Explicitly trusted, previously obtained GitHub metadata for offline
+        # use. Never take a metadata file from inside the ZIP being installed.
+        $metadata=Get-Content -LiteralPath $ReleaseMetadata -Raw | ConvertFrom-Json
+    } else {
+        try {
+            $metadata=Invoke-RestMethod -Uri "https://api.github.com/repos/Reblebro/-Scale/releases/tags/$tag" -Headers @{
+                'User-Agent'='Scale-Steam-Installer/1.1';'Accept'='application/vnd.github+json'
+            } -TimeoutSec 15
+        } catch { Fail "Could not verify the published stable tag $tag (offline: supply trusted -ReleaseMetadata)" }
+    }
+    $asset=Get-StableWindowsAsset $metadata $tag
+    if (-not $asset) { Fail 'No eligible complete Windows asset in stable release metadata' }
+    if ((Get-Item -LiteralPath $path).Length -ne [long]$asset.size -or
+        ('sha256:'+(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()) -cne ([string]$asset.digest).ToLowerInvariant()) {
+        Fail 'Local archive failed published stable SHA-256 or size verification'
+    }
+}
 function Resolve-SteamRoot {
     if ($SteamLibrary) {
         $root=[IO.Path]::GetFullPath($SteamLibrary)
@@ -147,6 +187,7 @@ function Check-Binary([string]$Root,[string]$Tag) {
     if ($identity -cne "!Scale $($Tag.Substring(1))") { Fail 'Executable version differs from release tag' }
     $null=Invoke-NativeValidation $exe '--check-install' $Root 75000
 }
+if ($ReleaseMetadata -and -not $Archive) { Fail '-ReleaseMetadata is only valid with a local -Archive' }
 $steamRoot=Resolve-SteamRoot
 $common=Join-Path $steamRoot 'steamapps\common'
 if (-not (Test-Path -LiteralPath $common -PathType Container)) { Fail "Steam common folder not found: $common" }
@@ -178,6 +219,7 @@ $backup=$null
 try {
     $Archive=(Resolve-Path -LiteralPath $Archive).Path
     $tag=Inspect-Archive $Archive $(if($remote){[string]$release.tag_name}else{''})
+    if (-not $remote) { Verify-LocalRelease $Archive $tag }
     if ($DryRun) { Write-Host "Validated $tag; would install at $dest"; exit 0 }
     if ((Test-Path -LiteralPath $dest) -and -not $Replace) { Fail 'Existing installation requires -Replace to preserve a backup' }
     if (@(Get-Process -Name '!Scale' -ErrorAction SilentlyContinue).Count -gt 0) { Fail 'Close the running game before installing or replacing it' }

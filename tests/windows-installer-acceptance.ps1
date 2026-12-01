@@ -17,6 +17,10 @@ $priorDisable=$env:SCALE_DISABLE_UPDATE_CHECKS
 function Invoke-Installer([string]$zip,[bool]$replace=$false,[bool]$dry=$false) {
     $arguments=@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass',
         '-File',$installer,'-SteamLibrary',$library,'-Archive',[IO.Path]::GetFullPath($zip))
+    # Pinned, official release metadata downloaded separately by CI allows
+    # offline reproducible validation; unsafe synthetic ZIPs fail preflight.
+    $metadata=[IO.Path]::ChangeExtension([IO.Path]::GetFullPath($zip),'.json')
+    if (Test-Path -LiteralPath $metadata -PathType Leaf) { $arguments+=@('-ReleaseMetadata',$metadata) }
     if ($replace) { $arguments+=@('-Replace') }
     if ($dry) { $arguments+=@('-DryRun') }
     # Windows PowerShell native stderr is expected for negative tests.

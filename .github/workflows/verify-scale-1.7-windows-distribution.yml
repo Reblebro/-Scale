@@ -125,7 +125,10 @@ jobs:
           foreach ($tag in @('v0.8.20','v0.8.21','v0.8.23')) {
             gh release download $tag --pattern "Scale-$tag-Windows-x64.zip" --dir historical
             if ($LASTEXITCODE -ne 0) { throw "ZIP unavailable: $tag" }
-            $release=gh api "repos/Reblebro/-Scale/releases/tags/$tag" | ConvertFrom-Json
+            $releaseJson=gh api "repos/Reblebro/-Scale/releases/tags/$tag"
+            if ($LASTEXITCODE -ne 0) { throw "Release metadata unavailable: $tag" }
+            $releaseJson | Set-Content "historical/Scale-$tag-Windows-x64.json" -Encoding utf8
+            $release=$releaseJson | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0) { throw "Release metadata unavailable: $tag" }
             $file=Get-Item -LiteralPath "historical/Scale-$tag-Windows-x64.zip"
             $asset=@($release.assets | Where-Object { $_.name -ceq $file.Name })
@@ -139,3 +142,14 @@ jobs:
         run: |
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/windows-installer-acceptance.ps1 -OldZip historical/Scale-v0.8.20-Windows-x64.zip -NewZip historical/Scale-v0.8.21-Windows-x64.zip -PreviewZip historical/Scale-v0.8.23-Windows-x64.zip
           if ($LASTEXITCODE -ne 0) { throw 'Actual standalone Windows installer acceptance failed' }
+
+
+  linux-installer-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Stable installer release-channel and transaction regression
+        run: python3 -m unittest tests.test_steam_installer tests.test_steam_release_fallback tests.test_fresh_install_worlds -v
