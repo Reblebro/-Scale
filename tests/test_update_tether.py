@@ -94,7 +94,7 @@ class TetherTests(unittest.TestCase):
         scripts.mkdir(exist_ok=True)
         shutil.copy2(Path(__file__).resolve().parents[1] / 'updater/scale_update.py',scripts/'scale_update.py')
         launcher=self.root/'Play-!Scale.sh'
-        shutil.copy2(Path(__file__).resolve().parents[1] / 'Play-!Scale.sh', launcher)
+        shutil.copy2(Path(__file__).resolve().parents[1] / 'tools/Play-!Scale.sh', launcher)
         launcher.chmod(0o755)
         # Good launch: confirms receipt, so later startup failure is not mistaken
         # for a newly installed bad version.
@@ -110,7 +110,7 @@ class TetherTests(unittest.TestCase):
 
     def test_linux_launcher_refuses_second_simultaneous_session(self):
         launcher = self.root / 'Play-!Scale.sh'
-        shutil.copy2(Path(__file__).resolve().parents[1] / 'Play-!Scale.sh', launcher)
+        shutil.copy2(Path(__file__).resolve().parents[1] / 'tools/Play-!Scale.sh', launcher)
         launcher.chmod(0o755)
         game=self.root/'scale-frontier'
         game.write_text('#!/bin/sh\nsleep 1.5\necho done\n')

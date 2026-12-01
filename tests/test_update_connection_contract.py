@@ -34,7 +34,7 @@ class GitHubConnectionContract(unittest.TestCase):
         self.assertIn('-MenuCheck', dispatch)
 
     def test_release_packager_replaces_updaters_in_update_bundles(self):
-        package = (ROOT / 'package_release.py').read_text()
+        package = (ROOT / 'tools/package_release.py').read_text()
         self.assertIn('dst.writestr(updater, (BASE / updater).read_bytes())', package)
         self.assertIn("'world_format'", package)
         self.assertIn('scale-update.json', package)

@@ -1,0 +1,26 @@
+name: Repository layout validation
+on:
+  push:
+    branches: [qa/repository-layout]
+permissions:
+  contents: read
+jobs:
+  layout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify moved scripts and existing package contracts
+        run: |
+          set -euo pipefail
+          for script in tools/*.sh; do bash -n "$script"; done
+          python3 -m py_compile tools/*.py
+          python3 -m unittest discover -s tests -p 'test_*.py' -q
+          python3 tools/package_release.py --help
+          python3 tools/release_gate.py --help
+          python3 tools/steam_installer.py --help
+          test ! -f build.sh
+          test -f tools/build.sh
+          test -f tools/Play-!Scale.sh

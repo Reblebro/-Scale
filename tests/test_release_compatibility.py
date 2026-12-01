@@ -13,7 +13,7 @@ import unittest
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from release_gate import inspect
+from tools.release_gate import inspect
 from updater import scale_update as updater
 from tests.test_updater import fake_game
 

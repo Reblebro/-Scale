@@ -12,7 +12,7 @@ class DirectXNativeContract(unittest.TestCase):
     def setUpClass(cls):
         cls.cpp=(ROOT/'src/dx-native.cpp').read_text()
         cls.main=(ROOT/'src/main.cpp').read_text()
-        cls.build=(ROOT/'Build-Windows.ps1').read_text()
+        cls.build=(ROOT/'tools/Build-Windows.ps1').read_text()
     def test_real_devices_and_flip_model_swapchains(self):
         for api in ('D3D11CreateDevice','D3D12CreateDevice'):
             self.assertIn(api,self.cpp)

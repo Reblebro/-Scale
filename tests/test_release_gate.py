@@ -9,7 +9,7 @@ import zipfile
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from release_gate import inspect, ReleaseGateError
+from tools.release_gate import inspect, ReleaseGateError
 
 TAG = 'v0.8.15'
 

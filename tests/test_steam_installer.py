@@ -8,7 +8,7 @@ import zipfile
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import steam_installer as si
+from tools import steam_installer as si
 
 class SteamInstallTests(unittest.TestCase):
     def setUp(self):

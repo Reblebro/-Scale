@@ -51,7 +51,7 @@ class BackendSelectionTests(unittest.TestCase):
         self.assertIn('scene renderer still unported',src)
 
     def test_windows_packager_version_gate(self):
-        script=(ROOT/'Build-Windows.ps1').read_text()
+        script=(ROOT/'tools/Build-Windows.ps1').read_text()
         # Use the canonical compiled version, not a fixed historical version.
         import re
         version_file=(ROOT/'src/scale-version.hpp').read_text()
@@ -60,14 +60,14 @@ class BackendSelectionTests(unittest.TestCase):
         current=version.group(1)
         self.assertIn("$Release = 'v"+current+"'",script)
         self.assertIn("$identity -cne '!Scale "+current+"'",script)
-        self.assertTrue((ROOT/'Recover-!Scale.cmd').is_file())
-        self.assertIn('-Rollback',(ROOT/'Recover-!Scale.cmd').read_text())
+        self.assertTrue((ROOT/'tools/Recover-!Scale.cmd').is_file())
+        self.assertIn('-Rollback',(ROOT/'tools/Recover-!Scale.cmd').read_text())
 
     def test_linux_skip_update_disables_in_game_network_checks(self):
         with tempfile.TemporaryDirectory(prefix='scale-skip-') as tmp:
             root = Path(tmp)
             launch = root / 'Play-!Scale.sh'
-            shutil.copy2(ROOT / launch.name, launch)
+            shutil.copy2(ROOT / 'tools' / launch.name, launch)
             launch.chmod(0o755)
             game = root / 'scale-frontier'
             game.write_text('#!/bin/sh\nif [ "$SCALE_DISABLE_UPDATE_CHECKS" = "1" ]; then exit 0; else exit 33; fi\n')

@@ -123,7 +123,7 @@ class UpdaterTests(unittest.TestCase):
     def test_launcher_selects_new_version_without_changing_save_working_dir(self):
         import subprocess
         from pathlib import Path
-        launcher_source = Path(__file__).resolve().parents[1] / 'Play-!Scale.sh'
+        launcher_source = Path(__file__).resolve().parents[1] / 'tools/Play-!Scale.sh'
         launcher=self.root/'Play-!Scale.sh'
         shutil.copy2(launcher_source, launcher)
         launcher.chmod(0o755)
@@ -140,7 +140,7 @@ class UpdaterTests(unittest.TestCase):
     def test_launcher_force_update_flag_not_passed_to_game(self):
         import subprocess
         launcher=self.root/'Play-!Scale.sh'
-        shutil.copy2(Path(__file__).resolve().parents[1]/'Play-!Scale.sh',launcher)
+        shutil.copy2(Path(__file__).resolve().parents[1]/'tools/Play-!Scale.sh',launcher)
         launcher.chmod(0o755)
         # No updater module in this fake installation, so only argument
         # filtering is tested here; a live download is not required.
@@ -260,7 +260,7 @@ class UpdaterTests(unittest.TestCase):
     def test_linux_launcher_does_not_wait_for_network(self):
         import subprocess,time
         launcher=self.root/'Play-!Scale.sh'
-        shutil.copy2(Path(__file__).resolve().parents[1]/'Play-!Scale.sh',launcher)
+        shutil.copy2(Path(__file__).resolve().parents[1]/'tools/Play-!Scale.sh',launcher)
         launcher.chmod(0o755)
         updater_dir=self.root/'updater';updater_dir.mkdir()
         checker=updater_dir/'scale_update.py'
@@ -274,7 +274,7 @@ class UpdaterTests(unittest.TestCase):
 
 class PackagingTests(unittest.TestCase):
     def test_bootstrap_and_small_update_zip(self):
-        from package_release import build
+        from tools.package_release import build
         with tempfile.TemporaryDirectory() as temp:
             p=Path(temp)
             full=p/'full.zip'
