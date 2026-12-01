@@ -636,7 +636,7 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
             return "offline"
         try:
             candidate = select_compatible_release(release, platform, preview)
-            if candidate is None and not preview:
+            if candidate is None and not preview and (get is get_release or get_catalog is not get_release_catalog):
                 # GitHub /releases/latest is global, not per-platform. A
                 # staged Windows-only release must not block an older
                 # complete Linux build (nor the other way around).
