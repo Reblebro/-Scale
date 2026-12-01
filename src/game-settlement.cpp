@@ -260,13 +260,19 @@ void Game::updateMicroDistrict(){
         activeGoblinVillage=0;
         // A nearby citadel is visible early instead of waiting for the
         // entire world to finish its fixed-order distant village pass.
-        std::sort(territoryOrder.begin(),territoryOrder.end(),[&](int a,int b){
-            const Vec pa=settlement::Territories::chest(a,*world.seed,territoryFocus);
-            const Vec pb=settlement::Territories::chest(b,*world.seed,territoryFocus);
+        // Preserve the nearest-first policy, but finish each faction's
+        // capital, villages and roads before moving to a distant faction.
+        std::array<int,settlement::Territories::Factions> groups{{0,1,2,3}};
+        std::sort(groups.begin(),groups.end(),[&](int a,int b){
+            const Vec pa=settlement::Territories::chest(a*settlement::Territories::VillagesPerFaction,*world.seed,territoryFocus);
+            const Vec pb=settlement::Territories::chest(b*settlement::Territories::VillagesPerFaction,*world.seed,territoryFocus);
             const double da=std::hypot(pa.x-feet.x,pa.z-feet.z);
             const double db=std::hypot(pb.x-feet.x,pb.z-feet.z);
             return da==db?a<b:da<db;
         });
+        for(int g=0;g<settlement::Territories::Factions;++g)
+            for(int v=0;v<settlement::Territories::VillagesPerFaction;++v)
+                territoryOrder[g*settlement::Territories::VillagesPerFaction+v]=groups[g]*settlement::Territories::VillagesPerFaction+v;
         // Recycle guard slots only when moving to a genuinely new region.
         // Their independent patrol positions are stable inside that region.
         for(int role=0;role<settlement::GuardClasses;role++)
@@ -284,12 +290,11 @@ void Game::updateMicroDistrict(){
     // Bound each stage to at most 80 village cells, independently of CPU
     // speed. This prevents one unusually expensive edit from snowballing.
     for(int batch=0;batch<10;batch++){
-        if(stage<settlement::Territories::VillageCount){
+        const int village=territoryOrder[settlement::Territories::stageVillage(stage)];
+        if(!settlement::Territories::roadStage(stage)){
             done=settlement::Territories::installVillageSlice(
-                world,*world.seed,territoryOrder[stage],territoryFocus,territoryBuildCursor,8);
+                world,*world.seed,village,territoryFocus,territoryBuildCursor,8);
         }else{
-            const int road=stage-settlement::Territories::VillageCount;
-            const int village=(road/2)*settlement::Territories::VillagesPerFaction+1+(road%2);
             done=settlement::Territories::installRoadSlice(
                 world,*world.seed,village,territoryFocus,territoryBuildCursor,4);
         }
@@ -304,7 +309,7 @@ void Game::updateGoblin(double dt){
     }
     const int previous=activeGoblinVillage;
     if(!territoryReady)return;
-    for(int stage=0;stage<std::min(territoryBuildStage,settlement::Territories::VillageCount);stage++){
+    for(int stage=0;stage<settlement::Territories::completedVillages(territoryBuildStage);stage++){
         const int village=territoryOrder[stage];
         if(!settlement::Territories::near(feet,village,*world.seed,95,territoryFocus))continue;
         activeGoblinVillage=village;
@@ -557,8 +562,8 @@ std::array<Vec,2> Game::goblinFootTargets(settlement::Guard& guard){
 void Game::drawGoblin(const View& view){
     if(level>=0 || !modernWorld || !world.seed){drawGoblinVillage(view);return;}
     const int previous=activeGoblinVillage;
-    if(!territoryReady)return;
-    for(int stage=0;stage<std::min(territoryBuildStage,settlement::Territories::VillageCount);stage++){
+    if(!territoryReady || precision<FineDepth-2)return;
+    for(int stage=0;stage<settlement::Territories::completedVillages(territoryBuildStage);stage++){
         const int village=territoryOrder[stage];
         if(!settlement::Territories::near(view.camera,village,*world.seed,135,territoryFocus))continue;
         activeGoblinVillage=village;
