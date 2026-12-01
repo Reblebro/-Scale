@@ -189,3 +189,30 @@ jobs:
           path: windows-candidate/Scale-v0.8.23-Windows-x64.zip
           if-no-files-found: error
           retention-days: 7
+
+  historical-release-upgrade:
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Obtain real historical stable ZIPs and release manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p historical
+          gh release download v0.8.20 --pattern 'Scale-v0.8.20-Linux-x64.zip' --dir historical
+          gh release download v0.8.21 --pattern 'Scale-v0.8.21-Linux-x64.zip' --dir historical
+          gh api repos/Reblebro/-Scale/releases/tags/v0.8.20 > historical/v0.8.20.json
+          gh api repos/Reblebro/-Scale/releases/tags/v0.8.21 > historical/v0.8.21.json
+      - name: Exercise actual stable-to-stable update, save safety, and rollback
+        run: |
+          set -euo pipefail
+          python3 tests/historical_release_acceptance.py \
+            --old historical/Scale-v0.8.20-Linux-x64.zip \
+            --new historical/Scale-v0.8.21-Linux-x64.zip \
+            --old-metadata historical/v0.8.20.json \
+            --new-metadata historical/v0.8.21.json
