@@ -4155,8 +4155,16 @@ void Game::verifyModern(const std::filesystem::path& data){
     auto& hold=layer(0,6);
     check(settlement::site(6)==nullptr && hold.at({42,6,35})!=Lodestone,
         "deepest realm no longer contains the miniature goblin fortress");
-    level=6;family=0;innerFeet={34.2,2.01,23.3};innerZoom=innerGoal=0;
-    flying=true;wheel(3);moveMicro(1.0/60,{});
+    // Use the actual entry point, not a fixed position that can be solid
+    // in the inhabited realm generator. Recovering from an overlap resets
+    // the requested zoom; verify the fixture is clear before wheel input.
+    level=6;family=0;innerFeet=micro::Arrival;innerZoom=innerGoal=0;
+    check(!hold.overlaps(innerFeet,innerSize(),hullHeight()),
+          "deepest realm arrival is clear");
+    check(wantsCapture(),"hidden realm accepts gameplay input");
+    flying=true;wheel(3);
+    check(innerGoal==3,"three scroll detents request three hidden realm tiers");
+    moveMicro(1.0/60,{});
     check(realmTier()==3 && innerSize()*subdivisions(realmTier())==1,
         "hidden realms use the same exact scale-size ratio");
 

@@ -1,4 +1,4 @@
-name: v0.8.24 Immersion release candidate
+name: v0.8.24 Immersion stable release
 on:
   push:
     branches: [release/v0.8.24-immersion]
@@ -33,7 +33,7 @@ jobs:
           mkdir -p witness release
           cp scale-frontier exact/game/scale-frontier
           (cd exact/game && zip -q -r ../../raw.zip scale-frontier assets world)
-          python3 package_release.py --input raw.zip --output release/Scale-v0.8.24-Linux-x64.zip --platform linux --version v0.8.24 --kind bootstrap --channel preview
+          python3 package_release.py --input raw.zip --output release/Scale-v0.8.24-Linux-x64.zip --platform linux --version v0.8.24 --kind bootstrap --channel stable
           python3 release_gate.py release/Scale-v0.8.24-Linux-x64.zip --tag v0.8.24 --platform linux
           sha256sum scale-frontier release/*.zip > witness/linux-sha256.txt
       - uses: actions/upload-artifact@v4
@@ -82,7 +82,17 @@ jobs:
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-          powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "exact\Scale-v0.8.24-Linux-x64.zip" -OutputDirectory "release" -Channel preview -RunDirectXValidation
+          powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "exact\Scale-v0.8.24-Linux-x64.zip" -OutputDirectory "release" -Channel stable -RunDirectXValidation
+      - name: Build recovery tool for older Windows installations
+        shell: pwsh
+        run: |
+          python tools/build_continuum_recovery.py --output recovery
+          if ($LASTEXITCODE -ne 0) { throw 'Recovery packaging failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: immersion-windows-recovery
+          path: recovery/Scale-Continuum-Recovery-Windows.zip
+          if-no-files-found: error
       - name: Windows package gate
         shell: pwsh
         run: |
@@ -113,8 +123,8 @@ jobs:
           /tmp/mesh
           c++ $flags tests/mining-detail-invalidation-smoke.cpp src/world.cpp -o /tmp/invalidation
           /tmp/invalidation
-  publish-preview:
-    needs: [linux,windows,contact]
+  publish-stable:
+    needs: [linux,windows,contact,linux-update,windows-update]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -128,7 +138,11 @@ jobs:
         with:
           name: immersion-windows-candidate
           path: release
-      - name: Publish verified preview only
+      - uses: actions/download-artifact@v4
+        with:
+          name: immersion-windows-recovery
+          path: release
+      - name: Publish verified stable release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -143,4 +157,68 @@ jobs:
           test -s release/Scale-v0.8.24-Linux-x64.zip
           test -s release/Scale-v0.8.24-Windows-x64.zip
           (cd release && sha256sum *.zip > SHA256SUMS.txt)
-          gh release create v0.8.24 release/*.zip release/SHA256SUMS.txt --target "$GITHUB_SHA" --title "v0.8.24 (Immersion preview)" --notes "Faster cross-scale terrain contact, more consistent microscopic mining geometry, controller and update refinements. Experimental preview; physical hardware verification remains pending." --prerelease --latest=false
+          gh release create v0.8.24 release/*.zip release/SHA256SUMS.txt --target "$GITHUB_SHA" --title "v0.8.24 (Immersion)" --notes "Faster terrain contact, improved microscopic mining, controller refinements and updater repairs. Windows and Linux x64. Windows installs with a broken older updater may need the included Continuum recovery tool once. Hardware-specific performance is not yet verified." --latest
+
+  linux-update:
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: immersion-linux-candidate
+          path: candidate
+      - name: Verify actual v0.8.21 to v0.8.24 stable transaction
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y libsdl2-dev
+          mkdir -p historical
+          gh release download v0.8.21 --pattern 'Scale-v0.8.21-Linux-x64.zip' --dir historical
+          gh api repos/Reblebro/-Scale/releases/tags/v0.8.21 > historical/release.json
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          p=pathlib.Path('candidate/Scale-v0.8.24-Linux-x64.zip')
+          with p.open('rb') as stream:
+              digest=hashlib.file_digest(stream,'sha256').hexdigest()
+          pathlib.Path('candidate/release.json').write_text(json.dumps({'tag_name':'v0.8.24','draft':False,'prerelease':False,'assets':[{'name':p.name,'state':'uploaded','size':p.stat().st_size,'digest':'sha256:'+digest,'browser_download_url':'https://github.com/Reblebro/-Scale/releases/download/v0.8.24/'+p.name}]}))
+          PY
+          python3 tests/stable_immersion_acceptance.py --old historical/Scale-v0.8.21-Linux-x64.zip --old-metadata historical/release.json --new candidate/Scale-v0.8.24-Linux-x64.zip --new-metadata candidate/release.json
+  windows-update:
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: immersion-windows-candidate
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: immersion-windows-recovery
+          path: candidate
+      - name: Verify actual old stable to new stable package using repaired updater
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force historical | Out-Null
+          gh release download v0.8.21 --pattern 'Scale-v0.8.21-Windows-x64.zip' --dir historical
+          if ($LASTEXITCODE -ne 0) { throw 'Missing historical release' }
+          gh api repos/Reblebro/-Scale/releases/tags/v0.8.21 > historical/v0.8.21.json
+          if ($LASTEXITCODE -ne 0) { throw 'Missing historical metadata' }
+          $zip=Get-Item -LiteralPath candidate/Scale-v0.8.24-Windows-x64.zip
+          $sha=(Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          @{tag_name='v0.8.24';draft=$false;prerelease=$false;assets=@(@{
+            name=$zip.Name;size=$zip.Length;state='uploaded';digest="sha256:$sha";
+            browser_download_url="https://github.com/Reblebro/-Scale/releases/download/v0.8.24/$($zip.Name)"
+          })} | ConvertTo-Json -Depth 5 | Set-Content candidate/v0.8.24.json -Encoding utf8
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/stable_immersion_acceptance_windows.ps1 -OldTag v0.8.21 -NewTag v0.8.24 -Mode recovery -RecoveryBundle candidate/Scale-Continuum-Recovery-Windows.zip -OldZip historical/Scale-v0.8.21-Windows-x64.zip -OldMetadata historical/v0.8.21.json -NewZip candidate/Scale-v0.8.24-Windows-x64.zip -NewMetadata candidate/v0.8.24.json
+          if ($LASTEXITCODE -ne 0) { throw 'Stable Windows update acceptance failed' }
