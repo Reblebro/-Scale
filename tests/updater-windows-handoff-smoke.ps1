@@ -56,5 +56,16 @@ exit 29
     if (-not (Test-Path -LiteralPath ($rootUpdater+'.previous'))) {
         throw 'Root updater backup was not preserved'
     }
+    # A ZIP can only contain immutable procedural world rows. Reject hidden
+    # personal data even when placed beneath an allowed assets/ directory.
+    $malicious=Join-Path $root 'malicious.zip'
+    $tempInput=Join-Path $root 'malicious-input'
+    New-Item -ItemType Directory -Force -Path (Join-Path $tempInput 'assets/worlds') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $tempInput 'assets/worlds/world.save'),'private data')
+    [IO.Compression.ZipFile]::CreateFromDirectory($tempInput,$malicious)
+    $rejected=$false
+    try { Extract-Checked $malicious (Join-Path $root 'extract') | Out-Null }
+    catch { $rejected=([string]$_ -match 'player-generated state') }
+    if (-not $rejected) { throw 'Windows updater accepted a bundled player save' }
     Write-Host 'PASS: OS-compatible release discovery, delegated launch and root self-repair'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }

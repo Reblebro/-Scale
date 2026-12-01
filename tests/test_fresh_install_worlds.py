@@ -38,6 +38,16 @@ class FreshInstallWorldTests(unittest.TestCase):
                     package_release.build(self.source([name]),self.root/'release.zip',
                                           'windows','v0.8.24','update',False)
 
+    def test_linux_updater_rejects_hidden_saved_world(self):
+        from updater import scale_update
+        with self.assertRaisesRegex(scale_update.UpdateError, 'player-generated'):
+            scale_update.valid_parts('assets/worlds/1/world.save')
+
+    def test_release_gate_rejects_hidden_saved_world(self):
+        import release_gate
+        with self.assertRaisesRegex(release_gate.ReleaseGateError, 'player-generated'):
+            release_gate.valid_parts('assets/profiles/player.json')
+
     def test_reject_world_saves_and_profiles(self):
         for name in ('world/world.save','worlds/1/world.save',
                      'campaigns/0.6.0/world.save','name.txt',

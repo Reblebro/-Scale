@@ -215,6 +215,19 @@ function Extract-Checked([string]$zipPath, [string]$target) {
                 ($segments | Where-Object { $_ -eq '..' -or $_ -eq '.' -or $_ -eq '' -or $_.EndsWith('.') -or $_.EndsWith(' ') })) {
                 throw "Unsafe archive path: $name"
             }
+            # No personal worlds, inventory, settings, or controller profiles
+            # may be smuggled into an otherwise legal assets/ subdirectory.
+            $privateNames=@('world.save','world.save.lock','worlds','campaigns',
+                'savegames','saves','profiles','playerdata','player.json',
+                'inventory.json','graphics.txt','controls','controls.gamepad',
+                'seed.txt','name.txt','.scale-updates')
+            if ($segments.Count -gt 1) {
+                foreach ($part in $segments[1..($segments.Count-1)]) {
+                    if ($part -in $privateNames) {
+                        throw "Release contains player-generated state: $name"
+                    }
+                }
+            }
             $first = $segments[0]
             $allowRoot = @('!Scale.exe','scale-frontier','SDL2.dll','SDL2-LICENSE.txt','README.txt','README.md','scale-update.json','Play-!Scale.sh','Play-!Scale.cmd','UPDATER-README.txt','Start Here.txt','Recover-!Scale.cmd')
             if (($first -notin @('world','assets','updater')) -and ($segments.Count -ne 1 -or $first -notin $allowRoot)) {
