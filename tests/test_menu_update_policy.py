@@ -10,28 +10,34 @@ import scale_update as updater
 
 
 class MenuUpdatePolicy(unittest.TestCase):
-    def test_menu_check_overrides_hourly_cache_not_quarantine(self):
+    def test_restart_and_menu_checks_are_fast_but_cached(self):
         with tempfile.TemporaryDirectory(prefix="scale-menu-check-") as folder:
             root = Path(folder)
             (root / "scale-frontier").write_bytes(b"working game")
             state = root / ".scale-updates"
             state.mkdir()
             last = state / "last-check.txt"
-            last.write_text(str(time.time() - 900))
+            last.write_text(str(time.time() - 25))
             calls = []
 
             def release():
                 calls.append("read release")
                 return {"tag_name": "v0.7.20", "prerelease": False, "draft": False, "assets": []}
 
-            # Normal background polling honors the 1-hour cache.
+            # Recent launches still share a short, bounded network cache.
             self.assertEqual(updater.update(root, "linux", get=release), "check-cached")
             self.assertEqual(len(calls), 0)
-            # Entering the menu asks again (10-minute network-protection floor).
-            self.assertEqual(updater.update(root, "linux", get=release, menu_check=True), "no-compatible-asset")
+            # A new launch refreshes after 45 seconds.
+            last.write_text(str(time.time() - 55))
+            self.assertEqual(updater.update(root, "linux", get=release), "no-compatible-asset")
             self.assertEqual(len(calls), 1)
+            # Re-entering the menu immediately must not hammer GitHub.
             self.assertEqual(updater.update(root, "linux", get=release, menu_check=True), "check-cached")
             self.assertEqual(len(calls), 1)
+            # A later return to the menu checks again after 90 seconds.
+            last.write_text(str(time.time() - 95))
+            self.assertEqual(updater.update(root, "linux", get=release, menu_check=True), "no-compatible-asset")
+            self.assertEqual(len(calls), 2)
             self.assertFalse((state / "current.txt").exists())
             self.assertFalse((state / "pending.txt").exists())
 
