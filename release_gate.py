@@ -111,6 +111,8 @@ def inspect(path: Path, tag: str, platform: str, *, verify_linux_binary=True,
                 raise ReleaseGateError('ZIP manifest does not match the requested tag')
             if manifest.get('world') not in ('bundled', 'inherit'):
                 raise ReleaseGateError('Unsupported world data mode')
+            if manifest.get('channel','stable') not in ('stable','preview'):
+                raise ReleaseGateError('Unknown release channel')
             rows = [name for name in records if name.startswith('world/') and not records[name].is_dir()]
             if manifest['world'] == 'inherit':
                 if rows or manifest.get('world_format') != 'terrain-rows-v1':

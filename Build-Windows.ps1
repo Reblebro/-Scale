@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory=$true)][string]$LinuxZip,
     [string]$OutputDirectory = (Join-Path $PWD 'release-v0.8.23-candidate'),
     [string]$WorldReferenceZip = '',
+    [ValidateSet('stable','preview')][string]$Channel = 'stable',
     [switch]$RunDirectXValidation
 )
 $ErrorActionPreference = 'Stop'
@@ -67,13 +68,13 @@ try {
     $raw = Join-Path $work 'game-unwrapped.zip'
     Compress-Archive -Path (Join-Path $package '*') -DestinationPath $raw -Force
     $full = Join-Path $OutputDirectory "Scale-$Release-Windows-x64.zip"
-    & $python.Source (Join-Path $PSScriptRoot 'package_release.py') --input $raw --output $full --platform windows --version $Release --kind bootstrap
+    & $python.Source (Join-Path $PSScriptRoot 'package_release.py') --input $raw --output $full --platform windows --version $Release --kind bootstrap --channel $Channel
     if ($LASTEXITCODE -ne 0) { throw 'Full GitHub release packaging failed.' }
     # A compact inherited-world asset is only allowed when the supplied baseline
     # proves identical terrain rows. Otherwise, the full ZIP is the update asset.
     if ($WorldReferenceZip) {
         $small = Join-Path $OutputDirectory "Scale-$Release-Windows-x64-update.zip"
-        & $python.Source (Join-Path $PSScriptRoot 'package_release.py') --input $raw --output $small --platform windows --version $Release --kind update --reuse-world --world-reference $WorldReferenceZip
+        & $python.Source (Join-Path $PSScriptRoot 'package_release.py') --input $raw --output $small --platform windows --version $Release --kind update --channel $Channel --reuse-world --world-reference $WorldReferenceZip
         if ($LASTEXITCODE -ne 0) { throw 'Small update failed terrain equality check; do not publish it.' }
     }
     Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.zip' |

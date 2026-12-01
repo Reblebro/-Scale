@@ -194,6 +194,8 @@ def inspect_zip(archive: Path, platform: str, expected_tag: str | None) -> str:
         manifest = json.loads(z.read('scale-update.json'))
         if not isinstance(manifest, dict) or manifest.get('schema') != 1 or manifest.get('world') != 'bundled':
             raise InstallError('Steam installer requires a complete bundled-world release')
+        if manifest.get('channel','stable') != 'stable':
+            raise InstallError('Public Steam installer cannot load preview-channel packages')
         tag = manifest.get('version', '')
         if not isinstance(tag, str) or not TAG.fullmatch(tag) or (expected_tag and tag != expected_tag):
             raise InstallError('Release manifest version disagrees with GitHub')

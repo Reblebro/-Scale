@@ -667,6 +667,7 @@ void WorldPicker::update(double dt){
                 else if(result.starts_with("installed v"))updaterDisplay="UPDATE VERIFIED  /  "+result.substr(10);
                 else if(result.starts_with("rolled-back v"))updaterDisplay="UPDATE ROLLED BACK  /  "+result.substr(12);
                 else if(result=="up-to-date")updaterDisplay="UPDATE  /  CURRENT STABLE";
+                else if(result=="up-to-date-preview")updaterDisplay="UPDATE  /  CURRENT PREVIEW";
                 else if(result=="offline")updaterDisplay="UPDATE  /  GITHUB OFFLINE";
                 else if(result=="update-failed" || result=="activation-failed")updaterDisplay="UPDATE  /  FAILED SAFELY";
                 else if(result=="no-compatible-asset")updaterDisplay="UPDATE  /  NO COMPATIBLE ASSET";

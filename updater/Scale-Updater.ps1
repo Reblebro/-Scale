@@ -20,6 +20,7 @@ $State = Join-Path $Root '.scale-updates'
 $Versions = Join-Path $State 'versions'
 $Pointer = Join-Path $State 'current.txt'
 $Api = 'https://api.github.com/repos/Reblebro/-Scale/releases/latest'
+$PreviewApi = 'https://api.github.com/repos/Reblebro/-Scale/releases?per_page=20'
 
 function Parse-Version([string]$s) {
     if ($s -notmatch '^v?(\d+)\.(\d+)\.(\d+)$') { throw "Invalid version: $s" }
@@ -53,6 +54,18 @@ function Current-Game {
         } catch { try { Log-Update 'Ignored invalid current-version pointer' } catch { } }
     }
     return @{ Directory=$existing; Version=$ver }
+}
+function Update-Channel {
+    $active=Current-Game
+    foreach ($folder in @($Root,$active.Directory)) {
+        $manifest=Join-Path $folder 'scale-update.json'
+        if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { continue }
+        try {
+            $metadata=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+            if ($metadata.schema -eq 1 -and $metadata.channel -ceq 'preview') { return 'preview' }
+        } catch { }
+    }
+    return 'stable'
 }
 function Log-Update([string]$message) {
     [IO.Directory]::CreateDirectory($State) | Out-Null
@@ -332,7 +345,12 @@ function Check-Update {
             [double]$ts = 0
             if ([double]::TryParse(([IO.File]::ReadAllText($last)), [ref]$ts)) {
                 $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $ts
-                if ($age -ge 0 -and $age -lt $(if ($MenuCheck) { 600 } else { 3600 })) { return 'check-cached' }
+                $ttl = if ((Update-Channel) -eq 'preview') {
+                    if ($MenuCheck) { 15 } else { 60 }
+                } else {
+                    if ($MenuCheck) { 600 } else { 3600 }
+                }
+                if ($age -ge 0 -and $age -lt $ttl) { return 'check-cached' }
             }
         }
         $retry = Get-Retry-State
@@ -340,15 +358,43 @@ function Check-Update {
             return 'retry-backoff'
         }
         Set-UpdateStatus 'checking'
+        $channel=Update-Channel
         try {
-            $release = Invoke-RestMethod -Uri $Api -Headers @{'User-Agent'='Scale-Standalone-Updater/1.1';'Accept'='application/vnd.github+json'} -TimeoutSec 8
+            $endpoint=if ($channel -eq 'preview') { $PreviewApi } else { $Api }
+            $release = Invoke-RestMethod -Uri $endpoint -Headers @{'User-Agent'='Scale-Standalone-Updater/1.1';'Accept'='application/vnd.github+json'} -TimeoutSec 8
         } catch {
             Register-UpdateFailure $_.Exception
             Log-Update "GitHub unavailable: $($_.Exception.Message)"
             Set-UpdateStatus 'offline'
             return 'offline'
         }
-        if ($release.draft -or $release.prerelease) { Clear-Retry-State; return 'no-stable-release' }
+        if ($channel -eq 'preview') {
+            # Preview is opt-in. Highest compatible semantic version wins,
+            # independent of the order returned by the GitHub releases API.
+            $candidates=@()
+            foreach ($entry in @($release)) {
+                if (-not $entry -or $entry.draft) { continue }
+                try { $v=Parse-Version ([string]$entry.tag_name) } catch { continue }
+                $tagName='v'+$v.ToString(3)
+                $names=@("Scale-$tagName-Windows-x64-update.zip",
+                         "Scale-$tagName-Windows-x64.zip",
+                         "!Scale-$tagName-Windows-x64-update.zip",
+                         "!Scale-$tagName-Windows-x64.zip")
+                $matches=@($entry.assets | Where-Object { $_.name -in $names -and $_.state -eq 'uploaded' })
+                if ($matches.Count -gt 0) { $candidates+=@{ Version=$v; Release=$entry } }
+            }
+            if ($candidates.Count -eq 0) {
+                Clear-Retry-State
+                Set-UpdateStatus 'no-compatible-asset'
+                return 'no-compatible-asset'
+            }
+            $release=($candidates | Sort-Object Version -Descending | Select-Object -First 1).Release
+        }
+        if ($channel -ne 'preview' -and ($release.draft -or $release.prerelease)) {
+            Clear-Retry-State
+            return 'no-stable-release'
+        }
+        if ($release.draft) { return 'no-stable-release' }
         $latest = Parse-Version $release.tag_name
         $current = Current-Game
         # Protect local v0.8.xx source builds even without a manifest or an
@@ -368,8 +414,9 @@ function Check-Update {
         if ($latest -le $current.Version) {
             [IO.File]::WriteAllText($last, [string]$now)
             Clear-Retry-State
-            Set-UpdateStatus 'up-to-date'
-            return 'up-to-date'
+            $resultStatus=if ($channel -eq 'preview') { 'up-to-date-preview' } else { 'up-to-date' }
+            Set-UpdateStatus $resultStatus
+            return $resultStatus
         }
         $tag = "v$($latest.Major).$($latest.Minor).$($latest.Build)"
         $blocked = Join-Path $State 'blocked.txt'
