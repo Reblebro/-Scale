@@ -1844,16 +1844,18 @@ void Game::flashLight(std::array<Light,8>& lights) const{
         Vec point;
         Color color;
         float strength=0;
-        if(bolt.age>=0 && bolt.age<.039){
-            point=bolt.from+unit(bolt.to-bolt.from)*(.90*bolt.scale);
-            color={.78f,.83f,1.0f};
-            strength=float(1.9*(1-bolt.age/.039));
-        }else if(bolt.impact!=pulsefx::Impact::None){
+        if(bolt.impact!=pulsefx::Impact::None && bolt.age>=bolt.flight){
+            // Nearby collisions take priority over muzzle illumination: a
+            // fast 2-meter hit must not appear after the gun has stopped.
             const double glow=pulsefx::glow(bolt.age,bolt.flight);
             if(glow<=0)continue;
             point=bolt.to+bolt.normal*(.065*bolt.scale);
             color=pulsefx::tint(bolt.impact,bolt.surface);
             strength=float((bolt.absorbed?2.5:1.45)*glow);
+        }else if(bolt.age>=0 && bolt.age<.039){
+            point=bolt.from+unit(bolt.to-bolt.from)*(.90*bolt.scale);
+            color={.78f,.83f,1.0f};
+            strength=float(1.9*(1-bolt.age/.039));
         }
         if(strength<=0)continue;
         auto slot=std::find_if(lights.begin(),lights.end(),[](const Light& light){return light.strength<=0;});
