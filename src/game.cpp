@@ -5473,15 +5473,20 @@ void Game::verifyHorror(const std::filesystem::path& path){
     check(std::accumulate(bag.begin(),bag.end(),std::int64_t{})-std::accumulate(before.begin(),before.end(),std::int64_t{})==FullBlock,"Witness reward was not exactly one resource");
     auto& impact=bolts[(nextBolt+bolts.size()-1)%bolts.size()];
     check(impact.absorbed && witness.feet==position && health==hp,"Shot harmed or moved the Witness or player");
+    check(impact.impact==pulsefx::Impact::Witness,"Witness collision did not create its distinct visual impact");
     impact.age=.10;std::array<Light,8> lights{};flashLight(lights);
     check(lights[0].strength>0,"No impact light during the flash");
     impact.age=.21;lights={};flashLight(lights);check(lights[0].strength==0,"Impact light persisted");
     const auto afterHit=bag;
     for(int x=-2;x<=2;x++)for(int y=86;y<=90;y++)world.apply({0,{x,y,3},Stone});
     fire();check(!bolts[(nextBolt+bolts.size()-1)%bolts.size()].absorbed && bag[PulseRounds]==afterHit[PulseRounds]-FullBlock,"Blocked shot awarded a refund");
+    check(bolts[(nextBolt+bolts.size()-1)%bolts.size()].impact==pulsefx::Impact::Terrain,
+          "Terrain-blocked round did not produce a terrain impact");
     check(std::accumulate(afterHit.begin(),afterHit.end(),std::int64_t{})-std::accumulate(bag.begin(),bag.end(),std::int64_t{})==FullBlock,"Blocked shot awarded resources");
     for(int x=-2;x<=2;x++)for(int y=86;y<=90;y++)world.apply({0,{x,y,3},Air});
     pitch=1.54;const auto miss=bag[PulseRounds];fire();check(bag[PulseRounds]==miss-FullBlock,"Missed shot refunded");
+    check(bolts[(nextBolt+bolts.size()-1)%bolts.size()].impact==pulsefx::Impact::None,
+          "An empty-air miss generated a false collision effect");
     for(auto& shot:bolts)shot.age=1;
     armed=false;aimAt(witness.feet+Vec{0,1.5,0});
     // Place one real living surface resident in reach. The normal game AI,
