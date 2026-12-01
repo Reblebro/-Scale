@@ -1,0 +1,126 @@
+name: Continuum native playability witnesses
+on:
+  push:
+    branches:
+      - qa/continuum-playability-witness
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  historical-save:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native Mesa and Xvfb prerequisites
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+      - name: Obtain actual published v0.8.23 Linux archive and metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p historical
+          gh release download v0.8.23 --pattern 'Scale-v0.8.23-Linux-x64.zip' --dir historical
+          gh api repos/Reblebro/-Scale/releases/tags/v0.8.23 > historical/release.json
+      - name: Capture and independently load genuine game-written mined save
+        run: |
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 tests/continuum_playability.py capture \
+            --old historical/Scale-v0.8.23-Linux-x64.zip --old-metadata historical/release.json --output witness
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: continuum-historical-native-save-witness
+          path: witness/
+          if-no-files-found: error
+          retention-days: 14
+  exact-linux-playability:
+    needs: historical-save
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: continuum-historical-native-save-witness
+          path: witness
+      - name: Install Mesa, X11 input and screenshot tools
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri openbox xdotool wmctrl imagemagick
+      - name: Retrieve exact candidate build and actual historical package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=46594671865
+          expected=f355ee5ecdffd1b4cd142265c3919753831fe3d8
+          test "$(gh api repos/Reblebro/-Scale/actions/runs/$run --jq .head_sha)" = "$expected"
+          mkdir -p candidate historical
+          # Wait only for the already running exact-head CI artifact, never
+          # silently substitute an older executable. This job has a hard limit.
+          found=0
+          for i in $(seq 1 30); do
+            if gh run download "$run" --name scale-linux-v0.8.24-preview-candidate --dir candidate; then found=1; break; fi
+            sleep 20
+          done
+          test "$found" = 1
+          gh release download v0.8.23 --pattern 'Scale-v0.8.23-Linux-x64.zip' --dir historical
+      - name: Actual preview transaction, rollback, native load/save and fresh picker
+        run: |
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s '-screen 0 1280x720x24' sh -c '
+            openbox >/tmp/continuum-openbox.log 2>&1 &
+            python3 tests/continuum_playability.py candidate \
+              --old historical/Scale-v0.8.23-Linux-x64.zip \
+              --new candidate/Scale-v0.8.24-Linux-x64.zip \
+              --fixture witness/world.save --source f355ee5ecdffd1b4cd142265c3919753831fe3d8 --output migration
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: continuum-linux-migration-witness
+          path: migration/
+          if-no-files-found: warn
+          retention-days: 14
+  exact-windows-candidate:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download exact cumulative Windows candidate and published old archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $run=46594671865
+          $expected='f355ee5ecdffd1b4cd142265c3919753831fe3d8'
+          $sha=gh api "repos/Reblebro/-Scale/actions/runs/$run" --jq .head_sha
+          if ($LASTEXITCODE -ne 0 -or $sha -cne $expected) { throw 'Wrong exact candidate run' }
+          New-Item -ItemType Directory -Force historical | Out-Null
+          $found=$false
+          for ($i=0;$i -lt 60;$i++) {
+            gh run download $run --name scale-windows-v0.8.24-preview-candidate --dir historical
+            if ($LASTEXITCODE -eq 0) { $found=$true;break }
+            Start-Sleep -Seconds 20
+          }
+          if (-not $found) { throw 'Exact native Windows package unavailable' }
+          gh release download v0.8.23 --pattern 'Scale-v0.8.23-Windows-x64.zip' --dir historical
+          if ($LASTEXITCODE -ne 0) { throw 'Historical Windows package unavailable' }
+          gh api repos/Reblebro/-Scale/releases/tags/v0.8.23 > historical/v0.8.23.json
+          if ($LASTEXITCODE -ne 0) { throw 'Historical metadata unavailable' }
+          $zip=Get-Item -LiteralPath historical/Scale-v0.8.24-Windows-x64.zip
+          $sha=(Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          @{tag_name='v0.8.24';draft=$false;prerelease=$true;assets=@(@{
+            name=$zip.Name;size=$zip.Length;state='uploaded';digest="sha256:$sha";
+            browser_download_url="https://github.com/Reblebro/-Scale/releases/download/v0.8.24/$($zip.Name)"
+          })} | ConvertTo-Json -Depth 5 | Set-Content historical/v0.8.24.json -Encoding utf8
+          python release_gate.py $zip.FullName --tag v0.8.24 --platform windows
+          if ($LASTEXITCODE -ne 0) { throw 'Exact candidate package gate failed' }
+      - name: Native Windows exact-candidate transaction (synthetic preview metadata)
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/historical_release_acceptance_windows.ps1 -OldTag v0.8.23 -NewTag v0.8.24 -Mode preview -OldZip historical/Scale-v0.8.23-Windows-x64.zip -OldMetadata historical/v0.8.23.json -NewZip historical/Scale-v0.8.24-Windows-x64.zip -NewMetadata historical/v0.8.24.json
+          if ($LASTEXITCODE -ne 0) { throw 'Exact candidate transaction failed' }
