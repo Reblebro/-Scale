@@ -1,0 +1,24 @@
+name: Immersion world continuity
+on:
+  push:
+    branches: [feature/immersion-world-continuity]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  slope-diagnosis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect original failed native slope at every tier
+        run: |
+          c++ -std=c++20 -O2 -pthread tests/immersion-slope-diagnosis.cpp src/world.cpp src/settlement.cpp -o /tmp/immersion-slope
+          /tmp/immersion-slope | tee immersion-slope.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: immersion-slope-diagnosis
+          path: immersion-slope.log
