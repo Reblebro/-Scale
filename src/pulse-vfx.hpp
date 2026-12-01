@@ -3,6 +3,7 @@
 // existing gameplay ray and target decision. This module never damages matter,
 // applies impulses, grants ammo or changes collision/weapon range.
 #include "render.hpp"
+#include "world.hpp" // Lamp and terrain material IDs
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
