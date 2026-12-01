@@ -1,0 +1,91 @@
+name: Terra frozen witness diagnosis
+on:
+  push:
+    branches: [qa/terra-continuous-world]
+    paths: ['tests/terra-witness-support.cpp']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  frozen-and-symbolized:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+      - name: Retrieve exact failing package and verify digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/Reblebro/-Scale/actions/runs/46731839589 --jq .head_sha)" = 68dd185d6f5bc377f6c0a56f901424556175de3a
+          gh run download 46731839589 --name immersion-linux-candidate --dir exact
+          echo '17fda234cf28a311ca9ad29158f1828b6284de881d6b4290222ed8fb696d875e  exact/Scale-v0.8.24-Linux-x64.zip' | sha256sum -c -
+          unzip -q exact/Scale-v0.8.24-Linux-x64.zip -d exact/game
+          chmod +x exact/game/scale-frontier
+      - name: Reproduce immutable packaged gameplay failure
+        run: |
+          set -euo pipefail
+          mkdir -p witness frozen/{data,config,cache,tmp}
+          export XDG_DATA_HOME="$PWD/frozen/data" XDG_CONFIG_HOME="$PWD/frozen/config" XDG_CACHE_HOME="$PWD/frozen/cache" TMPDIR="$PWD/frozen/tmp" SCALE_DISABLE_UPDATE_CHECKS=1 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
+          cd exact/game
+          set +e
+          timeout 600 xvfb-run -a ./scale-frontier --software --play-test > ../../witness/frozen.log 2>&1
+          code=$?
+          set -e
+          cat ../../witness/frozen.log
+          test "$code" -eq 1
+          grep -F 'unsupported witness starts falling' ../../witness/frozen.log
+      - name: Build symbolized trace from exact source plus diagnostic only
+        run: |
+          sed 's/-pthread -O2/-pthread -O2 -g/' build.sh > terra-build.sh
+          bash terra-build.sh
+          cp scale-frontier exact/game/scale-frontier
+          sha256sum scale-frontier > witness/trace-binary.txt
+      - name: Full native diagnostic with no altered assertion
+        run: |
+          set -euo pipefail
+          mkdir -p traced/{data,config,cache,tmp}
+          export XDG_DATA_HOME="$PWD/traced/data" XDG_CONFIG_HOME="$PWD/traced/config" XDG_CACHE_HOME="$PWD/traced/cache" TMPDIR="$PWD/traced/tmp" SCALE_DISABLE_UPDATE_CHECKS=1 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
+          cd exact/game
+          set +e
+          timeout 600 xvfb-run -a ./scale-frontier --software --play-test > ../../witness/trace.log 2>&1
+          code=$?
+          set -e
+          cat ../../witness/trace.log
+          test "$code" -eq 1
+          grep -F 'unsupported witness starts falling' ../../witness/trace.log
+          grep -F 'TERRA before' ../../witness/trace.log
+          grep -F 'TERRA after' ../../witness/trace.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: terra-frozen-and-symbolized
+          path: witness/
+  contact-diagnosis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Compare identical seeded fixture and support controls
+        run: |
+          set -euo pipefail
+          mkdir -p witness
+          git show f355ee5ecdffd1b4cd142265c3919753831fe3d8:src/world.cpp > /tmp/terra-old-world.cpp
+          flags="-std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc"
+          c++ $flags tests/terra-witness-support.cpp /tmp/terra-old-world.cpp -o /tmp/terra-old
+          c++ $flags tests/terra-witness-support.cpp src/world.cpp -o /tmp/terra-new
+          /tmp/terra-old | tee witness/old.txt
+          /tmp/terra-new | tee witness/new.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: terra-support-contacts
+          path: witness/

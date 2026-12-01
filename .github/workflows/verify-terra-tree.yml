@@ -1,0 +1,23 @@
+name: Terra forest exact ownership
+on:
+  push:
+    branches: [feature/terra-tree-ownership]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tree-contact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native mesh build prerequisites
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Native seeded forest geometry and exact ownership
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/terra-tree-ownership.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/tree
+          /tmp/tree
+          c++ -std=c++20 -O1 -fsyntax-only -Isrc src/game.cpp

@@ -2225,7 +2225,8 @@ void Game::drawField(){
         // Keep the existing single rebuild/frame budget. Construction
         // batches cannot trigger a rebuild on every voxel. The exact
         // revision is consumed only after an actual mesh upload.
-        const bool exactDue=exactEdited && now-mesh.lastTerrainUpload>=
+        const bool treeEdited=mesh.treeReady && mesh.treeVersion!=world.treeVersion(tile);
+        const bool exactDue=(exactEdited || treeEdited) && now-mesh.lastTerrainUpload>=
             std::chrono::milliseconds(localPlayer?32:180);
         const bool remake=mesh.depth<0 || edited || exactDue ||
             (!outer && (mesh.proxyOnly || depth+4<mesh.depth));
@@ -4196,7 +4197,54 @@ void Game::verifyModern(const std::filesystem::path& data){
     for(int x=47;x<=52;x++)for(int z=86;z<=90;z++)world.apply({0,{x,60,z},Stone});
     witness={};witness.family=family;witness.level=level;witness.active=true;
     witness.feet={49.5,64,88.5};
+    // Frozen failing fixture: log actual geometry before making any correction.
+    const auto terraTrace=[&](const char* stage){
+        const double width=4.15*body();
+        const auto box=World::playerBox(witness.feet,width,2.25/4.15);
+        const auto tile=parent(floorCell(witness.feet),32);
+        std::cerr<<"TERRA "<<stage<<" seed="<<*world.seed<<" feet="<<witness.feet.x<<","<<witness.feet.y<<","<<witness.feet.z
+            <<" scale="<<body()<<" witnessScale="<<witness.scale<<" dt="<<1.0/60<<" fallSpeed="<<witness.fallSpeed
+            <<" falling="<<witness.falling<<" active="<<witness.active<<" climbing="<<witness.climbing
+            <<" groundedPose="<<witness.groundedPose<<" health="<<witnessHealth<<" capture="<<wantsCapture()
+            <<" hull="<<box.lo.x<<","<<box.lo.y<<","<<box.lo.z<<" -> "<<box.hi.x<<","<<box.hi.y<<","<<box.hi.z
+            <<" overlap="<<overlapsField(witness.feet,width,2.25/4.15)
+            <<" sweep="<<sweepField(witness.feet,width,1,-19.0/7200*body(),2.25/4.15)
+            <<" worldRevision="<<world.revision()<<" macro="<<world.meshVersion(tile)<<" exact="<<world.exactMeshVersion(tile)<<"\n";
+        world.visitMatter(box,[&](Leaf leaf){
+            std::cerr<<"TERRA hull leaf "<<leaf.position.x<<","<<leaf.position.y<<","<<leaf.position.z
+                <<" tier="<<leaf.level<<" id="<<materialName(leaf.material)
+                <<" roof="<<bool(world.leafRoof(leaf))<<" shaped="<<bool(world.shapedPiece(leaf))
+                <<" edited="<<world.altered(parent(leaf.position,subdivisions(leaf.level)))<<"\n";
+            return true;
+        });
+        for(double dx:{-.9,0.,.9})for(double dz:{-.9,0.,.9}){
+            const auto hit=world.ray(witness.feet+Vec{dx*body(),.01*body(),dz*body()},{0,-1,0},0,6*body());
+            std::cerr<<"TERRA support "<<dx<<","<<dz<<" "<<(hit?materialName(hit->id):"miss")
+                <<" distance="<<(hit?hit->distance:-1)<<"\n";
+        }
+    };
+    terraTrace("original occupied fixture");
+    check(overlapsField(witness.feet,4.15,2.25/4.15) &&
+          sweepField(witness.feet,4.15,1,-.002,2.25/4.15)==0,
+          "the original falling fixture intersects generated forest matter");
+    // The prior authored fixtures were open air before the tall seeded forest.
+    // Construct the controlled air volume explicitly, in this temporary
+    // acceptance world only. Never remove these trees in the live generator.
+    const auto clearTestVolume=[&](Cell lo,Cell hi){
+        for(int z=lo.z;z<=hi.z;++z)for(int x=lo.x;x<=hi.x;++x)
+            for(int y=lo.y;y<=hi.y;++y)
+                if(world.sample(0,{x,y,z}).amount)world.apply({0,{x,y,z},Air});
+    };
+    clearTestVolume({38,61,84},{54,70,93});
+    for(int x=47;x<=52;x++)for(int z=86;z<=90;z++)
+        world.apply({0,{x,60,z},Stone,{},true});
+    check(!overlapsField(witness.feet,4.15,5./4.15),
+          "falling witness starts with clear standing hull");
+    check(std::abs(sweepField(witness.feet,4.15,1,-.002,2.25/4.15)+.002)<1e-10,
+          "unsupported witness has no immediate downward obstruction");
+    terraTrace("clear before");
     updateWitness(1.0/60);
+    terraTrace("clear after");
     check(witness.falling && witness.feet.y<64,"unsupported witness starts falling");
     for(int i=0;i<90;i++)updateWitness(1.0/60);
     check(!witness.falling && std::abs(witness.feet.y-61)<0.0001,
@@ -4204,9 +4252,12 @@ void Game::verifyModern(const std::filesystem::path& data){
 
     feet={99.5,59.001,97.5};yaw=-Pi/2;
     world.stream(floorCell(feet),2);
+    // Explicit authored corridor, rather than assuming the modern canopy
+    // leaves the old fixed low-ceiling navigation fixture empty.
+    clearTestVolume({97,59,86},{138,66,106});
     for(int x=103;x<=136;x++)for(int z=88;z<=104;z++){
-        world.apply({0,{x,58,z},Stone});
-        world.apply({0,{x,62,z},Stone});
+        world.apply({0,{x,58,z},Stone,{},true});
+        world.apply({0,{x,62,z},Stone,{},true});
     }
     witness.feet={132.5,59.001,97.5};witness.heading=-Pi/2;
     double distanceWalked=0;
@@ -4229,11 +4280,12 @@ void Game::verifyModern(const std::filesystem::path& data){
     // Start against it and require a continuous route past one of its ends.
     feet={108.5,58.001,135.5};yaw=Pi/2;pitch=0;
     world.stream(floorCell(feet),2);
+    clearTestVolume({70,58,124},{110,66,148});
     for(int x=72;x<=91;x++)for(int z=126;z<=146;z++){
-        world.apply({0,{x,57,z},Stone});
-        world.apply({0,{x,61,z},Stone});
+        world.apply({0,{x,57,z},Stone,{},true});
+        world.apply({0,{x,61,z},Stone,{},true});
         if(x==79 && z>=132 && z<=139)
-            for(int y=58;y<=60;y++)world.apply({0,{x,y,z},Stone});
+            for(int y=58;y<=60;y++)world.apply({0,{x,y,z},Stone,{},true});
     }
     double longestPause=0;
     for(int hz:{30,60,120}){
@@ -4259,7 +4311,40 @@ void Game::verifyModern(const std::filesystem::path& data){
     feet={97,60.0,94.5};
     for(int x=95;x<101;x++)for(int z=93;z<=95;z++)world.apply({0,{x,58,z},Dirt});
     const Vec bed{96.95,59,94.5},pile{98.5,59,94.5};
-    bag[Dirt]=0;selectMaterial(Dirt);aim(bed);button(1);
+    bag[Dirt]=0;selectMaterial(Dirt);aim(bed);
+    // Record real target/material and obstruction at the failed scoop
+    // coordinates. Correct only independently demonstrated canopy intrusion.
+    const auto scoopTrace=[&](const char* phase){
+        const Vec eye=camera();
+        std::cerr<<"TERRA scoop "<<phase<<" feet="<<feet.x<<","<<feet.y<<","<<feet.z
+            <<" eye="<<eye.x<<","<<eye.y<<","<<eye.z<<" tier="<<precision
+            <<" capture="<<wantsCapture()<<" armed="<<armed<<" overlap="<<overlapsField(feet,body())
+            <<" target="<<(target?materialName(target->id):"miss")
+            <<" distance="<<(target?target->distance:-1)<<" dirt="<<bag[Dirt]
+            <<" revision="<<world.revision()<<" status="<<status<<"\n";
+    };
+    scoopTrace("original");
+    const bool forestObstruction=target && (target->id==Timber || target->id==Leaves);
+    if(forestObstruction || overlapsField(feet,body())){
+        const auto hull=World::playerBox(feet,body(),hullHeight());
+        world.visitMatter(hull,[&](Leaf leaf){
+            std::cerr<<"TERRA scoop hull "<<leaf.position.x<<","<<leaf.position.y<<","<<leaf.position.z
+                <<" "<<materialName(leaf.material)<<"\n";return true;
+        });
+        // Test-only: restore the old open-air authored dirt-bed fixture.
+        clearTestVolume({94,59,91},{102,65,97});
+        aim(bed);
+        scoopTrace("cleared");
+    }
+    check(target && harvestMaterial(target->id)==Dirt && !overlapsField(feet,body()),
+          "dirt scoop uses unobstructed actual dirt target");
+    const auto editStart=std::chrono::steady_clock::now();
+    const auto priorEdit=world.revision();
+    button(1);
+    const auto editUs=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-editStart).count();
+    scoopTrace("after");
+    std::cerr<<"TERRA input-to-edit CPU us="<<editUs<<" revisionBefore="<<priorEdit
+        <<" revisionAfter="<<world.revision()<<"\n";
     const auto gathered=bag[Dirt];
     check(gathered==FullBlock,"primary action scoops one whole unit of dirt into inventory");
     aim(pile);button(3);
