@@ -105,8 +105,8 @@ def release_channel(root: Path, active: Path) -> str:
         try:
             if manifest.is_file() and not manifest.is_symlink():
                 data = json.loads(manifest.read_text(encoding="utf-8"))
-                if data.get("schema") == 1 and data.get("channel") == "preview":
-                    return "preview"
+                if data.get("schema") == 1 and data.get("channel") in ("stable", "preview"):
+                    return data["channel"]
         except (OSError, ValueError, UnicodeError):
             pass
     return "stable"
@@ -196,30 +196,84 @@ def _download_fingerprint(asset: dict) -> tuple[int, str]:
     return size, digest.partition(":")[2].lower()
 
 
-def _write_asset_receipt(folder: Path, tag: str, asset: dict) -> None:
+def _asset_channel(catalog, tag: str, asset: dict) -> str:
+    """Keep the selected GitHub release's channel, not the ZIP's own label."""
+    records = catalog if isinstance(catalog, list) else [catalog]
+    channels = {"preview" if release["prerelease"] else "stable"
+                for release in records if isinstance(release, dict)
+                and release.get("tag_name") == tag and release.get("draft") is False
+                and type(release.get("prerelease")) is bool
+                and asset in release.get("assets", [])}
+    if len(channels) != 1:
+        raise UpdateError("Missing or ambiguous official release channel")
+    return channels.pop()
+
+
+def _asset_receipt(tag: str, asset: dict, platform: str, channel: str) -> dict:
     size, digest = _download_fingerprint(asset)
-    receipt = {"tag": tag, "size": size, "sha256": digest,
-               "asset": asset["name"]}
+    return {"schema": 1, "tag": tag, "channel": channel,
+            "repository": f"{OWNER}/{REPO}", "platform": platform,
+            "architecture": "x64", "size": size, "sha256": digest,
+            "asset": asset["name"]}
+
+
+def _write_asset_receipt(folder: Path, tag: str, asset: dict,
+                         platform: str, channel: str) -> None:
     _atomic_state_text(folder / ".scale-asset-origin.json",
-                       json.dumps(receipt, sort_keys=True) + "\n")
+                       json.dumps(_asset_receipt(tag, asset, platform, channel),
+                                  sort_keys=True) + "\n")
 
 
-def _check_asset_receipt(folder: Path, tag: str, asset: dict) -> None:
+def _read_asset_receipt(folder: Path) -> dict | None:
     path = folder / ".scale-asset-origin.json"
-    # Pre-v0.8.5 stagers did not write this receipt. Keep those installations
-    # backward compatible, but demand agreement whenever a receipt exists.
-    if not path.exists():
-        return
-    if path.is_symlink() or not path.is_file():
+    if path.is_symlink():
         raise UpdateError("Unsafe cached asset provenance")
-    size, digest = _download_fingerprint(asset)
+    if not path.exists():
+        return None
+    if not path.is_file():
+        raise UpdateError("Unsafe cached asset provenance")
     try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (UnicodeError, ValueError, OSError) as error:
         raise UpdateError("Invalid cached asset provenance") from error
-    if saved != {"tag": tag, "size": size, "sha256": digest,
-                  "asset": asset["name"]}:
-        raise UpdateError("A GitHub asset was replaced under an existing release tag; refusing stale cached files")
+    if not isinstance(data, dict):
+        raise UpdateError("Invalid cached asset provenance")
+    return data
+
+
+def _check_asset_receipt(folder: Path, tag: str, asset: dict,
+                         platform: str, channel: str) -> bool:
+    """False means legacy cache must be downloaded and verified again."""
+    saved = _read_asset_receipt(folder)
+    if saved is None:
+        return False
+    expected = _asset_receipt(tag, asset, platform, channel)
+    if saved == expected:
+        return True
+    legacy = {key: expected[key] for key in ("tag", "size", "sha256", "asset")}
+    if saved == legacy:
+        return False
+    raise UpdateError("A GitHub asset or its release identity changed; refusing stale cached files")
+
+
+def _activation_channel(folder: Path, tag: str, platform: str) -> str | None:
+    """Offline check of a previously verified exact release receipt."""
+    saved = _read_asset_receipt(folder)
+    if saved is None or "schema" not in saved:
+        return None
+    if (saved.get("schema") != 1 or saved.get("tag") != tag
+            or saved.get("repository") != f"{OWNER}/{REPO}"
+            or saved.get("platform") != platform or saved.get("architecture") != "x64"
+            or saved.get("channel") not in ("stable", "preview")
+            or type(saved.get("size")) is not int or not 0 < saved["size"] <= MAX_ARCHIVE
+            or not isinstance(saved.get("sha256"), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", saved["sha256"])):
+        raise UpdateError("Invalid staged asset identity")
+    names = {platform_asset(version(tag), platform, suffix)
+             for suffix in ("", "-update")}
+    if saved.get("asset") not in names | {name.removeprefix("!") for name in names}:
+        raise UpdateError("Invalid staged asset name")
+    return saved["channel"]
 
 
 def _atomic_state_text(path: Path, value: str) -> None:
@@ -665,6 +719,7 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
                 # prereleases and release candidates.
                 catalog = get_catalog()
                 candidate = select_compatible_release(catalog, platform, False)
+                release = catalog
             if candidate is None:
                 last.write_text(str(now))
                 _set_retry_state(folder, None)
@@ -695,6 +750,9 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
                 update_status(root, "up-to-date-preview" if preview else "up-to-date")
                 return "up-to-date-preview" if preview else "up-to-date"
             tag = version_name(latest)
+            channel = _asset_channel(release, tag, asset)
+            if channel == "preview" and not preview:
+                raise UpdateError("Stable channel refused a prerelease")
             blocked = folder / "blocked.txt"
             if blocked.is_file() and not blocked.is_symlink() and blocked.read_text(encoding="ascii").strip() == tag:
                 update_status(root, "blocked-release")
@@ -702,7 +760,14 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
             versions = folder / "versions"
             versions.mkdir(exist_ok=True)
             new = versions / tag
-            if not new.exists():
+            legacy_cache = False
+            if new.is_symlink():
+                raise UpdateError("Unsafe cached update directory")
+            if new.exists():
+                if not new.is_dir():
+                    raise UpdateError("Unsafe cached update directory")
+                legacy_cache = not _check_asset_receipt(new, tag, asset, platform, channel)
+            if not new.exists() or legacy_cache:
                 staged = folder / ("stage-" + uuid.uuid4().hex)
                 staged.mkdir()
                 # Stable per-version partial survives restarts and can resume.
@@ -725,9 +790,19 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
                     # Bind the cached extracted tree to the exact GitHub asset
                     # that we verified. If a maintainer silently replaces the
                     # download for an existing tag, never reuse stale files.
-                    _write_asset_receipt(staged, tag, asset)
-                    # Commit only a verified version directory.
-                    staged.replace(new)
+                    _write_asset_receipt(staged, tag, asset, platform, channel)
+                    # A legacy cache is not proof of official channel. Preserve
+                    # it until the freshly verified replacement is complete.
+                    if legacy_cache:
+                        preserved = versions / (tag + ".legacy-" + uuid.uuid4().hex)
+                        new.replace(preserved)
+                        try:
+                            staged.replace(new)
+                        except OSError:
+                            preserved.replace(new)
+                            raise
+                    else:
+                        staged.replace(new)
                 finally:
                     # Keep unfinished partial bytes for the next attempt; never
                     # retain a complete download after processing the ZIP.
@@ -741,7 +816,7 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
                 manifest_path = new / "scale-update.json"
                 if not manifest_path.is_file() or manifest_path.is_symlink() or json.loads(manifest_path.read_text()).get("version") != tag:
                     raise UpdateError("Cached update version mismatch")
-                _check_asset_receipt(new, tag, asset)
+                _check_asset_receipt(new, tag, asset, platform, channel)
                 validator(new, platform)
             # Stage *only*. Never inspect or back up saves while a game may
             # have them open for writing. Activate on the next natural launch.
@@ -805,17 +880,30 @@ def activate_pending(root: Path, platform: str, *, validator=basic_validate) -> 
             target = version(tag)
             if version_name(target) != tag:
                 raise UpdateError("Noncanonical pending version")
-            _, current = installed(root, platform)
+            active, current = installed(root, platform)
             if target <= current:
                 pending.unlink(missing_ok=True)
                 return "already-current"
             candidate = folder / "versions" / tag
             manifest_path = candidate / "scale-update.json"
-            if not candidate.is_dir() or candidate.is_symlink() or not manifest_path.is_file():
+            if not candidate.is_dir() or candidate.is_symlink() or not manifest_path.is_file() or manifest_path.is_symlink():
                 raise UpdateError("Missing staged version or manifest")
             info = json.loads(manifest_path.read_text(encoding="utf-8"))
             if info.get("schema") != 1 or info.get("version") != tag:
                 raise UpdateError("Staged version manifest mismatch")
+            channel = _activation_channel(candidate, tag, platform)
+            if channel is None:
+                pending.unlink()
+                # Do not quarantine the tag: a subsequent official check can
+                # re-download this legacy cache and establish provenance.
+                (folder / "last-check.txt").unlink(missing_ok=True)
+                update_status(root, "release-recheck-required")
+                return "release-recheck-required"
+            if release_channel(root, active) == "stable" and (
+                    channel == "preview" or info.get("channel") == "preview"):
+                pending.unlink()
+                update_status(root, "channel-mismatch")
+                return "channel-mismatch"
             validator(candidate, platform)
             snapshot_saves(tag, platform)
             old_directory, _ = installed(root, platform)
