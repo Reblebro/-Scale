@@ -20,7 +20,7 @@ $State = Join-Path $Root '.scale-updates'
 $Versions = Join-Path $State 'versions'
 $Pointer = Join-Path $State 'current.txt'
 $Api = 'https://api.github.com/repos/Reblebro/-Scale/releases/latest'
-$PreviewApi = 'https://api.github.com/repos/Reblebro/-Scale/releases?per_page=20'
+$PreviewApi = 'https://api.github.com/repos/Reblebro/-Scale/releases?per_page=100'
 
 function Parse-Version([string]$s) {
     if ($s -notmatch '^v?(\d+)\.(\d+)\.(\d+)$') { throw "Invalid version: $s" }
@@ -346,9 +346,9 @@ function Check-Update {
             if ([double]::TryParse(([IO.File]::ReadAllText($last)), [ref]$ts)) {
                 $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $ts
                 $ttl = if ((Update-Channel) -eq 'preview') {
-                    if ($MenuCheck) { 15 } else { 60 }
+                    if ($MenuCheck) { 15 } else { 25 }
                 } else {
-                    if ($MenuCheck) { 600 } else { 3600 }
+                    if ($MenuCheck) { 90 } else { 45 }
                 }
                 if ($age -ge 0 -and $age -lt $ttl) { return 'check-cached' }
             }
@@ -636,6 +636,26 @@ if ($GameArguments.Count -gt 0 -and $GameArguments[0] -eq '--skip-update') {
     $Force = $true
     $GameArguments = @($GameArguments | Select-Object -Skip 1)
 }
+# Handoff MUST occur before the root launcher acquires its session mutex.
+# Previously the root script delegated only background checks and ran its old
+# launch code forever, ignoring updater fixes bundled with the current game.
+if (-not $Delegated) {
+    $active=Current-Game
+    $next=Join-Path $active.Directory 'updater/Scale-Updater.ps1'
+    if ($active.Directory -ne $Root -and (Test-Path -LiteralPath $next -PathType Leaf)) {
+        try {
+            $meta=Get-Content -LiteralPath (Join-Path $active.Directory 'scale-update.json') -Raw | ConvertFrom-Json
+            if ($meta.schema -eq 1 -and [string]$meta.version -ceq ('v'+$active.Version.ToString(3))) {
+                & $next -Root $Root -Force:$Force -SkipUpdate:$SkipUpdate -Launch:$Launch -Delegated -BackgroundCheck:$BackgroundCheck -MenuCheck:$MenuCheck @GameArguments
+                if ($Launch) { exit $LASTEXITCODE }
+                return
+            }
+        } catch {
+            # No update may prevent an existing installation from launching.
+            try { Log-Update "Versioned updater handoff failed: $($_.Exception.Message)" } catch { }
+        }
+    }
+}
 if ($Launch) {
     # Process enumeration alone has a check-to-start race: two launchers can
     # both see 'no game running', then activate/update against the same saves.
@@ -716,16 +736,6 @@ if ($Launch) {
         $session.Dispose()
     }
     exit $result
-}
-# The root bootstrap can delegate to an upgraded version's updater, while
-# retaining its own code as an offline/recovery fallback.
-if (-not $Delegated) {
-    $installedGame = Current-Game
-    $future = Join-Path $installedGame.Directory 'updater/Scale-Updater.ps1'
-    if ($installedGame.Directory -ne $Root -and (Test-Path -LiteralPath $future -PathType Leaf)) {
-        & $future -Root $Root -Force:$Force -SkipUpdate:$SkipUpdate -Launch:$Launch -Delegated -BackgroundCheck:$BackgroundCheck -MenuCheck:$MenuCheck @GameArguments
-        return
-    }
 }
 $status = if ($SkipUpdate) { 'skipped-by-user' } else { Check-Update }
 if (-not $BackgroundCheck) { Write-Host "!Scale updater: $status" }
