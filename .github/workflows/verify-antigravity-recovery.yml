@@ -139,6 +139,9 @@ jobs:
       - name: Windows auto-update handoff and stable-compatible release checks
         shell: pwsh
         run: python -m unittest tests.test_auto_update_handoff -v
+      - name: Windows updater end-to-end handoff and atomic bootstrap repair
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/updater-windows-handoff-smoke.ps1
       - name: Fresh-install save isolation and Windows updater contracts
         shell: pwsh
         run: |
