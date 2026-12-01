@@ -111,6 +111,8 @@ jobs:
           /tmp/contact strict
           c++ $flags tests/immersion-exact-mesh.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/mesh
           /tmp/mesh
+          c++ $flags tests/mining-detail-invalidation-smoke.cpp src/world.cpp -o /tmp/invalidation
+          /tmp/invalidation
   publish-preview:
     needs: [linux,windows,contact]
     runs-on: ubuntu-24.04

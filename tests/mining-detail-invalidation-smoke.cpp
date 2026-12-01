@@ -49,9 +49,19 @@ int main(){
         const int n=subdivisions(tier);
         const Cell location=Cell{x,y,z}*n+Cell{n/3,n/2,n/4};
         const auto before=world.revision();
+        const Cell root{x,y,z};
+        const auto original=world.pattern(root);
         world.apply({tier,location,Air});
-        if(world.revision()>before)
-            edits.push_back({{x,y,z},tier,world.revision()});
+        if(world.revision()>before){
+            const auto after=world.pattern(root);
+            const Cell local=location-root*n;
+            const bool ownerChanged=original.material!=after.material ||
+                original.mask!=after.mask || original.refined!=after.refined;
+            const bool edge=local.x==0 || local.x==n-1 || local.y==0 ||
+                local.y==n-1 || local.z==0 || local.z==n-1;
+            const int firstDirty=tier>3 && (ownerChanged || edge)?0:tier;
+            edits.push_back({root,firstDirty,world.revision()});
+        }
         if((i%8)==0 && !check())return 1;
     }
     assert(check());
