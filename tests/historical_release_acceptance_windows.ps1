@@ -9,7 +9,8 @@ param(
     [Parameter(Mandatory=$true)][string]$NewMetadata,
     [Parameter(Mandatory=$true)][string]$OldTag,
     [Parameter(Mandatory=$true)][string]$NewTag,
-    [ValidateSet('shipped','candidate','preview')][string]$Mode='candidate'
+    [ValidateSet('shipped','candidate','preview','recovery')][string]$Mode='candidate',
+    [string]$RecoveryBundle=''
 )
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -114,7 +115,41 @@ try {
     }
     $shipped=Join-Path $root 'updater/Scale-Updater.ps1'
     $updaterPath=Join-Path $repo 'updater/Scale-Updater.ps1'
-    if ($Mode -eq 'shipped') {
+    if ($Mode -eq 'recovery') {
+        $recovery=Join-Path $temp 'owner-recovery'
+        [IO.Compression.ZipFile]::ExtractToDirectory([IO.Path]::GetFullPath($RecoveryBundle),$recovery)
+        $repair=Join-Path $recovery 'Recover-Continuum.ps1'
+        $oldHash=(Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash
+        $oldExeHash=(Get-FileHash -LiteralPath (Join-Path $root '!Scale.exe') -Algorithm SHA256).Hash
+        $payload=Join-Path $recovery 'payload/Scale-Updater.ps1'
+        $bytes=[IO.File]::ReadAllBytes($payload)
+        [IO.File]::AppendAllText($payload,'# corrupt')
+        $refused=$false
+        try { & $repair -InstallRoot $root | Out-Null } catch { $refused=$_.Exception.Message -match 'SHA-256 mismatch' }
+        if (-not $refused -or (Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash -cne $oldHash) {
+            throw 'Wrong recovery hash did not safely refuse'
+        }
+        [IO.File]::WriteAllBytes($payload,$bytes)
+        $stateDir=Join-Path $root '.scale-updates'
+        [IO.Directory]::CreateDirectory($stateDir) | Out-Null
+        $held=[IO.File]::Open((Join-Path $stateDir 'update.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::Write,[IO.FileShare]::None)
+        try {
+            $refused=$false
+            try { & $repair -InstallRoot $root | Out-Null } catch { $refused=$true }
+            if (-not $refused -or (Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash -cne $oldHash) {
+                throw 'Competing recovery transaction changed root updater'
+            }
+        } finally { $held.Dispose() }
+        & $repair -InstallRoot $root
+        & $repair -InstallRoot $root
+        if ((Get-FileHash -LiteralPath ($shipped+'.continuum-original') -Algorithm SHA256).Hash -cne $oldHash -or
+            (Get-FileHash -LiteralPath (Join-Path $root '!Scale.exe') -Algorithm SHA256).Hash -cne $oldExeHash) {
+            throw 'Recovery failed to preserve original updater or original game'
+        }
+        Assert-Data $profile
+        $updaterPath=$shipped
+        Write-Host 'PASS: owner-invoked recovery, corrupt payload refusal, exclusive lock, idempotence, original executable and saves preserved'
+    } elseif ($Mode -eq 'shipped') {
         if (-not (Test-Path -LiteralPath $shipped -PathType Leaf)) {
             throw "Published $OldTag lacks its original Windows updater"
         }
@@ -277,6 +312,21 @@ exit $code
     }
     if (Test-Path -LiteralPath (Join-Path $State 'startup-check.txt')) { throw 'Healthy launch did not disarm rollback' }
     Assert-Data $profile
+    if ($Mode -eq 'recovery') {
+        $fixed=Join-Path (Current-Game).Directory 'updater/Scale-Updater.ps1'
+        $legacy=$fixed+'.continuum-original'
+        if (-not (Test-Path -LiteralPath $legacy) -or
+            -not ([IO.File]::ReadAllText($fixed)).Contains('# Continuum-Recovery-Protocol: 1')) {
+            throw 'Stable upgrade reintroduced historical updater defect'
+        }
+        Assert-Outcome (Check-Update) 'up-to-date'
+        & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $shipped -Root $root -Force -MenuCheck
+        if ($LASTEXITCODE -ne 0) { throw 'Subsequent normal check failed' }
+        $status=([IO.File]::ReadAllText((Join-Path $State 'status.txt'))).Trim()
+        if ($status -cne 'up-to-date') { throw "Unexpected live stable check status $status" }
+        Assert-Data $profile
+        Write-Host 'PASS: repaired root and installed stable retain corrected updater; subsequent real GitHub menu check up-to-date'
+    }
     Write-Host "PASS: $Mode $OldTag -> $NewTag, production staging, actual launcher identity and healthy startup receipt"
  } catch {
     # The updater intentionally returns a short status to the player. Retain

@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - repair/antigravity-recovery-fine-lod-coalescing
+      - qa/scale-1.7-windows-distribution
   workflow_dispatch:
 
 permissions:

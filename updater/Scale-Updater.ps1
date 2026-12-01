@@ -1,5 +1,6 @@
 # !Scale stable Windows launcher/updater, PowerShell 5.1+. No extra runtime.
-# No in-place overwrite. A validated version becomes active via current.txt.
+# No in-place game overwrite. A validated version becomes active via current.txt.
+# Continuum-Recovery-Protocol: 1
 param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
     [switch]$Launch,
@@ -416,6 +417,30 @@ function Find-WindowsCompatibleRelease($catalog, [bool]$allowPreview) {
     return $best
 }
 
+# Known immutable published stable scripts have the demonstrated defect.
+# Preserve their original bytes and record the local script-only repair.
+function Repair-KnownLegacyUpdater([string]$folder,[string]$tag) {
+    if ($tag -notin @('v0.8.20','v0.8.21')) { return }
+    $destination=Join-Path $folder 'updater/Scale-Updater.ps1'
+    if (-not (Test-Path -LiteralPath $destination -PathType Leaf)) { throw 'Historical package has no updater' }
+    $old=[IO.File]::ReadAllText($destination)
+    if ($old.Contains('# Continuum-Recovery-Protocol: 1')) { return }
+    if (-not $old.Contains('New build failed --check-install') -or
+        -not $old.Contains('Start-Process -FilePath $exe')) { throw 'Unrecognized historical updater; refusing replacement' }
+    $backup=$destination+'.continuum-original'
+    if (Test-Path -LiteralPath $backup) { throw 'Uncertain legacy repair state; original backup already exists' }
+    $before=(Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+    $after=(Get-FileHash -LiteralPath $UpdaterSourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $temp=$destination+'.continuum-'+[guid]::NewGuid().ToString('N')+'.tmp'
+    try {
+        [IO.File]::WriteAllBytes($temp,[IO.File]::ReadAllBytes($UpdaterSourcePath))
+        [IO.File]::Replace($temp,$destination,$backup)
+        $receipt=@{schema=1;tag=$tag;original_sha256=$before;replacement_sha256=$after;reason='historical-native-validation'} | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText((Join-Path $folder '.continuum-updater-repair.json'),$receipt)
+        Log-Update "Preserved original $tag updater and installed compatible Continuum bootstrap"
+    } finally { if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force } }
+}
+
 function Check-Update {
     if ($env:SteamAppId -or $env:SteamGameId) { return 'steam-managed' }
     [IO.Directory]::CreateDirectory($State) | Out-Null
@@ -545,9 +570,10 @@ function Check-Update {
                     Inherit-World $current.Directory $stage
                 }
                 Validate-Game $stage
+                if (-not $release.prerelease) { Repair-KnownLegacyUpdater $stage $tag }
                 # Cache provenance ties the extracted version to the asset
                 # bytes whose digest was verified. Detect tag reuse.
-                $receipt = @{ tag=$tag; size=[long]$asset.size; sha256=$expectedDigest; asset=[string]$asset.name } | ConvertTo-Json -Compress
+                $receipt = @{ schema=1; tag=$tag; channel=$(if ($release.prerelease) {'preview'} else {'stable'}); repository='Reblebro/-Scale'; architecture='x64'; platform='windows'; size=[long]$asset.size; sha256=$expectedDigest; asset=[string]$asset.name } | ConvertTo-Json -Compress
                 [IO.File]::WriteAllText((Join-Path $stage '.scale-asset-origin.json'), $receipt)
                 [IO.Directory]::Move($stage,$target)
             } finally {
@@ -569,6 +595,7 @@ function Check-Update {
                 }
             }
             Validate-Game $target
+            if (-not $release.prerelease -and (Test-Path -LiteralPath $origin -PathType Leaf)) { Repair-KnownLegacyUpdater $target $tag }
         }
         # Background work is stage-only. Never touch player saves while an
         # active game process could be writing them. The next launch promotes.
@@ -648,6 +675,16 @@ function Promote-Pending {
             if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { throw 'Missing staged release manifest' }
             $meta = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
             if ($meta.schema -ne 1 -or ([string]$meta.version) -cne $tag) { throw 'Staged release identity mismatch' }
+            $origin=Join-Path $folder '.scale-asset-origin.json'
+            if (Test-Path -LiteralPath $origin -PathType Leaf) {
+                $receipt=Get-Content -LiteralPath $origin -Raw | ConvertFrom-Json
+                if ($receipt.channel -eq 'preview' -and (Update-Channel) -ne 'preview') {
+                    throw 'Stable activation refused a staged preview release'
+                }
+            }
+            if ($meta.channel -eq 'preview' -and (Update-Channel) -ne 'preview') {
+                throw 'Stable activation refused a preview manifest'
+            }
             Validate-Game $folder
             Snapshot-Saves $tag
             $previous = if ($current.Directory -eq $Root) { 'root' } else { 'v' + $current.Version.ToString(3) }

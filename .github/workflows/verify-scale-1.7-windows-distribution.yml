@@ -153,3 +153,41 @@ jobs:
           persist-credentials: false
       - name: Stable installer release-channel and transaction regression
         run: python3 -m unittest tests.test_steam_installer tests.test_steam_release_fallback tests.test_fresh_install_worlds -v
+
+
+  continuum-recovery:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build exact-source recovery artifact
+        shell: pwsh
+        run: |
+          python tools/build_continuum_recovery.py --output recovery
+          if ($LASTEXITCODE -ne 0) { throw 'Recovery bundle build failed' }
+          Get-Content recovery/SHA256SUMS.txt
+      - name: Retrieve genuine historical stable archives
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force historical | Out-Null
+          foreach ($tag in @('v0.8.20','v0.8.21')) {
+            gh release download $tag --pattern "Scale-$tag-Windows-x64.zip" --dir historical
+            if ($LASTEXITCODE -ne 0) { throw "Historical ZIP unavailable $tag" }
+            gh api "repos/Reblebro/-Scale/releases/tags/$tag" > "historical/$tag.json"
+            if ($LASTEXITCODE -ne 0) { throw "Historical metadata unavailable $tag" }
+          }
+      - name: Recover actual shipped updater and exercise actual stable upgrade
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/historical_release_acceptance_windows.ps1 -OldTag v0.8.20 -NewTag v0.8.21 -Mode recovery -RecoveryBundle recovery/Scale-Continuum-Recovery-Windows.zip -OldZip historical/Scale-v0.8.20-Windows-x64.zip -OldMetadata historical/v0.8.20.json -NewZip historical/Scale-v0.8.21-Windows-x64.zip -NewMetadata historical/v0.8.21.json
+          if ($LASTEXITCODE -ne 0) { throw 'Continuum recovery acceptance failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scale-continuum-windows-recovery
+          path: recovery/
+          if-no-files-found: error
+          retention-days: 14
