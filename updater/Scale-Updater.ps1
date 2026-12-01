@@ -19,6 +19,7 @@ $Root = [IO.Path]::GetFullPath($Root)
 $State = Join-Path $Root '.scale-updates'
 $Versions = Join-Path $State 'versions'
 $Pointer = Join-Path $State 'current.txt'
+$UpdaterSourcePath = [IO.Path]::GetFullPath($PSCommandPath)
 $Api = 'https://api.github.com/repos/Reblebro/-Scale/releases/latest'
 $PreviewApi = 'https://api.github.com/repos/Reblebro/-Scale/releases?per_page=100'
 
@@ -678,6 +679,42 @@ function Confirm-HealthyStartup([string]$gameDirectory) {
     } finally { $lockStream.Dispose() }
 }
 
+# Root bootstrap self-repair: copy only the updater script from a previously
+# checksum-validated activated release; never touch the game or player saves.
+function Repair-RootBootstrap {
+    try {
+        $active=Current-Game
+        if ($active.Directory -eq $Root) { return }
+        $source=Join-Path $active.Directory 'updater/Scale-Updater.ps1'
+        $destination=Join-Path $Root 'updater/Scale-Updater.ps1'
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $destination -PathType Leaf) -or
+            -not [string]::Equals([IO.Path]::GetFullPath($source),$UpdaterSourcePath,
+                                  [StringComparison]::OrdinalIgnoreCase)) { return }
+        $tag='v'+$active.Version.ToString(3)
+        $metadata=Get-Content -LiteralPath (Join-Path $active.Directory 'scale-update.json') -Raw | ConvertFrom-Json
+        $receipt=Get-Content -LiteralPath (Join-Path $active.Directory '.scale-asset-origin.json') -Raw | ConvertFrom-Json
+        if ($metadata.schema -ne 1 -or [string]$metadata.version -cne $tag -or
+            [string]$receipt.tag -cne $tag -or
+            [string]$receipt.sha256 -notmatch '^[0-9a-fA-F]{64}$') { return }
+        if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -eq
+            (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash) { return }
+        $temporary=Join-Path (Split-Path -Parent $destination) ('bootstrap-'+[guid]::NewGuid().ToString('N')+'.tmp')
+        try {
+            [IO.File]::WriteAllBytes($temporary,[IO.File]::ReadAllBytes($source))
+            [IO.File]::Replace($temporary,$destination,($destination+'.previous'))
+            Log-Update "Updated permanent launcher bootstrap from $tag; previous version backed up"
+        } finally {
+            if (Test-Path -LiteralPath $temporary) {
+                Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } catch {
+        # Read-only roots and currently open scripts are recoverable.
+        try { Log-Update "Root bootstrap refresh postponed: $($_.Exception.Message)" } catch { }
+    }
+}
+
 # Optional explicit recovery for a late runtime failure, no restart required.
 if ($Rollback) {
     $selected=Current-Game
@@ -702,7 +739,9 @@ if ($GameArguments.Count -gt 0 -and $GameArguments[0] -eq '--skip-update') {
 if (-not $Delegated) {
     $active=Current-Game
     $next=Join-Path $active.Directory 'updater/Scale-Updater.ps1'
-    if ($active.Directory -ne $Root -and (Test-Path -LiteralPath $next -PathType Leaf)) {
+    if ($active.Directory -ne $Root -and (Test-Path -LiteralPath $next -PathType Leaf) -and
+        -not [string]::Equals([IO.Path]::GetFullPath($next),$UpdaterSourcePath,
+                             [StringComparison]::OrdinalIgnoreCase)) {
         try {
             $meta=Get-Content -LiteralPath (Join-Path $active.Directory 'scale-update.json') -Raw | ConvertFrom-Json
             if ($meta.schema -eq 1 -and [string]$meta.version -ceq ('v'+$active.Version.ToString(3))) {
@@ -798,4 +837,5 @@ if ($Launch) {
     exit $result
 }
 $status = if ($SkipUpdate) { 'skipped-by-user' } else { Check-Update }
+if (-not $SkipUpdate -and -not $Launch) { Repair-RootBootstrap }
 if (-not $BackgroundCheck) { Write-Host "!Scale updater: $status" }
