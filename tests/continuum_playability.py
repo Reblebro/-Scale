@@ -105,6 +105,7 @@ def capture(args):
                 exit_code=result.returncode
             except subprocess.TimeoutExpired:
                 exit_code='timeout'
+        print('Historical play-test diagnostic tail:',(out/'historical-play-test.log').read_text(errors='replace')[-2500:],flush=True)
         check(fixture.is_file(),'Historical game never produced the required mined save')
         bag,edits,seeds=native_state(fixture)
         env.pop('LD_PRELOAD',None)
@@ -135,8 +136,18 @@ def window_for(p):
     return wait_for(find,90,p,'No visible game window')
 
 def screenshot(window,path):
-    subprocess.run(['import','-window',window,str(path)],check=True,timeout=30)
-    check(path.stat().st_size>1000,'Empty native window screenshot')
+    # SDL maps the window before the scene has finished building its first
+    # mesh. Wait for a genuinely rendered, nonblank image rather than treating
+    # the initial window's black framebuffer as a failed game.
+    deadline=time.monotonic()+90
+    while time.monotonic()<deadline:
+        result=subprocess.run(['import','-window',window,str(path)],capture_output=True,timeout=15)
+        if result.returncode==0 and path.is_file() and path.stat().st_size>1000:
+            colors=subprocess.run(['identify','-format','%k',str(path)],capture_output=True,text=True,timeout=15)
+            if colors.returncode==0 and colors.stdout.isdigit() and int(colors.stdout)>64:
+                return
+        time.sleep(.5)
+    raise RuntimeError('No nonblank rendered frame before screenshot deadline')
 
 def close_game(p,window):
     subprocess.run(['wmctrl','-ic',hex(int(window))],check=True,timeout=15)
@@ -222,6 +233,7 @@ def candidate(args):
             screenshot(window,out/'candidate-visible-world.png')
         visible_game(exe,['--save',str(save)],env,out/'candidate-visible.log',loaded)
         assert_state(fixture,save)
+        print('PASS: actual candidate load and autosave preserve historical inventory, edited terrain and seed',flush=True)
         check(updater.confirm_healthy_launch(root,'linux','v0.8.24')=='confirmed v0.8.24','Healthy confirmation failed')
         # Separate truly clean player profile. Drive real picker input and
         # require native metadata + save, not merely a mock UI screenshot.
@@ -230,6 +242,7 @@ def candidate(args):
             profile_dir=Path(clean['XDG_DATA_HOME'])/'scale-frontier'
             check(not list(profile_dir.rglob('world.save')),'Fresh profile started with a player world')
             screenshot(window,out/'fresh-picker.png')
+            check(not list(profile_dir.rglob('world.save')),'Rendered fresh picker unexpectedly contains a saved world')
             subprocess.run(['xdotool','key','n'],check=True)
             time.sleep(.5)
             subprocess.run(['xdotool','type','Continuum QA'],check=True)
