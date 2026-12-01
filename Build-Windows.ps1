@@ -2,13 +2,13 @@
 # Run from the x64 Native Tools Command Prompt for Visual Studio on Windows.
 param(
     [Parameter(Mandatory=$true)][string]$LinuxZip,
-    [string]$OutputDirectory = (Join-Path $PWD 'release-v0.8.23-candidate'),
+    [string]$OutputDirectory = (Join-Path $PWD 'release-v0.8.24-candidate'),
     [string]$WorldReferenceZip = '',
     [ValidateSet('stable','preview')][string]$Channel = 'stable',
     [switch]$RunDirectXValidation
 )
 $ErrorActionPreference = 'Stop'
-$Release = 'v0.8.23'
+$Release = 'v0.8.24'
 # This packager creates files only. Promotion to Latest requires verified release gates on real Windows hardware.
 $LinuxZip = (Resolve-Path -LiteralPath $LinuxZip).Path
 if ($WorldReferenceZip) { $WorldReferenceZip = (Resolve-Path -LiteralPath $WorldReferenceZip).Path }
@@ -51,7 +51,7 @@ try {
     & $exe --check-install
     if ($LASTEXITCODE -ne 0) { throw 'Windows executable failed installation verification.' }
     $identity = (& $exe --version | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $identity -cne '!Scale 0.8.23') { throw 'Unexpected executable identity; stopping release.' }
+    if ($LASTEXITCODE -ne 0 -or $identity -cne '!Scale 0.8.24') { throw 'Unexpected executable identity; stopping release.' }
     & $exe --self-test
     if ($LASTEXITCODE -ne 0) { throw 'Windows model/terrain self-tests failed.' }
     # Portable DirectX scene validation before touching the Windows GPU API.

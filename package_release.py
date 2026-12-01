@@ -126,16 +126,16 @@ def build(source, output, platform, version, kind, reuse_world, world_reference=
             dst.writestr('scale-update.json',json.dumps({'schema':1,'version':version,'world':'bundled','channel':channel},sort_keys=True))
             note = ('!Scale automatic updates\n\n'
                     + ('Launch with Play-!Scale.sh (or configure Steam to launch it).\n' if platform == 'linux'
-                       else 'Double-click Play-!Scale.cmd instead of !Scale.exe.\n')
-                    + 'Stable GitHub Releases download in the background. No automatic restart.\n'
-                    + 'The verified update becomes active on your next natural launch.\n'
+                       else 'Double-click Play-!Scale.cmd or the main !Scale.exe for the update-aware launcher.\n')
+                    + 'Stable GitHub Releases download in the background while you play.\n'
+                    + 'A staged update activates on a safe main-menu relaunch or next launch.\n'
                     + 'Saves are stored in your usual per-user folder, not in the update cache.\n'
                     + 'Run the launcher with --skip-update on Linux to bypass checking.\n'
                     + 'Offline or failed updates leave the current game runnable.\n'
                     + 'This updater does not override Steam-managed installations.\n')
             dst.writestr('UPDATER-README.txt', note)
             if platform == 'windows':
-                dst.writestr('Start Here.txt', '!Scale ' + version + '\n\nDouble-click Play-!Scale.cmd.\nStable-release updates run in the background while you play; changes activate when you next launch.\nLaunching !Scale.exe directly does not run the updater.\nSaves remain in %LOCALAPPDATA%\\scale-frontier.\n')
+                dst.writestr('Start Here.txt', '!Scale ' + version + '\n\nDouble-click Play-!Scale.cmd or !Scale.exe.\nUpdates stage in the background while you play and activate from a safe main-menu restart or next launch.\nStable installations ignore prereleases unless explicitly opted in.\nSaves remain in %LOCALAPPDATA%\\scale-frontier.\n')
         else:
             # Every game version carries its own updater, allowing the stable
             # launcher to delegate to newer code on subsequent launches.

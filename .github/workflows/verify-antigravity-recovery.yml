@@ -171,12 +171,12 @@ jobs:
       - name: Validate real Windows package contains no saved worlds
         shell: pwsh
         run: |
-          $zip='windows-candidate/Scale-v0.8.23-Windows-x64.zip'
-          python release_gate.py $zip --tag v0.8.23 --platform windows
+          $zip='windows-candidate/Scale-v0.8.24-Windows-x64.zip'
+          python release_gate.py $zip --tag v0.8.24 --platform windows
           if ($LASTEXITCODE -ne 0) { throw 'Windows full ZIP failed release safety gate' }
           @'
           from zipfile import ZipFile
-          with ZipFile('windows-candidate/Scale-v0.8.23-Windows-x64.zip') as z:
+          with ZipFile('windows-candidate/Scale-v0.8.24-Windows-x64.zip') as z:
               names=z.namelist()
               assert not any('world.save' in name or name.startswith('worlds/') for name in names)
               import json
@@ -186,7 +186,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: scale-windows-candidate-verified
-          path: windows-candidate/Scale-v0.8.23-Windows-x64.zip
+          path: windows-candidate/Scale-v0.8.24-Windows-x64.zip
           if-no-files-found: error
           retention-days: 7
 
