@@ -1,5 +1,6 @@
 # !Scale stable Windows launcher/updater, PowerShell 5.1+. No extra runtime.
-# No in-place overwrite. A validated version becomes active via current.txt.
+# No in-place game overwrite. A validated version becomes active via current.txt.
+# Continuum-Recovery-Protocol: 1
 param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
     [switch]$Launch,
@@ -76,6 +77,14 @@ function Log-Update([string]$message) {
     }
     [IO.File]::AppendAllText($file, "$(Get-Date -Format s) $message`n")
 }
+# Windows PowerShell 5.1 may coerce $null to an empty path in File.Replace.
+# Always supply a real, unique backup path. Retain it if replacement fails;
+# a successful replacement is atomic and its disposable backup is removed.
+function Replace-StateFile([string]$source,[string]$destination) {
+    $backup=$destination+'.atomic-'+[guid]::NewGuid().ToString('N')+'.bak'
+    [IO.File]::Replace($source,$destination,$backup)
+    Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+}
 function Set-UpdateStatus([string]$message) {
     if ($message -cnotmatch '^[a-z0-9 .-]{1,80}$') { return }
     try {
@@ -83,7 +92,7 @@ function Set-UpdateStatus([string]$message) {
         $target = Join-Path $State 'status.txt'
         $temp = Join-Path $State ('status-' + [guid]::NewGuid().ToString('N') + '.tmp')
         [IO.File]::WriteAllText($temp,"$message`n")
-        if (Test-Path -LiteralPath $target) { [IO.File]::Replace($temp,$target,$null) }
+        if (Test-Path -LiteralPath $target) { Replace-StateFile $temp $target }
         else { [IO.File]::Move($temp,$target) }
     } catch { }
 }
@@ -122,7 +131,7 @@ function Register-UpdateFailure($failure) {
         $temp = Join-Path $State ('retry-' + [guid]::NewGuid().ToString('N') + '.tmp')
         [IO.File]::WriteAllText($temp,$record)
         if (Test-Path -LiteralPath (Join-Path $State 'retry-state.json')) {
-            [IO.File]::Replace($temp,(Join-Path $State 'retry-state.json'),$null)
+            Replace-StateFile $temp (Join-Path $State 'retry-state.json')
         } else { [IO.File]::Move($temp,(Join-Path $State 'retry-state.json')) }
     } catch { try { Log-Update "Could not persist retry state: $($_.Exception.Message)" } catch { } }
 }
@@ -320,6 +329,44 @@ function Snapshot-Saves([string]$tag) {
     }
 }
 
+# Explicit .NET process ownership; no Start-Process wrapper, no reliance on
+# $LASTEXITCODE from a different invocation, and no inherited output pipe.
+function Invoke-NativeValidation([string]$exe,[string]$arguments,[string]$folder,[int]$timeout=60000) {
+    $info=[Diagnostics.ProcessStartInfo]::new()
+    $info.FileName=$exe
+    $info.Arguments=$arguments
+    $info.WorkingDirectory=$folder
+    $info.UseShellExecute=$false
+    $info.CreateNoWindow=$true
+    $info.RedirectStandardOutput=$true
+    $info.RedirectStandardError=$true
+    $process=[Diagnostics.Process]::new()
+    $process.StartInfo=$info
+    try {
+        if (-not $process.Start()) { throw "Could not start native validation $arguments" }
+        # Force the handle to be retained before the short-lived process exits.
+        $null=$process.Handle
+        $stdout=$process.StandardOutput.ReadToEndAsync()
+        $stderr=$process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit($timeout)) {
+            try { $process.Kill(); $null=$process.WaitForExit(5000) } catch { }
+            throw "Native validation $arguments timed out after $timeout ms"
+        }
+        $code=$process.ExitCode
+        if (-not $stdout.Wait(5000) -or -not $stderr.Wait(5000)) {
+            throw "Native validation $arguments output did not close"
+        }
+        $out=$stdout.Result.Trim()
+        $err=$stderr.Result.Trim()
+        if ($code -ne 0) {
+            $details=("$out $err").Trim()
+            if ($details.Length -gt 1000) { $details=$details.Substring(0,1000) }
+            throw "Native validation $arguments failed (exit $code): $details"
+        }
+        return $out
+    } finally { $process.Dispose() }
+}
+
 function Validate-Game([string]$folder) {
     $exe = Game-Exe $folder
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'ZIP has no Windows executable' }
@@ -331,21 +378,16 @@ function Validate-Game([string]$folder) {
             throw "Missing terrain row $i"
         }
     }
-    # An installer must never wait forever for a broken build's self-check.
-    $process = Start-Process -FilePath $exe -ArgumentList @('--check-install') -WorkingDirectory $folder -PassThru -NoNewWindow
-    try {
-        if (-not $process.WaitForExit(60000)) {
-            try { $process.Kill() } catch { }
-            throw 'New build --check-install exceeded 60 seconds'
-        }
-        if ($process.ExitCode -ne 0) { throw 'New build failed --check-install' }
-    } finally { $process.Dispose() }
+    # Own the native process handle from Start through ExitCode. The previous
+    # Start-Process -PassThru / WaitForExit path rejected real successful
+    # Windows builds in all three historical upgrade scenarios.
+    $null=Invoke-NativeValidation $exe '--check-install' $folder
     $metadata = Join-Path $folder 'scale-update.json'
     if (Test-Path -LiteralPath $metadata) {
         $info = Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json
         if ($info.version -match '^v\d+\.\d+\.\d+$') {
-            $reported = & $exe --version 2>$null
-            if ($LASTEXITCODE -ne 0 -or ([string]$reported).Trim() -cne ('!Scale ' + ([string]$info.version).Substring(1))) {
+            $reported=Invoke-NativeValidation $exe '--version' $folder
+            if ($reported.Trim() -cne ('!Scale ' + ([string]$info.version).Substring(1))) {
                 throw 'Executable version does not match the published release metadata'
             }
         }
@@ -381,6 +423,30 @@ function Find-WindowsCompatibleRelease($catalog, [bool]$allowPreview) {
         }
     }
     return $best
+}
+
+# Known immutable published stable scripts have the demonstrated defect.
+# Preserve their original bytes and record the local script-only repair.
+function Repair-KnownLegacyUpdater([string]$folder,[string]$tag) {
+    if ($tag -notin @('v0.8.20','v0.8.21')) { return }
+    $destination=Join-Path $folder 'updater/Scale-Updater.ps1'
+    if (-not (Test-Path -LiteralPath $destination -PathType Leaf)) { throw 'Historical package has no updater' }
+    $old=[IO.File]::ReadAllText($destination)
+    if ($old.Contains('# Continuum-Recovery-Protocol: 1')) { return }
+    if (-not $old.Contains('New build failed --check-install') -or
+        -not $old.Contains('Start-Process -FilePath $exe')) { throw 'Unrecognized historical updater; refusing replacement' }
+    $backup=$destination+'.continuum-original'
+    if (Test-Path -LiteralPath $backup) { throw 'Uncertain legacy repair state; original backup already exists' }
+    $before=(Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+    $after=(Get-FileHash -LiteralPath $UpdaterSourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $temp=$destination+'.continuum-'+[guid]::NewGuid().ToString('N')+'.tmp'
+    try {
+        [IO.File]::WriteAllBytes($temp,[IO.File]::ReadAllBytes($UpdaterSourcePath))
+        [IO.File]::Replace($temp,$destination,$backup)
+        $receipt=@{schema=1;tag=$tag;original_sha256=$before;replacement_sha256=$after;reason='historical-native-validation'} | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText((Join-Path $folder '.continuum-updater-repair.json'),$receipt)
+        Log-Update "Preserved original $tag updater and installed compatible Continuum bootstrap"
+    } finally { if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force } }
 }
 
 function Check-Update {
@@ -424,34 +490,38 @@ function Check-Update {
             Set-UpdateStatus 'offline'
             return 'offline'
         }
-        if ($channel -eq 'preview') {
-            # Preview is opt-in. Highest compatible semantic version wins,
-            # independent of the order returned by the GitHub releases API.
-            $candidates=@()
-            foreach ($entry in @($release)) {
-                if (-not $entry -or $entry.draft) { continue }
-                try { $v=Parse-Version ([string]$entry.tag_name) } catch { continue }
-                $tagName='v'+$v.ToString(3)
-                $names=@("Scale-$tagName-Windows-x64-update.zip",
-                         "Scale-$tagName-Windows-x64.zip",
-                         "!Scale-$tagName-Windows-x64-update.zip",
-                         "!Scale-$tagName-Windows-x64.zip")
-                $matches=@($entry.assets | Where-Object { $_.name -in $names -and $_.state -eq 'uploaded' })
-                if ($matches.Count -gt 0) { $candidates+=@{ Version=$v; Release=$entry } }
-            }
-            if ($candidates.Count -eq 0) {
-                Clear-Retry-State
-                Set-UpdateStatus 'no-compatible-asset'
-                return 'no-compatible-asset'
-            }
-            $release=($candidates | Sort-Object Version -Descending | Select-Object -First 1).Release
-        }
+        # Select the final platform-compatible, checksum-bearing asset before
+        # comparing versions or applying quarantine. A fallback must not
+        # bypass the blocked-release check, and a broken newest preview
+        # must not conceal an older, valid Windows package.
         if ($channel -ne 'preview' -and ($release.draft -or $release.prerelease)) {
             Clear-Retry-State
             return 'no-stable-release'
         }
-        if ($release.draft) { return 'no-stable-release' }
-        $latest = Parse-Version $release.tag_name
+        $compatible=Find-WindowsCompatibleRelease $release ($channel -eq 'preview')
+        if (-not $compatible -and $channel -ne 'preview') {
+            try {
+                $catalog=Invoke-RestMethod -Uri $PreviewApi -Headers @{
+                    'User-Agent'='Scale-Standalone-Updater/1.1'
+                    'Accept'='application/vnd.github+json'
+                } -TimeoutSec 8
+                $compatible=Find-WindowsCompatibleRelease $catalog $false
+            } catch {
+                Register-UpdateFailure $_.Exception
+                Log-Update "Compatible stable catalog check failed: $($_.Exception.Message)"
+                Set-UpdateStatus 'offline'
+                return 'offline'
+            }
+        }
+        if (-not $compatible) {
+            [IO.File]::WriteAllText($last,[string]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()))
+            Clear-Retry-State
+            Set-UpdateStatus 'no-compatible-asset'
+            return 'no-compatible-asset'
+        }
+        $release=$compatible.Release
+        $latest=$compatible.Version
+        $asset=$compatible.Asset
         $current = Current-Game
         # Protect local v0.8.xx source builds even without a manifest or an
         # -alpha suffix. Both launcher checks and menu checks use this guard.
@@ -478,41 +548,6 @@ function Check-Update {
         $blocked = Join-Path $State 'blocked.txt'
         if ((Test-Path -LiteralPath $blocked -PathType Leaf) -and
             ([IO.File]::ReadAllText($blocked)).Trim() -ceq $tag) { Set-UpdateStatus 'blocked-release'; return 'blocked-release' }
-        $names = @("Scale-$tag-Windows-x64-update.zip", "Scale-$tag-Windows-x64.zip", "!Scale-$tag-Windows-x64-update.zip", "!Scale-$tag-Windows-x64.zip")
-        $asset = $null
-        foreach ($wanted in $names) {
-            $asset = $release.assets | Where-Object { $_.name -ceq $wanted -and $_.state -eq 'uploaded' } | Select-Object -First 1
-            if ($asset) { break }
-        }
-        if (-not $asset -and $channel -ne 'preview') {
-            # Never promote a preview when a newer stable release lacks
-            # Windows files. Search only compatible stable versions.
-            try {
-                $catalog=Invoke-RestMethod -Uri $PreviewApi -Headers @{
-                    'User-Agent'='Scale-Standalone-Updater/1.1'
-                    'Accept'='application/vnd.github+json'
-                } -TimeoutSec 8
-                $compatible=Find-WindowsCompatibleRelease $catalog $false
-                if ($compatible) {
-                    $release=$compatible.Release
-                    $latest=$compatible.Version
-                    $tag='v'+$latest.ToString(3)
-                    $asset=$compatible.Asset
-                }
-            } catch {
-                Register-UpdateFailure $_.Exception
-                Log-Update "Compatible stable catalog check failed: $($_.Exception.Message)"
-                Set-UpdateStatus 'offline'
-                return 'offline'
-            }
-        }
-        if (-not $asset) { [IO.File]::WriteAllText($last,[string]$now); Clear-Retry-State; Set-UpdateStatus 'no-compatible-asset'; return 'no-compatible-asset' }
-        if ($latest -le $current.Version) {
-            [IO.File]::WriteAllText($last,[string]$now)
-            Clear-Retry-State
-            Set-UpdateStatus 'up-to-date'
-            return 'up-to-date'
-        }
         $link = [uri]$asset.browser_download_url
         if ($link.Scheme -ne 'https' -or $link.Host -ne 'github.com' -or
             $link.AbsolutePath -cne ("/Reblebro/-Scale/releases/download/$tag/" + [string]$asset.name) -or
@@ -543,9 +578,10 @@ function Check-Update {
                     Inherit-World $current.Directory $stage
                 }
                 Validate-Game $stage
+                if (-not $release.prerelease) { Repair-KnownLegacyUpdater $stage $tag }
                 # Cache provenance ties the extracted version to the asset
                 # bytes whose digest was verified. Detect tag reuse.
-                $receipt = @{ tag=$tag; size=[long]$asset.size; sha256=$expectedDigest; asset=[string]$asset.name } | ConvertTo-Json -Compress
+                $receipt = @{ schema=1; tag=$tag; channel=$(if ($release.prerelease) {'preview'} else {'stable'}); repository='Reblebro/-Scale'; architecture='x64'; platform='windows'; size=[long]$asset.size; sha256=$expectedDigest; asset=[string]$asset.name } | ConvertTo-Json -Compress
                 [IO.File]::WriteAllText((Join-Path $stage '.scale-asset-origin.json'), $receipt)
                 [IO.Directory]::Move($stage,$target)
             } finally {
@@ -567,13 +603,14 @@ function Check-Update {
                 }
             }
             Validate-Game $target
+            if (-not $release.prerelease -and (Test-Path -LiteralPath $origin -PathType Leaf)) { Repair-KnownLegacyUpdater $target $tag }
         }
         # Background work is stage-only. Never touch player saves while an
         # active game process could be writing them. The next launch promotes.
         $pending = Join-Path $State 'pending.txt'
         $temporary = Join-Path $State ("pending-" + [guid]::NewGuid().ToString('N'))
         [IO.File]::WriteAllText($temporary,"$tag`n")
-        if (Test-Path -LiteralPath $pending) { [IO.File]::Replace($temporary,$pending,$null) }
+        if (Test-Path -LiteralPath $pending) { Replace-StateFile $temporary $pending }
         else { [IO.File]::Move($temporary,$pending) }
         [IO.File]::WriteAllText($last,[string]$now)
         Clear-Retry-State
@@ -589,12 +626,44 @@ function Check-Update {
 }
 
 
+# The direct Windows executable is a synchronous bootstrap: before loading
+# a game or save it starts this PowerShell launcher and waits for its exit.
+# Exclude ONLY that verified immediate parent, and only for a launch.
+# If process inspection is unavailable, conservatively defer promotion.
+function Get-DirectBootstrapProcessId {
+    if (-not $Launch) { return 0 }
+    try {
+        $self=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $PID" -ErrorAction Stop
+        if (-not $self -or -not $self.ParentProcessId) { return 0 }
+        $parent=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($self.ParentProcessId)" -ErrorAction Stop
+        if (-not $parent -or $parent.Name -ine '!Scale.exe' -or -not $parent.ExecutablePath) { return 0 }
+        # Only a no-argument executable launch delegates to the updater.
+        if ([string]$parent.CommandLine -notmatch '^\s*(?:"[^"]+"|[^\s"]+)\s*$') { return 0 }
+        $file=[IO.Path]::GetFullPath([string]$parent.ExecutablePath)
+        $directory=Split-Path -Parent $file
+        $canonical=[IO.Path]::GetFullPath((Game-Exe $Root))
+        if (-not [string]::Equals($file,$canonical,[StringComparison]::OrdinalIgnoreCase)) {
+            $tag=Split-Path -Leaf $directory
+            if ($tag -cnotmatch '^v\d+\.\d+\.\d+$') { return 0 }
+            $expected=[IO.Path]::GetFullPath((Game-Exe (Join-Path $Versions $tag)))
+            if (-not [string]::Equals($file,$expected,[StringComparison]::OrdinalIgnoreCase)) { return 0 }
+        }
+        if ($parent.CreationDate -gt $self.CreationDate) { return 0 }
+        return [int]$parent.ProcessId
+    } catch { return 0 }
+}
+
 function Promote-Pending {
     # Called synchronously before launching any world, never by the updater worker.
     $pending = Join-Path $State 'pending.txt'
     if (-not (Test-Path -LiteralPath $pending -PathType Leaf)) { return 'no-pending' }
-    # Never snapshot or activate while another !Scale process may be writing saves.
-    if (@(Get-Process -Name '!Scale' -ErrorAction SilentlyContinue).Count -gt 0) { return 'game-running' }
+    # A verified direct-launch bootstrap owns no save; all other game
+    # processes still block promotion, including explicit diagnostic launches.
+    $games=@(Get-Process -Name '!Scale' -ErrorAction SilentlyContinue)
+    if ($games.Count -gt 0) {
+        $bootstrap=Get-DirectBootstrapProcessId
+        if (@($games | Where-Object { $_.Id -ne $bootstrap }).Count -gt 0) { return 'game-running' }
+    }
     [IO.Directory]::CreateDirectory($State) | Out-Null
     try { $lockStream = [IO.File]::Open((Join-Path $State 'update.lock'),
         [IO.FileMode]::OpenOrCreate,[IO.FileAccess]::Write,[IO.FileShare]::None) }
@@ -614,6 +683,16 @@ function Promote-Pending {
             if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { throw 'Missing staged release manifest' }
             $meta = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
             if ($meta.schema -ne 1 -or ([string]$meta.version) -cne $tag) { throw 'Staged release identity mismatch' }
+            $origin=Join-Path $folder '.scale-asset-origin.json'
+            if (Test-Path -LiteralPath $origin -PathType Leaf) {
+                $receipt=Get-Content -LiteralPath $origin -Raw | ConvertFrom-Json
+                if ($receipt.channel -eq 'preview' -and (Update-Channel) -ne 'preview') {
+                    throw 'Stable activation refused a staged preview release'
+                }
+            }
+            if ($meta.channel -eq 'preview' -and (Update-Channel) -ne 'preview') {
+                throw 'Stable activation refused a preview manifest'
+            }
             Validate-Game $folder
             Snapshot-Saves $tag
             $previous = if ($current.Directory -eq $Root) { 'root' } else { 'v' + $current.Version.ToString(3) }
@@ -623,11 +702,11 @@ function Promote-Pending {
             $receiptPath = Join-Path $State 'startup-check.txt'
             $receiptTmp = Join-Path $State ('startup-' + [guid]::NewGuid().ToString('N') + '.tmp')
             [IO.File]::WriteAllText($receiptTmp,"$tag`n")
-            if (Test-Path -LiteralPath $receiptPath) { [IO.File]::Replace($receiptTmp,$receiptPath,$null) }
+            if (Test-Path -LiteralPath $receiptPath) { Replace-StateFile $receiptTmp $receiptPath }
             else { [IO.File]::Move($receiptTmp,$receiptPath) }
             $temp = Join-Path $State ("pointer-" + [guid]::NewGuid().ToString('N'))
             [IO.File]::WriteAllText($temp,"$tag`n")
-            if (Test-Path -LiteralPath $Pointer) { [IO.File]::Replace($temp,$Pointer,$null) }
+            if (Test-Path -LiteralPath $Pointer) { Replace-StateFile $temp $Pointer }
             else { [IO.File]::Move($temp,$Pointer) }
             Remove-Item -LiteralPath $pending -Force
             Set-UpdateStatus "activated $tag"
@@ -674,7 +753,7 @@ function Recover-From-FailedStartup([string]$gameDirectory) {
             if (-not (Test-Path -LiteralPath (Game-Exe $oldFolder) -PathType Leaf)) { return }
             $temp=Join-Path $State ("pointer-"+[guid]::NewGuid().ToString('N'))
             [IO.File]::WriteAllText($temp,"$oldTag`n")
-            [IO.File]::Replace($temp,$Pointer,$null)
+            Replace-StateFile $temp $Pointer
         } else { return }
         Remove-Item -LiteralPath $receiptPath -Force
         [IO.File]::WriteAllText((Join-Path $State 'blocked.txt'),"$badTag`n")
@@ -806,7 +885,7 @@ if ($Launch) {
     $selected = Current-Game
     $game = Game-Exe $selected.Directory
     if (-not (Test-Path -LiteralPath $game -PathType Leaf)) { throw 'No runnable game found' }
-    if (-not $SkipUpdate -and $launchAttempt -eq 0) {
+    if (-not $SkipUpdate -and -not $env:SCALE_DISABLE_UPDATE_CHECKS -and $launchAttempt -eq 0) {
         try {
             # File paths on Windows cannot contain literal double quotes.
             $workerArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',

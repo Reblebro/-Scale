@@ -23,12 +23,15 @@ class GraphicsDashboardContracts(unittest.TestCase):
         self.assertIn('static constexpr int Count=36;',header)
         self.assertIn('out<<"SCALE_GRAPHICS 5',render)
         self.assertIn('version<=4?19:Count',render)
-        self.assertIn('cameraMotion',render)
+        self.assertNotIn('cameraMotion',render)
+        self.assertNotIn('motionMode',render)
+        self.assertIn('row==26?0:',render)
         for prop in ('sharpen','grain','vignette','motionBlur','depthOfField',
                      'deband','saturation','contrast','gamma','temperature',
                      'aoPower','aoRadius','bloomPower','bloomRadius','toneCurve'):
             self.assertIn('&GraphicsOptions::'+prop,render)
-        self.assertIn('if(motionMode>0 &&',render)
+        self.assertIn('case 26:return "Disabled";',render)
+        self.assertIn('if(row==26){motionBlur=0;return;}',render)
         self.assertIn('if(dofMode>0)',render)
         self.assertIn('if(sharpenMode>0)',render)
         self.assertIn('extraPost(graphics_)',render)
@@ -36,7 +39,7 @@ class GraphicsDashboardContracts(unittest.TestCase):
 
     def test_no_cinematic_effects_forced(self):
         render=(R/'src/render.cpp').read_text()
-        self.assertIn('Motion blur, depth of field and grain are always opt-in',render)
+        self.assertIn('Motion blur is permanently removed',render)
         self.assertIn('const int quality=renderer.graphics().weaponFX;', (R/'src/game-expedition.cpp').read_text())
 
 if __name__=='__main__':

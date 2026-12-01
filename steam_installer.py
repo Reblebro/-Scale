@@ -166,6 +166,36 @@ def fetch_release(platform: str) -> tuple[dict, dict]:
     _, release, asset = max(candidates, key=lambda candidate: candidate[0])
     return release, asset
 
+def verify_local_release(archive: Path, tag: str, platform: str,
+                         metadata_path: Path | None = None) -> None:
+    """Verify published channel and exact bytes, not just a ZIP's own manifest.
+
+    Explicit metadata_path is an offline trust input (previously retrieved
+    GitHub metadata). Never load release metadata from inside the archive.
+    """
+    if not TAG.fullmatch(tag):
+        raise InstallError('Invalid local archive version')
+    if metadata_path is None:
+        try:
+            release = _fetch_release_json(
+                f'https://api.github.com/repos/{OWNER_REPO}/releases/tags/{tag}',
+                512 * 1024)
+        except (OSError, ValueError) as error:
+            raise InstallError('Could not verify published stable tag; offline use requires trusted --release-metadata') from error
+    else:
+        release = json.loads(metadata_path.read_text(encoding='utf-8-sig'))
+    if (not isinstance(release, dict) or release.get('draft') is not False
+            or release.get('prerelease') is not False):
+        raise InstallError('Stable installer cannot install a preview package or draft release')
+    if release.get('tag_name') != tag:
+        raise InstallError('Release metadata does not match archive version')
+    asset = _eligible_stable_asset(release, platform)
+    if asset is None:
+        raise InstallError('No eligible complete stable game ZIP in release metadata')
+    if archive.stat().st_size != asset['size'] or sha256(archive) != asset['digest'][7:].lower():
+        raise InstallError('Local archive failed published stable SHA-256 or size verification')
+
+
 def download(asset: dict, out: Path) -> None:
     req = urllib.request.Request(asset['browser_download_url'], headers={'User-Agent':'Scale-Steam-Installer/1.0'})
     with urllib.request.urlopen(req, timeout=30) as response, out.open('wb') as dest:
@@ -333,10 +363,13 @@ def main() -> int:
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument('--archive', type=Path, help='a complete Linux/Windows release ZIP')
     source.add_argument('--latest', action='store_true', help='download the latest stable release from GitHub')
+    p.add_argument('--release-metadata', type=Path, help='trusted saved GitHub release JSON for offline local ZIP verification')
     p.add_argument('--steam-library', help='Steam library root; automatically detected by default')
     p.add_argument('--replace', action='store_true', help='back up an existing !Scale installation before replacement')
     p.add_argument('--dry-run', action='store_true', help='validate archive and destination without extraction')
     args = p.parse_args()
+    if args.release_metadata and not args.archive:
+        p.error('--release-metadata requires --archive')
     try:
         library = choose_library(args.steam_library)
         target = library / 'steamapps/common/!Scale'
@@ -355,6 +388,7 @@ def main() -> int:
         else:
             archive = args.archive.expanduser().resolve()
             tag = inspect_zip(archive, PLATFORM, None)
+            verify_local_release(archive, tag, PLATFORM, args.release_metadata)
             print('Validated local archive:', archive.name, tag)
             if args.dry_run:
                 print('Steam destination:', target)

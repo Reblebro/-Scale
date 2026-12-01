@@ -115,6 +115,50 @@ class SteamInstallTests(unittest.TestCase):
             with self.assertRaisesRegex(si.InstallError,'Steam itself manages'):
                 si.install(self.zip,self.lib,'v0.8.16','Linux',False)
 
+    def release_metadata(self, tag, platform, preview=False):
+        name=f'Scale-{tag}-{platform}-x64.zip'
+        return {'tag_name': tag, 'draft': False, 'prerelease': preview, 'assets': [{
+            'name': name, 'state': 'uploaded', 'size': self.zip.stat().st_size,
+            'digest': 'sha256:'+si.sha256(self.zip),
+            'browser_download_url': f'https://github.com/Reblebro/-Scale/releases/download/{tag}/{name}',
+        }]}
+
+    def test_mislabeled_local_preview_rejected_by_published_channel(self):
+        self.archive(version='v0.8.23')
+        tag=si.inspect_zip(self.zip,'Linux',None)
+        self.assertEqual(tag,'v0.8.23')  # Old ZIP has no preview manifest marker.
+        with mock.patch.object(si,'_fetch_release_json',return_value=self.release_metadata(tag,'Linux',True)):
+            with self.assertRaisesRegex(si.InstallError,'preview package'):
+                si.verify_local_release(self.zip,tag,'Linux')
+
+    def test_local_stable_archive_verified_online_or_pinned_offline(self):
+        self.archive()
+        tag='v0.8.16'
+        release=self.release_metadata(tag,'Linux')
+        with mock.patch.object(si,'_fetch_release_json',return_value=release) as fetch:
+            si.verify_local_release(self.zip,tag,'Linux')
+            self.assertIn('/releases/tags/'+tag,fetch.call_args.args[0])
+        saved=self.root/'trusted-release.json'
+        saved.write_text(json.dumps(release))
+        with mock.patch.object(si,'_fetch_release_json',side_effect=AssertionError('offline metadata must not use network')):
+            si.verify_local_release(self.zip,tag,'Linux',saved)
+            with self.zip.open('ab') as stream:
+                stream.write(b'changed')
+            with self.assertRaisesRegex(si.InstallError,'SHA-256 or size'):
+                si.verify_local_release(self.zip,tag,'Linux',saved)
+
+    def test_local_archive_metadata_must_match_tag_and_explicit_stable_flags(self):
+        self.archive()
+        release=self.release_metadata('v0.8.16','Linux')
+        saved=self.root/'release.json'
+        saved.write_text(json.dumps(dict(release,tag_name='v0.8.17')))
+        with self.assertRaisesRegex(si.InstallError,'does not match'):
+            si.verify_local_release(self.zip,'v0.8.16','Linux',saved)
+        del release['prerelease']
+        saved.write_text(json.dumps(release))
+        with self.assertRaisesRegex(si.InstallError,'preview package or draft'):
+            si.verify_local_release(self.zip,'v0.8.16','Linux',saved)
+
     def test_explicit_library(self):
         self.assertEqual(si.choose_library(str(self.lib)),self.lib.resolve())
 

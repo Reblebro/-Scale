@@ -842,8 +842,7 @@ uniform int aa,bloom,occlusion,logDepth,hdr,bloomQuality;
 uniform float exposure,bloomThreshold;
 uniform float bloomIntensity,bloomSpread,aoStrength,aoScale;
 uniform float saturationScale,contrastScale,gammaScale,warmShift,framePhase;
-uniform int sharpenMode,grainMode,vignetteMode,motionMode,dofMode,debandMode,toneMode;
-uniform vec2 cameraMotion;
+uniform int sharpenMode,grainMode,vignetteMode,dofMode,debandMode,toneMode;
 uniform vec2 outputTexel;
 uniform float nearPlane,farPlane,aspect,fov;
 float depthAt(vec2 uv){
@@ -929,29 +928,6 @@ void main(){
             vec3 inner=.5*(texture(scene,uv-direction/6.0).rgb+texture(scene,uv+direction/6.0).rgb);
             vec3 outer=.5*inner+.25*(texture(scene,uv-direction*.5).rgb+texture(scene,uv+direction*.5).rgb);
             float y=luma(outer);result=(y<low || y>high)?inner:outer;
-        }
-    }
-    // Camera angular motion, not object interpolation: the default is OFF.
-    // Depth testing avoids dragging the foreground across its background.
-    // HUD glyphs are drawn later, after postprocess, and never blurred.
-    if(motionMode>0 && dot(cameraMotion,cameraMotion)>1e-9){
-        vec2 flow=cameraMotion*float(motionMode)*.55;
-        flow*=min(1.,(outputTexel.x*14.)/max(length(flow),1e-7));
-        float centerDepth=depthAt(uv);
-        if(centerDepth<farPlane*.98){
-            vec3 blur=result;float weight=1.;
-            for(int i=-3;i<=3;i++){
-                if(i==0)continue;
-                if(motionMode==1 && abs(i)>1)continue;
-                if(motionMode==2 && abs(i)>2)continue;
-                vec2 sampleUv=clamp(uv+flow*float(i)/3.,texel*.5,1.-texel*.5);
-                float sampleDepth=depthAt(sampleUv);
-                if(abs(sampleDepth-centerDepth)>max(centerDepth*.045,nearPlane*3.))continue;
-                float influence=1.-.16*float(abs(i));
-                blur+=texture(scene,sampleUv).rgb*influence;
-                weight+=influence;
-            }
-            result=mix(result,blur/weight,.52);
         }
     }
     // Bounded focus-plane depth blur. The aim point at screen center remains
@@ -1476,17 +1452,18 @@ constexpr std::array<int,GraphicsOptions::Count> low={
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
 constexpr std::array<int,GraphicsOptions::Count> high={
     200,5,3,5,4,3,3,3,1,4,4,3,4,3,1,4,4,2,3,
-    4,4,4,4,4,3,3,3,3,4,3,4,4,4,3,2,3};
+    4,4,4,4,4,3,3,0,3,4,3,4,4,4,3,2,3};
 constexpr std::array<const char*,4> quality={"Off","Low","Standard","High"};
 bool extraPost(const GraphicsOptions& g){
     return g.sharpen!=0 || g.saturation!=2 || g.contrast!=2 ||
         g.gamma!=2 || g.temperature!=2 || g.grain!=0 || g.vignette!=0 ||
-        g.motionBlur!=0 || g.depthOfField!=0 || g.deband!=0;
+        g.depthOfField!=0 || g.deband!=0;
 }
 }
-int GraphicsOptions::value(int row) const{return this->*options.at(row);}
+int GraphicsOptions::value(int row) const{return row==26?0:this->*options.at(row);}
 void GraphicsOptions::adjust(int row,int direction){
     if(row<0 || row>=Count)return;
+    if(row==26){motionBlur=0;return;} // reserved migration slot, not a setting
     auto& v=this->*options[row];
     v=std::clamp(v+direction*(row==0?10:1),low[row],high[row]);
 }
@@ -1515,7 +1492,8 @@ std::string GraphicsOptions::label(int row) const{
         case 20:case 21:return std::to_string(100+(v-2)*15)+"%";
         case 22:return std::to_string(100+(v-2)*12)+"%";
         case 23:return std::array<const char*,5>{"Cooler","Cool","Neutral","Warm","Warmer"}[v];
-        case 24:case 25:case 26:case 27:case 33:return quality[v];
+        case 26:return "Disabled";
+        case 24:case 25:case 27:case 33:return quality[v];
         case 28:case 30:case 31:return std::to_string(v*50)+"%";
         case 29:return std::array<const char*,4>{"Tight","Default","Wide","Cinematic"}[v];
         case 32:return std::to_string(100+(v-2)*10)+"%";
@@ -1532,7 +1510,7 @@ void GraphicsOptions::preset(int level){
     if(level==0){resolution=70;shadows=1;rays=0;distance=1;detail=1;foliage=1;fps=1;shadowRange=1;shadowFilter=0;weaponFX=1;}
     if(level==2){aa=1;bloom=1;occlusion=1;shadows=3;rays=2;detail=3;anisotropy=3;shadowFilter=2;fps=3;weaponFX=3;}
     if(level==3){resolution=100;aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=3;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;fps=3;weaponFX=3;aoPower=3;aoRadius=3;bloomPower=3;bloomRadius=2;}
-    // Motion blur, depth of field and grain are always opt-in, including Ultra.
+    // Motion blur is permanently removed; depth of field and grain remain opt-in.
 }
 void GraphicsOptions::load(const std::filesystem::path& file){
     std::ifstream input(file);std::string magic;int version=0;
@@ -1806,17 +1784,6 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
         glDeleteSync(fence);
         fence=nullptr;
     }
-    cameraMotion={};
-    if(hasPriorView && graphics_.motionBlur>0 && width>0 && height>0){
-        const double dt=v.effectTime-priorView.effectTime;
-        const double straight=dot(priorView.forward,v.forward);
-        if(dt>0.0005 && dt<.11 && straight>.985 &&
-           length(v.camera-priorView.camera)<std::max(.5,v.detailBody*3.0)){
-            cameraMotion={dot(priorView.forward,v.right)*v.fov/(double(width)/height)*.5,
-                          dot(priorView.forward,v.up)*v.fov*.5,0};
-        }
-    }
-    priorView=v;hasPriorView=true;
     view=v;width_=width;height_=height;hud.clear();
     canopyActive=false;creatureActive=false;
     beginScene();glClearColor(v.sky.r,v.sky.g,v.sky.b,1);
@@ -2193,11 +2160,9 @@ void Renderer::finishHud() {
             glUniform1i(uni(postProgram,"sharpenMode"),graphics_.sharpen);
             glUniform1i(uni(postProgram,"grainMode"),graphics_.grain);
             glUniform1i(uni(postProgram,"vignetteMode"),graphics_.vignette);
-            glUniform1i(uni(postProgram,"motionMode"),graphics_.motionBlur);
             glUniform1i(uni(postProgram,"dofMode"),graphics_.depthOfField);
             glUniform1i(uni(postProgram,"debandMode"),graphics_.deband);
             glUniform1i(uni(postProgram,"toneMode"),graphics_.toneCurve);
-            glUniform2f(uni(postProgram,"cameraMotion"),cameraMotion.x,cameraMotion.y);
             glUniform1f(uni(postProgram,"aoStrength"),.5f*graphics_.aoPower);
             glUniform1f(uni(postProgram,"aoScale"),.5f*graphics_.aoRadius);
             glUniform1f(uni(postProgram,"bloomIntensity"),.5f*graphics_.bloomPower);
