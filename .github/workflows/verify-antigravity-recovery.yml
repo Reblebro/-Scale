@@ -214,6 +214,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Install SDL2 runtime required by the historical Linux executables
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev libgl1-mesa-dri
       - name: Obtain real historical stable ZIPs and release manifests
         env:
           GH_TOKEN: ${{ github.token }}
