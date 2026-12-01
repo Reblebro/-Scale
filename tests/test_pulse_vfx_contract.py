@@ -28,7 +28,7 @@ class PulseFxContracts(unittest.TestCase):
         self.assertIn('pulsefx::fragmentOffset(normal,bolt.seed,i,life,bolt.scale)',game)
         self.assertIn('pulsefx::visualPitch(direction)',game)
         self.assertIn('pulsefx::visualPitch(normal)',game)
-        self.assertIn('pulsefx::fragmentCount(quality,bloom)',game)
+        self.assertIn('pulsefx::fragmentCount(quality,2)',game)
         self.assertNotIn('renderer.draw(pulseSparks,start',game)
         self.assertIn('bolt.family!=family || bolt.level!=level',game)
 

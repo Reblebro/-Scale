@@ -38,6 +38,13 @@ jobs:
           python3 -m unittest tests.test_fresh_install_worlds tests.test_menu_reentry_update tests.test_preview_update_channel tests.test_windows_preview_channel -v
       - name: Install SDL runtime and native compiler prerequisites
         run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+      - name: Actual OpenGL graphics settings, postprocessing, depth and HUD smoke
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -Wall -Wextra -Werror -pthread -Isrc \
+            tests/graphics-options-smoke.cpp src/render.cpp \
+            -Wl,-l:libSDL2-2.0.so.0 -o /tmp/scale-graphics-options
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a /tmp/scale-graphics-options /tmp/scale-graphics-options-tests
       - name: Native fortress geometry including finest-tier transition contract
         run: |
           set -euo pipefail
