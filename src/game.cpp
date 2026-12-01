@@ -4014,13 +4014,48 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(grassChecked,"the starter area has a contoured grass test surface");
 
     world.stream({320,45,319},2);
-    const Cell column{319,0,319};
-    const auto* profile=world.roof(column);
+    const auto* original=world.roof({319,0,319});
     const auto* next=world.roof({320,0,319});
-    check(profile && next && std::abs(profile->height(1,0.37)-next->height(0,0.37))<1e-9,
+    check(original && next && std::abs(original->height(1,0.37)-next->height(0,0.37))<1e-9,
          "continuous terrain shares boundary vertices across chunks");
+    const Vec originalSpot{319.38,original->height(.38,.28),319.28};
+    const Cell originalStart=floorCell(originalSpot+Vec{0,.42,0});
+    if(world.treeThroughRoof(originalStart)){
+        const auto obstruction=world.ray(originalSpot+Vec{0,.42,0},{0,-1,0},0,.84);
+        check(obstruction && obstruction->id==Timber && obstruction->distance==0,
+              "the original slope fixture starts inside rooted timber");
+    }
+    // The modern forest can occupy the old fixed slope fixture. Select an
+    // exposed soil patch from authoritative material and roof ownership,
+    // independently of the ray/sweep results being tested below.
+    Cell column{};
+    const TerrainRoof* profile=nullptr;
+    for(int z=300;z<=340 && !profile;++z){
+        const Cell candidate{319,0,z};
+        const auto* roof=world.roof(candidate);
+        if(!roof || roof->high()-roof->low()<.02)continue;
+        bool clear=true;
+        for(double u:{.38,.58}){
+            const double height=roof->height(u,.28);
+            const int bed=int(std::floor(std::nextafter(height,-1e30)));
+            const Cell ground{candidate.x,bed,z};
+            const auto part=world.sample(0,ground);
+            if(!part.solid() || world.leafRoof({ground,0,part.id})!=roof)clear=false;
+            for(int y=bed-1;y<=int(std::ceil(height+.9));++y){
+                const Cell cell{candidate.x,y,z};
+                const auto material=world.sample(0,cell).id;
+                if(world.naturalTree(cell) || material==Timber || material==Leaves || material==Water)
+                    clear=false;
+                if(y>bed && material!=Air && world.leafRoof({cell,0,material})!=roof)
+                    clear=false;
+            }
+        }
+        if(clear){column=candidate;profile=roof;}
+    }
+    check(profile!=nullptr,"seeded seam has an unobstructed contoured slope");
     const double h=profile->height(0.38,0.28);
-    const Vec spot{319.38,h,319.28};
+    const Vec spot{column.x+.38,h,column.z+.28};
+    std::cout<<"Exposed slope witness: "<<spot.x<<" "<<spot.y<<" "<<spot.z<<"\n";
     const auto ray=world.ray(spot+Vec{0,0.42,0},{0,-1,0},0,0.84);
     check(ray && std::abs(ray->distance-0.42)<2e-7,"mining ray reaches the rendered slope");
     check(world.overlaps(spot-Vec{0,0.05,0},0.01) && !world.overlaps(spot+Vec{0,0.05,0},0.01),
@@ -4033,7 +4068,7 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(detail && std::abs(detail->distance-cellSize*2)<1e-7,"a fine ray resolves the same slope");
     check(world.apply({detail->level,detail->cell,Air})<0 &&
         !world.sample(detail->level,detail->cell).amount,"small edits remove the targeted solid cell");
-    const Vec adjacent{319.58,profile->height(0.58,0.28),319.28};
+    const Vec adjacent{column.x+.58,profile->height(0.58,0.28),column.z+.28};
     const auto intact=world.ray(adjacent+Vec{0,0.42,0},{0,-1,0},0,0.84);
     check(intact && std::abs(intact->distance-0.42)<2e-7 &&
         !world.overlaps(adjacent+Vec{0,0.05,0},0.01),"a microscopic cut leaves the surrounding slope intact");
