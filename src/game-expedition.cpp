@@ -150,17 +150,31 @@ void Game::fire(){
     const double intercept=witnessHit(eye,ray,obstacle);
     const bool absorbed=intercept<obstacle;
     if(absorbed)obstacle=intercept;
+    // Preserve target ordering and gameplay damage while remembering what
+    // actually stopped the projectile for context-specific effects.
+    pulsefx::Impact surface=terrain?pulsefx::Impact::Terrain:pulsefx::Impact::None;
+    pulsefx::SurfaceKind substrate=terrain?pulsefx::classifySurface(terrain->id):pulsefx::SurfaceKind::Stone;
+    Vec hitNormal=terrain?pulsefx::outwardNormal(
+        length(terrain->surfaceNormal)>.5?terrain->surfaceNormal:terrain->normal.v(),ray):ray*-1;
+    if(absorbed){surface=pulsefx::Impact::Witness;hitNormal=ray*-1;}
     if(level<0){
         for(auto& [id,deer]:forestDeer){
             const double at=rayBox(eye,ray,deer.feet-Vec{.22,-.42,.42},deer.feet+Vec{.22,1.3,.42},obstacle);
-            if(at<obstacle){obstacle=at;deer.idle=-1;}
+            if(at<obstacle){
+                obstacle=at;deer.idle=-1;
+                surface=pulsefx::Impact::Creature;hitNormal=ray*-1;
+            }
         }
     }
     double guardStop;const int guardID=goblinTarget(eye,ray,obstacle,guardStop);
     double stop=guardStop;
     const int damage=85+25*damageLevel;
-    if(level>=0 && wildlife(family,level).hit(eye,ray,guardStop,stop,damage))message("Crawler down");
+    if(level>=0 && wildlife(family,level).hit(eye,ray,guardStop,stop,damage)){
+        surface=pulsefx::Impact::Creature;hitNormal=ray*-1;
+        message("Crawler down");
+    }
     else if(guardID>=0 && guardStop<obstacle){
+        surface=pulsefx::Impact::Creature;hitNormal=ray*-1;
         auto& guard=guards[guardID];
         guard.health=std::max(0,guard.health-damage);
         if(guard.health==0)guard.beginCollapse();
@@ -169,12 +183,18 @@ void Game::fire(){
     }
     const bool reachedWitness=absorbed && stop==intercept && guardStop==intercept;
     if(reachedWitness){
+        surface=pulsefx::Impact::Witness;hitNormal=ray*-1;
         damageWitness(damage);
         const int item=dread::reward(bag,lootState);
         message(item==Air?"Round returned. Material storage full.":std::string("Round returned  |  +1 ")+materialName(item));
     }
     auto& bolt=bolts[nextBolt++%bolts.size()];
-    bolt={eye,eye+ray*stop,0,reachedWitness,size,family,level};
+    if(stop>=reach-1e-5)surface=pulsefx::Impact::None; // no fake spark in empty air
+    // All visibility, sparks, surface normal and short-lived light reuse this
+    // exact gameplay stop. Nothing here performs another damage/collision ray.
+    bolt={eye,eye+ray*stop,0,reachedWitness,size,family,level,
+          surface,pulsefx::outwardNormal(hitNormal,ray),++shotSequence,
+          substrate,pulsefx::flightTime(stop,size)};
 }
 
 void Game::makeExpeditionModels(){
@@ -218,7 +238,16 @@ void Game::makeExpeditionModels(){
         witnessSkins[i].build(i!=0);
         northRigs[i].build(i!=0);northRigs[i].pose(northPosed,0,0,0,true,true);northModels[i].uploadIndexed(northPosed,northRigs[i].indices);
     }
-    // Only a projectile and muzzle flash are built. No pistol geometry remains.
+    // Cached meshes make all flight/surface effects allocation-free per frame.
+    Geometry wake,core,shock,sparks,ember,scorch,muzzle;
+    pulsefx::build(wake,core,shock,sparks,ember,scorch,muzzle);
+    pulseWake.upload(wake);pulseCore.upload(core);pulseShock.upload(shock);
+    pulseSparks.upload(sparks);pulseEmber.upload(ember);
+    pulseScorch.upload(scorch);pulseMuzzle.upload(muzzle);
+    Geometry soil,stone,wood,metal,crystal,flesh;
+    pulsefx::buildFragments(soil,stone,wood,metal,crystal,flesh);
+    pulseSoil.upload(soil);pulseStone.upload(stone);pulseWood.upload(wood);
+    pulseMetal.upload(metal);pulseCrystal.upload(crystal);pulseFlesh.upload(flesh);
     roundModel.upload(round);flashModel.upload(flash);
 }
 
@@ -287,18 +316,105 @@ void Game::drawExpedition(const View& view,double aspect){
 
 void Game::drawWeapon(){
     const auto eye=camera(),dir=viewDirection(yaw,pitch),right=unit(cross(dir,{0,1,0})),up=cross(right,dir);
+    const int quality=renderer.graphics().weaponFX;
+    const int wakeCount=pulsefx::trailSamples(quality,2);
+    const int debrisCount=pulsefx::fragmentCount(quality,2);
     for(const auto& bolt:bolts){
-        if(bolt.age>=0.28 || bolt.family!=family || bolt.level!=level)continue;
-        const double phase=std::min(1.0,bolt.age/0.065);
-        const auto at=bolt.from+(bolt.to-bolt.from)*phase;
-        const auto axis=bolt.to-bolt.from;
-        const auto angle=std::atan2(axis.x,axis.z);
-        const double shotPitch=std::atan2(axis.y,std::hypot(axis.x,axis.z));
-        if(phase<1)renderer.draw(roundModel,at,0.35*bolt.scale,angle,nullptr,1.45f,0,0,false,shotPitch);
-        else if(bolt.absorbed && bolt.age<.19){
-            const double remaining=1-(bolt.age-.065)/.125;
-            renderer.draw(witnessImpact,bolt.to,bolt.scale*(.55+.55*remaining),angle,nullptr,float(2.6*remaining));
-        }else if(!bolt.absorbed)renderer.draw(flashModel,bolt.to,bolt.scale*0.37*(1-bolt.age/0.28),angle,nullptr,1.45f);
+        if(bolt.age>=bolt.flight+pulsefx::MarkLife ||
+           bolt.family!=family || bolt.level!=level)continue;
+        const Vec axis=bolt.to-bolt.from;
+        const double distance=length(axis);
+        if(distance<1e-9)continue;
+        const Vec direction=axis/distance;
+        const double angle=std::atan2(direction.x,direction.z);
+        const double shotPitch=pulsefx::visualPitch(direction);
+        const double progress=pulsefx::travel(bolt.age,bolt.flight);
+        if(progress<1){
+            const Vec leading=bolt.from+axis*progress;
+            const double trailLength=std::min(1.0*bolt.scale,distance*progress);
+            renderer.draw(pulseCore,leading,.31*bolt.scale,angle,
+                          nullptr,1.25f,0,0,false,shotPitch);
+            // A few fine streaks behind the actual supersonic pulse front.
+            // Their length is physical, not a percentage of shot distance.
+            for(int n=0;n<wakeCount;n++){
+                const double behind=trailLength*(n+.55)/wakeCount;
+                if(distance*progress<behind+.10*bolt.scale)continue;
+                const Vec at=leading-direction*behind;
+                renderer.draw(pulseWake,at,bolt.scale*(.20-.09*double(n)/wakeCount),
+                    angle,nullptr,float(.95-.62*double(n)/wakeCount),
+                    0,0,false,shotPitch);
+            }
+        }
+        if(!pulsefx::impactVisible(bolt.impact,bolt.age,bolt.flight))continue;
+        const double t=pulsefx::impactAge(bolt.age,bolt.flight);
+        const Vec normal=pulsefx::outwardNormal(bolt.normal,direction);
+        const Vec contact=bolt.to+normal*(.008*bolt.scale);
+        const double facing=std::atan2(normal.x,normal.z);
+        const double incline=pulsefx::visualPitch(normal);
+        const bool supernatural=bolt.impact==pulsefx::Impact::Witness;
+        const bool metal=bolt.impact==pulsefx::Impact::Terrain &&
+                         bolt.surface==pulsefx::SurfaceKind::Metal;
+        const bool crystal=bolt.impact==pulsefx::Impact::Terrain &&
+                           bolt.surface==pulsefx::SurfaceKind::Crystal;
+        // Only non-natural materials create a restrained electrical corona.
+        if((supernatural || crystal) && t<.12){
+            const double remaining=1-t/.12;
+            renderer.draw(pulseShock,contact+normal*(.02*bolt.scale),
+                bolt.scale*(.55+.60*t/.12),facing,nullptr,float(1.2*remaining),
+                0,0,false,incline);
+            if(supernatural && t<.09)
+                renderer.draw(witnessImpact,contact,.34*bolt.scale,facing,
+                    nullptr,float(1.35*(1-t/.09)),0,0,false,incline);
+        }
+        if(t<pulsefx::ParticleLife){
+            // Emit deterministic fragments into a normal-oriented hemisphere.
+            // Each fragment advances and falls under gravity, not a rigid
+            // explosion graphic expanding uniformly around the impact.
+            const Mesh* particle=&pulseStone;
+            double lifetime=.24;
+            if(bolt.impact==pulsefx::Impact::Creature){
+                particle=&pulseFlesh;lifetime=.22;
+            }else if(supernatural){
+                particle=&pulseMetal;lifetime=.16;
+            }else{
+                switch(bolt.surface){
+                    case pulsefx::SurfaceKind::Soil:particle=&pulseSoil;lifetime=.34;break;
+                    case pulsefx::SurfaceKind::Wood:particle=&pulseWood;lifetime=.30;break;
+                    case pulsefx::SurfaceKind::Metal:particle=&pulseMetal;lifetime=.17;break;
+                    case pulsefx::SurfaceKind::Crystal:particle=&pulseCrystal;lifetime=.23;break;
+                    default:particle=&pulseStone;lifetime=.27;break;
+                }
+            }
+            if(t<lifetime){
+                for(int i=0;i<debrisCount;i++){
+                    const double stagger=(i%4)*.009;
+                    if(t<stagger)continue;
+                    const double life=t-stagger;
+                    if(life>=lifetime)continue;
+                    const Vec offset=pulsefx::fragmentOffset(normal,bolt.seed,i,life,bolt.scale);
+                    const double fade=pulsefx::fragmentSize(life,lifetime);
+                    const double scale=bolt.scale*(.28+.22*double((i*7)%5)/4.0)*fade;
+                    const Vec heading=offset-normal*.027*bolt.scale;
+                    const double particleYaw=std::atan2(heading.x,heading.z);
+                    const double particlePitch=pulsefx::visualPitch(heading);
+                    // Metal impact sparks are hot and brief; soil, stone,
+                    // timber and flesh fragments are lit non-emissive solids.
+                    const float emissive=(metal || supernatural)?float(1.18*fade):0.f;
+                    renderer.draw(*particle,contact+offset,scale,particleYaw,
+                                  nullptr,emissive,0,0,false,particlePitch);
+                }
+            }
+        }
+        // Small non-persistent hard-surface scorch, slightly inset and
+        // aligned to the actual collision plane. No terrain modification.
+        if(quality>=2 && bolt.impact==pulsefx::Impact::Terrain &&
+           (bolt.surface==pulsefx::SurfaceKind::Stone ||
+            bolt.surface==pulsefx::SurfaceKind::Metal) &&
+           t>.045 && t<pulsefx::MarkLife){
+            const double remaining=1-pulsefx::clamp01((t-.25)/.21);
+            renderer.draw(pulseScorch,contact,
+                bolt.scale*(.34*remaining),facing,nullptr,0,0,0,false,incline);
+        }
     }
     if(!armed)return;
     const double size=level>=0?innerSize():body();
@@ -311,7 +427,9 @@ void Game::drawWeapon(){
     // one another, instead of drawing later panels over nearer metal.
     renderer.overlay(false);
     const Vec at=eye+offset*size;
-    const double tilt=pitch+recoil*0.08;
+    // Renderer rotates local +Z toward -Y for positive pitch. Reverse it
+    // here so the barrel stays parallel to the real firing direction.
+    const double tilt=-pitch-recoil*.06;
     const double modelScale=rifleart::Scale*size;
     renderer.draw(rifle,at,modelScale,rotation,nullptr,0.68f,0,0,false,tilt);
     {
@@ -323,8 +441,11 @@ void Game::drawWeapon(){
             bag[PowerPack] && battery>0?1.0f:0.4f,0,0,false,tilt);
     }
     if(recoil>0.77){
-        const Vec muzzle=Vec{std::sin(rotation)*std::cos(tilt),std::sin(tilt),std::cos(rotation)*std::cos(tilt)}*(1.18*modelScale);
-        renderer.draw(flashModel,at+muzzle,0.62*size,rotation,nullptr,1.7f);
+        const Vec muzzle=Vec{std::sin(rotation)*std::cos(tilt),-std::sin(tilt),std::cos(rotation)*std::cos(tilt)}*(1.18*modelScale);
+        const double power=pulsefx::clamp01((recoil-.81)/.19);
+        // Very brief asymmetric discharge; no long-lived neon bloom.
+        if(power>0)renderer.draw(pulseMuzzle,at+muzzle,(.38+.12*power)*size,
+            rotation,nullptr,float(1.45*power),0,0,false,tilt);
     }
     renderer.overlay(false);
 }
@@ -1714,10 +1835,37 @@ void Game::drawHorror(const View& view){
     }
 }
 void Game::flashLight(std::array<Light,8>& lights) const{
-    for(const auto& bolt:bolts)if(bolt.absorbed && bolt.family==family && bolt.level==level && bolt.age>=.065 && bolt.age<.19){
-        const float strength=float(2.8*(1-(bolt.age-.065)/.125));
+    // Two maximum short-lived GPU lights. Reuse the existing eight-light
+    // shader path so Ultra blooms without additional shadow maps/ray tracing.
+    int added=0;
+    for(const auto& bolt:bolts){
+        if(added>=2 || bolt.family!=family || bolt.level!=level)continue;
+        Vec point;
+        Color color;
+        float strength=0;
+        if(bolt.impact!=pulsefx::Impact::None && bolt.age>=bolt.flight){
+            // Nearby collisions take priority over muzzle illumination: a
+            // fast 2-meter hit must not appear after the gun has stopped.
+            const double glow=pulsefx::glow(bolt.age,bolt.flight);
+            if(glow<=0)continue;
+            point=bolt.to+bolt.normal*(.065*bolt.scale);
+            color=pulsefx::tint(bolt.impact,bolt.surface);
+            strength=float((bolt.absorbed?2.5:1.45)*glow);
+        }else if(bolt.age>=0 && bolt.age<.039){
+            point=bolt.from+unit(bolt.to-bolt.from)*(.90*bolt.scale);
+            color={.78f,.83f,1.0f};
+            strength=float(1.9*(1-bolt.age/.039));
+        }
+        if(strength<=0)continue;
         auto slot=std::find_if(lights.begin(),lights.end(),[](const Light& light){return light.strength<=0;});
-        if(slot==lights.end())slot=lights.end()-1;
-        *slot={bolt.to,strength};break;
+        if(slot==lights.end()){
+            // Never expand the fixed light budget. A flash may temporarily
+            // replace the weakest environmental light for dramatic contrast.
+            slot=std::min_element(lights.begin(),lights.end(),
+                [](const Light& a,const Light& b){return a.strength<b.strength;});
+            if(slot->strength>=strength)continue;
+        }
+        *slot={point,strength,false,color};
+        ++added;
     }
 }

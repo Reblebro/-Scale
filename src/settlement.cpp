@@ -57,7 +57,7 @@ void Territories::installVillage(World& world,std::uint64_t seed,int village,Vec
     const bool major=district(village)==0;
     const int w=major?Fortress::width:outpostWidth;
     const int d=major?Fortress::depth:outpostDepth;
-    const int h=major?Fortress::height:13;
+    const int h=major?Fortress::height:outpostHeight;
     for(int z=0;z<d;z++)for(int x=0;x<w;x++)for(int y=-4;y<h;y++){
         const int material=y<0?Stone:major?Fortress::material(x,y,z):villageMaterial(village,x,y,z);
         const Cell pos=start+Cell{x,y,z};
@@ -79,7 +79,7 @@ bool Territories::installVillageSlice(World& world,std::uint64_t seed,int villag
     if(village<0 || village>=VillageCount)return true;
     const int n=subdivisions(FineDepth);
     // The anchor depends on terrain noise; compute once per village stage,
-    // not for every tiny 8-voxel slice in a frame.
+    // not for every tiny eight-voxel slice in a frame.
     struct AnchorCache {std::uint64_t seed=0;int village=-1;Vec focus{};Cell start{};};
     static thread_local AnchorCache cache;
     if(cache.village!=village || cache.seed!=seed ||
@@ -90,20 +90,43 @@ bool Territories::installVillageSlice(World& world,std::uint64_t seed,int villag
     const bool major=district(village)==0;
     const int w=major?Fortress::width:outpostWidth;
     const int d=major?Fortress::depth:outpostDepth;
-    const int h=major?Fortress::height:13;
+    const int h=major?Fortress::height:outpostHeight;
     const std::size_t rows=std::size_t(h+4);
-    const std::size_t total=std::size_t(d)*w*rows;
-    const std::size_t end=std::min(total,cursor+std::max<std::size_t>(1,maxCells));
-    for(;cursor<end;++cursor){
-        const int y=int(cursor%rows)-4;
-        const std::size_t column=cursor/rows;
+    // Each column starts at y=-4 and can require up to 96 support edits.
+    // Keep the support depth in the *per-village* cursor instead of doing
+    // those edits synchronously in one supposedly eight-cell batch.
+    // Phases 0..95: support; 96: physical blueprint cell; 97: next cell.
+    constexpr std::size_t phases=98;
+    const std::size_t total=std::size_t(d)*w*rows*phases;
+    ConstructionBudget budget(maxCells);
+    while(cursor<total && budget.hasCapacity()){
+        const std::size_t sample=cursor/phases,phase=cursor%phases;
+        const int y=int(sample%rows)-4;
+        const std::size_t column=sample/rows;
         const int x=int(column%w),z=int(column/w);
-        const int material=y<0?Stone:major?Fortress::material(x,y,z):villageMaterial(village,x,y,z);
         const Cell pos=start+Cell{x,y,z};
-        if(y==-4)footing(world,pos-Cell{0,1,0});
-        if(world.sample(FineDepth,pos).id!=material ||
-           (material!=Air && !world.architectural({pos,FineDepth,material})))
-            world.apply({FineDepth,pos,material,{},material!=Air},false);
+        if(phase<96){
+            if(y!=-4){cursor=sample*phases+96;continue;}
+            const Cell below=pos-Cell{0,int(phase)+1,0};
+            if(world.sample(FineDepth,below).solid()){
+                budget.visit(false);
+                cursor=sample*phases+96;
+            }else{
+                world.apply({FineDepth,below,Stone,{},true},false);
+                budget.visit(true);
+                ++cursor;
+            }
+        }else if(phase==96){
+            const int material=y<0?Stone:major?Fortress::material(x,y,z):
+                               villageMaterial(village,x,y,z);
+            const bool needed=world.sample(FineDepth,pos).id!=material ||
+                (material!=Air && !world.architectural({pos,FineDepth,material}));
+            if(needed)world.apply({FineDepth,pos,material,{},material!=Air},false);
+            budget.visit(needed);
+            ++cursor;
+        }else{
+            cursor=(sample+1)*phases;
+        }
     }
     return cursor>=total;
 }
@@ -112,56 +135,93 @@ bool Territories::installRoadSlice(World& world,std::uint64_t seed,int village,V
     if(village<0 || village>=VillageCount || district(village)==0)return true;
     const int n=subdivisions(FineDepth);
     const int steps=localRegion(focus)?180:260;
-    const std::size_t total=std::size_t(steps+1)*5;
-    const std::size_t end=std::min(total,cursor+std::max<std::size_t>(1,maxCells));
-    for(;cursor<end;++cursor){
-        const int step=int(cursor/5),width=int(cursor%5)-2;
+    // A road sample contains a potentially 96-cell foundation and a second
+    // 96-cell marker foundation. Encoding the substep in the durable road
+    // cursor prevents a 4-cell update from unexpectedly making 200+ edits.
+    // Phases: 0..95 support; 96 paving; 97..99 clearance;
+    // 100..195 marker support; 196..198 marker; 199 next sample.
+    constexpr std::size_t phases=200;
+    const std::size_t total=std::size_t(steps+1)*5*phases;
+    ConstructionBudget budget(maxCells);
+    struct StepCache {std::uint64_t seed=0;int village=-1,step=-1;Vec focus{},point{},side{};bool valid=false;};
+    static thread_local StepCache cache;
+    while(cursor<total && budget.hasCapacity()){
+        const std::size_t sample=cursor/phases,phase=cursor%phases;
+        const int step=int(sample/5),width=int(sample%5)-2;
         const double t=double(step)/steps;
-        // Every step covers five adjacent road cells. Cache the costly
-        // terrain-dependent curve tangent across all five width samples and
-        // across frame-budget slices without changing the generated blocks.
-        struct StepCache {std::uint64_t seed=0;int village=-1,step=-1;Vec focus{},point{},side{};bool valid=false;};
-        static thread_local StepCache cache;
         if(cache.village!=village || cache.seed!=seed || cache.step!=step ||
            cache.focus.x!=focus.x || cache.focus.y!=focus.y || cache.focus.z!=focus.z){
             const Vec p=roadPoint(village,t,seed,focus);
-            // Centered tangent also works at t=1; forward-only differences
-            // collapsed to zero there and omitted the last five paving cells.
             const Vec before=roadPoint(village,std::max(0.,t-.001),seed,focus);
             const Vec ahead=roadPoint(village,std::min(1.,t+.001),seed,focus);
             const Vec dir=ahead-before;
-            const double length=std::hypot(dir.x,dir.z);
-            cache={seed,village,step,focus,p,length<1e-12?Vec{}:Vec{dir.z/length,0,-dir.x/length},
-                   length>=1e-12};
+            const double len=std::hypot(dir.x,dir.z);
+            cache={seed,village,step,focus,p,len<1e-12?Vec{}:Vec{dir.z/len,0,-dir.x/len},
+                   len>=1e-12};
         }
-        if(!cache.valid)continue;
-        const Cell cell=floorCell((cache.point+cache.side*(width*Fortress::cell)+Vec{0,.1*Fortress::cell,0})*n);
-        const Cell foundation{cell.x,cell.y-1,cell.z};
-        footing(world,foundation);
-        const int paving=roadPaving(step,width);
-        if(world.sample(FineDepth,cell).id!=paving ||
-           !world.architectural({cell,FineDepth,paving}))
-            world.apply({FineDepth,cell,paving,{},true},false);
-        // Headroom is part of the physical road: no foliage fragments or
-        // buried soil may survive inside a traveller's three-cell corridor.
-        for(int dy=1;dy<=3;dy++){
-            const Cell air{cell.x,cell.y+dy,cell.z};
-            if(world.sample(FineDepth,air).id!=Air)world.apply({FineDepth,air,Air},false);
-        }
-        // Alternating roadside markers. They are set OUTSIDE the navigable
-        // five-cell carriageway, and do not form an artificial parallel fence.
-        if(width==0 && step>12 && step<steps-12 && step%32==0){
+        if(!cache.valid){cursor=(sample+1)*phases;continue;}
+        const Cell road=floorCell((cache.point+cache.side*(width*Fortress::cell)+
+                                   Vec{0,.1*Fortress::cell,0})*n);
+        const bool marked=width==0 && step>12 && step<steps-12 && step%32==0;
+        // Count even no-op reads against maxScanned. An update can never run
+        // an unbounded series of fine-voxel lookups without yielding.
+        if(phase<96){
+            const Cell below=road-Cell{0,int(phase)+1,0};
+            if(world.sample(FineDepth,below).solid()){
+                budget.visit(false);
+                cursor=sample*phases+96;
+            }else{
+                world.apply({FineDepth,below,Stone,{},true},false);
+                budget.visit(true);
+                ++cursor;
+            }
+        }else if(phase==96){
+            const int paving=roadPaving(step,width);
+            const bool needed=world.sample(FineDepth,road).id!=paving ||
+                !world.architectural({road,FineDepth,paving});
+            if(needed)world.apply({FineDepth,road,paving,{},true},false);
+            budget.visit(needed);
+            ++cursor;
+        }else if(phase<100){
+            const Cell air=road+Cell{0,int(phase)-96,0};
+            const bool needed=world.sample(FineDepth,air).id!=Air;
+            if(needed)world.apply({FineDepth,air,Air},false);
+            budget.visit(needed);
+            ++cursor;
+        }else if(phase<196){
+            if(!marked){cursor=sample*phases+199;continue;}
             const int side=(step/32)%2?1:-1;
             const Vec marker=cache.point+cache.side*(side*4*Fortress::cell);
             const Cell base=floorCell((marker+Vec{0,.1*Fortress::cell,0})*n);
-            footing(world,base-Cell{0,1,0});
-            for(int rise=0;rise<3;++rise)
-                world.apply({FineDepth,base+Cell{0,rise,0},
-                             rise==2?Quartz:rise==1?Timber:Stone,{},true},false);
+            const Cell below=base-Cell{0,int(phase)-99,0};
+            if(world.sample(FineDepth,below).solid()){
+                budget.visit(false);
+                cursor=sample*phases+196;
+            }else{
+                world.apply({FineDepth,below,Stone,{},true},false);
+                budget.visit(true);
+                ++cursor;
+            }
+        }else if(phase<199){
+            if(!marked){cursor=sample*phases+199;continue;}
+            const int side=(step/32)%2?1:-1;
+            const Vec marker=cache.point+cache.side*(side*4*Fortress::cell);
+            const Cell base=floorCell((marker+Vec{0,.1*Fortress::cell,0})*n);
+            const int rise=int(phase)-196;
+            const int id=rise==2?Quartz:rise==1?Timber:Stone;
+            const Cell pos=base+Cell{0,rise,0};
+            const bool needed=world.sample(FineDepth,pos).id!=id ||
+                !world.architectural({pos,FineDepth,id});
+            if(needed)world.apply({FineDepth,pos,id,{},true},false);
+            budget.visit(needed);
+            ++cursor;
+        }else{
+            cursor=(sample+1)*phases;
         }
     }
     return cursor>=total;
 }
+
 void Territories::install(World& world,std::uint64_t seed,Vec focus){
     // Deterministic generation, independent of the frame budget/order.
     for(int i=0;i<VillageCount;i++)installVillage(world,seed,i,focus);

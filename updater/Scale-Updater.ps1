@@ -19,7 +19,9 @@ $Root = [IO.Path]::GetFullPath($Root)
 $State = Join-Path $Root '.scale-updates'
 $Versions = Join-Path $State 'versions'
 $Pointer = Join-Path $State 'current.txt'
+$UpdaterSourcePath = [IO.Path]::GetFullPath($PSCommandPath)
 $Api = 'https://api.github.com/repos/Reblebro/-Scale/releases/latest'
+$PreviewApi = 'https://api.github.com/repos/Reblebro/-Scale/releases?per_page=100'
 
 function Parse-Version([string]$s) {
     if ($s -notmatch '^v?(\d+)\.(\d+)\.(\d+)$') { throw "Invalid version: $s" }
@@ -53,6 +55,18 @@ function Current-Game {
         } catch { try { Log-Update 'Ignored invalid current-version pointer' } catch { } }
     }
     return @{ Directory=$existing; Version=$ver }
+}
+function Update-Channel {
+    $active=Current-Game
+    foreach ($folder in @($Root,$active.Directory)) {
+        $manifest=Join-Path $folder 'scale-update.json'
+        if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { continue }
+        try {
+            $metadata=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+            if ($metadata.schema -eq 1 -and $metadata.channel -ceq 'preview') { return 'preview' }
+        } catch { }
+    }
+    return 'stable'
 }
 function Log-Update([string]$message) {
     [IO.Directory]::CreateDirectory($State) | Out-Null
@@ -201,7 +215,30 @@ function Extract-Checked([string]$zipPath, [string]$target) {
                 ($segments | Where-Object { $_ -eq '..' -or $_ -eq '.' -or $_ -eq '' -or $_.EndsWith('.') -or $_.EndsWith(' ') })) {
                 throw "Unsafe archive path: $name"
             }
+            # No personal worlds, inventory, settings, or controller profiles
+            # may be smuggled into an otherwise legal assets/ subdirectory.
+            $privateNames=@('world.save','world.save.lock','worlds','campaigns',
+                'savegames','saves','profiles','playerdata','player.json',
+                'inventory.json','graphics.txt','controls','controls.gamepad',
+                'seed.txt','name.txt','.scale-updates')
+            if ($segments.Count -gt 1) {
+                foreach ($part in $segments[1..($segments.Count-1)]) {
+                    if ($part -in $privateNames) {
+                        throw "Release contains player-generated state: $name"
+                    }
+                }
+            }
             $first = $segments[0]
+            if ($first -eq 'world' -and $segments.Count -gt 1) {
+                if ($segments.Count -ne 2 -or $segments[1] -notmatch '^row-(-?[0-9]+)[.]bin') {
+                    throw "Release world/ may only contain procedural terrain rows: $name"
+                }
+                $rowIndex=[int]$Matches[1]
+                if ($rowIndex -lt -64 -or $rowIndex -ge 64 -or
+                    $segments[1] -cne ('row-' + $rowIndex + '.bin')) {
+                    throw "Invalid procedural terrain row in release: $name"
+                }
+            }
             $allowRoot = @('!Scale.exe','scale-frontier','SDL2.dll','SDL2-LICENSE.txt','README.txt','README.md','scale-update.json','Play-!Scale.sh','Play-!Scale.cmd','UPDATER-README.txt','Start Here.txt','Recover-!Scale.cmd')
             if (($first -notin @('world','assets','updater')) -and ($segments.Count -ne 1 -or $first -notin $allowRoot)) {
                 throw "Unexpected archive file: $name"
@@ -314,6 +351,38 @@ function Validate-Game([string]$folder) {
         }
     }
 }
+# Choose only genuine Windows release assets with SHA-256 provenance.
+# The GitHub "latest" release is shared by Linux and Windows.
+function Find-WindowsCompatibleRelease($catalog, [bool]$allowPreview) {
+    $best=$null
+    foreach ($entry in @($catalog)) {
+        if (-not $entry -or $entry.draft -or ($entry.prerelease -and -not $allowPreview)) { continue }
+        try { $ver=Parse-Version ([string]$entry.tag_name) } catch { continue }
+        $tag='v'+$ver.ToString(3)
+        $names=@("Scale-$tag-Windows-x64-update.zip","Scale-$tag-Windows-x64.zip",
+                 "!Scale-$tag-Windows-x64-update.zip","!Scale-$tag-Windows-x64.zip")
+        foreach ($wanted in $names) {
+            $matching=@($entry.assets | Where-Object {
+                $_.name -ceq $wanted -and $_.state -eq 'uploaded' -and
+                $_.size -gt 0 -and $_.size -le 2000000000 -and
+                $_.digest -match '^sha256:[a-fA-F0-9]{64}$'
+            } | Select-Object -First 1)
+            if ($matching.Count -ne 1) { continue }
+            try {
+                $uri=[uri]$matching[0].browser_download_url
+                if ($uri.Scheme -ne 'https' -or $uri.Host -cne 'github.com' -or
+                    $uri.AbsolutePath -cne ("/Reblebro/-Scale/releases/download/$tag/" + $wanted) -or
+                    $uri.Query -or $uri.Fragment -or $uri.UserInfo -or $uri.Port -notin @(443,-1)) { continue }
+            } catch { continue }
+            if (-not $best -or $ver -gt $best.Version) {
+                $best=@{ Release=$entry; Version=$ver; Asset=$matching[0] }
+            }
+            break
+        }
+    }
+    return $best
+}
+
 function Check-Update {
     if ($env:SteamAppId -or $env:SteamGameId) { return 'steam-managed' }
     [IO.Directory]::CreateDirectory($State) | Out-Null
@@ -332,7 +401,12 @@ function Check-Update {
             [double]$ts = 0
             if ([double]::TryParse(([IO.File]::ReadAllText($last)), [ref]$ts)) {
                 $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $ts
-                if ($age -ge 0 -and $age -lt $(if ($MenuCheck) { 600 } else { 3600 })) { return 'check-cached' }
+                $ttl = if ((Update-Channel) -eq 'preview') {
+                    if ($MenuCheck) { 15 } else { 25 }
+                } else {
+                    if ($MenuCheck) { 90 } else { 45 }
+                }
+                if ($age -ge 0 -and $age -lt $ttl) { return 'check-cached' }
             }
         }
         $retry = Get-Retry-State
@@ -340,15 +414,43 @@ function Check-Update {
             return 'retry-backoff'
         }
         Set-UpdateStatus 'checking'
+        $channel=Update-Channel
         try {
-            $release = Invoke-RestMethod -Uri $Api -Headers @{'User-Agent'='Scale-Standalone-Updater/1.1';'Accept'='application/vnd.github+json'} -TimeoutSec 8
+            $endpoint=if ($channel -eq 'preview') { $PreviewApi } else { $Api }
+            $release = Invoke-RestMethod -Uri $endpoint -Headers @{'User-Agent'='Scale-Standalone-Updater/1.1';'Accept'='application/vnd.github+json'} -TimeoutSec 8
         } catch {
             Register-UpdateFailure $_.Exception
             Log-Update "GitHub unavailable: $($_.Exception.Message)"
             Set-UpdateStatus 'offline'
             return 'offline'
         }
-        if ($release.draft -or $release.prerelease) { Clear-Retry-State; return 'no-stable-release' }
+        if ($channel -eq 'preview') {
+            # Preview is opt-in. Highest compatible semantic version wins,
+            # independent of the order returned by the GitHub releases API.
+            $candidates=@()
+            foreach ($entry in @($release)) {
+                if (-not $entry -or $entry.draft) { continue }
+                try { $v=Parse-Version ([string]$entry.tag_name) } catch { continue }
+                $tagName='v'+$v.ToString(3)
+                $names=@("Scale-$tagName-Windows-x64-update.zip",
+                         "Scale-$tagName-Windows-x64.zip",
+                         "!Scale-$tagName-Windows-x64-update.zip",
+                         "!Scale-$tagName-Windows-x64.zip")
+                $matches=@($entry.assets | Where-Object { $_.name -in $names -and $_.state -eq 'uploaded' })
+                if ($matches.Count -gt 0) { $candidates+=@{ Version=$v; Release=$entry } }
+            }
+            if ($candidates.Count -eq 0) {
+                Clear-Retry-State
+                Set-UpdateStatus 'no-compatible-asset'
+                return 'no-compatible-asset'
+            }
+            $release=($candidates | Sort-Object Version -Descending | Select-Object -First 1).Release
+        }
+        if ($channel -ne 'preview' -and ($release.draft -or $release.prerelease)) {
+            Clear-Retry-State
+            return 'no-stable-release'
+        }
+        if ($release.draft) { return 'no-stable-release' }
         $latest = Parse-Version $release.tag_name
         $current = Current-Game
         # Protect local v0.8.xx source builds even without a manifest or an
@@ -368,8 +470,9 @@ function Check-Update {
         if ($latest -le $current.Version) {
             [IO.File]::WriteAllText($last, [string]$now)
             Clear-Retry-State
-            Set-UpdateStatus 'up-to-date'
-            return 'up-to-date'
+            $resultStatus=if ($channel -eq 'preview') { 'up-to-date-preview' } else { 'up-to-date' }
+            Set-UpdateStatus $resultStatus
+            return $resultStatus
         }
         $tag = "v$($latest.Major).$($latest.Minor).$($latest.Build)"
         $blocked = Join-Path $State 'blocked.txt'
@@ -381,7 +484,35 @@ function Check-Update {
             $asset = $release.assets | Where-Object { $_.name -ceq $wanted -and $_.state -eq 'uploaded' } | Select-Object -First 1
             if ($asset) { break }
         }
+        if (-not $asset -and $channel -ne 'preview') {
+            # Never promote a preview when a newer stable release lacks
+            # Windows files. Search only compatible stable versions.
+            try {
+                $catalog=Invoke-RestMethod -Uri $PreviewApi -Headers @{
+                    'User-Agent'='Scale-Standalone-Updater/1.1'
+                    'Accept'='application/vnd.github+json'
+                } -TimeoutSec 8
+                $compatible=Find-WindowsCompatibleRelease $catalog $false
+                if ($compatible) {
+                    $release=$compatible.Release
+                    $latest=$compatible.Version
+                    $tag='v'+$latest.ToString(3)
+                    $asset=$compatible.Asset
+                }
+            } catch {
+                Register-UpdateFailure $_.Exception
+                Log-Update "Compatible stable catalog check failed: $($_.Exception.Message)"
+                Set-UpdateStatus 'offline'
+                return 'offline'
+            }
+        }
         if (-not $asset) { [IO.File]::WriteAllText($last,[string]$now); Clear-Retry-State; Set-UpdateStatus 'no-compatible-asset'; return 'no-compatible-asset' }
+        if ($latest -le $current.Version) {
+            [IO.File]::WriteAllText($last,[string]$now)
+            Clear-Retry-State
+            Set-UpdateStatus 'up-to-date'
+            return 'up-to-date'
+        }
         $link = [uri]$asset.browser_download_url
         if ($link.Scheme -ne 'https' -or $link.Host -ne 'github.com' -or
             $link.AbsolutePath -cne ("/Reblebro/-Scale/releases/download/$tag/" + [string]$asset.name) -or
@@ -571,6 +702,42 @@ function Confirm-HealthyStartup([string]$gameDirectory) {
     } finally { $lockStream.Dispose() }
 }
 
+# Root bootstrap self-repair: copy only the updater script from a previously
+# checksum-validated activated release; never touch the game or player saves.
+function Repair-RootBootstrap {
+    try {
+        $active=Current-Game
+        if ($active.Directory -eq $Root) { return }
+        $source=Join-Path $active.Directory 'updater/Scale-Updater.ps1'
+        $destination=Join-Path $Root 'updater/Scale-Updater.ps1'
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $destination -PathType Leaf) -or
+            -not [string]::Equals([IO.Path]::GetFullPath($source),$UpdaterSourcePath,
+                                  [StringComparison]::OrdinalIgnoreCase)) { return }
+        $tag='v'+$active.Version.ToString(3)
+        $metadata=Get-Content -LiteralPath (Join-Path $active.Directory 'scale-update.json') -Raw | ConvertFrom-Json
+        $receipt=Get-Content -LiteralPath (Join-Path $active.Directory '.scale-asset-origin.json') -Raw | ConvertFrom-Json
+        if ($metadata.schema -ne 1 -or [string]$metadata.version -cne $tag -or
+            [string]$receipt.tag -cne $tag -or
+            [string]$receipt.sha256 -notmatch '^[0-9a-fA-F]{64}$') { return }
+        if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -eq
+            (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash) { return }
+        $temporary=Join-Path (Split-Path -Parent $destination) ('bootstrap-'+[guid]::NewGuid().ToString('N')+'.tmp')
+        try {
+            [IO.File]::WriteAllBytes($temporary,[IO.File]::ReadAllBytes($source))
+            [IO.File]::Replace($temporary,$destination,($destination+'.previous'))
+            Log-Update "Updated permanent launcher bootstrap from $tag; previous version backed up"
+        } finally {
+            if (Test-Path -LiteralPath $temporary) {
+                Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } catch {
+        # Read-only roots and currently open scripts are recoverable.
+        try { Log-Update "Root bootstrap refresh postponed: $($_.Exception.Message)" } catch { }
+    }
+}
+
 # Optional explicit recovery for a late runtime failure, no restart required.
 if ($Rollback) {
     $selected=Current-Game
@@ -588,6 +755,28 @@ if ($GameArguments.Count -gt 0 -and $GameArguments[0] -eq '--skip-update') {
 } elseif ($GameArguments.Count -gt 0 -and $GameArguments[0] -eq '--force-update') {
     $Force = $true
     $GameArguments = @($GameArguments | Select-Object -Skip 1)
+}
+# Handoff MUST occur before the root launcher acquires its session mutex.
+# Previously the root script delegated only background checks and ran its old
+# launch code forever, ignoring updater fixes bundled with the current game.
+if (-not $Delegated) {
+    $active=Current-Game
+    $next=Join-Path $active.Directory 'updater/Scale-Updater.ps1'
+    if ($active.Directory -ne $Root -and (Test-Path -LiteralPath $next -PathType Leaf) -and
+        -not [string]::Equals([IO.Path]::GetFullPath($next),$UpdaterSourcePath,
+                             [StringComparison]::OrdinalIgnoreCase)) {
+        try {
+            $meta=Get-Content -LiteralPath (Join-Path $active.Directory 'scale-update.json') -Raw | ConvertFrom-Json
+            if ($meta.schema -eq 1 -and [string]$meta.version -ceq ('v'+$active.Version.ToString(3))) {
+                & $next -Root $Root -Force:$Force -SkipUpdate:$SkipUpdate -Launch:$Launch -Delegated -BackgroundCheck:$BackgroundCheck -MenuCheck:$MenuCheck @GameArguments
+                if ($Launch) { exit $LASTEXITCODE }
+                return
+            }
+        } catch {
+            # No update may prevent an existing installation from launching.
+            try { Log-Update "Versioned updater handoff failed: $($_.Exception.Message)" } catch { }
+        }
+    }
 }
 if ($Launch) {
     # Process enumeration alone has a check-to-start race: two launchers can
@@ -608,6 +797,8 @@ if ($Launch) {
             [Console]::Error.WriteLine('!Scale: a game session is already running from this installation.')
             exit 2
         }
+    # Keep the session mutex across one safe menu-triggered restart.
+    for ($launchAttempt=0; $launchAttempt -lt 2; $launchAttempt++) {
     # Freeze the selected executable *before* starting the background worker.
     # The worker may promote current.txt while the current game is already playing.
     # No open save or running process is ever replaced or restarted.
@@ -615,7 +806,7 @@ if ($Launch) {
     $selected = Current-Game
     $game = Game-Exe $selected.Directory
     if (-not (Test-Path -LiteralPath $game -PathType Leaf)) { throw 'No runnable game found' }
-    if (-not $SkipUpdate) {
+    if (-not $SkipUpdate -and $launchAttempt -eq 0) {
         try {
             # File paths on Windows cannot contain literal double quotes.
             $workerArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
@@ -647,10 +838,20 @@ if ($Launch) {
         else { $env:SCALE_DISABLE_UPDATE_CHECKS=$priorDisabledMarker }
         Pop-Location
     }
-    if ($result -ne 0 -and ((Get-Date)-$start).TotalSeconds -lt 30) {
+    if ($result -eq 42 -and -not $SkipUpdate -and $launchAttempt -eq 0 -and
+        (Test-Path -LiteralPath (Join-Path $State 'pending.txt') -PathType Leaf)) {
+        Confirm-HealthyStartup $selected.Directory
+        $env:SCALE_UPDATE_RESTARTED='1'
+        Log-Update 'Safe main-menu update restart'
+        continue
+    }
+    if ($result -ne 0 -and $result -ne 42 -and ((Get-Date)-$start).TotalSeconds -lt 30) {
         Recover-From-FailedStartup $selected.Directory
     } else {
         Confirm-HealthyStartup $selected.Directory
+    }
+    if ($result -eq 42) { $result=0 }
+    break
     }
     } finally {
         if ($sessionOwned) { $session.ReleaseMutex() }
@@ -658,15 +859,6 @@ if ($Launch) {
     }
     exit $result
 }
-# The root bootstrap can delegate to an upgraded version's updater, while
-# retaining its own code as an offline/recovery fallback.
-if (-not $Delegated) {
-    $installedGame = Current-Game
-    $future = Join-Path $installedGame.Directory 'updater/Scale-Updater.ps1'
-    if ($installedGame.Directory -ne $Root -and (Test-Path -LiteralPath $future -PathType Leaf)) {
-        & $future -Root $Root -Force:$Force -SkipUpdate:$SkipUpdate -Delegated -BackgroundCheck:$BackgroundCheck -MenuCheck:$MenuCheck
-        return
-    }
-}
 $status = if ($SkipUpdate) { 'skipped-by-user' } else { Check-Update }
+if (-not $SkipUpdate -and -not $Launch) { Repair-RootBootstrap }
 if (-not $BackgroundCheck) { Write-Host "!Scale updater: $status" }

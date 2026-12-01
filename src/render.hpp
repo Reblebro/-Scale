@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-enum SurfaceTexture { SkinTexture=32,ClothTexture,LeatherTexture,BrassTexture,FluxTexture,RoofingTexture,TextureCount,NorthSkinTexture=TextureCount,WitnessSkinTexture,WitnessBoneTexture,WitnessToothTexture,TrailSurfaceTexture,WitnessEyeTexture,WitnessMantleTexture,RifleMetalTexture,RifleGlowTexture,RifleGripTexture,RifleLensTexture,SuitWeaveTexture,SuitArmorTexture,SuitRubberTexture,SuitLightTexture,GoblinSkinTexture,GoblinHairTexture,GoblinLeatherTexture,GoblinBronzeTexture,GoblinClothTexture,GoblinAmberTexture,GoblinEyeTexture,DeerFurTexture,FeedingBloodTexture,NorthMaskTexture,NorthMetalTexture,NorthClothTexture,NorthGlowTexture,GateStoneTexture,GateEnergyTexture,GateRuneTexture };
+enum SurfaceTexture { SkinTexture=32,ClothTexture,LeatherTexture,BrassTexture,FluxTexture,RoofingTexture,TextureCount,NorthSkinTexture=TextureCount,WitnessSkinTexture,WitnessBoneTexture,WitnessToothTexture,TrailSurfaceTexture,WitnessEyeTexture,WitnessMantleTexture,RifleMetalTexture,RifleGlowTexture,RifleGripTexture,RifleLensTexture,SuitWeaveTexture,SuitArmorTexture,SuitRubberTexture,SuitLightTexture,GoblinSkinTexture,GoblinHairTexture,GoblinLeatherTexture,GoblinBronzeTexture,GoblinClothTexture,GoblinAmberTexture,GoblinEyeTexture,DeerFurTexture,FeedingBloodTexture,NorthMaskTexture,NorthMetalTexture,NorthClothTexture,NorthGlowTexture,GateStoneTexture,GateEnergyTexture,GateRuneTexture,FortressMasonryTexture,FortressWoodTexture,FortressShingleTexture };
 struct Color { float r,g,b,a=1; };
 struct Vertex { float x,y,z,nx,ny,nz,u,v,id,r,g,b; };
 class Geometry {
@@ -42,6 +42,7 @@ struct View {
     double near=0.025,far=160,fog=75;
     Color sky{0.34f,0.55f,0.62f};
     float ambient=0.62f;
+    Color sunTint{1,1,1}; // neutral at midday; warmer near the horizon
     float fov=1.0f;
     int skyMode=0;
     float torchRange=0;
@@ -58,9 +59,16 @@ struct View {
 };
 // User-selectable graphics settings, independent of saves and simulation.
 struct GraphicsOptions {
-    int resolution=100, aa=0, bloom=0, shadows=2, rays=2, distance=2, detail=2, foliage=2, vsync=1, fps=3, occlusion=0, shadowRange=2, anisotropy=0, shadowFilter=1, hdr=0, exposure=2, bloomThreshold=2, bloomQuality=1, backend=0; // requested: 0 OpenGL, 1 Vulkan/Zink, 2 Direct3D 11, 3 Direct3D 12 (requires restart; fallback while incomplete)
+    int resolution=100, aa=0, bloom=0, shadows=2, rays=2, distance=2, detail=2, foliage=2,
+        vsync=1, fps=3, occlusion=0, shadowRange=2, anisotropy=0, shadowFilter=1,
+        hdr=0, exposure=2, bloomThreshold=2, bloomQuality=1, backend=0;
+    // Display-neutral defaults maintain the exact original picture.
+    int sharpen=0,saturation=2,contrast=2,gamma=2,temperature=2,
+        grain=0,vignette=0,motionBlur=0,depthOfField=0,
+        bloomPower=2,bloomRadius=1,aoPower=2,aoRadius=2,
+        fovScale=2,deband=0,toneCurve=1,weaponFX=2;
     bool operator==(const GraphicsOptions&) const=default;
-    static constexpr int Count=19;
+    static constexpr int Count=36;
     int value(int row) const;
     void adjust(int row,int direction);
     void preset(int level);
@@ -68,7 +76,14 @@ struct GraphicsOptions {
     void load(const std::filesystem::path& file);
     void save(const std::filesystem::path& file) const;
 };
-struct Light { Vec position; float strength=0; bool trail=false; };
+struct Light {
+    Vec position;
+    float strength=0;
+    bool trail=false;
+    // Linear tint for one of eight existing GLSL lights. Defaults preserve
+    // the warm light used by lanterns and older saved-game scenes.
+    Color tint{1.f,.79f,.49f};
+};
 class Renderer {
     std::array<unsigned,4> worldPrograms{};
     unsigned hudProgram{},skyProgram{},atlas{},geology{},northAtlas{},font{},menuFont{},hudVao{},hudBuffer{};
@@ -93,6 +108,9 @@ class Renderer {
     bool scaledScene=false;
     void beginScene();
     View view;
+    View priorView{}; // Used only for optional camera-motion post effect.
+    bool hasPriorView=false;
+    Vec cameraMotion{}; // normalized screen-space camera angular displacement
     std::array<Light,8> fieldLights{};
     double viewFog{};
     unsigned activeField{};

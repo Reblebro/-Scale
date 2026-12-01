@@ -1,5 +1,6 @@
 #include "scale-version.hpp"
 #include "game.hpp"
+#include "graphics-dashboard.hpp"
 #include "menu-hit-test.hpp"
 #include "god-identity.hpp"
 #include "platform.hpp"
@@ -9,6 +10,7 @@
 #include "atmosphere.hpp"
 #include "trail-world.hpp"
 #include "ground-detail.hpp"
+#include "scenic-lighting.hpp"
 #include "lantern-art.hpp"
 #include <fstream>
 #include <chrono>
@@ -29,7 +31,8 @@ int trailHand(Vec p){
     const int gridZ=int(std::floor(p.z));
     return ((gridX^gridZ)&1)?-1:1;
 }
-void trailFixture(Geometry& posts,Geometry& flames,Vec p){
+void trailFixture(Geometry& posts,Geometry& flames,Vec p,double foundationBottom){
+    lanternart::groundedFooting(posts,p,foundationBottom);
     lanternart::post(posts,flames,p,2.20,trailHand(p));
 }
 
@@ -500,6 +503,11 @@ void Game::focus() {
         if(dot(offset,offset)<(reach+2)*(reach+2))consider(cell,device);
     }
 }
+void Game::notePlayerTerrainEdit(Vec point){
+    lastPlayerTerrainAt=std::chrono::steady_clock::now();
+    lastPlayerTerrainPoint=point;
+    lastPlayerTerrainRevision=world.revision();
+}
 bool Game::shovel(int id,bool deposit){
     const int tier=level<0?precision:realmTier();
     if(!sculptable(id))return false;
@@ -531,6 +539,7 @@ bool Game::shovel(int id,bool deposit){
     const auto moved=level<0?world.wholeStroke(point,tier,material,deposit,budget,allowed,normal):
         layer(family,level).shovel(point,tier,material,deposit,budget,player,normal);
     if(moved){
+        if(level<0)notePlayerTerrainEdit(point);
         bag[material]+=deposit?-moved:moved;
         const bool broke=!deposit && level<0 && requiresPick(id) && !bag[IronPick] && bag[Pick] && --pickUses<=0;
         if(broke)bag[Pick]=0;
@@ -611,6 +620,7 @@ void Game::collect(bool exact) {
     }
     const auto removed=-world.apply({level,cell,Air});
     if(removed>0){
+        notePlayerTerrainEdit(camera()+viewDirection(yaw,pitch)*target->distance);
         const int item=harvestMaterial(id);
         const bool broken=!bag[IronPick] && bag[Pick] && --pickUses<=0;
         if(broken)bag[Pick]=0;
@@ -683,6 +693,7 @@ void Game::place(bool exact) {
     const Vec lo=cell.v()*size,hi=lo+Vec{size,size,size};
     if(World::playerBox(feet,body(),hullHeight()).intersects({lo,hi}))return;
     if(world.apply({level,cell,id})>0){
+        notePlayerTerrainEdit(lo+Vec{size*.5,size*.5,size*.5});
         bag[id]-=FullBlock;
         message(std::string("Placed ")+materialName(id)+"  "+meters(size));
     }
@@ -1003,8 +1014,9 @@ void Game::key(int key) {
                 else if(settingsRow==6)gyroInspectSensitivity=std::clamp(gyroInspectSensitivity+dir*.1,.2,3.);
             }
         }else if(settingsPage==3){
-            if(key==Up)graphicsRow=std::max(0,graphicsRow-1);
-            if(key==Down)graphicsRow=std::min(GraphicsOptions::Count-1,graphicsRow+1);
+            if(key==Up)graphicsRow=graphicsui::step(graphicsRow,-1);
+            if(key==Down)graphicsRow=graphicsui::step(graphicsRow,1);
+            if(key==Tab)graphicsRow=graphicsui::column(graphicsRow);
             if(key==Left)renderer.graphics().adjust(graphicsRow,-1);
             if(key==Right || key==Enter)renderer.graphics().adjust(graphicsRow,1);
             if(key==Backspace){
@@ -1718,7 +1730,8 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     mesh.groundCover.upload(groundCover);mesh.groundCover.terrainSurface=true;
     mesh.groundCover.twoSidedLeaf=true;
     if(forestMesh)for(Vec p:cachedTrail(chunk))
-        trailFixture(trailPosts,trailFlames,p-origin.v());
+        trailFixture(trailPosts,trailFlames,p-origin.v(),
+                     natural::trailFoundationBottom(world,p)-origin.y);
     mesh.trailPosts.upload(trailPosts);mesh.trailFlames.upload(trailFlames);
     mesh.version=world.meshVersion(chunk);mesh.depth=depth;mesh.proxyOnly=proxyOnly;
 }
@@ -1730,8 +1743,11 @@ void Game::finerMesh(const World& matter,DetailMesh& mesh,Bounds area,int level,
     const Cell outer=area.hi-area.lo+Cell{2,2,2};
     const Cell padding=area.lo-Cell{1,1,1};
     TerrainFaces faces({{},area.hi-area.lo});
-    struct RenderCell {std::uint8_t material;bool exact;};
-    std::vector<RenderCell> samples(std::size_t(outer.x)*outer.y*outer.z);
+    using RenderCell=DetailMesh::RenderCell;
+    auto& samples=mesh.scratch;
+    // Reuse allocation across strokes, but clear every occupancy flag
+    // so removed blocks never leave stale voxel silhouettes.
+    samples.assign(std::size_t(outer.x)*outer.y*outer.z,RenderCell{});
     const auto at=[&](Cell cell)->RenderCell& {
         const Cell p=cell-padding;
         return samples[(std::size_t(p.z)*outer.y+p.y)*outer.x+p.x];
@@ -1817,14 +1833,22 @@ int Game::prepareMatterDetails(const World& matter,std::array<DetailMesh,FineDep
         const auto revision=matter.detailVersion(desired,i+1);
         const bool moved=!sameBounds(cache.area,desired);
         if(!cache.valid || moved || cache.revision!=revision){
-            // Fast microscopic edits otherwise force a full detail remesh on
-            // every frame. Keep the last valid mesh for at most 90ms during
-            // incremental construction; camera movement remains immediate.
-            const bool streaming=modernWorld && level<0 && precision==FineDepth &&
-                territoryReady && territoryBuildStage<settlement::Territories::VillageCount+8;
+            // Both construction and rapid mining can invalidate a complete
+            // microscopic mesh several times per second. Coalesce redraws of
+            // the SAME cached bounds for 90ms, without delaying physical voxel
+            // edits or collision. Movement/new geometry still builds promptly.
             const auto now=std::chrono::steady_clock::now();
-            const bool defer=streaming && cache.valid && !moved &&
-                now-cache.lastUpload<std::chrono::milliseconds(90);
+            const bool recentPlayerEdit=modernWorld && level<0 &&
+                lastPlayerTerrainRevision &&
+                matter.revision()>=lastPlayerTerrainRevision &&
+                now-lastPlayerTerrainAt<std::chrono::milliseconds(350) &&
+                desired.contains(floorCell(lastPlayerTerrainPoint*subdivisions(i+1)));
+            // Preserve the 90ms builder limit, but let the local area of a
+            // player mining or placing receive visibly quicker updates.
+            // The existing one-mesh-per-frame rebuild budget still applies.
+            const auto interval=std::chrono::milliseconds(recentPlayerEdit?32:90);
+            const bool defer=modernWorld && level<0 && cache.valid && !moved &&
+                now-cache.lastUpload<interval;
             if(!defer){
                 // Keep the coarser mesh until the new detail mesh is ready.
                 if(limit==0)return i;
@@ -2088,6 +2112,7 @@ void Game::drawField(){
     // The former 90-degree vertical lens miniaturized everyday props beside
     // monumental trees. Calibrate the normal-sized surface, not micro-realms.
     if(modernWorld && precision==0)view.fov=grounddetail::SurfaceProjection;
+    view.fov*=std::array<float,5>{1.25f,1.111111f,1.f,.909091f,.833333f}[renderer.graphics().fovScale];
     view.far=200;view.fog=std::lerp(122.0,37.0,std::min(1.0,zoom/2));
     if(modernWorld && precision>=4){
         view.fog=std::lerp(37.0,22.0,double(precision-4)/(FineDepth-4));
@@ -2107,11 +2132,10 @@ void Game::drawField(){
         view.dayCycle=true;view.sun=solar.sun;view.shadowSun=solarcycle::shadowSun(solarClock);
         view.daylight=float(solar.day);view.twilight=float(solar.twilight);
         view.shadowWeight=float(solarcycle::smooth(.08,.32,solar.sun.y));
-        view.ambient=float(std::lerp(.115,.95,solar.day));
-        const Color dark{.021f,.038f,.065f},bright{.36f,.58f,.66f};
-        view.sky={float(std::lerp(dark.r,bright.r,solar.day)+.12*solar.twilight),
-                  float(std::lerp(dark.g,bright.g,solar.day)+.025*solar.twilight),
-                  float(std::lerp(dark.b,bright.b,solar.day))};
+        const auto palette=sceniclighting::at(solar.day,solar.twilight);
+        view.ambient=palette.ambient;
+        view.sky=palette.sky;
+        view.sunTint=palette.sunlight;
         view.skyMode=1;
         view.forestLighting=world.seed && world.sculptedTerrain && precision<=2 &&
             view.shadowWeight>0 && view.shadowSun.y>.04;
@@ -2832,9 +2856,9 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         return;
     }
     if(!settingsPage)return;
-    const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?468:settingsPage==3?570:550)*s;
+    const float w=596*s,h=(settingsPage==1?468:550)*s;
     const float x=(width-w)/2,y=(height-h)/2;
-    if(hit(x+w-138*s,y+5*s,128*s,33*s)){key(platform::Escape);return;}
+    if(settingsPage!=3 && hit(x+w-138*s,y+5*s,128*s,33*s)){key(platform::Escape);return;}
     if(settingsPage==1){
         const int action=menuui::hitSettingsHome(mouseX,mouseY,width,height);
         switch(action){
@@ -2854,18 +2878,18 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         return;
     }
     if(settingsPage==3){
-        if(hit(x+17*s,y+469*s,w-34*s,30*s)){key(platform::Escape);return;}
-        if(hit(x+17*s,y+503*s,w-34*s,28*s)){
-            const int part=int((mouseX-x-17*s)/(135*s));
-            if(part>=0 && part<=3)key(platform::One+part);
-            return;
+        const auto layout=graphicsui::frame(width,height);
+        if(graphicsui::back(layout).contains(mouseX,mouseY)){key(platform::Escape);return;}
+        for(int p=0;p<4;++p)if(graphicsui::preset(layout,p).contains(mouseX,mouseY)){
+            key(platform::One+p);return;
         }
-        if(hit(x+17*s,y+530*s,w-34*s,27*s)){key(platform::Backspace);return;}
-        if(!hit(x+17*s,y+61*s,w-34*s,12*34*s))return;
-        const int first=std::clamp(graphicsRow-11,0,GraphicsOptions::Count-12);
-        graphicsRow=std::clamp(first+int((mouseY-y-61*s)/(34*s)),0,GraphicsOptions::Count-1);
-        if(mouseX>=x+445*s && mouseX<x+480*s)key(platform::Left);
-        else if(mouseX>=x+610*s)key(platform::Right);
+        if(graphicsui::reset(layout).contains(mouseX,mouseY)){key(platform::Backspace);return;}
+        const int selected=graphicsui::hit(layout,mouseX,mouseY);
+        if(selected<0)return;
+        graphicsRow=selected;
+        const auto row=graphicsui::row(layout,graphicsui::position(selected));
+        if(mouseX>=row.x+232*layout.s && mouseX<row.x+255*layout.s)key(platform::Left);
+        else if(mouseX>=row.x+351*layout.s)key(platform::Right);
         return;
     }
     if(settingsPage!=2)return;
@@ -2889,7 +2913,7 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
 }
 void Game::menuScroll(int steps){
     if(bindingCapture || gamepadBindingCapture || steps==0)return;
-    if(settingsPage==3)graphicsRow=std::clamp(graphicsRow-steps*3,0,GraphicsOptions::Count-1);
+    if(settingsPage==3)graphicsRow=graphicsui::step(graphicsRow,-steps); // focus only; no scrolling viewport
     else if(settingsPage==2){
         if(controlTab==0)
             bindingRow=std::clamp(bindingRow-steps*3,0,int(input::actions.size())-1);
@@ -2910,37 +2934,97 @@ void Game::menuScroll(int steps){
 }
 
 void Game::drawSettings(float s){
-    const float w=(settingsPage==3?680:596)*s,h=(settingsPage==1?468:settingsPage==3?570:550)*s,x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
+    const auto dash=graphicsui::frame(fieldWidth,fieldHeight);
+    const float w=(settingsPage==3?dash.w:596*s),h=(settingsPage==3?dash.h:(settingsPage==1?468:550)*s),
+        x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
     const std::string heading=settingsPage==1?"Settings":settingsPage==3?"Graphics":
         controlTab==0?"Controls: "+std::string(input::category(input::actions[bindingRow].first)):
                       "Controls: Gamepad";
-    menuFrame(renderer,x,y,w,h,s,heading);
-    renderer.text(x+w-124*s,y+13*s,"[ ESC Back ]",menuMuted,0.72f*s);
+    const float menuScale=settingsPage==3?dash.s:s;
     if(settingsPage==3){
-        constexpr std::array<const char*,GraphicsOptions::Count> names={"3D resolution / supersampling","Antialiasing","Bloom","Canopy shadows","God rays","Render distance","Microscopic texture detail","Foliage sprigs","VSync","FPS limit","Ambient occlusion","Shadow distance","Anisotropic filtering","Shadow filtering","Filmic tone mapping","Exposure (filmic)","Bloom threshold","Bloom quality","Rendering API (on restart)"};
-        const int first=std::clamp(graphicsRow-11,0,GraphicsOptions::Count-12);
-        for(int i=first;i<first+12;i++){
-            const float row=y+(61+(i-first)*34)*s;
-            const bool selected=i==graphicsRow;
-            raisedMenuButton(renderer,x+17*s,row,w-34*s,32*s,s,selected);
-            const float lift=liftedTextY(selected,s);
-            renderer.text(x+28*s,row+5*s+lift,names[i],selected?creamInk:menuInk,.83f*s);
-            renderer.text(x+459*s,row+5*s+lift,"<",selected?goldInk:menuMuted,.9f*s);
-            renderer.text(x+480*s,row+5*s+lift,renderer.graphicsLabel(i),
-                          selected?creamInk:menuInk,.83f*s);
-            renderer.text(x+635*s,row+5*s+lift,">",selected?goldInk:menuMuted,.9f*s);
+        // Dedicated dark telemetry-style instrument panel. The pause,
+        // settings-home and control panels retain their familiar layout.
+        renderer.rect(x+8*menuScale,y+9*menuScale,w,h,{.009f,.014f,.027f,.70f});
+        renderer.rect(x,y,w,h,{.021f,.036f,.063f,.965f});
+        renderer.line(x,y,w,2*menuScale,{.52f,.73f,.91f,.90f});
+        renderer.line(x,y+h-3*menuScale,w,2*menuScale,{.19f,.36f,.51f,.88f});
+        renderer.rect(x+17*menuScale,y+12*menuScale,4*menuScale,24*menuScale,
+                      {.83f,.70f,.46f,.92f});
+        renderer.title(x+33*menuScale,y+7*menuScale,"GRAPHICS",creamInk,1.03f*menuScale);
+        renderer.text(x+248*menuScale,y+15*menuScale,
+                      "36 VIDEO SETTINGS   /   LIVE CONFIGURATION",
+                      {.69f,.81f,.89f},.70f*menuScale);
+    }else menuFrame(renderer,x,y,w,h,menuScale,heading);
+    renderer.text(x+w-150*menuScale,y+13*menuScale,"[ ESC Back ]",
+                  settingsPage==3?Color{.78f,.85f,.91f}:menuMuted,.72f*menuScale);
+    if(settingsPage==3){
+        const float k=dash.s;
+        // All 36 options live in three fixed-height columns. Focus moves,
+        // but the viewport never scrolls or hides an option.
+        renderer.rect(x+12*k,y+52*k,w-24*k,497*k,{.042f,.066f,.106f,.72f});
+        const Color quietInk{.73f,.80f,.88f},selectedInk{.98f,.96f,.84f},
+            accentInk{.97f,.78f,.48f},subduedInk{.47f,.60f,.72f};
+        for(int group=0;group<graphicsui::Columns;++group){
+            const float gx=x+(18+390*group)*k;
+            renderer.rect(gx,y+61*k,374*k,28*k,{.075f,.12f,.18f,.96f});
+            renderer.line(gx,y+87*k,374*k,2*k,{.39f,.66f,.82f,.65f});
+            renderer.text(gx+10*k,y+64*k,graphicsui::Headings[group],accentInk,.76f*k);
         }
-        renderer.text(x+25*s,y+476*s,
-                      "L STICK / D-PAD Select   LEFT/RIGHT Adjust   B / ESC Back",
-                      menuMuted,.72f*s);
-        renderer.text(x+25*s,y+503*s,"1 Low  2 Standard  3 High  4 Ultra",menuMuted,.78f*s);
-        renderer.text(x+25*s,y+530*s,graphicsRow==18?"API selection requires restart; DX11/12 use GL fallback":"BACKSPACE Restore defaults | Click to reset",menuMuted,.72f*s);
-        if(renderer.postprocessingUnavailable())
-            renderer.text(x+25*s,y+549*s,"GPU framebuffer unavailable: post FX bypassed for now (settings kept)",menuMuted,.68f*s);
+        for(int visual=0;visual<graphicsui::Count;++visual){
+            const int i=graphicsui::VisualOrder[visual];
+            const auto box=graphicsui::row(dash,visual);
+            const bool selected=i==graphicsRow;
+            const bool hovered=box.contains(menuMouseX,menuMouseY);
+            renderer.rect(box.x,box.y,box.w,box.h,
+                selected?Color{.105f,.20f,.29f,.99f}:
+                hovered?Color{.082f,.15f,.22f,.98f}:
+                        Color{.060f,.096f,.15f,.90f});
+            renderer.line(box.x+3*k,box.y+box.h-1*k,box.w-6*k,1*k,
+                          selected?Color{.42f,.72f,.88f,.90f}:Color{.25f,.40f,.54f,.34f});
+            if(selected)renderer.rect(box.x,box.y,3*k,box.h,accentInk);
+            const float lift=selected?-1*k:0;
+            const float labelSize=.63f*k;
+            renderer.text(box.x+12*k,box.y+7*k+lift,graphicsui::Names[i],
+                          selected?selectedInk:quietInk,labelSize);
+            renderer.text(box.x+243*k,box.y+7*k+lift,"<",
+                          selected?accentInk:subduedInk,.75f*k);
+            const auto value=renderer.graphicsLabel(i);
+            const float valueSize=(value.size()>13?.52f:.63f)*k;
+            renderer.text(box.x+259*k,box.y+7*k+lift,value,
+                          selected?accentInk:quietInk,valueSize);
+            renderer.text(box.x+355*k,box.y+7*k+lift,">",
+                          selected?accentInk:subduedInk,.75f*k);
+        }
+        for(int i=0;i<4;++i){
+            const auto button=graphicsui::preset(dash,i);
+            renderer.rect(button.x,button.y,button.w,button.h,
+                          button.contains(menuMouseX,menuMouseY)?
+                          Color{.12f,.25f,.34f,.95f}:Color{.08f,.13f,.20f,.93f});
+            renderer.line(button.x,button.y+button.h-2*k,button.w,1*k,
+                          {.44f,.61f,.76f,.72f});
+            const std::array<const char*,4> presets={"1   LOW","2   STANDARD","3   HIGH","4   ULTRA"};
+            renderer.text(button.x+10*k,button.y+6*k,presets[i],quietInk,.66f*k);
+        }
+        const auto reset=graphicsui::reset(dash);
+        renderer.rect(reset.x,reset.y,reset.w,reset.h,
+                      reset.contains(menuMouseX,menuMouseY)?
+                      Color{.12f,.25f,.34f,.95f}:Color{.08f,.13f,.20f,.93f});
+        renderer.line(reset.x,reset.y+reset.h-2*k,reset.w,1*k,
+                      {.44f,.61f,.76f,.72f});
+        renderer.text(reset.x+10*k,reset.y+6*k,"RESET DEFAULTS",quietInk,.67f*k);
+        renderer.text(x+24*k,y+605*k,
+                      graphicsui::Hints[std::clamp(graphicsRow,0,GraphicsOptions::Count-1)],
+                      {.85f,.87f,.82f},.73f*k);
+        renderer.text(x+24*k,y+634*k,
+                      "UP/DOWN Select    LEFT/RIGHT Adjust    TAB Next column    ESC Back   |   Blur OFF by default",
+                      subduedInk,.66f*k);
+        std::string status="Changes are saved automatically";
+        if(renderer.postprocessingUnavailable())status="Post effects bypassed: framebuffer unavailable";
         else if(renderer.renderScaleLimitedByDriver())
-            renderer.text(x+25*s,y+549*s,"GPU texture limit: effective render scale "+std::to_string(renderer.effectiveRenderScale())+"%",menuMuted,.68f*s);
+            status="GPU limit: effective resolution "+std::to_string(renderer.effectiveRenderScale())+"%";
         else if(graphicsRow==18 || renderer.graphics().backend!=renderer.activeBackend())
-            renderer.text(x+25*s,y+549*s,renderer.activeBackend()==1?"Active: Vulkan/Zink GL translation":"Active: OpenGL 3.3 | Other APIs are previews",menuMuted,.68f*s);
+            status="Rendering API requires restart; DX11/DX12 still experimental";
+        renderer.text(x+730*k,y+568*k,status,subduedInk,.57f*k);
         return;
     }
     if(settingsPage==1){
@@ -3837,8 +3921,10 @@ void Game::previewGraphics(const std::filesystem::path& path){
     if(!paused || settingsPage!=3)throw std::runtime_error("Graphics tab failed to open");
     key(One);if(renderer.graphics().resolution!=70)throw std::runtime_error("Low preset did not apply");
     graphicsRow=0;key(Right);if(renderer.graphics().resolution!=80)throw std::runtime_error("Resolution adjustment failed");
-    const float s=.75f,xMenu=(960-680*s)/2,yMenu=(540-570*s)/2;
-    settingsClick(xMenu+637*s,yMenu+(61+2*34+8)*s,960,540);
+    const auto menu=graphicsui::frame(960,540);
+    const auto bloomRow=graphicsui::row(menu,graphicsui::position(2));
+    settingsClick(bloomRow.x+bloomRow.w-12*menu.s,
+                  bloomRow.y+bloomRow.h*.5f,960,540);
     if(graphicsRow!=2 || renderer.graphics().bloom!=1)throw std::runtime_error("Graphics mouse adjustment failed");
     key(Four);image("graphics-menu",2);
     key(Escape);if(settingsPage!=1)throw std::runtime_error("Graphics back navigation failed");
@@ -5214,6 +5300,7 @@ void Game::drawMicro(){
     const auto& info=micro::details(level);
     const auto eye=camera(),dir=viewDirection(yaw,pitch),right=unit(cross(dir,{0,1,0}));
     View view{eye,dir,right,cross(right,dir)};
+    view.fov*=std::array<float,5>{1.25f,1.111111f,1.f,.909091f,.833333f}[renderer.graphics().fovScale];
     view.ambient=modernWorld?(level==0?.76f:.80f):(level>=4?.84f:.86f);
     // The room uses a stable local light direction rather than the surface
     // world's day/night clock. Only local terrain casts these shadows.
@@ -5452,15 +5539,20 @@ void Game::verifyHorror(const std::filesystem::path& path){
     check(std::accumulate(bag.begin(),bag.end(),std::int64_t{})-std::accumulate(before.begin(),before.end(),std::int64_t{})==FullBlock,"Witness reward was not exactly one resource");
     auto& impact=bolts[(nextBolt+bolts.size()-1)%bolts.size()];
     check(impact.absorbed && witness.feet==position && health==hp,"Shot harmed or moved the Witness or player");
+    check(impact.impact==pulsefx::Impact::Witness,"Witness collision did not create its distinct visual impact");
     impact.age=.10;std::array<Light,8> lights{};flashLight(lights);
     check(lights[0].strength>0,"No impact light during the flash");
     impact.age=.21;lights={};flashLight(lights);check(lights[0].strength==0,"Impact light persisted");
     const auto afterHit=bag;
     for(int x=-2;x<=2;x++)for(int y=86;y<=90;y++)world.apply({0,{x,y,3},Stone});
     fire();check(!bolts[(nextBolt+bolts.size()-1)%bolts.size()].absorbed && bag[PulseRounds]==afterHit[PulseRounds]-FullBlock,"Blocked shot awarded a refund");
+    check(bolts[(nextBolt+bolts.size()-1)%bolts.size()].impact==pulsefx::Impact::Terrain,
+          "Terrain-blocked round did not produce a terrain impact");
     check(std::accumulate(afterHit.begin(),afterHit.end(),std::int64_t{})-std::accumulate(bag.begin(),bag.end(),std::int64_t{})==FullBlock,"Blocked shot awarded resources");
     for(int x=-2;x<=2;x++)for(int y=86;y<=90;y++)world.apply({0,{x,y,3},Air});
     pitch=1.54;const auto miss=bag[PulseRounds];fire();check(bag[PulseRounds]==miss-FullBlock,"Missed shot refunded");
+    check(bolts[(nextBolt+bolts.size()-1)%bolts.size()].impact==pulsefx::Impact::None,
+          "An empty-air miss generated a false collision effect");
     for(auto& shot:bolts)shot.age=1;
     armed=false;aimAt(witness.feet+Vec{0,1.5,0});
     // Place one real living surface resident in reach. The normal game AI,

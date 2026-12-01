@@ -1,6 +1,5 @@
 #include "world.hpp"
-#include <queue>
-#include <unordered_set>
+#include "mining-search.hpp"
 
 namespace {
 constexpr std::array<Cell,4> corners={{{0,0,0},{1,0,0},{1,0,1},{0,0,1}}};
@@ -276,7 +275,10 @@ std::int64_t World::wholeStroke(Vec point,int tier,int material,bool deposit,std
                std::abs(p.z-anchor.z)<=reach && root.y>=1 && root.y<heightLimit() &&
                root.x>=-2048 && root.x<2048 && root.z>=-2048 && root.z<2048;
     };
-    const auto eligible=[&](Cell p){
+    // The world is not modified until this transaction is fully planned.
+    // Cache expensive partition/composition tests across the seed search and
+    // connected-cell frontier. Multiple neighbors can consider one leaf.
+    const auto evaluate=[&](Cell p){
         if(!valid(p))return false;
         const auto state=partition(level,p);
         const auto block=sample(level,p);
@@ -291,27 +293,75 @@ std::int64_t World::wholeStroke(Vec point,int tier,int material,bool deposit,std
         return true;
     };
     const auto distance=[&](Cell p){const Vec d=p.v()+Vec{.5,.5,.5}-center;return dot(d,d);};
-    const auto nearer=[&](Cell a,Cell b){const double da=distance(a),db=distance(b);return da==db?a>b:da>db;};
-    std::priority_queue<Cell,std::vector<Cell>,decltype(nearer)> frontier(nearer);
-    std::unordered_set<Cell,CellHash> seen;
-    const auto enqueue=[&](Cell p){if(valid(p) && seen.insert(p).second && eligible(p))frontier.push(p);};
-    // Find the nearest available cell on the struck surface. Deposits must
-    // begin against solid matter; the remainder grows from that first cell.
-    std::optional<Cell> start;
+    // This fast path computes the closest cell in constant time. If it is
+    // usable, no 125-position scan, heap, hash table, or flood fill is needed.
+    const Cell nearest=miningsearch::nearestInFive(anchor,center);
+    if(count==1 && evaluate(nearest) &&
+       (!deposit || std::any_of(Sides.begin(),Sides.end(),
+                      [&](Cell d){return sample(level,nearest+d).solid();}))){
+        apply({level,nearest,deposit?material:int(Air)});
+        return FullBlock;
+    }
+    // Never re-evaluate a rejected nearest chip: permission predicates must
+    // not change the outcome within a single mining transaction.
+    const bool rejectedNearest=count==1;
+    // Fixed 13^3 cache replaces two allocation-heavy hash tables for the
+    // 64-cell connected brush. Invalid coordinates never reach the index.
+    miningsearch::StrokeFlags flags;
+    const auto eligible=[&](Cell p){
+        if(!valid(p))return false;
+        if(count==1)return evaluate(p);
+        return flags.eligible(p,anchor,evaluate);
+    };
+    struct Candidate {double distance;Cell cell;int ordinal;};
+    std::array<Candidate,125> nearby{};
+    int total=0;
     for(int z=-2;z<=2;++z)for(int y=-2;y<=2;++y)for(int x=-2;x<=2;++x){
         const Cell p=anchor+Cell{x,y,z};
+        nearby[total]={distance(p),p,total};
+        ++total;
+    }
+    const auto later=[](const Candidate& a,const Candidate& b){
+        return a.distance==b.distance?a.ordinal>b.ordinal:a.distance>b.distance;
+    };
+    std::make_heap(nearby.begin(),nearby.end(),later);
+    std::optional<Cell> start;
+    while(total>0){
+        std::pop_heap(nearby.begin(),nearby.begin()+total,later);
+        const Cell p=nearby[--total].cell;
+        if(rejectedNearest && p==nearest)continue;
         if(!eligible(p))continue;
-        if(deposit && !std::any_of(Sides.begin(),Sides.end(),[&](Cell d){return sample(level,p+d).solid();}))continue;
-        if(!start || distance(p)<distance(*start))start=p;
+        if(deposit && !std::any_of(Sides.begin(),Sides.end(),
+                     [&](Cell d){return sample(level,p+d).solid();}))continue;
+        start=p;break;
     }
     if(!start)return 0;
-    enqueue(*start);
-    std::vector<Cell> cells;
-    while(!frontier.empty() && int(cells.size())<count){
-        const Cell p=frontier.top();frontier.pop();cells.push_back(p);
-        for(auto d:Sides)enqueue(p+d);
+    if(count==1){
+        apply({level,*start,deposit?material:int(Air)});
+        return FullBlock;
     }
-    if(int(cells.size())!=count)return 0;
-    for(auto p:cells)apply({level,p,deposit?material:int(Air)});
+    const auto nearer=[&](Cell a,Cell b){const double da=distance(a),db=distance(b);return da==db?a>b:da>db;};
+    // At most 63 expanded cells can enqueue six neighbors each before
+    // the 64th result. Stack-backed heaps keep the brush allocation-free.
+    std::array<Cell,1+6*64> frontier{};
+    int frontierSize=0;
+    std::array<Cell,64> cells{};
+    int cellSize=0;
+    const auto enqueue=[&](Cell p){
+        if(valid(p) && flags.markSeen(p,anchor) && eligible(p)){
+            frontier[frontierSize++]=p;
+            std::push_heap(frontier.begin(),frontier.begin()+frontierSize,nearer);
+        }
+    };
+    enqueue(*start);
+    while(frontierSize>0 && cellSize<count){
+        std::pop_heap(frontier.begin(),frontier.begin()+frontierSize,nearer);
+        const Cell p=frontier[--frontierSize];
+        cells[cellSize++]=p;
+        if(cellSize==count)break;
+        for(const Cell d:Sides)enqueue(p+d);
+    }
+    if(cellSize!=count)return 0;
+    for(int i=0;i<cellSize;++i)apply({level,cells[i],deposit?material:int(Air)});
     return FullBlock;
 }

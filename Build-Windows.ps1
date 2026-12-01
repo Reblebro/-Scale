@@ -2,12 +2,13 @@
 # Run from the x64 Native Tools Command Prompt for Visual Studio on Windows.
 param(
     [Parameter(Mandatory=$true)][string]$LinuxZip,
-    [string]$OutputDirectory = (Join-Path $PWD 'release-v0.8.23-candidate'),
+    [string]$OutputDirectory = (Join-Path $PWD 'release-v0.8.24-candidate'),
     [string]$WorldReferenceZip = '',
+    [ValidateSet('stable','preview')][string]$Channel = 'stable',
     [switch]$RunDirectXValidation
 )
 $ErrorActionPreference = 'Stop'
-$Release = 'v0.8.23'
+$Release = 'v0.8.24'
 # This packager creates files only. Promotion to Latest requires verified release gates on real Windows hardware.
 $LinuxZip = (Resolve-Path -LiteralPath $LinuxZip).Path
 if ($WorldReferenceZip) { $WorldReferenceZip = (Resolve-Path -LiteralPath $WorldReferenceZip).Path }
@@ -50,7 +51,7 @@ try {
     & $exe --check-install
     if ($LASTEXITCODE -ne 0) { throw 'Windows executable failed installation verification.' }
     $identity = (& $exe --version | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $identity -cne '!Scale 0.8.23') { throw 'Unexpected executable identity; stopping release.' }
+    if ($LASTEXITCODE -ne 0 -or $identity -cne '!Scale 0.8.24') { throw 'Unexpected executable identity; stopping release.' }
     & $exe --self-test
     if ($LASTEXITCODE -ne 0) { throw 'Windows model/terrain self-tests failed.' }
     # Portable DirectX scene validation before touching the Windows GPU API.
@@ -67,13 +68,13 @@ try {
     $raw = Join-Path $work 'game-unwrapped.zip'
     Compress-Archive -Path (Join-Path $package '*') -DestinationPath $raw -Force
     $full = Join-Path $OutputDirectory "Scale-$Release-Windows-x64.zip"
-    & $python.Source (Join-Path $PSScriptRoot 'package_release.py') --input $raw --output $full --platform windows --version $Release --kind bootstrap
+    & $python.Source (Join-Path $PSScriptRoot 'package_release.py') --input $raw --output $full --platform windows --version $Release --kind bootstrap --channel $Channel
     if ($LASTEXITCODE -ne 0) { throw 'Full GitHub release packaging failed.' }
     # A compact inherited-world asset is only allowed when the supplied baseline
     # proves identical terrain rows. Otherwise, the full ZIP is the update asset.
     if ($WorldReferenceZip) {
         $small = Join-Path $OutputDirectory "Scale-$Release-Windows-x64-update.zip"
-        & $python.Source (Join-Path $PSScriptRoot 'package_release.py') --input $raw --output $small --platform windows --version $Release --kind update --reuse-world --world-reference $WorldReferenceZip
+        & $python.Source (Join-Path $PSScriptRoot 'package_release.py') --input $raw --output $small --platform windows --version $Release --kind update --channel $Channel --reuse-world --world-reference $WorldReferenceZip
         if ($LASTEXITCODE -ne 0) { throw 'Small update failed terrain equality check; do not publish it.' }
     }
     Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.zip' |

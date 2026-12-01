@@ -22,7 +22,7 @@ class DefaultUpdaterTests(unittest.TestCase):
         self.assertIn('CreateProcessW(nullptr,command.data()',src)
         self.assertIn('execl("/bin/sh","sh",path.c_str()',src)
         self.assertIn('if(!std::filesystem::is_regular_file(script))return -1;',src)
-        self.assertIn('SCALE_UPDATER_LAUNCHER=1 "$GAME" "$@"', (ROOT/'Play-!Scale.sh').read_text())
+        self.assertIn('SCALE_UPDATER_LAUNCHER=1 SCALE_UPDATE_RESTARTED="$RESTARTED" "$GAME" "$@"', (ROOT/'Play-!Scale.sh').read_text())
         ps=(ROOT/'updater/Scale-Updater.ps1').read_text()
         self.assertIn("$env:SCALE_UPDATER_LAUNCHER='1'",ps)
         self.assertIn('https://api.github.com/repos/Reblebro/-Scale/releases/latest',ps)
@@ -42,6 +42,6 @@ class DefaultUpdaterTests(unittest.TestCase):
             self.assertEqual(launched.returncode,47,launched.stderr)
             version=subprocess.run([str(game),'--version'],env=env,capture_output=True,text=True,timeout=5)
             self.assertEqual(version.returncode,0,version.stderr)
-            self.assertEqual(version.stdout.strip(),'!Scale 0.8.23')
+            self.assertEqual(version.stdout.strip(),'!Scale 0.8.24')
 
 if __name__=='__main__':unittest.main()

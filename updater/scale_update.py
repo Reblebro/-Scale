@@ -28,9 +28,12 @@ import zipfile
 
 OWNER, REPO = "Reblebro", "-Scale"
 API = f"https://api.github.com/repos/{OWNER}/{REPO}/releases/latest"
+PREVIEW_API = f"https://api.github.com/repos/{OWNER}/{REPO}/releases?per_page=100"
 VERSION_PATTERN = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
-CHECK_INTERVAL = 3600  # regular launch: at most one successful check per hour
-MENU_CHECK_INTERVAL = 600  # main-menu reentry: no more than six successful checks per hour
+CHECK_INTERVAL = 45  # relaunches notice newly published stable builds promptly
+MENU_CHECK_INTERVAL = 90  # avoid repetitive checks while browsing the menu
+PREVIEW_CHECK_INTERVAL = 25
+PREVIEW_MENU_INTERVAL = 15
 BACKOFF_INITIAL = 30
 BACKOFF_CAP = 1800  # cap network-failure retries at 30 minutes
 MAX_DOWNLOAD_SECONDS = 600  # avoid a stalled connection running forever
@@ -95,25 +98,53 @@ def installed(root: Path, platform: str) -> tuple[Path, tuple[int, int, int]]:
     return root, root_version
 
 
-def get_release(urlopen=urllib.request.urlopen) -> dict:
-    req = urllib.request.Request(API, headers={
+def release_channel(root: Path, active: Path) -> str:
+    """The experimental channel must be explicitly requested in a manifest."""
+    for folder in (root, active):
+        manifest = folder / "scale-update.json"
+        try:
+            if manifest.is_file() and not manifest.is_symlink():
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+                if data.get("schema") == 1 and data.get("channel") == "preview":
+                    return "preview"
+        except (OSError, ValueError, UnicodeError):
+            pass
+    return "stable"
+
+
+def get_release(urlopen=urllib.request.urlopen, *, preview=False) -> dict | list:
+    req = urllib.request.Request(PREVIEW_API if preview else API, headers={
         "User-Agent": "Scale-Standalone-Updater/1.0",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
     with urlopen(req, timeout=4) as response:
-        data = response.read(512 * 1024 + 1)
-        if len(data) > 512 * 1024:
+        limit = 2 * 1024 * 1024 if preview else 512 * 1024
+        data = response.read(limit + 1)
+        if len(data) > limit:
             raise UpdateError("GitHub release metadata too large")
     result = json.loads(data)
-    if not isinstance(result, dict) or not isinstance(result.get("assets"), list):
+    if preview and not isinstance(result, list):
+        raise UpdateError("Invalid preview catalog")
+    if not preview and (not isinstance(result, dict) or not isinstance(result.get("assets"), list)):
         raise UpdateError("Invalid release metadata")
     return result
 
 
-def choose_asset(release: dict, platform: str) -> tuple[tuple[int, int, int], dict] | None:
+def get_release_catalog() -> list:
+    """Fetch recent releases when /latest lacks an asset for this OS.
+
+    Do not treat the presence of a new Windows-only stable release as proof
+    that Linux already has a matching build, or vice versa. Only fully
+    published, compatible, digest-bearing assets are eligible.
+    """
+    return get_release(preview=True)
+
+
+def choose_asset(release: dict, platform: str, allow_prerelease=False) -> tuple[tuple[int, int, int], dict] | None:
     if release.get("draft") or release.get("prerelease"):
-        return None
+        if release.get("draft") or not allow_prerelease:
+            return None
     latest = version(release["tag_name"])
     # Prefer small update bundles, but permit complete ZIP releases too.
     legacy_names = (platform_asset(latest, platform, "-update"), platform_asset(latest, platform))
@@ -137,6 +168,22 @@ def choose_asset(release: dict, platform: str) -> tuple[tuple[int, int, int], di
                     raise UpdateError("Release must publish a SHA-256 asset digest")
                 return latest, item
     return None
+
+
+def select_compatible_release(catalog: dict | list, platform: str, preview: bool):
+    if isinstance(catalog, dict):
+        return choose_asset(catalog, platform, allow_prerelease=preview)
+    compatible = []
+    for release in catalog:
+        if not isinstance(release, dict):
+            continue
+        try:
+            item = choose_asset(release, platform, allow_prerelease=preview)
+            if item is not None:
+                compatible.append(item)
+        except (KeyError, ValueError, TypeError, UpdateError):
+            continue
+    return max(compatible, key=lambda pair: pair[0]) if compatible else None
 
 
 def _download_fingerprint(asset: dict) -> tuple[int, str]:
@@ -347,12 +394,33 @@ def _record_failure(folder: Path, now: float, error: Exception) -> None:
                _delay_from_http_error(error, now))
     _set_retry_state(folder, {"count": count, "until": now + wait})
 
+# Never distribute player-generated content, even if accidentally nested
+# under an otherwise legal assets/ directory. Procedural world/row-N.bin
+# terrain resources are separate from saved worlds and remain permitted.
+PRIVATE_NAMES = frozenset({
+    'world.save', 'world.save.lock', 'worlds', 'campaigns', 'savegames',
+    'saves', 'profiles', 'playerdata', 'player.json', 'inventory.json',
+    'graphics.txt', 'controls', 'controls.gamepad', 'seed.txt', 'name.txt',
+    '.scale-updates',
+})
+
+def private_payload(parts) -> bool:
+    return any(component.casefold() in PRIVATE_NAMES for component in parts[1:])
+
 def valid_parts(name: str) -> tuple[str, ...]:
     if "\\" in name or "\x00" in name or name.startswith("/") or re.match(r"^[a-zA-Z]:", name):
         raise UpdateError("Unsafe archive path")
     parts = PurePosixPath(name).parts
     if not parts or any(p in (".", "..") for p in name.split("/")):
         raise UpdateError("Unsafe archive path")
+    if private_payload(parts):
+        raise UpdateError("Release contains player-generated state: " + name)
+    if parts[0] == "world" and len(parts) > 1:
+        if len(parts) != 2:
+            raise UpdateError("World directory may only contain procedural terrain rows")
+        match = re.fullmatch(r"row-(-?(?:0|[1-9][0-9]*))\.bin", parts[1])
+        if not match or not -64 <= int(match.group(1)) < 64:
+            raise UpdateError("Release world/ may contain only procedural terrain rows: " + name)
     if parts[0] not in ("world", "assets", "updater") and (len(parts) != 1 or parts[0] not in ROOT_FILES):
         raise UpdateError("Unexpected file in release archive: " + name)
     if any(p in ("", ".", "..") or p.endswith(" ") or p.endswith(".") or ":" in p for p in parts):
@@ -546,10 +614,12 @@ def log(root: Path, message: str) -> None:
 
 
 def update(root: Path, platform: str, *, get=get_release, fetch=download,
-           validator=basic_validate, force=False, menu_check=False) -> str:
+           validator=basic_validate, force=False, menu_check=False,
+           get_catalog=get_release_catalog) -> str:
     """Try one update. Return a status string; never block the existing game on failure."""
     root = root.resolve()
     base, current = installed(root, platform)
+    preview = release_channel(root, base) == "preview"
     if not executable(base, platform).exists():
         raise UpdateError("Could not find existing game in " + str(base))
     folder = state(root)
@@ -569,7 +639,9 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
         if last.exists() and not force:
             try:
                 age = now - float(last.read_text())
-                if 0 <= age < (MENU_CHECK_INTERVAL if menu_check else CHECK_INTERVAL):
+                ttl = ((PREVIEW_MENU_INTERVAL if menu_check else PREVIEW_CHECK_INTERVAL)
+                       if preview else (MENU_CHECK_INTERVAL if menu_check else CHECK_INTERVAL))
+                if 0 <= age < ttl:
                     return "check-cached"
             except (ValueError, OSError):
                 pass
@@ -577,14 +649,22 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
             return "retry-backoff"
         update_status(root, "checking")
         try:
-            release = get()
+            release = get_release(preview=preview) if get is get_release else get()
         except (OSError, ValueError, urllib.error.URLError, json.JSONDecodeError, UpdateError) as e:
             _record_failure(folder, now, e)
             update_status(root, "offline")
             log(root, "GitHub unavailable: " + str(e))
             return "offline"
         try:
-            candidate = choose_asset(release, platform)
+            candidate = select_compatible_release(release, platform, preview)
+            if candidate is None and not preview and (get is get_release or get_catalog is not get_release_catalog):
+                # GitHub /releases/latest is global, not per-platform. A
+                # staged Windows-only release must not block an older
+                # complete Linux build (nor the other way around).
+                # Keep the stable filter even though the catalog mixes
+                # prereleases and release candidates.
+                catalog = get_catalog()
+                candidate = select_compatible_release(catalog, platform, False)
             if candidate is None:
                 last.write_text(str(now))
                 _set_retry_state(folder, None)
@@ -612,8 +692,8 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
             if latest <= current:
                 last.write_text(str(now))
                 _set_retry_state(folder, None)
-                update_status(root, "up-to-date")
-                return "up-to-date"
+                update_status(root, "up-to-date-preview" if preview else "up-to-date")
+                return "up-to-date-preview" if preview else "up-to-date"
             tag = version_name(latest)
             blocked = folder / "blocked.txt"
             if blocked.is_file() and not blocked.is_symlink() and blocked.read_text(encoding="ascii").strip() == tag:

@@ -141,6 +141,23 @@ inline void post(Geometry& frame,Geometry& glow,Vec foot,double height,int orien
     }
     cage(frame,glow,lantern,.31);
 }
+// Excavation-resistant trail footing. Extends below the original lantern
+// base to the next existing stone so the post does not look suspended when
+// the player digs a path out from under it. Mesh-built, never per-frame.
+inline void groundedFooting(Geometry& frame,Vec foot,double stableY){
+    if(stableY>=foot.y-.075)return;
+    const double bottom=std::max(0.,std::min(stableY,foot.y));
+    frame.box({foot.x-.105,bottom,foot.z-.105},
+              {foot.x+.105,foot.y+.045,foot.z+.105},Timber,Wood);
+    frame.box({foot.x-.21,bottom-.04,foot.z-.21},
+              {foot.x+.21,bottom+.18,foot.z+.21},Stone,{.41f,.40f,.37f});
+    if(foot.y-bottom>2.){
+        for(double side:{-1.,1.})
+            frame.tube({foot.x+side*.16,bottom+.16,foot.z},
+                       {foot.x,bottom+std::min(1.3,foot.y-bottom),foot.z},
+                       .045,Timber,Wood,7);
+    }
+}
 inline void portable(Geometry& frame,Vec p){
     Geometry wick;
     const Vec center=p+Vec{.5,.31,.5};

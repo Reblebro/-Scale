@@ -7,6 +7,12 @@
 class Geometry;
 
 namespace settlement {
+// Full decorative micro-fortress meshes belong to the finest world tier.
+// At the next larger tier, the coarse world is a different LOD: showing
+// tiny battlements and banners there creates ghost-like fragments.
+constexpr bool showFineFortressTrim(double zoom,int precision){
+    return precision==FineDepth && zoom>=FineDepth-0.5;
+}
 struct Site { Vec chest,guard; const char* name; };
 inline constexpr Site Surface{{15.5,29,0.5},{11.3,29,2.5},"Reedwatch fortress"};
 inline constexpr Site Pocket{{38.5,5,16.5},{30.5,5,17.5},"Thimble camp"};
@@ -55,11 +61,25 @@ void hiddenSite(int layer,Write write){
 }
 
 
+// Empty upper-air cells should not consume the same build budget as physical
+// voxel writes. Cap both actual edit attempts AND read-only scanning so a
+// sparse district can become visible sooner without a large single-frame scan.
+// No-op checks still occur: occupied terrain/tree matter must be cleared.
+struct ConstructionBudget {
+    std::size_t scanned{}, edits{};
+    std::size_t maxEdits, maxScanned;
+    explicit ConstructionBudget(std::size_t cells)
+        :maxEdits(std::max<std::size_t>(1,cells)),
+         maxScanned(maxEdits*4){}
+    bool hasCapacity() const {return scanned<maxScanned && edits<maxEdits;}
+    void visit(bool needsEdit){++scanned;if(needsEdit)++edits;}
+};
+
 // Reedwatch Citadel is built in the *eighth* surface subdivision, not in
 // the surface's metre-sized terrain and not in a separate portal dimension.
 // One citadel unit is precisely one world leaf at FineDepth.
 struct Fortress {
-    static constexpr int width=40,depth=34,height=17;
+    static constexpr int width=56,depth=50,height=23;
     static constexpr int floorY=0;
     static constexpr double cell=1.0/subdivisions(FineDepth);
     static constexpr double x0=14.5,z0=2.5;
@@ -93,6 +113,19 @@ struct Fortress {
     static bool northGate(int x,int z){return z>=depth-2 && x>=17 && x<=23;}
     static bool keep(int x,int z){return x>=25 && x<=36 && z>=8 && z<=26;}
     static bool door(int x,int z){return x<=26 && z>=15 && z<=19;}
+    // Each bastion has a hollow guardroom and a five-cell masonry shell.
+    // Open ONLY inward-facing three-leaf passages: two southern entries,
+    // the northwest stair corridor, northeast entry, and doors into the
+    // previously isolated east watch alley behind the keep.
+    // None of these cuts reach either outer defensive wall.
+    static constexpr bool bastionDoor(int x,int z){
+        // Bastion guardroom access follows the expanded outer defenses.
+        const int east=width-5,north=depth-5;
+        return (z==4 && ((x>=7&&x<=9)||(x>=east-5&&x<=east-3))) ||
+               (z==north && x>=east-5&&x<=east-3) ||
+               (x==4 && z>=north-5&&z<=north-3) ||
+               (x==width-3 && ((z>=7&&z<=9)||(z>=north-5&&z<=north-3)));
+    }
     static bool turret(int x,int z){
         for(int cx:{4,width-5})for(int cz:{4,depth-5}){
             const int dx=std::abs(x-cx),dz=std::abs(z-cz);
@@ -100,12 +133,94 @@ struct Fortress {
         }
         return false;
     }
+    // The first permanent goblin-city district grows INSIDE the citadel's
+    // original footprint. It adds real, collidable buildings without another
+    // terrain pass or any extra synchronous voxel placements.
+    struct CityHouse {int x,z,width,depth;bool doorNorth,forge;};
+    static constexpr std::array<CityHouse,2> cityHouses{{
+        {14,5,9,7,true,true},   // stone forge by the southern inner yard
+        {10,23,8,7,false,false} // timber guildhall facing the northern plaza
+    }};
+    static constexpr bool cityHouseContains(CityHouse h,int x,int z){
+        return x>=h.x && x<h.x+h.width && z>=h.z && z<h.z+h.depth;
+    }
+    static constexpr int cityHouseMaterial(CityHouse h,int x,int y,int z){
+        const int rx=x-h.x,rz=z-h.z;
+        const bool edge=rx==0||rx==h.width-1||rz==0||rz==h.depth-1;
+        const bool door=(rx==h.width/2-1||rx==h.width/2) &&
+                        (h.doorNorth?rz==h.depth-1:rz==0);
+        // Player-proportioned, taller Nordic stone-and-timber city halls.
+        if(edge && y<=8){
+            if(door && y<=4)return Air;
+            // Real upper-storey windows, aligned with the facade's frames.
+            if((rx==0 || rx==h.width-1) &&
+               (rz==2 || rz==h.depth-3) && (y==5 || y==6))return Air; // player-safe four-leaf entry
+            if(y==6 && rx!=0 && rx!=h.width-1 &&
+               rz==h.depth-1 && !h.doorNorth && rx%3==0)return Air;
+            if(y==8)return Timber; // physical roof-bearing wall beam
+            return y<=4?(y==2&&(x+z)%4==0?Clay:Stone):Timber;
+        }
+        if(y==9)return Timber; // complete attic ceiling
+        if(y==10 && rx>=1&&rx<h.width-1 && rz>=1&&rz<h.depth-1)
+            return h.forge?Clay:Timber;
+        if(y==11 && rx==h.width/2 && rz>=2 && rz<h.depth-2)return Timber;
+        if(h.forge && rx==h.width-2 && rz==2 && y>=11&&y<=14)
+            return Stone; // supported stone flue
+        // A wall-mounted furnace rather than a loose obstruction in the aisle.
+        if(h.forge && rx==1 && rz>=2&&rz<=3 && y==1)return Stone;
+        if(h.forge && rx==1 && rz==2 && y==2)return Quartz;
+        return Air;
+    }
+    // The market belongs to the same physical citadel blueprint as its forge
+    // and guildhall. Both stalls open toward the central east-west avenue.
+    // No separate, high-cost World::apply construction pass is needed.
+    struct CityStall {int x,z,width,depth;bool facesNorth;};
+    static constexpr std::array<CityStall,2> cityStalls{{
+        {11,12,5,3,true}, // forge-side cloth and metal merchant
+        {5,20,5,3,false} // western produce and timber merchant
+    }};
+    static constexpr bool cityStallContains(CityStall s,int x,int z){
+        return x>=s.x && x<s.x+s.width && z>=s.z && z<s.z+s.depth;
+    }
+    static constexpr int cityStallMaterial(CityStall s,int x,int y,int z){
+        const int rx=x-s.x,rz=z-s.z;
+        const bool corner=(rx==0||rx==s.width-1) && (rz==0||rz==s.depth-1);
+        // Four real posts and a continuous supported roof. The front is
+        // completely open at head height, so patrons can approach the stall.
+        if(corner && y>=1 && y<=4)return Timber;
+        if(y==5)return Timber;
+        if(y==6 && rx==s.width/2)return Clay; // attached roof ridge
+        // Counters are on the REAR wall, leaving the avenue-facing aisle free.
+        if(y==1 && rz==(s.facesNorth?0:s.depth-1) &&
+           rx>=1 && rx<s.width-1)return Stone;
+        return Air;
+    }
     static int material(int x,int y,int z){
         if(x<0 || x>=width || z<0 || z>=depth || y<0 || y>=height)return Air;
         // Individually laid courtyard stones and a contrasting central road.
         if(y==0){
-            if((x>=2 && x<=23 && z>=15 && z<=19) || (x>=17 && x<=22 && z>=19))
+            // Keep the original tightly knit buildings, but make the outer
+            // courtyard generous. A paved northern processional avenue and
+            // eastern promenade connect the relocated perimeter.
+            const bool northAvenue=x>=17 && x<=22 && z>=19;
+            const bool eastPromenade=x>=19 && x<=width-3 && z>=30 && z<=33;
+            if((x>=2 && x<=23 && z>=15 && z<=19) ||
+               northAvenue || eastPromenade)
                 return (x%4==0 && z%3==0)?Clay:Stone;
+            // Garden ground in the new ward adds breathing room and contrast
+            // without extra structures, collision meshes or generation passes.
+            if(x>=40 || z>=34)
+                return (x*13+z*7)%11==0?Clay:Grass;
+            // Two narrow guild/forge access lanes link the public boulevard
+            // to real doorway cells. They remain flush with the main paving.
+            const bool guildWalk=(x>=12 && x<=13 && z>=19 && z<=23);
+            const bool forgeWalk=(x>=17 && x<=18 && z>=11 && z<=19);
+            if(guildWalk || forgeWalk)return (x+z)%4==0?Clay:Stone;
+            // Slate-and-clay paving links the market and guild quarter to
+            // the two real gates without blocking any street traffic.
+            const bool marketSquare=(x>=5 && x<=17 && z>=11 && z<=14) ||
+                                   (x>=5 && x<=17 && z>=20 && z<=23);
+            if(marketSquare)return (x+z)%3==0?Clay:Stone;
             return ((x/3+z/3)%7==0)?Clay:Stone;
         }
         const bool wall=(x<2||x>=width-2||z<2||z>=depth-2);
@@ -114,48 +229,53 @@ struct Fortress {
         // a contrasting keystone and machicolation above its lintel.
         if(wall){
             if(entry){
-                if(y<=6)return Air;
-                // A six-high passage needs a THREE-course solid arch head;
-                // the old single course at y=7 left floating battlements.
-                if(y<=9)return y==7 && (x+z)%3==0?Clay:Stone;
-            }else if(y<=9){
-                if(y==4 && ((x+z)%11==0))return Clay;
-                return (y==8 && (x+z)%6==0)?Timber:Stone;
+                if(y<=7)return Air; // taller but unobstructed official gates
+                if(y<=13)return y==8 && (x+z)%3==0?Clay:Stone;
+            }else if(y<=13){
+                if(y==4 && (x+z)%11==0)return Clay;
+                return (y==8 || y==12) && (x+z)%6==0?Timber:Stone;
             }
-            if(y==10)return Stone; // continuous parapet shelf
-            if(y==11 && (x+z)%3==0)return Stone; // supported merlons
+            if(y==14)return Stone; // real supported curtain wall-walk
+            if(y==15 && (x+z)%3==0)return Stone; // crown merlons
         }
         // Heavy octagonal corner bastions: hollow interiors, stepped caps,
         // crenellated upper rings and narrow defensive arrow slits.
         if(turret(x,z)){
+            // No ghost guardrooms: openings are actual Air matter, not
+            // decorative decals pretending a solid wall is a doorway.
+            if(y>=1 && y<=3 && bastionDoor(x,z))return Air;
             const int dx=std::min(std::abs(x-4),std::abs(x-(width-5)));
             const int dz=std::min(std::abs(z-4),std::abs(z-(depth-5)));
             const bool ring=(dx>=3||dz>=3||dx+dz>=6);
-            if(y<=11 && ring){
+            if(y<=15 && ring){
                 if(y==5 && dx==4 && dz<=1)return Air;
                 return (y%5==0 && (x+z)%3==0)?Clay:Stone;
             }
-            if(y==12)return Stone;
-            if(y==13 && ((x+z)%2==0))return Stone;
-            if(y==14 && ring && ((x+z)%6==0))return Stone;
+            if(y==16)return Stone;
+            if(y==17)return Stone; // continuous support for parapet
+            if(y==18 && ring && (x+z)%6==0)return Stone;
         }
         // Two-level stone keep with projecting corner piers, a reachable
         // western entry, mullioned windows, and a tiered dark roof.
         if(keep(x,z)){
             const bool edge=x<=26||x>=35||z<=9||z>=25;
-            const bool window=(y==5 || y==6) &&
+            const bool window=(y==8 || y==9) &&
                 ((x==35 && (z==13||z==21)) || (z==25 && (x==29||x==33)));
-            if(edge && y<=10){
-                if(door(x,z) && y<=6)return Air;
+            if(edge && y<=14){
+                if(door(x,z) && y<=7)return Air;
                 if(window)return Air;
                 if(y==3 && (x+z)%5==0)return Clay;
                 return Stone;
             }
-            if(y==11 || (y==12 && x>=27 && x<=34 && z>=10 && z<=24))return Timber;
-            if(y==13 && x>=28 && x<=33 && z>=11 && z<=23)return Timber;
-            if(y==14 && x>=29 && x<=32 && z>=13 && z<=21)return Clay;
-            if((x==27||x==34) && (z==10||z==24) && y<=12)return Stone;
+            if(y==15 || (y==16 && x>=27 && x<=34 && z>=10 && z<=24))return Timber;
+            if(y==17 && x>=28 && x<=33 && z>=11 && z<=23)return Timber;
+            if(y==18 && x>=29 && x<=32 && z>=13 && z<=21)return Clay;
+            if((x==27||x==34) && (z==10||z==24) && y<=16)return Stone;
         }
+        for(const auto& house:cityHouses)if(cityHouseContains(house,x,z))
+            return cityHouseMaterial(house,x,y,z);
+        for(const auto& stall:cityStalls)if(cityStallContains(stall,x,z))
+            return cityStallMaterial(stall,x,y,z);
         // Pillared covered walkways and iron-bearing ornament at the gate.
         if((x==11||x==14||x==18) && (z==5||z==28)){
             if(y<=4)return (y==4)?Clay:Timber;
@@ -164,6 +284,37 @@ struct Fortress {
             return y==4?Quartz:Timber;
         if((x==3||x==6) && z==13 && y<=3)return Timber;
         return Air;
+    }
+    // Patrol points are authored independently of newer city buildings.
+    // Never send a guard to stand inside a wall or unsupported courtyard.
+    static bool walkableCityCell(int x,int z){
+        if(x<2 || x>=width-2 || z<2 || z>=depth-2 || material(x,0,z)==Air)
+            return false;
+        for(int y=1;y<=3;++y)if(material(x,y,z)!=Air)return false;
+        return true;
+    }
+    static Vec patrolTarget(Vec requested,Vec anchor){
+        const Vec q=(requested-anchor)/cell;
+        const int x=int(std::floor(q.x)),z=int(std::floor(q.z));
+        if(x<2 || x>=width-2 || z<2 || z>=depth-2 ||
+           walkableCityCell(x,z))return requested;
+        // Deterministic, bounded correction keeps old patrol routes playable
+        // as city blocks are added. This executes only when choosing a NEW
+        // patrol goal, never on every rendered frame.
+        for(int radius=1;radius<=6;++radius){
+            int bestX=-1,bestZ=-1;
+            double best=1e100;
+            for(int dz=-radius;dz<=radius;++dz)for(int dx=-radius;dx<=radius;++dx){
+                if(std::max(std::abs(dx),std::abs(dz))!=radius)continue;
+                if(!walkableCityCell(x+dx,z+dz))continue;
+                const double distance=(x+dx+.5-q.x)*(x+dx+.5-q.x)+
+                                      (z+dz+.5-q.z)*(z+dz+.5-q.z);
+                if(distance<best){best=distance;bestX=x+dx;bestZ=z+dz;}
+            }
+            if(bestX>=0)return {anchor.x+(bestX+.5)*cell,requested.y,
+                                anchor.z+(bestZ+.5)*cell};
+        }
+        return requested;
     }
     static Vec passage(Vec from,Vec target,std::uint64_t seed){
         Vec f=local(from,seed),t=local(target,seed);
@@ -177,6 +328,32 @@ struct Fortress {
             const Vec enter{24,1,17};
             if(inKeep(f))return point(f.x<28.5?24:28,1,17,seed);
             return point(std::hypot(f.x-enter.x,f.z-enter.z)>2?24:28,1,17,seed);
+        }
+        if(a && b){
+            // City houses have solid physical walls. Direct patrol vectors
+            // cannot cross them: route through each building's REAL doorway.
+            // This also lets future guards visit the guildhall and forge.
+            for(const auto& house:cityHouses){
+                const auto inside=[&](Vec p){
+                    return p.x>=house.x+1 && p.x<house.x+house.width-1 &&
+                           p.z>=house.z+1 && p.z<house.z+house.depth-1;
+                };
+                const bool sourceInside=inside(f),goalInside=inside(t);
+                if(sourceInside==goalInside)continue;
+                const double cx=house.x+house.width/2.;
+                const Vec insideDoor{cx,1,house.doorNorth?
+                    house.z+house.depth-1.7:house.z+1.7};
+                const Vec outsideDoor{cx,1,house.doorNorth?
+                    house.z+house.depth+.65:house.z-1.65};
+                if(goalInside){
+                    if(std::hypot(f.x-outsideDoor.x,f.z-outsideDoor.z)>1.5)
+                        return point(outsideDoor.x,1,outsideDoor.z,seed);
+                    return point(insideDoor.x,1,insideDoor.z,seed);
+                }
+                if(std::hypot(f.x-insideDoor.x,f.z-insideDoor.z)>1.5)
+                    return point(insideDoor.x,1,insideDoor.z,seed);
+                return point(outsideDoor.x,1,outsideDoor.z,seed);
+            }
         }
         if(a==b)return target;
         const Vec west{.5,1,16.5},north{20,1,depth-1.5};
@@ -196,7 +373,7 @@ struct Fortress {
 // Coordinates are stable for a world seed and never depend on spawn order.
 struct Territories {
     static constexpr int Factions=4, VillagesPerFaction=3, VillageCount=12;
-    static constexpr int outpostWidth=24,outpostDepth=23;
+    static constexpr int outpostWidth=24,outpostDepth=23,outpostHeight=18;
     // Runtime focus is explicit and belongs to the Game instance. No global
     // player-following origin, shared mutable world state or unstable RNG.
     static constexpr Vec NoFocus{1e99,0,0};
@@ -229,6 +406,43 @@ struct Territories {
     static int district(int village){return village%VillagesPerFaction;}
     static constexpr int roadVillage(int road){
         return road/2*VillagesPerFaction+1+road%2;
+    }
+    // Start with the physically nearest site, then complete its allied
+    // capital/outpost pair before spending a minute constructing a different
+    // clan. Each group's first connecting road is eligible after TWO sites,
+    // independently of which citadel/outpost is closest to the player.
+    // This work-order changes no world seed, physical footprint or road path.
+    static std::array<int,VillageCount> constructionOrder(Vec viewer,
+            std::uint64_t seed,Vec focus){
+        std::array<double,VillageCount> distances{};
+        for(int site=0;site<VillageCount;++site){
+            const Vec p=chest(site,seed,focus);
+            const double x=p.x-viewer.x,z=p.z-viewer.z;
+            distances[site]=x*x+z*z;
+        }
+        std::array<int,Factions> clans{{0,1,2,3}};
+        const auto closest=[&](int clan){
+            const int start=clan*VillagesPerFaction;
+            return std::min({distances[start],distances[start+1],distances[start+2]});
+        };
+        std::sort(clans.begin(),clans.end(),[&](int a,int b){
+            const double da=closest(a),db=closest(b);
+            return da==db?a<b:da<db;
+        });
+        std::array<int,VillageCount> result{};
+        for(int i=0;i<Factions;++i){
+            const int capital=clans[i]*VillagesPerFaction;
+            std::array<int,VillagesPerFaction> sites{{capital,capital+1,capital+2}};
+            std::sort(sites.begin(),sites.end(),[&](int a,int b){
+                const double da=distances[a],db=distances[b];
+                return da==db?a<b:da<db;
+            });
+            if(sites[0]!=capital && sites[1]!=capital)
+                std::swap(sites[1],sites[2]);
+            for(int j=0;j<VillagesPerFaction;++j)
+                result[i*VillagesPerFaction+j]=sites[j];
+        }
+        return result;
     }
     static bool readyRoad(int road,const std::array<int,VillageCount>& order,int completed){
         if(road<0 || road>=8)return false;
@@ -344,7 +558,7 @@ struct Territories {
         const Vec a=from+Vec{region==1?24.5:12.,0,
                              region==1?11.5:-.5}*c;
         const Vec b=to+Vec{region==1?-.5:20.,0,
-                           region==1?16.5:33.5}*c;
+                           region==1?16.5:double(Fortress::depth)-.5}*c;
         t=std::clamp(t,0.,1.);
         Vec v=a+(b-a)*t;
         const double bend=6*c*std::sin(Pi*t);
@@ -372,7 +586,7 @@ struct Territories {
         return v;
     }
     static int villageMaterial(int village,int x,int y,int z){
-        if(x<0||x>=outpostWidth||z<0||z>=outpostDepth||y<0||y>=13)return Air;
+        if(x<0||x>=outpostWidth||z<0||z>=outpostDepth||y<0||y>=outpostHeight)return Air;
         const int districtId=district(village);
         // Roads meet a distinct, hard-packed cobbled forecourt. Never emit
         // Plank/RoofTile here: fine World::apply only accepts terrain IDs.
@@ -388,13 +602,13 @@ struct Territories {
         // Real six-cell-thick palisades with defensive parapets. Six-wide
         // gateways have four leaves of free headroom and supported lintels.
         if(wall){
-            if(gate && y<=4)return Air;
-            if(y<=5)return (x+z+y)%9==0?Clay:Stone;
+            if(gate && y<=6)return Air;
+            if(y<=9)return (x+z+y)%9==0?Clay:Stone;
             // Continuous crown courses support individually spaced merlons
             // and timber caps, including the span above each open gateway.
-            if(y==6)return Stone;
-            if(y==7 && (x+z)%3==0)return Stone;
-            if(y==8 && (x+z)%6==0)return Timber;
+            if(y==10)return Stone;
+            if(y==11 && (x+z)%3==0)return Stone;
+            if(y==12 && (x+z)%6==0)return Timber;
         }
         // Two raised lookout platforms with buttressed legs, roof caps,
         // timber handrails and staggered merlons. Center stays hollow.
@@ -402,13 +616,18 @@ struct Territories {
             const int dx=std::abs(x-cx),dz=std::abs(z-cz);
             if(dx>3||dz>3)return Air;
             const bool edge=dx==3||dz==3;
-            if(y<=6 && edge){
+            if(y<=9 && edge){
+                // Guardrooms are real spaces, not sealed decorative voids.
+                // The doors face the court, while the outer face retains its
+                // narrow y=3 arrow embrasure for defense.
+                if(y<=3 && dz==0 && ((cx==5 && x==cx+3) ||
+                                      (cx==18 && x==cx-3)))return Air;
                 if(y==3 && dx==3 && dz==0)return Air; // narrow embrasure
                 return (x+z+y)%7==0?Clay:Stone;
             }
-            if(y==7)return Timber;
-            if(y==8 && edge && ((x+z)&1)==0)return Stone;
-            if(y==9 && (dx==2||dz==2) && ((x+z)%3==0))return Timber;
+            if(y==10)return Timber;
+            if(y==11 && edge)return Stone;
+            if(y==12 && edge && (x+z)%3==0)return Timber;
             return Air;
         };
         for(int towerIndex=0;towerIndex<2;++towerIndex){
@@ -420,15 +639,19 @@ struct Territories {
         // hovering board. A western doorway connects to the courtyard.
         if(x>=14 && x<=21 && z>=3 && z<=10){
             const bool edge=x==14||x==21||z==3||z==10;
-            if(edge && y<=6){
-                if(x==14 && z>=5 && z<=7 && y<=4)return Air;
-                if(y==5 && (x+z)%9==0)return Air; // window
+            if(edge && y<=9){
+                if(x==14 && z>=5 && z<=7 && y<=5)return Air;
+                // Service door faces the gate apron. Without it, the southern
+                // outpost traps a five-cell passage between the guardhouse,
+                // gate brace and curtain wall.
+                if(z==3 && x>=17 && x<=18 && y<=5)return Air;
+                if(y==7 && (x+z)%9==0)return Air; // high window
                 return (x+z+y)%9==0?Clay:Timber;
             }
-            if(y==7)return Timber;
-            if(y==8 && x>=15 && x<=20)return (z%3==0)?Clay:Timber;
-            if(y==9 && x>=17 && x<=18)return Timber;
-            if(y==10 && x>=17 && x<=18 && z%3==0)return Clay;
+            if(y==10)return Timber;
+            if(y==11 && x>=15 && x<=20)return (z%3==0)?Clay:Timber;
+            if(y==12 && x>=17 && x<=18)return Timber;
+            if(y==13 && x>=17 && x<=18 && z%3==0)return Clay;
         }
         // Road-facing gate braces and watch posts, built on their own feet.
         if((x==3||x==5) && (z==4||z==12) && y<=5)return y==5?Stone:Timber;

@@ -679,18 +679,33 @@ std::uint64_t World::detailVersion(Bounds area,int level) const {
     const auto rootLo=parent(area.lo-Cell{1,1,1},n)-Cell{1,1,1};
     const auto rootHi=parent(area.hi,n)+Cell{1,1,1};
     const auto dim=rootHi-rootLo+Cell{1,1,1};
-    // The fine cache depends on its root cells and a one-root bank/face halo,
-    // not every edit in the surrounding 32m tile. Large queries (e.g. trail
-    // placement) keep the original tile-level invalidation.
-    if(std::int64_t(dim.x)*dim.y*dim.z<=4096){
+    const std::int64_t rootCount=std::int64_t(dim.x)*dim.y*dim.z;
+    // Most mining takes place in a handful of edited roots. Instead of
+    // probing hundreds of empty hash entries at every zoom tier every frame,
+    // inspect the handful of changed roots directly. When a city or forest
+    // has many changes, fall back to the old bounded local-grid scan.
+    if(rootCount<=4096){
+        if(changedRootLevels.empty())return 0;
         std::uint64_t version=0;
-        for(int z=rootLo.z;z<=rootHi.z;++z)for(int y=rootLo.y;y<=rootHi.y;++y)
-            for(int x=rootLo.x;x<=rootHi.x;++x){
-                auto found=changedRootLevels.find({x,y,z});
-                if(found!=changedRootLevels.end())version=std::max(version,found->second[std::clamp(level,0,FineDepth)]);
+        const int tier=std::clamp(level,0,FineDepth);
+        if(changedRootLevels.size()<std::size_t(std::max<std::int64_t>(1,rootCount/6))){
+            for(const auto& [root,tiers]:changedRootLevels){
+                if(root.x<rootLo.x || root.x>rootHi.x ||
+                   root.y<rootLo.y || root.y>rootHi.y ||
+                   root.z<rootLo.z || root.z>rootHi.z)continue;
+                version=std::max(version,tiers[tier]);
             }
+        }else{
+            for(int z=rootLo.z;z<=rootHi.z;++z)for(int y=rootLo.y;y<=rootHi.y;++y)
+                for(int x=rootLo.x;x<=rootHi.x;++x){
+                    const auto found=changedRootLevels.find({x,y,z});
+                    if(found!=changedRootLevels.end())
+                        version=std::max(version,found->second[tier]);
+                }
+        }
         return version;
     }
+    // Large region queries retain the old macro-tile invalidation path.
     const int tileSize=32*n;
     const auto lo=parent(area.lo-Cell{1,1,1},tileSize);
     const auto hi=parent(area.hi,tileSize);
@@ -1147,11 +1162,44 @@ void overworldFortressTests(const std::filesystem::path& path){
     check(at(20,0,17)!=Air,"tier-eight courtyard floor missing");
     check(at(0,3,8)==Stone,"tier-eight curtain wall missing");
     check(at(0,3,16)==Air,"west gate has no passable arch");
-    check(at(20,4,33)==Air,"north gate has no passable arch");
+    check(at(settlement::Fortress::width-1,4,17)==Stone,
+          "expanded east wall did not move away from the keep");
+    check(at(40,4,17)==Air,"the old eastern wall still traps the city");
+    check(at(20,0,settlement::Fortress::depth-3)!=Air,
+          "northern public avenue has no actual floor");
+    check(at(20,4,settlement::Fortress::depth-1)==Air,"north gate has no passable arch");
     check(at(25,2,12)==Stone,"keep wall missing");
     check(at(25,2,17)==Air,"keep door blocked");
-    check(at(29,12,17)==Timber,"tiered keep roof missing");
-    check(at(4,12,4)==Stone,"bastion parapet missing");
+    check(at(29,16,17)==Timber,"tiered keep roof missing");
+    check(at(4,16,4)==Stone,"bastion parapet missing");
+    check(at(0,13,8)==Stone,"raised exterior city wall not physically solid");
+    check(at(35,14,17)==Stone,"raised keep wall incomplete");
+    check(at(16,9,7)==Timber,"large forge roof did not generate");
+    check(at(13,9,25)==Timber,"large guildhall roof did not generate");
+    for(int y=1;y<=4;++y){
+        check(at(17,y,11)==Air && at(18,y,11)==Air,
+              "enlarged forge doorway blocked");
+        check(at(13,y,23)==Air && at(14,y,23)==Air,
+              "enlarged guildhall doorway blocked");
+    }
+
+    // Real-world collision test, not just the ideal blueprint: vegetation
+    // and steep seeded terrain must be cleared from every usable guardroom.
+    for(int y=1;y<=3;++y){
+        for(int x=7;x<=9;++x)
+            check(at(x,y,4)==Air,"southwest bastion doorway blocked");
+        for(int z:{4,settlement::Fortress::depth-5})
+            for(int x=settlement::Fortress::width-10;
+                    x<=settlement::Fortress::width-8;++x)
+            check(at(x,y,z)==Air,"eastern bastion doorway blocked");
+        for(int z=settlement::Fortress::depth-10;
+                z<=settlement::Fortress::depth-8;++z)
+            check(at(4,y,z)==Air,"northwest bastion doorway blocked");
+        for(int z:{7,8,9,settlement::Fortress::depth-10,
+                       settlement::Fortress::depth-9,settlement::Fortress::depth-8})
+            check(at(settlement::Fortress::width-3,y,z)==Air,
+                  "moved eastern guardroom access blocked");
+    }
     const auto start=settlement::Fortress::point(20,1.01,17,seed);
     check(!game.overlaps(start,1.45*settlement::Fortress::cell,1.44),
           "micro citadel goblin spawn overlaps a wall");
@@ -1176,8 +1224,44 @@ void overworldFortressTests(const std::filesystem::path& path){
         check(atSite(12,0,11)!=Air,"goblin village has no walkable courtyard");
         if(settlement::Territories::district(village)==0){
             check(atSite(0,4,7)==Stone,"faction citadel curtain wall missing");
+            check(atSite(settlement::Fortress::width-1,4,17)==Stone,
+                  "faction citadel eastern perimeter missing");
+            check(atSite(20,0,settlement::Fortress::depth-3)!=Air,
+                  "faction citadel northern avenue missing");
+            check(atSite(0,13,8)==Stone,"scaled faction rampart missing");
+            check(atSite(29,16,17)==Timber,"scaled faction keep roof missing");
+            check(atSite(17,9,7)==Timber,"scaled faction forge roof missing");
+            check(atSite(13,9,25)==Timber,"scaled faction guildhall roof missing");
+            for(int y=1;y<=3;++y){
+                for(int x=7;x<=9;++x)
+                    check(atSite(x,y,4)==Air,"faction citadel southwest guardroom blocked");
+                for(int z:{4,settlement::Fortress::depth-5})
+            for(int x=settlement::Fortress::width-10;
+                    x<=settlement::Fortress::width-8;++x)
+                    check(atSite(x,y,z)==Air,"faction citadel eastern guardroom blocked");
+                for(int z=settlement::Fortress::depth-10;
+                z<=settlement::Fortress::depth-8;++z)
+                    check(atSite(4,y,z)==Air,"faction citadel northwest guardroom blocked");
+                for(int z:{7,8,9,settlement::Fortress::depth-10,
+                       settlement::Fortress::depth-9,settlement::Fortress::depth-8})
+                    check(atSite(settlement::Fortress::width-3,y,z)==Air,
+                          "faction citadel eastern bastion access blocked");
+                for(int x:{17,18})
+                    check(atSite(x,y,11)==Air,"faction citadel forge doorway blocked");
+                for(int x:{13,14})
+                    check(atSite(x,y,23)==Air,"faction citadel guildhall doorway blocked");
+            }
         }else{
             check(atSite(0,3,6)==Stone || atSite(0,3,6)==Clay,"faction outpost defensive wall missing");
+            check(atSite(0,9,6)!=Air,"raised outpost rampart missing");
+            check(atSite(18,10,5)==Timber,"raised outpost guardhouse roof missing");
+            check(atSite(5,10,17)==Timber,"raised outpost watchtower deck missing");
+            for(int y=1;y<=3;++y){
+                check(atSite(8,y,17)==Air,"faction outpost west watchtower sealed");
+                check(atSite(15,y,17)==Air,"faction outpost east watchtower sealed");
+                for(int x:{17,18})
+                    check(atSite(x,y,3)==Air,"faction outpost service doorway blocked");
+            }
             // The last centerline sample used to be skipped because the
             // forward tangent vanished at t=1. Both gate thresholds must be
             // paved and have three clear cells above the packed surface.
@@ -1206,9 +1290,14 @@ void overworldFortressTests(const std::filesystem::path& path){
     {
         World staged(path);staged.setSeed(seed);staged.sculptedTerrain=true;
         std::size_t cursor=0;int steps=0;
-        while(!settlement::Territories::installVillageSlice(staged,seed,1,
-                       settlement::Territories::NoFocus,cursor,37)){
-            if(++steps>3000)throw std::runtime_error("Budgeted village never finished");
+        while(true){
+            const auto before=staged.revision();
+            const bool complete=settlement::Territories::installVillageSlice(
+                staged,seed,1,settlement::Territories::NoFocus,cursor,8);
+            check(staged.revision()-before<=8,
+                  "Budgeted village exceeded its per-frame physical edit allowance");
+            if(complete)break;
+            if(++steps>10000)throw std::runtime_error("Budgeted village never finished");
         }
         const Cell base=floorCell(settlement::Territories::origin(1,seed)*n);
         for(int x:{0,4,12,17,23})for(int z:{0,6,11,18,22})for(int y:{0,3,6,10}){
@@ -1217,15 +1306,49 @@ void overworldFortressTests(const std::filesystem::path& path){
                   "Budgeted village differs from full-generation geometry");
         }
         cursor=0;steps=0;
-        while(!settlement::Territories::installRoadSlice(staged,seed,1,
-                       settlement::Territories::NoFocus,cursor,13)){
-            if(++steps>500)throw std::runtime_error("Budgeted road never finished");
+        // A four-cell road slice used to hide dozens of synchronous footing
+        // edits inside each sample. A real update must honor its edit budget,
+        // including buried support blocks and marker construction.
+        while(true){
+            const auto before=staged.revision();
+            const bool complete=settlement::Territories::installRoadSlice(
+                staged,seed,1,settlement::Territories::NoFocus,cursor,4);
+            check(staged.revision()-before<=4,
+                  "Budgeted road exceeded its per-frame physical edit allowance");
+            if(complete)break;
+            if(++steps>10000)throw std::runtime_error("Budgeted road never finished");
         }
         for(double t:{0.,.1,.3,.5,.7,.9,1.}){
             const auto road=settlement::Territories::roadPoint(1,t,seed);
             const Cell cell=floorCell((road+Vec{0,.1*settlement::Fortress::cell,0})*n);
             check(staged.sample(FineDepth,cell).id==Dirt,
                   "Budgeted road has gaps compared with full generation");
+        }
+        // Roadside markers contain their own foundations and three visible
+        // authored voxels. A paused phase must never silently skip them.
+        for(int step:{32,64,96,128,160,192,224}){
+            constexpr int samples=260;
+            const double t=double(step)/samples;
+            const Vec at=settlement::Territories::roadPoint(1,t,seed);
+            const Vec before=settlement::Territories::roadPoint(1,t-.001,seed);
+            const Vec after=settlement::Territories::roadPoint(1,t+.001,seed);
+            const Vec dir=after-before;
+            const double len=std::hypot(dir.x,dir.z);
+            check(len>1e-10,"Road marker has no tangent");
+            const Vec normal{dir.z/len,0,-dir.x/len};
+            const int side=(step/32)%2?1:-1;
+            const Cell base=floorCell((at+normal*(side*4*settlement::Fortress::cell)+
+                                       Vec{0,.1*settlement::Fortress::cell,0})*n);
+            for(int rise=0;rise<3;++rise){
+                const int expected=rise==2?Quartz:rise==1?Timber:Stone;
+                const Cell pos=base+Cell{0,rise,0};
+                check(staged.sample(FineDepth,pos).id==expected,
+                      "Budgeted road lost a roadside marker");
+                check(staged.sample(FineDepth,pos).id==game.sample(FineDepth,pos).id,
+                      "Budgeted marker differs from immediate generation");
+            }
+            check(staged.sample(FineDepth,base-Cell{0,1,0}).solid(),
+                  "Budgeted marker has no physical footing");
         }
     }
     for(int a=0;a<settlement::Territories::VillageCount;a++)

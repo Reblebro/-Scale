@@ -28,12 +28,27 @@ ROOT_FILES = {"scale-frontier", "!Scale.exe", "SDL2.dll", "SDL2-LICENSE.txt", "R
               "README.md", "scale-update.json", "Play-!Scale.sh", "Play-!Scale.cmd",
               "UPDATER-README.txt", "Start Here.txt", "Recover-!Scale.cmd"}
 
+# Never distribute player-generated content, even if accidentally nested
+# under an otherwise legal assets/ directory. Procedural world/row-N.bin
+# terrain resources are separate from saved worlds and remain permitted.
+PRIVATE_NAMES = frozenset({
+    'world.save', 'world.save.lock', 'worlds', 'campaigns', 'savegames',
+    'saves', 'profiles', 'playerdata', 'player.json', 'inventory.json',
+    'graphics.txt', 'controls', 'controls.gamepad', 'seed.txt', 'name.txt',
+    '.scale-updates',
+})
+
+def private_payload(parts) -> bool:
+    return any(component.casefold() in PRIVATE_NAMES for component in parts[1:])
+
 def valid_parts(name: str) -> tuple[str, ...]:
     if "\\" in name or "\x00" in name or name.startswith("/") or re.match(r"^[a-zA-Z]:", name):
         raise ReleaseGateError("Unsafe archive path")
     parts = PurePosixPath(name).parts
     if not parts or any(p in (".", "..") for p in name.split("/")):
         raise ReleaseGateError("Unsafe archive path")
+    if private_payload(parts):
+        raise ReleaseGateError("Release contains player-generated state: " + name)
     if parts[0] not in ("world", "assets", "updater") and (len(parts) != 1 or parts[0] not in ROOT_FILES):
         raise ReleaseGateError("Unexpected file in release archive: " + name)
     if any(p in ("", ".", "..") or p.endswith(" ") or p.endswith(".") or ":" in p for p in parts):
@@ -111,6 +126,8 @@ def inspect(path: Path, tag: str, platform: str, *, verify_linux_binary=True,
                 raise ReleaseGateError('ZIP manifest does not match the requested tag')
             if manifest.get('world') not in ('bundled', 'inherit'):
                 raise ReleaseGateError('Unsupported world data mode')
+            if manifest.get('channel','stable') not in ('stable','preview'):
+                raise ReleaseGateError('Unknown release channel')
             rows = [name for name in records if name.startswith('world/') and not records[name].is_dir()]
             if manifest['world'] == 'inherit':
                 if rows or manifest.get('world_format') != 'terrain-rows-v1':

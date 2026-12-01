@@ -7,3 +7,7 @@
 - The default is **auto-update ON**. An explicit `--skip-update` or `SCALE_DISABLE_UPDATE_CHECKS=1` is an opt-out. The game respects Steam-managed installs (Steam updates those); it never writes to Steam app manifests or player save data.
 - Never accept prereleases or drafts through the stable client, and never release source-only or single-platform packages as Latest. Windows/ Linux full package gates, update rollback, and complete world assets remain mandatory.
 - Native DX11/DX12 full-game rendering, RTX and DLSS are not yet implemented; those experimental previews are not advertised as native gameplay renderers.
+
+- **Explicit preview/tester opt-in:** prerelease ZIPs must be packaged with `--channel preview` for Linux and `-Channel preview` for Windows builds. Their manifest selects the GitHub published releases catalog and allows newer prereleases. Ordinary installations remain stable-only and do not change channels automatically.
+- **First-install guarantee:** generated `world/row-*.bin` data is a game asset, not a save. Actual player saves and profile directories are forbidden in packaged distributions. Existing saved worlds stay in their per-user folder and are never deleted during updates.
+- **Safe menu promotion:** a staged and verified update can trigger one bounded restart from the world-free main menu through the launcher. No running world or open save is replaced.

@@ -66,7 +66,7 @@ class TetherTests(unittest.TestCase):
         state = self.root / '.scale-updates'
         state.mkdir()
         last = state / 'last-check.txt'
-        last.write_text(str(time.time() - 300))
+        last.write_text(str(time.time() - 30))
         calls = []
         def probe():
             calls.append(1)
@@ -74,7 +74,7 @@ class TetherTests(unittest.TestCase):
                     'prerelease': False, 'assets': []}
         self.assertEqual(u.update(self.root,'linux',get=probe,menu_check=True), 'check-cached')
         self.assertEqual(len(calls), 0)
-        last.write_text(str(time.time() - 601))
+        last.write_text(str(time.time() - 95))
         self.assertEqual(u.update(self.root,'linux',get=probe,menu_check=True), 'no-compatible-asset')
         self.assertEqual(len(calls), 1)
 

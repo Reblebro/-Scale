@@ -3,6 +3,7 @@
 #include "witness-cover.hpp"
 #include "witness-horror.hpp"
 #include "render.hpp"
+#include "pulse-vfx.hpp"
 #include "north-art.hpp"
 #include "world.hpp"
 #include "micro.hpp"
@@ -48,6 +49,9 @@ struct Chunks {
 struct DetailMesh {
     Bounds area;
     Mesh geometry;
+    // Keep the voxel stencil allocation across rapid mining redraws.
+    struct RenderCell {std::uint8_t material{};bool exact{};};
+    std::vector<RenderCell> scratch;
     std::uint64_t revision=0;
     // Throttle refresh while thousands of micro-settlement edits stream in.
     // Collision/voxel state stays immediate; only the visible mesh can lag.
@@ -73,6 +77,12 @@ class Game {
     const std::vector<Vec>& cachedTrail(Cell tile);
     std::unordered_map<Cell,bool,CellHash> visited;
     std::array<DetailMesh,FineDepth> detail;
+    // User-originated terrain edits refresh the local visual mesh sooner;
+    // procedural fortress construction keeps its cheaper 90 ms coalescer.
+    std::chrono::steady_clock::time_point lastPlayerTerrainAt{};
+    Vec lastPlayerTerrainPoint{};
+    std::uint64_t lastPlayerTerrainRevision{};
+    void notePlayerTerrainEdit(Vec point);
     Electrical network;
     GeneratorState generator;
     Mesh portal,focalPortal,gateMote;
@@ -91,6 +101,9 @@ class Game {
     struct GroveMesh {Mesh full,proxy;};
     std::array<GroveMesh,4> villageGrove;
     Mesh hostileModel,hostileProxy,villagePath,rifle,sightModel,rifleGlow,rifleLens,roundModel,flashModel,parentScenery,northScreen;
+    // Shared immutable high-detail VFX meshes, not per-frame uploads.
+    Mesh pulseWake,pulseCore,pulseShock,pulseSparks,pulseEmber,pulseScorch,pulseMuzzle;
+    Mesh pulseSoil,pulseStone,pulseWood,pulseMetal,pulseCrystal,pulseFlesh;
     std::array<Mesh,2> northModels;
     std::array<northart::Rig,2> northRigs;
     Geometry northPosed;
@@ -171,6 +184,23 @@ class Game {
     bool useGoblinChestVillage();
     double goblinHit(Vec eye,Vec ray,double reach) const;
     Mesh fortressTrim,fortressFlames;
+    // Shared untouched skins are reused across all twelve settlements.
+    // Only a mined city's *stone facing* gets a site-local replacement.
+    std::array<Mesh,3> sharedCityMasonry;
+    struct CityMasonryCache {
+        Mesh mesh;
+        Cell anchor{};
+        std::uint64_t revision{};
+        bool valid=false;
+        std::chrono::steady_clock::time_point lastBuild{};
+    };
+    std::array<CityMasonryCache,settlement::Territories::VillageCount> cityMasonry;
+    std::array<std::uint64_t,settlement::Territories::VillageCount> cityMasonryEdits{};
+    std::size_t cityObservedEditCount{};
+    Vec cityObservedFocus=settlement::Territories::NoFocus;
+    std::uint64_t cityObservedSeed{};
+    bool cityFocusInitialized=false;
+    void trackCityMasonryEdits();
     // Tiny heraldry meshes are faction-specific; do not replicate the much
     // larger structural meshes four times just to change a banner color.
     std::array<Mesh,settlement::Territories::Factions> citadelHeraldry,outpostHeraldry;
@@ -263,7 +293,15 @@ class Game {
     int magazineCapacity() const{return RifleMagazineCapacity+4*magazineLevel;}
     double rifleReloadRemaining{},fireCooldown{};
     bool armed{},sightOn{},crouched{},aiming{},portalZoom{},combatEnabled=true;
-    struct Bolt { Vec from{},to{};double age=1;bool absorbed{};double scale=1;int family=-2,level=-2; };
+    struct Bolt {
+        Vec from{},to{};double age=1;bool absorbed{};double scale=1;
+        int family=-2,level=-2;
+        pulsefx::Impact impact=pulsefx::Impact::None;
+        Vec normal{};std::uint32_t seed{};
+        pulsefx::SurfaceKind surface=pulsefx::SurfaceKind::Stone;
+        double flight=pulsefx::Flight;
+    };
+    std::uint32_t shotSequence{};
     std::array<Bolt,12> bolts{};
     std::size_t nextBolt{};
     struct DepthPoint {Vec feet{};double yaw{},pitch{},zoom{};};

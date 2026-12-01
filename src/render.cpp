@@ -30,7 +30,7 @@ using U64=std::uint64_t;
     X(void,BufferSubData,U,P,P,const void*) X(void,DeleteBuffers,I,const U*) X(void,EnableVertexAttribArray,U) \
     X(void,VertexAttribPointer,U,I,U,B,I,const void*) X(void,DrawArrays,U,I,I) X(void,DrawElements,U,I,U,const void*) \
     X(I,GetUniformLocation,U,const char*) X(void,Uniform1i,I,I) X(void,Uniform1f,I,F) \
-    X(void,Uniform2f,I,F,F) X(void,Uniform3f,I,F,F,F) X(void,Uniform4fv,I,I,const F*) \
+    X(void,Uniform2f,I,F,F) X(void,Uniform3f,I,F,F,F) X(void,Uniform3fv,I,I,const F*) X(void,Uniform4fv,I,I,const F*) \
     X(void,ActiveTexture,U) X(void,GenTextures,I,U*) X(void,BindTexture,U,U) \
     X(void,GetIntegerv,U,I*) X(void,GetFloatv,U,F*) X(U,GetError) X(const B*,GetStringi,U,U) X(void,TexParameterf,U,U,F) X(void,TexParameteri,U,U,I) X(void,PixelStorei,U,I) X(void,GenerateMipmap,U) \
     X(void,TexImage2D,U,I,I,I,I,I,U,U,const void*) X(void,TexImage3D,U,I,I,I,I,I,I,U,U,const void*) \
@@ -236,7 +236,7 @@ out vec3 surface,terrainPosition,n,sunlight;
 flat out vec3 tint;
 out vec3 skinTint;
 uniform vec3 terrainOrigin;
-uniform vec3 fieldSun;
+uniform vec3 fieldSun,sunTint;
 out vec2 tex;
 flat out int layer;
 out float distanceToEye;
@@ -253,7 +253,7 @@ void main() {
     n=rot*incline*normal; tint=shade; skinTint=shade; tex=uv; layer=int(material);
     float sun=max(dot(n,fieldSun),0.0);
     vec3 bounce=mix(vec3(0.68,0.59,0.51),vec3(0.80,0.88,0.98),0.5+0.5*n.y);
-    sunlight=ambient*(bounce+vec3(0.41,0.36,0.29)*sun);
+    sunlight=ambient*(bounce+vec3(0.41,0.36,0.29)*sunTint*sun);
     distanceToEye=d;
 }
 )GLSL";
@@ -275,6 +275,7 @@ uniform sampler2DArray materials;
 uniform sampler2D northSkin;
 uniform vec3 sky;
 uniform vec4 lamps[8];
+uniform vec3 lampTint[8];
 uniform float trailRadius;
 uniform int lightCount;
 uniform vec3 gateLights[2];
@@ -289,7 +290,7 @@ uniform float cutOwnerInset;
 #endif
 uniform float fog,emissive,cellGrid,lodBias;
 uniform float ambient;
-uniform vec3 fieldSun;
+uniform vec3 fieldSun,sunTint;
 #ifdef LOG_DEPTH
 uniform float depthNear,depthNormalization;
 #endif
@@ -388,7 +389,8 @@ vec3 groundColor(vec3 p,vec3 normal,out float relief){
 // Stable world-space microstructure. Frequency changes only by fixed powers
 // of four; the fractional zoom blends adjacent bands rather than stretching
 // a texture with the camera. CPU phase retains precision at microscopic tiers.
-vec3 microstructure(vec3 pigment){
+vec3 microstructure(vec3 pigment,out float microHeight,out float microInfluence){
+    microHeight=.5;microInfluence=0.;
     if(detailAmount<=0.0)return pigment;
     float distanceFade=1.0-smoothstep(5.0,24.0,length(surface)*detailInvBody);
     vec3 anisotropy=layer==8?vec3(1.0,.125,1.0):vec3(1.0);
@@ -402,6 +404,8 @@ vec3 microstructure(vec3 pigment){
     float coarse=textureGrad(geology,q+phase0,dx,dy).r;
     float fine=textureGrad(geology,q*4.0+phase1,dx*4.0,dy*4.0).r;
     float grain=mix(coarse,fine,detailBlend);
+    microHeight=grain;
+    microInfluence=detailAmount*distanceFade;
     float contrast=layer==1 || layer==9?.72:layer==8?.87:1.0;
     float amount=detailAmount*distanceFade*contrast;
     float relief=(grain-.5)*1.10;
@@ -412,7 +416,10 @@ vec3 microstructure(vec3 pigment){
 // Screen-space derivatives create relief without extra collision geometry.
 // Derivative fade keeps the grain stable as the player walks away.
 vec3 materialNormal(vec3 p,vec3 normal,float height,float strength){
-    vec3 dx=dFdx(p),dy=dFdy(p);
+    // Scale derivatives to PLAYER units. Fixed world-space determinant
+    // thresholds made the relief disappear around microscopic tiers 5-8.
+    vec3 relative=p*detailInvBody;
+    vec3 dx=dFdx(relative),dy=dFdy(relative);
     vec3 a=cross(dy,normal),b=cross(normal,dx);
     float det=dot(dx,a);
     float footprint=max(length(dx),length(dy));
@@ -511,16 +518,33 @@ void main() {
     }
     vec3 albedo;
     if(terrainSurface && ((layer>=1 && layer<=13 && layer!=11) || layer==15 || layer==42)){
-        float relief;
-        albedo=microstructure(groundColor(terrainPosition,normalize(faceNormal),relief));
+        float relief,microHeight,microInfluence;
+        albedo=microstructure(groundColor(terrainPosition,normalize(faceNormal),relief),
+                             microHeight,microInfluence);
+        // The same zoom-stable grain already sampled for albedo also gives
+        // Standard/High modes visible small-scale surface relief.
+        if(surfaceQuality>0){
+            float microBlend=smoothstep(4.,64.,detailInvBody)*
+                             clamp(microInfluence,0.,1.)*.70;
+            relief=mix(relief,microHeight,microBlend);
+        }
         // Reuse pigment samples for normal relief rather than duplicate bark fetches.
         if(surfaceQuality==3){
-            vec3 q=terrainPosition*(layer==8?vec3(3.8,.16,3.8):vec3(2.5));
-            vec3 qx=dFdx(surface)*(layer==8?vec3(3.8,.16,3.8):vec3(2.5));
-            vec3 qy=dFdy(surface)*(layer==8?vec3(3.8,.16,3.8):vec3(2.5));
-            float footprint=max(length(qx),length(qy));
+            // At full size, preserve the existing geological fine texture.
+            // At very small sizes, reuse camera-relative microHeight rather
+            // than sampling a nearly constant metre-scale geology volume.
+            float grit=microHeight;
+            if(detailInvBody<64.){
+                vec3 axis=layer==8?vec3(3.8,.16,3.8):vec3(2.5);
+                vec3 q=terrainPosition*axis;
+                vec3 qx=dFdx(surface)*axis,qy=dFdy(surface)*axis;
+                float macroGrain=textureGrad(geology,q+vec3(.19,.37,.67),qx,qy).r;
+                grit=mix(macroGrain,microHeight,
+                         smoothstep(4.,64.,detailInvBody));
+            }
+            float footprint=max(length(dFdx(surface)*detailInvBody),
+                                length(dFdy(surface)*detailInvBody));
             float fade=1.-smoothstep(.025,.12,footprint);
-            float grit=textureGrad(geology,q+vec3(.19,.37,.67),qx,qy).r;
             albedo*=1.+(grit-.5)*.34*fade;
             relief=mix(relief,grit,.22*fade);
         }
@@ -539,6 +563,50 @@ void main() {
         }
     }else if(layer==58 || layer==59 || layer==65 || layer==68){
         albedo=tint;
+    }else if(layer>=69 && layer<=71){
+        // Original procedural city materials reuse the existing geology map:
+        // no external textures, new allocations or per-frame texture uploads.
+        vec2 uv=tex;
+        float footprint=max(length(dFdx(uv)),length(dFdy(uv)));
+        float broad=texture(geology,vec3(uv*.71,.29)).r;
+        float grit=texture(geology,vec3(uv*5.6,.43)).r;
+        float fine=surfaceQuality>=2?texture(geology,vec3(uv*19.2,.61)).r:grit;
+        float relief=.5;
+        if(layer==69){
+            // Slightly darker, continuous weathered fortress limestone.
+            // No brick-grid mortar mask or dark outlines between blocks.
+            // Keep subtle geological variation and fine pitting instead.
+            float chip=smoothstep(.73,.90,grit);
+            vec3 limestone=vec3(.82,.81,.78);
+            albedo=tint*limestone*(.74+.28*broad+.11*grit+.07*fine);
+            albedo*=1.-.045*chip;
+            relief=.32+.40*grit+.28*fine;
+        }else if(layer==70){
+            // Long oak grain, knots and naturally dark saw-cut edges.
+            float sweep=uv.x*3.8+.35*sin(uv.y*4.4+broad*2.8);
+            float rings=.5+.5*cos(sweep*18.0+grit*5.5);
+            float knot=smoothstep(.78,.93,broad)*.18;
+            float cut=1.-smoothstep(.025,.075,min(fract(uv.x*2.3),
+                                                  1.-fract(uv.x*2.3)));
+            albedo=tint*vec3(1.06,.94,.78)*(.57+.31*broad+.17*rings+.11*fine);
+            albedo*=1.-.20*cut-.16*knot;
+            relief=.26+.40*rings+.34*grit;
+        }else{
+            // Fitted slate shingles with staggered joints and light weathering.
+            vec2 tile=uv*vec2(1.75,2.85);
+            tile.x+=mod(floor(tile.y),2.)*.5;
+            vec2 edge=min(fract(tile),1.-fract(tile));
+            float grout=1.-smoothstep(.015,.075,min(edge.x,edge.y));
+            float id=fract(sin(dot(floor(tile),vec2(223.6,163.9)))*39487.16);
+            float scratch=.5+.5*sin((uv.x+grit*.035)*92.);
+            albedo=tint*vec3(.71,.78,.85)*(.75+.23*broad+.09*fine+.05*scratch);
+            albedo*=mix(.77,1.12,id);
+            albedo=mix(albedo,albedo*.32,grout*.88);
+            if(surfaceQuality>=2)albedo+=vec3(.02,.045,.028)*smoothstep(.75,.95,broad);
+            relief=(.3+.40*grit+.30*fine)*(1.-.65*grout);
+        }
+        if(surfaceQuality>=2 && footprint<.38)
+            faceNormal=materialNormal(surface,normalize(faceNormal),relief,.005);
     }else if(layer>=53 && layer<=57){
         // Character-local procedural materials. Unlike the first-person rifle,
         // these use normal world lighting, including the canopy and lanterns.
@@ -632,14 +700,14 @@ void main() {
     if(layer==40 || layer==43){
         vec3 normal=normalize(faceNormal);
         vec3 bounce=mix(vec3(.68,.59,.51),vec3(.80,.88,.98),.5+.5*normal.y);
-        light=ambient*(bounce+vec3(.41,.36,.29)*max(dot(normal,fieldSun),0.0));
+        light=ambient*(bounce+vec3(.41,.36,.29)*sunTint*max(dot(normal,fieldSun),0.0));
     }
     if(terrainSurface && ((layer>=1 && layer<=13 && layer!=11) || layer==15 || layer==42)){
         vec3 normal=normalize(faceNormal);
         vec3 sun=fieldSun;
         float diffuse=max(dot(normal,sun),0.0);
         vec3 bounce=mix(vec3(.68,.59,.51),vec3(.80,.88,.98),.5+.5*normal.y);
-        light=ambient*(bounce+vec3(.41,.36,.29)*diffuse);
+        light=ambient*(bounce+vec3(.41,.36,.29)*sunTint*diffuse);
         if(layer==9)light+=ambient*vec3(.12,.17,.055)*max(dot(-normal,sun),0.0);
     }
     float directLight=1.0;
@@ -659,9 +727,9 @@ void main() {
             if(d2>=trailRadius*trailRadius)continue;
             float fall=1.0-d2/(trailRadius*trailRadius);
             float facing=.48+.52*max(0.0,dot(normalize(faceNormal),delta/max(sqrt(d2),.001)));
-            light+=vec3(1.0,.68,.34)*(-lamps[i].w)*fall*fall*facing;
+            light+=lampTint[i]*(-lamps[i].w)*fall*fall*facing;
         }else if(d2<30.303)
-            light+=vec3(1.0,0.79,0.49)*lamps[i].w*(1.0-d2*0.033)/(1.0+d2*0.4);
+            light+=lampTint[i]*lamps[i].w*(1.0-d2*0.033)/(1.0+d2*0.4);
     }
     for(int i=0;i<gateLightCount;i++){
         vec3 delta=gateLights[i]-surface;float d2=dot(delta,delta);
@@ -772,6 +840,10 @@ uniform sampler2D scene,sceneDepth;
 uniform vec2 texel;
 uniform int aa,bloom,occlusion,logDepth,hdr,bloomQuality;
 uniform float exposure,bloomThreshold;
+uniform float bloomIntensity,bloomSpread,aoStrength,aoScale;
+uniform float saturationScale,contrastScale,gammaScale,warmShift,framePhase;
+uniform int sharpenMode,grainMode,vignetteMode,motionMode,dofMode,debandMode,toneMode;
+uniform vec2 cameraMotion;
 uniform vec2 outputTexel;
 uniform float nearPlane,farPlane,aspect,fov;
 float depthAt(vec2 uv){
@@ -798,7 +870,7 @@ float ambientOcclusion(vec2 uv){
     if(normalLength<1e-20)return 0.;
     vec3 normal=crossNormal/normalLength;
     float radius=clamp(z*.035,nearPlane*4.,max(nearPlane*4.,1.6*max(nearPlane/.025,.001)));
-    vec2 extent=vec2(fov/aspect,fov)*radius/(2.*z);
+    vec2 extent=vec2(fov/aspect,fov)*radius/(2.*z)*aoScale;
     extent=clamp(extent,texel*2.,texel*24.);
     float sum=0.;int count=occlusion==1?4:occlusion==2?8:occlusion==3?12:24;
     float precisionStep=logDepth!=0?z*log(farPlane/nearPlane)*2e-7:z*z/nearPlane*2e-7;
@@ -859,26 +931,104 @@ void main(){
             float y=luma(outer);result=(y<low || y>high)?inner:outer;
         }
     }
-    if(occlusion>0)result*=1.-ambientOcclusion(uv);
-    if(bloom>0){
+    // Camera angular motion, not object interpolation: the default is OFF.
+    // Depth testing avoids dragging the foreground across its background.
+    // HUD glyphs are drawn later, after postprocess, and never blurred.
+    if(motionMode>0 && dot(cameraMotion,cameraMotion)>1e-9){
+        vec2 flow=cameraMotion*float(motionMode)*.55;
+        flow*=min(1.,(outputTexel.x*14.)/max(length(flow),1e-7));
+        float centerDepth=depthAt(uv);
+        if(centerDepth<farPlane*.98){
+            vec3 blur=result;float weight=1.;
+            for(int i=-3;i<=3;i++){
+                if(i==0)continue;
+                if(motionMode==1 && abs(i)>1)continue;
+                if(motionMode==2 && abs(i)>2)continue;
+                vec2 sampleUv=clamp(uv+flow*float(i)/3.,texel*.5,1.-texel*.5);
+                float sampleDepth=depthAt(sampleUv);
+                if(abs(sampleDepth-centerDepth)>max(centerDepth*.045,nearPlane*3.))continue;
+                float influence=1.-.16*float(abs(i));
+                blur+=texture(scene,sampleUv).rgb*influence;
+                weight+=influence;
+            }
+            result=mix(result,blur/weight,.52);
+        }
+    }
+    // Bounded focus-plane depth blur. The aim point at screen center remains
+    // sharp; optional out-of-focus surroundings sample only 6 directions.
+    if(dofMode>0){
+        float focus=depthAt(vec2(.5));
+        float depth=depthAt(uv);
+        if(focus<farPlane*.98 && depth<farPlane*.98){
+            float separation=abs(log2(max(depth,nearPlane)/max(focus,nearPlane)));
+            float radius=clamp(separation*float(dofMode)*.95,0.,3.2);
+            if(radius>.38){
+                vec3 sum=result;
+                float mass=1.;
+                for(int i=0;i<6;i++){
+                    float a=float(i)*1.04719755;
+                    vec2 offset=vec2(cos(a),sin(a))*outputTexel*radius;
+                    vec2 sampleUv=clamp(uv+offset,texel*.5,1.-texel*.5);
+                    float sampleDepth=depthAt(sampleUv);
+                    if(abs(sampleDepth-depth)>max(depth*.08,nearPlane*5.))continue;
+                    sum+=texture(scene,sampleUv).rgb;
+                    mass+=1.;
+                }
+                result=mix(result,sum/mass,clamp(radius/3.2,0.,.72));
+            }
+        }
+    }
+    if(sharpenMode>0){
+        vec3 n=texture(scene,uv+vec2(0.,texel.y)).rgb;
+        vec3 s=texture(scene,uv-vec2(0.,texel.y)).rgb;
+        vec3 e=texture(scene,uv+vec2(texel.x,0.)).rgb;
+        vec3 w=texture(scene,uv-vec2(texel.x,0.)).rgb;
+        vec3 average=(n+s+e+w)*.25;
+        vec3 low=min(min(n,s),min(e,w)),high=max(max(n,s),max(e,w));
+        result=clamp(result+(result-average)*float(sharpenMode)*.065,low,high);
+    }
+    if(occlusion>0 && aoStrength>0.)result*=1.-ambientOcclusion(uv)*aoStrength;
+    if(bloom>0 && bloomIntensity>0.){
         vec3 glow=vec3(0);float total=0.;
         // Fixed, bounded screen-space glow; no motion history or blur of the scene.
         int directions=bloomQuality==0?4:bloomQuality==1?8:16;
         for(int i=0;i<16;i++){
             if(i>=directions)break;
-            float a=float(i)*6.2831853/float(directions);vec2 d=vec2(cos(a),sin(a))*texel;
+            float a=float(i)*6.2831853/float(directions);vec2 d=vec2(cos(a),sin(a))*texel*bloomSpread;
             glow+=bright(texture(scene,uv+d*3.0).rgb)*.65;
             glow+=bright(texture(scene,uv+d*8.0).rgb)*.35;
             if(bloomQuality==2){glow+=bright(texture(scene,uv+d*16.0).rgb)*.25;total+=.25;}
             total+=1.;
         }
-        result+=glow/total*float(bloom)*.10;
+        result+=glow/total*float(bloom)*.10*bloomIntensity;
     }
     if(hdr!=0){
-        // Existing scene shading is display-oriented. Float storage preserves
-        // highlights above 1; a soft shoulder maps them onto an SDR display.
+        // Established filmic map stays exactly unchanged on its default.
         vec3 x=max(result*exposure,vec3(0));
-        result=(x*(2.51*x+.03))/(x*(2.43*x+.59)+.14);
+        if(toneMode==0)result=x/(1.+x);
+        else if(toneMode==2)result=1.-exp(-x);
+        else result=(x*(2.51*x+.03))/(x*(2.43*x+.59)+.14);
+    }
+    // Color grading only when non-neutral: exact existing imagery remains
+    // unchanged after loading a v4 settings file.
+    result=(result-.5)*contrastScale+.5;
+    float luminance=luma(result);
+    result=mix(vec3(luminance),result,saturationScale);
+    result*=vec3(1.+warmShift,1.0,1.-warmShift);
+    result=pow(max(result,vec3(0.)),vec3(1./gammaScale));
+    if(vignetteMode>0){
+        vec2 centered=uv*2.-1.;
+        float edge=smoothstep(.35,1.65,dot(centered,centered));
+        result*=1.-edge*float(vignetteMode)*.065;
+    }
+    if(grainMode>0 || debandMode>0){
+        // Film grain changes frame to frame. Debanding uses stable pixel
+        // dithering, with lower amplitude, to reduce color banding.
+        vec2 pixel= floor(uv/outputTexel);
+        float stable=fract(sin(dot(pixel,vec2(12.9898,78.233)))*43758.5453)-.5;
+        float moving=fract(sin(dot(pixel+vec2(framePhase*1.37,framePhase*.73),
+                                         vec2(39.346,11.135)))*47453.5453)-.5;
+        result+=moving*float(grainMode)*.006+stable*float(debandMode)*.0015;
     }
     pixel=vec4(clamp(result,0.,1.),1);
 }
@@ -1312,9 +1462,27 @@ constexpr std::array<int GraphicsOptions::*,GraphicsOptions::Count> options={
     &GraphicsOptions::shadows,&GraphicsOptions::rays,&GraphicsOptions::distance,
     &GraphicsOptions::detail,&GraphicsOptions::foliage,&GraphicsOptions::vsync,&GraphicsOptions::fps,
     &GraphicsOptions::occlusion,&GraphicsOptions::shadowRange,&GraphicsOptions::anisotropy,
-    &GraphicsOptions::shadowFilter,&GraphicsOptions::hdr,&GraphicsOptions::exposure,&GraphicsOptions::bloomThreshold,&GraphicsOptions::bloomQuality, &GraphicsOptions::backend};
-constexpr std::array<int,GraphicsOptions::Count> low={25,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},high={200,5,3,5,4,3,3,3,1,4,4,3,4,3,1,4,4,2,3};
+    &GraphicsOptions::shadowFilter,&GraphicsOptions::hdr,&GraphicsOptions::exposure,
+    &GraphicsOptions::bloomThreshold,&GraphicsOptions::bloomQuality,&GraphicsOptions::backend,
+    &GraphicsOptions::sharpen,&GraphicsOptions::saturation,&GraphicsOptions::contrast,
+    &GraphicsOptions::gamma,&GraphicsOptions::temperature,&GraphicsOptions::grain,
+    &GraphicsOptions::vignette,&GraphicsOptions::motionBlur,&GraphicsOptions::depthOfField,
+    &GraphicsOptions::bloomPower,&GraphicsOptions::bloomRadius,
+    &GraphicsOptions::aoPower,&GraphicsOptions::aoRadius,
+    &GraphicsOptions::fovScale,&GraphicsOptions::deband,&GraphicsOptions::toneCurve,
+    &GraphicsOptions::weaponFX};
+constexpr std::array<int,GraphicsOptions::Count> low={
+    25,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+constexpr std::array<int,GraphicsOptions::Count> high={
+    200,5,3,5,4,3,3,3,1,4,4,3,4,3,1,4,4,2,3,
+    4,4,4,4,4,3,3,3,3,4,3,4,4,4,3,2,3};
 constexpr std::array<const char*,4> quality={"Off","Low","Standard","High"};
+bool extraPost(const GraphicsOptions& g){
+    return g.sharpen!=0 || g.saturation!=2 || g.contrast!=2 ||
+        g.gamma!=2 || g.temperature!=2 || g.grain!=0 || g.vignette!=0 ||
+        g.motionBlur!=0 || g.depthOfField!=0 || g.deband!=0;
+}
 }
 int GraphicsOptions::value(int row) const{return this->*options.at(row);}
 void GraphicsOptions::adjust(int row,int direction){
@@ -1342,7 +1510,17 @@ std::string GraphicsOptions::label(int row) const{
         case 16:return std::array<const char*,5>{"0.40","0.53","0.66","0.80","1.00"}[v];
         case 17:return std::array<const char*,3>{"Low","Standard","High"}[v];
         case 18:return std::array<const char*,4>{
-            "OpenGL 3.3","Vulkan/Zink","DX11 (preview)","DX12 (preview)"}[v];
+            "OpenGL 3.3","Vulkan/Zink","DX11 preview","DX12 preview"}[v];
+        case 19:return std::array<const char*,5>{"Off","Subtle","Low","Medium","High"}[v];
+        case 20:case 21:return std::to_string(100+(v-2)*15)+"%";
+        case 22:return std::to_string(100+(v-2)*12)+"%";
+        case 23:return std::array<const char*,5>{"Cooler","Cool","Neutral","Warm","Warmer"}[v];
+        case 24:case 25:case 26:case 27:case 33:return quality[v];
+        case 28:case 30:case 31:return std::to_string(v*50)+"%";
+        case 29:return std::array<const char*,4>{"Tight","Default","Wide","Cinematic"}[v];
+        case 32:return std::to_string(100+(v-2)*10)+"%";
+        case 34:return std::array<const char*,3>{"Reinhard","Filmic","Neutral"}[v];
+        case 35:return std::array<const char*,4>{"Minimal","Low","Detailed","Ultra"}[v];
     }
     return {};
 }
@@ -1351,15 +1529,16 @@ void GraphicsOptions::preset(int level){
     const int savedBackend=backend;
     *this=GraphicsOptions{};
     backend=savedBackend;
-    if(level==0){resolution=70;shadows=1;rays=0;distance=1;detail=1;foliage=1;fps=1;shadowRange=1;shadowFilter=0;}
-    if(level==2){aa=1;bloom=1;occlusion=1;shadows=3;rays=2;detail=3;anisotropy=3;shadowFilter=2;fps=3;}
-    if(level==3){resolution=100;aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=3;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;fps=3;}
+    if(level==0){resolution=70;shadows=1;rays=0;distance=1;detail=1;foliage=1;fps=1;shadowRange=1;shadowFilter=0;weaponFX=1;}
+    if(level==2){aa=1;bloom=1;occlusion=1;shadows=3;rays=2;detail=3;anisotropy=3;shadowFilter=2;fps=3;weaponFX=3;}
+    if(level==3){resolution=100;aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=3;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;fps=3;weaponFX=3;aoPower=3;aoRadius=3;bloomPower=3;bloomRadius=2;}
+    // Motion blur, depth of field and grain are always opt-in, including Ultra.
 }
 void GraphicsOptions::load(const std::filesystem::path& file){
     std::ifstream input(file);std::string magic;int version=0;
-    if(!(input>>magic>>version) || magic!="SCALE_GRAPHICS" || (version!=1 && version!=2 && version!=3 && version!=4))return;
+    if(!(input>>magic>>version) || magic!="SCALE_GRAPHICS" || (version<1 || version>5))return;
     GraphicsOptions candidate;
-    for(int i=0;i<(version==1?12:version==2?18:Count);i++){
+    for(int i=0;i<(version==1?12:version==2?18:version<=4?19:Count);i++){
         int v;if(!(input>>v))return;
         candidate.*options[i]=std::clamp(v,low[i],high[i]);
     }
@@ -1371,7 +1550,7 @@ void GraphicsOptions::save(const std::filesystem::path& file) const{
     if(error)return;
     auto temp=file;temp+=".tmp";
     std::ofstream out(temp,std::ios::trunc);
-    out<<"SCALE_GRAPHICS 4\n";for(int i=0;i<Count;i++)out<<value(i)<<' ';out<<'\n';out.close();
+    out<<"SCALE_GRAPHICS 5\n";for(int i=0;i<Count;i++)out<<value(i)<<' ';out<<'\n';out.close();
     if(out){std::filesystem::rename(temp,file,error);if(error)std::filesystem::remove(temp,error);}
 }
 
@@ -1536,7 +1715,8 @@ void Renderer::beginScene(){
     const int width=plan.width,height=plan.height;
     effectiveResolutionPercent_=plan.effectivePercent;
     limitedByDriver_=plan.driverLimited;
-    scaledScene=graphics_.resolution!=100 || graphics_.aa || graphics_.bloom || graphics_.occlusion || graphics_.hdr;
+    scaledScene=graphics_.resolution!=100 || graphics_.aa || graphics_.bloom ||
+        graphics_.occlusion || graphics_.hdr || extraPost(graphics_);
     if(!scaledScene){
         limitedByDriver_=false;
         effectiveResolutionPercent_=graphics_.resolution;
@@ -1626,6 +1806,17 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
         glDeleteSync(fence);
         fence=nullptr;
     }
+    cameraMotion={};
+    if(hasPriorView && graphics_.motionBlur>0 && width>0 && height>0){
+        const double dt=v.effectTime-priorView.effectTime;
+        const double straight=dot(priorView.forward,v.forward);
+        if(dt>0.0005 && dt<.11 && straight>.985 &&
+           length(v.camera-priorView.camera)<std::max(.5,v.detailBody*3.0)){
+            cameraMotion={dot(priorView.forward,v.right)*v.fov/(double(width)/height)*.5,
+                          dot(priorView.forward,v.up)*v.fov*.5,0};
+        }
+    }
+    priorView=v;hasPriorView=true;
     view=v;width_=width;height_=height;hud.clear();
     canopyActive=false;creatureActive=false;
     beginScene();glClearColor(v.sky.r,v.sky.g,v.sky.b,1);
@@ -1801,6 +1992,7 @@ void Renderer::drawSky(){
 void Renderer::configureField(unsigned shader){
     configureCanopy(shader);
     uvec(shader,"fieldSun",(view.dayCycle || view.forestLighting)?view.sun:unit({.42,.86,.27}));
+    uvec(shader,"sunTint",{view.sunTint.r,view.sunTint.g,view.sunTint.b});
     glUniform1i(uni(shader,"materials"),0);
     glUniform1i(uni(shader,"northSkin"),2);
     glUniform1i(uni(shader,"geology"),3);
@@ -1838,12 +2030,15 @@ void Renderer::configureField(unsigned shader){
     uvec(shader,"up",view.up);
     uvec(shader,"sky",{view.sky.r,view.sky.g,view.sky.b});
     F lights[32]{};
+    F lightTints[24]{};
     int count=0;
     for(const auto& lamp:fieldLights){
         if(lamp.strength<=0)continue;
         const Vec offset=lamp.position-view.camera;
         lights[count*4]=offset.x;lights[count*4+1]=offset.y;
         lights[count*4+2]=offset.z;lights[count*4+3]=lamp.trail?-lamp.strength:lamp.strength;
+        const Color tint=lamp.trail?Color{1.f,.68f,.34f}:lamp.tint;
+        lightTints[count*3]=tint.r;lightTints[count*3+1]=tint.g;lightTints[count*3+2]=tint.b;
         ++count;
     }
     glUniform1f(uni(shader,"trailRadius"),float(natural::TrailLightRadius));
@@ -1851,7 +2046,10 @@ void Renderer::configureField(unsigned shader){
     glUniform1f(uni(shader,"effectTime"),float(std::fmod(view.effectTime,1200.)));
     glUniform1i(uni(shader,"gateLightCount"),std::clamp(view.gateLightCount,0,2));
     for(int i=0;i<std::clamp(view.gateLightCount,0,2);i++)uvec(shader,i?"gateLights[1]":"gateLights[0]",view.gateLights[i]-view.camera);
-    if(count)glUniform4fv(uni(shader,"lamps"),count,lights);
+    if(count){
+        glUniform4fv(uni(shader,"lamps"),count,lights);
+        glUniform3fv(uni(shader,"lampTint"),count,lightTints);
+    }
 }
 
 void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const Cut* cut,float emissive,
@@ -1973,7 +2171,8 @@ void Renderer::finishHud() {
             glBindFramebuffer(ReadFramebuffer,msTarget);glBindFramebuffer(DrawFramebuffer,sceneTarget);
             glBlitFramebuffer(0,0,sceneWidth,sceneHeight,0,0,sceneWidth,sceneHeight,0x4000|0x0100,0x2600);
         }
-        if(graphics_.aa || graphics_.bloom || graphics_.occlusion || graphics_.hdr || graphics_.resolution!=100){
+        if(graphics_.aa || graphics_.bloom || graphics_.occlusion ||
+           graphics_.hdr || graphics_.resolution!=100 || extraPost(graphics_)){
             glBindFramebuffer(Framebuffer,0);glViewport(0,0,width_,height_);
             glDisable(Depth);glDisable(Blend);glDisable(CullFace);glUseProgram(postProgram);
             glActiveTexture(0x84c5);glBindTexture(Texture,sceneColor);
@@ -1991,6 +2190,24 @@ void Renderer::finishHud() {
             glUniform1f(uni(postProgram,"exposure"),std::array<float,5>{.65f,.8f,1.f,1.25f,1.5f}[graphics_.exposure]);
             glUniform1f(uni(postProgram,"bloomThreshold"),std::array<float,5>{.40f,.53f,.66f,.80f,1.f}[graphics_.bloomThreshold]);
             glUniform1i(uni(postProgram,"aa"),!msActive && graphics_.aa>=2?1:graphics_.aa);glUniform1i(uni(postProgram,"bloom"),graphics_.bloom);
+            glUniform1i(uni(postProgram,"sharpenMode"),graphics_.sharpen);
+            glUniform1i(uni(postProgram,"grainMode"),graphics_.grain);
+            glUniform1i(uni(postProgram,"vignetteMode"),graphics_.vignette);
+            glUniform1i(uni(postProgram,"motionMode"),graphics_.motionBlur);
+            glUniform1i(uni(postProgram,"dofMode"),graphics_.depthOfField);
+            glUniform1i(uni(postProgram,"debandMode"),graphics_.deband);
+            glUniform1i(uni(postProgram,"toneMode"),graphics_.toneCurve);
+            glUniform2f(uni(postProgram,"cameraMotion"),cameraMotion.x,cameraMotion.y);
+            glUniform1f(uni(postProgram,"aoStrength"),.5f*graphics_.aoPower);
+            glUniform1f(uni(postProgram,"aoScale"),.5f*graphics_.aoRadius);
+            glUniform1f(uni(postProgram,"bloomIntensity"),.5f*graphics_.bloomPower);
+            glUniform1f(uni(postProgram,"bloomSpread"),
+                std::array<float,4>{.70f,1.f,1.5f,2.f}[graphics_.bloomRadius]);
+            glUniform1f(uni(postProgram,"saturationScale"),1.f+.15f*(graphics_.saturation-2));
+            glUniform1f(uni(postProgram,"contrastScale"),1.f+.15f*(graphics_.contrast-2));
+            glUniform1f(uni(postProgram,"gammaScale"),1.f+.12f*(graphics_.gamma-2));
+            glUniform1f(uni(postProgram,"warmShift"),.035f*(graphics_.temperature-2));
+            glUniform1f(uni(postProgram,"framePhase"),float(std::fmod(view.effectTime*60.0,4096.)));
             glBindVertexArray(hudVao);glDrawArrays(Triangles,0,3);
             glBindTexture(Texture,0);glActiveTexture(0x84c5);glBindTexture(Texture,0);glActiveTexture(0x84c0);
         }else{

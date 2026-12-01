@@ -75,22 +75,48 @@ if [ -f "$ROOT/.scale-updates/current.txt" ]; then
     esac
 fi
 cd -- "$ROOT"
-# Keep the launcher alive only to detect a quick failure in a freshly
-# activated version. The game itself never waits for network or extraction.
-START_TIME=$(date +%s)
-if SCALE_UPDATER_LAUNCHER=1 "$GAME" "$@" 9>&-; then
-    RESULT=0
-else
-    RESULT=$?
-fi
-if [ -n "$PLAYED_TAG" ] && command -v python3 >/dev/null 2>&1 && [ -f "$CHECKER" ]; then
-    END_TIME=$(date +%s)
-    if [ "$RESULT" -ne 0 ] && [ $((END_TIME - START_TIME)) -lt 30 ]; then
-        python3 "$CHECKER" --root "$ROOT" --rollback-on-failure "$PLAYED_TAG" >/dev/null 2>&1 || true
+RESTARTED=0
+# Keep the launch lock owned across one controlled update/relaunch.
+while :; do
+    START_TIME=$(date +%s)
+    if SCALE_UPDATER_LAUNCHER=1 SCALE_UPDATE_RESTARTED="$RESTARTED" "$GAME" "$@" 9>&-; then
+        RESULT=0
     else
-        # A healthy exit or >30 seconds of gameplay confirms startup. A later
-        # unrelated fast failure must never roll back a proven installation.
-        python3 "$CHECKER" --root "$ROOT" --confirm-startup "$PLAYED_TAG" >/dev/null 2>&1 || true
+        RESULT=$?
     fi
-fi
+    if [ -n "$PLAYED_TAG" ] && command -v python3 >/dev/null 2>&1 && [ -f "$CHECKER" ]; then
+        END_TIME=$(date +%s)
+        if [ "$RESULT" -ne 0 ] && [ "$RESULT" -ne 42 ] && [ $((END_TIME - START_TIME)) -lt 30 ]; then
+            python3 "$CHECKER" --root "$ROOT" --rollback-on-failure "$PLAYED_TAG" >/dev/null 2>&1 || true
+        else
+            python3 "$CHECKER" --root "$ROOT" --confirm-startup "$PLAYED_TAG" >/dev/null 2>&1 || true
+        fi
+    fi
+    if [ "$RESULT" -eq 42 ] && [ "$RESTARTED" -eq 0 ] &&
+       [ "$CHECK" -eq 1 ] && [ "$MAY_ACTIVATE" -eq 1 ] &&
+       [ -f "$ROOT/.scale-updates/pending.txt" ] && [ -f "$CHECKER" ]; then
+        RESTARTED=1
+        SCALE_UPDATER_LAUNCH_GUARD=1 python3 "$CHECKER" --root "$ROOT" --activate-pending >/dev/null 2>&1 || true
+        if [ -f "$ROOT/.scale-updates/current.txt" ]; then
+            VERSION=$(cat "$ROOT/.scale-updates/current.txt")
+            case "$VERSION" in
+                v[0-9]*.[0-9]*.[0-9]*)
+                    case "$VERSION" in
+                        *[!v0-9.]*|*.*.*.*) : ;;
+                        *)
+                            CANDIDATE="$ROOT/.scale-updates/versions/$VERSION/scale-frontier"
+                            if [ -f "$CANDIDATE" ] && [ -x "$CANDIDATE" ]; then
+                                GAME="$CANDIDATE"
+                                PLAYED_TAG="$VERSION"
+                                NEXT="$ROOT/.scale-updates/versions/$VERSION/updater/scale_update.py"
+                                if [ -f "$NEXT" ]; then CHECKER="$NEXT"; fi
+                            fi ;;
+                    esac ;;
+            esac
+        fi
+        continue
+    fi
+    if [ "$RESULT" -eq 42 ]; then RESULT=0; fi
+    break
+done
 exit "$RESULT"
