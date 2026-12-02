@@ -5,6 +5,9 @@
 #include <sstream>
 #include <chrono>
 #include <iterator>
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
 int main(int argc,char** argv){
     assert(argc==2);
     using namespace identity;
@@ -66,6 +69,51 @@ int main(int argc,char** argv){
     const auto nonregular=root/"directory.wardrobe";
     std::filesystem::create_directory(nonregular);
     assert(!saveProfile(nonregular,w) && std::filesystem::is_directory(nonregular));
+    // Distinct campaigns share one profile. An active writer may not be
+    // bypassed by a second writer. Failed sync must leave all bytes intact.
+    const auto concurrent=root/"concurrent.wardrobe";
+    Wardrobe left,right;assert(left.unlock(Sleeve,1) && right.unlock(Gloves,1));
+    assert(saveProfile(concurrent,left));
+    const auto committed=bytes(concurrent);
+    {
+        ProfileLock held(concurrent);assert(held.acquired());
+        ProfileLock contender(concurrent);assert(!contender.acquired());
+        assert(!saveProfile(concurrent,right) && bytes(concurrent)==committed);
+#ifndef _WIN32
+        const auto child=::fork();assert(child>=0);
+        if(child==0)::_exit(saveProfile(concurrent,right)?1:0);
+        int status=0;assert(::waitpid(child,&status,0)==child);
+        assert(WIFEXITED(status) && WEXITSTATUS(status)==0);
+#endif
+    }
+    assert(saveProfile(concurrent,right));
+    Wardrobe combined;assert(loadProfile(concurrent,combined));
+    assert(combined.owns(Sleeve,1) && combined.owns(Gloves,1));
+#ifndef _WIN32
+    // Abrupt exit must release an OS lock, without deleting its stable inode.
+    const auto abandoned=root/"abandoned.wardrobe";
+    const auto child=::fork();assert(child>=0);
+    if(child==0){ProfileLock held(abandoned);::_exit(held.acquired()?0:1);}
+    int status=0;assert(::waitpid(child,&status,0)==child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status)==0);
+    assert(saveProfile(abandoned,w));
+    // Reproduction on the old implementation clobbered the unrelated file.
+    const auto unrelated=root/"unrelated-data";
+    {std::ofstream stream(unrelated,std::ios::binary);stream<<"preserve me";}
+    const auto unsafe=root/"unsafe.wardrobe";
+    const auto temp=std::filesystem::path(unsafe.string()+".tmp");
+    std::filesystem::create_symlink(unrelated,temp);
+    assert(!saveProfile(unsafe,w) && bytes(unrelated)=="preserve me");
+    assert(!std::filesystem::exists(unsafe) && std::filesystem::is_symlink(temp));
+    std::filesystem::remove(temp);
+    std::filesystem::create_hard_link(unrelated,temp);
+    assert(saveProfile(unsafe,w) && bytes(unrelated)=="preserve me");
+    const auto alias=root/"alias.wardrobe";
+    std::filesystem::create_symlink(unrelated,alias);
+    Wardrobe untouched=w;
+    assert(!loadProfile(alias,untouched) && untouched.same(w));
+    assert(!saveProfile(alias,w) && bytes(unrelated)=="preserve me");
+#endif
     constexpr std::int64_t cap=999999;
     std::int64_t timber=20000,copper=0;
     for(int i=0;i<1000;i++)assert(exchange(timber,copper,20,1,cap));
@@ -75,5 +123,5 @@ int main(int argc,char** argv){
     assert(!exchange(timber,copper,20,1,cap) && timber==20 && copper==cap);
     assert(!exchange(timber,timber,1,1,cap) && timber==20);
     assert(!exchange(timber,copper,0,1,cap));
-    std::cout<<"PASS wardrobe slots, invalid saves, cross-world profile, 1000 unchanged autosaves, interrupted profile recovery, unknown profile preservation, 1000 resource exchanges, insufficient stock and inventory cap\n";
+    std::cout<<"PASS wardrobe slots, invalid saves, cross-world profile, 1000 unchanged autosaves, interrupted profile recovery, unknown profile preservation, profile lock contention and safe publication, 1000 resource exchanges, insufficient stock and inventory cap\n";
 }
