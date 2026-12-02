@@ -1,0 +1,52 @@
+name: Revenant integrated native reward witness
+on:
+  push:
+    branches: [lifebloom/w5-overdrive-runtime]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: revenant-integrated-runtime-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  reward:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: lifebloom-linux-candidate
+          run-id: 46820513261
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Build current native code with verified frozen assets
+        run: |
+          set -euo pipefail
+          mkdir -p witness installed
+          git rev-parse HEAD | tee witness/source.txt
+          echo '179d0bbfadea9c2a9ec19c97451843d289c49e6075769106b9a1845d904273ce  candidate/Scale-v0.8.26-Linux-x64.zip' | sha256sum -c -
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+          bash build.sh
+          unzip -q candidate/Scale-v0.8.26-Linux-x64.zip -d installed
+          cp scale-frontier installed/
+          cp -a assets/. installed/assets/
+          sha256sum installed/scale-frontier | tee witness/executable.txt
+      - name: Actual integrated wave payout and campaign restart
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          export LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy SCALE_DISABLE_UPDATE_CHECKS=1
+          export XDG_DATA_HOME="$root/profile/data" XDG_CONFIG_HOME="$root/profile/config" XDG_CACHE_HOME="$root/profile/cache" TMPDIR="$root/profile/tmp"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          cd installed
+          timeout 600 xvfb-run -a ./scale-frontier --software --play-test 2>&1 | tee "$root/witness/play.txt"
+          grep -F 'PASS: Revenant actual gameplay payout, capacity retry, interrupted encounters and receipt replay.' "$root/witness/play.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: revenant-integrated-witness
+          path: witness/
