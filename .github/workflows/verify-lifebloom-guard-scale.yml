@@ -1,0 +1,57 @@
+name: Civilization scale-correct guardian encounter recovery
+on:
+  push:
+    branches: [lifebloom/w4-guard-scale-recovery]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Guard scale and transaction contracts
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/civilization-smoke.cpp -o /tmp/civilization
+          /tmp/civilization
+      - uses: actions/download-artifact@v4
+        with:
+          name: lifebloom-linux-candidate
+          run-id: 46820513261
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Build exact guard branch with prior candidate assets
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+          bash build.sh
+          mkdir -p installed witness
+          unzip -q candidate/Scale-v0.8.26-Linux-x64.zip -d installed
+          cp scale-frontier installed/
+          sha256sum installed/scale-frontier | tee witness/executable.txt
+      - name: Native generated city, autonomous hunt and retaliation
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          export LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy XDG_DATA_HOME="$root/isolated/data" XDG_CONFIG_HOME="$root/isolated/config" XDG_CACHE_HOME="$root/isolated/cache"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          cd installed
+          timeout 600 xvfb-run -a ./scale-frontier --software --no-save --verify-goblin-ai 2>&1 | tee "$root/witness/guards.txt"
+          grep -F 'PASS: actual microscopic city reaction, autonomous hunt, jaw/debris, coordinated guardian strikes' "$root/witness/guards.txt"
+      - name: Full inherited horror regression
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          export LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy XDG_DATA_HOME="$root/horror-profile/data" XDG_CONFIG_HOME="$root/horror-profile/config" XDG_CACHE_HOME="$root/horror-profile/cache"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          cd installed
+          timeout 600 xvfb-run -a ./scale-frontier --software --no-save --verify-horror "$root/witness/horror" 2>&1 | tee "$root/witness/horror.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: civilization-scale-recovery-witness
+          path: witness/

@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "civilization.hpp"
 #include "homestead.hpp"
 #include "god-identity.hpp"
 #include "witness-eye-light.hpp"
@@ -681,7 +682,13 @@ void Game::moveWitness(double dt){
     // response is isolated from locomotion. A continuously rotating
     // self-relative target destabilizes detours around opaque barriers.
     const Vec quarry=tracking?remembered:player;
-    const bool special=modernWorld && combatEnabled && wantsCapture() && scale>=.25 &&
+    // At the finest surface tier, only same-scale goblin encounters are
+    // enabled. Ordinary large-creature horror/navigation remains unchanged.
+    const bool microGuardEncounter=surface && precision==FineDepth &&
+        territoryReady && territoryBuildStage>0 &&
+        civilization::guardEncounterScale(scale,settlement::Fortress::cell);
+    const bool special=modernWorld && combatEnabled && wantsCapture() &&
+        (scale>=.25 || microGuardEncounter) &&
         horrorPlan(dt,watched,hasLine,eye,head,fits,grounded,obstructed);
     if(watched){
         witnessCaution=std::clamp(witnessCaution+dt*.018,0.,1.);
@@ -823,7 +830,7 @@ void Game::moveWitness(double dt){
             (h.mode==dread::Mode::Inspect && (length(delta)<2.8*scale || range<4));
         if(stop){
             witness.pace=0;witness.travelDirection={};witness.detourLeft=0;witness.blockedTime=witness.progressTime=0;
-            if(h.mode!=dread::Mode::Concealed && length(delta)>.01){
+            if(h.mode!=dread::Mode::Concealed && length(delta)>.01*scale){
                 const double bearing=std::atan2(delta.x,delta.z);
                 witness.heading+=std::clamp(std::remainder(bearing-witness.heading,2*Pi),-dt*1.3,dt*1.3);
             }
@@ -1129,7 +1136,7 @@ void Game::refreshWitnessMesh(double dt){
     const double bite=dread::bitePhase(h.age);
     const bool glance=feed && (dread::eaten(h.age)>=dread::Pieces || (dread::eaten(h.age)%2==1 && bite>.90)) && witness.sight.known;
     const Vec feedingLook=(feed && h.age>=dread::FallDuration && dread::eaten(h.age)<dread::Pieces)?
-        preyPiecePosition(dread::eaten(h.age))*(1-dread::lift(bite))+witness.rig.frame.point(pose.arms[1].tip)*dread::lift(bite):h.goal+Vec{0,.18,0};
+        preyPiecePosition(dread::eaten(h.age))*(1-dread::lift(bite))+witness.rig.frame.point(pose.arms[1].tip)*dread::lift(bite):h.goal+Vec{0,.18*(h.prey.kind==dread::Kind::Goblin?witness.scale:1.),0};
     const auto target=(feed && !glance)?feedingLook:examine?h.goal+Vec{0,.65,0}:
         witness.sight.known?witness.sight.predicted():skull+rotatePart({0,0,1},witness.heading)*witness.scale;
     const Vec ray=target-skull;
@@ -1590,8 +1597,10 @@ std::optional<dread::Prey> Game::findPrey(Vec head,bool goblinsOnly){
         if(!refreshPrey(p))return;
         const Vec to=p.feet+Vec{0,p.kind==dread::Kind::Goblin?1.25*goblinScale():.9,0}-head;const double distance=length(to);
         const bool guard=p.kind==dread::Kind::Goblin;
+        if(guard && !civilization::guardEncounterScale(witness.scale,
+                goblinScale()/settlement::GuardScale))return;
         if(distance>score || length(p.feet-player)>(guard?30:23)*witness.scale || (!guard && length(p.feet-player)<2.5*witness.scale))return;
-        if(distance>1e-6 && witnessRay(head,unit(to),std::max(0.,distance-.25)))return;
+        if(distance>std::max(1e-12,1e-6*witness.scale) && witnessRay(head,unit(to),std::max(0.,distance-.25*witness.scale)))return;
         score=distance;best=p;
     };
     if(modernWorld && settlement::site(level)){
@@ -1680,9 +1689,13 @@ bool Game::horrorPlan(double dt,bool watched,bool hasLine,Vec eye,Vec head,
     if(h.mode==Mode::Watch){
         if(h.scan>0 || range>32 || witness.climbing || witness.falling)return false;
         h.scan=.8;
-        if(scale>=.5){if(auto p=findPrey(head,true);p && (h.cooldown<=0 || (h.cooldown>12 && dread::horizontal(p->feet-witness.feet)<5*scale))){
+        const bool microGuards=level<0 && precision==FineDepth && territoryReady &&
+            territoryBuildStage>0 && civilization::guardEncounterScale(scale,settlement::Fortress::cell);
+        if(scale>=.5 || microGuards){if(auto p=findPrey(head,true);p && (h.cooldown<=0 || (h.cooldown>12 && dread::horizontal(p->feet-witness.feet)<5*scale))){
             h.prey=*p;begin(Mode::Hunt,p->feet);return true;
         }}
+        // Do not introduce unrelated tiny-scale retreat/forest prey behavior.
+        if(microGuards && scale<.5)return false;
         // Repeated world changes can overcome ordinary hunting cooldowns:
         // curiosity takes priority, but never over prey or safety constraints.
         if(witnessCuriosity>.34 && h.interesting() && range>=4 && range<=24 &&
@@ -1714,9 +1727,9 @@ bool Game::horrorPlan(double dt,bool watched,bool hasLine,Vec eye,Vec head,
         if(h.age>35 || !refreshPrey(h.prey)){finish(16);return false;}
         h.goal=h.prey.feet;
         const double distance=dread::horizontal(h.goal-witness.feet);
-        const Vec target=h.prey.feet+Vec{0,h.prey.kind==dread::Kind::Goblin?1.15:.75,0};
         const bool guard=h.prey.kind==dread::Kind::Goblin;
-        const bool inReach=distance<(guard?2.65:2.15)*scale+.25 && std::abs(h.goal.y-witness.feet.y)<1.65*scale && !obstructed(head,target);
+        const Vec target=h.prey.feet+Vec{0,guard?1.15*goblinScale()/settlement::GuardScale:.75,0};
+        const bool inReach=distance<(guard?2.65:2.15)*scale+.25*scale && std::abs(h.goal.y-witness.feet.y)<1.65*scale && !obstructed(head,target);
         h.engageAge=inReach?h.engageAge+dt:0;
         const bool ready=!guard || h.engageAge>1.30;
         if(ready && inReach){
@@ -1823,20 +1836,20 @@ void Game::drawHorror(const View& view){
     const bool guard=h.prey.kind==dread::Kind::Goblin;
     const int role=guard?std::clamp(h.prey.index/GuardSites,0,2):0;
     const int kind=h.prey.kind==dread::Kind::Deer?0:h.prey.kind==dread::Kind::Crawler?1:guard?6:2+std::clamp(h.prey.index,0,3);
-    const int lod=length(view.camera-h.prey.feet)>(renderer.graphics().detail<2?5.5:9.)?1:0;
+    const int lod=length(view.camera-h.prey.feet)/(guard?goblinScale():1.)>(renderer.graphics().detail<2?5.5:9.)?1:0;
     if(h.age<dread::FallDuration && (guard || kind==0)){
         const double t=std::clamp(h.age/dread::FallDuration,0.,1.);
         const int frame=std::clamp(int(std::round(t*(FallFrames-1))),0,FallFrames-1);
         const double size=guard?goblinScale():1.;
         if(guard){
-            if(!view.sees({h.prey.feet-Vec{3,1,3},h.prey.feet+Vec{3,3,3}},double(fieldWidth)/fieldHeight,view.fog))return;
+            if(!view.sees({h.prey.feet-Vec{3,1,3}*size,h.prey.feet+Vec{3,3,3}*size},double(fieldWidth)/fieldHeight,view.fog))return;
             // Evaluate the full continuous timeline instead of seven discrete poses.
             const auto& victim=guards[h.prey.index];
             goblinRigs[role*2+lod].pose(fallPose,victim.deathPhase,victim.deathMotion,victim.deathIdle,t,victim.deathLook,victim.deathAttack);
             const double angle=dread::fallAngle(t);
             const double support=dread::supportHeight(fallPose.points,angle);
             fallingGoblin.upload(fallPose,true);
-            renderer.draw(fallingGoblin,h.prey.feet+Vec{0,support*size+.005,0},size,h.prey.yaw,nullptr,0,0,0,false,angle);
+            renderer.draw(fallingGoblin,h.prey.feet+Vec{0,support*size+.005*size/settlement::GuardScale,0},size,h.prey.yaw,nullptr,0,0,0,false,angle);
         }else{
             const double angle=dread::fallAngle(double(frame)/(FallFrames-1));
             const double support=fallenDeerFloor[frame];

@@ -28,6 +28,12 @@ inline Exchange exchange(std::array<std::int64_t,ItemLimit>& bag,int role,int& t
     trust=std::min(MaxReputation,reputation(trust)+2);
     return Exchange::Done;
 }
+// A guard encounter must compare like-sized actors. Surface populations
+// use microscopic cells; hidden camps retain their existing unit scale.
+inline bool guardEncounterScale(double predator,double guardCell){
+    return std::isfinite(predator) && std::isfinite(guardCell) &&
+        guardCell>0 && predator>=.5*guardCell && predator<=2.*guardCell;
+}
 inline bool peaceful(bool armed,int health,bool defending,double attackAge){
     return !armed && health==110 && !defending && attackAge<0;
 }

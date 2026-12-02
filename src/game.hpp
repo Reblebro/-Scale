@@ -458,6 +458,7 @@ class Game {
                           const std::array<Cut,FineDepth>& cuts);
 public:
     void verifyGoblinPatrol();
+    void verifySettlementHorror();
     void previewFortress(const std::filesystem::path& prefix);
     void previewMicroDistrict(const std::filesystem::path& prefix);
     bool flashlight{},inventory{},legacyRig=true;
