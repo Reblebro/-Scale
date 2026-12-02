@@ -28,13 +28,44 @@ bool protectedMaterial(int id) { return id==Air || id==Water || id==Bedrock || i
 bool requiresPick(int id) { return id==CopperOre || id==IronOre || id==Coal || id==Lodestone || id==Clay || id==Quartz; }
 
 Node* Node::branch(int index) {
-    for (auto& pair:branches) if (pair.first==index) return pair.second.get();
-    return nullptr;
+    return const_cast<Node*>(std::as_const(*this).branch(index));
 }
 const Node* Node::branch(int index) const {
+#ifndef SCALE_HORIZON_LINEAR_BRANCH
+    if(branchIndex){
+        if(index<0 || index>=64)return nullptr;
+        const auto slot=(*branchIndex)[std::size_t(index)];
+        return slot==255?nullptr:branches[slot].second.get();
+    }
+#endif
     for (const auto& pair:branches) if (pair.first==index) return pair.second.get();
     return nullptr;
 }
+Node& Node::addBranch(int index,std::unique_ptr<Node> node){
+    branches.emplace_back(index,std::move(node));
+#ifndef SCALE_HORIZON_LINEAR_BRANCH
+    if(branchIndex)(*branchIndex)[std::size_t(index)]=std::uint8_t(branches.size()-1);
+    else if(branches.size()>=12){
+        branchIndex=std::make_unique<std::array<std::uint8_t,64>>();
+        branchIndex->fill(255);
+        for(std::size_t i=0;i<branches.size();++i)
+            (*branchIndex)[std::size_t(branches[i].first)]=std::uint8_t(i);
+    }
+#endif
+    return *branches.back().second;
+}
+void Node::eraseBranch(int index){
+    std::erase_if(branches,[&](const auto& entry){return entry.first==index;});
+    if(branchIndex){
+        if(branches.size()<8)branchIndex.reset();
+        else{
+            branchIndex->fill(255);
+            for(std::size_t i=0;i<branches.size();++i)
+                (*branchIndex)[std::size_t(branches[i].first)]=std::uint8_t(i);
+        }
+    }
+}
+void Node::clearBranches(){branches.clear();branchIndex.reset();}
 int Node::representative() const {
     if (!amount) return Air;
     if (fill && branches.size()<64) return fill;
@@ -620,23 +651,22 @@ MatterVolume World::write(Node& current,int layer,const Edit& edit,bool profile)
             current.surface=std::make_shared<TerrainRoof>(patch);
         }
         current.amount=edit.id?volume(layer):0;
-        current.branches.clear();
+        current.clearBranches();
         return current.amount-previous;
     }
     int index=address(parent(edit.position,subdivisions(edit.level-layer-1)));
     auto child=current.branch(index);
     if (!child) {
-        current.branches.emplace_back(index,std::make_unique<Node>(current.fill,volume(layer+1)));
-        child=current.branches.back().second.get();
+        child=&current.addBranch(index,std::make_unique<Node>(current.fill,volume(layer+1)));
         child->built=current.built;
         child->architectural=current.architectural;
         child->surface=current.surface;
     }
     current.amount+=write(*child,layer+1,edit,profile);
     if (child->fill==current.fill && child->branches.empty() && (!child->fill || (child->built==current.built && child->architectural==current.architectural && child->surface==current.surface)))
-        std::erase_if(current.branches,[&](const auto& entry){return entry.first==index;});
+        current.eraseBranch(index);
     if (current.amount==0) {
-        current.branches.clear();
+        current.clearBranches();
         current.fill=Air;
     }
     return current.amount-previous;
@@ -785,7 +815,7 @@ MatterVolume World::applyImpl(Edit edit,bool record,bool restore) {
         if (id && shape!=allChildren){
             tree->amount=std::popcount(shape)*volume(1);
             for(int child=0;child<64;child++)if(!(shape&(std::uint64_t{1}<<child))){
-                tree->branches.emplace_back(child,std::make_unique<Node>(Air,volume(1)));
+                tree->addBranch(child,std::make_unique<Node>(Air,volume(1)));
             }
         }
     }
