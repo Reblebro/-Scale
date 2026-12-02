@@ -97,32 +97,41 @@ void Game::updateExpedition(double dt){
             wave.enable(area.defeated.any() && !area.defeated.all());
             if(!wave.active){area.defeated.set();message("Survival waves: prepare for the first horde");}
         }
-        const bool campaignComplete=progression.completedWave(family,level)==lifebloom::Progression::MaxWave;
+        const int paid=progression.completedWave(family,level);
+        const bool campaignComplete=paid==lifebloom::Progression::MaxWave;
         if(wave.active && area.defeated.all()){
-            // Commit the unique receipt before paying materials or advancing.
-            // Wallet capacity is checked without consuming the pending wave.
-            if(wave.kills>0 && !campaignComplete &&
-               !progression.claimWave(family,level,wave.number,5+std::min(wave.number,30))){
-                if(progression.completedWave(family,level)<wave.number){
-                    if(statusTime<=0)message("Wave reward pending: spend credits at North");
-                    return;
-                }
-                // A previously paid receipt cannot pay materials a second time.
-                wave.kills=0;
-            }
-            if(campaignComplete)wave.kills=0;
-            const int cleared=wave.finish();
-            if(cleared){
+            if(paid>=wave.number){
+                // Repair a stale encounter snapshot without paying it twice.
+                wave.finish();
+                wave.number=std::min(lifebloom::Progression::MaxWave,paid+1);
+            }else if(wave.kills==0){
+                wave.finish();
+                message("No player kills: no reward. Horde will return.");
+            }else{
+                const int cleared=wave.number;
                 const auto reward=revenant::rewardFor(cleared);
-                const auto grant=[&](int item,int count){
-                    bag[item]=std::min(std::int64_t(999999)*FullBlock,bag[item]+std::int64_t(count)*FullBlock);
-                };
-                grant(Timber,reward.timber);grant(Stone,reward.stone);
-                grant(Iron,reward.iron);grant(Copper,reward.copper);grant(Quartz,reward.quartz);
-                grant(PulseRounds,reward.rounds);grant(PulseCrystal,reward.crystals);
-                if(cleared==3 && !bag[PowerPack])grant(PowerPack,1);
-                message("Wave "+std::to_string(cleared)+" cleared | supplies, trade metals, rounds and credits");
-            }else message("No player kills: no reward. Horde will return.");
+                const std::array<std::pair<int,int>,8> supplies={{
+                    {Timber,reward.timber},{Stone,reward.stone},{Iron,reward.iron},
+                    {Copper,reward.copper},{Quartz,reward.quartz},
+                    {PulseRounds,reward.rounds},{PulseCrystal,reward.crystals},
+                    {PowerPack,cleared==3 && !bag[PowerPack]?1:0}
+                }};
+                constexpr std::int64_t cap=999999LL*FullBlock;
+                const bool roomForReward=std::all_of(supplies.begin(),supplies.end(),[&](const auto& item){
+                    return item.second==0 || (bag[item.first]>=0 &&
+                        bag[item.first]<=cap-std::int64_t(item.second)*FullBlock);
+                });
+                // Receipt, credits, materials and encounter state enter the
+                // same campaign save. Failed capacity checks consume nothing.
+                if(roomForReward && progression.claimWave(family,level,cleared,5+std::min(cleared,30))){
+                    for(const auto& [item,count]:supplies)bag[item]+=std::int64_t(count)*FullBlock;
+                    wave.finish();
+                    message("Wave "+std::to_string(cleared)+" cleared | supplies, trade metals, rounds and credits");
+                }else if(statusTime<=0){
+                    message(paid+1!=cleared?"Wave ledger mismatch: reward withheld":
+                        "Wave reward pending: free inventory or spend credits at North");
+                }
+            }
         }else if(!campaignComplete && wave.tick(dt)){
             area.beginWave(room,floorCell(innerFeet));
             if(wave.active && !area.defeated.all())message("Zombie wave "+std::to_string(wave.number)+" incoming");
