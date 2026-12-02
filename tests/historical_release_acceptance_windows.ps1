@@ -9,7 +9,7 @@ param(
     [Parameter(Mandatory=$true)][string]$NewMetadata,
     [Parameter(Mandatory=$true)][string]$OldTag,
     [Parameter(Mandatory=$true)][string]$NewTag,
-    [ValidateSet('shipped','candidate','preview','recovery')][string]$Mode='candidate',
+    [ValidateSet('shipped','candidate','preview','recovery','shipped-candidate')][string]$Mode='candidate',
     [string]$RecoveryBundle=''
 )
 $ErrorActionPreference='Stop'
@@ -153,7 +153,7 @@ try {
         Assert-Data $profile
         $updaterPath=$shipped
         Write-Host 'PASS: owner-invoked recovery, corrupt payload refusal, exclusive lock, idempotence, original executable and saves preserved'
-    } elseif ($Mode -eq 'shipped') {
+    } elseif ($Mode -in @('shipped','shipped-candidate')) {
         if (-not (Test-Path -LiteralPath $shipped -PathType Leaf)) {
             throw "Published $OldTag lacks its original Windows updater"
         }
@@ -203,6 +203,10 @@ try {
         Assert-Data $profile
         Copy-Item -LiteralPath $newZip -Destination $part
         Write-Host 'PASS: stable refuses preview fixture and corrupted cached SHA256 is discarded'
+    } elseif ($Mode -eq 'shipped-candidate') {
+        # Exact unpublished stable candidate bytes; do not contact its nonexistent release URL.
+        Copy-Item -LiteralPath $newZip -Destination $part
+        Write-Host 'Using verified full candidate cache; live HTTPS transfer not tested in this mode'
     } else {
         # Start with a real prefix of the published ZIP, then allow the
         # production downloader to resume it (or handle a server returning 200).
