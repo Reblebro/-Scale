@@ -1,4 +1,5 @@
 #pragma once
+#include "resonance.hpp"
 #include "daylight.hpp"
 #include "witness-cover.hpp"
 #include "witness-horror.hpp"
@@ -216,7 +217,8 @@ class Game {
     struct Deer {Vec feet{};double heading{},stride{},idle{},fallSpeed{};};
     std::map<Cell,Deer> forestDeer;
     std::set<Cell> consumedDeer;
-    double deerScan{},deerMotion{},ambientGain=1,ambientCall=8;
+    double deerScan{},deerMotion{},ambientGain=1;
+    resonance::CueClock wildlifeCue{29.,0x7f42c189u},northCue{19.,0xace73421u};
     int rememberedVoice=-1,lastMimicVoice=-1;
     std::bitset<6> learnedVoices;
     std::array<Mesh,17> deerModels; // idle plus 16 gait phases
@@ -278,7 +280,7 @@ class Game {
     int sceneryFamily=-1,sceneryLevel=-1,villageFamily=-1;
     int health=100;
     double hurtCooldown{},battery{},recoil{},walkCycle{},weaponSway{},frameSeconds{};
-    double footstepDistance{};
+    resonance::Gait footstepGait;
     unsigned footstepAlternation{};
     Vec smoothInput{};
     int weapon=PulseRifle;

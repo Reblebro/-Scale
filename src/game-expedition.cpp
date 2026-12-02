@@ -1693,14 +1693,14 @@ bool Game::horrorPlan(double dt,bool watched,bool hasLine,Vec eye,Vec head,
 }
 
 void Game::updateHorrorAudio(double dt){
-    const bool enabled=modernWorld && combatEnabled && wantsCapture();
-    const bool present=witness.active && witness.family==family && witness.level==level;
+    const bool enabled=modernWorld && wantsCapture();
+    const bool present=combatEnabled && witness.active && witness.family==family && witness.level==level;
     const double range=present?length(witness.feet-camera())/witness.scale:1000;
     ambientGain=dread::quietStep(ambientGain,present?dread::quietTarget(range):1.,dt);
     forestAudio(enabled,ambientGain,night);
     if(!enabled)return;
     auto& h=witness.horror;
-    const Vec right=unit(cross(viewDirection(yaw,pitch),{0,1,0}));
+    const Vec right{std::cos(yaw),0,std::sin(yaw)};
     if(present && learnedVoices.any() && h.mimicTimer<=0 && range<27 &&
        (h.mode==dread::Mode::Concealed || h.mode==dread::Mode::Watch) && !witness.observed){
         std::array<int,6> choices{};int count=0;
@@ -1710,13 +1710,22 @@ void Game::updateHorrorAudio(double dt){
         creatureVoice(lastMimicVoice,true,dot(unit(witness.feet-camera()),right),.72,lastMimicVoice<4);
         h.mimicTimer=18+double(CellHash{}(floorCell(witness.feet))%13);
     }
-    ambientCall-=dt;
-    if(ambientCall<=0 && ambientGain>.8){
-        ambientCall=10;
+    const bool quiet=ambientGain<.85 || (present && range<30);
+    if(!quiet && level<0 && northHome){
+        const Vec offset=northFeet-camera();
+        const double gain=resonance::attenuation(length(offset),22.);
+        if(northCue.tick(dt,gain>.06,17.,49.))
+            northSound(dot(unit(offset),right),gain*.72,true);
+    }
+    // Occasional real wildlife only, not a global ten-second metronome.
+    if(wildlifeCue.tick(dt,!quiet,27.,76.)){
         if(level<0){
+            Vec nearest{};double distance=24;
             for(const auto& [id,deer]:forestDeer){
-                const Vec to=deer.feet-camera();if(length(to)<24){creatureVoice(4,false,dot(unit(to),right),.28);break;}
+                const Vec to=deer.feet-camera();const double d=length(to);
+                if(d<distance){nearest=to;distance=d;}
             }
+            if(distance<24)creatureVoice(4,false,dot(unit(nearest),right),.19*resonance::attenuation(distance,24.));
         }else{
             const auto& a=wildlife(family,level);
             int id=-1;Vec nearest{};double distance=14;
@@ -1726,7 +1735,7 @@ void Game::updateHorrorAudio(double dt){
             for(int i=0;i<expedition::Hostiles;i++)if(!a.defeated[i]){
                 const Vec to=a.enemies[i].feet-camera();if(length(to)<distance){id=5;nearest=to;distance=length(to);}
             }
-            if(id>=0)creatureVoice(id,false,dot(unit(nearest),right),.26);
+            if(id>=0)creatureVoice(id,false,dot(unit(nearest),right),.22*resonance::attenuation(distance,14.));
         }
     }
 }

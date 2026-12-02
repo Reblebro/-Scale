@@ -4,6 +4,7 @@
 #include "platform.hpp"
 #include "world.hpp"
 #include "witness-horror.hpp"
+#include "resonance.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -11,28 +12,33 @@
 #include <fstream>
 
 namespace {
-void queueHorrorClip(int slot,std::vector<float> clip,int channels);
+void queueHorrorClip(int slot,std::vector<float> clip,int channels,double pan=0,double strength=1,bool ambient=false);
 }
 
-void northSound(){
+void northSound(double pan,double strength,bool ambient){
     constexpr int rate=24000;
-    static const auto clip=[]{
-        std::vector<float> signal(rate*5);
-        std::uint32_t seed=42097;
-        double noise=0,phase=0;
-        for(int i=0;i<int(signal.size());i++){
-            const double t=double(i)/rate;
-            seed=1664525u*seed+1013904223u;
-            noise=0.97*noise+0.03*(double(seed>>16)/32768-1);
-            phase+=2*Pi*(53-4*std::sin(t*1.1)+2*std::sin(t*7))/rate;
-            const double swell=std::min(t/0.6,1.0)*std::min((5-t)/1.0,1.0);
-            const double breath=0.38+0.62*std::pow(0.5+0.5*std::cos(t*3.1),2);
-            signal[i]=float(swell*breath*(0.073*std::sin(phase)+0.032*std::sin(phase*2.019)+
-                0.012*std::sin(phase*4.05)+0.22*noise));
+    // Three original low mechanical textures; no regular whistle or sharp alarm.
+    static const auto clips=[]{
+        std::array<std::vector<float>,3> result;
+        for(unsigned variant=0;variant<result.size();++variant){
+            const double duration=1.65+.57*variant;
+            auto& signal=result[variant];signal.resize(int(rate*duration));
+            std::uint32_t seed=42097u+variant*31337u;
+            double noise=0,phase=0;
+            for(int i=0;i<int(signal.size());i++){
+                const double t=double(i)/rate;
+                seed=1664525u*seed+1013904223u;
+                noise=.95*noise+.05*(double(seed>>16)/32768-1);
+                phase+=2*Pi*(41+variant*13+4*std::sin(t*3.7)-3*t)/rate;
+                const double swell=std::min(t/.24,1.)*std::min((duration-t)/.50,1.);
+                const double gear=.40+.60*std::pow(.5+.5*std::cos(t*(7.1+variant*1.9)),4);
+                signal[i]=float(swell*(gear*(.06*std::sin(phase)+.027*std::sin(phase*2.019))+.16*noise));
+            }
         }
-        return signal;
+        return result;
     }();
-    queueHorrorClip(0,clip,1);
+    static unsigned sequence=0;
+    queueHorrorClip(0,clips[sequence++%clips.size()],1,pan,strength,ambient);
 }
 
 void northGeometry(Geometry& shape,bool proxy){
@@ -1054,7 +1060,7 @@ struct ForestMixer {
     std::uint32_t seed=1721357;
     std::uint64_t samples{};
     double wind{},gain{},target{},voiceTime=10,voicePan{},voiceStrength{};
-    struct Clip {std::vector<float> data;std::size_t position{};int channels=1;};
+    struct Clip {std::vector<float> data;std::size_t position{};int channels=1;double left=1,right=1;bool ambient{};};
     std::array<Clip,4> clips; // North, "god.", footsteps, tuxedo kitten
     int identity{};
     bool imitation{},dark{},speech{};
@@ -1096,16 +1102,15 @@ struct ForestMixer {
                 wind=.992*wind+.008*white;
                 gain+=(target-gain)*.0009;
                 const double insect=std::pow(.5+.5*std::sin(t*19.),14)*std::sin(t*2*Pi*2850);
-                const double phrase=std::fmod(t,7.1);
-                const double bird=phrase<.46?std::pow(std::sin(Pi*phrase/.46),3)*
-                    std::sin(2*Pi*(1350*phrase+380*phrase*phrase+23*std::sin(phrase*13))):0.;
-                // No artificial heartbeat or ambient tone while the forest is silent.
-                const double ambience=gain*(.10*wind+(dark?.014*insect:.028*bird));
-                const double call=voiceSample()*voiceStrength;
+                // The former 7.1 second repeating pitched bird phrase is gone.
+                // Low wind and restrained nocturnal texture leave space for warnings.
+                const double ambience=gain*(.10*wind+(dark?.009*insect:0.));
+                const double call=voiceSample()*voiceStrength*(imitation?1.:gain);
                 voiceTime+=1./Rate;
                 double left=ambience+call*(.7-.3*voicePan),right=ambience+call*(.7+.3*voicePan);
                 for(auto& clip:clips)if(clip.position+clip.channels<=clip.data.size()){
-                    left+=clip.data[clip.position];right+=clip.data[clip.position+clip.channels-1];
+                    const double quiet=clip.ambient?gain:1.;
+                    left+=quiet*clip.left*clip.data[clip.position];right+=quiet*clip.right*clip.data[clip.position+clip.channels-1];
                     clip.position+=clip.channels;
                 }
                 buffer[i*2]=float(std::clamp(left,-.85,.85));
@@ -1116,11 +1121,12 @@ struct ForestMixer {
     }
 };
 ForestMixer forestMixer;
-void queueHorrorClip(int slot,std::vector<float> clip,int channels){
+void queueHorrorClip(int slot,std::vector<float> clip,int channels,double pan,double strength,bool ambient){
     if(!forestMixer.open())return;
     auto& active=forestMixer.clips[slot];
     if(active.position<active.data.size())return;
-    active={std::move(clip),0,channels};forestMixer.fill();
+    pan=std::clamp(pan,-1.,1.);strength=std::clamp(strength,0.,1.);
+    active={std::move(clip),0,channels,strength*(1.-.65*std::max(0.,pan)),strength*(1.+.65*std::min(0.,pan)),ambient};forestMixer.fill();
 }
 }
 void forestAudio(bool enabled,double gain,bool night){
@@ -1174,45 +1180,38 @@ void tuxedoKittenMeow(){
     queueHorrorClip(3,std::move(clip),1);
 }
 
-void footstepSound(int material,double strength,unsigned alternation){
-    // The menu and game share a single queue-based audio mixer, never an SDL
-    // device per step. Deterministic variations prevent harsh identical ticks.
-    if(strength<=0)return;
-    enum Surface {Earth,SoftGrass,Rock,Wood,Metal,SandGrain,ShallowWater};
-    Surface surface=Earth;
-    switch(material){
-        case Grass:case Leaves:surface=SoftGrass;break;
-        case Stone:case Quartz:case Bedrock:case CampTile:case RoofTile:
-        case SlopedTile:surface=Rock;break;
-        case Timber:case Plank:case SlopedPlank:case Door:case OpenDoor:
-        case Seat:surface=Wood;break;
-        case Steel:case Iron:case Copper:
-        case Generator:case Fabricator:surface=Metal;break;
-        case Sand:surface=SandGrain;break;
-        case Water:surface=ShallowWater;break;
-        default:surface=Earth;break;
+void footstepSound(int material,double strength,unsigned alternation,double scale){
+    if(strength<=0 || material==Air)return;
+    using S=resonance::Surface;
+    const auto surface=resonance::surface(material);
+    // A bounded bank: eight surfaces, four variants, three scale bands.
+    // Synthesis happens once per variant and is reused on subsequent contacts.
+    constexpr int rate=24000,variants=4,bands=3;
+    constexpr int surfaces=int(S::Count);
+    static std::array<std::vector<float>,surfaces*variants*bands> bank;
+    const int band=scale<.06?2:scale<.35?1:0;
+    const int variant=alternation%variants;
+    auto& clip=bank[(int(surface)*bands+band)*variants+variant];
+    if(clip.empty()){
+        const double duration=surface==S::Water?.19:surface==S::Leaves?.16:.12;
+        clip.resize(int(rate*duration));
+        std::uint32_t random=0x94817231u+variant*0x9e3779b9u+unsigned(surface)*0x165667b1u+band*41u;
+        double low=0,grain=0;
+        const double hz=(surface==S::Metal?420:surface==S::Wood?112:surface==S::Rock?175:surface==S::Water?70:95)*(1.+.18*band+.05*variant);
+        const double gritGain=surface==S::Leaves?.072:surface==S::Grass?.026:surface==S::Sand?.048:surface==S::Rock?.048:surface==S::Water?.060:.027;
+        const double bodyGain=surface==S::Wood?.065:surface==S::Metal?.040:surface==S::Water?.014:.041;
+        const double fade=surface==S::Water?17:surface==S::Leaves?21:surface==S::Sand?27:36;
+        for(int i=0;i<int(clip.size());i++){
+            const double t=double(i)/rate;
+            random=random*1664525u+1013904223u;
+            const double white=double(random>>16)/32768.-1.;
+            low=.91*low+.09*white;grain=.61*grain+.39*white;
+            const double env=std::min(1.,t*350)*std::exp(-t*fade)*std::min(1.,(duration-t)*70);
+            const double grit=surface==S::Grass?low:surface==S::Water?(.55*low+.45*grain)*(.45+.55*std::sin(t*95)*std::sin(t*95)):surface==S::Leaves?(white-grain)*(.4+.6*std::abs(std::sin(t*157))):grain;
+            const double tone=std::sin(2*Pi*hz*t*(1.-t*.5));
+            const double ring=surface==S::Metal?.022*std::sin(2*Pi*hz*2.31*t):surface==S::Wood?.014*std::sin(2*Pi*hz*1.7*t):0.;
+            clip[i]=float(std::clamp((bodyGain*tone+gritGain*grit+ring)*env,-.17,.17));
+        }
     }
-    constexpr int rate=24000,frames=rate/8;
-    std::vector<float> clip(frames);
-    std::uint32_t random=0x94817231u+alternation*0x9e3779b9u+
-        unsigned(surface)*0x165667b1u;
-    double low=0,grain=0;
-    const double midHz=surface==Metal?460:surface==Wood?115:surface==Rock?178:surface==ShallowWater?62:94;
-    const double noiseGain=surface==SoftGrass?.018:surface==SandGrain?.030:
-        surface==Rock?.025:surface==Metal?.016:surface==Wood?.015:surface==ShallowWater?.025:.014;
-    const double lowGain=surface==Metal?.018:surface==Wood?.024:surface==ShallowWater?.007:.013;
-    const double fade=surface==ShallowWater?19:surface==SoftGrass?32:surface==SandGrain?26:38;
-    for(int i=0;i<frames;i++){
-        const double t=double(i)/rate;
-        random=random*1664525u+1013904223u;
-        const double white=double(random>>16)/32768.-1.;
-        low=low*.91+white*.09;
-        grain=grain*.61+white*.39;
-        const double transient=std::min(1.,t*500)*std::exp(-t*fade);
-        const double tone=std::sin(2*Pi*midHz*t*(1.-t*.5));
-        const double grit=surface==SoftGrass?low:surface==ShallowWater?low*.8+grain*.2:grain;
-        const double output=(lowGain*tone+noiseGain*grit)*transient;
-        clip[i]=float(std::clamp(output*strength,-.08,.08));
-    }
-    queueHorrorClip(2,std::move(clip),1);
+    queueHorrorClip(2,clip,1,alternation%2?.12:-.12,strength);
 }
