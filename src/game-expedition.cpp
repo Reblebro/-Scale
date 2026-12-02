@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "god-identity.hpp"
 #include "witness-eye-light.hpp"
 #include "deer-art.hpp"
 #include "atmosphere.hpp"
@@ -469,42 +470,10 @@ std::optional<Hit> Game::witnessRay(Vec from,Vec dir,double reach){
 }
 
 void Game::damageWitness(int amount){
-    if(!witness.active || witnessHealth<=0 || amount<=0)return;
-    witnessHealth=std::max(0,witnessHealth-amount);
-    witness.rage=std::min(1.0,witness.rage+.12);
-    witnessCaution=std::clamp(witnessCaution+.10,0.,1.);
-    if(witnessHealth==0){
-        witness.active=false;
-        witnessRespawnPending=true;
-        witnessRespawnLeft=60.;
-        witnessRespawnRetry=0.;
-        witness.horror.finish(8.0);
-    }
+    god::reactToImpact(witness.active,amount,witness.rage,witnessCaution);
 }
 
 void Game::updateWitness(double dt){
-    if(witnessHealth<=0){
-        witness.active=false;
-        if(!witnessRespawnPending){
-            witnessRespawnPending=true;witnessRespawnLeft=60.;witnessRespawnRetry=0;
-        }
-        witnessRespawnLeft=std::max(0.,witnessRespawnLeft-std::max(0.,dt));
-        if(witnessRespawnLeft>0 || !wantsCapture() || !combatEnabled)return;
-        // Reappearance is eligible at 60s, never forced at an exposed site.
-        witnessRespawnRetry-=std::max(0.,dt);
-        if(witnessRespawnRetry>0)return;
-        witnessRespawnRetry=.35;
-        witness.wait=0;
-        moveWitness(0);
-        if(witness.active){
-            witnessHealth=WitnessMaxHealth;witnessRespawnPending=false;
-            witnessRespawnLeft=witnessRespawnRetry=0;
-            // Clear transient hunting/prey state, retain the adaptive profile.
-            witness.horror.finish(8.0);
-            updateWitnessRig(0);
-        }
-        return;
-    }
     if(modernWorld && !wantsCapture() && witness.horror.mode!=dread::Mode::Watch)return;
     moveWitness(dt);
     if(witness.active)updateWitnessRig(dt);
