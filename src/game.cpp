@@ -5869,16 +5869,57 @@ void Game::verifySession(const std::filesystem::path& data){
         if(x>=40)for(int y=59;y<=61;y++)world.apply({0,{x,y,z},Stone});
     }
     witness.feet={38.94,59.001,79.5};witness.heading=Pi/2;witness.climbing=false;
-    bool climbed=false,crested=false;
-    for(int frame=0;frame<160 && !crested;frame++){
-        const auto before=witness.feet;
-        updateWitness(1.0/60);
-        check(length(witness.feet-before)<0.33,"climbing advances smoothly without teleporting");
-        check(!world.overlaps(witness.feet,4.15,2.25/4.15),"climber keeps its hull outside the wall");
-        climbed|=witness.climbing && witness.feet.y>59.5;
-        crested=climbed && !witness.climbing && witness.feet.x>39.8 && witness.feet.y>=61.999;
+    // W8: retain the original 60 Hz acceptance and independently replay the
+    // same starting state at 30 and 120 Hz. No forced climbing, grip state,
+    // body translation or contact placement during any replay.
+    const auto climbStart=witness;
+    const auto startCaution=witnessCaution,startCuriosity=witnessCuriosity;
+    const auto startCue=witnessCueCooldown;
+    auto runClimb=[&](int hz){
+        const double dt=1.0/hz;
+        bool climbed=false,crested=false;
+        int frames=0,wallContacts=0,independentSteps=0,ascending=0;
+        double maxStep=0;
+        for(;frames<(160*hz+59)/60 && !crested;frames++){
+            const auto before=witness.feet;
+            updateWitness(dt);
+            const double step=length(witness.feet-before);
+            maxStep=std::max(maxStep,step);
+            check(step<0.33*60*dt,"climbing advances smoothly without teleporting");
+            check(!world.overlaps(witness.feet,4.15,2.25/4.15),"climber keeps its hull outside the wall");
+            check(witness.active,"climbing lost immortal creature presence");
+            int swing=0,planted=0;
+            bool handOnWall=false;
+            for(int i=0;i<4;i++){
+                const auto& limb=witness.rig.limbs[i];
+                const auto& chain=i<2?witness.rig.pose.legs[i]:witness.rig.pose.arms[i-2];
+                if(limb.phase==contact::Phase::Swing)++swing;
+                if(chain.planted)++planted;
+                if(i>=2 && chain.planted && limb.support.normal.x<-.32)handOnWall=true;
+            }
+            if(handOnWall)++wallContacts;
+            if(swing==1 && planted>=1)++independentSteps;
+            if(witness.feet.y>before.y+1e-6)++ascending;
+            climbed|=witness.climbing && witness.feet.y>59.5;
+            crested=climbed && !witness.climbing && witness.feet.x>39.8 && witness.feet.y>=61.999;
+        }
+        std::cout<<"W8_AUTONOMOUS_CLIMB hz="<<hz<<" frames="<<frames
+                 <<" seconds="<<frames*dt<<" max_step="<<maxStep
+                 <<" wall_hand_frames="<<wallContacts<<" independent_step_frames="<<independentSteps
+                 <<" ascending_frames="<<ascending<<" crested="<<crested<<std::endl;
+        check(climbed && crested,"\"god.\" scales a three-block wall and steps onto its top");
+        check(wallContacts>0 && ascending>0,"autonomous climb lacks actual hand contact or ascent");
+    };
+    runClimb(60);
+    const auto climbFinish=witness;
+    const auto finishCaution=witnessCaution,finishCuriosity=witnessCuriosity;
+    const auto finishCue=witnessCueCooldown;
+    for(int hz:{30,120}){
+        witness=climbStart;witnessCaution=startCaution;witnessCuriosity=startCuriosity;witnessCueCooldown=startCue;
+        runClimb(hz);
     }
-    check(climbed && crested,"\"god.\" scales a three-block wall and steps onto its top");
+    witness=climbFinish;witnessCaution=finishCaution;witnessCuriosity=finishCuriosity;witnessCueCooldown=finishCue;
+    refreshWitnessMesh(0);
 
     {
         const auto saved=witness;
