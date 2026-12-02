@@ -1093,7 +1093,8 @@ struct ForestMixer {
         if(!device)return;
         const unsigned bytes=Block*2*sizeof(float);
         // No backlog of old ambience when the creature enters the radius.
-        for(int block=0;block<4 && SDL_GetQueuedAudioSize(device)<bytes*3;block++){
+        // SDL drains partial blocks; reserve space for the entire next block.
+        for(int block=0;block<3 && SDL_GetQueuedAudioSize(device)<=bytes*2;block++){
             std::array<float,Block*2> buffer{};
             for(int i=0;i<Block;i++){
                 const double t=double(samples++)/Rate;
@@ -1140,6 +1141,15 @@ void forestAudio(bool enabled,double gain,bool night){
         for(auto& clip:forestMixer.clips)if(clip.ambient)clip.position=clip.data.size();
     }
     forestMixer.fill();
+}
+void resetWorldAudio(){
+    // The mixer outlives Game instances. No source from a departed campaign
+    // may replay after the picker opens or another world is entered.
+    if(forestMixer.device)SDL_ClearQueuedAudio(forestMixer.device);
+    for(auto& clip:forestMixer.clips)clip.position=clip.data.size();
+    forestMixer.gain=forestMixer.target=forestMixer.wind=0;
+    forestMixer.voiceTime=10;forestMixer.voiceStrength=0;
+    forestMixer.voiceAmbient=false;forestMixer.dark=false;
 }
 void loadCreatureVoices(const std::filesystem::path& assets){
     constexpr std::array<const char*,4> names={"aurel","mira","lethan","sable"};

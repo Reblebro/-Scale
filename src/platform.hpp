@@ -80,6 +80,7 @@ Uint32 SDL_OpenAudioDevice(const char*,int,const SDL_AudioSpec*,SDL_AudioSpec*,i
 void SDL_PauseAudioDevice(Uint32,int);
 int SDL_QueueAudio(Uint32,const void*,Uint32);
 Uint32 SDL_GetQueuedAudioSize(Uint32);
+void SDL_ClearQueuedAudio(Uint32);
 void SDL_Quit();
 const char* SDL_GetCurrentVideoDriver();
 int SDL_ShowSimpleMessageBox(Uint32,const char*,const char*,SDL_Window*);
