@@ -1,4 +1,5 @@
 #include "expedition.hpp"
+#include "homestead.hpp"
 #include "lantern-art.hpp"
 #include <limits>
 
@@ -251,15 +252,17 @@ void humanoid(Geometry& g,bool elf,int variant){
     }
 }
 
-Box furnitureVolume(int id,Vec p,bool folded){
-    if(id==Door)return folded?Box{p+Vec{0.04,0,0.04},p+Vec{0.15,1,0.95}}
+Box furnitureVolume(int id,Vec p,bool folded,int turns){
+    Box shape;
+    if(id==Door)shape=folded?Box{p+Vec{0.04,0,0.04},p+Vec{0.15,1,0.95}}
         :Box{p+Vec{0.04,0,0.44},p+Vec{0.96,1,0.56}};
-    if(id==Seat)return {p+Vec{0.19,0,0.19},p+Vec{0.80,0.46,0.80}};
-    if(id==Lantern)return {p+Vec{0.29,0,0.29},p+Vec{0.71,0.56,0.71}};
-    return {p+Vec{0,0.045,0},p+Vec{1,folded?0.92:0.14,1}};
+    else if(id==Seat)shape={p+Vec{0.19,0,0.19},p+Vec{0.80,0.46,0.80}};
+    else if(id==Lantern)shape={p+Vec{0.29,0,0.29},p+Vec{0.71,0.56,0.71}};
+    else shape={p+Vec{0,0.045,0},p+Vec{1,folded?0.92:0.14,1}};
+    return turns?homestead::rotateBounds(shape,p,turns):shape;
 }
 
-std::optional<Hit> furnitureRay(Vec start,Vec dir,double reach,const std::function<int(Cell)>& materialAt){
+std::optional<Hit> furnitureRay(Vec start,Vec dir,double reach,const std::function<int(Cell)>& materialAt,const std::function<int(Cell)>& rotationAt){
     Cell cell=floorCell(start),previous=cell,normal{};
     std::array<double,3> jump{},next{};
     std::array<int,3> sign{};
@@ -275,7 +278,7 @@ std::optional<Hit> furnitureRay(Vec start,Vec dir,double reach,const std::functi
         if(next[2]<next[axis])axis=2;
         const int id=materialAt(cell);
         if(next[axis]>depth+1e-9 && furniture(id)){
-            const auto box=expedition::furnitureVolume(furnitureBase(id),cell.v(),id!=furnitureBase(id));
+            const auto box=expedition::furnitureVolume(furnitureBase(id),cell.v(),id!=furnitureBase(id),rotationAt?rotationAt(cell):0);
             if(const auto hit=intersectRay(start,dir,box,reach))
                 return Hit{cell,previous,normal,0,id,hit->at,hit->normal.v()};
         }
@@ -285,7 +288,8 @@ std::optional<Hit> furnitureRay(Vec start,Vec dir,double reach,const std::functi
     return {};
 }
 
-void decoration(Geometry& g,int id,Vec p,bool folded){
+void decoration(Geometry& g,int id,Vec p,bool folded,int turns){
+    const auto first=g.points.size();
     const Color wood{0.83f,0.61f,0.44f},rim{1.0f,0.82f,0.56f},tile{0.70f,0.48f,0.48f};
     const auto box=[&](Vec a,Vec b,int m,Color tint){g.box(p+a,p+b,m,tint);};
     if(id==Door){
@@ -353,6 +357,13 @@ void decoration(Geometry& g,int id,Vec p,bool folded){
             ribbon(g,a-thickness,b-thickness,b,a,material,tint);
             ribbon(g,d-thickness,d,c,c-thickness,material,tint);
         }
+    }
+    if(turns)for(auto i=first;i<g.points.size();++i){
+        auto& v=g.points[i];
+        const Vec at=p+homestead::rotatePoint(Vec{v.x,v.y,v.z}-p,turns);
+        const Vec n=homestead::rotateVector({v.nx,v.ny,v.nz},turns);
+        v.x=float(at.x);v.y=float(at.y);v.z=float(at.z);
+        v.nx=float(n.x);v.ny=float(n.y);v.nz=float(n.z);
     }
 }
 
