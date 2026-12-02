@@ -1,0 +1,46 @@
+name: Lifebloom Anatomy autonomous climb witness
+on:
+  push:
+    branches: [lifebloom/w8-autonomous-climb-witness]
+    paths: ['src/game.cpp','.github/workflows/verify-w8-autonomous-climb.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-climb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Obtain frozen candidate assets from exact earlier acceptance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+          gh run download 46820513261 -n lifebloom-linux-candidate -D frozen
+          unzip -q frozen/Scale-v0.8.26-Linux-x64.zip -d installed
+      - name: Compile test-only instrumentation of production locomotion
+        run: |
+          set -euo pipefail
+          bash build.sh
+          cp scale-frontier installed/scale-frontier
+          test "$(installed/scale-frontier --version)" = '!Scale 0.8.26'
+      - name: Exercise actual autonomous locomotion (not release artifact)
+        run: |
+          set -euo pipefail
+          mkdir -p profile/{data,config,cache,tmp}
+          export XDG_DATA_HOME="$PWD/profile/data" XDG_CONFIG_HOME="$PWD/profile/config" XDG_CACHE_HOME="$PWD/profile/cache" TMPDIR="$PWD/profile/tmp" SCALE_DISABLE_UPDATE_CHECKS=1 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
+          cd installed
+          timeout 600 xvfb-run -a ./scale-frontier --software --play-test 2>&1 | tee ../autonomous-climb.txt
+          for hz in 30 60 120; do
+            grep -E "W8_AUTONOMOUS_CLIMB hz=$hz .*crested=1" ../autonomous-climb.txt
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: anatomy-autonomous-witness
+          path: autonomous-climb.txt
