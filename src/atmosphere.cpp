@@ -1093,7 +1093,8 @@ struct ForestMixer {
         if(!device)return;
         const unsigned bytes=Block*2*sizeof(float);
         // No backlog of old ambience when the creature enters the radius.
-        for(int block=0;block<4 && SDL_GetQueuedAudioSize(device)<bytes*3;block++){
+        // SDL drains partial blocks; reserve space for the entire next block.
+        for(int block=0;block<3 && SDL_GetQueuedAudioSize(device)<=bytes*2;block++){
             std::array<float,Block*2> buffer{};
             for(int i=0;i<Block;i++){
                 const double t=double(samples++)/Rate;
