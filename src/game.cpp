@@ -6342,9 +6342,18 @@ void Game::verifyHorror(const std::filesystem::path& path){
     witness.rage=stressRage;witnessCaution=stressCaution;
     std::cout<<"Immortality: 1000000 gameplay impact events passed.\n";
 
-    impact.age=.10;std::array<Light,8> lights{};flashLight(lights);
+    // Flight is distance/scale dependent, not the historical fixed .085s.
+    // Keep the real gameplay bolt and test its complete light lifecycle
+    // relative to arrival rather than sampling after a close impact expires.
+    check(impact.flight>=.012 && impact.flight<=pulsefx::Flight,"Invalid real projectile flight duration");
+    const double expectedGlowEnd=impact.flight+pulsefx::ImpactGlow;
+    impact.age=impact.flight+.5*pulsefx::ImpactGlow;
+    std::array<Light,8> lights{};flashLight(lights);
     check(lights[0].strength>0,"No impact light during the flash");
-    impact.age=.21;lights={};flashLight(lights);check(lights[0].strength==0,"Impact light persisted");
+    impact.age=expectedGlowEnd+.001;lights={};flashLight(lights);
+    check(lights[0].strength==0,"Impact light persisted");
+    std::cout<<"PASS: real projectile impact light, flight="<<impact.flight
+             <<"s, expiry="<<expectedGlowEnd<<"s.\n";
     const auto afterHit=bag;
     for(int x=-2;x<=2;x++)for(int y=86;y<=90;y++)world.apply({0,{x,y,3},Stone});
     fire();check(!bolts[(nextBolt+bolts.size()-1)%bolts.size()].absorbed && bag[PulseRounds]==afterHit[PulseRounds]-FullBlock,"Blocked shot awarded a refund");
