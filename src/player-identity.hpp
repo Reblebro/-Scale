@@ -25,13 +25,23 @@ struct Wardrobe {
         if(slot<0 || slot>=SlotCount || variant<0 || variant>=2)return false;
         unlocked[slot]|=1u<<variant;return equip(slot,variant);
     }
-    int mesh() const {return equipped[Sleeve]+2*equipped[Gloves];}
+    int mesh() const {
+        return (owns(Sleeve,equipped[Sleeve])?equipped[Sleeve]:0)+
+            2*(owns(Gloves,equipped[Gloves])?equipped[Gloves]:0);
+    }
+    bool same(const Wardrobe& other) const {
+        for(int i=0;i<SlotCount;i++)
+            if(unlocked[i]!=other.unlocked[i] || equipped[i]!=other.equipped[i])return false;
+        return true;
+    }
     void write(std::ostream& out) const {
         out<<"wardrobe1 "<<unlocked[0]<<" "<<unlocked[1]<<" "<<equipped[0]<<" "<<equipped[1]<<"\n";
     }
     bool read(std::istream& in){
         unsigned a,b;int c,d;
         if(!(in>>a>>b>>c>>d) || a>3 || b>3)return false;
+        in>>std::ws;
+        if(!in.eof())return false;
         unlocked[0]=(a&3u)|1u;unlocked[1]=(b&3u)|1u;
         equipped[0]=owns(0,c)?c:0;equipped[1]=owns(1,d)?d:0;return true;
     }
@@ -51,16 +61,37 @@ inline bool loadProfile(const std::filesystem::path& path,Wardrobe& state){
     if(path.empty())return false;
     std::ifstream in(path);std::string key;Wardrobe next;
     if(!(in>>key) || key!="wardrobe1" || !next.read(in))return false;
+    // A world commit can succeed immediately before an interrupted profile
+    // commit. Preserve the newly purchased equipment in that world; existing
+    // globally known slots still follow the shared character's selection.
+    for(int slot=0;slot<SlotCount;++slot){
+        const int variant=state.equipped[slot];
+        if(state.owns(slot,variant) && !next.owns(slot,variant))
+            next.unlock(slot,variant);
+    }
     next.inheritUnlocks(state);state=next;return true;
 }
 inline bool saveProfile(const std::filesystem::path& path,Wardrobe state){
     if(path.empty())return true;
+    std::error_code error;
+    const auto original=std::filesystem::symlink_status(path,error);
+    if(error && error!=std::errc::no_such_file_or_directory)return false;
+    const bool present=std::filesystem::exists(original);
+    // Fail closed for unreadable, malformed, newer-schema or nonregular
+    // profiles. The campaign save already retains the local wardrobe.
+    if(present && !std::filesystem::is_regular_file(original))return false;
     Wardrobe previous;
-    if(loadProfile(path,previous))state.inheritUnlocks(previous);
+    if(present){
+        if(!loadProfile(path,previous))return false;
+        state.inheritUnlocks(previous);
+        // World autosaves run every seven seconds. Unchanged appearance
+        // must not generate another profile write or replace the file.
+        if(state.same(previous))return true;
+    }
     auto pending=path;pending+=".tmp";
     std::ofstream out(pending);if(!out)return false;
     state.write(out);out.close();if(!out)return false;
-    std::error_code error;std::filesystem::rename(pending,path,error);return !error;
+    error.clear();std::filesystem::rename(pending,path,error);return !error;
 }
 // Fixed-resource exchange: whole blocks only, checked before any mutation.
 inline bool exchange(std::int64_t& source,std::int64_t& target,std::int64_t cost,std::int64_t reward,std::int64_t cap){

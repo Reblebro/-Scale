@@ -3,6 +3,8 @@
 #include <iostream>
 #include <limits>
 #include <sstream>
+#include <chrono>
+#include <iterator>
 int main(int argc,char** argv){
     assert(argc==2);
     using namespace identity;
@@ -18,6 +20,10 @@ int main(int argc,char** argv){
     assert(restored.mesh()==2 && restored.owns(Sleeve,1));
     std::istringstream malformed("4294967295 1 0 0");
     assert(!restored.read(malformed) && restored.mesh()==2);
+    std::istringstream trailing("3 3 1 1 unexpected");
+    assert(!restored.read(trailing) && restored.mesh()==2);
+    auto broken=restored;broken.equipped[Sleeve]=99;broken.equipped[Gloves]=-1;
+    assert(broken.mesh()==0);
     std::istringstream invalid("1 1 1 7");
     assert(restored.read(invalid) && restored.mesh()==0);
     const std::filesystem::path root=argv[1];
@@ -26,11 +32,40 @@ int main(int argc,char** argv){
     auto b=profile(root/"worlds"/"world-1"/"world.save");
     assert(a==b && profile({}).empty() && profile(root/"custom.save").empty());
     assert(saveProfile(a,w));
+    const auto sentinel=std::filesystem::file_time_type::clock::now()-std::chrono::hours(2);
+    std::filesystem::last_write_time(a,sentinel);
+    const auto before=std::filesystem::last_write_time(a);
+    for(int i=0;i<1000;i++)assert(saveProfile(a,w));
+    assert(std::filesystem::last_write_time(a)==before);
+    assert(!std::filesystem::exists(a.string()+".tmp"));
     Wardrobe other;assert(loadProfile(b,other));
     assert(other.mesh()==2 && other.owns(Sleeve,1) && other.owns(Gloves,1));
     assert(other.equip(Gloves,0) && saveProfile(b,other));
     Wardrobe reopened;assert(loadProfile(a,reopened) && reopened.mesh()==0);
     assert(reopened.owns(Gloves,1) && reopened.owns(Sleeve,1));
+    // Simulate campaign commit succeeding before profile publication.
+    const auto interrupted=root/"interrupted.wardrobe";
+    Wardrobe oldGlobal;assert(saveProfile(interrupted,oldGlobal));
+    Wardrobe committedWorld;assert(committedWorld.unlock(Sleeve,1));
+    assert(loadProfile(interrupted,committedWorld));
+    assert(committedWorld.owns(Sleeve,1) && committedWorld.mesh()==1);
+    // Newer or corrupt records must remain byte-for-byte intact.
+    const auto unreadable=root/"unknown.wardrobe";
+    const auto bytes=[&](const std::filesystem::path& path){
+        std::ifstream stream(path,std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(stream),{});
+    };
+    for(const std::string original:{"wardrobe2 7 7 2 2\n","wardrobe1 3 3 truncated\n","wardrobe1 3 3 1 1 extra\n"}){
+        {std::ofstream stream(unreadable,std::ios::binary|std::ios::trunc);stream<<original;}
+        Wardrobe local=w;
+        assert(!loadProfile(unreadable,local) && local.same(w));
+        assert(!saveProfile(unreadable,local));
+        assert(bytes(unreadable)==original);
+        assert(!std::filesystem::exists(unreadable.string()+".tmp"));
+    }
+    const auto nonregular=root/"directory.wardrobe";
+    std::filesystem::create_directory(nonregular);
+    assert(!saveProfile(nonregular,w) && std::filesystem::is_directory(nonregular));
     constexpr std::int64_t cap=999999;
     std::int64_t timber=20000,copper=0;
     for(int i=0;i<1000;i++)assert(exchange(timber,copper,20,1,cap));
@@ -40,5 +75,5 @@ int main(int argc,char** argv){
     assert(!exchange(timber,copper,20,1,cap) && timber==20 && copper==cap);
     assert(!exchange(timber,timber,1,1,cap) && timber==20);
     assert(!exchange(timber,copper,0,1,cap));
-    std::cout<<"PASS wardrobe slots, invalid saves, cross-world profile, 1000 resource exchanges, insufficient stock and inventory cap\n";
+    std::cout<<"PASS wardrobe slots, invalid saves, cross-world profile, 1000 unchanged autosaves, interrupted profile recovery, unknown profile preservation, 1000 resource exchanges, insufficient stock and inventory cap\n";
 }
