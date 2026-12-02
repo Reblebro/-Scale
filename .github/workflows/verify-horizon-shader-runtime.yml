@@ -1,0 +1,51 @@
+name: Horizon native GL shader variant pixel witness (no publication)
+on:
+  push:
+    branches: ['lifebloom/w2-shader-runtime-witness']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: '5bcf5899ce3d80750b027d9e95916858a7c35260'
+          path: baseline
+      - name: Native OpenGL dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+      - name: Compile identical renderer-only witness against both revisions
+        run: |
+          for version in baseline candidate; do
+            c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$version/src" candidate/tests/horizon-shader-runtime.cpp "$version/src/render.cpp" -lSDL2 -o "/tmp/$version-witness"
+          done
+      - name: Draw all variants on the same software GL environment
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p witness
+          xvfb-run -a bash -c '/tmp/baseline-witness witness/baseline && /tmp/candidate-witness witness/candidate'
+          python3 - <<'PY'
+          from pathlib import Path
+          a,b=Path('witness/baseline'),Path('witness/candidate')
+          scenes=sorted(a.glob('*.ppm'))
+          assert len(scenes)==12
+          for p in scenes:
+              q=b/p.name
+              assert p.read_bytes()==q.read_bytes(), p.name
+          for root in (a,b):
+              for log in (0,1):
+                  for active in (0,1):
+                      assert (root/f'{log}-{active}-0.ppm').read_bytes() != (root/f'{log}-{active}-1.ppm').read_bytes(), 'clip fixture did not alter output'
+          print('PASS all 12 captured scenes byte-identical; clipping exercised in each depth and lighting mode')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: horizon-shader-pixels
+          path: witness/
