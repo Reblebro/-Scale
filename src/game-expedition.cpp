@@ -1766,7 +1766,7 @@ void Game::updateHorrorAudio(double dt){
                 const Vec to=deer.feet-camera();const double d=length(to);
                 if(d<distance){nearest=to;distance=d;}
             }
-            if(distance<24)creatureVoice(4,false,dot(unit(nearest),right),.19*resonance::attenuation(distance,24.));
+            if(distance<24)creatureVoice(4,false,dot(unit(nearest),right),.19*resonance::attenuation(distance,24.),false,true);
         }else{
             const auto& a=wildlife(family,level);
             int id=-1;Vec nearest{};double distance=14;
@@ -1776,7 +1776,7 @@ void Game::updateHorrorAudio(double dt){
             for(int i=0;i<expedition::Hostiles;i++)if(!a.defeated[i]){
                 const Vec to=a.enemies[i].feet-camera();if(length(to)<distance){id=5;nearest=to;distance=length(to);}
             }
-            if(id>=0)creatureVoice(id,false,dot(unit(nearest),right),.22*resonance::attenuation(distance,14.));
+            if(id>=0)creatureVoice(id,false,dot(unit(nearest),right),.22*resonance::attenuation(distance,14.),false,true);
         }
     }
 }
