@@ -1,5 +1,6 @@
 #pragma once
 #include "micro.hpp"
+#include "revenant-wave.hpp"
 #include <bitset>
 
 namespace expedition {
@@ -23,6 +24,9 @@ public:
     std::bitset<Hostiles> defeated;
     std::bitset<4> missingElves;
     bool initialized{};
+    revenant::Wave wave;
+    std::array<std::optional<Creature>,Hostiles> restoredWaveMobs;
+    void beginWave(const micro::Area& area,Cell anchor);
     void prepare(const micro::Area& area);
     int advance(const micro::Area& area,Vec player,double size,double dt,std::optional<Vec> predator={});
     bool hit(Vec eye,Vec ray,double reach,double& distance,int damage);

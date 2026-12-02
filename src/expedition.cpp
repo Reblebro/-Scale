@@ -82,25 +82,58 @@ void Wildlife::route(Cell goal){
     }
 }
 void Wildlife::prepare(const micro::Area& area){
+    if(wave.enabled && !wave.active){defeated.set();return;}
     if(area.revision!=revision)survey(area);
     if(initialized)return;
     initialized=true;
-    route(floorCell(micro::Arrival+Vec{0,0,5}));
+    const bool waves=wave.enabled && wave.active && wave.anchorX>=0;
+    route(waves?Cell{wave.anchorX,0,wave.anchorZ}:floorCell(micro::Arrival+Vec{0,0,5}));
     std::vector<Cell> candidates;
     for(int z=12;z<Depth-5;z++)for(int x=3;x<Width-3;x++){
         const int at=index(x,z);
         if(ground[at]<0 || distance[at]==Unreachable || (area.level==Village && z<29 && std::abs(x-24)<11))continue;
         candidates.push_back({x,ground[at],z});
     }
-    if(candidates.size()<Hostiles){
+    if(waves){
+        candidates.clear();
+        for(int z=2;z<Depth-2;z++)for(int x=2;x<Width-2;x++){
+            const auto at=index(x,z);
+            const double d=std::hypot(double(x-wave.anchorX),double(z-wave.anchorZ));
+            if(ground[at]>=0 && distance[at]!=Unreachable && d>=7 && d<=15)
+                candidates.push_back({x,ground[at],z});
+        }
+    }
+    if(!waves && candidates.size()<Hostiles){
         candidates.clear();
         for(int z=11;z<Depth-2;z++)for(int x=2;x<Width-2;x++)
             if(ground[index(x,z)]>0)candidates.push_back({x,ground[index(x,z)],z});
     }
+    // Reserve valid saved positions before fallback placement. They may be
+    // invalidated by terrain edits, in which case normal collision-checked
+    // spawning is used. Never resurrect a defeated slot.
+    std::bitset<Hostiles> resumed;
+    if(wave.enabled && wave.active){
+        for(int i=0;i<Hostiles;i++){
+            if(defeated[i] || !restoredWaveMobs[i])continue;
+            const auto& saved=*restoredWaveMobs[i];
+            const auto cell=floorCell(saved.feet);
+            if(!micro::within(cell) || area.overlaps(saved.feet,.62))continue;
+            enemies[i]=saved;resumed.set(i);
+            candidates.erase(std::remove_if(candidates.begin(),candidates.end(),[&](Cell p){
+                return std::hypot(p.x+.5-saved.feet.x,p.z+.5-saved.feet.z)<.8;
+            }),candidates.end());
+        }
+    }
+    restoredWaveMobs={};
     for(int i=0;i<Hostiles;i++){
+        if(waves && i>=wave.population()){defeated.set(i);continue;}
+        if(resumed[i])continue;
+        // Legacy encounters keep their original slot generation order.
+        // A cleared wave slot never consumes a future live spawn candidate.
+        if(waves && defeated[i])continue;
         bool placed=false;
         while(!candidates.empty()){
-            const auto pick=mix(std::uint32_t(421*i+area.level*1619+area.family*3251))%candidates.size();
+            const auto pick=mix(std::uint32_t(421*i+area.level*1619+area.family*3251)+(waves?std::uint32_t(wave.number)*7919u:0u))%candidates.size();
             const auto point=candidates[pick];
             candidates[pick]=candidates.back();candidates.pop_back();
             Vec position=point.v()+Vec{.5,.01,.5};
@@ -121,8 +154,15 @@ void Wildlife::prepare(const micro::Area& area){
         elves[i].yaw=i%2?-1.3:1.3;
     }
 }
+void Wildlife::beginWave(const micro::Area& area,Cell anchor){
+    if(!valid(anchor.x,anchor.z))return;
+    wave.begin(anchor.x,anchor.z);
+    defeated.reset();enemies={};restoredWaveMobs={};initialized=false;
+    prepare(area);
+}
 int Wildlife::advance(const micro::Area& area,Vec player,double size,double dt,std::optional<Vec> predator){
     prepare(area);
+    if(wave.enabled && !wave.active)return 0;
     const Cell goal=floorCell(player);
     if(goal.x!=destination.x || goal.z!=destination.z)route(goal);
     int attacks=0;
@@ -137,11 +177,11 @@ int Wildlife::advance(const micro::Area& area,Vec player,double size,double dt,s
             const auto mouth=mob.feet+Vec{0,0.78,0};
             const auto target=player+Vec{0,0.82*size,0}-mouth;
             if(!area.ray(mouth,unit(target),length(target))){
-                mob.attack=0.95;
+                mob.attack=wave.enabled?revenant::attackInterval(wave.number,id):0.95;
                 ++attacks;
             }
         }
-        if(!afraid && (separation<0.48 || separation>13.0+(id%4)*1.25))continue;
+        if(!afraid && (separation<0.48 || separation>(wave.enabled?24.0:13.0)+(id%4)*1.25))continue;
         const Cell cell=floorCell(mob.feet);
         if(!valid(cell.x,cell.z))continue;
         Cell next=cell;
@@ -159,7 +199,7 @@ int Wildlife::advance(const micro::Area& area,Vec player,double size,double dt,s
         }
         if(next==cell && (afraid || goal.x!=cell.x || goal.z!=cell.z))continue;
         const Vec aim=next==cell?player:Vec{next.x+0.5,player.y,next.z+0.5};
-        const Vec move=unit(Vec{aim.x-mob.feet.x,0,aim.z-mob.feet.z})*std::min((afraid?2.65:2.1)*dt,afraid?std::hypot(aim.x-mob.feet.x,aim.z-mob.feet.z):separation);
+        const Vec move=unit(Vec{aim.x-mob.feet.x,0,aim.z-mob.feet.z})*std::min((afraid?2.65:wave.enabled?revenant::speed(wave.number,id):2.1)*dt,afraid?std::hypot(aim.x-mob.feet.x,aim.z-mob.feet.z):separation);
         const double height=footing(area,mob.feet+move,ground[index(next.x,next.z)]+0.002);
         const double rise=std::max(0.0,height-mob.feet.y);
         if(rise>0)mob.feet.y+=area.sweep(mob.feet,0.62,1,rise);
@@ -177,6 +217,7 @@ int Wildlife::advance(const micro::Area& area,Vec player,double size,double dt,s
 bool Wildlife::hit(Vec eye,Vec ray,double range,double& contact,int damage){
     int closest=-1;
     contact=range;
+    if((wave.enabled && !wave.active) || damage<=0)return false;
     for(int i=0;i<Hostiles;i++){
         if(defeated[i])continue;
         const auto offset=enemies[i].feet+Vec{0,0.79,0}-eye;
@@ -189,7 +230,7 @@ bool Wildlife::hit(Vec eye,Vec ray,double range,double& contact,int damage){
     if(closest<0)return false;
     auto& mob=enemies[closest];
     mob.health-=damage;
-    if(mob.health<=0)defeated.set(closest);
+    if(mob.health<=0){defeated.set(closest);wave.killed();}
     return true;
 }
 

@@ -2600,6 +2600,16 @@ void Game::drawHud(){
     const double heightMeters=level>=0?micro::details(level).cellMeters*innerSize():body();
     renderer.text(px,py,meters(hullHeight()*heightMeters)+" tall",creamInk,0.88f*s);
     if(level>=0)renderer.text(px,py+26*s,micro::details(level).name,soft,0.78f*s);
+    if(modernWorld && level>=0 && level!=expedition::Village && fauna[family][level]){
+        const auto& encounter=*fauna[family][level];
+        const auto& w=encounter.wave;
+        if(w.enabled){
+            const std::string info="WAVE "+std::to_string(w.number)+(w.active?
+                "  |  "+std::to_string(expedition::Hostiles-encounter.defeated.count())+" remaining":
+                "  |  Prepare "+std::to_string(int(std::ceil(w.wait)))+"s");
+            renderer.text(px,py+50*s,info,amber,.74f*s);
+        }
+    }
     const float cx=width*0.5f,cy=height*0.5f;
     if(hurtCooldown>0.3){
         const Color damage{0.65f,0.03f,0.02f,float((hurtCooldown-0.3)*0.72)};
@@ -3482,6 +3492,30 @@ void Game::load(){
                 auto& encounter=fauna[set][depth];
                 if(!encounter)encounter=std::make_unique<expedition::Wildlife>();
                 encounter->missingElves=std::bitset<4>(bits);
+            }
+        }else if(key=="revenantwave"){
+            int set,depth,n,running,kills,x,z;double wait;
+            if(entry>>set>>depth>>n>>running>>kills>>wait>>x>>z && set>=0 && set<2 &&
+                depth>=0 && depth<micro::Count && depth!=expedition::Village){
+                auto& encounter=fauna[set][depth];
+                if(!encounter)encounter=std::make_unique<expedition::Wildlife>();
+                encounter->wave.restore(n,running,kills,wait,x,z,micro::Width,micro::Depth);
+            }
+        }else if(key=="revenantmob"){
+            int set,depth,id;expedition::Creature mob;
+            if(entry>>set>>depth>>id>>mob.feet.x>>mob.feet.y>>mob.feet.z>>mob.health>>mob.yaw>>mob.stride>>mob.attack &&
+               set>=0 && set<2 && depth>=0 && depth<micro::Count && depth!=expedition::Village &&
+               id>=0 && id<expedition::Hostiles && std::isfinite(mob.feet.x) && std::isfinite(mob.feet.y) &&
+               std::isfinite(mob.feet.z) && mob.feet.x>=0 && mob.feet.x<micro::Width &&
+               mob.feet.y>=0 && mob.feet.y<micro::Height && mob.feet.z>=0 && mob.feet.z<micro::Depth &&
+               std::isfinite(mob.health) && mob.health>0 && mob.health<=60 &&
+               std::isfinite(mob.yaw) && std::isfinite(mob.stride) && std::isfinite(mob.attack) &&
+               mob.attack>=0 && mob.attack<=2){
+                auto& encounter=fauna[set][depth];
+                if(encounter && encounter->wave.enabled && encounter->wave.active && !encounter->defeated[id]){
+                    mob.yaw=std::remainder(mob.yaw,2*Pi);mob.stride=std::remainder(mob.stride,2*Pi);
+                    encounter->restoredWaveMobs[id]=mob;
+                }
             }
         }else if(key=="fauna"){
             int set,depth;unsigned long bits;
@@ -5726,6 +5760,21 @@ void Game::drawMicro(){
 
 void Game::saveMicro(std::ostream& out) const {
     out<<"flight "<<flying<<"\n";
+    for(int set=0;set<2;++set)for(int depth=0;depth<micro::Count;++depth){
+        const auto& encounter=fauna[set][depth];
+        if(!encounter || !encounter->wave.enabled)continue;
+        const auto& w=encounter->wave;
+        out<<"revenantwave "<<set<<" "<<depth<<" "<<w.number<<" "<<w.active<<" "<<w.kills<<" "
+            <<w.wait<<" "<<w.anchorX<<" "<<w.anchorZ<<"\n";
+        if(w.active)for(int id=0;id<expedition::Hostiles;id++){
+            if(encounter->defeated[id])continue;
+            const auto* mob=encounter->initialized?&encounter->enemies[id]:
+                encounter->restoredWaveMobs[id]?&*encounter->restoredWaveMobs[id]:nullptr;
+            if(!mob)continue;
+            out<<"revenantmob "<<set<<" "<<depth<<" "<<id<<" "<<mob->feet.x<<" "<<mob->feet.y<<" "
+                <<mob->feet.z<<" "<<mob->health<<" "<<mob->yaw<<" "<<mob->stride<<" "<<mob->attack<<"\n";
+        }
+    }
     if(level>=0){
         out<<"micro "<<family<<" "<<level<<" "<<innerFeet.x<<" "<<innerFeet.y<<" "<<innerFeet.z<<" "
             <<yaw<<" "<<pitch<<" "<<innerZoom<<"\n";
