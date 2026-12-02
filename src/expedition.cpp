@@ -288,13 +288,13 @@ std::optional<Hit> furnitureRay(Vec start,Vec dir,double reach,const std::functi
     return {};
 }
 
-void decoration(Geometry& g,int id,Vec p,bool folded,int turns){
+void decoration(Geometry& g,int id,Vec p,bool folded,int turns,int doorPart){
     const auto first=g.points.size();
     const Color wood{0.83f,0.61f,0.44f},rim{1.0f,0.82f,0.56f},tile{0.70f,0.48f,0.48f};
     const auto box=[&](Vec a,Vec b,int m,Color tint){g.box(p+a,p+b,m,tint);};
     if(id==Door){
         for(double x:{0.04,0.91})box({x,0,0.44},{x+0.05,1,0.56},Timber,rim);
-        box({0.06,0.93,0.44},{0.94,1,0.56},Timber,rim);
+        if(doorPart!=1)box({0.06,0.93,0.44},{0.94,1,0.56},Timber,rim);
         const auto door=[&](Vec local){return p+(folded?Vec{0.09+local.z,local.y,0.04+local.x}:Vec{0.04+local.x,local.y,0.47+local.z});};
         const auto panel=[&](double left,double right,double bottom,double top){
             const Vec a=door({left,bottom,0.055}),b=door({right,bottom,0.055});
@@ -314,7 +314,7 @@ void decoration(Geometry& g,int id,Vec p,bool folded,int turns){
         }
         for(double j:{0.10,0.55})for(double i:{0.17,0.48})panel(i,i+0.23,j,j+0.29);
         for(double y:{0.22,0.75})g.tube(door({0.079,y,0.075}),door({0.079,y+0.09,0.075}),0.018,BrassTexture,rim,8);
-        g.stone(door({0.73,0.50,0.078}),0.031,BrassTexture,rim,5,9);
+        if(doorPart!=2)g.stone(door({0.73,0.50,0.078}),0.031,BrassTexture,rim,5,9);
     }else if(id==Seat){
         for(double x:{0.24,0.67})for(double z:{0.25,0.68}){
             const Vec foot=p+Vec{x,0.041,z},peg=p+Vec{0.5+(x-0.5)*0.81,0.403,0.5+(z-0.5)*0.81};
