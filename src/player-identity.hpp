@@ -25,13 +25,23 @@ struct Wardrobe {
         if(slot<0 || slot>=SlotCount || variant<0 || variant>=2)return false;
         unlocked[slot]|=1u<<variant;return equip(slot,variant);
     }
-    int mesh() const {return equipped[Sleeve]+2*equipped[Gloves];}
+    int mesh() const {
+        return (owns(Sleeve,equipped[Sleeve])?equipped[Sleeve]:0)+
+            2*(owns(Gloves,equipped[Gloves])?equipped[Gloves]:0);
+    }
+    bool same(const Wardrobe& other) const {
+        for(int i=0;i<SlotCount;i++)
+            if(unlocked[i]!=other.unlocked[i] || equipped[i]!=other.equipped[i])return false;
+        return true;
+    }
     void write(std::ostream& out) const {
         out<<"wardrobe1 "<<unlocked[0]<<" "<<unlocked[1]<<" "<<equipped[0]<<" "<<equipped[1]<<"\n";
     }
     bool read(std::istream& in){
         unsigned a,b;int c,d;
         if(!(in>>a>>b>>c>>d) || a>3 || b>3)return false;
+        in>>std::ws;
+        if(!in.eof())return false;
         unlocked[0]=(a&3u)|1u;unlocked[1]=(b&3u)|1u;
         equipped[0]=owns(0,c)?c:0;equipped[1]=owns(1,d)?d:0;return true;
     }
@@ -56,7 +66,12 @@ inline bool loadProfile(const std::filesystem::path& path,Wardrobe& state){
 inline bool saveProfile(const std::filesystem::path& path,Wardrobe state){
     if(path.empty())return true;
     Wardrobe previous;
-    if(loadProfile(path,previous))state.inheritUnlocks(previous);
+    if(loadProfile(path,previous)){
+        state.inheritUnlocks(previous);
+        // World autosaves run every seven seconds. Unchanged appearance
+        // must not generate another profile write or replace the file.
+        if(state.same(previous))return true;
+    }
     auto pending=path;pending+=".tmp";
     std::ofstream out(pending);if(!out)return false;
     state.write(out);out.close();if(!out)return false;
