@@ -765,6 +765,9 @@ struct Guard {
     double patrolWait{},routeCooldown{},alertAge{},wanderPhase{};
     int patrolIndex{};
     bool routeActive{};
+    // Runtime-only invitation window.
+    double socialUntil{};
+    bool socialPending{};
     // Runtime-only shoe contacts, never part of world saves. Each foot is
     // locked while it supports weight and released for its next stride.
     std::array<Vec,2> footAnchor{};

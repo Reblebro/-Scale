@@ -997,7 +997,7 @@ void Game::controllerContextAction(){
 }
 void Game::controllerInteractOrAscend(){
     if(!wantsCapture())return;
-    if(level>=0){focus();if(target && furniture(target->id)){key(platform::E);return;}}
+    if(level>=0){focus();if(useGoblinSocial())return;if(target && furniture(target->id)){key(platform::E);return;}}
     key(level>=0?platform::B:platform::E);
 }
 
@@ -1378,6 +1378,7 @@ void Game::key(int key) {
 }
 bool Game::interact(bool directKey){
     focus();
+    if(directKey && useGoblinSocial())return true;
     if(useGoblinChest())return true;
     if(level>=0 && target && furniture(target->id)){
         const int next=alternateFurniture(target->id);
@@ -2801,8 +2802,9 @@ void Game::drawHud(){
             renderer.line(cx-10*s,cy,7*s,1.5*s,white);renderer.line(cx+4*s,cy,7*s,1.5*s,white);
             renderer.line(cx,cy-10*s,1.5*s,7*s,white);renderer.line(cx,cy+4*s,1.5*s,7*s,white);
         }
-        std::string hit;
-        if(gateTarget)hit=materialName(*gateTarget==0?MeadowGate:QuartzGate);
+        std::string hit=goblinSocialPrompt();
+        if(!hit.empty()){}
+        else if(gateTarget)hit=materialName(*gateTarget==0?MeadowGate:QuartzGate);
         else if(deviceTarget){
             const auto d=devices.find(*deviceTarget);
             hit=d!=devices.end()?materialName(d->second.id):
@@ -3528,6 +3530,9 @@ bool Game::save() const {
     out<<"delbert "<<health<<" "<<battery<<" "<<armed<<" "<<(weapon==PulseRifle)<<" "<<weapon<<"\n";
     out<<"riflemods "<<magazineLevel<<" "<<damageLevel<<" "<<autoFireEnabled<<"\n";
     out<<"rifleloaded "<<rifleLoaded<<"\n";
+    out<<"goblinreputation";
+    for(int trust:goblinReputation)out<<" "<<std::clamp(trust,0,100);
+    out<<"\n";
     wardrobe.write(out);
     progression.write(out);
     for(int i=0;i<int(guards.size());i++)if(guards[i].ready){
@@ -3662,6 +3667,11 @@ void Game::load(){
             wardrobe.read(entry);
         }else if(key=="rifleloaded"){
             int loaded;if(entry>>loaded)rifleLoaded=std::clamp(loaded,0,magazineCapacity());
+        }else if(key=="goblinreputation"){
+            auto loaded=goblinReputation;
+            bool valid=true;
+            for(auto& trust:loaded)if(!(entry>>trust) || trust<0 || trust>100){valid=false;break;}
+            if(valid)goblinReputation=loaded;
         }else if(key=="goblin"){
             int index,health,alert,looted;
             Vec point;
@@ -4432,6 +4442,26 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(useGoblinChest() && !guard.looted,"nearby living goblin locks its chest");
     weapon=PulseRifle;armed=true;
     aim(guard.feet+Vec{0,0.8*fortUnit,0});
+    // Exercise the actual interaction path at the same clear, microscopic
+    // encounter used by the ballistic regression. No parser-only substitute.
+    {
+        const auto savedStone=bag[Stone],savedIron=bag[Iron];
+        const bool priorDefending=guard.defending;
+        armed=false;guard.defending=false;
+        bag[Stone]=3*FullBlock;bag[Iron]=0;
+        check(goblinSocialTarget()==guardId(0),"peaceful interaction targets the living guardian");
+        check(useGoblinSocial() && guard.socialPending && bag[Stone]==3*FullBlock && bag[Iron]==0,
+              "first interaction offers trade without charging");
+        check(useGoblinSocial() && !guard.socialPending && bag[Stone]==0 && bag[Iron]==FullBlock,
+              "confirmed goblin exchange credits North-compatible iron");
+        check(useGoblinSocial() && useGoblinSocial() && bag[Iron]==FullBlock,
+              "unfunded repeat cannot duplicate reward");
+        check(goblinReputation[settlement::Territories::faction(0)]==3,
+              "greeting and trade advance bounded faction reputation");
+        bag[Stone]=savedStone;bag[Iron]=savedIron;
+        guard.defending=priorDefending;guard.socialUntil=0.;guard.socialPending=false;
+        armed=true;
+    }
     check(rifleLoaded>=2 && bag[PulseRounds]>=2*FullBlock,"guard encounter has two loaded rounds");
     const auto guardShotStart=shotSequence;
     const auto guardAmmoStart=bag[PulseRounds];
@@ -4819,6 +4849,7 @@ void Game::verifyModern(const std::filesystem::path& data){
         const auto savedPile=loaded.world.ray(pile+Vec{0,1,0},{0,-1,0},0,2);
         check(savedPile && std::abs(savedPile->distance-pileHit->distance)<1e-8 && loaded.bag[Dirt]==bag[Dirt],
               "saved dirt facets and inventory match after restarting");
+        check(loaded.goblinReputation==goblinReputation,"goblin reputation survives real campaign save/reload");
         check(loaded.modernWorld && loaded.world.seed==world.seed && loaded.lootState==lootState &&
             loaded.guards[0].looted && loaded.guards[0].health==0,
             "v0.6.0 reload preserves campaign mode, seed, random state and chest state");
