@@ -1,0 +1,243 @@
+name: Convergence frozen package recovery (no publication)
+on:
+  push:
+    branches: [lifebloom/nexus-convergence-recovery]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: lifebloom-frozen-46820513261
+  cancel-in-progress: false
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5bcf5899ce3d80750b027d9e95916858a7c35260
+          persist-credentials: false
+      - name: Bind source revision to recorded package run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '5bcf5899ce3d80750b027d9e95916858a7c35260'
+          test "$(gh api repos/Reblebro/-Scale/actions/runs/46820513261 --jq .head_sha)" = '5bcf5899ce3d80750b027d9e95916858a7c35260'
+      - uses: actions/download-artifact@v4
+        with:
+          name: lifebloom-linux-candidate
+          path: exact
+          run-id: 46820513261
+          github-token: ${{ github.token }}
+      - name: Verify immutable Linux package bytes
+        shell: bash
+        run: echo '179d0bbfadea9c2a9ec19c97451843d289c49e6075769106b9a1845d904273ce  exact/Scale-v0.8.26-Linux-x64.zip' | sha256sum -c -
+      - name: Verify real Windows updater handoff
+        shell: pwsh
+        run: |
+          python -m unittest tests.test_auto_update_handoff tests.test_windows_preview_channel tests.test_fresh_install_worlds -v
+          if ($LASTEXITCODE -ne 0) { throw 'Updater contracts failed' }
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/updater-windows-handoff-smoke.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Updater native handoff failed' }
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/updater-windows-ascension-smoke.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Ascension updater native smoke failed' }
+      - name: Compile actual Windows package and exercise native models and DirectX
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "exact\Scale-v0.8.26-Linux-x64.zip" -OutputDirectory "release" -Channel stable -RunDirectXValidation
+      - name: Build recovery tool for older Windows installations
+        shell: pwsh
+        run: |
+          python tools/build_continuum_recovery.py --output recovery
+          if ($LASTEXITCODE -ne 0) { throw 'Recovery packaging failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lifebloom-windows-recovery
+          path: recovery/Scale-Continuum-Recovery-Windows.zip
+          if-no-files-found: error
+      - name: Windows package gate
+        shell: pwsh
+        run: |
+          python release_gate.py release/Scale-v0.8.26-Windows-x64.zip --tag v0.8.26 --platform windows
+          if ($LASTEXITCODE -ne 0) { throw 'Windows package gate failed' }
+          Get-FileHash release/Scale-v0.8.26-Windows-x64.zip -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lifebloom-windows-candidate
+          path: release/Scale-v0.8.26-Windows-x64.zip
+          if-no-files-found: error
+  linux-update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5bcf5899ce3d80750b027d9e95916858a7c35260
+          persist-credentials: false
+      - name: Bind source revision to recorded package run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '5bcf5899ce3d80750b027d9e95916858a7c35260'
+          test "$(gh api repos/Reblebro/-Scale/actions/runs/46820513261 --jq .head_sha)" = '5bcf5899ce3d80750b027d9e95916858a7c35260'
+      - uses: actions/download-artifact@v4
+        with:
+          name: lifebloom-linux-candidate
+          path: candidate
+          run-id: 46820513261
+          github-token: ${{ github.token }}
+      - name: Verify immutable Linux package bytes
+        shell: bash
+        run: echo '179d0bbfadea9c2a9ec19c97451843d289c49e6075769106b9a1845d904273ce  candidate/Scale-v0.8.26-Linux-x64.zip' | sha256sum -c -
+      - name: Verify actual v0.8.25 to v0.8.26 stable transaction
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y libsdl2-dev
+          mkdir -p historical
+          gh release download v0.8.25 --pattern 'Scale-v0.8.25-Linux-x64.zip' --dir historical
+          gh api repos/Reblebro/-Scale/releases/tags/v0.8.25 > historical/release.json
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          p=pathlib.Path('candidate/Scale-v0.8.26-Linux-x64.zip')
+          with p.open('rb') as stream:
+              digest=hashlib.file_digest(stream,'sha256').hexdigest()
+          pathlib.Path('candidate/release.json').write_text(json.dumps({'tag_name':'v0.8.26','draft':False,'prerelease':False,'assets':[{'name':p.name,'state':'uploaded','size':p.stat().st_size,'digest':'sha256:'+digest,'browser_download_url':'https://github.com/Reblebro/-Scale/releases/download/v0.8.26/'+p.name}]}))
+          PY
+          python3 tests/lifebloom_shipped_linux.py --old historical/Scale-v0.8.25-Linux-x64.zip --old-metadata historical/release.json --new candidate/Scale-v0.8.26-Linux-x64.zip --new-metadata candidate/release.json
+  windows-update:
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5bcf5899ce3d80750b027d9e95916858a7c35260
+          persist-credentials: false
+      - name: Bind source revision to recorded package run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '5bcf5899ce3d80750b027d9e95916858a7c35260'
+          test "$(gh api repos/Reblebro/-Scale/actions/runs/46820513261 --jq .head_sha)" = '5bcf5899ce3d80750b027d9e95916858a7c35260'
+      - uses: actions/download-artifact@v4
+        with:
+          name: lifebloom-windows-candidate
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: lifebloom-windows-recovery
+          path: candidate
+      - name: Verify actual old stable to new stable package using untouched shipped updater
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force historical | Out-Null
+          gh release download v0.8.25 --pattern 'Scale-v0.8.25-Windows-x64.zip' --dir historical
+          if ($LASTEXITCODE -ne 0) { throw 'Missing historical release' }
+          gh api repos/Reblebro/-Scale/releases/tags/v0.8.25 > historical/v0.8.25.json
+          if ($LASTEXITCODE -ne 0) { throw 'Missing historical metadata' }
+          $zip=Get-Item -LiteralPath candidate/Scale-v0.8.26-Windows-x64.zip
+          $sha=(Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          @{tag_name='v0.8.26';draft=$false;prerelease=$false;assets=@(@{
+            name=$zip.Name;size=$zip.Length;state='uploaded';digest="sha256:$sha";
+            browser_download_url="https://github.com/Reblebro/-Scale/releases/download/v0.8.26/$($zip.Name)"
+          })} | ConvertTo-Json -Depth 5 | Set-Content candidate/v0.8.26.json -Encoding utf8
+          # Ascension fixed the old root detection defect; no expected-failure waiver.
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/stable_immersion_acceptance_windows.ps1 -OldTag v0.8.25 -NewTag v0.8.26 -Mode shipped -OldZip historical/Scale-v0.8.25-Windows-x64.zip -OldMetadata historical/v0.8.25.json -NewZip candidate/Scale-v0.8.26-Windows-x64.zip -NewMetadata candidate/v0.8.26.json
+          if ($LASTEXITCODE -ne 0) { throw 'Untouched Ascension CMD upgrade failed' }
+      - name: Independently test explicit-root historical upgrade route and recovery
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $argsCommon=@('-OldTag','v0.8.25','-NewTag','v0.8.26','-OldZip','historical/Scale-v0.8.25-Windows-x64.zip','-OldMetadata','historical/v0.8.25.json','-NewZip','candidate/Scale-v0.8.26-Windows-x64.zip','-NewMetadata','candidate/v0.8.26.json')
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/stable_immersion_acceptance_windows.ps1 @argsCommon -Mode shipped-explicit-root
+          $explicitExit=$LASTEXITCODE
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/stable_immersion_acceptance_windows.ps1 @argsCommon -Mode recovery -RecoveryBundle candidate/Scale-Continuum-Recovery-Windows.zip
+          $recoveryExit=$LASTEXITCODE
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/stable_immersion_acceptance_windows.ps1 @argsCommon -Mode shipped-native
+          $nativeExit=$LASTEXITCODE
+          if ($explicitExit -ne 0 -or $recoveryExit -ne 0 -or $nativeExit -ne 0) { throw "Historical alternative routes failed: explicit=$explicitExit recovery=$recoveryExit native=$nativeExit" }
+
+  windows-gameplay:
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lifebloom-windows-candidate
+          path: release
+      - name: Native packaged gameplay (isolated Windows profile)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Expand-Archive -LiteralPath release/Scale-v0.8.26-Windows-x64.zip -DestinationPath installed
+          $sandbox=Join-Path $env:RUNNER_TEMP ('lifebloom-play-'+[guid]::NewGuid().ToString('N'))
+          $env:LOCALAPPDATA=Join-Path $sandbox 'local'
+          $env:APPDATA=Join-Path $sandbox 'roaming'
+          $env:TEMP=Join-Path $sandbox 'tmp'
+          $env:TMP=$env:TEMP
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA,$env:APPDATA,$env:TEMP | Out-Null
+          $env:SCALE_DISABLE_UPDATE_CHECKS='1'
+          $env:SDL_AUDIODRIVER='dummy'
+          Push-Location installed
+          try {
+            $exe=(Resolve-Path -LiteralPath '!Scale.exe').Path
+            $proc=Start-Process -FilePath $exe -ArgumentList '--software','--play-test' -PassThru -RedirectStandardOutput "$sandbox/stdout.txt" -RedirectStandardError "$sandbox/stderr.txt"
+            if (-not $proc.WaitForExit(600000)) { $proc.Kill(); throw 'Packaged Windows gameplay timeout' }
+            Get-Content "$sandbox/stdout.txt","$sandbox/stderr.txt"
+            if ($proc.ExitCode -ne 0) { throw "Packaged Windows gameplay exit $($proc.ExitCode)" }
+            $out=Get-Content "$sandbox/stdout.txt" -Raw
+            foreach($marker in @('Immortality: 1000000 gameplay impact events passed.','PASS: real campaign save/load retains explicit Air, same-tier and mixed-tier building intent during settlement regeneration.','PASS: Lifebloom native campaign progression migration and replay protection.')){
+                if(-not $out.Contains($marker)){throw "Missing packaged gameplay witness: $marker"}
+            }
+          } finally { Pop-Location }
+  linux-weapon:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5bcf5899ce3d80750b027d9e95916858a7c35260
+          persist-credentials: false
+      - name: Bind source revision to recorded package run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '5bcf5899ce3d80750b027d9e95916858a7c35260'
+          test "$(gh api repos/Reblebro/-Scale/actions/runs/46820513261 --jq .head_sha)" = '5bcf5899ce3d80750b027d9e95916858a7c35260'
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+      - uses: actions/download-artifact@v4
+        with:
+          name: lifebloom-linux-candidate
+          path: release
+          run-id: 46820513261
+          github-token: ${{ github.token }}
+      - run: |
+          set -euo pipefail
+          echo '179d0bbfadea9c2a9ec19c97451843d289c49e6075769106b9a1845d904273ce  release/Scale-v0.8.26-Linux-x64.zip' | sha256sum -c -
+          unzip -q release/Scale-v0.8.26-Linux-x64.zip -d installed
+          mkdir -p witness
+      - name: Native weapon clearance and visual evidence on exact candidate
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/rifle-art-smoke.cpp src/render.cpp src/world.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/rifle-art
+          (cd installed && LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy xvfb-run -a /tmp/rifle-art "$GITHUB_WORKSPACE/witness") | tee witness/native-weapon.txt
+          for label in before after recoil; do test "$(find witness -name "$label-*.ppm" | wc -l)" -eq 6; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frozen-linux-weapon-witness
+          path: witness/
