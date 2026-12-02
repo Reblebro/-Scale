@@ -4448,6 +4448,10 @@ void Game::verifyModern(const std::filesystem::path& data){
         change("witnesshealth 1800\n","witnesshealth -2147483648\n");
         change("witnesshpv2 1800\n","witnesshpv2 0\n");
         change("witnessrespawn 0\n","witnessrespawn 60\n");
+        // Actual pre-Lifebloom saves omit the additive progression record.
+        const auto progressLine=legacy.find("lifebloom_progress ");
+        check(progressLine!=std::string::npos,"new progression record exists in native save");
+        legacy.erase(progressLine,legacy.find('\n',progressLine)-progressLine+1);
         std::ofstream output(path,std::ios::trunc);
         output<<legacy;output.close();
         check(bool(output),"historical dead campaign fixture written");
@@ -4464,6 +4468,10 @@ void Game::verifyModern(const std::filesystem::path& data){
         check(loaded.modernWorld && loaded.world.seed==world.seed && loaded.lootState==lootState &&
             loaded.guards[0].looted && loaded.guards[0].health==0,
             "v0.6.0 reload preserves campaign mode, seed, random state and chest state");
+        check(loaded.progression.balance()==0 && loaded.progression.completedWave(0,0)==0,
+              "pre-Lifebloom campaign migrates without inventing rewards");
+        check(loaded.progression.claimWave(0,0,1,17) && loaded.progression.spend(3),
+              "shared economy records a realm reward and trade debit");
         loaded.saveFile=path;
         check(loaded.save(),"legacy mortality campaign migration saves");
         loaded.readOnly();
@@ -4475,6 +4483,14 @@ void Game::verifyModern(const std::filesystem::path& data){
               contents.find("witnesshpv2 0\n")==std::string::npos,
               "legacy mortality is normalized while preserving campaign contents");
         std::cout<<"PASS: actual dead legacy campaign migrates without losing terrain, inventory or chest state.\n";
+    }
+    {
+        Game loaded(renderer,data,path);
+        loaded.readOnly();
+        check(loaded.progression.balance()==14 && loaded.progression.completedWave(0,0)==1 &&
+              !loaded.progression.claimWave(0,0,1,17),
+              "real campaign reload preserves shared currency and rejects duplicate wave reward");
+        std::cout<<"PASS: Lifebloom native campaign progression migration and replay protection.\n";
     }
     std::filesystem::remove(path);
     std::cout<<"Verified v0.6.0 starter gear, discrete scale, edited slopes, hidden routes, goblin chests, witness gravity and crouch, and campaign saves.\n";
