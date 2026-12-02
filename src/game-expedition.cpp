@@ -98,8 +98,9 @@ void Game::updateExpedition(double dt){
             if(!wave.active){area.defeated.set();message("Survival waves: prepare for the first horde");}
         }
         if(wave.active && area.defeated.all()){
-            const int cleared=wave.finish();
-            if(cleared){
+            const auto completion=revenant::settle(wave,progression,family,level);
+            const int cleared=completion.wave;
+            if(completion.state==revenant::Settlement::Paid){
                 const auto reward=revenant::rewardFor(cleared);
                 const auto grant=[&](int item,int count){
                     bag[item]=std::min(std::int64_t(999999)*FullBlock,bag[item]+std::int64_t(count)*FullBlock);
@@ -108,8 +109,18 @@ void Game::updateExpedition(double dt){
                 grant(Iron,reward.iron);grant(Copper,reward.copper);grant(Quartz,reward.quartz);
                 grant(PulseRounds,reward.rounds);grant(PulseCrystal,reward.crystals);
                 if(cleared==3 && !bag[PowerPack])grant(PowerPack,1);
-                message("Wave "+std::to_string(cleared)+" cleared | building supplies, trade metals and rounds");
-            }else message("No player kills: no reward. Horde will return.");
+                message("Wave "+std::to_string(cleared)+" cleared | +"+std::to_string(completion.credits)+" credits and supplies");
+            }else if(completion.state==revenant::Settlement::NoReward){
+                message("No player kills: no reward. Horde will return.");
+            }else if(completion.state==revenant::Settlement::AlreadyPaid){
+                message("Wave reward already received");
+            }else if(completion.state==revenant::Settlement::Pending){
+                if(status!="Wallet full: spend credits to receive wave rewards")
+                    message("Wallet full: spend credits to receive wave rewards");
+            }else{
+                if(status!="Wave receipt mismatch: rewards paused")
+                    message("Wave receipt mismatch: rewards paused");
+            }
         }else if(wave.tick(dt)){
             area.beginWave(room,floorCell(innerFeet));
             if(wave.active && !area.defeated.all())message("Zombie wave "+std::to_string(wave.number)+" incoming");
