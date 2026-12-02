@@ -73,6 +73,13 @@ struct Node {
     MatterVolume amount{};
     std::vector<std::pair<int,std::unique_ptr<Node>>> branches;
     Node(int id,MatterVolume capacity):fill(id),amount(id?capacity:0) {}
+    // Dense nodes occur in construction and detailed terrain. Sparse nodes
+    // keep their compact vector; dense ones get a 64-byte index preserving
+    // original insertion order, representative material and geometry.
+    std::unique_ptr<std::array<std::uint8_t,64>> branchIndex;
+    Node& addBranch(int index,std::unique_ptr<Node> node);
+    void eraseBranch(int index);
+    void clearBranches();
     Node* branch(int index);
     const Node* branch(int index) const;
     int representative() const;
