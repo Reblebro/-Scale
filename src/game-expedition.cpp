@@ -88,6 +88,32 @@ void Game::updateExpedition(double dt){
     if(level<0 || !wantsCapture() || !combatEnabled)return;
     auto& room=layer(family,level);
     auto& area=wildlife(family,level);
+    // Peaceful village is excluded; existing legacy test worlds retain their
+    // original encounter behavior. Old partial clears retain their remaining foes.
+    if(modernWorld && level!=expedition::Village){
+        auto& wave=area.wave;
+        if(!wave.enabled){
+            wave.enable(area.defeated.any() && !area.defeated.all());
+            if(!wave.active){area.defeated.set();message("Survival waves: prepare for the first horde");}
+        }
+        if(wave.active && area.defeated.all()){
+            const int cleared=wave.finish();
+            if(cleared){
+                const auto reward=revenant::rewardFor(cleared);
+                const auto grant=[&](int item,int count){
+                    bag[item]=std::min(std::int64_t(999999)*FullBlock,bag[item]+std::int64_t(count)*FullBlock);
+                };
+                grant(Timber,reward.timber);grant(Stone,reward.stone);
+                grant(Iron,reward.iron);grant(Copper,reward.copper);grant(Quartz,reward.quartz);
+                grant(PulseRounds,reward.rounds);grant(PulseCrystal,reward.crystals);
+                if(cleared==3 && !bag[PowerPack])grant(PowerPack,1);
+                message("Wave "+std::to_string(cleared)+" cleared | building supplies, trade metals and rounds");
+            }else message("No player kills: no reward. Horde will return.");
+        }else if(wave.tick(dt)){
+            area.beginWave(room,floorCell(innerFeet));
+            if(wave.active && !area.defeated.all())message("Zombie wave "+std::to_string(wave.number)+" incoming");
+        }
+    }
     const bool predator=modernWorld && witness.active && witness.family==family && witness.level==level && witness.scale>=.5;
     if(level==expedition::Village)for(int id=0;id<int(area.elves.size());id++){
         auto& elf=area.elves[id];
@@ -173,7 +199,7 @@ void Game::fire(){
     const int damage=85+25*damageLevel;
     if(level>=0 && wildlife(family,level).hit(eye,ray,guardStop,stop,damage)){
         surface=pulsefx::Impact::Creature;hitNormal=ray*-1;
-        message("Crawler down");
+        message(modernWorld && level!=expedition::Village?"Zombie hit":"Crawler down");
     }
     else if(guardID>=0 && guardStop<obstacle){
         surface=pulsefx::Impact::Creature;hitNormal=ray*-1;
