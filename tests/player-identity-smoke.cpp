@@ -1,0 +1,44 @@
+#include "../src/player-identity.hpp"
+#include <cassert>
+#include <iostream>
+#include <limits>
+#include <sstream>
+int main(int argc,char** argv){
+    assert(argc==2);
+    using namespace identity;
+    Wardrobe w;
+    assert(w.mesh()==0 && !w.equip(Sleeve,1));
+    assert(!w.unlock(-1,1) && !w.unlock(Gloves,2));
+    assert(w.unlock(Sleeve,1) && w.mesh()==1);
+    assert(w.unlock(Gloves,1) && w.mesh()==3);
+    assert(w.equip(Sleeve,0) && w.mesh()==2);
+    std::ostringstream out;w.write(out);
+    std::istringstream in(out.str());std::string key;in>>key;
+    Wardrobe restored;assert(key=="wardrobe1" && restored.read(in));
+    assert(restored.mesh()==2 && restored.owns(Sleeve,1));
+    std::istringstream malformed("4294967295 1 0 0");
+    assert(!restored.read(malformed) && restored.mesh()==2);
+    std::istringstream invalid("1 1 1 7");
+    assert(restored.read(invalid) && restored.mesh()==0);
+    const std::filesystem::path root=argv[1];
+    std::filesystem::create_directories(root/"worlds"/"world-1");
+    auto a=profile(root/"world.save");
+    auto b=profile(root/"worlds"/"world-1"/"world.save");
+    assert(a==b && profile({}).empty() && profile(root/"custom.save").empty());
+    assert(saveProfile(a,w));
+    Wardrobe other;assert(loadProfile(b,other));
+    assert(other.mesh()==2 && other.owns(Sleeve,1) && other.owns(Gloves,1));
+    assert(other.equip(Gloves,0) && saveProfile(b,other));
+    Wardrobe reopened;assert(loadProfile(a,reopened) && reopened.mesh()==0);
+    assert(reopened.owns(Gloves,1) && reopened.owns(Sleeve,1));
+    constexpr std::int64_t cap=999999;
+    std::int64_t timber=20000,copper=0;
+    for(int i=0;i<1000;i++)assert(exchange(timber,copper,20,1,cap));
+    assert(timber==0 && copper==1000);
+    assert(!exchange(timber,copper,20,1,cap) && copper==1000);
+    timber=20;copper=cap;
+    assert(!exchange(timber,copper,20,1,cap) && timber==20 && copper==cap);
+    assert(!exchange(timber,timber,1,1,cap) && timber==20);
+    assert(!exchange(timber,copper,0,1,cap));
+    std::cout<<"PASS wardrobe slots, invalid saves, cross-world profile, 1000 resource exchanges, insufficient stock and inventory cap\n";
+}
