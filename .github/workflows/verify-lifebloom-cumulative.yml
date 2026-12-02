@@ -211,9 +211,12 @@ jobs:
           Push-Location installed
           try {
             $exe=(Resolve-Path -LiteralPath '!Scale.exe').Path
-            $proc=Start-Process -FilePath $exe -ArgumentList '--software','--play-test' -PassThru -RedirectStandardOutput "$sandbox/stdout.txt" -RedirectStandardError "$sandbox/stderr.txt"
-            if (-not $proc.WaitForExit(600000)) { $proc.Kill(); throw 'Packaged Windows gameplay timeout' }
+            # --software is Linux-only; on Windows it throws before headless mode is selected.
+            $proc=Start-Process -FilePath $exe -WorkingDirectory (Get-Location).Path -ArgumentList '--windowed','--play-test' -PassThru -RedirectStandardOutput "$sandbox/stdout.txt" -RedirectStandardError "$sandbox/stderr.txt"
+            $finished=$proc.WaitForExit(600000)
+            if (-not $finished) { $proc.Kill(); $proc.WaitForExit() }
             Get-Content "$sandbox/stdout.txt","$sandbox/stderr.txt"
+            if (-not $finished) { throw 'Packaged Windows gameplay timeout' }
             if ($proc.ExitCode -ne 0) { throw "Packaged Windows gameplay exit $($proc.ExitCode)" }
             $out=Get-Content "$sandbox/stdout.txt" -Raw
             foreach($marker in @('Immortality: 1000000 gameplay impact events passed.','PASS: real campaign save/load retains explicit Air, same-tier and mixed-tier building intent during settlement regeneration.','PASS: Lifebloom native campaign progression migration and replay protection.','PASS: Revenant actual gameplay payout, capacity retry, interrupted encounters and receipt replay.')){

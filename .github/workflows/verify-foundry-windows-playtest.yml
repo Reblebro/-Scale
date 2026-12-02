@@ -1,0 +1,51 @@
+name: Foundry frozen Windows packaged gameplay (no publication)
+on:
+  push:
+    branches: [lifebloom/w11-windows-playtest]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  gameplay:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lifebloom-windows-candidate
+          path: release
+          run-id: 46984709389
+          github-token: ${{ github.token }}
+      - name: Verify frozen archive identity
+        shell: pwsh
+        run: |
+          $sha=(Get-FileHash -LiteralPath release/Scale-v0.8.26-Windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sha -cne 'bbc0e194ee76738dbdcb8be58692b3f37565832a47e951dcca7f3bc74f282883') { throw 'Frozen Windows package mismatch' }
+      - name: Native packaged gameplay (isolated Windows profile)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Expand-Archive -LiteralPath release/Scale-v0.8.26-Windows-x64.zip -DestinationPath installed
+          $sandbox=Join-Path $env:RUNNER_TEMP ('lifebloom-play-'+[guid]::NewGuid().ToString('N'))
+          $env:LOCALAPPDATA=Join-Path $sandbox 'local'
+          $env:APPDATA=Join-Path $sandbox 'roaming'
+          $env:TEMP=Join-Path $sandbox 'tmp'
+          $env:TMP=$env:TEMP
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA,$env:APPDATA,$env:TEMP | Out-Null
+          $env:SCALE_DISABLE_UPDATE_CHECKS='1'
+          $env:SDL_AUDIODRIVER='dummy'
+          Push-Location installed
+          try {
+            $exe=(Resolve-Path -LiteralPath '!Scale.exe').Path
+            # --software is Linux-only; on Windows it throws before headless mode is selected.
+            $proc=Start-Process -FilePath $exe -WorkingDirectory (Get-Location).Path -ArgumentList '--windowed','--play-test' -PassThru -RedirectStandardOutput "$sandbox/stdout.txt" -RedirectStandardError "$sandbox/stderr.txt"
+            $finished=$proc.WaitForExit(600000)
+            if (-not $finished) { $proc.Kill(); $proc.WaitForExit() }
+            Get-Content "$sandbox/stdout.txt","$sandbox/stderr.txt"
+            if (-not $finished) { throw 'Packaged Windows gameplay timeout' }
+            if ($proc.ExitCode -ne 0) { throw "Packaged Windows gameplay exit $($proc.ExitCode)" }
+            $out=Get-Content "$sandbox/stdout.txt" -Raw
+            foreach($marker in @('Immortality: 1000000 gameplay impact events passed.','PASS: real campaign save/load retains explicit Air, same-tier and mixed-tier building intent during settlement regeneration.','PASS: Lifebloom native campaign progression migration and replay protection.')){
+                if(-not $out.Contains($marker)){throw "Missing packaged gameplay witness: $marker"}
+            }
+          } finally { Pop-Location }
