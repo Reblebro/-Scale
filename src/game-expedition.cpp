@@ -4,6 +4,7 @@
 #include "atmosphere.hpp"
 #include "natural-world.hpp"
 #include "rifle-art.hpp"
+#include "weapon-pose.hpp"
 
 namespace {
 constexpr double Reach=25;
@@ -315,7 +316,7 @@ void Game::drawExpedition(const View& view,double aspect){
 }
 
 void Game::drawWeapon(){
-    const auto eye=camera(),dir=viewDirection(yaw,pitch),right=unit(cross(dir,{0,1,0})),up=cross(right,dir);
+    const auto eye=camera();
     const int quality=renderer.graphics().weaponFX;
     const int wakeCount=pulsefx::trailSamples(quality,2);
     const int debrisCount=pulsefx::fragmentCount(quality,2);
@@ -418,19 +419,13 @@ void Game::drawWeapon(){
     }
     if(!armed)return;
     const double size=level>=0?innerSize():body();
-    const double shake=0.018*weaponSway;
-    const Vec offset=dir*(rifleart::Forward-recoil*.085)
-        +right*((aiming?0.0:rifleart::Side)+std::sin(walkCycle)*shake)
-        -up*((aiming?rifleart::AimDrop:rifleart::Drop)+std::cos(walkCycle)*shake-recoil*.022);
-    const double rotation=Pi-yaw+(!aiming?rifleart::HipTurn:0.0);
-    // Depth-test the rifle so the many layered surfaces actually occlude
-    // one another, instead of drawing later panels over nearer metal.
+    const double nearPlane=level>=0?.025*size:std::max(2e-7,.034*size);
+    const auto pose=weaponpose::make(eye,yaw,pitch,size,nearPlane,
+                                    aiming,recoil,weaponSway,walkCycle);
+    // All first-person layers share one camera-relative transform.
     renderer.overlay(false);
-    const Vec at=eye+offset*size;
-    // Renderer rotates local +Z toward -Y for positive pitch. Reverse it
-    // here so the barrel stays parallel to the real firing direction.
-    const double tilt=-pitch-recoil*.06;
-    const double modelScale=rifleart::Scale*size;
+    const auto at=pose.origin;
+    const double modelScale=pose.scale,rotation=pose.heading,tilt=pose.incline;
     renderer.draw(rifle,at,modelScale,rotation,nullptr,0.68f,0,0,false,tilt);
     {
         renderer.draw(sightModel,at,modelScale,rotation,nullptr,0.68f,0,0,false,tilt);
@@ -441,10 +436,10 @@ void Game::drawWeapon(){
             bag[PowerPack] && battery>0?1.0f:0.4f,0,0,false,tilt);
     }
     if(recoil>0.77){
-        const Vec muzzle=Vec{std::sin(rotation)*std::cos(tilt),-std::sin(tilt),std::cos(rotation)*std::cos(tilt)}*(1.18*modelScale);
+        const Vec muzzle=pose.point({0,0,1.18});
         const double power=pulsefx::clamp01((recoil-.81)/.19);
         // Very brief asymmetric discharge; no long-lived neon bloom.
-        if(power>0)renderer.draw(pulseMuzzle,at+muzzle,(.38+.12*power)*size,
+        if(power>0)renderer.draw(pulseMuzzle,muzzle,(.38+.12*power)*size,
             rotation,nullptr,float(1.45*power),0,0,false,tilt);
     }
     renderer.overlay(false);
