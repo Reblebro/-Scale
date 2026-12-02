@@ -4,6 +4,7 @@
 #include <cstring>
 #include <unordered_map>
 #include <chrono>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include "witness-horror.hpp"
@@ -19,6 +20,37 @@ void footing(World& world,Cell bottom,int limit=96){
         if(world.sample(FineDepth,cell).solid())break;
         world.apply({FineDepth,cell,Stone,{},true},false);
     }
+}
+// Three immutable templates, shared by every faction and region. No World,
+// collision state, OpenGL object or player edits cross the worker boundary.
+using Blueprints=std::array<std::vector<std::uint8_t>,3>;
+std::shared_future<Blueprints>& blueprintFuture(){
+    static auto future=std::async(std::launch::async,[]{
+        Blueprints result;
+        for(int district=0;district<3;++district){
+            const int w=district==0?Fortress::width:Territories::outpostWidth;
+            const int d=district==0?Fortress::depth:Territories::outpostDepth;
+            const int h=district==0?Fortress::height:Territories::outpostHeight;
+            auto& cells=result[district];cells.reserve(std::size_t(w)*d*h);
+            for(int z=0;z<d;++z)for(int x=0;x<w;++x)for(int y=0;y<h;++y)
+                cells.push_back(std::uint8_t(district==0?Fortress::material(x,y,z):
+                    Territories::villageMaterial(district,x,y,z)));
+        }
+        return result;
+    }).share();
+    return future;
+}
+const Blueprints* readyBlueprints(){
+    auto& f=blueprintFuture();
+    if(f.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return nullptr;
+    try{return &f.get();}catch(...){return nullptr;} // exact synchronous fallback
+}
+int blueprintMaterial(const Blueprints* plans,int district,int x,int y,int z){
+    if(y<0)return Stone;
+    if(!plans)return district==0?Fortress::material(x,y,z):Territories::villageMaterial(district,x,y,z);
+    const int w=district==0?Fortress::width:Territories::outpostWidth;
+    const int h=district==0?Fortress::height:Territories::outpostHeight;
+    return (*plans)[district][(std::size_t(z)*w+x)*h+y];
 }
 int roadPaving(int step,int lane){
     // Packed-earth center with irregular cobbled shoulders, rather than a
@@ -49,6 +81,9 @@ void Fortress::install(World& world,std::uint64_t seed){
     }
     (void)built;
 }
+void Territories::prepareBlueprints(){
+    (void)blueprintFuture();
+}
 void Territories::installVillage(World& world,std::uint64_t seed,int village,Vec focus){
     if(village<0 || village>=VillageCount)return;
     const int n=subdivisions(FineDepth);
@@ -58,8 +93,9 @@ void Territories::installVillage(World& world,std::uint64_t seed,int village,Vec
     const int w=major?Fortress::width:outpostWidth;
     const int d=major?Fortress::depth:outpostDepth;
     const int h=major?Fortress::height:outpostHeight;
+    const auto* plans=readyBlueprints();
     for(int z=0;z<d;z++)for(int x=0;x<w;x++)for(int y=-4;y<h;y++){
-        const int material=y<0?Stone:major?Fortress::material(x,y,z):villageMaterial(village,x,y,z);
+        const int material=blueprintMaterial(plans,district(village),x,y,z);
         const Cell pos=start+Cell{x,y,z};
         if(y==-4)footing(world,pos-Cell{0,1,0});
         if(world.sample(FineDepth,pos).id!=material ||
@@ -99,6 +135,7 @@ bool Territories::installVillageSlice(World& world,std::uint64_t seed,int villag
     constexpr std::size_t phases=98;
     const std::size_t total=std::size_t(d)*w*rows*phases;
     ConstructionBudget budget(maxCells);
+    const auto* plans=readyBlueprints();
     while(cursor<total && budget.hasCapacity()){
         const std::size_t sample=cursor/phases,phase=cursor%phases;
         const int y=int(sample%rows)-4;
@@ -117,8 +154,7 @@ bool Territories::installVillageSlice(World& world,std::uint64_t seed,int villag
                 ++cursor;
             }
         }else if(phase==96){
-            const int material=y<0?Stone:major?Fortress::material(x,y,z):
-                               villageMaterial(village,x,y,z);
+            const int material=blueprintMaterial(plans,district(village),x,y,z);
             const bool needed=world.sample(FineDepth,pos).id!=material ||
                 (material!=Air && !world.architectural({pos,FineDepth,material}));
             if(needed)world.apply({FineDepth,pos,material,{},material!=Air},false);
@@ -144,7 +180,8 @@ bool Territories::installRoadSlice(World& world,std::uint64_t seed,int village,V
     const std::size_t total=std::size_t(steps+1)*5*phases;
     ConstructionBudget budget(maxCells);
     struct StepCache {std::uint64_t seed=0;int village=-1,step=-1;Vec focus{},point{},side{};bool valid=false;};
-    static thread_local StepCache cache;
+    static thread_local std::array<StepCache,VillageCount> caches{};
+    auto& cache=caches[village];
     while(cursor<total && budget.hasCapacity()){
         const std::size_t sample=cursor/phases,phase=cursor%phases;
         const int step=int(sample/5),width=int(sample%5)-2;

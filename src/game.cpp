@@ -1325,6 +1325,7 @@ void Game::updateLesson() {
     if(lesson==0 && has(Timber,2) && has(Stone,3))lesson=1;
 }
 void Game::frameDuration(double elapsed){
+    horizon::profile.recordFrame(elapsed);
     if(elapsed>0 && elapsed<0.5)
         frameSeconds=std::lerp(frameSeconds>0?frameSeconds:elapsed,elapsed,1-std::exp(-elapsed*4));
 }
@@ -1476,6 +1477,7 @@ const std::vector<Vec>& Game::cachedTrail(Cell tile){
 }
 
 void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
+    horizon::Scope timing(horizon::TerrainMesh);
     Geometry near,far,exact,contours,trees,leafSprigs,groundCover,trailPosts,trailFlames;
     const Cell origin{chunk.x*32,0,chunk.z*32};
     const bool forestMesh=modernWorld && world.seed && world.sculptedTerrain;
@@ -1739,6 +1741,7 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
 }
 
 void Game::finerMesh(const World& matter,DetailMesh& mesh,Bounds area,int level,std::uint64_t revision){
+    horizon::Scope timing(horizon::DetailMesh);
     Geometry geometry;
     const double size=1.0/subdivisions(level);
     const int division=subdivisions(level);

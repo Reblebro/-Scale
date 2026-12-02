@@ -83,7 +83,7 @@ struct Fortress {
     static constexpr int floorY=0;
     static constexpr double cell=1.0/subdivisions(FineDepth);
     static constexpr double x0=14.5,z0=2.5;
-    static Vec origin(std::uint64_t seed){
+    static Vec uncachedOrigin(std::uint64_t seed){
         // The streaming surface is a pair of triangles over sampled corner
         // elevations, not the continuous height function between corners.
         // Match its float-quantized vertex heights exactly, then take the
@@ -100,6 +100,16 @@ struct Fortress {
         // Two leaves of clearance plus a four-leaf foundation, so neither
         // triangulation rounding nor minute slopes can bury the gateway.
         return {x0,std::ceil(high/cell+2.)*cell,z0};
+    }
+    static Vec origin(std::uint64_t seed){
+#ifdef SCALE_HORIZON_UNCACHED
+        return uncachedOrigin(seed);
+#else
+        struct Entry {std::uint64_t seed{};Vec point{};bool valid=false;};
+        static thread_local Entry cache;
+        if(!cache.valid || cache.seed!=seed)cache={seed,uncachedOrigin(seed),true};
+        return cache.point;
+#endif
     }
     static Vec point(double x,double y,double z,std::uint64_t seed){
         return origin(seed)+Vec{x*cell,y*cell,z*cell};
@@ -380,12 +390,26 @@ struct Territories {
     static bool localRegion(Vec focus){return focus.x<1e90;}
     static double terrainY(double x,double z,std::uint64_t seed){
         const int ix=int(std::floor(x)),iz=int(std::floor(z));
-        TerrainRoof roof;
-        roof.elevation={{float(natural::surfaceHeight(ix,iz,seed)),
+        const auto build=[&](){
+            TerrainRoof roof;
+            roof.elevation={{float(natural::surfaceHeight(ix,iz,seed)),
             float(natural::surfaceHeight(ix+1,iz,seed)),
             float(natural::surfaceHeight(ix+1,iz+1,seed)),
             float(natural::surfaceHeight(ix,iz+1,seed))}};
-        return roof.height(x-ix,z-iz);
+            return roof;
+        };
+#ifdef SCALE_HORIZON_UNCACHED
+        return build().height(x-ix,z-iz);
+#else
+        // A whole miniature district often lies in one metre-scale roof.
+        // Reuse exact float-quantized samples; never cache mutable world data.
+        struct Entry {std::uint64_t seed{};int x{},z{};TerrainRoof roof{};bool valid=false;};
+        static thread_local std::array<Entry,64> cache{};
+        const auto slot=CellHash{}({ix,0,iz})%cache.size();
+        auto& e=cache[slot];
+        if(!e.valid || e.seed!=seed || e.x!=ix || e.z!=iz)e={seed,ix,iz,build(),true};
+        return e.roof.height(x-ix,z-iz);
+#endif
     }
     static Vec elevated(Vec xz,std::uint64_t seed,int footprintWidth=Fortress::width,
                         int footprintDepth=Fortress::depth){
@@ -486,7 +510,7 @@ struct Territories {
         // bury the uphill curtain wall even if the origin itself was clear.
         return elevated(xz,seed,Fortress::width,Fortress::depth);
     }
-    static Vec origin(int village,std::uint64_t seed,Vec focus=NoFocus){
+    static Vec uncachedOrigin(int village,std::uint64_t seed,Vec focus=NoFocus){
         if(localRegion(focus)){
             const auto capitalPoint=capital(faction(village),seed,focus);
             // Compact linked camps. A visitor can walk between allied sites.
@@ -502,6 +526,28 @@ struct Territories {
         const Vec xz=capital(faction(village),seed)+offsets[district(village)]*Fortress::cell;
         return district(village)==0?xz:
                elevated(xz,seed,outpostWidth,outpostDepth);
+    }
+    static Vec origin(int village,std::uint64_t seed,Vec focus=NoFocus){
+#ifdef SCALE_HORIZON_UNCACHED
+        return uncachedOrigin(village,seed,focus);
+#else
+        // One keyed layout per thread, not one cache entry that thrashes
+        // when guards patrol across neighboring villages.
+        struct Layout {std::uint64_t seed{};Vec focus{};bool valid=false;
+            std::array<Vec,VillageCount> positions{};
+            std::array<bool,VillageCount> ready{};};
+        static thread_local Layout layout;
+        if(village<0 || village>=VillageCount)return uncachedOrigin(village,seed,focus);
+        if(!layout.valid || layout.seed!=seed || layout.focus.x!=focus.x ||
+           layout.focus.y!=focus.y || layout.focus.z!=focus.z){
+            layout.seed=seed;layout.focus=focus;layout.valid=true;layout.ready.fill(false);
+        }
+        if(!layout.ready[village]){
+            layout.positions[village]=uncachedOrigin(village,seed,focus);
+            layout.ready[village]=true;
+        }
+        return layout.positions[village];
+#endif
     }
     static Vec point(int village,double x,double y,double z,std::uint64_t seed,Vec focus=NoFocus){
         return origin(village,seed,focus)+Vec{x,y,z}*Fortress::cell;
@@ -688,6 +734,7 @@ struct Territories {
             near(candidate,i,seed,80,focus))return false;
         return true;
     }
+    static void prepareBlueprints(); // nonblocking immutable CPU work
     static void install(World& world,std::uint64_t seed,Vec focus=NoFocus);
     static void installVillage(World& world,std::uint64_t seed,int village,Vec focus=NoFocus);
     static void installRoad(World& world,std::uint64_t seed,int village,Vec focus=NoFocus);
