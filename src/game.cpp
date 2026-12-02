@@ -410,18 +410,14 @@ void Game::movement(double dt,const Motion& controls) {
         previousJump,grounded,vertical,[&](Vec p,double hull,int axis,double distance){
             return sweepField(p,hull,axis,distance);
         });
-    if(!grounded || flying){footstepDistance=0;return;}
     const double actual=std::hypot(feet.x-beforeStep.x,feet.z-beforeStep.z);
-    if(actual<=1e-5)return;
-    const double interval=scale*(controls.crouch?.95:controls.brisk?.58:.74);
-    footstepDistance+=actual;
-    if(footstepDistance>=interval){
-        footstepDistance=std::fmod(footstepDistance,interval);
-        const int level=std::clamp(precision,0,FineDepth);
-        const double subdivision=subdivisions(level);
-        const Vec under=feet-Vec{0,std::max(0.000001,scale*.06),0};
-        const int material=world.sample(level,floorCell(under*subdivision)).id;
-        footstepSound(material,controls.crouch?.44:controls.brisk?.85:.64,++footstepAlternation);
+    if(footstepGait.advance(actual,scale,dt,grounded&&!flying,controls.crouch,controls.brisk)){
+        const int tier=std::clamp(precision,0,FineDepth);
+        const double subdivision=subdivisions(tier);
+        const int material=resonance::contactMaterial(feet,scale,[&](Vec at){
+            return world.sample(tier,floorCell(at*subdivision));
+        });
+        footstepSound(material,controls.crouch?.44:controls.brisk?.85:.64,++footstepAlternation,scale);
     }
 }
 
@@ -1342,7 +1338,7 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
     statusTime=std::max(0.0,statusTime-dt);
     if(portalZoom && (!ownsWeapon() || (level<0?entrance()<0:length(innerFeet-micro::Descent)>3.1)))
         portalZoom=false;
-    if(!wantsCapture())smoothInput={};
+    if(!wantsCapture()){smoothInput={};footstepGait.reset();}
     if(!paused){
         if(wantsCapture()){
             const int steps=std::max(1,int(std::ceil(dt*60)));
@@ -5572,18 +5568,14 @@ void Game::moveMicro(double dt,const Motion& controls){
         previousJump,grounded,vertical,[&](Vec p,double hull,int axis,double distance){
             return region.sweep(p,hull,axis,distance,hullHeight());
         });
-    if(!grounded || flying)footstepDistance=0;
-    else {
-        const double actual=std::hypot(innerFeet.x-beforeStep.x,innerFeet.z-beforeStep.z);
-        const double interval=size*(controls.crouch?.95:controls.brisk?.58:.74);
-        footstepDistance+=actual;
-        if(footstepDistance>=interval){
-            footstepDistance=std::fmod(footstepDistance,interval);
-            const int detail=std::clamp(realmTier(),0,FineDepth);
-            const Vec under=innerFeet-Vec{0,std::max(0.000001,size*.06),0};
-            const int material=region.blocks().sample(detail,floorCell(under*double(subdivisions(detail)))).id;
-            footstepSound(material,controls.crouch?.44:controls.brisk?.85:.64,++footstepAlternation);
-        }
+    const double actual=std::hypot(innerFeet.x-beforeStep.x,innerFeet.z-beforeStep.z);
+    if(footstepGait.advance(actual,size,dt,grounded&&!flying,controls.crouch,controls.brisk)){
+        const int detail=std::clamp(realmTier(),0,FineDepth);
+        const double subdivision=subdivisions(detail);
+        const int material=resonance::contactMaterial(innerFeet,size,[&](Vec at){
+            return region.blocks().sample(detail,floorCell(at*subdivision));
+        });
+        footstepSound(material,controls.crouch?.44:controls.brisk?.85:.64,++footstepAlternation,size);
     }
     descend(false);
 }

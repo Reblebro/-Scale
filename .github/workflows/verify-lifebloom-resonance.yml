@@ -1,0 +1,21 @@
+name: Lifebloom Resonance native smoke
+on:
+  push:
+    branches: [lifebloom/worker-7-resonance]
+permissions:
+  contents: read
+jobs:
+  resonance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native contact and timing smoke
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Isrc tests/resonance-smoke.cpp -o /tmp/resonance
+          /tmp/resonance
+      - name: Compile production audio and movement integration
+        run: |
+          c++ -std=c++20 -pthread -Wall -Wextra -Wpedantic -fsyntax-only src/atmosphere.cpp src/game.cpp src/game-expedition.cpp
