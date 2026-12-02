@@ -21,7 +21,7 @@
   "boundary": "Use isolated branches based on published baseline or integration head when explicitly depending on shared API. Avoid rewriting others' save keys, bag IDs or Game methods. Report commit, changed paths, tests, actual gameplay evidence and conflicts. Do not release from worker branches.",
   "economy": "Single campaign-local balance with realm receipt high-water marks; no duplicate balances. Legacy campaign starts with 0 credits. Account-wide wardrobe must not store or duplicate campaign currency. Use transaction checks before transferring inventory; no save between receipt and item grant. If a worker has already implemented a reward ledger, reconcile with Nexus before merging, do not silently duplicate.",
   "acceptance": "G01–G16 and original eleven gates. No skipped, failed or incomplete mandatory result counts as pass. Independent John approval must identify exact source and artifacts. No publication from CI.",
-  "status": "Convergence integrated W7 audio lifecycle and W5 actual payout test; W3 streamed preservation witness integrated. Frozen Linux upgrade and weapon checks passed; current Windows recovery pending. Strict horror and 50% performance unresolved; no release.",
+  "status": "Convergence frozen Linux/Windows packages built, Linux play/upgrade/weapon passed, Windows gameplay/upgrade pending. New production audio fix and additional gameplay/streamed/lock tests integrated. Horror, performance and final approval remain RED.",
   "coordination_issue": "https://github.com/Reblebro/-Scale/issues/33",
   "integrated_heads": {
     "2": "2cd99c42e4ce035fd9a32d44213cfecab8cd1610",
@@ -59,12 +59,18 @@
     "frozen_package_recovery": 46984709389,
     "audio_lifecycle": 46984844684,
     "streamed_construction": 46984769107,
-    "packaged_civilization": 46984696646
+    "packaged_civilization": 46984696646,
+    "frozen_windows_build_job": 143835135997,
+    "frozen_windows_update_job": 143837721579,
+    "frozen_windows_gameplay_job": 143837721586,
+    "anatomy_three_rate": 46984760303,
+    "shader_specialization": 46984778801,
+    "column_scan": 46985181139
   },
   "checkpoint": {
     "identity": "Nexus",
     "remaining": "Cumulative builds, genuine campaign playthrough, historical upgrades, meaningful city-loading improvement, independent John review.",
-    "next": "Collect frozen Windows result; reconcile W2/W9 benchmark, W6/Aegis profile lock, W8 and W4 horror. Run next necessary exact cumulative candidate, including new W5 actual payout and W3 travel witnesses.",
+    "next": "Inspect frozen Windows gameplay/update and W9/W10/W11/W12 handoffs. W4 guard-scale repair and W8 120 Hz failure unresolved; W2 #55/#57 native passed but benchmark pending. Keep QA ref frozen to 5bcf589 until next meaningful convergence batch. New W7/W5/W3 and lock guards integrated, final native tests still required.",
     "authorization": "Only publish after all 11 Lifebloom gates pass.",
     "assignment": "Nexus exclusive integration and release gate; W2 render performance; W3/W4/W8 strict terrain witnesses; W6 preservation; W7 mixer. No overlapping implementation accepted.",
     "optional_isolated": [
@@ -90,7 +96,8 @@
     "campaign_preservation": "591d0fc8aadfbf08d0bbcc8498db4e3d706967b3",
     "audio_lifecycle": "afed45bcbfc6c88f9f7a366d68bd68e8583a6a41",
     "wave_runtime_witness": "ee99540928182cb34ee5391c7fb231ede8bdd74c",
-    "streamed_construction_witness": "8248c0ec4191c8d2d60186f261346edce8310830"
+    "streamed_construction_witness": "8248c0ec4191c8d2d60186f261346edce8310830",
+    "wardrobe_lock_privacy": "790f33b0e3df2e443ebaf15cbf566c6e9504e1e0"
   },
   "performance": {
     "npc_cost_reduction_percent": 89.52,
@@ -131,10 +138,17 @@
     "python_tests": 261,
     "horror": "FAIL: inherited guard assertion; candidate Xvfb cleanup error",
     "contact": "PASS",
-    "windows": "SKIPPED",
+    "windows": "PASS: actual Windows build, version/install check, native self-test, D3D11/D3D12 WARP, release ZIP CRC and SHA; full packaged gameplay pending",
     "historical_upgrade": "SKIPPED",
     "linux_historical_upgrade": "PASS: job 143835136521, actual old stable launcher/updater and candidate archive with injected release transport; post-publication network unverified",
-    "linux_weapon": "PASS: job 143835136399"
+    "linux_weapon": "PASS: job 143835136399",
+    "windows_artifact": {
+      "run": 46984709389,
+      "source": "5bcf5899ce3d80750b027d9e95916858a7c35260",
+      "artifact_id": 15662475278,
+      "package_sha256": "bbc0e194ee76738dbdcb8be58692b3f37565832a47e951dcca7f3bc74f282883",
+      "artifact_sha256": "2551384a7a4db753d7f27b3b939571251d596e08ecefef569dfbab014e6dbdaf"
+    }
   },
   "gates": {
     "G01": "OPEN: original eight integrated, new four allocated; verified contributions pending",
@@ -144,14 +158,14 @@
     "G05": "PARTIAL: exact contact and actual campaign regeneration passed; Aegis failure/recovery checks pending",
     "G06": "OPEN: actual historical upgrades and interrupted profile checks pending",
     "G07": "PARTIAL: frozen Linux build, package, play-test, weapon clearance passed; full horror still failed",
-    "G08": "SKIPPED on 46820513261; recovery in progress",
+    "G08": "PARTIAL: frozen native Windows build/package/DirectX WARP passed; packaged gameplay and final revision pending",
     "G09": "PARTIAL: Linux playtest passed; Windows, full horror, actual reward retry/payout pending",
     "G10": "PARTIAL: frozen Linux historical upgrade passed; Windows pending; rerun final revision",
     "G11": "PARTIAL: frozen Linux shipped updater stage/activate/rollback passed; Windows pending; actual published route not yet available",
     "G12": "PARTIAL: synthetic gyro and aim regressions; physical controller unavailable",
     "G13": "PARTIAL: frozen cabin and actual settlement preservation passed; W3 streamed eviction/reload passed two seeds; final retest",
     "G14": "PARTIAL: million impacts and rig tests; full autonomous horror blocked",
-    "G15": "PARTIAL: frozen Linux package SHA verified; Windows and final exact artifacts pending",
+    "G15": "PARTIAL: frozen Linux and Windows package hashes verified; final candidate artifacts pending",
     "G16": "OPEN: no final independent SOQA approval"
   },
   "blockers": [
@@ -161,7 +175,7 @@
       "owner": "W4/W8",
       "severity": "high",
       "impact": "G03/G09/G14",
-      "evidence": "46820513261 full horror guard assertion on both packages; Xvfb cleanup error additionally",
+      "evidence": "46820513261 full horror guard assertion on both packages; Xvfb cleanup error additionally; W8 30/60 Hz autonomous crest passed, 120 Hz smooth-motion assertion failed in targeted run 46984760303",
       "next": "W4 actual guard behavior, W8 autonomous contact; no blanket waiver"
     },
     {
@@ -179,7 +193,7 @@
       "owner": "W11/W1",
       "severity": "high",
       "impact": "G08/G10/G11/G15",
-      "evidence": "46820513261 skipped; 46984709389 recovery active",
+      "evidence": "Frozen Linux update and weapon, Windows native package passed; Windows gameplay and update active",
       "next": "Reuse exact artifact; native Windows and historical paths; repair actual failures"
     },
     {

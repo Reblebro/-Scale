@@ -158,6 +158,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Updater native handoff failed' }
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/updater-windows-ascension-smoke.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Ascension updater native smoke failed' }
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/wardrobe-package-windows.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Private wardrobe archive or snapshot guard failed' }
       - name: Compile actual Windows package and exercise native models and DirectX
         shell: cmd
         run: |
