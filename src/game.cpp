@@ -2086,7 +2086,7 @@ void Game::makeCircuitMesh(){
     auto generate=[&](Cell cell,Device device){
         if(device.id==North)return;
         if(furniture(device.id)){
-            expedition::decoration(result,device.id,cell.v(),!device.closed,device.quarterTurn);
+            expedition::decoration(result,device.id,cell.v(),!device.closed,device.quarterTurn,device.doorPart);
             return;
         }
         const Vec center=cell.v()+deviceCenter(device);
@@ -4592,6 +4592,97 @@ void Game::verifyModern(const std::filesystem::path& data){
     check((!exposed || exposed->distance>1.20) && !world.sample(0,{96,58,93}).amount &&
           bag[IronOre]==oreStart+FullBlock && pickUses==1,"mining ore removes one unit and consumes one pick use");
 
+    // A controlled physical stockpile is used only in this temporary native
+    // acceptance world. Every inventory unit below comes from actual gather
+    // input, every recipe from the UI, and every building edit from place().
+    const Cell homesteadBase{115,60,100},homesteadDoor{115,61,101};
+    clearTestVolume({111,59,97},{121,66,114});
+    for(int x=114;x<=118;++x)for(int z=99;z<=103;++z)
+        world.apply({0,{x,59,z},Stone,{},true}); // the test site's ground, not the house
+    bag[Timber]=bag[Door]=bag[Seat]=bag[Plank]=0;
+    armed=false;constructionMode=false;crouched=false;precision=0;zoom=goalZoom=0;
+    const int pickBeforeHome=pickUses;
+    for(int i=0;i<36;++i){
+        const Cell source{112+i%6,60,108+i/6};
+        world.apply({0,source,Timber,{},true});
+        feet=source.v()+Vec{.56,1.001,.5};
+        aim(source.v()+Vec{.5,.95,.5});
+        const auto prior=bag[Timber];
+        key(I);
+        check(bag[Timber]==prior+FullBlock && !world.sample(0,source).amount,
+              "homestead gather uses one actual timber block");
+    }
+    check(pickUses==pickBeforeHome,"gathering timber does not damage a mining pick");
+    const auto craftHome=[&](int wanted){
+        key(C);check(crafting && visibleRecipe(wanted),"field workbench exposes the shelter recipe");
+        for(int i=0;i<int(recipes.size()) && recipe!=wanted;++i)key(recipe<wanted?Down:Up);
+        check(recipe==wanted,"shelter recipe is reachable by ordinary menu navigation");
+        key(Enter);key(C);
+    };
+    craftHome(21);craftHome(22);craftHome(24);
+    check(bag[Door]==FullBlock && bag[Seat]==FullBlock && bag[Plank]==4*FullBlock &&
+          bag[Timber]==31*FullBlock,"field shelter crafting conserves the gathered timber");
+    // Select grid mode through the Materials UI before exercising the actual
+    // right-click placement path. Move the test camera between reachable faces
+    // without running an expensive walking simulation for every individual cube.
+    key(H);
+    const int timberIndex=int(std::find(buildPalette.begin(),buildPalette.end(),Timber)-buildPalette.begin());
+    for(int i=0;i<int(buildPalette.size()) && picker!=timberIndex;++i)key(picker<timberIndex?Right:Left);
+    key(Enter);check(constructionActive(),"materials menu enables grid building");
+    const auto putHome=[&](Cell cell,Cell face,int item){
+        selectMaterial(item);
+        const Vec surface=(cell-face).v()+Vec{.5,.5,.5}+face.v()*.5;
+        const Vec eye=surface+face.v()*2.8+Vec{face.y?.18:0,face.y?0:.05,0};
+        feet=eye-Vec{0,EyeHeight,0};
+        aim(surface-face.v()*.005);
+        const auto snap=constructionCell();
+        if(!snap || *snap!=cell || !constructionReady(cell,item)){
+            std::cerr<<"Homestead placement failed at "<<cell.x<<","<<cell.y<<","<<cell.z
+                     <<" item="<<item<<" face="<<face.x<<","<<face.y<<","<<face.z<<"\\n";
+        }
+        check(snap && *snap==cell && constructionReady(cell,item),"preview identifies the actual clear placement");
+        const auto before=bag[item];
+        button(3);
+        check(bag[item]==before-FullBlock,"construction spends exactly one real item");
+        if(!furniture(item))check(world.sample(0,cell).id==item &&
+            world.architectural({cell,0,item}),"snapped wall or floor is real architectural matter");
+    };
+    for(int x=0;x<3;++x)for(int z=0;z<3;++z)
+        putHome(homesteadBase+Cell{x,0,z},homestead::DoorUp,Timber);
+    for(int y=1;y<=2;++y)for(int x=0;x<3;++x)for(int z=0;z<3;++z){
+        if(x==1 && z==1)continue;
+        if(x==0 && z==1)continue; // full-height west door
+        if(x==2 && z==1 && y==2)continue; // open window
+        putHome(homesteadBase+Cell{x,y,z},homestead::DoorUp,Timber);
+    }
+    putHome(homesteadBase+Cell{1,3,0},homestead::DoorUp,Timber);
+    putHome(homesteadBase+Cell{1,3,1},{0,0,1},Timber);
+    putHome(homesteadBase+Cell{2,3,1},{1,0,0},Timber);
+    for(int x=0;x<3;++x)for(int z=0;z<3;++z){
+        if((x==1 && (z==0 || z==1)) || (x==2 && z==1))continue;
+        if(x==0 && z==1)putHome(homesteadBase+Cell{x,3,z},{-1,0,0},Timber);
+        else putHome(homesteadBase+Cell{x,3,z},homestead::DoorUp,Timber);
+    }
+    check(!bag[Timber],"entire 31-block cabin spends the collected wall/floor/roof stock");
+    selectMaterial(Door);constructionTurn=0;key(Z);
+    putHome(homesteadDoor,homestead::DoorUp,Door);
+    check(devices.at(homesteadDoor).doorPart==1 &&
+          devices.at(homesteadDoor+homestead::DoorUp).doorPart==2 &&
+          devices.at(homesteadDoor).quarterTurn==1,"one crafted door places two aligned physical halves");
+    feet={113.6,61.001,101.5};aim({115.5,61.5,101.5});
+    const double shut=sweepField(feet,1,0,2.9,PlayerHeight);
+    key(E);
+    check(!devices.at(homesteadDoor).closed &&
+          !devices.at(homesteadDoor+homestead::DoorUp).closed,"interacting opens both door halves together");
+    check(shut<2 && sweepField(feet,1,0,2.9,PlayerHeight)>2.7 &&
+          !overlapsField({116.5,61.001,101.5},1,PlayerHeight),
+          "standing player can enter the roofed cabin through the open door");
+    putHome({114,60,103},homestead::DoorUp,Seat);
+    putHome({114,60,102},homestead::DoorUp,Plank);
+    check(!bag[Seat] && bag[Plank]==3*FullBlock,"crafted furnishing and porch panel consume actual items");
+    constructionMode=false;
+    std::cout<<"PASS: gathered 36 timber, field-crafted furnishings, constructed an inhabitable cabin and opened its rotated door.\\n";
+
     const auto serial=std::chrono::steady_clock::now().time_since_epoch().count();
     const auto path=std::filesystem::temp_directory_path()/("frontier-v060-"+std::to_string(serial)+".save");
     saveFile=path;
@@ -4618,6 +4709,15 @@ void Game::verifyModern(const std::filesystem::path& data){
     {
         Game loaded(renderer,data,path);
         loaded.readOnly();
+        check(loaded.world.architectural({homesteadBase,0,Timber}) &&
+              loaded.world.sample(0,homesteadBase+Cell{1,3,1}).id==Timber &&
+              loaded.devices.at(homesteadDoor).doorPart==1 &&
+              loaded.devices.at(homesteadDoor+homestead::DoorUp).doorPart==2 &&
+              loaded.devices.at(homesteadDoor).quarterTurn==1 &&
+              !loaded.devices.at(homesteadDoor).closed &&
+              !loaded.devices.at(homesteadDoor+homestead::DoorUp).closed &&
+              loaded.bag[Timber]==bag[Timber] && loaded.bag[Plank]==bag[Plank],
+              "cabin geometry, rotated linked door and spent inventory survive a real save/reload");
         const auto savedOre=loaded.world.ray(seam+Vec{0,1,0},{0,-1,0},0,2);
         check(bool(savedOre)==bool(exposed) && (!savedOre || std::abs(savedOre->distance-exposed->distance)<1e-8) &&
               loaded.bag[IronOre]==bag[IronOre],"ore surfaces and gathered volume survive reloading");
