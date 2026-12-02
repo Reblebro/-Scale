@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include "lifebloom-progression.hpp"
 
 namespace revenant {
 // A per-world, per-realm ledger. Rewards and the next wave transition are
@@ -47,6 +48,25 @@ struct Reward {int timber,stone,iron,copper,quartz,rounds,crystals;};
 inline Reward rewardFor(int wave) noexcept {
     const int tier=std::clamp(wave,1,30);
     return {3+tier,4+tier,2+tier/2,1+tier/3,1+tier/4,8+2*tier,wave%5==0?1:0};
+}
+// A completed wave and its material grant share Nexus's receipt gate.
+// Keep a cleared wave pending if the wallet is full; never advance and lose
+// its reward or issue resources a second time after a repeated receipt.
+enum class Settlement { NoReward, Paid, AlreadyPaid, Pending, Invalid };
+struct Completion {Settlement state;int wave;int credits;};
+inline Completion settle(Wave& w,lifebloom::Progression& p,int family,int depth) noexcept {
+    if(!w.active)return {Settlement::Invalid,0,0};
+    if(w.kills==0){w.finish();return {Settlement::NoReward,0,0};}
+    const int n=w.number;
+    const int previous=p.completedWave(family,depth);
+    if(previous<0)return {Settlement::Invalid,n,0};
+    if(previous>=n){w.finish();return {Settlement::AlreadyPaid,n,0};}
+    if(previous+1!=n)return {Settlement::Invalid,n,0};
+    const int credits=5+2*std::min(n,30);
+    if(!p.canEarn(credits))return {Settlement::Pending,n,credits};
+    if(!p.claimWave(family,depth,n,credits))return {Settlement::Invalid,n,0};
+    w.finish();
+    return {Settlement::Paid,n,credits};
 }
 inline double speed(int wave,int id) noexcept {
     return (id%3==0?2.55:id%3==1?2.05:1.65)+.045*std::clamp(wave-1,0,20);
