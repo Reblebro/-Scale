@@ -578,7 +578,8 @@ void Game::moveWitness(double dt){
     // both be impossible. Use the usual unseen spawn search as a last resort.
     const bool watched=witness.active && range<=20 && (seen(witness.feet,true) ||
         (witness.uprightTime>0 && seen(witness.feet,false)));
-    const bool wedged=witness.horror.mode==dread::Mode::Watch && witness.blockedTime>=2.4 && !watched && !seen(witness.feet,true);
+    const bool wedged=witness.horror.mode==dread::Mode::Watch && witness.blockedTime>=2.4 &&
+        !fits(witness.feet,2.25) && !watched && !seen(witness.feet,true);
     witness.wait=std::max(0.0,witness.wait-dt);
     if((!witness.active || (range<3 && !watched && !modernWorld) || wedged) && witness.wait==0){
         for(int attempt=0;attempt<12;attempt++){
@@ -617,10 +618,10 @@ void Game::moveWitness(double dt){
     // lead expires, investigate the last position and circle it to reacquire.
     const bool tracking=modernWorld && witness.sight.known;
     const Vec remembered=witness.sight.predicted();
-    // A modern predator without a sighting must not follow an unseen player.
-    // Use its own heading until it acquires a legitimate trail.
-    const Vec quarry=tracking?remembered:modernWorld?
-        witness.feet+Vec{std::sin(witness.heading),0,std::cos(witness.heading)}*(12*scale):player;
+    // Keep Terra's validated navigation target while the new pressure
+    // response is isolated from locomotion. A continuously rotating
+    // self-relative target destabilizes detours around opaque barriers.
+    const Vec quarry=tracking?remembered:player;
     const bool special=modernWorld && combatEnabled && wantsCapture() && scale>=.25 &&
         horrorPlan(dt,watched,hasLine,eye,head,fits,grounded,obstructed);
     if(watched){

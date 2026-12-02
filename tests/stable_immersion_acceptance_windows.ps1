@@ -9,7 +9,7 @@ param(
     [Parameter(Mandatory=$true)][string]$NewMetadata,
     [Parameter(Mandatory=$true)][string]$OldTag,
     [Parameter(Mandatory=$true)][string]$NewTag,
-    [ValidateSet('shipped','shipped-explicit-root','candidate','preview','recovery')][string]$Mode='candidate',
+    [ValidateSet('shipped','shipped-explicit-root','shipped-native','candidate','preview','recovery')][string]$Mode='candidate',
     [string]$RecoveryBundle=''
 )
 $ErrorActionPreference='Stop'
@@ -153,7 +153,7 @@ try {
         Assert-Data $profile
         $updaterPath=$shipped
         Write-Host 'PASS: owner-invoked recovery, corrupt payload refusal, exclusive lock, idempotence, original executable and saves preserved'
-    } elseif ($Mode -in @('shipped','shipped-explicit-root')) {
+    } elseif ($Mode -in @('shipped','shipped-explicit-root','shipped-native')) {
         if (-not (Test-Path -LiteralPath $shipped -PathType Leaf)) {
             throw "Published $OldTag lacks its original Windows updater"
         }
@@ -237,7 +237,7 @@ try {
     # activation. Production never clears a failed user's tag automatically.
     Remove-Item -LiteralPath (Join-Path $State 'blocked.txt') -Force
     Assert-Outcome (Check-Update) "staged $NewTag"
-    if ($Mode -eq 'preview') {
+    if ($Mode -in @('preview','shipped-native')) {
         # The actual historical Windows executable starts PowerShell and
         # waits as a bootstrap process. Use a test-only wrapper to ask its
         # production launcher for --version instead of opening a GUI.
@@ -298,6 +298,11 @@ exit $code
         } finally {
             if (-not $direct.HasExited) { try { $direct.Kill(); $null=$direct.WaitForExit(5000) } catch {} }
             $direct.Dispose()
+            if ($Mode -eq 'shipped-native') {
+                # Restore the exact original updater in the isolated test root.
+                Copy-Item -LiteralPath $real -Destination $wrapper -Force
+                Remove-Item -LiteralPath $real -Force
+            }
         }
     } elseif ($Mode -in @('shipped','shipped-explicit-root')) {
         # Exercise the actual historical CMD entry point with no explicit
@@ -333,7 +338,7 @@ exit $code
     }
     if (Test-Path -LiteralPath (Join-Path $State 'startup-check.txt')) { throw 'Healthy launch did not disarm rollback' }
     Assert-Data $profile
-    if ($Mode -in @('shipped','shipped-explicit-root')) {
+    if ($Mode -in @('shipped','shipped-explicit-root','shipped-native')) {
         # Candidate is healthy: load its real versioned updater and verify
         # it can refresh the root bootstrap while retaining a backup.
         $versioned=Join-Path (Current-Game).Directory 'updater/Scale-Updater.ps1'

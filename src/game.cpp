@@ -4330,7 +4330,12 @@ void Game::verifyModern(const std::filesystem::path& data){
             const double speed=length(witness.feet-previous)*hz;
             pause=speed<0.12?pause+1.0/hz:0;
             longestPause=std::max(longestPause,pause);
-            check(speed<14 && !world.overlaps(witness.feet,4.15,2.25/4.15),
+            const bool overlap=world.overlaps(witness.feet,4.15,2.25/4.15);
+            if(speed>=14 || overlap)std::cerr<<"Detour witness hz="<<hz<<" frame="<<frame
+                <<" speed="<<speed<<" overlap="<<overlap<<" feet="<<witness.feet.x<<","<<witness.feet.y<<","<<witness.feet.z
+                <<" previous="<<previous.x<<","<<previous.y<<","<<previous.z<<" blocked="<<witness.blockedTime
+                <<" detour="<<witness.detourLeft<<" pace="<<witness.pace<<" falling="<<witness.falling<<"\n";
+            check(speed<14 && !overlap,
                   "blocked crawler detours without tunnelling or teleporting");
             rounded|=witness.feet.z<131.01 || witness.feet.z>140.99;
         }
