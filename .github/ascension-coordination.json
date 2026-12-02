@@ -16,5 +16,14 @@
     "8": "Independent acceptance, physical vs synthetic evidence, performance; no publication."
   },
   "handoff": "Use isolated branches rooted at the immutable baseline; report branch, exact head, changed paths, dependencies and test results. Integration does not imply acceptance. Do not alter another worker's branch.",
-  "status": "Initial integration foundation only. No defect fix or publication verified."
+  "status": "All worker contributions integrated. Mandatory acceptance pending.",
+  "integrated_heads": {
+    "2": "d24715bf04f1fbd661bffca7c72108d4675efcc9",
+    "3": "e5f3d7dcc77b5faf4d18e424d27f3b4f413c0c88",
+    "4": "89c3befa2ff79d40f85fcbf853ba4451993059c0",
+    "5": "286398f3633e4b357ce46c5c4764f8268369300b",
+    "6": "a83389359527d77ed15fba17d41256ae88bde4cf",
+    "7": "ac8a2d5123928d61dce9f2bd5fb5309ed1f82850",
+    "8": "3fa0786972f48a73690ed6756195a68a80e141f0"
+  }
 }

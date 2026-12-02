@@ -1075,7 +1075,7 @@ int main(int argc,char* argv[]) {
                 if(!captured)sprint.reset();
                 game->update(dt,controls,elapsed);
             }else {
-                sprint.reset();
+                sprint.reset();gyroMotion.reset();gyroContext=0;
                 picker->update(dt);
                 if(now>=nextMenuUpdateCheck){
                     nextMenuUpdateCheck=now+MenuUpdateRefresh;

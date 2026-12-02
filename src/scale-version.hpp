@@ -1,2 +1,2 @@
 #pragma once
-namespace scaleversion { inline constexpr const char* Current = "0.8.24"; }
+namespace scaleversion { inline constexpr const char* Current = "0.8.25"; }

@@ -32,6 +32,10 @@ jobs:
         run: |
           set -euo pipefail
           bash ./build.sh
+          for smoke in gyro-context-smoke dualsense-gesture-smoke menu-mouse-smoke weapon-pose-smoke witness-pressure-smoke ascension-sentinel-gyro; do
+            c++ -std=c++20 -O2 -Isrc "tests/$smoke.cpp" -o "/tmp/$smoke"
+            "/tmp/$smoke"
+          done
           test "$(./scale-frontier --version)" = '!Scale 0.8.25'
           python3 -m unittest discover -s tests -p 'test_*.py' -q
           mkdir -p witness release
@@ -55,6 +59,8 @@ jobs:
           ./scale-frontier --check-install
           ./scale-frontier --self-test 2>&1 | tee ../witness/self-test.txt
           timeout 600 xvfb-run -a ./scale-frontier --software --play-test 2>&1 | tee ../witness/play-test.txt
+          timeout 600 xvfb-run -a ./scale-frontier --software --verify-horror "$TMPDIR/ascension-horror" 2>&1 | tee ../witness/horror-test.txt
+          grep -F 'Immortality: 1000000 gameplay impact events passed.' ../witness/horror-test.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -83,6 +89,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Updater contracts failed' }
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/updater-windows-handoff-smoke.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Updater native handoff failed' }
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/updater-windows-ascension-smoke.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Ascension updater native smoke failed' }
       - name: Compile actual Windows package and exercise native models and DirectX
         shell: cmd
         run: |
