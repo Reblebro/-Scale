@@ -4451,6 +4451,21 @@ void Game::verifyModern(const std::filesystem::path& data){
         yaw=std::atan2(d.x,-d.z);pitch=std::atan2(d.y,std::hypot(d.x,d.z));focus();
     };
     aim(guardChest()+Vec{0,0.34*fortUnit,0});
+    // Exercise the real interaction entry point before the normal chest
+    // encounter. Eligibility must not initialize or consume guard/chest state.
+    {
+        const auto inventory=bag;const auto guardBefore=guard;
+        territoryReady=false;
+        check(!useGoblinChest(),"uninitialized district has no interactable chest");
+        territoryReady=true;territoryBuildStage=0;
+        check(!useGoblinChest(),"unfinished settlement has no interactable chest");
+        territoryBuildStage=1;precision=FineDepth-1;
+        check(!useGoblinChest(),"coarse-scale player cannot interact with microscopic chest");
+        precision=FineDepth;
+        check(bag==inventory && guard.ready==guardBefore.ready &&
+              guard.health==guardBefore.health && guard.looted==guardBefore.looted,
+              "rejected chest interactions preserve guard and inventory");
+    }
     check(useGoblinChest() && !guard.looted,"nearby living goblin locks its chest");
     weapon=PulseRifle;armed=true;
     aim(guard.feet+Vec{0,0.8*fortUnit,0});
