@@ -4180,6 +4180,26 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(useGoblinChest() && !guard.looted,"nearby living goblin locks its chest");
     weapon=PulseRifle;armed=true;
     aim(guard.feet+Vec{0,0.8*fortUnit,0});
+    // Exercise the actual interaction path at the same clear, microscopic
+    // encounter used by the ballistic regression. No parser-only substitute.
+    {
+        const auto savedStone=bag[Stone],savedIron=bag[Iron];
+        const bool priorDefending=guard.defending;
+        armed=false;guard.defending=false;
+        bag[Stone]=3*FullBlock;bag[Iron]=0;
+        check(goblinSocialTarget()==guardId(0),"peaceful interaction targets the living guardian");
+        check(useGoblinSocial() && guard.socialPending && bag[Stone]==3*FullBlock && bag[Iron]==0,
+              "first interaction offers trade without charging");
+        check(useGoblinSocial() && !guard.socialPending && bag[Stone]==0 && bag[Iron]==FullBlock,
+              "confirmed goblin exchange credits North-compatible iron");
+        check(useGoblinSocial() && useGoblinSocial() && bag[Iron]==FullBlock,
+              "unfunded repeat cannot duplicate reward");
+        check(goblinReputation[settlement::Territories::faction(0)]==3,
+              "greeting and trade advance bounded faction reputation");
+        bag[Stone]=savedStone;bag[Iron]=savedIron;
+        guard.defending=priorDefending;guard.socialUntil=0.;guard.socialPending=false;
+        armed=true;
+    }
     check(rifleLoaded>=2 && bag[PulseRounds]>=2*FullBlock,"guard encounter has two loaded rounds");
     const auto guardShotStart=shotSequence;
     const auto guardAmmoStart=bag[PulseRounds];
@@ -4463,6 +4483,7 @@ void Game::verifyModern(const std::filesystem::path& data){
         const auto savedPile=loaded.world.ray(pile+Vec{0,1,0},{0,-1,0},0,2);
         check(savedPile && std::abs(savedPile->distance-pileHit->distance)<1e-8 && loaded.bag[Dirt]==bag[Dirt],
               "saved dirt facets and inventory match after restarting");
+        check(loaded.goblinReputation==goblinReputation,"goblin reputation survives real campaign save/reload");
         check(loaded.modernWorld && loaded.world.seed==world.seed && loaded.lootState==lootState &&
             loaded.guards[0].looted && loaded.guards[0].health==0,
             "v0.6.0 reload preserves campaign mode, seed, random state and chest state");
