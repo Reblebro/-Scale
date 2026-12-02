@@ -4,6 +4,7 @@ Diagnostic CLIs must remain direct and should never initiate an update check.
 """
 from pathlib import Path
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -42,6 +43,8 @@ class DefaultUpdaterTests(unittest.TestCase):
             self.assertEqual(launched.returncode,47,launched.stderr)
             version=subprocess.run([str(game),'--version'],env=env,capture_output=True,text=True,timeout=5)
             self.assertEqual(version.returncode,0,version.stderr)
-            self.assertEqual(version.stdout.strip(),'!Scale 0.8.25')
+            source=(ROOT/'src/scale-version.hpp').read_text()
+            expected=re.search(r'Current\s*=\s*"(\d+\.\d+\.\d+)"',source).group(1)
+            self.assertEqual(version.stdout.strip(),'!Scale '+expected)
 
 if __name__=='__main__':unittest.main()
