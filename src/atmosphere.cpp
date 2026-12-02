@@ -1061,9 +1061,9 @@ struct ForestMixer {
     std::uint64_t samples{};
     double wind{},gain{},target{},voiceTime=10,voicePan{},voiceStrength{};
     struct Clip {std::vector<float> data;std::size_t position{};int channels=1;double left=1,right=1;bool ambient{};};
-    std::array<Clip,4> clips; // North, "god.", footsteps, tuxedo kitten
+    std::array<Clip,5> clips; // North, "god.", two bounded footstep voices, tuxedo kitten
     int identity{};
-    bool imitation{},dark{},speech{};
+    bool imitation{},dark{},speech{},voiceAmbient{};
     std::array<std::vector<float>,4> words;
     double voiceSample() const {
         if(!speech || identity>=4 || words[identity].empty())return dread::voice(voiceTime,identity,imitation);
@@ -1105,7 +1105,7 @@ struct ForestMixer {
                 // The former 7.1 second repeating pitched bird phrase is gone.
                 // Low wind and restrained nocturnal texture leave space for warnings.
                 const double ambience=gain*(.10*wind+(dark?.009*insect:0.));
-                const double call=voiceSample()*voiceStrength*(imitation?1.:gain);
+                const double call=voiceSample()*voiceStrength*(voiceAmbient?gain:1.);
                 voiceTime+=1./Rate;
                 double left=ambience+call*(.7-.3*voicePan),right=ambience+call*(.7+.3*voicePan);
                 for(auto& clip:clips)if(clip.position+clip.channels<=clip.data.size()){
@@ -1123,8 +1123,10 @@ struct ForestMixer {
 ForestMixer forestMixer;
 void queueHorrorClip(int slot,std::vector<float> clip,int channels,double pan,double strength,bool ambient){
     if(!forestMixer.open())return;
+    // A second footstep may overlap a short splash, but never create an unbounded voice list.
+    if(slot==2 && forestMixer.clips[2].position<forestMixer.clips[2].data.size())slot=4;
     auto& active=forestMixer.clips[slot];
-    if(active.position<active.data.size())return;
+    if(active.position<active.data.size() && !(active.ambient && !ambient))return;
     pan=std::clamp(pan,-1.,1.);strength=std::clamp(strength,0.,1.);
     active={std::move(clip),0,channels,strength*(1.-.65*std::max(0.,pan)),strength*(1.+.65*std::min(0.,pan)),ambient};forestMixer.fill();
 }
@@ -1133,7 +1135,10 @@ void forestAudio(bool enabled,double gain,bool night){
     if(enabled && !forestMixer.open())return;
     if(!forestMixer.device)return;
     forestMixer.target=enabled?std::clamp(gain,0.,1.):0.;forestMixer.dark=night;
-    if(!enabled)forestMixer.voiceTime=10;
+    if(!enabled){
+        forestMixer.voiceTime=10;
+        for(auto& clip:forestMixer.clips)if(clip.ambient)clip.position=clip.data.size();
+    }
     forestMixer.fill();
 }
 void loadCreatureVoices(const std::filesystem::path& assets){
@@ -1149,9 +1154,13 @@ void loadCreatureVoices(const std::filesystem::path& assets){
         }
     }
 }
-void creatureVoice(int identity,bool imitation,double pan,double strength,bool speech){
+void creatureVoice(int identity,bool imitation,double pan,double strength,bool speech,bool ambient){
     if(!forestMixer.open())return;
+    // Ordinary ecology must not interrupt a meaningful warning or imitation.
+    const double duration=forestMixer.speech?10.:1.5;
+    if(ambient && !forestMixer.voiceAmbient && forestMixer.voiceTime<duration)return;
     forestMixer.identity=std::clamp(identity,0,5);forestMixer.imitation=imitation;forestMixer.speech=speech;
+    forestMixer.voiceAmbient=ambient;
     forestMixer.voicePan=std::clamp(pan,-1.,1.);forestMixer.voiceStrength=std::clamp(strength,0.,1.);
     forestMixer.voiceTime=0;
     forestMixer.fill();

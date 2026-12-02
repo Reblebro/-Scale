@@ -1,0 +1,20 @@
+name: Lifebloom Resonance production mixer witness
+on:
+  push:
+    branches: [lifebloom/resonance-runtime-witness]
+permissions:
+  contents: read
+jobs:
+  mixer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native production mixer test with deterministic SDL sink
+        run: |
+          c++ -std=c++20 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/resonance-mixer-smoke.cpp src/atmosphere.cpp -o /tmp/mixer
+          /tmp/mixer
+      - name: Check current gameplay integration
+        run: c++ -std=c++20 -pthread -fsyntax-only src/game-expedition.cpp src/game.cpp

@@ -16,7 +16,7 @@ void footstepSound(int material,double strength,unsigned alternation,double scal
 // Tuxedo kitten Settings button: one short original procedural meow.
 void tuxedoKittenMeow();
 void loadCreatureVoices(const std::filesystem::path& assets);
-void creatureVoice(int identity,bool imitation,double pan,double strength,bool speech=false);
+void creatureVoice(int identity,bool imitation,double pan,double strength,bool speech=false,bool ambient=false);
 
 // Each rigid section is built once in bone space. The same posed triangles are
 // used by the renderer and by the shot query, including the hands and mask.
