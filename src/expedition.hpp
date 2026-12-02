@@ -25,6 +25,7 @@ public:
     std::bitset<4> missingElves;
     bool initialized{};
     revenant::Wave wave;
+    std::array<std::optional<Creature>,Hostiles> restoredWaveMobs;
     void beginWave(const micro::Area& area,Cell anchor);
     void prepare(const micro::Area& area);
     int advance(const micro::Area& area,Vec player,double size,double dt,std::optional<Vec> predator={});
