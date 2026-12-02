@@ -24,7 +24,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p fixture
-          gh release download v0.8.25 --pattern 'Scale-v0.8.25-Linux-x64.zip' --dir fixture
+          gh release download v0.8.25 --repo Reblebro/-Scale --pattern 'Scale-v0.8.25-Linux-x64.zip' --dir fixture
           echo '47fe20730773c11dffb9ebe54e4bdcd278804fa8013a8812eb5e62ada38f02a3  fixture/Scale-v0.8.25-Linux-x64.zip' | sha256sum -c -
           unzip -q fixture/Scale-v0.8.25-Linux-x64.zip -d fixture/game
           for build in baseline candidate; do
