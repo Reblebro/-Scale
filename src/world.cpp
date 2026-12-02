@@ -642,7 +642,7 @@ MatterVolume World::write(Node& current,int layer,const Edit& edit,bool profile)
     return current.amount-previous;
 }
 
-void World::clearEdits() { disturbed.clear(); modified.clear(); changes.clear(); changedTiles.clear(); changedExactTiles.clear(); changedTreeTiles.clear(); changedRoots.clear(); changedRootLevels.clear(); revision_++; }
+void World::clearEdits() { disturbed.clear(); modified.clear(); changes.clear(); for(auto& s:own)s.clear();for(auto& s:descendants)s.clear(); changedTiles.clear(); changedExactTiles.clear(); changedTreeTiles.clear(); changedRoots.clear(); changedRootLevels.clear(); revision_++; }
 
 std::map<Cell,std::vector<Edit>> World::saveChunks() const {
     std::map<Cell,std::vector<Edit>> result;
@@ -720,18 +720,58 @@ std::uint64_t World::detailVersion(Bounds area,int level) const {
     return version;
 }
 
-MatterVolume World::apply(Edit edit,bool record) {
+void World::recordPlayerIntent(const Edit& edit){
+    changes.push_back(edit);
+    if(!own[edit.level].insert(edit.position).second)return;
+    Cell parentCell=edit.position;
+    for(int tier=edit.level-1;tier>=0;--tier){
+        parentCell=parent(parentCell);
+        if(!descendants[tier].insert(parentCell).second)break;
+    }
+}
+World::Intent World::playerIntent(int level,Cell pos) const{
+    if(changes.empty())return Intent::None;
+    const Cell root=parent(pos,subdivisions(level));
+    if(own[0].contains(root))return Intent::Full;
+    if(!descendants[0].contains(root))return Intent::None;
+    Cell cell=pos;
+    for(int tier=level;tier>0;--tier,cell=parent(cell)){
+        if(own[tier].contains(cell))return Intent::Full;
+    }
+    return descendants[level].contains(pos)?Intent::Partial:Intent::None;
+}
+MatterVolume World::apply(Edit edit,bool record){return applyImpl(edit,record,false);}
+MatterVolume World::restoreEdit(Edit edit){return applyImpl(edit,true,true);}
+MatterVolume World::applyImpl(Edit edit,bool record,bool restore) {
     if (edit.level<0 || edit.level>FineDepth || edit.id<0 || edit.id>Bedrock) return 0;
     if(edit.surface && !sculptable(edit.id))return 0;
     const Cell root=parent(edit.position,subdivisions(edit.level));
     if (root.x < -2048 || root.x>=2048 || root.z < -2048 || root.z>=2048 || root.y<1 || root.y>=heightLimit()) return 0;
+    if(!record){
+        const auto intent=playerIntent(edit.level,edit.position);
+        if(intent==Intent::Full)return 0;
+        if(intent==Intent::Partial){
+            // Preserve the authored descendants but still generate untouched
+            // siblings. Procedural roof patches cannot be subdivided without
+            // transforming their corner samples; conservatively retain those.
+            if(edit.surface || edit.level>=FineDepth)return 0;
+            MatterVolume delta=0;
+            const Cell start=edit.position*4;
+            for(int z=0;z<4;++z)for(int y=0;y<4;++y)for(int x=0;x<4;++x)
+                delta+=applyImpl({edit.level+1,start+Cell{x,y,z},edit.id,{},edit.architectural},false,false);
+            return delta;
+        }
+    }
     auto tile=parent(root,32);
     if(!generated)require(tile.x,tile.z);
     const auto before=sample(edit.level,edit.position);
     if(!edit.surface && edit.id==before.id && before.amount==(edit.id?volume(edit.level):0)){
         const auto existing=partition(edit.level,edit.position);
         if(!existing.divided && existing.material==edit.id && !leafRoof({edit.position,edit.level,edit.id}) &&
-           (!edit.architectural || architectural({edit.position,edit.level,edit.id})))return 0;
+           (!edit.architectural || architectural({edit.position,edit.level,edit.id}))){
+            if(restore)recordPlayerIntent(edit);
+            return 0;
+        }
     }
     const auto priorPattern=edit.level>3?pattern(root):BlockPattern{};
     const bool leavesLivingMesh=edit.level>3 && uneditedTreeMaterial(root)!=Air;
@@ -750,7 +790,7 @@ MatterVolume World::apply(Edit edit,bool record) {
         }
     }
     const auto delta=write(*tree,0,edit,profiled);
-    if (record) changes.push_back(edit);
+    if(record)recordPlayerIntent(edit);
     revision_++;
     changedRoots[root]=revision_;
     auto& tierVersions=changedRootLevels[root];

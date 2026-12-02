@@ -1,0 +1,19 @@
+name: Horizon world ownership contract (no publication)
+on:
+  push:
+    branches: ['lifebloom/w2-world-intent']
+permissions:
+  contents: read
+concurrency:
+  group: horizon-world-intent
+  cancel-in-progress: true
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native actual world and settlement regeneration
+        run: |
+          c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/horizon-world-intent-smoke.cpp src/world.cpp src/settlement.cpp -o /tmp/intent
+          /tmp/intent
