@@ -37,6 +37,22 @@ inline Sphere placed(Sphere local,Vec origin,double scale,double heading,double 
     return {center,radius,true};
 }
 
+enum class CutRelation {Intersecting,Outside,Inside};
+inline CutRelation cutRelation(Sphere sphere,Vec lo,Vec hi,double inset){
+    if(!sphere.valid || !std::isfinite(inset) || inset<0 ||
+       !std::isfinite(sphere.radius) || sphere.radius<0)return CutRelation::Intersecting;
+    const double r=sphere.radius+inset;
+    bool inside=true;
+    for(int i=0;i<3;++i){
+        if(!std::isfinite(lo[i]) || !std::isfinite(hi[i]) ||
+           !std::isfinite(sphere.center[i]) || lo[i]>=hi[i])return CutRelation::Intersecting;
+        inside=inside && sphere.center[i]-r>lo[i] && sphere.center[i]+r<hi[i];
+    }
+    for(int i=0;i<3;++i)
+        if(sphere.center[i]+r<lo[i] || sphere.center[i]-r>hi[i])return CutRelation::Outside;
+    return inside?CutRelation::Inside:CutRelation::Intersecting;
+}
+
 inline bool visible(Sphere sphere,Vec eye,Vec forward,Vec right,Vec up,
                     double fov,double aspect,double zNear,double zFar,double playerScale=1) {
     if(!sphere.valid||fov<=0||aspect<=0||zFar<=zNear||!std::isfinite(fov)||!std::isfinite(aspect))return true;

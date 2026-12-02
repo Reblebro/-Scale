@@ -29,13 +29,14 @@ template<std::size_t N=3> struct PoseSlots {
     }
     void reset(){slots={};clock=0;}
 };
-enum Phase {Construction,Npc,CityDraw,Masonry,Pose,PoseUpload,TerrainMesh,DetailMesh,PhaseCount};
+enum Phase {Construction,Npc,CityDraw,Masonry,Pose,PoseUpload,TerrainMesh,DetailMesh,TerrainNormals,TerrainUpload,PhaseCount};
 struct Profile {
     const bool enabled=std::getenv("SCALE_HORIZON_PROFILE")!=nullptr;
     std::array<double,PhaseCount> milliseconds{};
     std::array<unsigned,PhaseCount> calls{};
     std::vector<double> frames;
     double elapsed=0;
+    unsigned cutDrawRejected=0,cutShaderElided=0;
     void recordFrame(double seconds){
         if(!enabled || !std::isfinite(seconds) || seconds<=0)return;
         frames.push_back(seconds*1000);elapsed+=seconds;
@@ -48,10 +49,11 @@ struct Profile {
         std::cerr<<"HORIZON frame_count="<<frames.size()<<" avg_fps="<<frames.size()/elapsed
             <<" one_percent_low_fps="<<1000.*tail/slow<<" p95_ms="<<q(.95)
             <<" p99_ms="<<q(.99)<<" worst_ms="<<frames.back();
-        constexpr const char* names[]={"construction","npc","city_draw_cpu","masonry","pose_cpu","pose_upload_cpu","terrain_mesh","detail_mesh"};
+        constexpr const char* names[]={"construction","npc","city_draw_cpu","masonry","pose_cpu","pose_upload_cpu","terrain_mesh","detail_mesh","terrain_normals","terrain_upload"};
         for(int i=0;i<PhaseCount;++i)std::cerr<<' '<<names[i]<<"_ms="<<milliseconds[i]
             <<' '<<names[i]<<"_calls="<<calls[i];
-        std::cerr<<'\n';frames.clear();milliseconds={};calls={};elapsed=0;
+        std::cerr<<" cut_draw_rejected="<<cutDrawRejected<<" cut_shader_elided="<<cutShaderElided<<'\n';
+        frames.clear();milliseconds={};calls={};elapsed=0;cutDrawRejected=cutShaderElided=0;
     }
 };
 inline thread_local Profile profile;
