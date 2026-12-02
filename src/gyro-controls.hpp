@@ -35,7 +35,8 @@ public:
                 dt=double(std::uint32_t(ms-previousMs))*.001;
         }
         previousUs=us;previousMs=ms;anchored=true;
-        if(dt<=0 || dt>.15)return true;
+        if(dt>.15){beginFrame();return true;}
+        if(dt<=0)return true;
         if(count==batch.size()){overflow=true;return true;}
         batch[count++]={rates,dt};
         return true;

@@ -3532,14 +3532,13 @@ void Game::load(){
             int aim,inspect;double gain,inspectGain;
             if(entry>>aim>>gain>>inspect>>inspectGain && std::isfinite(gain) &&
                std::isfinite(inspectGain)){
-                // The four-field legacy record defaulted to off even on
-                // capable hardware. Migrate it once to ADS; new explicit
-                // off and inversion choices round-trip in the six-field record.
+                // Preserve the explicit legacy preference. New games default
+                // to ADS, but existing users' Off/On choices must survive.
                 int invertYaw=0,invertPitch=0;
                 if(entry>>invertYaw>>invertPitch){
                     gyroAimMode=std::clamp(aim,0,2);
                     gyroInvertYaw=invertYaw!=0;gyroInvertPitch=invertPitch!=0;
-                }else gyroAimMode=1;
+                }else gyroAimMode=aim!=0?1:0;
                 gyroInspectEnabled=inspect!=0;
                 gyroAimSensitivity=std::clamp(gain,.2,3.);
                 gyroInspectSensitivity=std::clamp(inspectGain,.2,3.);

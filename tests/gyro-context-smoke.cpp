@@ -7,7 +7,7 @@ int main(){
     gamepad::GyroMotion filter;
     const std::array<float,3> motion{.45f,-.65f,.10f};
     auto d=filter.step(motion,1./60.,.8,false);
-    assert(d.yaw==0 && d.pitch==0); // optional control is off by default
+    assert(d.yaw==0 && d.pitch==0); // disabled input does not rotate
     d=filter.step({.01f,-.01f,.01f},1./60.,1.,true);
     assert(d.yaw==0 && d.pitch==0); // sensor bias deadzone
     d=filter.step(motion,1./60.,.8,true);
@@ -53,6 +53,7 @@ int main(){
     trace.push({nan,0,0},510);assert(trace.samples().empty());
     trace.push(motion,520);assert(trace.samples().empty());
     trace.push(motion,530);assert(trace.samples().size()==1);
+    trace.push(motion,900);assert(trace.samples().empty());
     filter.reset();
     for(int i=0;i<100;++i)filter.observe({.045f,-.055f,.01f},.01);
     d=filter.step({.045f,-.055f,.01f},.01,1.,true);
