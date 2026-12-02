@@ -1,0 +1,16 @@
+name: Horizon exact root column scan (no publication)
+on:
+  push:
+    branches: ['lifebloom/w2-column-scan']
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Actual seeded tile and edit comparison
+        run: |
+          c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/horizon-column-scan-smoke.cpp src/world.cpp src/settlement.cpp -o /tmp/column-test
+          /tmp/column-test
