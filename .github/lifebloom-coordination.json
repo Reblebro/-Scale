@@ -12,12 +12,16 @@
     "5": "Revenant: realm waves, call progression.claimWave(family,depth,wave,credits) once on completed encounter, same campaign transaction as resource rewards.",
     "6": "Identity: North shop and wardrobe; use progression.balance(), earn(), spend() for shared currency, preserve existing resource offers and global appearance ownership.",
     "7": "Resonance: environmental audio, footsteps, sound scheduling.",
-    "8": "Anatomy: independently planted limbs, climbing, terrain-aware contacts; preserve god. immortality."
+    "8": "Anatomy: independently planted limbs, climbing, terrain-aware contacts; preserve god. immortality.",
+    "9": "Vector: independent baseline and workload correctness, repeated cold/warm distribution and whole-process profiling. Coordinate W2; no competing renderer.",
+    "10": "Aegis: independent persistence and recovery witnesses across campaign, profile, inventory and interrupted transactions; implementation remains subsystem-owned.",
+    "11": "Foundry: native platform, packaging and historical upgrade remediation; use Nexus frozen artifact recovery; no publication.",
+    "12": "Sentinel: independently verify G01–G16 plus original eleven commitments against exact source and artifacts; no self-approval or publication."
   },
   "boundary": "Use isolated branches based on published baseline or integration head when explicitly depending on shared API. Avoid rewriting others' save keys, bag IDs or Game methods. Report commit, changed paths, tests, actual gameplay evidence and conflicts. Do not release from worker branches.",
   "economy": "Single campaign-local balance with realm receipt high-water marks; no duplicate balances. Legacy campaign starts with 0 credits. Account-wide wardrobe must not store or duplicate campaign currency. Use transaction checks before transferring inventory; no save between receipt and item grant. If a worker has already implemented a reward ledger, reconcile with Nexus before merging, do not silently duplicate.",
-  "acceptance": "All 11 user gates; compare city performance and verify genuine published v0.8.25 original launchers. No publication from this foundation.",
-  "status": "Emergency continuity recovered: #51 private wardrobe protection and #50 exact rendering reuse integrated; previous exact candidate passed 260 Python tests and independent terrain witnesses but failed cabin door fixture (player overlaps upper door cell). Corrected exterior standing fixture; W3 actual settlement campaign witness integrated. Cumulative retest required. 50% loading target remains RED.",
+  "acceptance": "G01–G16 and original eleven gates. No skipped, failed or incomplete mandatory result counts as pass. Independent John approval must identify exact source and artifacts. No publication from CI.",
+  "status": "Frozen 5bcf589 package passed 261 Python regressions, Linux packaged play-test, cabin and actual settlement preservation; full horror guard assertion failed on both Ascension and candidate, candidate runner cleanup error; Windows and upgrades skipped. Recovery uses already built exact Linux archive without rebuilding. Strict future horror is separate and mandatory.",
   "coordination_issue": "https://github.com/Reblebro/-Scale/issues/33",
   "integrated_heads": {
     "2": "2cd99c42e4ce035fd9a32d44213cfecab8cd1610",
@@ -50,19 +54,22 @@
     "previous_python_tests": 260,
     "package_profile": 46819902568,
     "render_reuse_native": 46819246209,
-    "render_reuse_comparison": 46819393647
+    "render_reuse_comparison": 46819393647,
+    "latest_frozen_cumulative": 46820513261,
+    "frozen_package_recovery": 46984709389
   },
   "checkpoint": {
     "identity": "Nexus",
     "remaining": "Cumulative builds, genuine campaign playthrough, historical upgrades, meaningful city-loading improvement, independent John review.",
-    "next": "Retest exact cumulative candidate; W2 continue measured optimization toward 50%; W5 actual gameplay payout witness pending allocation; historical upgrades and John's review mandatory.",
+    "next": "Collect recovery run 46984709389. Integrate verified W2/W3/W4/W5/W6/W7/W8 and W9–12 release-critical work only. Future cumulative jobs separated to prevent horror from skipping platform evidence; horror strict and required.",
     "authorization": "Only publish after all 11 Lifebloom gates pass.",
     "assignment": "Nexus exclusive integration and release gate; W2 render performance; W3/W4/W8 strict terrain witnesses; W6 preservation; W7 mixer. No overlapping implementation accepted.",
     "optional_isolated": [
       "PR #45 social refinement",
       "PR #46 construction refinement",
       "PR #44 indexing pending validation and coordination"
-    ]
+    ],
+    "workflow_revision": "5ff605bf8756a0f7d518905ef4aa81310cf8333a"
   },
   "dispatch_issue": "https://github.com/Reblebro/-Scale/issues/39",
   "followups": {
@@ -98,6 +105,92 @@
       "inhabited_pixel_difference": 0,
       "physical_site_checksum_identical": true,
       "physical_gpu_certified": false
+    },
+    "acceptance_baseline": {
+      "source": "788d7a495d6ecd63c0ff0a3b75289f78822ee689",
+      "tag": "v0.8.25",
+      "definition": "50% initial city loading p99 spike reduction vs published baseline in equivalent workload, with end-to-end completion, subsequent traversal and fidelity checks",
+      "status": "No final matched cumulative comparison. W2 38.08% matched development-base result is not authorized baseline; W9 independently freeze config."
     }
-  }
+  },
+  "operation": "Convergence",
+  "workforce": 12,
+  "frozen_candidate": {
+    "source": "5bcf5899ce3d80750b027d9e95916858a7c35260",
+    "run": 46820513261,
+    "artifact_id": 15575068340,
+    "package_sha256": "179d0bbfadea9c2a9ec19c97451843d289c49e6075769106b9a1845d904273ce",
+    "artifact_sha256": "47f2fdad82311a2bba8c7b199fc5054636c5becb105eef46f4550425d9c0384b",
+    "linux_playtest": "PASS",
+    "python_tests": 261,
+    "horror": "FAIL: inherited guard assertion; candidate Xvfb cleanup error",
+    "contact": "PASS",
+    "windows": "SKIPPED",
+    "historical_upgrade": "SKIPPED"
+  },
+  "gates": {
+    "G01": "OPEN: original eight integrated, new four allocated; verified contributions pending",
+    "G02": "OPEN: 5bcf589 frozen, further release-critical contributions pending",
+    "G03": "PARTIAL: 261 Python + native fixtures passed 5bcf589; full horror failed",
+    "G04": "FAIL: 50% not demonstrated against authorized baseline",
+    "G05": "PARTIAL: exact contact and actual campaign regeneration passed; Aegis failure/recovery checks pending",
+    "G06": "OPEN: actual historical upgrades and interrupted profile checks pending",
+    "G07": "PARTIAL: Linux native build/package/play passed frozen 5bcf589; weapon/horror outstanding",
+    "G08": "SKIPPED on 46820513261; recovery in progress",
+    "G09": "PARTIAL: Linux playtest passed; Windows, full horror, actual reward retry/payout pending",
+    "G10": "SKIPPED; recovery in progress",
+    "G11": "OPEN: historical untouched updater transactions pending",
+    "G12": "PARTIAL: synthetic gyro and aim regressions; physical controller unavailable",
+    "G13": "PARTIAL: cabin and independent terrain witnesses passed; travel/unload review pending",
+    "G14": "PARTIAL: million impacts and rig tests; full autonomous horror blocked",
+    "G15": "PARTIAL: frozen Linux package SHA verified; Windows and final exact artifacts pending",
+    "G16": "OPEN: no final independent SOQA approval"
+  },
+  "blockers": [
+    {
+      "rank": 1,
+      "id": "B-HORROR",
+      "owner": "W4/W8",
+      "severity": "high",
+      "impact": "G03/G09/G14",
+      "evidence": "46820513261 full horror guard assertion on both packages; Xvfb cleanup error additionally",
+      "next": "W4 actual guard behavior, W8 autonomous contact; no blanket waiver"
+    },
+    {
+      "rank": 2,
+      "id": "B-PERF",
+      "owner": "W2/W9",
+      "severity": "high",
+      "impact": "G04",
+      "evidence": "38.08% improvement vs matched development base, not authorized Ascension",
+      "next": "W2 shader specialization; W9 independent repeated published baseline"
+    },
+    {
+      "rank": 3,
+      "id": "B-DELIVERY",
+      "owner": "W11/W1",
+      "severity": "high",
+      "impact": "G08/G10/G11/G15",
+      "evidence": "46820513261 skipped; 46984709389 recovery active",
+      "next": "Reuse exact artifact; native Windows and historical paths; repair actual failures"
+    },
+    {
+      "rank": 4,
+      "id": "B-PRESERVE",
+      "owner": "W10/W3/W6/W5",
+      "severity": "critical if data loss",
+      "impact": "G05/G06/G09/G13",
+      "evidence": "actual campaign preservation passed, interrupted/concurrent/transaction witnesses incomplete",
+      "next": "W10 independent failures; W6 profile lock; W5 production payout fixture; W3 streaming witness"
+    },
+    {
+      "rank": 5,
+      "id": "B-ACCEPT",
+      "owner": "W12/SOQA",
+      "severity": "high",
+      "impact": "G01/G16 and all gates",
+      "evidence": "final exact matrix not approved",
+      "next": "independent evidence reconciliation; no publication"
+    }
+  ]
 }

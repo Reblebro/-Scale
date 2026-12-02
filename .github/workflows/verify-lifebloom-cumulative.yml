@@ -61,6 +61,24 @@ jobs:
           name: lifebloom-linux-candidate
           path: release/Scale-v0.8.26-Linux-x64.zip
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lifebloom-linux-build-witness
+          path: witness/linux-sha256.txt
+  linux-gameplay:
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+      - uses: actions/download-artifact@v4
+        with:
+          name: lifebloom-linux-candidate
+          path: release
+      - run: mkdir -p witness
       - name: Verify actual packaged native game
         run: |
           set -euo pipefail
@@ -76,37 +94,6 @@ jobs:
           grep -F 'PASS: Lifebloom native campaign progression migration and replay protection.' ../witness/play-test.txt
           grep -F 'PASS: native campaign explicit Air replay and procedural protection.' ../witness/play-test.txt
           grep -F 'PASS: real campaign save/load retains explicit Air, same-tier and mixed-tier building intent during settlement regeneration.' ../witness/play-test.txt
-      - name: Compare inherited full horror scenario against exact published Ascension
-        run: |
-          set -euo pipefail
-          mkdir -p legacy-horror
-          # Do not run the overwritten staging executable: unpack the original
-          # hash-verified published archive again for the comparison.
-          unzip -q exact/Scale-v0.8.25-Linux-x64.zip -d legacy-horror/baseline
-          export SCALE_DISABLE_UPDATE_CHECKS=1 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
-          root="$PWD"
-          for version in baseline lifebloom; do
-            mkdir -p "$root/legacy-horror/$version-profile/"{data,config,cache,tmp}
-            export XDG_DATA_HOME="$root/legacy-horror/$version-profile/data" XDG_CONFIG_HOME="$root/legacy-horror/$version-profile/config" XDG_CACHE_HOME="$root/legacy-horror/$version-profile/cache" TMPDIR="$root/legacy-horror/$version-profile/tmp"
-            if [ "$version" = baseline ]; then folder="$root/legacy-horror/baseline"; else folder="$root/installed"; fi
-            set +e
-            (cd "$folder" && timeout 600 xvfb-run -a ./scale-frontier --software --verify-horror "$TMPDIR/horror") > "$root/witness/horror-$version.txt" 2>&1
-            code=$?
-            set -e
-            printf '%s\n' "$code" > "$root/witness/horror-$version.exit"
-            cat "$root/witness/horror-$version.txt"
-          done
-          if [ "$(cat witness/horror-lifebloom.exit)" = 0 ]; then
-            echo 'Full horror scenario passed.'
-          else
-            # A baseline-reproduced, exact early fixture failure is not a
-            # Lifebloom regression. No other failure or timeout is accepted.
-            test "$(cat witness/horror-baseline.exit)" = 1
-            test "$(cat witness/horror-lifebloom.exit)" = 1
-            grep -Fx '!Scale: Generated surface guard did not react to the player' witness/horror-baseline.txt
-            grep -Fx '!Scale: Generated surface guard did not react to the player' witness/horror-lifebloom.txt
-            echo 'KNOWN INHERITED LIMITATION: legacy metre-scale guard scenario fails on Ascension and Lifebloom; later full horror coverage remains unverified.'
-          fi
       - name: Native weapon clearance and visual evidence on exact candidate
         run: |
           set -euo pipefail
@@ -117,6 +104,37 @@ jobs:
         if: always()
         with:
           name: lifebloom-linux-witness
+          path: witness/
+  horror:
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+      - uses: actions/download-artifact@v4
+        with:
+          name: lifebloom-linux-candidate
+          path: candidate
+      - name: Strict packaged autonomous horror scenario
+        run: |
+          set -euo pipefail
+          unzip -q candidate/Scale-v0.8.26-Linux-x64.zip -d installed
+          mkdir -p witness profile/{data,config,cache,tmp}
+          export XDG_DATA_HOME="$PWD/profile/data" XDG_CONFIG_HOME="$PWD/profile/config" XDG_CACHE_HOME="$PWD/profile/cache" TMPDIR="$PWD/profile/tmp" SCALE_DISABLE_UPDATE_CHECKS=1 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
+          export HORROR_EXIT="$PWD/witness/game-exit.txt"
+          export HORROR_PATH="$TMPDIR/horror"
+          set +e
+          (cd installed && timeout 600 xvfb-run -a bash -c './scale-frontier --software --verify-horror "$HORROR_PATH"; rc=$?; printf "%s\\n" "$rc" > "$HORROR_EXIT"; exit "$rc"') > witness/horror.txt 2>&1
+          wrapper=$?
+          set -e
+          cat witness/horror.txt
+          test -f witness/game-exit.txt
+          test "$(cat witness/game-exit.txt)" = 0
+          test "$wrapper" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lifebloom-horror-witness
           path: witness/
   windows:
     needs: linux
@@ -165,6 +183,40 @@ jobs:
           name: lifebloom-windows-candidate
           path: release/Scale-v0.8.26-Windows-x64.zip
           if-no-files-found: error
+  windows-gameplay:
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lifebloom-windows-candidate
+          path: release
+      - name: Native packaged gameplay (isolated Windows profile)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Expand-Archive -LiteralPath release/Scale-v0.8.26-Windows-x64.zip -DestinationPath installed
+          $sandbox=Join-Path $env:RUNNER_TEMP ('lifebloom-play-'+[guid]::NewGuid().ToString('N'))
+          $env:LOCALAPPDATA=Join-Path $sandbox 'local'
+          $env:APPDATA=Join-Path $sandbox 'roaming'
+          $env:TEMP=Join-Path $sandbox 'tmp'
+          $env:TMP=$env:TEMP
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA,$env:APPDATA,$env:TEMP | Out-Null
+          $env:SCALE_DISABLE_UPDATE_CHECKS='1'
+          $env:SDL_AUDIODRIVER='dummy'
+          Push-Location installed
+          try {
+            $exe=(Resolve-Path -LiteralPath '!Scale.exe').Path
+            $proc=Start-Process -FilePath $exe -ArgumentList '--software','--play-test' -PassThru -RedirectStandardOutput "$sandbox/stdout.txt" -RedirectStandardError "$sandbox/stderr.txt"
+            if (-not $proc.WaitForExit(600000)) { $proc.Kill(); throw 'Packaged Windows gameplay timeout' }
+            Get-Content "$sandbox/stdout.txt","$sandbox/stderr.txt"
+            if ($proc.ExitCode -ne 0) { throw "Packaged Windows gameplay exit $($proc.ExitCode)" }
+            $out=Get-Content "$sandbox/stdout.txt" -Raw
+            foreach($marker in @('Immortality: 1000000 gameplay impact events passed.','PASS: real campaign save/load retains explicit Air, same-tier and mixed-tier building intent during settlement regeneration.','PASS: Lifebloom native campaign progression migration and replay protection.')){
+                if(-not $out.Contains($marker)){throw "Missing packaged gameplay witness: $marker"}
+            }
+          } finally { Pop-Location }
   contact:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
