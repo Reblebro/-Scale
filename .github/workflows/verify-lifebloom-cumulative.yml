@@ -40,6 +40,8 @@ jobs:
             c++ -std=c++20 -O2 -Isrc "tests/$smoke.cpp" src/contact-rig.cpp -o "/tmp/$smoke"
             "/tmp/$smoke"
           done
+          c++ -std=c++20 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/resonance-mixer-smoke.cpp src/atmosphere.cpp -o /tmp/lifebloom-mixer
+          /tmp/lifebloom-mixer
           c++ -std=c++20 -O2 -Isrc tests/player-identity-smoke.cpp -o /tmp/lifebloom-identity
           /tmp/lifebloom-identity "$(mktemp -d)"
           c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/lifebloom-revenant.cpp src/expedition.cpp src/micro.cpp src/settlement.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/lifebloom-encounters

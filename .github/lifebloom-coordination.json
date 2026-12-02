@@ -43,13 +43,20 @@
     "world_intent_nexus_api": 46818980516,
     "w4_baseline_reproduction": 46818762718,
     "w8_baseline_reproduction": 46818711788,
-    "w3_micro": 46818923899
+    "w3_micro": 46818923899,
+    "resonance_mixer": 46816389102
   },
   "checkpoint": {
     "identity": "Nexus",
     "remaining": "Cumulative builds, genuine campaign playthrough, historical upgrades, meaningful city-loading improvement, independent John review.",
     "next": "Verify exact cumulative native jobs, independent world witnesses and historical update; Horizon owns rendering investigation; optional expansion isolated.",
-    "authorization": "Only publish after all 11 Lifebloom gates pass."
+    "authorization": "Only publish after all 11 Lifebloom gates pass.",
+    "assignment": "Nexus exclusive integration and release gate; W2 render performance; W3/W4/W8 strict terrain witnesses; W6 preservation; W7 mixer. No overlapping implementation accepted.",
+    "optional_isolated": [
+      "PR #45 social refinement",
+      "PR #46 construction refinement",
+      "PR #44 indexing pending validation and coordination"
+    ]
   },
   "dispatch_issue": "https://github.com/Reblebro/-Scale/issues/39",
   "followups": {
@@ -60,7 +67,8 @@
       "2922730e7a5c71cc0ec5b22248ff4faea6144a8d",
       "1e7bbbc94ec0026c0585a321fc573c7ffd2d0c08",
       "d900f6896361610974c34680aa424251d7aab070"
-    ]
+    ],
+    "resonance": "21d6fa7c2b32c25f7067f52b130f240b9de7d3f2"
   },
   "performance": {
     "npc_cost_reduction_percent": 89.52,
