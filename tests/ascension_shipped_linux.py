@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stable candidate acceptance: actual published old archive and exact unpublished candidate.
 
-GitHub Actions downloads genuine 0.8.24 and 0.8.25 stable Linux ZIPs.
+GitHub Actions downloads the genuine published 0.8.24 Linux ZIP and retrieves the exact unpublished candidate artifact.
 Uses the shipped 0.8.24 executable and the complete 0.8.25 release package.
 Never modifies a user's real save directory or contacts GitHub within tests.
 """
@@ -95,9 +95,8 @@ def run(old: Path, new: Path, old_release: dict, new_release: dict) -> None:
         old_xdg = os.environ.get("XDG_DATA_HOME")
         os.environ["XDG_DATA_HOME"] = str(save_root)
         try:
-            # Only the network transport is simulated; the supplied old
-            # executable, published update ZIP and GitHub release metadata
-            # are genuine and cryptographically checked above.
+            # Only the network transport is simulated; the old executable and release metadata are genuine; the
+            # candidate ZIP and synthetic discovery metadata are hash-bound above.
             def fetch(asset: dict, path: Path) -> None:
                 if asset != new_asset:
                     raise AssertionError("Updater chose the wrong historical release asset")
@@ -136,13 +135,16 @@ def run(old: Path, new: Path, old_release: dict, new_release: dict) -> None:
             blocked.unlink(missing_ok=True)
             if updater.update(root, "linux", get=lambda: new_release, fetch=fetch, force=True) != "staged v0.8.25":
                 raise AssertionError("Could not stage a second isolated test transaction")
-            if updater.activate_pending(root, "linux") != "activated v0.8.25":
-                raise AssertionError("Could not activate the second isolated transaction")
+            # Let the unchanged shipped launcher promote the second staged update.
+            # The recent real staging transaction populated last-check.txt, so
+            # the background update check is cache-limited on this invocation.
             env = dict(os.environ, SCALE_DISABLE_UPDATE_CHECKS="1")
-            identity = subprocess.run(["sh", str(launcher), "--skip-update", "--version"], cwd=root,
+            identity = subprocess.run(["sh", str(launcher), "--version"], cwd=root,
                                       env=env, capture_output=True, text=True, timeout=30, check=True).stdout.strip()
             if identity != "!Scale 0.8.25":
                 raise AssertionError("Untouched Terra launcher did not launch Ascension")
+            if (root / ".scale-updates/pending.txt").exists() or updater.installed(root, "linux")[1] != (0, 8, 25):
+                raise AssertionError("Historical launcher did not activate staged Ascension")
             if checksum(shipped) != shipped_hash or checksum(launcher) != launcher_hash:
                 raise AssertionError("Historical launcher or updater was replaced during acceptance")
             if actual_save.read_bytes() != original_save or config.read_bytes() != original_config:
