@@ -243,7 +243,7 @@ function Extract-Checked([string]$zipPath, [string]$target) {
             $privateNames=@('world.save','world.save.lock','worlds','campaigns',
                 'savegames','saves','profiles','playerdata','player.json',
                 'inventory.json','graphics.txt','controls','controls.gamepad',
-                'seed.txt','name.txt','character.wardrobe','character.wardrobe.tmp','.scale-updates')
+                'seed.txt','name.txt','character.wardrobe','character.wardrobe.tmp','character.wardrobe.lock','.scale-updates')
             if ($segments.Count -gt 1) {
                 foreach ($part in $segments[1..($segments.Count-1)]) {
                     if ($part -in $privateNames) {

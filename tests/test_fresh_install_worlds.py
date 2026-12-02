@@ -34,6 +34,7 @@ class FreshInstallWorldTests(unittest.TestCase):
             'assets/private/seed.txt',
             'assets/character.wardrobe',
             'assets/backup/CHARACTER.WARDROBE.TMP',
+            'assets/backup/CHARACTER.WARDROBE.LOCK',
         )
         for name in samples:
             with self.subTest(name=name):
@@ -63,7 +64,7 @@ class FreshInstallWorldTests(unittest.TestCase):
 
     def test_wardrobe_is_private_at_every_distribution_boundary(self):
         import release_gate
-        for name in ('assets/character.wardrobe', 'assets/backup/CHARACTER.WARDROBE.TMP'):
+        for name in ('assets/character.wardrobe', 'assets/backup/CHARACTER.WARDROBE.TMP', 'assets/backup/CHARACTER.WARDROBE.LOCK'):
             with self.subTest(name=name):
                 with self.assertRaisesRegex(release_gate.ReleaseGateError, 'player-generated'):
                     release_gate.valid_parts(name)

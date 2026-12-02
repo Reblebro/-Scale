@@ -41,7 +41,7 @@ function Verify-Archive([string]$zipPath,$metadata,[string]$tag,[bool]$preview) 
     try {
         $private=@('world.save','world.save.lock','worlds','campaigns','savegames','saves',
             'profiles','playerdata','player.json','inventory.json','graphics.txt','controls',
-            'controls.gamepad','seed.txt','name.txt','character.wardrobe','character.wardrobe.tmp','.scale-updates')
+            'controls.gamepad','seed.txt','name.txt','character.wardrobe','character.wardrobe.tmp','character.wardrobe.lock','.scale-updates')
         foreach ($entry in $archive.Entries) {
             $parts=$entry.FullName.TrimEnd('/').Split('/')
             if ($entry.FullName.StartsWith('/') -or $entry.FullName.Contains('\') -or

@@ -35,7 +35,7 @@ PRIVATE_NAMES = frozenset({
     'world.save', 'world.save.lock', 'worlds', 'campaigns', 'savegames',
     'saves', 'profiles', 'playerdata', 'player.json', 'inventory.json',
     'graphics.txt', 'controls', 'controls.gamepad', 'seed.txt', 'name.txt',
-    'character.wardrobe', 'character.wardrobe.tmp',
+    'character.wardrobe', 'character.wardrobe.tmp', 'character.wardrobe.lock',
     '.scale-updates',
 })
 

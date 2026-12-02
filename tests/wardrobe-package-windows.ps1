@@ -11,7 +11,7 @@ try {
     $env:LOCALAPPDATA=Join-Path $temp 'profile'
     . $script -Root $root -SkipUpdate -Delegated | Out-Null
     $i=0
-    foreach($name in @('assets/character.wardrobe','assets/backup/CHARACTER.WARDROBE.TMP')){
+    foreach($name in @('assets/character.wardrobe','assets/backup/CHARACTER.WARDROBE.TMP','assets/backup/CHARACTER.WARDROBE.LOCK')){
         $zipPath=Join-Path $temp ("unsafe-"+(++$i)+".zip")
         $zip=[IO.Compression.ZipFile]::Open($zipPath,[IO.Compression.ZipArchiveMode]::Create)
         try { $zip.CreateEntry($name) | Out-Null } finally { $zip.Dispose() }
