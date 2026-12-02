@@ -3,6 +3,7 @@
 #include <iostream>
 #include <limits>
 #include <sstream>
+#include <chrono>
 int main(int argc,char** argv){
     assert(argc==2);
     using namespace identity;
@@ -18,6 +19,10 @@ int main(int argc,char** argv){
     assert(restored.mesh()==2 && restored.owns(Sleeve,1));
     std::istringstream malformed("4294967295 1 0 0");
     assert(!restored.read(malformed) && restored.mesh()==2);
+    std::istringstream trailing("3 3 1 1 unexpected");
+    assert(!restored.read(trailing) && restored.mesh()==2);
+    auto broken=restored;broken.equipped[Sleeve]=99;broken.equipped[Gloves]=-1;
+    assert(broken.mesh()==0);
     std::istringstream invalid("1 1 1 7");
     assert(restored.read(invalid) && restored.mesh()==0);
     const std::filesystem::path root=argv[1];
@@ -26,6 +31,12 @@ int main(int argc,char** argv){
     auto b=profile(root/"worlds"/"world-1"/"world.save");
     assert(a==b && profile({}).empty() && profile(root/"custom.save").empty());
     assert(saveProfile(a,w));
+    const auto sentinel=std::filesystem::file_time_type::clock::now()-std::chrono::hours(2);
+    std::filesystem::last_write_time(a,sentinel);
+    const auto before=std::filesystem::last_write_time(a);
+    for(int i=0;i<1000;i++)assert(saveProfile(a,w));
+    assert(std::filesystem::last_write_time(a)==before);
+    assert(!std::filesystem::exists(a.string()+".tmp"));
     Wardrobe other;assert(loadProfile(b,other));
     assert(other.mesh()==2 && other.owns(Sleeve,1) && other.owns(Gloves,1));
     assert(other.equip(Gloves,0) && saveProfile(b,other));
@@ -40,5 +51,5 @@ int main(int argc,char** argv){
     assert(!exchange(timber,copper,20,1,cap) && timber==20 && copper==cap);
     assert(!exchange(timber,timber,1,1,cap) && timber==20);
     assert(!exchange(timber,copper,0,1,cap));
-    std::cout<<"PASS wardrobe slots, invalid saves, cross-world profile, 1000 resource exchanges, insufficient stock and inventory cap\n";
+    std::cout<<"PASS wardrobe slots, invalid saves, cross-world profile, 1000 unchanged autosaves, 1000 resource exchanges, insufficient stock and inventory cap\n";
 }
