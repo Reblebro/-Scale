@@ -92,6 +92,7 @@ jobs:
           grep -F 'Immortality: 1000000 gameplay impact events passed.' ../witness/play-test.txt
           grep -F 'PASS: actual dead legacy campaign migrates' ../witness/play-test.txt
           grep -F 'PASS: Lifebloom native campaign progression migration and replay protection.' ../witness/play-test.txt
+          grep -F 'PASS: Revenant actual gameplay payout, capacity retry, interrupted encounters and receipt replay.' ../witness/play-test.txt
           grep -F 'PASS: native campaign explicit Air replay and procedural protection.' ../witness/play-test.txt
           grep -F 'PASS: real campaign save/load retains explicit Air, same-tier and mixed-tier building intent during settlement regeneration.' ../witness/play-test.txt
       - name: Native weapon clearance and visual evidence on exact candidate
@@ -213,7 +214,7 @@ jobs:
             Get-Content "$sandbox/stdout.txt","$sandbox/stderr.txt"
             if ($proc.ExitCode -ne 0) { throw "Packaged Windows gameplay exit $($proc.ExitCode)" }
             $out=Get-Content "$sandbox/stdout.txt" -Raw
-            foreach($marker in @('Immortality: 1000000 gameplay impact events passed.','PASS: real campaign save/load retains explicit Air, same-tier and mixed-tier building intent during settlement regeneration.','PASS: Lifebloom native campaign progression migration and replay protection.')){
+            foreach($marker in @('Immortality: 1000000 gameplay impact events passed.','PASS: real campaign save/load retains explicit Air, same-tier and mixed-tier building intent during settlement regeneration.','PASS: Lifebloom native campaign progression migration and replay protection.','PASS: Revenant actual gameplay payout, capacity retry, interrupted encounters and receipt replay.')){
                 if(-not $out.Contains($marker)){throw "Missing packaged gameplay witness: $marker"}
             }
           } finally { Pop-Location }
@@ -242,6 +243,8 @@ jobs:
           done
           c++ $flags tests/homestead-micro-persistence.cpp src/expedition.cpp src/micro.cpp src/settlement.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/homestead-micro-persistence
           /tmp/homestead-micro-persistence | tee homestead-micro-persistence.txt
+          c++ $flags tests/homestead-streamed-preservation.cpp src/world.cpp -o /tmp/homestead-streamed-preservation
+          /tmp/homestead-streamed-preservation | tee homestead-streamed-preservation.txt
           c++ $flags tests/terra-root-patch.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/patch
           /tmp/patch | tee terra-patch-metrics.txt
           c++ $flags tests/terra-tree-ownership.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/tree
@@ -255,6 +258,7 @@ jobs:
             *-preservation-witness.txt
             horizon-world-intent-smoke.txt
             homestead-micro-persistence.txt
+            homestead-streamed-preservation.txt
   linux-update:
     needs: linux
     runs-on: ubuntu-24.04
