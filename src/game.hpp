@@ -27,6 +27,7 @@ struct Device {
     int material=Stone;
     double energy{},cycleEnergy{},probeDelay{};
     int doorPart{}; // 0 legacy single, 1 lower, 2 upper (Homestead pair)
+    int quarterTurn{};
 };
 struct Electrical {
     double conductance{};
@@ -271,6 +272,7 @@ class Game {
     void moveWitness(double dt);
     void updateWitnessRig(double dt);
     int fixtureAt(Cell cell) const;
+    int fixtureTurn(Cell cell) const;
     std::optional<Hit> witnessRay(Vec from,Vec dir,double reach);
     double witnessHit(Vec eye,Vec direction,double reach) const;
     void drawNorth(const View& view);
@@ -358,6 +360,7 @@ class Game {
     std::optional<Hit> target;
     Mesh slopeSelection,shovelOutline,buildPreviewValid,buildPreviewBlocked;
     bool constructionMode=false;
+    int constructionTurn{};
     bool constructionActive() const;
     std::optional<Cell> constructionCell() const;
     bool constructionReady(Cell cell,int id);
