@@ -8,7 +8,38 @@
 #ifndef _WIN32
 #include <sys/wait.h>
 #endif
+#ifdef _WIN32
+// Start a second native process, not another handle in this process.
+// ExitProcess deliberately bypasses stack unwinding of ProfileLock.
+static DWORD childLock(const std::filesystem::path& path){
+    wchar_t image[32768]{};
+    const DWORD length=GetModuleFileNameW(nullptr,image,32768);
+    assert(length>0 && length<32768);
+    std::wstring command=L"\""+std::wstring(image,length)+L"\" --lock-child \""+
+        path.wstring()+L"\"";
+    STARTUPINFOW startup{};startup.cb=sizeof(startup);
+    PROCESS_INFORMATION process{};
+    assert(CreateProcessW(image,command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,
+        nullptr,nullptr,&startup,&process));
+    const auto waited=WaitForSingleObject(process.hProcess,15000);
+    if(waited!=WAIT_OBJECT_0){
+        TerminateProcess(process.hProcess,99);
+        WaitForSingleObject(process.hProcess,15000);
+    }
+    DWORD code=99;
+    const bool reported=GetExitCodeProcess(process.hProcess,&code)!=0;
+    CloseHandle(process.hThread);CloseHandle(process.hProcess);
+    assert(waited==WAIT_OBJECT_0 && reported);
+    return code;
+}
+int wmain(int argc,wchar_t** argv){
+    if(argc==3 && std::wstring(argv[1])==L"--lock-child"){
+        identity::ProfileLock held(argv[2]);
+        ExitProcess(held.acquired()?0:1);
+    }
+#else
 int main(int argc,char** argv){
+#endif
     assert(argc==2);
     using namespace identity;
     Wardrobe w;
@@ -84,19 +115,35 @@ int main(int argc,char** argv){
         if(child==0)::_exit(saveProfile(concurrent,right)?1:0);
         int status=0;assert(::waitpid(child,&status,0)==child);
         assert(WIFEXITED(status) && WEXITSTATUS(status)==0);
+#else
+        assert(childLock(concurrent)==1);
 #endif
     }
     assert(saveProfile(concurrent,right));
     Wardrobe combined;assert(loadProfile(concurrent,combined));
     assert(combined.owns(Sleeve,1) && combined.owns(Gloves,1));
-#ifndef _WIN32
-    // Abrupt exit must release an OS lock, without deleting its stable inode.
+    // Abrupt exit must release an OS lock, without deleting its stable file.
     const auto abandoned=root/"abandoned.wardrobe";
+#ifndef _WIN32
     const auto child=::fork();assert(child>=0);
     if(child==0){ProfileLock held(abandoned);::_exit(held.acquired()?0:1);}
     int status=0;assert(::waitpid(child,&status,0)==child);
     assert(WIFEXITED(status) && WEXITSTATUS(status)==0);
+#else
+    assert(childLock(abandoned)==0);
+#endif
     assert(saveProfile(abandoned,w));
+    // A stale ordinary pending file must not be truncated in place, even
+    // when it is a hard link to another document. NTFS and Linux support this.
+    const auto protectedFile=root/"protected-data";
+    {std::ofstream stream(protectedFile,std::ios::binary);stream<<"protected bytes";}
+    const auto pendingProfile=root/"pending.wardrobe";
+    const auto pendingPath=std::filesystem::path(pendingProfile.native()+std::filesystem::path(".tmp").native());
+    std::filesystem::create_hard_link(protectedFile,pendingPath);
+    assert(saveProfile(pendingProfile,w) && bytes(protectedFile)=="protected bytes");
+    assert(!std::filesystem::exists(pendingPath));
+    Wardrobe recovered;assert(loadProfile(pendingProfile,recovered) && recovered.same(w));
+#ifndef _WIN32
     // Reproduction on the old implementation clobbered the unrelated file.
     const auto unrelated=root/"unrelated-data";
     {std::ofstream stream(unrelated,std::ios::binary);stream<<"preserve me";}
