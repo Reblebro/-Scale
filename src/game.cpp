@@ -549,11 +549,13 @@ void Game::collect(bool exact) {
     if(level>=0){
         if(!target)return;
         const auto hit=*target;
-        if(!exact && shovel(hit.id,false))return;
+        auto& area=layer(family,level);
+        const bool recoverStructure=constructionActive() &&
+            area.blocks().architectural({hit.cell,hit.level,hit.id});
+        if(!exact && !recoverStructure && shovel(hit.id,false))return;
         if(protectedMaterial(hit.id) && !(hit.id==CampTile && bag[IronPick])){
             message(hit.id==CampTile?"Camp flooring requires an iron pick":"That surface is fixed");return;
         }
-        auto& area=layer(family,level);
         const int local=furniture(hit.id)?0:realmTier();
         const Cell selected=parent(hit.cell,subdivisions(hit.level-local));
         if(!furniture(hit.id) && sculptable(hit.id)){
@@ -596,7 +598,11 @@ void Game::collect(bool exact) {
         devices.erase(found);refreshGrid();focus();return;
     }
     if(!target)return;
-    if(!exact && shovel(target->id,false))return;
+    // Grid-mode recovery removes one complete architectural unit, never
+    // scoops fragments out of adjacent walls. Sculpt mode remains unchanged.
+    const bool recoverStructure=constructionActive() &&
+        world.architectural({target->cell,target->level,target->id});
+    if(!exact && !recoverStructure && shovel(target->id,false))return;
     const int level=precision,id=target->id;
     const Cell cell=parent(target->cell,subdivisions(target->level-level));
     if(protectedMaterial(id) && !(id==CampTile && bag[IronPick])){message(id==CampTile?"Camp flooring requires an iron pick":"This barrier is fixed");return;}
@@ -697,8 +703,16 @@ void Game::drawConstructionPreview(){
     const bool ready=constructionReady(*cell,id);
     const auto& mesh=ready?buildPreviewValid:buildPreviewBlocked;
     renderer.draw(mesh,cell->v()*width,width,0,nullptr,1.0f);
-    if(level<0 && tier==0 && id==Door)
-        renderer.draw(mesh,(*cell+homestead::DoorUp).v(),1,0,nullptr,1.0f);
+    if(tier==0 && homestead::basicFurniture(id)){
+        const auto& shape=ready?buildFixtureValid[id-Door]:buildFixtureBlocked[id-Door];
+        const double angle=level<0?-constructionTurn*Pi*.5:0.0;
+        const Vec origin=cell->v()+Vec{.5,0,.5};
+        renderer.draw(shape,origin,1,angle,nullptr,1.0f);
+        if(level<0 && id==Door){
+            renderer.draw(mesh,(*cell+homestead::DoorUp).v(),1,0,nullptr,1.0f);
+            renderer.draw(shape,origin+Vec{0,1,0},1,angle,nullptr,1.0f);
+        }
+    }
 }
 void Game::place(bool exact) {
     focus();
@@ -2080,6 +2094,27 @@ void Game::makeRig(){
     buildPreviewValid.upload(preview);
     for(auto& vertex:preview.points){vertex.r=1.f;vertex.g=.23f;vertex.b=.18f;}
     buildPreviewBlocked.upload(preview);
+    // Outlines follow the same physical bounds and quarter-turn as placement.
+    // Allocate once, not every time the player moves the cursor or rotates.
+    for(int id=Door;id<=RoofTile;++id){
+        const auto hull=expedition::furnitureVolume(id,{-.5,0,-.5},false);
+        Geometry shape;
+        constexpr Color green{.25f,1.f,.48f};
+        for(int axis=0;axis<3;++axis)for(int a=0;a<2;++a)for(int b=0;b<2;++b){
+            Vec p=hull.lo;
+            p[(axis+1)%3]=a?hull.hi[(axis+1)%3]:hull.lo[(axis+1)%3];
+            p[(axis+2)%3]=b?hull.hi[(axis+2)%3]:hull.lo[(axis+2)%3];
+            Vec q=p;q[axis]=hull.hi[axis];
+            shape.tube(p,q,.012,Socket,green,4);
+        }
+        const double y=hull.hi.y+.045;
+        shape.tube({0,y,0},{0,y,.42},.012,Socket,green,4);
+        shape.tube({0,y,.42},{-.12,y,.23},.012,Socket,green,4);
+        shape.tube({0,y,.42},{.12,y,.23},.012,Socket,green,4);
+        buildFixtureValid[id-Door].upload(shape);
+        for(auto& v:shape.points){v.r=1.f;v.g=.23f;v.b=.18f;}
+        buildFixtureBlocked[id-Door].upload(shape);
+    }
     Geometry portalShape,finalShape;
     micro::gate(portalShape);
     micro::gate(finalShape,true);
@@ -2851,7 +2886,8 @@ void Game::drawHud(){
     renderer.text(cx-87*s,height-40*s,amount(bag[item])+" owned"+(constructionActive()?" | BUILD":""),soft,0.71f*s);
     if(constructionActive() && wantsCapture()){
         const std::string hint=level<0 && homestead::basicFurniture(item)?
-            "LT / Right click: build | E / B: use | Z / Wheel: rotate":
+            "LT / Right click: build | E / B: use | Z / Command wheel: rotate "+
+                std::to_string(constructionTurn*90)+" deg":
             "LT / Right click: build | RT / Left click: gather";
         renderer.text(cx-renderer.textWidth(hint,.66f*s)*.5f,height-89*s,hint,creamInk,.66f*s);
     }
@@ -4790,6 +4826,20 @@ void Game::verifyModern(const std::filesystem::path& data){
         else putHome(homesteadBase+Cell{x,3,z},homestead::DoorUp,Timber);
     }
     check(!bag[Timber],"entire 31-block cabin spends the collected wall/floor/roof stock");
+    // Recover a roof edge with the ordinary gather button. Its adjacent
+    // architectural roof block must remain completely untouched.
+    const Cell roofEdge=homesteadBase+Cell{1,3,0};
+    const Cell adjacentRoof=homesteadBase+Cell{1,3,1};
+    selectMaterial(Timber);
+    feet=roofEdge.v()+Vec{.68,2.39,.5};
+    aim(roofEdge.v()+Vec{.5,.995,.5});
+    button(1);
+    check(bag[Timber]==FullBlock && !world.sample(0,roofEdge).amount &&
+          world.sample(0,adjacentRoof).amount==FullVolume &&
+          world.architectural({adjacentRoof,0,Timber}),
+          "grid recovery returns one roof block without damaging its neighbor");
+    putHome(roofEdge,homestead::DoorUp,Timber);
+    check(!bag[Timber],"replacing the recovered roof consumes the same resource");
     feet={113.6,61.001,101.5};aim({115.5,61.5,101.5});
     const double shut=sweepField(feet,1,0,2.9,PlayerHeight);
     key(E);
