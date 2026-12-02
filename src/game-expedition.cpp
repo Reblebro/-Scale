@@ -648,7 +648,10 @@ void Game::moveWitness(double dt){
     // lead expires, investigate the last position and circle it to reacquire.
     const bool tracking=modernWorld && witness.sight.known;
     const Vec remembered=witness.sight.predicted();
-    const Vec quarry=tracking?remembered:player;
+    // A modern predator without a sighting must not follow an unseen player.
+    // Use its own heading until it acquires a legitimate trail.
+    const Vec quarry=tracking?remembered:modernWorld?
+        witness.feet+Vec{std::sin(witness.heading),0,std::cos(witness.heading)}*(12*scale):player;
     const bool special=modernWorld && combatEnabled && wantsCapture() && scale>=.25 &&
         horrorPlan(dt,watched,hasLine,eye,head,fits,grounded,obstructed);
     if(watched){
@@ -766,7 +769,9 @@ void Game::moveWitness(double dt){
         if(range<=20 && !witness.climbing && !witness.seekingCover &&
             (watched || (witness.holdingCover && !relocate))){
             witness.pace=0;witness.travelDirection={};witness.detourLeft=0;
-            witness.progressTime=witness.blockedTime=0;
+            // Preserve evidence of a genuinely enclosed hull while holding position.
+            witness.progressTime=0;
+            if(fits(witness.feet,2.25))witness.blockedTime=0;
             // Turn towards the player at a measured pace without walking.
             const double shoulderLead=witness.holdingCover?0.0:.36;
             const double bearing=std::atan2(toPlayer.x,toPlayer.z)+shoulderLead;
@@ -1601,11 +1606,11 @@ void Game::noticeWitness(Vec point){
 bool Game::horrorPlan(double dt,bool watched,bool hasLine,Vec eye,Vec head,
     const std::function<bool(Vec,double)>& fits,const std::function<Vec(Vec)>& grounded,
     const std::function<bool(Vec,Vec)>& obstructed){
-    (void)hasLine;
     auto& h=witness.horror;
     const double scale=witness.scale,range=length(witness.feet-eye)/scale;
     using dread::Mode;
     h.tick(dt);
+    h.pressure.tick(dt,witness.rage);
     const auto finish=[&](double delay){h.finish(delay);witness.detourLeft=0;witness.travelDirection={};};
     const auto begin=[&](Mode mode,Vec goal){h.enter(mode);h.goal=goal;witness.detourLeft=0;witness.travelDirection={};witness.blockedTime=0;};
     const auto hiding=[&](Vec p){
@@ -1652,6 +1657,13 @@ bool Game::horrorPlan(double dt,bool watched,bool hasLine,Vec eye,Vec head,
             h.interestKnown=false;witnessCuriosity=std::max(0.,witnessCuriosity-.14);
             begin(Mode::Inspect,h.interest);return true;
         }
+        // Sustained recent impacts may provoke a deliberate retreat, not a death.
+        // Only choose a real concealed destination; never interrupt feeding.
+        if(h.pressure.ready(hasLine,range)){
+            auto p=retreatSite(true);
+            h.pressure.attempted(p.has_value());
+            if(p){h.retreatOrigin=witness.feet;begin(Mode::Retreat,*p);return true;}
+        }
         if(h.cooldown>0 || range>24 || range<4)return false;
         h.scan=2.5;
         if(auto p=(scale>=.5)?findPrey(head):std::optional<dread::Prey>{};p){
@@ -1697,8 +1709,8 @@ bool Game::horrorPlan(double dt,bool watched,bool hasLine,Vec eye,Vec head,
         if(h.age>13){finish(15);return false;}
     }else if(h.mode==Mode::Concealed){
         if(!hiding(witness.feet)){finish(14);return false;}
-        if(h.age>6){finish(18);return false;}
-        if(h.age>2.8 && h.scan<=0){
+        if(h.age>h.pressure.concealLimit()){finish(18);return false;}
+        if(h.age>h.pressure.revealDelay() && h.scan<=0){
             h.scan=1.2;
             if(auto p=retreatSite(false)){begin(Mode::Reappear,*p);return true;}
         }
