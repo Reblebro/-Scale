@@ -1707,8 +1707,7 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
         return block.amount && !tree && (!world.editedChildren(root) || block.amount>=FullVolume/2);
     };
     for(int z=0;z<32;z++) for(int x=0;x<32;x++) {
-        int top=world.heightLimit()-1;
-        while(top>0 && !coarse(origin+Cell{x,top,z}).amount)top--;
+        const int top=world.rootColumnTop(origin+Cell{x,0,z});
         int silhouette=top;
         while(silhouette>0 && !terrainSample(origin+Cell{x,silhouette,z}))silhouette--;
         elevations[z*32+x]=silhouette;
@@ -1795,7 +1794,7 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     if(faces)faces->draw(near,origin,1.0,0.91f,0.14f,1.0f,64,world.sculptedTerrain);
     const auto proxyHeight=[&](int x,int z){
         if(x>=0 && x<32 && z>=0 && z<32)return elevations[z*32+x]+1;
-        int top=world.heightLimit()-1;
+        int top=world.rootColumnTop(origin+Cell{x,0,z});
         while(top>0 && !terrainSample(origin+Cell{x,top,z}))top--;
         return top+1;
     };

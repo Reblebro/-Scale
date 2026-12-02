@@ -149,6 +149,9 @@ public:
     std::uint64_t treeVersion(Cell tile) const;
     void clearEdits();
     Sample sample(int level,Cell pos) const;
+    // Highest occupied root (or 0), exactly as scanning sample(0,...).
+    // Reads current live matter; no persistent cache or generation side effect.
+    int rootColumnTop(Cell column) const;
     Composition composition(int level,Cell pos) const;
     MatterVolume apply(Edit edit,bool record=true);
     // Saved authored edits are authoritative even when the current base

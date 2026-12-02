@@ -579,6 +579,43 @@ Sample World::sample(int level,Cell pos) const {
     return result;
 }
 
+int World::rootColumnTop(Cell column) const {
+    const int high=heightLimit()-1;
+    if(generated){
+        for(int y=high;y>0;--y)
+            if(sample(0,{column.x,y,column.z}).amount)return y;
+        return 0;
+    }
+    column.y=0;
+    const Cell tile=parent(column,32);
+    const auto found=tiles.find(tile);
+    const TerrainTile* source=found==tiles.end()?nullptr:&found->second;
+    const int offset=((column.z-tile.z*32)*32+column.x-tile.x*32)*ForestWorldHeight;
+    // All modified roots pass through applyImpl, which dirties the macro
+    // or exact tile revision; clearEdits clears both indexes and roots.
+    const bool editedTile=changedTiles.contains(tile) || changedExactTiles.contains(tile);
+    for(int y=high;y>0;--y){
+        const Cell root{column.x,y,column.z};
+        if(editedTile){
+            const auto edit=modified.find(root);
+            if(edit!=modified.end()){
+                if(edit->second->amount)return y;
+                continue; // a removed base block must stay removed
+            }
+        }
+        if(!source || !source->material[offset+y])continue;
+        // Mirror base() for the uncommon disturbed profiled cells.
+        if(sculptedTerrain && source->material[offset+y]!=Water && disturbed.contains(root)){
+            if(base(root).second)return y;
+            continue;
+        }
+        if(source->surface.empty())return y;
+        const auto shape=source->surface.find(offset+y);
+        if(shape==source->surface.end() || shape->second)return y;
+    }
+    return 0;
+}
+
 void World::count(const Node& node,int level,Composition& output) const {
     if (!node.amount) return;
     if (node.branches.empty()) {
