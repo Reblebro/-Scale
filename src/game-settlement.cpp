@@ -1197,10 +1197,10 @@ void Game::drawGoblinVillage(const View& view){
                 goblinRigs[model].pose(fallPose,guard.deathPhase,guard.deathMotion,guard.deathIdle,t,guard.deathLook,guard.deathAttack);
                 const double angle=dread::fallAngle(t),support=dread::supportHeight(fallPose.points,angle);
                 fallingGoblin.upload(fallPose,true);
-                renderer.draw(fallingGoblin,guard.feet+Vec{0,support*size+.005,0},size,guard.yaw,nullptr,0,0,0,false,angle);
+                renderer.draw(fallingGoblin,guard.feet+Vec{0,support*size+.005*factor,0},size,guard.yaw,nullptr,0,0,0,false,angle);
             }else{
                 const double angle=dread::fallAngle(1);
-                renderer.draw(fallenGoblin[model],guard.feet+Vec{0,fallenGoblinFloor[model]*size+.005,0},size,guard.yaw,nullptr,0,0,0,false,angle);
+                renderer.draw(fallenGoblin[model],guard.feet+Vec{0,fallenGoblinFloor[model]*size+.005*factor,0},size,guard.yaw,nullptr,0,0,0,false,angle);
             }
             continue;
         }
@@ -1382,6 +1382,129 @@ void Game::verifyGoblinPatrol(){
     for(int role=0;role<3;role++)if(maximum[role]<1.0*u)
         throw std::runtime_error("Goblin did not wander around the microscopic citadel");
     std::cout<<"PASS: three tier-eight goblins patrol continuously, steer around solid architecture\n";
+    verifySettlementHorror();
+}
+
+void Game::verifySettlementHorror(){
+    const auto check=[](bool ok,const char* reason){if(!ok)throw std::runtime_error(reason);};
+    check(modernWorld && world.seed.has_value(),"Settlement horror requires seeded modern terrain");
+    const auto originalGuards=guards;const auto originalBag=bag;
+    const auto originalOrder=territoryOrder;
+    const Vec originalFeet=feet,originalFocus=territoryFocus;
+    const auto originalZoom=zoom,originalGoalZoom=goalZoom;
+    const int originalPrecision=precision,originalLevel=level,originalFamily=family;
+    const int originalVillage=activeGoblinVillage,originalStage=territoryBuildStage;
+    const bool originalReady=territoryReady,originalCombat=combatEnabled,originalArmed=armed;
+    const double originalCaution=witnessCaution,originalCuriosity=witnessCuriosity;
+    const auto originalVoices=learnedVoices;const int originalVoice=rememberedVoice;
+    const auto originalBolts=bolts;const auto originalNextBolt=nextBolt;
+    const int originalHealth=health;
+    readOnly();witness={};level=family=-1;combatEnabled=true;armed=false;
+    zoom=goalZoom=FineDepth;precision=FineDepth;
+    territoryFocus=settlement::Territories::NoFocus;
+    territoryReady=true;territoryBuildStage=1;territoryOrder[0]=0;activeGoblinVillage=0;
+    guards.fill({});
+    const auto seed=*world.seed;
+    constexpr double u=settlement::Fortress::cell;
+    settlement::Territories::installVillage(world,seed,0,territoryFocus);
+    feet=settlement::Territories::point(0,17,1.01,17,seed,territoryFocus);
+    world.stream(floorCell(feet),2);
+    check(!world.overlaps(feet,body(),hullHeight()),"Microscopic natural guard fixture player embedded");
+    std::array<double,3> gaps{};
+    for(int role=0;role<guardCount();++role)gaps[role]=dread::horizontal(goblin(role).feet-guardChest())/u;
+    for(int frame=0;frame<160;++frame)updateGoblin(.05);
+    for(int role=0;role<guardCount();++role){
+        const auto& g=goblin(role);
+        check(g.alert && g.health>0,"Generated microscopic guardian did not acknowledge approaching player");
+        check(!world.overlaps(g.feet,goblinScale(),1.44),"Generated microscopic guardian is embedded");
+        check(dread::horizontal(g.feet-guardChest())/u<gaps[role]+.05,"Generated guardian moved away from chest");
+    }
+    const double gap=dread::horizontal(goblin().feet-guardChest())/u;
+    std::cout<<"Natural microscopic citadel: primary chest distance "<<gaps[0]<<" -> "<<gap<<" cells\n";
+    check(gap<2.1 && gap<gaps[0]-.5,"Primary microscopic guardian failed to reach chest");
+    const auto approached=guards;const auto approachedBag=bag;
+    // Search real terrain for supported approach positions; neither the prey
+    // nor the hunt mode is forced. Distances are measured in active cells.
+    const auto support=[&](Vec point,double width,double height)->std::optional<Vec>{
+        for(double lift:{.65,1.3,2.2}){
+            Vec p=point+Vec{0,lift*u,0};
+            if(world.overlaps(p,width*u,height))continue;
+            const double fall=-(lift+1.4)*u;
+            const double drop=world.sweep(p,width*u,1,fall,height);
+            if(drop<=fall+.001*u)continue;
+            p.y+=drop+.001*u;
+            if(!world.overlaps(p,width*u,height))return p;
+        }
+        return {};
+    };
+    bool fed=false;int attempted=0;
+    for(int i=0;i<24 && !fed;++i){
+        guards=approached;bag=approachedBag;witness={};
+        const Vec home=goblin().feet;const double angle=i*2.3999632297;
+        const auto pos=support(home+Vec{std::sin(angle)*4.1,0,std::cos(angle)*4.1}*u,4.15,2.25/4.15);
+        if(!pos)continue;
+        const Vec head=*pos+Vec{0,1.77*u,0},target=home+Vec{0,1.25*goblinScale(),0};
+        const Vec delta=target-head;
+        if(length(delta)<.01*u || witnessRay(head,unit(delta),std::max(0.,length(delta)-.05*u)))continue;
+        ++attempted;
+        witness.active=true;witness.crouched=true;witness.family=family;witness.level=level;
+        witness.scale=u;witness.feet=*pos;witness.heading=std::atan2(home.x-pos->x,home.z-pos->z);
+        witness.horror.finish(0);witness.horror.scan=0;updateWitnessRig(0);
+        for(int frame=0;frame<300;++frame){
+            updateGoblin(.05);updateWitness(.05);
+            if(witness.horror.mode==dread::Mode::Feed){
+                fed=witness.horror.prey.kind==dread::Kind::Goblin &&
+                    witness.horror.prey.index==guardId(0) && goblin().health==0;
+                break;
+            }
+        }
+    }
+    std::cout<<"Natural microscopic hunt: "<<attempted<<" supported approaches; sentinel fed="<<fed<<"\n";
+    check(fed,"No autonomous sentinel hunt on generated microscopic city");
+    const auto feedBag=bag;bool opened=false,closed=false,dropped=false;
+    for(int i=0;i<int(dread::FeedDuration/.05)+5 && witness.horror.mode==dread::Mode::Feed;++i){
+        updateWitness(.05);const auto parts=witnessPose();const double angle=parts[2].tilt-parts[1].tilt;
+        opened|=angle<-.18;closed|=angle>.10;
+        for(const auto& drop:witness.horror.droppings)dropped|=drop.ready;
+    }
+    check(opened && closed && dropped && witness.horror.mode==dread::Mode::Watch &&
+          bag==feedBag && health==originalHealth,"Microscopic guardian feeding jaw/debris or harmlessness failed");
+    // Controlled strike witness, as in the historical macro fixture, but
+    // using same-scale collision-safe terrain and both real survivor roles.
+    const Vec center=witness.feet;
+    std::array<Vec,2> positioned{};
+    for(int role=1;role<=2;++role){
+        bool placed=false;
+        for(int i=0;i<32&&!placed;++i){
+            const double a=i*2.3999632297+(role==1?.2:Pi);
+            const double radius=role==1?2.8:1.7;
+            const auto p=support(center+Vec{std::cos(a)*radius,0,std::sin(a)*radius}*u,
+                                 settlement::GuardScale,1.44);
+            if(!p || (role==2 && length(*p-positioned[0])<.8*u))continue;
+            const Vec start=*p+Vec{0,1.18*goblinScale(),0};
+            const Vec end=center+Vec{0,1.2*u,0};const Vec ray=end-start;
+            if(length(ray)<.01*u || witnessRay(start,unit(ray),std::max(0.,length(ray)-.15*u)))continue;
+            auto& guard=goblin(role);guard={};guard.ready=true;guard.feet=*p;
+            guard.yaw=std::atan2(center.x-p->x,center.z-p->z);guard.patrolGoal=*p;
+            positioned[role-1]=*p;placed=true;
+        }
+        check(placed,"No supported microscopic strike fixture position");
+    }
+    const auto before=bag;
+    for(int frame=0;frame<100;++frame){updateGoblin(.05);updateWitnessRig(.05);}
+    check(goblin(1).defending && goblin(2).defending,"Surviving microscopic guardians failed coordinated retaliation");
+    check(bag[PulseRounds]>before[PulseRounds] && witness.rage>0,"Microscopic retaliation did not hit real Witness mesh");
+    for(int i=0;i<ItemLimit;++i)if(i!=PulseRounds)check(bag[i]==before[i],"Guardian strike granted non-ammunition reward");
+    check(health==originalHealth,"Guardian strikes harmed player");
+    std::cout<<"PASS: actual microscopic city reaction, autonomous hunt, jaw/debris, coordinated guardian strikes ("
+             <<(bag[PulseRounds]-before[PulseRounds])/FullBlock<<" rounds)\n";
+    guards=originalGuards;bag=originalBag;witness={};territoryOrder=originalOrder;
+    feet=originalFeet;territoryFocus=originalFocus;zoom=originalZoom;goalZoom=originalGoalZoom;
+    precision=originalPrecision;level=originalLevel;family=originalFamily;
+    activeGoblinVillage=originalVillage;territoryBuildStage=originalStage;territoryReady=originalReady;
+    combatEnabled=originalCombat;armed=originalArmed;witnessCaution=originalCaution;witnessCuriosity=originalCuriosity;
+    learnedVoices=originalVoices;rememberedVoice=originalVoice;bolts=originalBolts;nextBolt=originalNextBolt;
+    health=originalHealth;
 }
 
 void Game::previewFortress(const std::filesystem::path& path){

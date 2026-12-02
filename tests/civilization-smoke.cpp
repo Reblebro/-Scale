@@ -5,6 +5,13 @@ static void check(bool pass,const char* text){if(!pass)throw std::runtime_error(
 int main(){
     using namespace civilization;
     int cases=0;
+    for(double cell:{1.,.25,1./65536.}){
+        check(guardEncounterScale(cell,cell),"same-scale guardian denied");
+        check(guardEncounterScale(.5*cell,cell)&&guardEncounterScale(2.*cell,cell),"guard boundary denied");
+        check(!guardEncounterScale(.24*cell,cell)&&!guardEncounterScale(4.*cell,cell),"cross-scale guardian admitted");
+    }
+    check(!guardEncounterScale(1.,1./65536.),"macro creature hunts micro guard");
+    check(!guardEncounterScale(0.,0.),"zero guard scale admitted");
     for(int role=0;role<3;++role){
         const auto& o=offer(role);
         std::array<std::int64_t,ItemLimit> bag{};
