@@ -32,6 +32,8 @@ class FreshInstallWorldTests(unittest.TestCase):
             'assets/backup/controls.gamepad',
             'assets/.scale-updates/current.txt',
             'assets/private/seed.txt',
+            'assets/character.wardrobe',
+            'assets/backup/CHARACTER.WARDROBE.TMP',
         )
         for name in samples:
             with self.subTest(name=name):
@@ -58,6 +60,19 @@ class FreshInstallWorldTests(unittest.TestCase):
         import release_gate
         with self.assertRaisesRegex(release_gate.ReleaseGateError, 'player-generated'):
             release_gate.valid_parts('assets/profiles/player.json')
+
+    def test_wardrobe_is_private_at_every_distribution_boundary(self):
+        import release_gate
+        for name in ('assets/character.wardrobe', 'assets/backup/CHARACTER.WARDROBE.TMP'):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(release_gate.ReleaseGateError, 'player-generated'):
+                    release_gate.valid_parts(name)
+                with self.assertRaisesRegex(si.InstallError, 'Player saves'):
+                    si.inspect_zip(self.source([name]), 'Windows', None)
+                if sys.platform != 'win32':
+                    from updater import scale_update
+                    with self.assertRaisesRegex(scale_update.UpdateError, 'player-generated'):
+                        scale_update.valid_parts(name)
 
     def test_reject_world_saves_and_profiles(self):
         for name in ('world/world.save','worlds/1/world.save',
