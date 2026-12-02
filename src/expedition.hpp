@@ -36,6 +36,6 @@ void villageStreet(Geometry& model);
 Box furnitureVolume(int id,Vec origin,bool folded,int turns=0);
 std::optional<Hit> furnitureRay(Vec start,Vec dir,double reach,const std::function<int(Cell)>& materialAt,
     const std::function<int(Cell)>& rotationAt={});
-void decoration(Geometry& model,int id,Vec local,bool folded,int turns=0);
+void decoration(Geometry& model,int id,Vec local,bool folded,int turns=0,int doorPart=0);
 void pulseProjectile(Geometry& cartridge,Geometry& flash);
 }
