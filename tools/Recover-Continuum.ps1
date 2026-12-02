@@ -22,8 +22,8 @@ Assert-PlainPath $rootPath
 $manifestPath=Join-Path $rootPath 'scale-update.json'
 Assert-PlainPath $manifestPath
 $rootInfo=Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-if ($rootInfo.schema -ne 1 -or $rootInfo.version -notin @('v0.8.20','v0.8.21') -or
-    ($rootInfo.channel -and $rootInfo.channel -cne 'stable')) { throw 'Recovery supports only affected stable v0.8.20/v0.8.21 roots' }
+if ($rootInfo.schema -ne 1 -or $rootInfo.version -notin @('v0.8.18','v0.8.20','v0.8.21') -or
+    ($rootInfo.channel -and $rootInfo.channel -cne 'stable')) { throw 'Recovery supports only affected stable v0.8.18/v0.8.20/v0.8.21 roots' }
 if (Test-Path -LiteralPath (Join-Path $rootPath '.scale-updates/current.txt')) {
     throw 'An active version pointer already exists; root-only recovery refused'
 }
@@ -71,8 +71,8 @@ try {
     if (-not (Test-Path -LiteralPath $launcher)) {
         $launcherText=@'
 @echo off
-setlocal
-powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0updater\Scale-Updater.ps1" -Launch %*
+setlocal DisableDelayedExpansion
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0updater\Scale-Updater.ps1" -Root "%~dp0." -Launch %*
 exit /b %ERRORLEVEL%
 '@
         $tmp=$launcher+'.'+[guid]::NewGuid().ToString('N')+'.tmp'

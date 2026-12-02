@@ -24,7 +24,7 @@ def build(output: Path, root: Path) -> None:
         z.writestr('recovery.json',json.dumps(manifest,sort_keys=True,indent=2)+'\n')
         z.writestr('Recover-Continuum.ps1',(root/'tools/Recover-Continuum.ps1').read_bytes())
         z.writestr('Recover-Continuum.cmd','@echo off\r\nsetlocal\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Recover-Continuum.ps1"\r\nif errorlevel 1 echo Recovery refused or failed. Existing game retained.\r\npause\r\n')
-        z.writestr('READ-ME.txt','Obtain this entire ZIP from the owner-approved exact GitHub Actions build. Extract outside the game. Close !Scale. Run Recover-Continuum.cmd and select the existing v0.8.20/v0.8.21 stable game folder when prompted. Original updater is backed up. Next normal launch checks stable updates. Does not install v0.8.24 or change channels. Local archive hashes are integrity checks, not an independent signature.\n')
+        z.writestr('READ-ME.txt','Obtain this entire ZIP from the owner-approved exact GitHub Actions build. Extract outside the game. Close !Scale. Run Recover-Continuum.cmd and select the existing v0.8.18/v0.8.20/v0.8.21 stable game folder when prompted. Original updater is backed up. Next normal launch checks stable updates. Does not install v0.8.24 or change channels. Local archive hashes are integrity checks, not an independent signature.\n')
     (output/'SHA256SUMS.txt').write_text(hashlib.sha256(path.read_bytes()).hexdigest()+'  '+path.name+'\n',encoding='ascii')
 
 if __name__=='__main__':
