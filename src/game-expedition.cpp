@@ -217,7 +217,10 @@ void Game::makeExpeditionModels(){
     expedition::pulseProjectile(round,flash);
     // The integrated optic is a permanent part of the rifle view model.
     Geometry rifleOptic,accent,lens;
-    rifleart::build(longGun,rifleOptic,accent,lens);
+    rifleart::build(longGun,rifleOptic,accent,lens,false);
+    for(int i=0;i<int(wardrobeArms.size());++i){
+        Geometry arm;techsuit::build(arm,i%2,i/2);wardrobeArms[i].upload(arm);
+    }
     sightModel.upload(rifleOptic);rifleGlow.upload(accent);rifleLens.upload(lens);
     rifle.upload(longGun);
     // Physical North terminal monitor, permanently mounted on the home block.
@@ -428,6 +431,7 @@ void Game::drawWeapon(){
     const auto at=pose.origin;
     const double modelScale=pose.scale,rotation=pose.heading,tilt=pose.incline;
     renderer.draw(rifle,at,modelScale,rotation,nullptr,0.68f,0,0,false,tilt);
+    renderer.draw(wardrobeArms[wardrobe.mesh()],at,modelScale,rotation,nullptr,0.68f,0,0,false,tilt);
     {
         renderer.draw(sightModel,at,modelScale,rotation,nullptr,0.68f,0,0,false,tilt);
         renderer.translucent(true);
