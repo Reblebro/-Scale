@@ -9,7 +9,7 @@ param(
     [Parameter(Mandatory=$true)][string]$NewMetadata,
     [Parameter(Mandatory=$true)][string]$OldTag,
     [Parameter(Mandatory=$true)][string]$NewTag,
-    [ValidateSet('shipped','shipped-explicit-root','shipped-native','candidate','preview','recovery')][string]$Mode='candidate',
+    [ValidateSet('shipped','shipped-explicit-root','shipped-native','candidate','preview','recovery','recovery-refusal')][string]$Mode='candidate',
     [string]$RecoveryBundle=''
 )
 $ErrorActionPreference='Stop'
@@ -116,6 +116,32 @@ try {
     }
     $shipped=Join-Path $root 'updater/Scale-Updater.ps1'
     $updaterPath=Join-Path $repo 'updater/Scale-Updater.ps1'
+    if ($Mode -eq 'recovery-refusal') {
+        if ($OldTag -cne 'v0.8.25') { throw 'Refusal fixture must use unaffected Ascension' }
+        $recovery=Join-Path $temp 'owner-recovery'
+        [IO.Compression.ZipFile]::ExtractToDirectory([IO.Path]::GetFullPath($RecoveryBundle),$recovery)
+        $before=@{}
+        foreach ($file in Get-ChildItem -LiteralPath $root -File -Recurse -Force) {
+            $before[$file.FullName]=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+        }
+        $refused=$false
+        try { & (Join-Path $recovery 'Recover-Continuum.ps1') -InstallRoot $root | Out-Null }
+        catch { $refused=$_.Exception.Message -ceq 'Recovery supports only affected stable v0.8.18/v0.8.20/v0.8.21/v0.8.24 roots' }
+        if (-not $refused) { throw 'Unaffected Ascension did not receive precise recovery refusal' }
+        $after=@(Get-ChildItem -LiteralPath $root -File -Recurse -Force)
+        if ($after.Count -ne $before.Count -or (Test-Path -LiteralPath (Join-Path $root '.scale-updates'))) {
+            throw 'Refused recovery changed installation contents or state'
+        }
+        foreach ($file in $after) {
+            if (-not $before.ContainsKey($file.FullName) -or
+                (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -cne $before[$file.FullName]) {
+                throw "Refused recovery modified installation file $($file.FullName)"
+            }
+        }
+        Assert-Data $profile
+        Write-Host 'PASS: unaffected Ascension recovery safely refused; all installation and sentinel data bytes retained'
+        return
+    }
     if ($Mode -eq 'recovery') {
         $recovery=Join-Path $temp 'owner-recovery'
         [IO.Compression.ZipFile]::ExtractToDirectory([IO.Path]::GetFullPath($RecoveryBundle),$recovery)
