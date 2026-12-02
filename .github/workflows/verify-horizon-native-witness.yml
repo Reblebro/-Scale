@@ -1,0 +1,62 @@
+name: Lifebloom Horizon full native rendering comparison
+on:
+  push:
+    branches: ['lifebloom/w2-horizon-witness']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: '788d7a495d6ecd63c0ff0a3b75289f78822ee689'
+          path: baseline
+      - name: Install SDL2 and software OpenGL
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+      - name: Obtain verified Ascension assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p fixture
+          gh release download v0.8.25 --pattern 'Scale-v0.8.25-Linux-x64.zip' --dir fixture
+          echo '47fe20730773c11dffb9ebe54e4bdcd278804fa8013a8812eb5e62ada38f02a3  fixture/Scale-v0.8.25-Linux-x64.zip' | sha256sum -c -
+          unzip -q fixture/Scale-v0.8.25-Linux-x64.zip -d fixture/game
+          for build in baseline candidate; do
+            rm -rf "$build/assets" "$build/world"
+            ln -s "$PWD/fixture/game/assets" "$build/assets"
+            ln -s "$PWD/fixture/game/world" "$build/world"
+          done
+      - name: Build identical read-only benchmark probes
+        run: |
+          set -euo pipefail
+          for build in baseline candidate; do
+            python3 candidate/tests/horizon-inject.py "$build" candidate/tests/horizon-native-probe.inc
+            (cd "$build" && bash build.sh)
+          done
+      - name: Measure actual streaming frames and process peak memory
+        env:
+          SCALE_DISABLE_UPDATE_CHECKS: '1'
+          SCALE_HORIZON_WITNESS: '1'
+          SDL_AUDIODRIVER: dummy
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p witness
+          for build in baseline candidate; do
+            export XDG_DATA_HOME="$PWD/witness/$build/data" XDG_CONFIG_HOME="$PWD/witness/$build/config" XDG_CACHE_HOME="$PWD/witness/$build/cache"
+            mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+            /usr/bin/time -f 'peak_rss_kib=%M' -o "witness/$build-memory.txt" timeout 720 xvfb-run -a "$PWD/$build/scale-frontier" --software --no-save --preview-district "$PWD/witness/$build" 2>&1 | tee "witness/$build.log"
+            cat "witness/$build-memory.txt"
+          done
+          python3 candidate/tests/horizon-compare.py witness/baseline.log witness/candidate.log | tee witness/comparison.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: horizon-native-comparison
+          path: witness/
