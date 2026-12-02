@@ -32,8 +32,12 @@ jobs:
         run: |
           set -euo pipefail
           bash ./build.sh
-          for smoke in gyro-context-smoke dualsense-gesture-smoke menu-mouse-smoke weapon-pose-smoke witness-pressure-smoke ascension-sentinel-gyro lifebloom-progression-smoke; do
+          for smoke in gyro-context-smoke dualsense-gesture-smoke menu-mouse-smoke weapon-pose-smoke witness-pressure-smoke ascension-sentinel-gyro lifebloom-progression-smoke resonance-smoke; do
             c++ -std=c++20 -O2 -Isrc "tests/$smoke.cpp" -o "/tmp/$smoke"
+            "/tmp/$smoke"
+          done
+          for smoke in witness-anatomy-smoke witness-crawl-smoke witness-self-clearance-smoke; do
+            c++ -std=c++20 -O2 -Isrc "tests/$smoke.cpp" src/contact-rig.cpp -o "/tmp/$smoke"
             "/tmp/$smoke"
           done
           test "$(./scale-frontier --version)" = '!Scale 0.8.26'
@@ -63,6 +67,7 @@ jobs:
           timeout 600 xvfb-run -a ./scale-frontier --software --play-test 2>&1 | tee ../witness/play-test.txt
           grep -F 'Immortality: 1000000 gameplay impact events passed.' ../witness/play-test.txt
           grep -F 'PASS: actual dead legacy campaign migrates' ../witness/play-test.txt
+          grep -F 'PASS: Lifebloom native campaign progression migration and replay protection.' ../witness/play-test.txt
       - name: Compare inherited full horror scenario against exact published Ascension
         run: |
           set -euo pipefail

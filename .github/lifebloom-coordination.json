@@ -17,5 +17,15 @@
   "boundary": "Use isolated branches based on published baseline or integration head when explicitly depending on shared API. Avoid rewriting others' save keys, bag IDs or Game methods. Report commit, changed paths, tests, actual gameplay evidence and conflicts. Do not release from worker branches.",
   "economy": "Single campaign-local balance with realm receipt high-water marks; no duplicate balances. Legacy campaign starts with 0 credits. Account-wide wardrobe must not store or duplicate campaign currency. Use transaction checks before transferring inventory; no save between receipt and item grant. If a worker has already implemented a reward ledger, reconcile with Nexus before merging, do not silently duplicate.",
   "acceptance": "All 11 user gates; compare city performance and verify genuine published v0.8.25 original launchers. No publication from this foundation.",
-  "status": "Initial production persistence and contract tests only; no full gameplay loop or release certified."
+  "status": "Nexus contract native Linux/Windows tests pass; Anatomy and Resonance lane contributions merged. Remaining lanes and cumulative evidence pending.",
+  "coordination_issue": "https://github.com/Reblebro/-Scale/issues/33",
+  "integrated_heads": {
+    "7": "53b8c4ec44aeec1b6d71556381f646e264368704",
+    "8": "52d0d17bd95115678c7f1f8e6d3949190c90f2e6"
+  },
+  "evidence": {
+    "nexus_run": 46811538578,
+    "anatomy_run": 46811399402,
+    "resonance_run": 46811547807
+  }
 }
