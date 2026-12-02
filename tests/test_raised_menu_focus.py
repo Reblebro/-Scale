@@ -92,7 +92,9 @@ class RaisedMenuFocusTests(unittest.TestCase):
         self.assertIn("if(chosen==recipe)craft();",game)
         self.assertIn("else recipe=chosen;",game)
         self.assertIn("if(index==picker){",game)
-        self.assertIn("selectMaterial(buildPalette[std::size_t(index)]);",game)
+        self.assertIn("const int item=buildPalette[std::size_t(index)];",game)
+        self.assertIn("constructionMode=homestead::buildingMaterial(item)",game)
+        self.assertIn("selectMaterial(item);",game)
 
     def test_mouse_wheel_scrolls_open_menus_not_world(self):
         main=read("src/main.cpp")
@@ -107,7 +109,8 @@ class RaisedMenuFocusTests(unittest.TestCase):
         self.assertIn("else if(materials){",game)
         self.assertIn("picker=std::clamp(picker-steps*2",game)
         self.assertIn("else if(northTerminal){",game)
-        self.assertIn("northShopRow=std::clamp(northShopRow-steps,0,3);",game)
+        self.assertIn("northShopRow=std::clamp(northShopRow-steps,0,9);",game)
+        self.assertIn("northShopRow=std::min(9,northShopRow+1);",game)
 
     def test_inventory_selection_is_actionable_and_mouse_matches_focus(self):
         game=read("src/game.cpp")
