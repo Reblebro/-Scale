@@ -3493,6 +3493,22 @@ void Game::load(){
                 if(!encounter)encounter=std::make_unique<expedition::Wildlife>();
                 encounter->wave.restore(n,running,kills,wait,x,z,micro::Width,micro::Depth);
             }
+        }else if(key=="revenantmob"){
+            int set,depth,id;expedition::Creature mob;
+            if(entry>>set>>depth>>id>>mob.feet.x>>mob.feet.y>>mob.feet.z>>mob.health>>mob.yaw>>mob.stride>>mob.attack &&
+               set>=0 && set<2 && depth>=0 && depth<micro::Count && depth!=expedition::Village &&
+               id>=0 && id<expedition::Hostiles && std::isfinite(mob.feet.x) && std::isfinite(mob.feet.y) &&
+               std::isfinite(mob.feet.z) && mob.feet.x>=0 && mob.feet.x<micro::Width &&
+               mob.feet.y>=0 && mob.feet.y<micro::Height && mob.feet.z>=0 && mob.feet.z<micro::Depth &&
+               std::isfinite(mob.health) && mob.health>0 && mob.health<=60 &&
+               std::isfinite(mob.yaw) && std::isfinite(mob.stride) && std::isfinite(mob.attack) &&
+               mob.attack>=0 && mob.attack<=2){
+                auto& encounter=fauna[set][depth];
+                if(encounter && encounter->wave.enabled && encounter->wave.active && !encounter->defeated[id]){
+                    mob.yaw=std::remainder(mob.yaw,2*Pi);mob.stride=std::remainder(mob.stride,2*Pi);
+                    encounter->restoredWaveMobs[id]=mob;
+                }
+            }
         }else if(key=="fauna"){
             int set,depth;unsigned long bits;
             if(entry>>set>>depth>>bits && set>=0 && set<2 && depth>=0 && depth<micro::Count){
@@ -5730,6 +5746,14 @@ void Game::saveMicro(std::ostream& out) const {
         const auto& w=encounter->wave;
         out<<"revenantwave "<<set<<" "<<depth<<" "<<w.number<<" "<<w.active<<" "<<w.kills<<" "
             <<w.wait<<" "<<w.anchorX<<" "<<w.anchorZ<<"\n";
+        if(w.active)for(int id=0;id<expedition::Hostiles;id++){
+            if(encounter->defeated[id])continue;
+            const auto* mob=encounter->initialized?&encounter->enemies[id]:
+                encounter->restoredWaveMobs[id]?&*encounter->restoredWaveMobs[id]:nullptr;
+            if(!mob)continue;
+            out<<"revenantmob "<<set<<" "<<depth<<" "<<id<<" "<<mob->feet.x<<" "<<mob->feet.y<<" "
+                <<mob->feet.z<<" "<<mob->health<<" "<<mob->yaw<<" "<<mob->stride<<" "<<mob->attack<<"\n";
+        }
     }
     if(level>=0){
         out<<"micro "<<family<<" "<<level<<" "<<innerFeet.x<<" "<<innerFeet.y<<" "<<innerFeet.z<<" "
