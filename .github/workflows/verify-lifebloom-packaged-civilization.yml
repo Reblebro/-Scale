@@ -1,0 +1,68 @@
+name: Civilization exact packaged inhabitants witness
+on:
+  push:
+    branches: [lifebloom/w4-packaged-civilization-witness]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  witness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check source provenance of original package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/46820513261 --jq .head_sha)" = '5bcf5899ce3d80750b027d9e95916858a7c35260'
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/artifacts/15575068340 --jq .digest)" = 'sha256:47f2fdad82311a2bba8c7b199fc5054636c5becb105eef46f4550425d9c0384b'
+      - uses: actions/download-artifact@v4
+        with:
+          name: lifebloom-linux-candidate
+          run-id: 46820513261
+          github-token: ${{ github.token }}
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: lifebloom-linux-witness
+          run-id: 46820513261
+          github-token: ${{ github.token }}
+          path: original-witness
+      - name: Verify archive and executable
+        run: |
+          set -euo pipefail
+          mkdir -p installed witness
+          zip=candidate/Scale-v0.8.26-Linux-x64.zip
+          hash="$(awk '$2 ~ /Scale-v0.8.26-Linux-x64.zip$/ {print $1}' original-witness/linux-sha256.txt)"
+          test "${#hash}" -eq 64
+          printf '%s  %s\n' "$hash" "$zip" | sha256sum -c -
+          unzip -q "$zip" -d installed
+          hash="$(awk '$2 == "scale-frontier" {print $1}' original-witness/linux-sha256.txt)"
+          test "${#hash}" -eq 64
+          printf '%s  installed/scale-frontier\n' "$hash" | sha256sum -c -
+          sha256sum "$zip" installed/scale-frontier | tee witness/identities.txt
+      - name: Install runtime dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-2.0-0 xvfb libgl1-mesa-dri
+      - name: Exercise exact packaged guard patrol and animation
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          export XDG_DATA_HOME="$root/isolated/data" XDG_CONFIG_HOME="$root/isolated/config" XDG_CACHE_HOME="$root/isolated/cache"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          export LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy
+          cd installed
+          test "$(./scale-frontier --version)" = '!Scale 0.8.26'
+          ./scale-frontier --check-install
+          timeout 420 xvfb-run -a ./scale-frontier --software --no-save --verify-goblin-ai 2>&1 | tee "$root/witness/patrol.txt"
+          grep -F 'PASS: three tier-eight goblins patrol continuously' "$root/witness/patrol.txt"
+          timeout 120 ./scale-frontier --no-save --verify-goblin-animation 2>&1 | tee "$root/witness/animation.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-packaged-civilization
+          path: witness/
