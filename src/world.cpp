@@ -470,6 +470,37 @@ int World::uneditedTreeMaterial(Cell root) const {
     return id;
 }
 
+void World::uneditedTreeStencil(Bounds bounds,std::vector<unsigned char>& out) const {
+    const Cell dim=bounds.hi-bounds.lo;
+    out.clear();
+    if(dim.x<=0 || dim.y<=0 || dim.z<=0)return;
+    out.resize(std::size_t(dim.x)*dim.y*dim.z);
+    const int firstY=std::max(0,bounds.lo.y),lastY=std::min(heightLimit(),bounds.hi.y);
+    if(firstY>=lastY)return;
+    for(int z=bounds.lo.z;z<bounds.hi.z;++z){
+        for(int x=bounds.lo.x;x<bounds.hi.x;++x){
+            const auto key=parent(Cell{x,0,z},32);
+            const auto found=tiles.find(key);
+            if(found==tiles.end())continue;
+            const auto& tile=found->second;
+            const int start=((z-key.z*32)*32+x-key.x*32)*ForestWorldHeight;
+            const auto target=std::size_t(z-bounds.lo.z)*dim.y*dim.x+(x-bounds.lo.x);
+            for(int y=firstY;y<lastY;++y){
+                const int index=start+y;
+                if(!tile.livingTrees.test(index))continue;
+                const Cell root{x,y,z};
+                if(modified.contains(root))continue;
+                const int id=tile.material[index];
+                if(id!=Timber && id!=Leaves)continue;
+                // Preserve the exact scalar fallback for shaped/edited roofs.
+                const int value=tile.surface.contains(index) || disturbed.contains(root)?
+                    uneditedTreeMaterial(root):id;
+                out[target+std::size_t(y-bounds.lo.y)*dim.x]=static_cast<unsigned char>(value);
+            }
+        }
+    }
+}
+
 bool World::treeThroughRoof(Cell root) const {
     // Generated micro-world trunks are deliberately rooted into the terrain
     // profile, just like streamed surface trees. Never clip wood at the soil

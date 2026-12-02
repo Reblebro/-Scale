@@ -29,7 +29,7 @@ template<std::size_t N=3> struct PoseSlots {
     }
     void reset(){slots={};clock=0;}
 };
-enum Phase {Construction,Npc,CityDraw,Masonry,Pose,PoseUpload,TerrainMesh,DetailMesh,TerrainNormals,TerrainUpload,PhaseCount};
+enum Phase {Construction,Npc,CityDraw,Masonry,Pose,PoseUpload,TerrainMesh,DetailMesh,TerrainNormals,TerrainUpload,TreeStencil,TreeMesh,PhaseCount};
 struct Profile {
     const bool enabled=std::getenv("SCALE_HORIZON_PROFILE")!=nullptr;
     std::array<double,PhaseCount> milliseconds{};
@@ -49,7 +49,7 @@ struct Profile {
         std::cerr<<"HORIZON frame_count="<<frames.size()<<" avg_fps="<<frames.size()/elapsed
             <<" one_percent_low_fps="<<1000.*tail/slow<<" p95_ms="<<q(.95)
             <<" p99_ms="<<q(.99)<<" worst_ms="<<frames.back();
-        constexpr const char* names[]={"construction","npc","city_draw_cpu","masonry","pose_cpu","pose_upload_cpu","terrain_mesh","detail_mesh","terrain_normals","terrain_upload"};
+        constexpr const char* names[]={"construction","npc","city_draw_cpu","masonry","pose_cpu","pose_upload_cpu","terrain_mesh","detail_mesh","terrain_normals","terrain_upload","tree_stencil","tree_mesh"};
         for(int i=0;i<PhaseCount;++i)std::cerr<<' '<<names[i]<<"_ms="<<milliseconds[i]
             <<' '<<names[i]<<"_calls="<<calls[i];
         std::cerr<<" cut_draw_rejected="<<cutDrawRejected<<" cut_shader_elided="<<cutShaderElided<<'\n';

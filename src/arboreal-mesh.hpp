@@ -10,15 +10,20 @@ inline bool treeMaterial(int id){return id==Timber || id==Leaves;}
 // One owner (the solid sample) emits each face, even across chunk boundaries.
 // This keeps the source matter editable without rendering every cube face.
 template<class SampleTree>
-void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool detail){
+void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool detail,
+          const std::vector<unsigned char>* prepared=nullptr){
     const Cell lo=bounds.lo-Cell{1,1,1};
     const Cell dim=bounds.hi-bounds.lo+Cell{2,2,2};
     const auto index=[&](Cell p){p=p-lo;return (std::size_t(p.z)*dim.y+p.y)*dim.x+p.x;};
     const auto count=std::size_t(dim.x)*dim.y*dim.z;
-    std::vector<unsigned char> matter(count);
-    for(int z=lo.z;z<lo.z+dim.z;++z)for(int y=lo.y;y<lo.y+dim.y;++y)
-        for(int x=lo.x;x<lo.x+dim.x;++x){const Cell p{x,y,z};matter[index(p)]=sample(p);}
-    const auto id=[&](Cell p){return matter[index(p)];};
+    std::vector<unsigned char> local;
+    if(!prepared || prepared->size()!=count){
+        local.resize(count);
+        for(int z=lo.z;z<lo.z+dim.z;++z)for(int y=lo.y;y<lo.y+dim.y;++y)
+            for(int x=lo.x;x<lo.x+dim.x;++x){const Cell p{x,y,z};local[index(p)]=sample(p);}
+        prepared=&local;
+    }
+    const auto id=[&](Cell p){return (*prepared)[index(p)];};
     struct Dual {Vec p,n;bool ready=false;};
     std::vector<Dual> dual(count);
     const auto vertex=[&](Cell c)->Dual{

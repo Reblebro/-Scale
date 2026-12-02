@@ -1,0 +1,20 @@
+name: Horizon exact bulk tree stencil (no publication)
+on:
+  push:
+    branches: ['lifebloom/w2-tree-stencil']
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exact seeded tree geometry, edited roots and chunk seams
+        run: |
+          c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/horizon-tree-stencil-smoke.cpp src/world.cpp src/settlement.cpp src/render.cpp -o /tmp/tree-stencil
+          /tmp/tree-stencil
+      - name: Production native build
+        run: |
+          sudo apt-get update && sudo apt-get install -y libsdl2-dev
+          bash build.sh
