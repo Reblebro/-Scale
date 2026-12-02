@@ -39,10 +39,10 @@ class RaisedMenuFocusTests(unittest.TestCase):
 
     def test_settings_display_values_as_visual_meters(self):
         game=read("src/game.cpp")
-        self.assertIn("const std::array<float,7> meter={",game)
+        self.assertIn("const std::array<float,9> meter={",game)
         self.assertIn("const float barX=x+w-141*s,barY=top+17*s+lift;",game)
         self.assertIn("97*s*meter[i]",game)
-        self.assertIn("gyroAimEnabled?1.f:0.f",game)
+        self.assertIn("float(gyroAimMode)*.5f",game)
         self.assertIn("gyroInspectEnabled?1.f:0.f",game)
 
     def test_controls_tabs_do_not_overlap_title_or_row_hitboxes(self):

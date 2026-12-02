@@ -23,6 +23,12 @@ struct SDL_ControllerTouchpadEvent {
     Uint32 type,timestamp; std::int32_t which,touchpad,finger;
     float x,y,pressure;
 };
+// SDL2 2.26 appends the optional hardware timestamp to the sensor event.
+struct SDL_ControllerSensorEvent {
+    Uint32 type,timestamp; std::int32_t which,sensor;
+    float data[3]; std::uint64_t timestamp_us;
+};
+struct SDL_version {Uint8 major,minor,patch;};
 struct SDL_AudioSpec {
     int freq;
     Uint16 format;
@@ -42,12 +48,14 @@ union SDL_Event {
     SDL_WindowEvent window;
     SDL_ControllerButtonEvent cbutton;
     SDL_ControllerTouchpadEvent ctouchpad;
+    SDL_ControllerSensorEvent csensor;
     std::uint64_t alignment;
     Uint8 padding[56];
 };
 static_assert(sizeof(SDL_Event)==56);
 extern "C" {
 void SDL_SetMainReady();
+void SDL_GetVersion(SDL_version*);
 int SDL_Init(Uint32);
 int SDL_NumJoysticks();
 int SDL_IsGameController(int);
@@ -109,6 +117,7 @@ constexpr Uint32 Quit=0x100, Window=0x200, KeyDown=0x300, TextInput=0x303, Motio
 constexpr Uint32 ControllerButtonDown=0x651, ControllerButtonUp=0x652;
 constexpr Uint32 ControllerAdded=0x653,ControllerRemoved=0x654,ControllerRemapped=0x655;
 constexpr Uint32 ControllerTouchpadDown=0x656,ControllerTouchpadMotion=0x657,ControllerTouchpadUp=0x658;
+constexpr Uint32 ControllerSensorUpdate=0x659;
 constexpr int SensorGyro=2; // SDL_SENSOR_GYRO
 constexpr int Center=0x2fff0000;
 enum Key { A=4,B=5,C=6,D=7,E=8,F=9,G=10,H=11,I=12,K=14,M=16,N=17,P=19,Q=20,R=21,S=22,T=23,V=25,W=26,X=27,Z=29,

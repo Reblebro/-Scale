@@ -16,6 +16,8 @@ static float gyroValues[3]{.20f,-.30f,.40f};
 static int gyroReadCalls=0,gyroEnableCalls=0,gyroDisableCalls=0;
 static struct Finger { bool down=false; float x=0,y=0; } fingers[3];
 extern "C" {
+int SDL_SetHint(const char*,const char*){return 1;}
+void SDL_GetVersion(SDL_version* version){*version={2,26,0};}
 int SDL_InitSubSystem(Uint32){return 0;}
 int SDL_NumJoysticks(){return connected?1:0;}
 int SDL_IsGameController(int i){return i==0;}

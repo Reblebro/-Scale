@@ -334,7 +334,8 @@ class Game {
     bool commandWheelOpenFlag=false,objectInspection=false,inspectionRifle=false;
     int commandWheelIndex=0,inspectionMaterial=Stone;
     double inspectionYaw=.45,inspectionPitch=-.12;
-    bool gyroAimEnabled=false,gyroInspectEnabled=false;
+    int gyroAimMode=1; // 0 off, 1 ADS, 2 always while armed
+    bool gyroInspectEnabled=false,gyroInvertYaw=false,gyroInvertPitch=false;
     double gyroAimSensitivity=.8,gyroInspectSensitivity=.8;
     bool northTouchCursor=false;
     float northTouchX=.5f,northTouchY=.5f;
@@ -462,7 +463,10 @@ public:
     bool commandWheelOpen() const{return commandWheelOpenFlag;}
     bool inspectingObject() const{return objectInspection;}
     bool northTerminalOpen() const{return northTerminal;}
-    bool gyroAimAllowed() const{return gyroAimEnabled && armed && !objectInspection && wantsCapture();}
+    bool gyroAimAllowed() const{return gyroAimMode!=0 && armed && !objectInspection && wantsCapture();}
+    bool gyroAimActive(bool ads) const{return gyroAimAllowed() && (gyroAimMode==2 || ads);}
+    bool gyroYawInverted() const{return gyroInvertYaw;}
+    bool gyroPitchInverted() const{return gyroInvertPitch;}
     bool gyroInspectionAllowed() const{return gyroInspectEnabled && objectInspection;}
     double gyroAimGain() const{return gyroAimSensitivity;}
     double gyroInspectGain() const{return gyroInspectSensitivity;}
