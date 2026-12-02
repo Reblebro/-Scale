@@ -1660,7 +1660,18 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     const auto treeRevision=world.treeVersion(chunk);
     const bool rebuildTrees=forestMesh && (!mesh.treeReady || mesh.treeVersion!=treeRevision ||
                                           (!proxyOnly && !mesh.treeDetail));
-    if(rebuildTrees)arbor::mesh(trees,leafSprigs,{origin,origin+Cell{32,world.heightLimit(),32}},treeSample,!proxyOnly);
+    if(rebuildTrees){
+        const Bounds bounds{origin,origin+Cell{32,world.heightLimit(),32}};
+        std::vector<unsigned char> stencil;
+        {
+            horizon::Scope phase(horizon::TreeStencil);
+            world.uneditedTreeStencil({bounds.lo-Cell{1,1,1},bounds.hi+Cell{1,1,1}},stencil);
+        }
+        {
+            horizon::Scope phase(horizon::TreeMesh);
+            arbor::mesh(trees,leafSprigs,bounds,treeSample,!proxyOnly,&stencil);
+        }
+    }
     // Repeated height, face and proxy queries share the same root-cell
     // samples. This cache is local to one rebuild, never stale after editing.
     constexpr int width=34;

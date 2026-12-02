@@ -138,6 +138,9 @@ public:
     const TerrainRoof* roof(Cell column) const;
     bool naturalTree(Cell root) const;
     int uneditedTreeMaterial(Cell root) const;
+    // Bulk read of a root-space half-open box, z/y/x order, matching the
+    // dual mesh lattice. No generation, mutation or persistent cache.
+    void uneditedTreeStencil(Bounds bounds,std::vector<unsigned char>& out) const;
     bool treeThroughRoof(Cell root) const;
     const TerrainRoof* leafRoof(Leaf leaf) const;
     bool altered(Cell root) const { return modified.contains(root); }
