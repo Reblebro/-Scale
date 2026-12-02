@@ -851,6 +851,7 @@ void Game::controllerContextAction(){
 }
 void Game::controllerInteractOrAscend(){
     if(!wantsCapture())return;
+    if(level>=0){focus();if(useGoblinSocial())return;}
     key(level>=0?platform::B:platform::E);
 }
 
@@ -1224,6 +1225,7 @@ void Game::key(int key) {
 }
 bool Game::interact(bool directKey){
     focus();
+    if(directKey && useGoblinSocial())return true;
     if(useGoblinChest())return true;
     if(level>=0 && target && furniture(target->id)){
         const int next=alternateFurniture(target->id);
@@ -2614,8 +2616,9 @@ void Game::drawHud(){
             renderer.line(cx-10*s,cy,7*s,1.5*s,white);renderer.line(cx+4*s,cy,7*s,1.5*s,white);
             renderer.line(cx,cy-10*s,1.5*s,7*s,white);renderer.line(cx,cy+4*s,1.5*s,7*s,white);
         }
-        std::string hit;
-        if(gateTarget)hit=materialName(*gateTarget==0?MeadowGate:QuartzGate);
+        std::string hit=goblinSocialPrompt();
+        if(!hit.empty()){}
+        else if(gateTarget)hit=materialName(*gateTarget==0?MeadowGate:QuartzGate);
         else if(deviceTarget){
             const auto d=devices.find(*deviceTarget);
             hit=d!=devices.end()?materialName(d->second.id):
@@ -3314,6 +3317,9 @@ bool Game::save() const {
     out<<"delbert "<<health<<" "<<battery<<" "<<armed<<" "<<(weapon==PulseRifle)<<" "<<weapon<<"\n";
     out<<"riflemods "<<magazineLevel<<" "<<damageLevel<<" "<<autoFireEnabled<<"\n";
     out<<"rifleloaded "<<rifleLoaded<<"\n";
+    out<<"goblinreputation";
+    for(int trust:goblinReputation)out<<" "<<std::clamp(trust,0,100);
+    out<<"\n";
     for(int i=0;i<int(guards.size());i++)if(guards[i].ready){
         const auto& guard=guards[i];
         out<<"goblin "<<i<<" "<<guard.feet.x<<" "<<guard.feet.y<<" "<<guard.feet.z<<" "<<
@@ -3432,6 +3438,11 @@ void Game::load(){
             }
         }else if(key=="rifleloaded"){
             int loaded;if(entry>>loaded)rifleLoaded=std::clamp(loaded,0,magazineCapacity());
+        }else if(key=="goblinreputation"){
+            auto loaded=goblinReputation;
+            bool valid=true;
+            for(auto& trust:loaded)if(!(entry>>trust) || trust<0 || trust>100){valid=false;break;}
+            if(valid)goblinReputation=loaded;
         }else if(key=="goblin"){
             int index,health,alert,looted;
             Vec point;
