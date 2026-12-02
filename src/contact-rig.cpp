@@ -71,6 +71,17 @@ struct Goal {
                 if(reachable(*face))return face;
             }
         }
+        // A hand can search upward and around a lip missed by the horizontal
+        // probes. Keep the search bounded and use the same reach/approach gate.
+        if(climbing && arm){
+            for(double lateral:{0.0,side*.28,-side*.18}){
+                const Vec start=root+Vec{lateral,.12,0};
+                for(Vec direction:{unit(wall+up*.70),unit(wall+up*1.65)}){
+                    auto grip=cast(start,direction,2.35);
+                    if(grip && reachable(*grip))return grip;
+                }
+            }
+        }
         if(climbing || (arm && !crawl))return {};
         Vec center=home+travel;
         for(Vec offset : {Vec{},Vec{side*0.14,0,-0.19},Vec{-side*0.18,0,0.20},travel*-1}){
@@ -179,13 +190,33 @@ void Rig::update(const Frame& next,bool low,bool climbing,bool falling,Vec climb
     const Vec pelvis{0,mix(anatomy.hipHeight,0.84,h),mix(-0.09,-0.68,h)+wallBlend*0.44};
     const Vec chest{-0.045,mix(anatomy.chestHeight,1.44,h)+wallBlend*0.45,
         mix(0.21,0.62,h)-wallBlend*0.39};
+    // Resolve ALL contacts before computing posture or selecting a new step.
+    // Previously the pelvis could load a destroyed/moved support for one frame,
+    // and early limbs made decisions using stale states of later limbs.
+    for(auto& limb:limbs){
+        if(limb.phase==Phase::Free)continue;
+        bool valid=!falling;
+        if(valid && limb.support.attachment)valid=scene.follow && scene.follow(limb.support);
+        if(valid){
+            const Vec n=limb.support.normal;
+            const double slack=.085*frame.scale;
+            auto under=scene.cast(limb.support.point+n*slack,n*-1,2*slack);
+            valid=under && dot(under->normal,n)>.65 &&
+                length(under->point-limb.support.point)<slack*.97;
+            if(valid){
+                limb.support=*under;
+                limb.normal=under->normal;
+            }
+        }
+        if(!valid){limb.phase=Phase::Free;limb.retry=0;}
+    }
     Vec bodyOffset{};
     double supportY=0,bank=0;
     int footCount=0;
     for(int i=0;i<2;++i){
         const auto& foot=limbs[i];
         if(foot.phase!=Phase::Stance)continue;
-        const Vec position=frame.local(foot.tip);
+        const Vec position=frame.local(foot.support.point+foot.support.normal*(anatomy.anklePad*frame.scale));
         if(foot.normal.y>0.45){
             supportY+=position.y-anatomy.anklePad;
             bank+=std::clamp(position.y-anatomy.anklePad,-0.32,0.32)*(i?1:-1);
@@ -199,6 +230,23 @@ void Rig::update(const Frame& next,bool low,bool climbing,bool falling,Vec climb
         bodyOffset=bodyOffset/double(footCount);
         bodyOffset.y=std::clamp(supportY/footCount,-0.33,0.28);
     }
+    // In low locomotion the hands also carry weight. The correction is
+    // bounded in body units and faded by crouch; collision remains authoritative.
+    // Wall grips contribute lateral load, not fictitious floor height.
+    Vec handLoad{};
+    double handWeight=0;
+    for(int i=2;i<4;++i){
+        const auto& hand=limbs[i];
+        if(hand.phase!=Phase::Stance)continue;
+        const Vec point=frame.local(hand.support.point+hand.support.normal*(anatomy.palmPad*frame.scale));
+        const double weight=h*(climbing?.9:.55);
+        handLoad.x+=weight*std::clamp(point.x,-.8,.8)*.12;
+        handLoad.z+=weight*std::clamp(point.z-chest.z,-.8,.8)*.09;
+        if(hand.support.normal.y>.45)
+            handLoad.y+=weight*std::clamp(point.y-anatomy.palmPad,-.28,.28)*.28;
+        handWeight+=weight;
+    }
+    bodyOffset+=handLoad/std::max(1.0,handWeight+footCount*.5);
     bodyOffset.y=std::min(bodyOffset.y,std::max(0.0,headroom-mix(standingHeight,2.17,h)));
     compensation=mix(compensation,bodyOffset,ease(12,dt));
     roll=mix(roll,std::clamp(bank*0.24,-0.12,0.12),ease(12,dt));
@@ -239,21 +287,6 @@ void Rig::update(const Frame& next,bool low,bool climbing,bool falling,Vec climb
         if(usingHand){limb.phase=Phase::Free;limb.retry=.12;}
         limb.retry=std::max(0.0,limb.retry-dt);
 
-        if(limb.phase!=Phase::Free){
-            bool valid=!falling;
-            if(valid && limb.support.attachment)valid=scene.follow && scene.follow(limb.support);
-            if(valid){
-                const Vec n=limb.support.normal;
-                const double slack=0.085*frame.scale;
-                auto under=scene.cast(limb.support.point+n*slack,n*-1,2*slack);
-                // Confirm the same face still exists. Small normal-direction motion
-                // is followed; removal or a large normal change releases immediately.
-                valid=under && dot(under->normal,n)>0.65 &&
-                    length(under->point-limb.support.point)<slack*0.97;
-                if(valid)limb.support=*under;
-            }
-            if(!valid){limb.phase=Phase::Free;limb.retry=0;}
-        }
         const Vec end=limb.support.point+limb.support.normal*(pad*frame.scale);
         const double reach=length(frame.local(end)-root);
         const double bias=arm?mix(1.28,.64,h):mix(0.62,0.51,h);
@@ -262,7 +295,16 @@ void Rig::update(const Frame& next,bool low,bool climbing,bool falling,Vec climb
         const bool stance=limb.phase==Phase::Stance;
         const bool emergency=stance && reach>span(bones,bones.maximumAngle)-0.022;
         const bool mateSwing=limbs[i^1].phase==Phase::Swing;
-        const bool stale=stance && (emergency || (!mateSwing && error>bias));
+        // A voluntary step must not remove a second supporting limb while
+        // another is in flight. Emergency reach and lost support still take
+        // precedence, so this does not pin the creature to a broken ledge.
+        // Free limbs may seek new contacts concurrently to recover support.
+        const int planted=static_cast<int>(std::count_if(limbs.begin(),limbs.end(),
+            [](const Limb& l){return l.phase==Phase::Stance;}));
+        const bool anotherSwing=std::any_of(limbs.begin(),limbs.end(),
+            [](const Limb& l){return l.phase==Phase::Swing;});
+        const bool canShift=(h>.62 || climbing)?(!anotherSwing && planted>=2):!mateSwing;
+        const bool stale=stance && (emergency || (canShift && error>bias));
         if((stale || limb.phase==Phase::Free) && !falling && !usingHand && (limb.retry==0 || emergency)){
             Goal goal{frame,scene,root,home,stride,wall,arm,climbing,h>0.62,side,pad,bones};
             auto support=goal.find();
@@ -272,7 +314,9 @@ void Rig::update(const Frame& next,bool low,bool climbing,bool falling,Vec climb
                 limb.forward=tangent(support->normal,
                     std::abs(support->normal.y)<0.6?up:frame.vector({0,0,1}));
                 limb.progress=0;
-                limb.duration=std::clamp((arm?0.28:0.22)/(1+0.10*length(velocity)),0.09,0.30);
+                // Stagger independently timed fore/hind and left/right steps.
+                const double rhythm=1.+side*(arm?.055:-.045);
+                limb.duration=std::clamp((arm?0.28:0.22)*rhythm/(1+0.10*length(velocity)),0.09,0.30);
                 limb.phase=fresh?Phase::Stance:Phase::Swing;
             }else if(emergency){
                 limb.phase=Phase::Free;
