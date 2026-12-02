@@ -5882,9 +5882,22 @@ void Game::verifySession(const std::filesystem::path& data){
         double maxStep=0;
         for(;frames<(160*hz+59)/60 && !crested;frames++){
             const auto before=witness.feet;
+            const bool wasClimbing=witness.climbing,wasFalling=witness.falling;
+            const double wasPace=witness.pace,wasFallSpeed=witness.fallSpeed;
             updateWitness(dt);
             const double step=length(witness.feet-before);
             maxStep=std::max(maxStep,step);
+            if(step>=0.33*60*dt){
+                const Vec delta=witness.feet-before;
+                std::cout<<"W8_CLIMB_FAILURE hz="<<hz<<" frame="<<frames
+                         <<" dx="<<delta.x<<" dy="<<delta.y<<" dz="<<delta.z
+                         <<" before="<<before.x<<","<<before.y<<","<<before.z
+                         <<" climbing="<<wasClimbing<<"->"<<witness.climbing
+                         <<" falling="<<wasFalling<<"->"<<witness.falling
+                         <<" pace="<<wasPace<<"->"<<witness.pace
+                         <<" fall_speed="<<wasFallSpeed<<"->"<<witness.fallSpeed
+                         <<" crest="<<witness.crestDistance<<" step="<<step<<std::endl;
+            }
             check(step<0.33*60*dt,"climbing advances smoothly without teleporting");
             check(!world.overlaps(witness.feet,4.15,2.25/4.15),"climber keeps its hull outside the wall");
             check(witness.active,"climbing lost immortal creature presence");
