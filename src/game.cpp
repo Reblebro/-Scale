@@ -5044,6 +5044,22 @@ void Game::verifySession(const std::filesystem::path& data){
     check(bag[PulseRounds]==roundsBeforeNorth+12*FullBlock,"North sells a dozen real rounds");
     // Restore pre-shop ammo for the later crafting and firing contract tests.
     bag[PulseRounds]=roundsBeforeNorth;
+    const auto stockBeforeCosmetics=bag;
+    const auto wardrobeBeforeTest=wardrobe;
+    wardrobe={};
+    bag[Timber]=12*FullBlock;bag[Copper]=4*FullBlock;
+    northShopRow=4;key(Enter);
+    check(wardrobe.mesh()==1 && bag[Timber]==0,"North unlocks and equips sleeve for actual timber");
+    key(Enter);key(Enter);
+    check(wardrobe.mesh()==1 && bag[Timber]==0,"Unlocked clothing switches free without spending resources again");
+    northShopRow=5;key(Enter);
+    check(wardrobe.mesh()==3 && bag[Copper]==0,"North equips independent glove slot");
+    northShopRow=6;key(Enter);
+    check(bag[Copper]==0 && bag[Timber]==0,"North rejects insufficient stock");
+    bag[Timber]=20*FullBlock;
+    key(Enter);
+    check(bag[Copper]==FullBlock && bag[Timber]==0,"North exchange consumes timber for copper");
+    bag=stockBeforeCosmetics;
     key(Escape);check(!northTerminal,"North terminal closes with Escape");
     feet={0.5,29.001,15.15};
     aim(wellCell.v()+Vec{0.5,0.44,0.5});
@@ -5072,11 +5088,13 @@ void Game::verifySession(const std::filesystem::path& data){
             "North location and resource production settings survive reload");
         check(restored.magazineLevel==1 && restored.damageLevel==1 && restored.autoFireEnabled &&
               restored.magazineCapacity()==16,"North rifle upgrades survive reload");
+        check(restored.wardrobe.mesh()==3 && restored.wardrobe.owns(identity::Sleeve,1) &&
+              restored.wardrobe.owns(identity::Gloves,1),"North wardrobe unlocks and equipment survive world reload");
     }
     saveFile.clear();
     // The armory upgrade persisted correctly; restore baseline weapon behavior
     // for subsequent preexisting semi-auto damage and crafting regression checks.
-    magazineLevel=damageLevel=0;autoFireEnabled=false;
+    magazineLevel=damageLevel=0;autoFireEnabled=false;wardrobe=wardrobeBeforeTest;
     {
         std::ofstream legacy(temporary);
         // v0.5.4 initially saved the target and joules without a budget or job.
