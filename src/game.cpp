@@ -4655,6 +4655,11 @@ void Game::verifyModern(const std::filesystem::path& data){
         if(x==2 && z==1 && y==2)continue; // open window
         putHome(homesteadBase+Cell{x,y,z},homestead::DoorUp,Timber);
     }
+    selectMaterial(Door);constructionTurn=0;key(Z);
+    putHome(homesteadDoor,homestead::DoorUp,Door);
+    check(devices.at(homesteadDoor).doorPart==1 &&
+          devices.at(homesteadDoor+homestead::DoorUp).doorPart==2 &&
+          devices.at(homesteadDoor).quarterTurn==1,"one crafted door places two aligned physical halves");
     putHome(homesteadBase+Cell{1,3,0},homestead::DoorUp,Timber);
     putHome(homesteadBase+Cell{1,3,1},{0,0,1},Timber);
     putHome(homesteadBase+Cell{2,3,1},{1,0,0},Timber);
@@ -4664,11 +4669,6 @@ void Game::verifyModern(const std::filesystem::path& data){
         else putHome(homesteadBase+Cell{x,3,z},homestead::DoorUp,Timber);
     }
     check(!bag[Timber],"entire 31-block cabin spends the collected wall/floor/roof stock");
-    selectMaterial(Door);constructionTurn=0;key(Z);
-    putHome(homesteadDoor,homestead::DoorUp,Door);
-    check(devices.at(homesteadDoor).doorPart==1 &&
-          devices.at(homesteadDoor+homestead::DoorUp).doorPart==2 &&
-          devices.at(homesteadDoor).quarterTurn==1,"one crafted door places two aligned physical halves");
     feet={113.6,61.001,101.5};aim({115.5,61.5,101.5});
     const double shut=sweepField(feet,1,0,2.9,PlayerHeight);
     key(E);
