@@ -252,25 +252,27 @@ int Area::at(Cell p) const {
     const int id=raw(p);
     return furniture(id)?id:matter.sample(0,p).id;
 }
-bool Area::set(Cell p,int material) {
+bool Area::set(Cell p,int material,bool architectural) {
     if(!within(p) || p.y==0 || raw(p)==Bedrock || material<Air ||
-       (material>Bedrock && !furniture(material)) || (at(p)==material && !matter.editedChildren(p)))return false;
-    matter.apply({0,p,furniture(material)?int(Air):material});
+       (material>Bedrock && !furniture(material)) ||
+       (at(p)==material && !matter.editedChildren(p) &&
+        (!architectural || matter.architectural({p,0,material}))))return false;
+    matter.apply({0,p,furniture(material)?int(Air):material,{},architectural && !furniture(material)});
     if(voxels[index(p)]==material)edits.erase(p);
     else edits[p]=material;
     changed(p);
     return true;
 }
 
-bool Area::setDetail(int detail,Cell p,int material,bool campMining,std::optional<SoilHeights> surface){
+bool Area::setDetail(int detail,Cell p,int material,bool campMining,std::optional<SoilHeights> surface,bool architectural){
     if(detail<0 || detail>FineDepth)return false;
-    if(!detail)return set(p,material);
+    if(!detail)return set(p,material,architectural);
     const auto root=parent(p,subdivisions(detail));
     if(!within(root) || root.y==0 || furniture(raw(root)) || material<Air || material>Bedrock)return false;
     const auto before=matter.composition(detail,p);
     if(before[Bedrock] || (!campMining && before[CampTile]) || before[Water])return false;
     const auto previous=matter.revision();
-    matter.apply({detail,p,material,surface});
+    matter.apply({detail,p,material,surface,architectural});
     if(matter.revision()==previous)return false;
     changed(root);
     return true;

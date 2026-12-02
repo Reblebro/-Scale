@@ -1,5 +1,6 @@
 #include "scale-version.hpp"
 #include "game.hpp"
+#include "homestead.hpp"
 #include "graphics-dashboard.hpp"
 #include "menu-hit-test.hpp"
 #include "god-identity.hpp"
@@ -312,7 +313,7 @@ void Game::executeCommandWheel(){
     commandWheelOpenFlag=false;
     if(action<0 || action>=6)return; // Releasing in the dead zone cancels.
     switch(action){
-        case 0:beginInspection();break;
+        case 0:if(constructionActive() && level<0 && homestead::basicFurniture(placement[selected]))key(platform::Z);else beginInspection();break;
         case 1:key(platform::Tab);break;
         case 2:key(platform::M);break;
         case 3:key(platform::C);break;
@@ -473,7 +474,7 @@ void Game::focus() {
     }
     auto consider=[&](Cell cell,const Device& device) {
         if(furniture(device.id)){
-            const auto shape=expedition::furnitureVolume(device.id,cell.v(),!device.closed);
+            const auto shape=expedition::furnitureVolume(device.id,cell.v(),!device.closed,device.quarterTurn);
             const double hit=rayBox(eye,dir,shape.lo,shape.hi,best);
             if(hit<best){best=hit;deviceTarget=cell;gateTarget.reset();}
             return;
@@ -581,9 +582,18 @@ void Game::collect(bool exact) {
         if(found==devices.end()){
             message(*deviceTarget==CampStation?"Camp Machine Crafter":*deviceTarget==CraftTable?"Crafting table":"Generator terminal");return;
         }
-        bag[found->second.id]+=FullBlock;
-        message(std::string("Recovered ")+materialName(found->second.id));
-        devices.erase(found);refreshGrid();return;
+        const int item=found->second.id;
+        int refund=1;
+        if(item==Door && found->second.doorPart){
+            const auto mate=devices.find(homestead::partner(found->first,found->second.doorPart));
+            if(mate!=devices.end() && mate->second.id==Door &&
+               homestead::validDoorPair(found->second.doorPart,mate->second.doorPart)){
+                devices.erase(mate);
+            }else if(found->second.doorPart==2)refund=0; // Never duplicate an orphaned upper half.
+        }
+        bag[item]+=refund*FullBlock;
+        message(std::string("Recovered ")+materialName(item));
+        devices.erase(found);refreshGrid();focus();return;
     }
     if(!target)return;
     if(!exact && shovel(target->id,false))return;
@@ -617,14 +627,117 @@ void Game::collect(bool exact) {
     if(removed>0){
         notePlayerTerrainEdit(camera()+viewDirection(yaw,pitch)*target->distance);
         const int item=harvestMaterial(id);
-        const bool broken=!bag[IronPick] && bag[Pick] && --pickUses<=0;
+        const bool broken=requiresPick(id) && !bag[IronPick] && bag[Pick] && --pickUses<=0;
         if(broken)bag[Pick]=0;
         bag[item]+=FullBlock;
         message(std::string("+1 ")+materialName(item)+(broken?" | Stone pick broke":""));
     }
 }
+bool Game::constructionActive() const {
+    return constructionMode && !armed && homestead::buildingMaterial(placement[selected]);
+}
+Cell Game::constructionFace() const {
+    if(gateTarget)return {};
+    if(deviceTarget){
+        const auto it=devices.find(*deviceTarget);
+        if(it==devices.end() || !furniture(it->second.id))return {};
+        const auto shape=expedition::furnitureVolume(it->second.id,it->first.v(),!it->second.closed,it->second.quarterTurn);
+        const auto hit=intersectRay(camera(),viewDirection(yaw,pitch),shape,5.0*std::pow(body(),.65));
+        return hit?hit->normal:Cell{};
+    }
+    if(!target)return {};
+    if(level>=0 && furniture(target->id) && length(target->surfaceNormal)>.5)
+        return {int(std::lround(target->surfaceNormal.x)),int(std::lround(target->surfaceNormal.y)),int(std::lround(target->surfaceNormal.z))};
+    return target->normal;
+}
+std::optional<Cell> Game::constructionCell() const {
+    if(!constructionActive() || gateTarget)return {};
+    const int tier=level>=0?realmTier():precision;
+    const Cell normal=constructionFace();
+    if(std::find(Sides.begin(),Sides.end(),normal)==Sides.end())return {};
+    if(deviceTarget){
+        if(tier!=0)return {};
+        return *deviceTarget+normal;
+    }
+    if(!target)return {};
+    if(level>=0 && furniture(target->id) && tier==0)return target->cell+normal;
+    auto hit=*target;hit.normal=normal;
+    return homestead::snap(hit,camera()+viewDirection(yaw,pitch)*hit.distance,tier);
+}
+bool Game::constructionReady(Cell cell,int id) {
+    if(!homestead::canSpend(bag[id]))return false;
+    const int tier=level>=0?realmTier():precision;
+    if(furniture(id) && tier!=0)return false;
+    const Cell normal=constructionFace();
+    if((id==Door || id==Seat || id==Lantern) && normal!=homestead::DoorUp)return false;
+    const auto player=World::playerBox(level>=0?innerFeet:feet,level>=0?innerSize():body(),hullHeight());
+    const auto clear=[&](Cell p){
+        const auto root=parent(p,subdivisions(tier));
+        if(player.intersects(homestead::cellBox(p,tier)))return false;
+        if(level>=0){
+            auto& area=layer(family,level);
+            return root.y>0 && micro::within(root) && !furniture(area.raw(root)) &&
+                !area.blocks().sample(tier,p).amount;
+        }
+        if(root.x< -2048 || root.x>=2048 || root.z< -2048 || root.z>=2048 ||
+           root.y<1 || root.y>=world.heightLimit() ||
+           root==CampStation || root==CraftTable || (legacyRig && built && root==Port) ||
+           devices.contains(root))return false;
+        for(const auto& gate:gates)if(gate && (floorCell(*gate)==root || floorCell(*gate)+homestead::DoorUp==root))return false;
+        return !world.sample(tier,p).amount;
+    };
+    return clear(cell) && (level>=0 || id!=Door || clear(cell+homestead::DoorUp));
+}
+void Game::drawConstructionPreview(){
+    if(!wantsCapture() || !constructionActive())return;
+    const auto cell=constructionCell();
+    if(!cell)return;
+    const int tier=level>=0?realmTier():precision,id=placement[selected];
+    const double width=1.0/subdivisions(tier);
+    const bool ready=constructionReady(*cell,id);
+    const auto& mesh=ready?buildPreviewValid:buildPreviewBlocked;
+    renderer.draw(mesh,cell->v()*width,width,0,nullptr,1.0f);
+    if(level<0 && tier==0 && id==Door)
+        renderer.draw(mesh,(*cell+homestead::DoorUp).v(),1,0,nullptr,1.0f);
+}
 void Game::place(bool exact) {
     focus();
+    if(constructionActive()){
+        const auto snap=constructionCell();
+        const int id=placement[selected],tier=level>=0?realmTier():precision;
+        if(!snap || !constructionReady(*snap,id)){
+            message(!homestead::canSpend(bag[id])?std::string("Gather more ")+materialName(id):
+                "Build blocked: clear the space, stand back or choose another face");
+            return;
+        }
+        const auto cell=*snap;
+        bool placed=false;
+        if(level>=0){
+            placed=layer(family,level).setDetail(tier,cell,id,false,{},!furniture(id));
+        }else if(furniture(id)){
+            Device part{id,true,constructionFace()};
+            part.quarterTurn=constructionTurn;
+            if(id==Door){
+                part.doorPart=1;
+                devices.emplace(cell,part);
+                part.doorPart=2;part.normal=homestead::DoorUp;
+                devices.emplace(cell+homestead::DoorUp,part);
+            }else devices.emplace(cell,part);
+            refreshGrid();placed=true;
+        }else{
+            placed=world.apply({tier,cell,id,{},true})>0;
+            if(placed){
+                const auto box=homestead::cellBox(cell,tier);
+                notePlayerTerrainEdit((box.lo+box.hi)*.5);
+            }
+        }
+        if(placed){
+            bag[id]-=FullBlock;
+            message(std::string("Built ")+materialName(id)+" | "+amount(bag[id])+" left");
+            focus();
+        }else message("Build blocked: no material was spent");
+        return;
+    }
     if(!target || deviceTarget || gateTarget || target->normal==Cell{})return;
     const int id=placement[selected];
     if(!exact && shovel(id,true))return;
@@ -774,7 +887,8 @@ bool Game::visibleRecipe(int index) const {
         case Workshop::Press:return prismRecipe(plan.makes);
         case Workshop::House:return furniture(plan.makes);
         case Workshop::Workbench:
-            return !prismRecipe(plan.makes) && !furniture(plan.makes) && !machineRecipe(plan.makes);
+            return !prismRecipe(plan.makes) && !machineRecipe(plan.makes) &&
+                (camp() || homestead::portableRecipe(plan.makes) || plan.makes==Pick);
     }
     return false;
 }
@@ -883,6 +997,7 @@ void Game::controllerContextAction(){
 }
 void Game::controllerInteractOrAscend(){
     if(!wantsCapture())return;
+    if(level>=0){focus();if(target && furniture(target->id)){key(platform::E);return;}}
     key(level>=0?platform::B:platform::E);
 }
 
@@ -907,7 +1022,7 @@ void Game::craft(){
         if(!press){message("Mount a Prism Press within 6 m");return;}
     }else if(machineRecipe(plan.makes)){
         if(!nearCrafter()){message("Use camp's Machine Crafter or mount one within 6 m");return;}
-    }else if(!camp()){message("Craft at camp");return;}
+    }else if(!camp() && !homestead::portableRecipe(plan.makes) && plan.makes!=Pick){message("Craft at camp");return;}
     if(plan.makes==North && (bag[North] || std::any_of(devices.begin(),devices.end(),[](const auto& item){return item.second.id==North;}))){message("There is only one North");return;}
     if(plan.makes==Tempering && (!bag[Pick] || bag[IronPick])){
         message("Requires a stone pick without an iron pick");return;
@@ -1162,7 +1277,12 @@ void Game::key(int key) {
         if(key==Right || key==D)picker=std::min(end,picker+1);
         if(key==Up || key==W)picker=std::max(0,picker-2);
         if(key==Down || key==S)picker=std::min(end,picker+2);
-        if(key==Enter){selectMaterial(buildPalette[picker]);materials=false;}
+        if(key==Enter){
+            const int item=buildPalette[picker];
+            constructionMode=homestead::buildingMaterial(item) && !(constructionMode && item==placement[selected]);
+            selectMaterial(item);materials=false;
+            if(constructionMode)message("Grid build: select again in Materials to return to sculpting");
+        }
         return;
     }
     if(electrical){
@@ -1201,18 +1321,20 @@ void Game::key(int key) {
         picker=found==buildPalette.end()?0:int(found-buildPalette.begin());
         materials=true;
     }
-    if(key==C){
-        if(level>=0)message("Return to camp to use the workbench");
-        else if(camp())openWorkshop(Workshop::Workbench);
-        else message("Return to camp to use the workbench");
-    }
+    if(key==C)openWorkshop(Workshop::Workbench);
     if(key==X){
         if(!ownsWeapon()){message("Craft a weapon at the Prism Press");return;}
         if(armed){armed=false;sightOn=false;aiming=false;message("Weapon holstered");return;}
         weapon=PulseRifle;armed=true;sightOn=true;message("Pulse Rifle equipped");return;
     }
     if(key==Z){
-        message(armed && weapon==PulseRifle?"Rifle optic is permanently installed":"Equip a rifle to use its integrated optic");
+        if(constructionActive() && level<0 && homestead::basicFurniture(placement[selected])){
+            constructionTurn=(constructionTurn+1)%4;
+            message("Fixture rotation "+std::to_string(constructionTurn*90)+" degrees");
+        }else if(!armed){
+            constructionMode=!constructionMode;
+            message(constructionMode?"Grid build enabled":"Sculpt mode enabled");
+        }else message("Rifle optic is permanently installed");
         return;
     }
     if(key==B && level>=0){ascend();return;}
@@ -1280,12 +1402,23 @@ bool Game::interact(bool directKey){
                 if(workshopRecipe(machine->second.id)){machineConsole=deviceTarget;return true;}
                 if(machine->second.id==Fabricator || machine->second.id==PrismPress || machine->second.id==HouseBuilder || machine->second.id==North || machine->second.id==Switch){toggleSwitch();return true;}
                 if(alternateFurniture(machine->second.id)!=machine->second.id){
-                    const auto shape=expedition::furnitureVolume(machine->second.id,machine->first.v(),machine->second.closed);
-                    if(World::playerBox(feet,body(),hullHeight()).intersects(shape)){
+                    const bool nextClosed=!machine->second.closed;
+                    const auto player=World::playerBox(feet,body(),hullHeight());
+                    const auto blocked=[&](const auto& entry){
+                        return player.intersects(expedition::furnitureVolume(entry.second.id,entry.first.v(),!nextClosed,entry.second.quarterTurn));
+                    };
+                    auto mate=devices.end();
+                    if(machine->second.id==Door && machine->second.doorPart){
+                        auto candidate=devices.find(homestead::partner(machine->first,machine->second.doorPart));
+                        if(candidate!=devices.end() && candidate->second.id==Door &&
+                           homestead::validDoorPair(machine->second.doorPart,candidate->second.doorPart))mate=candidate;
+                    }
+                    if(blocked(*machine) || (mate!=devices.end() && blocked(*mate))){
                         message("Step clear of the furniture");return true;
                     }
-                    machine->second.closed=!machine->second.closed;
-                    dirtyGrid=true;return true;
+                    machine->second.closed=nextClosed;
+                    if(mate!=devices.end())mate->second.closed=nextClosed;
+                    dirtyGrid=true;focus();return true;
                 }
             }
         }
@@ -1342,7 +1475,9 @@ void Game::button(int button,bool modifier) {
         const auto before=level<0?world.revision():layer(family,level).blocks().revision();
         const int oldFamily=family,oldLevel=level;
         const Vec point=target?camera()+viewDirection(yaw,pitch)*target->distance:camera();
-        if(!interact(false))place(modifier && !armed);
+        focus();
+        if(constructionActive() && (!gateTarget && (!deviceTarget || constructionCell())))place(true);
+        else if(!interact(false))place(modifier && !armed);
         if(oldFamily==family && oldLevel==level && before!=(level<0?world.revision():layer(family,level).blocks().revision()))noticeWitness(point);
     }
 }
@@ -1939,6 +2074,11 @@ void Game::makeRig(){
         for(int axis=0;axis<3;axis++)cursor.tube(arms[axis],arms[(axis+1)%3],0.009,Socket,white,4);
     }
     bench.upload(b);rotor.upload(r);fixture.upload(f);selectedBox.upload(cursor);
+    auto preview=cursor;
+    for(auto& vertex:preview.points){vertex.r=.25f;vertex.g=1.f;vertex.b=.48f;}
+    buildPreviewValid.upload(preview);
+    for(auto& vertex:preview.points){vertex.r=1.f;vertex.g=.23f;vertex.b=.18f;}
+    buildPreviewBlocked.upload(preview);
     Geometry portalShape,finalShape;
     micro::gate(portalShape);
     micro::gate(finalShape,true);
@@ -1981,7 +2121,7 @@ void Game::makeCircuitMesh(){
     auto generate=[&](Cell cell,Device device){
         if(device.id==North)return;
         if(furniture(device.id)){
-            expedition::decoration(result,device.id,cell.v(),!device.closed);
+            expedition::decoration(result,device.id,cell.v(),!device.closed,device.quarterTurn,device.doorPart);
             return;
         }
         const Vec center=cell.v()+deviceCenter(device);
@@ -2371,7 +2511,8 @@ void Game::drawField(){
     drawHorror(view);
     for(const auto gate:gates)if(gate && length(*gate-eye)<45)
         drawGate(*gate,1.05);
-    if(gateTarget && gates[*gateTarget])renderer.draw(selectedBox,*gates[*gateTarget]-Vec{0.5,0,0.5},1,0,nullptr,0.75f);
+    if(constructionActive() && wantsCapture())drawConstructionPreview();
+    else if(gateTarget && gates[*gateTarget])renderer.draw(selectedBox,*gates[*gateTarget]-Vec{0.5,0,0.5},1,0,nullptr,0.75f);
     else if(machineConsole)renderer.draw(selectedBox,machineConsole->v(),1,0,nullptr,0.75f);
     else if(deviceTarget)renderer.draw(selectedBox,deviceTarget->v(),1,0,nullptr,0.75f);
     else if(target && precision<=2){
@@ -2497,7 +2638,7 @@ void Game::drawCraft(float s){
         ?(press?"Prism Press in range.":"Mount a Prism Press within 6 m.")
         :machineRecipe(product)
         ?(crafterInRange?"Machine Crafter in range.":"Mount a Machine Crafter within 6 m.")
-        :(atCamp?"Select a recipe with the arrow keys.":"Return to camp to craft this recipe.");
+        :(atCamp?"Select a recipe with the arrow keys.":"Field crafting: pick, doors, planks and chairs.");
     renderer.text(x+23*s,y+52*s,instructions,menuInk,0.76f*s);
     std::vector<int> available;
     for(int i=0;i<int(recipes.size());i++)if(visibleRecipe(i))available.push_back(i);
@@ -2511,7 +2652,8 @@ void Game::drawCraft(float s){
         const bool selected=i==recipe;
         raisedMenuButton(renderer,tile.x,tile.y,tile.w,tile.h,s,selected);
         bool eligible=(r.kiln?bag[Kiln]>0:true) && (workshop==Workshop::House?workshopCell && housePower(*workshopCell)>=0.025:
-            prismRecipe(r.makes)?press:machineRecipe(r.makes)?crafterInRange:atCamp);
+            prismRecipe(r.makes)?press:machineRecipe(r.makes)?crafterInRange:
+            (atCamp || homestead::portableRecipe(r.makes) || r.makes==Pick));
         std::string ingredients;
         for(const auto& [id,n]:r.cost){
             if(!ingredients.empty())ingredients+="  /  ";
@@ -2538,7 +2680,7 @@ void Game::drawCraft(float s){
 void Game::drawMaterials(float s){
     const float w=590*s,h=407*s,x=(fieldWidth-w)*0.5f,y=(fieldHeight-h)*0.5f;
     menuFrame(renderer,x,y,w,h,s,"Build Materials");
-    renderer.text(x+21*s,y+50*s,"One resource places one cube at your current scale.",menuInk,0.81f*s);
+    renderer.text(x+21*s,y+50*s,"Select building materials for grid snap; select again to sculpt.",menuInk,0.81f*s);
     const int first=menuui::paletteFirst(picker,int(buildPalette.size()));
     for(int i=first;i<std::min(first+12,int(buildPalette.size()));i++){
         const int row=i-first;
@@ -2704,7 +2846,13 @@ void Game::drawHud(){
     const auto item=placement[selected];
     panel(renderer,cx-100*s,height-67*s,200*s,49*s);
     renderer.text(cx-87*s,height-64*s,materialName(item),creamInk,0.96f*s);
-    renderer.text(cx-87*s,height-40*s,amount(bag[item])+" owned",soft,0.71f*s);
+    renderer.text(cx-87*s,height-40*s,amount(bag[item])+" owned"+(constructionActive()?" | BUILD":""),soft,0.71f*s);
+    if(constructionActive() && wantsCapture()){
+        const std::string hint=level<0 && homestead::basicFurniture(item)?
+            "LT / Right click: build | E / B: use | Z / Wheel: rotate":
+            "LT / Right click: build | RT / Left click: gather";
+        renderer.text(cx-renderer.textWidth(hint,.66f*s)*.5f,height-89*s,hint,creamInk,.66f*s);
+    }
     if(inventory){
         const float w=656*s,h=515*s,x=(width-w)/2,y=(height-h)/2;
         menuFrame(renderer,x,y,w,h,s,"Inventory");
@@ -2890,8 +3038,11 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
             if(!menuui::materialTile(index-first,width,height).contains(mouseX,mouseY))
                 continue;
             if(index==picker){
-                selectMaterial(buildPalette[std::size_t(index)]);
+                const int item=buildPalette[std::size_t(index)];
+                constructionMode=homestead::buildingMaterial(item) && !(constructionMode && item==placement[selected]);
+                selectMaterial(item);
                 materials=false;
+                if(constructionMode)message("Grid build: select again in Materials to return to sculpting");
             }else picker=index;
             return;
         }
@@ -3202,8 +3353,8 @@ void Game::drawSettings(float s){
 
 void Game::drawCommandWheel(float s){
     const float cx=fieldWidth*.5f,cy=fieldHeight*.5f;
-    constexpr std::array<const char*,6> labels={
-        "INSPECT","INVENTORY","MAP","CRAFT","FLASHLIGHT","MATERIALS"
+    const std::array<const char*,6> labels={
+        constructionActive() && level<0 && homestead::basicFurniture(placement[selected])?"ROTATE":"INSPECT","INVENTORY","MAP","CRAFT","FLASHLIGHT","MATERIALS"
     };
     renderer.rect(cx-86*s,cy-18*s,172*s,36*s,{.07f,.08f,.17f,.95f});
     renderer.text(cx-70*s,cy-10*s,
@@ -3337,13 +3488,22 @@ bool readTerrainEdit(std::istream& entry,Edit& edit){
     if(!(entry>>edit.level>>edit.position.x>>edit.position.y>>edit.position.z>>edit.id) ||
        !terrainEditsAllowed(edit.id))return false;
     entry>>std::ws;
-    if(!entry.eof()){
+    if(entry.eof())return true;
+    std::string token;
+    if(!(entry>>token))return false;
+    if(!sculptable(edit.id))return false;
+    if(token!="arch"){
         SoilHeights heights{};
-        if(!sculptable(edit.id))return false;
-        for(auto& h:heights)if(!(entry>>h))return false;
+        std::istringstream first(token);
+        if(!(first>>heights[0]) || !first.eof())return false;
+        for(std::size_t i=1;i<heights.size();++i)if(!(entry>>heights[i]))return false;
         edit.surface=heights;
+        if(!(entry>>token))return entry.eof();
     }
-    return true;
+    if(token!="arch")return false;
+    edit.architectural=true;
+    entry>>std::ws;
+    return entry.eof();
 }
 }
 bool Game::save() const {
@@ -3406,11 +3566,14 @@ bool Game::save() const {
     for(int i=0;i<ItemLimit;i++)if(bag[i])out<<"bag "<<i<<" "<<bag[i]<<"\n";
     for(const auto& [tile,edits]:world.saveChunks()){
         out<<"chunk "<<tile.x<<" "<<tile.z<<"\n";
-        for(const auto& edit:edits){out<<"edit ";writeTerrainEdit(out,edit);}
+        for(const auto& edit:edits){
+            out<<"edit ";writeTerrainEdit(out,edit);
+            if(edit.architectural){out<<"arch ";writeTerrainEdit(out,edit);}
+        }
     }
     for(const auto& [cell,device]:devices)out<<"dev "<<cell.x<<" "<<cell.y<<" "<<cell.z<<" "
         <<device.id<<" "<<device.closed<<" "<<device.normal.x<<" "<<device.normal.y<<" "<<device.normal.z<<" "<<device.material<<" "<<device.energy<<" "
-        <<device.cycleEnergy<<" 0 0\n";
+        <<device.cycleEnergy<<" 0 0 "<<device.doorPart<<" "<<device.quarterTurn<<"\n";
     for(const auto& [cell,seen]:visited)if(seen)out<<"seen "<<cell.x<<" "<<cell.z<<"\n";
     saveMicro(out);
     out<<"end\n";
@@ -3596,12 +3759,13 @@ void Game::load(){
             int room,depth,id;Cell cell;
             if(entry>>room>>depth>>cell.x>>cell.y>>cell.z>>id && room>=0 && room<2 && depth>=0 && depth<micro::Count &&
                 micro::within(cell) && (terrainEditsAllowed(id) || furniture(id)))layer(room,depth).set(cell,id);
-        }else if(key=="tinyfine"){
+        }else if(key=="tinyfine" || key=="tinyarch"){
             int room,depth;
             Edit edit{};
             if(entry>>room>>depth && room>=0 && room<2 && depth>=0 && depth<micro::Count &&
-                readTerrainEdit(entry,edit) && edit.level>0 && edit.level<=FineDepth)
-                layer(room,depth).setDetail(edit.level,edit.position,edit.id,true,edit.surface);
+                readTerrainEdit(entry,edit) && edit.level>=(key=="tinyarch"?0:1) && edit.level<=FineDepth)
+                layer(room,depth).setDetail(edit.level,edit.position,edit.id,true,edit.surface,
+                    edit.architectural || key=="tinyarch");
         }else if(key=="hotbar"){
             int id;
             if(entry>>id){
@@ -3640,9 +3804,12 @@ void Game::load(){
         }else if(key=="bag") {
             int id;std::int64_t units;
             if(entry>>id>>units && id>0 && id<ItemLimit && units>=0 && units<std::int64_t(FullBlock)*1000000)bag[id]=(units/FullBlock)*FullBlock;
-        }else if(key=="edit") {
-            Edit edit;
-            if(readTerrainEdit(entry,edit))world.apply(edit);
+        }else if(key=="edit" || key=="arch") {
+            Edit edit{};
+            if(readTerrainEdit(entry,edit)){
+                edit.architectural=edit.architectural || key=="arch";
+                world.apply(edit);
+            }
         }else if(key=="dev"){
             Cell c,n;int id,closed;
             if(entry>>c.x>>c.y>>c.z>>id>>closed>>n.x>>n.y>>n.z &&
@@ -3657,6 +3824,11 @@ void Game::load(){
                 if(entry>>budget>>remaining && std::isfinite(budget) && std::isfinite(remaining)){
                     if(id==Quarry)placed.cycleEnergy=std::clamp(budget,0.0,1000000.0);
 
+                }
+                int reserved=0,doorPart=0,turns=0;
+                if(entry>>reserved>>doorPart>>turns && furniture(id)){
+                    if(id==Door && doorPart>=0 && doorPart<=2)placed.doorPart=doorPart;
+                    if(turns>=0 && turns<4)placed.quarterTurn=turns;
                 }
                 devices.emplace(c,placed);
             }
@@ -4511,6 +4683,97 @@ void Game::verifyModern(const std::filesystem::path& data){
     check((!exposed || exposed->distance>1.20) && !world.sample(0,{96,58,93}).amount &&
           bag[IronOre]==oreStart+FullBlock && pickUses==1,"mining ore removes one unit and consumes one pick use");
 
+    // A controlled physical stockpile is used only in this temporary native
+    // acceptance world. Every inventory unit below comes from actual gather
+    // input, every recipe from the UI, and every building edit from place().
+    const Cell homesteadBase{115,60,100},homesteadDoor{115,61,101};
+    clearTestVolume({111,59,97},{121,66,114});
+    for(int x=114;x<=118;++x)for(int z=99;z<=103;++z)
+        world.apply({0,{x,59,z},Stone,{},true}); // the test site's ground, not the house
+    bag[Timber]=bag[Door]=bag[Seat]=bag[Plank]=0;
+    armed=false;constructionMode=false;crouched=false;precision=0;zoom=goalZoom=0;
+    const int pickBeforeHome=pickUses;
+    for(int i=0;i<36;++i){
+        const Cell source{112+i%6,60,108+i/6};
+        world.apply({0,source,Timber,{},true});
+        feet=source.v()+Vec{.56,1.001,.5};
+        aim(source.v()+Vec{.5,.95,.5});
+        const auto prior=bag[Timber];
+        key(I);
+        check(bag[Timber]==prior+FullBlock && !world.sample(0,source).amount,
+              "homestead gather uses one actual timber block");
+    }
+    check(pickUses==pickBeforeHome,"gathering timber does not damage a mining pick");
+    const auto craftHome=[&](int wanted){
+        key(C);check(crafting && visibleRecipe(wanted),"field workbench exposes the shelter recipe");
+        for(int i=0;i<int(recipes.size()) && recipe!=wanted;++i)key(recipe<wanted?Down:Up);
+        check(recipe==wanted,"shelter recipe is reachable by ordinary menu navigation");
+        key(Enter);key(C);
+    };
+    craftHome(21);craftHome(22);craftHome(24);
+    check(bag[Door]==FullBlock && bag[Seat]==FullBlock && bag[Plank]==4*FullBlock &&
+          bag[Timber]==31*FullBlock,"field shelter crafting conserves the gathered timber");
+    // Select grid mode through the Materials UI before exercising the actual
+    // right-click placement path. Move the test camera between reachable faces
+    // without running an expensive walking simulation for every individual cube.
+    key(H);
+    const int timberIndex=int(std::find(buildPalette.begin(),buildPalette.end(),Timber)-buildPalette.begin());
+    for(int i=0;i<int(buildPalette.size()) && picker!=timberIndex;++i)key(picker<timberIndex?Right:Left);
+    key(Enter);check(constructionActive(),"materials menu enables grid building");
+    const auto putHome=[&](Cell cell,Cell face,int item){
+        selectMaterial(item);
+        const Vec surface=(cell-face).v()+Vec{.5,.5,.5}+face.v()*.5;
+        const Vec eye=surface+face.v()*2.8+Vec{face.y?.18:0,face.y?0:.05,0};
+        feet=eye-Vec{0,EyeHeight,0};
+        aim(surface-face.v()*.005);
+        const auto snap=constructionCell();
+        if(!snap || *snap!=cell || !constructionReady(cell,item)){
+            std::cerr<<"Homestead placement failed at "<<cell.x<<","<<cell.y<<","<<cell.z
+                     <<" item="<<item<<" face="<<face.x<<","<<face.y<<","<<face.z<<"\\n";
+        }
+        check(snap && *snap==cell && constructionReady(cell,item),"preview identifies the actual clear placement");
+        const auto before=bag[item];
+        button(3);
+        check(bag[item]==before-FullBlock,"construction spends exactly one real item");
+        if(!furniture(item))check(world.sample(0,cell).id==item &&
+            world.architectural({cell,0,item}),"snapped wall or floor is real architectural matter");
+    };
+    for(int x=0;x<3;++x)for(int z=0;z<3;++z)
+        putHome(homesteadBase+Cell{x,0,z},homestead::DoorUp,Timber);
+    for(int y=1;y<=2;++y)for(int x=0;x<3;++x)for(int z=0;z<3;++z){
+        if(x==1 && z==1)continue;
+        if(x==0 && z==1)continue; // full-height west door
+        if(x==2 && z==1 && y==2)continue; // open window
+        putHome(homesteadBase+Cell{x,y,z},homestead::DoorUp,Timber);
+    }
+    selectMaterial(Door);constructionTurn=0;key(Z);
+    putHome(homesteadDoor,homestead::DoorUp,Door);
+    check(devices.at(homesteadDoor).doorPart==1 &&
+          devices.at(homesteadDoor+homestead::DoorUp).doorPart==2 &&
+          devices.at(homesteadDoor).quarterTurn==1,"one crafted door places two aligned physical halves");
+    putHome(homesteadBase+Cell{1,3,0},homestead::DoorUp,Timber);
+    putHome(homesteadBase+Cell{1,3,1},{0,0,1},Timber);
+    putHome(homesteadBase+Cell{2,3,1},{1,0,0},Timber);
+    for(int x=0;x<3;++x)for(int z=0;z<3;++z){
+        if((x==1 && (z==0 || z==1)) || (x==2 && z==1))continue;
+        if(x==0 && z==1)putHome(homesteadBase+Cell{x,3,z},{-1,0,0},Timber);
+        else putHome(homesteadBase+Cell{x,3,z},homestead::DoorUp,Timber);
+    }
+    check(!bag[Timber],"entire 31-block cabin spends the collected wall/floor/roof stock");
+    feet={113.6,61.001,101.5};aim({115.5,61.5,101.5});
+    const double shut=sweepField(feet,1,0,2.9,PlayerHeight);
+    key(E);
+    check(!devices.at(homesteadDoor).closed &&
+          !devices.at(homesteadDoor+homestead::DoorUp).closed,"interacting opens both door halves together");
+    check(shut<2 && sweepField(feet,1,0,2.9,PlayerHeight)>2.7 &&
+          !overlapsField({116.5,61.001,101.5},1,PlayerHeight),
+          "standing player can enter the roofed cabin through the open door");
+    putHome({114,60,103},homestead::DoorUp,Seat);
+    putHome({114,60,102},homestead::DoorUp,Plank);
+    check(!bag[Seat] && bag[Plank]==3*FullBlock,"crafted furnishing and porch panel consume actual items");
+    constructionMode=false;
+    std::cout<<"PASS: gathered 36 timber, field-crafted furnishings, constructed an inhabitable cabin and opened its rotated door.\\n";
+
     const auto serial=std::chrono::steady_clock::now().time_since_epoch().count();
     const auto path=std::filesystem::temp_directory_path()/("frontier-v060-"+std::to_string(serial)+".save");
     saveFile=path;
@@ -4541,6 +4804,15 @@ void Game::verifyModern(const std::filesystem::path& data){
     {
         Game loaded(renderer,data,path);
         loaded.readOnly();
+        check(loaded.world.architectural({homesteadBase,0,Timber}) &&
+              loaded.world.sample(0,homesteadBase+Cell{1,3,1}).id==Timber &&
+              loaded.devices.at(homesteadDoor).doorPart==1 &&
+              loaded.devices.at(homesteadDoor+homestead::DoorUp).doorPart==2 &&
+              loaded.devices.at(homesteadDoor).quarterTurn==1 &&
+              !loaded.devices.at(homesteadDoor).closed &&
+              !loaded.devices.at(homesteadDoor+homestead::DoorUp).closed &&
+              loaded.bag[Timber]==bag[Timber] && loaded.bag[Plank]==bag[Plank],
+              "cabin geometry, rotated linked door and spent inventory survive a real save/reload");
         const auto savedOre=loaded.world.ray(seam+Vec{0,1,0},{0,-1,0},0,2);
         check(bool(savedOre)==bool(exposed) && (!savedOre || std::abs(savedOre->distance-exposed->distance)<1e-8) &&
               loaded.bag[IronOre]==bag[IronOre],"ore surfaces and gathered volume survive reloading");
@@ -5827,7 +6099,8 @@ void Game::drawMicro(){
     renderer.draw(parentScenery,{},1,0,nullptr,0,0,1.45f);
     renderer.faceCulling(false);
     renderer.distanceFog(view.fog);
-    if(target && (local<=2 || furniture(target->id))){
+    if(constructionActive() && wantsCapture())drawConstructionPreview();
+    else if(target && (local<=2 || furniture(target->id))){
         const int depth=furniture(target->id)?0:local;
         const auto block=parent(target->cell,subdivisions(target->level-depth));
         drawTerrainSelection(region.blocks(),block,depth,target->id,0.92f);
@@ -5865,9 +6138,15 @@ void Game::saveMicro(std::ostream& out) const {
         for(const auto& [pos,id]:nests[group][depth]->edits)
             out<<"tiny "<<group<<" "<<depth<<" "<<pos.x<<" "<<pos.y<<" "<<pos.z<<" "<<id<<"\n";
         for(const auto& [chunk,edits]:nests[group][depth]->blocks().saveChunks()){
-            for(const auto& edit:edits)if(edit.level>0){
-                out<<"tinyfine "<<group<<" "<<depth<<" ";
-                writeTerrainEdit(out,edit);
+            for(const auto& edit:edits){
+                if(edit.level>0){
+                    out<<"tinyfine "<<group<<" "<<depth<<" ";
+                    writeTerrainEdit(out,edit);
+                }
+                if(edit.architectural){
+                    out<<"tinyarch "<<group<<" "<<depth<<" ";
+                    writeTerrainEdit(out,edit);
+                }
             }
         }
     }

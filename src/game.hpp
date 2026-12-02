@@ -30,6 +30,8 @@ struct Device {
     Cell normal{0,1,0};
     int material=Stone;
     double energy{},cycleEnergy{},probeDelay{};
+    int doorPart{}; // 0 legacy single, 1 lower, 2 upper (Homestead pair)
+    int quarterTurn{};
 };
 struct Electrical {
     double conductance{};
@@ -277,6 +279,7 @@ class Game {
     void moveWitness(double dt);
     void updateWitnessRig(double dt);
     int fixtureAt(Cell cell) const;
+    int fixtureTurn(Cell cell) const;
     std::optional<Hit> witnessRay(Vec from,Vec dir,double reach);
     double witnessHit(Vec eye,Vec direction,double reach) const;
     void drawNorth(const View& view);
@@ -364,7 +367,14 @@ class Game {
     bool pickWorld{};
     double statusTime{};
     std::optional<Hit> target;
-    Mesh slopeSelection,shovelOutline;
+    Mesh slopeSelection,shovelOutline,buildPreviewValid,buildPreviewBlocked;
+    bool constructionMode=false;
+    int constructionTurn{};
+    bool constructionActive() const;
+    Cell constructionFace() const;
+    std::optional<Cell> constructionCell() const;
+    bool constructionReady(Cell cell,int id);
+    void drawConstructionPreview();
     Vec outlineNormal{};
     std::array<double,4> selectionHeights{};
     void drawTerrainSelection(const World& matter,Cell cell,int tier,int material,float glow);

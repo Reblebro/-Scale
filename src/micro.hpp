@@ -36,9 +36,9 @@ struct Area {
     int at(Cell cell) const;
     const World& blocks() const {return matter;}
     std::uint64_t tileVersion(int index) const {return tileVersions[index];}
-    bool setDetail(int detail,Cell cell,int material,bool campMining=false,std::optional<SoilHeights> surface={});
+    bool setDetail(int detail,Cell cell,int material,bool campMining=false,std::optional<SoilHeights> surface={},bool architectural=false);
     std::int64_t shovel(Vec point,int tier,int material,bool deposit,std::int64_t budget,Box player,Vec normal);
-    bool set(Cell cell,int material);
+    bool set(Cell cell,int material,bool architectural=false);
     bool overlaps(Vec feet,double size,double height=PlayerHeight) const;
     double sweep(Vec feet,double size,int axis,double distance,double height=PlayerHeight) const;
     std::optional<Hit> ray(Vec from,Vec dir,double range,int detail=0) const;

@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "homestead.hpp"
 #include "god-identity.hpp"
 #include "witness-eye-light.hpp"
 #include "deer-art.hpp"
@@ -41,7 +42,7 @@ bool Game::overlapsField(Vec pos,double scale,double height) const{
         const Cell cell{x,y,z};
         const auto found=devices.find(cell);
         if(found!=devices.end() && furniture(found->second.id) &&
-            body.intersects(expedition::furnitureVolume(found->second.id,cell.v(),!found->second.closed)))return true;
+            body.intersects(expedition::furnitureVolume(found->second.id,cell.v(),!found->second.closed,found->second.quarterTurn)))return true;
     }
     return false;
 }
@@ -58,7 +59,7 @@ double Game::sweepField(Vec pos,double scale,int axis,double distance,double hei
         const Cell cell{x,y,z};
         const auto prop=devices.find(cell);
         if(prop==devices.end() || !furniture(prop->second.id))continue;
-        const auto volume=expedition::furnitureVolume(prop->second.id,cell.v(),!prop->second.closed);
+        const auto volume=expedition::furnitureVolume(prop->second.id,cell.v(),!prop->second.closed,prop->second.quarterTurn);
         if(!path.intersects(volume))continue;
         if(distance>0)permitted=std::min(permitted,std::max(0.0,volume.lo[axis]-body.hi[axis]-1e-7));
         else permitted=std::max(permitted,std::min(0.0,volume.hi[axis]-body.lo[axis]+1e-7));
@@ -483,12 +484,18 @@ int Game::fixtureAt(Cell cell) const{
     return found->second.closed?found->second.id:alternateFurniture(found->second.id);
 }
 
+int Game::fixtureTurn(Cell cell) const{
+    const auto found=devices.find(cell);
+    return found==devices.end()?0:found->second.quarterTurn;
+}
+
 std::optional<Hit> Game::witnessRay(Vec from,Vec dir,double reach){
     if(level>=0)return layer(family,level).ray(from,dir,reach,realmTier());
     auto terrain=world.ray(from,dir,precision,reach);
     if(!devices.empty()){
         auto prop=expedition::furnitureRay(from,dir,terrain?terrain->distance:reach,
-            [this](Cell cell){return fixtureAt(cell);});
+            [this](Cell cell){return fixtureAt(cell);},
+            [this](Cell cell){return fixtureTurn(cell);});
         if(prop)return prop;
     }
     return terrain;
@@ -1006,10 +1013,13 @@ void Game::updateWitnessRig(double dt){
         contact::Surface surface{from+dir*hit->distance,normal};
         if(furniture(hit->id)){
             const int kind=furnitureBase(hit->id);
-            const auto box=expedition::furnitureVolume(kind,hit->cell.v(),hit->id!=kind);
+            const int turns=level<0?fixtureTurn(hit->cell):0;
+            const auto box=expedition::furnitureVolume(kind,hit->cell.v(),hit->id!=kind,turns);
             Vec point=surface.point-box.lo;
             for(int axis=0;axis<3;axis++)point[axis]/=box.hi[axis]-box.lo[axis];
-            surface.attachment=contact::Attachment{hit->cell,kind,orient(point,hit->id),orient(normal,hit->id)};
+            surface.attachment=contact::Attachment{hit->cell,kind,
+                orient(homestead::rotatePoint(point,-turns),hit->id),
+                orient(homestead::rotateVector(normal,-turns),hit->id)};
         }
         return surface;
     };
@@ -1017,10 +1027,11 @@ void Game::updateWitnessRig(double dt){
         const auto& anchor=*surface.attachment;
         const int id=level<0?fixtureAt(anchor.cell):layer(family,level).raw(anchor.cell);
         if(furnitureBase(id)!=anchor.kind)return false;
-        const auto box=expedition::furnitureVolume(anchor.kind,anchor.cell.v(),id!=anchor.kind);
-        const Vec point=orient(anchor.point,id);
+        const int turns=level<0?fixtureTurn(anchor.cell):0;
+        const auto box=expedition::furnitureVolume(anchor.kind,anchor.cell.v(),id!=anchor.kind,turns);
+        const Vec point=homestead::rotatePoint(orient(anchor.point,id),turns);
         for(int axis=0;axis<3;axis++)surface.point[axis]=box.lo[axis]+point[axis]*(box.hi[axis]-box.lo[axis]);
-        surface.normal=orient(anchor.normal,id);
+        surface.normal=homestead::rotateVector(orient(anchor.normal,id),turns);
         return true;
     };
     const contact::Frame frame{witness.feet,witness.scale,witness.heading};

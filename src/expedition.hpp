@@ -37,8 +37,9 @@ void villageRoof(Geometry& model,Vec cell,double ridge,bool detailed);
 Vec villageTreeCenter(int index);
 void villageTree(Geometry& model,int index,int family,bool detailed);
 void villageStreet(Geometry& model);
-Box furnitureVolume(int id,Vec origin,bool folded);
-std::optional<Hit> furnitureRay(Vec start,Vec dir,double reach,const std::function<int(Cell)>& materialAt);
-void decoration(Geometry& model,int id,Vec local,bool folded);
+Box furnitureVolume(int id,Vec origin,bool folded,int turns=0);
+std::optional<Hit> furnitureRay(Vec start,Vec dir,double reach,const std::function<int(Cell)>& materialAt,
+    const std::function<int(Cell)>& rotationAt={});
+void decoration(Geometry& model,int id,Vec local,bool folded,int turns=0,int doorPart=0);
 void pulseProjectile(Geometry& cartridge,Geometry& flash);
 }

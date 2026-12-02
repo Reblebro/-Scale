@@ -1,4 +1,5 @@
 #include "expedition.hpp"
+#include "homestead.hpp"
 #include "lantern-art.hpp"
 #include <limits>
 
@@ -292,15 +293,17 @@ void humanoid(Geometry& g,bool elf,int variant){
     }
 }
 
-Box furnitureVolume(int id,Vec p,bool folded){
-    if(id==Door)return folded?Box{p+Vec{0.04,0,0.04},p+Vec{0.15,1,0.95}}
+Box furnitureVolume(int id,Vec p,bool folded,int turns){
+    Box shape;
+    if(id==Door)shape=folded?Box{p+Vec{0.04,0,0.04},p+Vec{0.15,1,0.95}}
         :Box{p+Vec{0.04,0,0.44},p+Vec{0.96,1,0.56}};
-    if(id==Seat)return {p+Vec{0.19,0,0.19},p+Vec{0.80,0.46,0.80}};
-    if(id==Lantern)return {p+Vec{0.29,0,0.29},p+Vec{0.71,0.56,0.71}};
-    return {p+Vec{0,0.045,0},p+Vec{1,folded?0.92:0.14,1}};
+    else if(id==Seat)shape={p+Vec{0.19,0,0.19},p+Vec{0.80,0.46,0.80}};
+    else if(id==Lantern)shape={p+Vec{0.29,0,0.29},p+Vec{0.71,0.56,0.71}};
+    else shape={p+Vec{0,0.045,0},p+Vec{1,folded?0.92:0.14,1}};
+    return turns?homestead::rotateBounds(shape,p,turns):shape;
 }
 
-std::optional<Hit> furnitureRay(Vec start,Vec dir,double reach,const std::function<int(Cell)>& materialAt){
+std::optional<Hit> furnitureRay(Vec start,Vec dir,double reach,const std::function<int(Cell)>& materialAt,const std::function<int(Cell)>& rotationAt){
     Cell cell=floorCell(start),previous=cell,normal{};
     std::array<double,3> jump{},next{};
     std::array<int,3> sign{};
@@ -316,7 +319,7 @@ std::optional<Hit> furnitureRay(Vec start,Vec dir,double reach,const std::functi
         if(next[2]<next[axis])axis=2;
         const int id=materialAt(cell);
         if(next[axis]>depth+1e-9 && furniture(id)){
-            const auto box=expedition::furnitureVolume(furnitureBase(id),cell.v(),id!=furnitureBase(id));
+            const auto box=expedition::furnitureVolume(furnitureBase(id),cell.v(),id!=furnitureBase(id),rotationAt?rotationAt(cell):0);
             if(const auto hit=intersectRay(start,dir,box,reach))
                 return Hit{cell,previous,normal,0,id,hit->at,hit->normal.v()};
         }
@@ -326,12 +329,13 @@ std::optional<Hit> furnitureRay(Vec start,Vec dir,double reach,const std::functi
     return {};
 }
 
-void decoration(Geometry& g,int id,Vec p,bool folded){
+void decoration(Geometry& g,int id,Vec p,bool folded,int turns,int doorPart){
+    const auto first=g.points.size();
     const Color wood{0.83f,0.61f,0.44f},rim{1.0f,0.82f,0.56f},tile{0.70f,0.48f,0.48f};
     const auto box=[&](Vec a,Vec b,int m,Color tint){g.box(p+a,p+b,m,tint);};
     if(id==Door){
         for(double x:{0.04,0.91})box({x,0,0.44},{x+0.05,1,0.56},Timber,rim);
-        box({0.06,0.93,0.44},{0.94,1,0.56},Timber,rim);
+        if(doorPart!=1)box({0.06,0.93,0.44},{0.94,1,0.56},Timber,rim);
         const auto door=[&](Vec local){return p+(folded?Vec{0.09+local.z,local.y,0.04+local.x}:Vec{0.04+local.x,local.y,0.47+local.z});};
         const auto panel=[&](double left,double right,double bottom,double top){
             const Vec a=door({left,bottom,0.055}),b=door({right,bottom,0.055});
@@ -351,7 +355,7 @@ void decoration(Geometry& g,int id,Vec p,bool folded){
         }
         for(double j:{0.10,0.55})for(double i:{0.17,0.48})panel(i,i+0.23,j,j+0.29);
         for(double y:{0.22,0.75})g.tube(door({0.079,y,0.075}),door({0.079,y+0.09,0.075}),0.018,BrassTexture,rim,8);
-        g.stone(door({0.73,0.50,0.078}),0.031,BrassTexture,rim,5,9);
+        if(doorPart!=2)g.stone(door({0.73,0.50,0.078}),0.031,BrassTexture,rim,5,9);
     }else if(id==Seat){
         for(double x:{0.24,0.67})for(double z:{0.25,0.68}){
             const Vec foot=p+Vec{x,0.041,z},peg=p+Vec{0.5+(x-0.5)*0.81,0.403,0.5+(z-0.5)*0.81};
@@ -394,6 +398,13 @@ void decoration(Geometry& g,int id,Vec p,bool folded){
             ribbon(g,a-thickness,b-thickness,b,a,material,tint);
             ribbon(g,d-thickness,d,c,c-thickness,material,tint);
         }
+    }
+    if(turns)for(auto i=first;i<g.points.size();++i){
+        auto& v=g.points[i];
+        const Vec at=p+homestead::rotatePoint(Vec{v.x,v.y,v.z}-p,turns);
+        const Vec n=homestead::rotateVector({v.nx,v.ny,v.nz},turns);
+        v.x=float(at.x);v.y=float(at.y);v.z=float(at.z);
+        v.nx=float(n.x);v.ny=float(n.y);v.nz=float(n.z);
     }
 }
 
