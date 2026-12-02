@@ -1,0 +1,39 @@
+name: Lifebloom W8 independent world preservation witness
+on:
+  push:
+    branches: [lifebloom/w8-world-preservation-witness]
+    paths: ['tests/w8-world-preservation-witness.cpp','.github/workflows/verify-w8-world-preservation.yml']
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile actual world and settlement slice implementation
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/w8-world-preservation-witness.cpp src/world.cpp src/settlement.cpp -o /tmp/w8-preservation
+      - name: Record preservation or reproduce defect (not a release pass)
+        run: |
+          set -euo pipefail
+          set +e
+          /tmp/w8-preservation | tee preservation.txt
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" = 2 ]; then
+            grep -F 'W8_SAVE_WITNESS control_generated=1 preserved_all=0' preservation.txt
+            echo 'CONFIRMED: preservation defect reproduced; release gate remains red'
+          elif [ "$rc" = 0 ]; then
+            grep -F 'W8_SAVE_WITNESS control_generated=1 preserved_all=1' preservation.txt
+          else
+            exit "$rc"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-preservation-witness
+          path: preservation.txt
