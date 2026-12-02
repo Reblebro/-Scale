@@ -5,6 +5,8 @@ static void check(bool pass,const char* text){if(!pass)throw std::runtime_error(
 int main(){
     using namespace civilization;
     int cases=0;
+    check(nod(-1.)==0. && nod(0.)==0. && nod(.85)==0. && nod(1.)==0.,"greeting never persists offscreen");
+    check(nod(.3)>0. && nod(.3)<1.,"finite greeting animation");
     for(int role=0;role<3;++role){
         const auto& o=offer(role);
         std::array<std::int64_t,ItemLimit> bag{};
