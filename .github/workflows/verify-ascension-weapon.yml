@@ -1,0 +1,59 @@
+name: Ascension weapon presentation acceptance
+on:
+  push:
+    branches: [ascension/w4-weapon-embodiment, qa/ascension-cumulative]
+    paths:
+      - 'src/weapon-pose.hpp'
+      - 'src/math.hpp'
+      - 'src/game-expedition.cpp'
+      - 'src/rifle-art.hpp'
+      - 'src/tech-suit.hpp'
+      - 'src/render.cpp'
+      - 'tests/weapon-pose-smoke.cpp'
+      - 'tests/rifle-art-smoke.cpp'
+      - '.github/workflows/verify-ascension-weapon.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  weapon:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Projection and camera compatibility
+        run: |
+          set -euo pipefail
+          mkdir -p witness
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/weapon-pose-smoke.cpp -o /tmp/weapon-pose
+          /tmp/weapon-pose | tee witness/pose.txt
+      - name: Install renderer dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+      - name: Obtain exact Terra art assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p historical exact
+          gh release download v0.8.24 --pattern Scale-v0.8.24-Linux-x64.zip --dir historical
+          echo 'd7aac7e4c01114601a1bea90ce20cfdaf95c9dd19544081373aa5a25cbc9093c  historical/Scale-v0.8.24-Linux-x64.zip' | sha256sum -c -
+          unzip -q historical/Scale-v0.8.24-Linux-x64.zip -d exact
+      - name: Native geometry clearance and visual captures
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          SDL_AUDIODRIVER: dummy
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/rifle-art-smoke.cpp src/render.cpp src/world.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/rifle-art
+          (cd exact && xvfb-run -a /tmp/rifle-art "$GITHUB_WORKSPACE/witness") | tee witness/native.txt
+          test "$(find witness -name 'before-*.ppm' | wc -l)" -eq 6
+          test "$(find witness -name 'after-*.ppm' | wc -l)" -eq 6
+          test "$(find witness -name 'recoil-*.ppm' | wc -l)" -eq 6
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ascension-weapon-witness
+          path: witness/
+          if-no-files-found: error
