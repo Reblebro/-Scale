@@ -373,6 +373,7 @@ class Game {
     double statusTime{};
     std::optional<Hit> target;
     Mesh slopeSelection,shovelOutline,buildPreviewValid,buildPreviewBlocked;
+    std::array<Mesh,5> buildFixtureValid,buildFixtureBlocked; // Door through RoofTile, cached at initialization
     bool constructionMode=false;
     int constructionTurn{};
     bool constructionActive() const;
