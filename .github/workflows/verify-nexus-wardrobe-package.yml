@@ -1,0 +1,28 @@
+name: Lifebloom Nexus private wardrobe package guards
+on:
+  push:
+    branches: [lifebloom/nexus-package-profile-preservation]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m unittest tests.test_fresh_install_worlds -v
+          python3 -m py_compile tests/lifebloom_shipped_linux.py
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          python -m unittest tests.test_fresh_install_worlds -v
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging test failed' }
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/wardrobe-package-windows.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Native wardrobe validation failed' }

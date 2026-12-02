@@ -92,6 +92,21 @@ def run(old: Path, new: Path, old_release: dict, new_release: dict) -> None:
         config = save_root / "scale-frontier/graphics.txt"
         config.write_text("individual display settings saved by the user\n")
         original_save, original_config = actual_save.read_bytes(), config.read_bytes()
+        profile_paths = [save_root / "scale-frontier/character.wardrobe",
+                         save_root / "scale-frontier/campaigns/0.6.0/character.wardrobe"]
+        for file in profile_paths:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b"wardrobe1 3 3 1 1\n")
+        original_profiles = {file: file.read_bytes() for file in profile_paths}
+        def verify_profiles(backup=False):
+            for file, expected in original_profiles.items():
+                if file.read_bytes() != expected:
+                    raise AssertionError("Historical upgrade changed character wardrobe")
+                if backup:
+                    relative = file.relative_to(save_root / "scale-frontier")
+                    snapshot = save_root / "scale-frontier-update-backups/v0.8.26" / relative
+                    if snapshot.read_bytes() != expected:
+                        raise AssertionError("Historical upgrade backup omitted wardrobe")
         old_xdg = os.environ.get("XDG_DATA_HOME")
         os.environ["XDG_DATA_HOME"] = str(save_root)
         try:
@@ -109,6 +124,7 @@ def run(old: Path, new: Path, old_release: dict, new_release: dict) -> None:
                 raise AssertionError("Historical stable update did not stage: " + outcome)
             if actual_save.read_bytes() != original_save:
                 raise AssertionError("Staging modified a live saved world")
+            verify_profiles()
             if updater.activate_pending(root, "linux") != "activated v0.8.26":
                 raise AssertionError("Activation failed on historical complete ZIP")
             active, tag = updater.installed(root, "linux")
@@ -122,6 +138,7 @@ def run(old: Path, new: Path, old_release: dict, new_release: dict) -> None:
             backup = save_root / "scale-frontier-update-backups/v0.8.26/worlds/1/world.save"
             if backup.read_bytes() != original_save:
                 raise AssertionError("Update did not preserve a usable world backup")
+            verify_profiles(backup=True)
             if actual_save.read_bytes() != original_save or config.read_bytes() != original_config:
                 raise AssertionError("Activation changed player save or personal graphics settings")
             if updater.rollback_failed_launch(root, "linux", "v0.8.26") != "rolled-back v0.8.26":
@@ -130,6 +147,7 @@ def run(old: Path, new: Path, old_release: dict, new_release: dict) -> None:
                 raise AssertionError("Rollback did not restore the old executable")
             if actual_save.read_bytes() != original_save or config.read_bytes() != original_config:
                 raise AssertionError("Rollback modified user data")
+            verify_profiles(backup=True)
             # Re-stage after rollback only within this isolated fixture; never clear player quarantine.
             blocked = root / ".scale-updates/blocked.txt"
             blocked.unlink(missing_ok=True)
@@ -149,6 +167,7 @@ def run(old: Path, new: Path, old_release: dict, new_release: dict) -> None:
                 raise AssertionError("Historical launcher or updater was replaced during acceptance")
             if actual_save.read_bytes() != original_save or config.read_bytes() != original_config:
                 raise AssertionError("Launch changed save or settings")
+            verify_profiles(backup=True)
             print("PASS: actual old stable 0.8.25 -> exact unpublished stable 0.8.26, SHA256, staging, safe activation, save backup, rollback")
         finally:
             if old_xdg is None:

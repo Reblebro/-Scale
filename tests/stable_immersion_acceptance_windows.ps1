@@ -41,7 +41,7 @@ function Verify-Archive([string]$zipPath,$metadata,[string]$tag,[bool]$preview) 
     try {
         $private=@('world.save','world.save.lock','worlds','campaigns','savegames','saves',
             'profiles','playerdata','player.json','inventory.json','graphics.txt','controls',
-            'controls.gamepad','seed.txt','name.txt','.scale-updates')
+            'controls.gamepad','seed.txt','name.txt','character.wardrobe','character.wardrobe.tmp','.scale-updates')
         foreach ($entry in $archive.Entries) {
             $parts=$entry.FullName.TrimEnd('/').Split('/')
             if ($entry.FullName.StartsWith('/') -or $entry.FullName.Contains('\') -or
@@ -107,7 +107,8 @@ try {
                        'campaigns/0.6.0/worlds/1/seed.txt',
                        'campaigns/0.6.0/worlds/2/world.save',
                        'campaigns/0.6.0/world.save','world.save',
-                       'graphics.txt','controls','controls.gamepad')) {
+                       'graphics.txt','controls','controls.gamepad','character.wardrobe',
+                       'campaigns/0.6.0/character.wardrobe')) {
         $file=Join-Path $profile $name
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file)) | Out-Null
         [IO.File]::WriteAllBytes($file,[Text.Encoding]::UTF8.GetBytes("Synthetic preservation marker: $name"))
