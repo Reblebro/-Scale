@@ -1610,6 +1610,11 @@ void Game::workQuarries(double dt,double sourceEnergy){
         if(device.energy<device.cycleEnergy)continue;
         device.probeDelay=std::max(0.0,device.probeDelay-dt);
         if(device.probeDelay>0)continue;
+        // Do not remove an irreplaceable deposit when its payout cannot fit
+        // the campaign inventory format. Retain the fully charged cycle.
+        constexpr std::int64_t inventoryCap=999999LL*FullBlock;
+        if(device.material<=Air || device.material>=ItemLimit ||
+           bag[device.material]<0 || bag[device.material]>inventoryCap-FullBlock)continue;
         if(auto deposit=findDeposit(cell,device.material,quarryRadius);deposit && world.apply({0,*deposit,Air})<0){
             device.energy=device.cycleEnergy=0;
             bag[device.material]+=FullBlock;
@@ -5115,6 +5120,33 @@ void Game::verifyModern(const std::filesystem::path& data){
                   "real stale snapshot reload repairs wave without duplicate payment");
         }
         std::cout<<"PASS: Revenant actual gameplay payout, capacity retry, interrupted encounters and receipt replay.\n";
+    }
+    // Actual powered quarry extraction, not a mock inventory calculation.
+    {
+        Game quarry(renderer,data,{},false,true);
+        const Cell machine{128,94,128},deposit{129,92,128};
+        quarry.feet={132.5,95.001,132.5};
+        quarry.world.stream(floorCell(quarry.feet),1);
+        // At this altitude, isolate the nearest valid ore deposit.
+        for(int x=126;x<=130;++x)for(int z=126;z<=130;++z)
+            for(int y=92;y<94;++y)quarry.world.apply({0,{x,y,z},Air});
+        quarry.world.apply({0,deposit,IronOre});
+        quarry.devices[machine]=Device{Quarry,true,{0,1,0},IronOre};
+        quarry.network.quarries.clear();quarry.network.quarries[machine]=1;
+        quarry.generator.field=.08;
+        auto& device=quarry.devices.at(machine);
+        device.energy=device.cycleEnergy=4;
+        constexpr std::int64_t cap=999999LL*FullBlock;
+        quarry.bag[IronOre]=cap;
+        check(quarry.findDeposit(machine,IronOre,quarryRadius)==std::optional<Cell>(deposit),"quarry fixture has an actual reachable ore deposit");
+        quarry.workQuarries(1,4);
+        check(quarry.bag[IronOre]==cap && quarry.world.sample(0,deposit).amount==FullVolume &&
+              device.energy==4 && device.cycleEnergy==4,"full quarry inventory preserves ore and charged cycle");
+        quarry.bag[IronOre]-=FullBlock;
+        quarry.workQuarries(1,4);
+        check(quarry.bag[IronOre]==cap && !quarry.world.sample(0,deposit).amount &&
+              device.energy==0 && device.cycleEnergy==0,"quarry resumes and pays exactly one storable resource");
+        std::cout<<"PASS: powered quarry capacity preserves ore and resumes without loss.\n";
     }
     std::filesystem::remove(path);
     std::cout<<"Verified v0.6.0 starter gear, discrete scale, edited slopes, hidden routes, goblin chests, witness gravity and crouch, and campaign saves.\n";

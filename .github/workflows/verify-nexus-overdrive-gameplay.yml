@@ -1,0 +1,70 @@
+name: Nexus Overdrive integrated gameplay and inventory witness
+on:
+  push:
+    branches: [lifebloom/nexus-quarry-capacity]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+      - name: Obtain verified existing world assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p exact
+          gh release download v0.8.25 --pattern Scale-v0.8.25-Linux-x64.zip --dir exact
+          echo '47fe20730773c11dffb9ebe54e4bdcd278804fa8013a8812eb5e62ada38f02a3  exact/Scale-v0.8.25-Linux-x64.zip' | sha256sum -c -
+          unzip -q exact/Scale-v0.8.25-Linux-x64.zip -d exact/game
+      - name: Build and package exact candidate
+        run: |
+          set -euo pipefail
+          bash ./build.sh
+          test "$(./scale-frontier --version)" = '!Scale 0.8.26'
+          python3 -m unittest discover -s tests -p 'test_fresh_install_worlds.py' -q
+          mkdir -p witness release
+          cp scale-frontier exact/game/scale-frontier
+          # Retain published terrain/assets while adding tracked Lifebloom runtime assets.
+          cp -a assets/. exact/game/assets/
+          (cd exact/game && zip -q -r ../../raw.zip scale-frontier assets world)
+          python3 package_release.py --input raw.zip --output release/Scale-v0.8.26-Linux-x64.zip --platform linux --version v0.8.26 --kind bootstrap --channel stable
+          python3 release_gate.py release/Scale-v0.8.26-Linux-x64.zip --tag v0.8.26 --platform linux
+          sha256sum scale-frontier release/*.zip > witness/linux-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lifebloom-linux-candidate
+          path: release/Scale-v0.8.26-Linux-x64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lifebloom-linux-build-witness
+          path: witness/linux-sha256.txt
+      - name: Verify actual packaged native game
+        run: |
+          set -euo pipefail
+          mkdir -p profile/{data,config,cache,tmp}
+          export XDG_DATA_HOME="$PWD/profile/data" XDG_CONFIG_HOME="$PWD/profile/config" XDG_CACHE_HOME="$PWD/profile/cache" TMPDIR="$PWD/profile/tmp" SCALE_DISABLE_UPDATE_CHECKS=1 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
+          unzip -q release/Scale-v0.8.26-Linux-x64.zip -d installed
+          cd installed
+          ./scale-frontier --check-install
+          ./scale-frontier --self-test 2>&1 | tee ../witness/self-test.txt
+          timeout 600 xvfb-run -a ./scale-frontier --software --play-test 2>&1 | tee ../witness/play-test.txt
+          grep -F 'Immortality: 1000000 gameplay impact events passed.' ../witness/play-test.txt
+          grep -F 'PASS: actual dead legacy campaign migrates' ../witness/play-test.txt
+          grep -F 'PASS: Lifebloom native campaign progression migration and replay protection.' ../witness/play-test.txt
+          grep -F 'PASS: Revenant actual gameplay payout, capacity retry, interrupted encounters and receipt replay.' ../witness/play-test.txt
+          grep -F 'PASS: native campaign explicit Air replay and procedural protection.' ../witness/play-test.txt
+          grep -F 'PASS: real campaign save/load retains explicit Air, same-tier and mixed-tier building intent during settlement regeneration.' ../witness/play-test.txt
+          grep -F 'PASS: powered quarry capacity preserves ore and resumes without loss.' ../witness/play-test.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nexus-overdrive-gameplay-witness
+          path: witness/
