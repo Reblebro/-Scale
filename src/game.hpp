@@ -1,5 +1,6 @@
 #pragma once
 #include "daylight.hpp"
+#include "player-identity.hpp"
 #include "witness-cover.hpp"
 #include "witness-horror.hpp"
 #include "render.hpp"
@@ -286,6 +287,8 @@ class Game {
     int magazineLevel=0,damageLevel=0;
     bool autoFireEnabled=false;
     int rifleLoaded=RifleMagazineCapacity;
+    identity::Wardrobe wardrobe;
+    std::array<Mesh,4> wardrobeArms;
     int magazineCapacity() const{return RifleMagazineCapacity+4*magazineLevel;}
     double rifleReloadRemaining{},fireCooldown{};
     bool armed{},sightOn{},crouched{},aiming{},portalZoom{},combatEnabled=true;
