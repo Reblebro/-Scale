@@ -337,8 +337,7 @@ void Game::rotateInspection(double dx,double dy){
 }
 void Game::applyGyroAim(double yawDelta,double pitchDelta){
     if(!gyroAimAllowed() || !std::isfinite(yawDelta) || !std::isfinite(pitchDelta))return;
-    yaw=std::remainder(yaw+std::clamp(yawDelta,-.10,.10),2*Pi);
-    pitch=std::clamp(pitch+std::clamp(pitchDelta,-.10,.10),-1.54,1.54);
+    applyAimDelta(yaw,pitch,std::clamp(yawDelta,-.10,.10),std::clamp(pitchDelta,-.10,.10));
 }
 void Game::setNorthTouchCursor(bool down,float x,float y){
     northTouchCursor=down && northTerminal;
@@ -349,8 +348,7 @@ void Game::setNorthTouchCursor(bool down,float x,float y){
 void Game::look(double x,double y,bool controller) {
     if(!wantsCapture())return;
     const double speed=controller?joystickSensitivity:sensitivity;
-    yaw=std::remainder(yaw+x*0.0025*speed,2*Pi);
-    pitch=std::clamp(pitch-y*0.0025*speed,-1.54,1.54);
+    applyAimDelta(yaw,pitch,x*0.0025*speed,-y*0.0025*speed);
 }
 void Game::wheel(double amount) {
     if(!wantsCapture())return;
@@ -2103,11 +2101,11 @@ void Game::drawField(){
     if(usedTurns!=generator.turns)makeCoil();
     if(dirtyGrid)makeCircuitMesh();
     const Vec eye=camera();
-    const Vec dir=viewDirection(yaw,pitch);
-    const Vec right=unit(cross(dir,{0,1,0}));
+    const auto frame=aimFrame(yaw,pitch);
+    const Vec dir=frame.forward,right=frame.right;
     const double scale=body();
     const bool underground=feet.y<23&&feet.x>63&&feet.x<83&&std::abs(feet.z-24)<6;
-    View view{eye,dir,right,cross(right,dir)};
+    View view{eye,dir,right,frame.up};
     view.near=std::max(2e-7,scale*0.034);
     view.detailBody=scale;
     // The former 90-degree vertical lens miniaturized everyday props beside
@@ -5487,8 +5485,9 @@ void Game::drawMicro(){
         meshFamily=family;meshLevel=level;
     }
     const auto& info=micro::details(level);
-    const auto eye=camera(),dir=viewDirection(yaw,pitch),right=unit(cross(dir,{0,1,0}));
-    View view{eye,dir,right,cross(right,dir)};
+    const auto frame=aimFrame(yaw,pitch);
+    const auto eye=camera(),dir=frame.forward,right=frame.right;
+    View view{eye,dir,right,frame.up};
     view.fov*=std::array<float,5>{1.25f,1.111111f,1.f,.909091f,.833333f}[renderer.graphics().fovScale];
     view.ambient=modernWorld?(level==0?.76f:.80f):(level>=4?.84f:.86f);
     // The room uses a stable local light direction rather than the surface
