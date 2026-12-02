@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           bash ./build.sh
-          for smoke in gyro-context-smoke dualsense-gesture-smoke menu-mouse-smoke weapon-pose-smoke witness-pressure-smoke ascension-sentinel-gyro lifebloom-progression-smoke resonance-smoke; do
+          for smoke in gyro-context-smoke dualsense-gesture-smoke menu-mouse-smoke weapon-pose-smoke witness-pressure-smoke ascension-sentinel-gyro lifebloom-progression-smoke resonance-smoke civilization-smoke homestead-smoke player-identity-smoke horizon-cache-smoke; do
             c++ -std=c++20 -O2 -Isrc "tests/$smoke.cpp" -o "/tmp/$smoke"
             "/tmp/$smoke"
           done

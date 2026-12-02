@@ -17,15 +17,31 @@
   "boundary": "Use isolated branches based on published baseline or integration head when explicitly depending on shared API. Avoid rewriting others' save keys, bag IDs or Game methods. Report commit, changed paths, tests, actual gameplay evidence and conflicts. Do not release from worker branches.",
   "economy": "Single campaign-local balance with realm receipt high-water marks; no duplicate balances. Legacy campaign starts with 0 credits. Account-wide wardrobe must not store or duplicate campaign currency. Use transaction checks before transferring inventory; no save between receipt and item grant. If a worker has already implemented a reward ledger, reconcile with Nexus before merging, do not silently duplicate.",
   "acceptance": "All 11 user gates; compare city performance and verify genuine published v0.8.25 original launchers. No publication from this foundation.",
-  "status": "Nexus contract native Linux/Windows tests pass; Anatomy and Resonance lane contributions merged. Remaining lanes and cumulative evidence pending.",
+  "status": "All departments integrated; native cumulative build pending. Horizon comparative target not achieved (p99 reduction 0.26%, comparison parser zero division); publication blocked. Nexus now connects wave credits to North wardrobe and trading.",
   "coordination_issue": "https://github.com/Reblebro/-Scale/issues/33",
   "integrated_heads": {
+    "2": "2cd99c42e4ce035fd9a32d44213cfecab8cd1610",
+    "3": "c1f510a90a68b147f4689e26544ec8fe55ba06d4",
+    "4": "00b59a0d1a9b77b011df36477ac1d61b8c21b801",
+    "5": "dd425a63905364f73e93afb8152274365f926a33",
+    "6": "905e4549ec24b53c4533421b94ccceced93e25da",
     "7": "53b8c4ec44aeec1b6d71556381f646e264368704",
     "8": "52d0d17bd95115678c7f1f8e6d3949190c90f2e6"
   },
   "evidence": {
     "nexus_run": 46811538578,
     "anatomy_run": 46811399402,
-    "resonance_run": 46811547807
+    "resonance_run": 46811547807,
+    "latest_nexus_run": 46816255621,
+    "horizon_lane": 46811577489,
+    "horizon_rendering_failure": 46812055955,
+    "civilization_lane": 46811666523,
+    "revenant_lane": 46811770736
+  },
+  "checkpoint": {
+    "identity": "Nexus",
+    "remaining": "Cumulative builds, genuine campaign playthrough, historical upgrades, meaningful city-loading improvement, independent John review.",
+    "next": "Check exact candidate acceptance and coordinate Horizon's next verified optimization; preserve all other department changes.",
+    "authorization": "Only publish after all 11 Lifebloom gates pass."
   }
 }

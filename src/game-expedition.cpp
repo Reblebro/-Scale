@@ -97,7 +97,20 @@ void Game::updateExpedition(double dt){
             wave.enable(area.defeated.any() && !area.defeated.all());
             if(!wave.active){area.defeated.set();message("Survival waves: prepare for the first horde");}
         }
+        const bool campaignComplete=progression.completedWave(family,level)==lifebloom::Progression::MaxWave;
         if(wave.active && area.defeated.all()){
+            // Commit the unique receipt before paying materials or advancing.
+            // Wallet capacity is checked without consuming the pending wave.
+            if(wave.kills>0 && !campaignComplete &&
+               !progression.claimWave(family,level,wave.number,5+std::min(wave.number,30))){
+                if(progression.completedWave(family,level)<wave.number){
+                    if(statusTime<=0)message("Wave reward pending: spend credits at North");
+                    return;
+                }
+                // A previously paid receipt cannot pay materials a second time.
+                wave.kills=0;
+            }
+            if(campaignComplete)wave.kills=0;
             const int cleared=wave.finish();
             if(cleared){
                 const auto reward=revenant::rewardFor(cleared);
@@ -108,9 +121,9 @@ void Game::updateExpedition(double dt){
                 grant(Iron,reward.iron);grant(Copper,reward.copper);grant(Quartz,reward.quartz);
                 grant(PulseRounds,reward.rounds);grant(PulseCrystal,reward.crystals);
                 if(cleared==3 && !bag[PowerPack])grant(PowerPack,1);
-                message("Wave "+std::to_string(cleared)+" cleared | building supplies, trade metals and rounds");
+                message("Wave "+std::to_string(cleared)+" cleared | supplies, trade metals, rounds and credits");
             }else message("No player kills: no reward. Horde will return.");
-        }else if(wave.tick(dt)){
+        }else if(!campaignComplete && wave.tick(dt)){
             area.beginWave(room,floorCell(innerFeet));
             if(wave.active && !area.defeated.all())message("Zombie wave "+std::to_string(wave.number)+" incoming");
         }
