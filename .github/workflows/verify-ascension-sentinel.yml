@@ -1,0 +1,70 @@
+name: Ascension Sentinel baseline witness (no publication)
+on:
+  push:
+    branches: [qa/ascension-sentinel]
+    paths:
+      - 'tests/ascension-sentinel-gyro.cpp'
+      - 'tests/ascension_sentinel_inject.py'
+      - '.github/workflows/verify-ascension-sentinel.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-gyro:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/ascension-sentinel-gyro.cpp -o /tmp/sentinel-gyro
+          /tmp/sentinel-gyro | tee gyro-replay.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sentinel-synthetic-gyro
+          path: gyro-replay.txt
+  mortality-baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Obtain exact published Terra asset bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+          mkdir -p historical game
+          gh release download v0.8.24 --pattern Scale-v0.8.24-Linux-x64.zip --dir historical
+          echo 'd7aac7e4c01114601a1bea90ce20cfdaf95c9dd19544081373aa5a25cbc9093c  historical/Scale-v0.8.24-Linux-x64.zip' | sha256sum -c -
+          unzip -q historical/Scale-v0.8.24-Linux-x64.zip -d game
+      - name: Exercise production damage function in disposable instrumented native game
+        run: |
+          set -euo pipefail
+          python3 tests/ascension_sentinel_inject.py . --disposable
+          bash build.sh
+          cp scale-frontier game/scale-frontier
+          mkdir -p profile/{data,config,cache,tmp}
+          export XDG_DATA_HOME="$PWD/profile/data" XDG_CONFIG_HOME="$PWD/profile/config" XDG_CACHE_HOME="$PWD/profile/cache" TMPDIR="$PWD/profile/tmp" SCALE_DISABLE_UPDATE_CHECKS=1 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
+          cd game
+          set +e
+          timeout 180 xvfb-run -a ./scale-frontier --software --verify-horror "$TMPDIR/probe" > ../mortality.txt 2>&1
+          rc=$?
+          set -e
+          cat ../mortality.txt
+          # The branch is pinned to the known faulty baseline. A successful
+          # witness requires an actual mortality assertion, not any crash.
+          test "$rc" -ne 0
+          grep -q 'SENTINEL_MORTALITY event=' ../mortality.txt
+          echo "Confirmed Terra mortality; this is not candidate acceptance."
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sentinel-terra-mortality
+          path: mortality.txt
