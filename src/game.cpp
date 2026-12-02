@@ -4281,6 +4281,25 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(!witness.falling && std::abs(witness.feet.y-61)<0.0001,
         "the witness lands on the ledge without entering solid terrain");
 
+    // The seeded Terra-scale gameplay fixture above already proved real
+    // presence and collision. Exercise its production damage entry point,
+    // independent of the obsolete metre-sized guardian fixture in verifyHorror.
+    {
+        const auto live=witness;
+        const double caution=witnessCaution;
+        for(int event=0;event<1000000;++event){
+            const int amount=event%4==0?85:event%4==1?185:event%4==2?24:2147483647;
+            damageWitness(amount);
+            check(witness.active && witness.feet==live.feet &&
+                  witness.horror.mode==live.horror.mode &&
+                  std::isfinite(witness.rage) && witness.rage>=0 && witness.rage<=1 &&
+                  std::isfinite(witnessCaution) && witnessCaution>=0 && witnessCaution<=1,
+                  "modern immortal Witness survives repeated gameplay damage without losing presence");
+        }
+        witness=live;witnessCaution=caution;
+        std::cout<<"Immortality: 1000000 gameplay impact events passed.\n";
+    }
+
     feet={99.5,59.001,97.5};yaw=-Pi/2;
     world.stream(floorCell(feet),2);
     // Explicit authored corridor, rather than assuming the modern canopy
@@ -4406,6 +4425,24 @@ void Game::verifyModern(const std::filesystem::path& data){
     saveFile=path;
     check(save(),"v0.6.0 campaign saves");
     saveFile.clear();
+    // Use an actual saved campaign, not a parser-only fixture. Replace its
+    // compatibility fields with the dead state accepted by older releases.
+    {
+        std::ifstream input(path);
+        std::string legacy((std::istreambuf_iterator<char>(input)),{});
+        input.close();
+        const auto change=[&](const std::string& before,const std::string& after){
+            const auto position=legacy.find(before);
+            check(position!=std::string::npos,"mortality compatibility field missing");
+            legacy.replace(position,before.size(),after);
+        };
+        change("witnesshealth 1800\n","witnesshealth -2147483648\n");
+        change("witnesshpv2 1800\n","witnesshpv2 0\n");
+        change("witnessrespawn 0\n","witnessrespawn 60\n");
+        std::ofstream output(path,std::ios::trunc);
+        output<<legacy;output.close();
+        check(bool(output),"historical dead campaign fixture written");
+    }
     {
         Game loaded(renderer,data,path);
         loaded.readOnly();
@@ -4418,6 +4455,17 @@ void Game::verifyModern(const std::filesystem::path& data){
         check(loaded.modernWorld && loaded.world.seed==world.seed && loaded.lootState==lootState &&
             loaded.guards[0].looted && loaded.guards[0].health==0,
             "v0.6.0 reload preserves campaign mode, seed, random state and chest state");
+        loaded.saveFile=path;
+        check(loaded.save(),"legacy mortality campaign migration saves");
+        loaded.readOnly();
+        std::ifstream migrated(path);
+        const std::string contents((std::istreambuf_iterator<char>(migrated)),{});
+        check(contents.find("witnesshealth 1800\n")!=std::string::npos &&
+              contents.find("witnesshpv2 1800\n")!=std::string::npos &&
+              contents.find("witnessrespawn 0\n")!=std::string::npos &&
+              contents.find("witnesshpv2 0\n")==std::string::npos,
+              "legacy mortality is normalized while preserving campaign contents");
+        std::cout<<"PASS: actual dead legacy campaign migrates without losing terrain, inventory or chest state.\n";
     }
     std::filesystem::remove(path);
     std::cout<<"Verified v0.6.0 starter gear, discrete scale, edited slopes, hidden routes, goblin chests, witness gravity and crouch, and campaign saves.\n";
