@@ -1,0 +1,26 @@
+name: Homestead streamed construction preservation
+on:
+  push:
+    branches: [lifebloom/w3-streamed-construction-witness]
+    paths:
+      - tests/homestead-streamed-preservation.cpp
+      - .github/workflows/verify-homestead-streamed-preservation.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: homestead-streamed-preservation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile actual terrain engine and execute travel witness
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -pthread -Isrc tests/homestead-streamed-preservation.cpp src/world.cpp -o /tmp/homestead-streamed-preservation
+          /tmp/homestead-streamed-preservation
