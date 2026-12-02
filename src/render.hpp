@@ -2,6 +2,7 @@
 #include "math.hpp"
 #include "render-target-policy.hpp"
 #include "view-visibility.hpp"
+#include "render-shader-policy.hpp"
 #include <filesystem>
 #include <string_view>
 #include <string>
@@ -86,7 +87,8 @@ struct Light {
     Color tint{1.f,.79f,.49f};
 };
 class Renderer {
-    std::array<unsigned,4> worldPrograms{};
+    std::array<unsigned,horizon::fieldProgramCount> worldPrograms{};
+    unsigned buildFieldProgram(int index);
     unsigned hudProgram{},skyProgram{},atlas{},geology{},northAtlas{},font{},menuFont{},hudVao{},hudBuffer{};
     int width_{},height_{};
     unsigned sceneTarget{},sceneColor{},sceneDepth{};
@@ -119,7 +121,7 @@ class Renderer {
         int cutMode{};
         Cut cut{};
     };
-    std::array<DrawState,4> fieldState{};
+    std::array<DrawState,horizon::fieldProgramCount> fieldState{};
     bool logarithmicDepth{};
     unsigned canopyProgram{},canopyTarget{},canopyDepth{};
     unsigned creatureTarget{},creatureDepth{};
