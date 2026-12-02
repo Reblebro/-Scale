@@ -3508,7 +3508,7 @@ bool readTerrainEdit(std::istream& entry,Edit& edit){
     return entry.eof();
 }
 }
-bool Game::save() const {
+bool Game::save() {
     if(saveFile.empty())return true;
     std::error_code error;
     const auto folder=saveFile.parent_path();
@@ -3586,7 +3586,15 @@ bool Game::save() const {
     if(!out)return false;
     std::filesystem::rename(pending,saveFile,error);
     if(error)return false;
-    return identity::saveProfile(identity::profile(saveFile),wardrobe);
+    // A successful world commit is not invalidated by shared-profile failure.
+    if(!identity::saveProfile(identity::profile(saveFile),wardrobe)){
+        if(!wardrobeProfileWarning){
+            wardrobeProfileWarning=true;
+            std::cerr<<"!Scale: campaign saved; shared wardrobe profile preserved, sync failed.\n";
+            message("World saved. Shared wardrobe profile not changed.");
+        }
+    }else wardrobeProfileWarning=false;
+    return true;
 }
 void Game::load(){
     if(saveFile.empty())return;
@@ -3605,7 +3613,7 @@ void Game::load(){
         return;
     }
     progression={}; // historical saves have no Lifebloom economy record
-    bool progressionSeen=false;
+    bool progressionSeen=false,wardrobeSeen=false;
     std::size_t read=0;
     bool complete=false;
     while(std::getline(in,line) && read++<600000) {
@@ -3664,7 +3672,11 @@ void Game::load(){
                 autoFireEnabled=automatic!=0;
             }
         }else if(key=="wardrobe1"){
-            wardrobe.read(entry);
+            if(wardrobeSeen || !wardrobe.read(entry)){
+                message("Invalid or newer wardrobe record. Original save kept intact.");
+                readOnly();
+            }
+            wardrobeSeen=true;
         }else if(key=="rifleloaded"){
             int loaded;if(entry>>loaded)rifleLoaded=std::clamp(loaded,0,magazineCapacity());
         }else if(key=="goblinreputation"){
@@ -3818,7 +3830,7 @@ void Game::load(){
             Edit edit{};
             if(readTerrainEdit(entry,edit)){
                 edit.architectural=edit.architectural || key=="arch";
-                world.apply(edit);
+                world.restoreEdit(edit);
             }
         }else if(key=="dev"){
             Cell c,n;int id,closed;
@@ -4803,6 +4815,9 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(!bag[Seat] && bag[Plank]==3*FullBlock,"crafted furnishing and porch panel consume actual items");
     constructionMode=false;
     std::cout<<"PASS: gathered 36 timber, field-crafted furnishings, constructed an inhabitable cabin and opened its rotated door.\\n";
+    const Cell authoredAir=Cell{125,60,99}*subdivisions(FineDepth)+Cell{7,8,9};
+    world.apply({FineDepth,authoredAir,Stone,{},true},false);
+    check(world.apply({FineDepth,authoredAir,Air})==-1,"native generated block removed by player");
 
     const auto serial=std::chrono::steady_clock::now().time_since_epoch().count();
     const auto path=std::filesystem::temp_directory_path()/("frontier-v060-"+std::to_string(serial)+".save");
@@ -4834,6 +4849,11 @@ void Game::verifyModern(const std::filesystem::path& data){
     {
         Game loaded(renderer,data,path);
         loaded.readOnly();
+        check(loaded.world.playerOwned(FineDepth,authoredAir) &&
+              loaded.world.sample(FineDepth,authoredAir).id==Air &&
+              loaded.world.apply({FineDepth,authoredAir,Stone,{},true},false)==0,
+              "actual campaign load preserves mined procedural Air");
+        std::cout<<"PASS: native campaign explicit Air replay and procedural protection.\n";
         check(loaded.world.architectural({homesteadBase,0,Timber}) &&
               loaded.world.sample(0,homesteadBase+Cell{1,3,1}).id==Timber &&
               loaded.devices.at(homesteadDoor).doorPart==1 &&

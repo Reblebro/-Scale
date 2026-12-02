@@ -72,6 +72,7 @@ jobs:
           grep -F 'Immortality: 1000000 gameplay impact events passed.' ../witness/play-test.txt
           grep -F 'PASS: actual dead legacy campaign migrates' ../witness/play-test.txt
           grep -F 'PASS: Lifebloom native campaign progression migration and replay protection.' ../witness/play-test.txt
+          grep -F 'PASS: native campaign explicit Air replay and procedural protection.' ../witness/play-test.txt
       - name: Compare inherited full horror scenario against exact published Ascension
         run: |
           set -euo pipefail
@@ -180,6 +181,12 @@ jobs:
           /tmp/mesh
           c++ $flags tests/mining-detail-invalidation-smoke.cpp src/world.cpp -o /tmp/invalidation
           /tmp/invalidation
+          for smoke in horizon-world-intent-smoke settlement-preservation-witness w8-world-preservation-witness; do
+            c++ $flags "tests/$smoke.cpp" src/world.cpp src/settlement.cpp -o "/tmp/$smoke"
+            "/tmp/$smoke" | tee "$smoke.txt"
+          done
+          c++ $flags tests/homestead-micro-persistence.cpp src/expedition.cpp src/micro.cpp src/settlement.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/homestead-micro-persistence
+          /tmp/homestead-micro-persistence | tee homestead-micro-persistence.txt
           c++ $flags tests/terra-root-patch.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/patch
           /tmp/patch | tee terra-patch-metrics.txt
           c++ $flags tests/terra-tree-ownership.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/tree
@@ -188,7 +195,11 @@ jobs:
         if: always()
         with:
           name: terra-root-patch-metrics
-          path: terra-patch-metrics.txt
+          path: |
+            terra-patch-metrics.txt
+            *-preservation-witness.txt
+            horizon-world-intent-smoke.txt
+            homestead-micro-persistence.txt
   linux-update:
     needs: linux
     runs-on: ubuntu-24.04

@@ -17,7 +17,7 @@
   "boundary": "Use isolated branches based on published baseline or integration head when explicitly depending on shared API. Avoid rewriting others' save keys, bag IDs or Game methods. Report commit, changed paths, tests, actual gameplay evidence and conflicts. Do not release from worker branches.",
   "economy": "Single campaign-local balance with realm receipt high-water marks; no duplicate balances. Legacy campaign starts with 0 credits. Account-wide wardrobe must not store or duplicate campaign currency. Use transaction checks before transferring inventory; no save between receipt and item grant. If a worker has already implemented a reward ledger, reconcile with Nexus before merging, do not silently duplicate.",
   "acceptance": "All 11 user gates; compare city performance and verify genuine published v0.8.25 original launchers. No publication from this foundation.",
-  "status": "All departments integrated; native cumulative build pending. Horizon comparative target not achieved (p99 reduction 0.26%, comparison parser zero division); publication blocked. Nexus now connects wave credits to North wardrobe and trading.",
+  "status": "World preservation convergence: W2 guard, Nexus campaign replay, W4/W8 strict independent witnesses, W3 micro witness, Identity profile resilience and stale test repair. Cumulative retest required; city performance RED.",
   "coordination_issue": "https://github.com/Reblebro/-Scale/issues/33",
   "integrated_heads": {
     "2": "2cd99c42e4ce035fd9a32d44213cfecab8cd1610",
@@ -36,12 +36,39 @@
     "horizon_lane": 46811577489,
     "horizon_rendering_failure": 46812055955,
     "civilization_lane": 46811666523,
-    "revenant_lane": 46811770736
+    "revenant_lane": 46811770736,
+    "failed_cumulative": 46816523242,
+    "latest_horizon_render": 46816521612,
+    "world_intent_w2": 46818888467,
+    "world_intent_nexus_api": 46818980516,
+    "w4_baseline_reproduction": 46818762718,
+    "w8_baseline_reproduction": 46818711788,
+    "w3_micro": 46818923899
   },
   "checkpoint": {
     "identity": "Nexus",
     "remaining": "Cumulative builds, genuine campaign playthrough, historical upgrades, meaningful city-loading improvement, independent John review.",
-    "next": "Check exact candidate acceptance and coordinate Horizon's next verified optimization; preserve all other department changes.",
+    "next": "Verify exact cumulative native jobs, independent world witnesses and historical update; Horizon owns rendering investigation; optional expansion isolated.",
     "authorization": "Only publish after all 11 Lifebloom gates pass."
+  },
+  "dispatch_issue": "https://github.com/Reblebro/-Scale/issues/39",
+  "followups": {
+    "world_ownership": "426b683854d50f0fb60c7206458d0a848720d953",
+    "identity": "fd712f7a184f85708235939fde7d278c95b1751f",
+    "regression_expectations": "9d8093954099e901af366dc37a2ab5898a6b4949",
+    "independent_witnesses": [
+      "2922730e7a5c71cc0ec5b22248ff4faea6144a8d",
+      "1e7bbbc94ec0026c0585a321fc573c7ffd2d0c08",
+      "d900f6896361610974c34680aa424251d7aab070"
+    ]
+  },
+  "performance": {
+    "npc_cost_reduction_percent": 89.52,
+    "inhabited_fps_improvement_percent": 3.65,
+    "loading_fps_improvement_percent": 0.39,
+    "inhabited_p99_reduction_percent": 4.7,
+    "initial_loading_p99_increase_percent": 1.18,
+    "physical_gpu_certified": false,
+    "gate": "RED"
   }
 }

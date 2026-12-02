@@ -94,6 +94,15 @@ class World {
     std::unordered_map<Cell,TerrainTile,CellHash> tiles;
     std::unordered_map<Cell,std::unique_ptr<Node>,CellHash> modified;
     std::vector<Edit> changes;
+    // Player ownership is independent of occupancy, including explicit Air.
+    // At each tier, own contains full footprints; descendants marks parents
+    // with at least one strictly finer footprint. Procedural matter is never
+    // inserted here. These indexes are rebuilt from historical edit records.
+    std::array<std::unordered_set<Cell,CellHash>,FineDepth+1> own,descendants;
+    void recordPlayerIntent(const Edit& edit);
+    enum class Intent {None,Partial,Full};
+    Intent playerIntent(int level,Cell pos) const;
+    MatterVolume applyImpl(Edit edit,bool record,bool restore);
     std::unordered_set<Cell,CellHash> disturbed;
     std::unordered_map<Cell,TerrainRoof,CellHash> localRoofs;
     std::unordered_map<Cell,std::uint64_t,CellHash> changedTiles,changedTreeTiles,changedRoots;
@@ -142,6 +151,12 @@ public:
     Sample sample(int level,Cell pos) const;
     Composition composition(int level,Cell pos) const;
     MatterVolume apply(Edit edit,bool record=true);
+    // Saved authored edits are authoritative even when the current base
+    // material already matches (e.g. a mined wall before district generation).
+    MatterVolume restoreEdit(Edit edit);
+    bool playerOwned(int level,Cell pos) const{
+        return level>=0 && level<=FineDepth && playerIntent(level,pos)==Intent::Full;
+    }
     Partition partition(int level,Cell pos) const;
     BlockPattern pattern(Cell root) const;
     bool editedChildren(Cell root) const;

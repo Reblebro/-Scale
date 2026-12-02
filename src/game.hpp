@@ -301,6 +301,7 @@ class Game {
     bool autoFireEnabled=false;
     int rifleLoaded=RifleMagazineCapacity;
     identity::Wardrobe wardrobe;
+    bool wardrobeProfileWarning=false;
     std::array<Mesh,4> wardrobeArms;
     int magazineCapacity() const{return RifleMagazineCapacity+4*magazineLevel;}
     double rifleReloadRemaining{},fireCooldown{};
@@ -512,7 +513,7 @@ public:
     void update(double dt,const Motion& controls,double elapsed=-1);
     void draw(int width,int height);
     void frameDuration(double elapsed);
-    bool save() const;
+    bool save();
     void load();
     void readOnly(){saveFile.clear();}
     void capture(std::filesystem::path path);
