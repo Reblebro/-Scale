@@ -1,0 +1,20 @@
+{
+  "project": "Ascension",
+  "baseline": "5f4eb73a7a119d12155019c21789abd28a11f35a",
+  "integration_branch": "release/v0.8.25-ascension",
+  "acceptance_branch": "qa/ascension-cumulative",
+  "target": "v0.8.25",
+  "publication": "Worker 1 only, after mandatory gates and Worker 8 independent acceptance. Do not publish from implementation branches.",
+  "worker_contracts": {
+    "1": "Integration, version identity, cumulative build and publication; own verify-ascension-cumulative.yml and ascension_shipped_linux.py.",
+    "2": "Gyro device, sensor pipeline and settings; coordinate edits to main.cpp/platform.hpp with W3.",
+    "3": "Authoritative camera direction and projectile aiming; coordinate main.cpp/game.cpp with W2/W4.",
+    "4": "Weapon-local presentation; coordinate game.cpp/render.cpp with W3.",
+    "5": "Immortal god. damage and lifetime invariant; coordinate state interface with W6.",
+    "6": "god. behavior and pacing; preserve W5 lifetime invariant.",
+    "7": "Production updater and packaging; coordinate build version and tests with W1.",
+    "8": "Independent acceptance, physical vs synthetic evidence, performance; no publication."
+  },
+  "handoff": "Use isolated branches rooted at the immutable baseline; report branch, exact head, changed paths, dependencies and test results. Integration does not imply acceptance. Do not alter another worker's branch.",
+  "status": "Initial integration foundation only. No defect fix or publication verified."
+}

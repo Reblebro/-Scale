@@ -1,0 +1,202 @@
+name: Ascension cumulative native acceptance (no publication)
+on:
+  push:
+    branches: [qa/ascension-cumulative]
+  workflow_dispatch:
+concurrency:
+  group: ascension-native-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+      - name: Obtain verified existing world assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p exact
+          gh release download v0.8.24 --pattern Scale-v0.8.24-Linux-x64.zip --dir exact
+          echo 'd7aac7e4c01114601a1bea90ce20cfdaf95c9dd19544081373aa5a25cbc9093c  exact/Scale-v0.8.24-Linux-x64.zip' | sha256sum -c -
+          unzip -q exact/Scale-v0.8.24-Linux-x64.zip -d exact/game
+      - name: Build and package exact candidate
+        run: |
+          set -euo pipefail
+          bash ./build.sh
+          test "$(./scale-frontier --version)" = '!Scale 0.8.25'
+          python3 -m unittest discover -s tests -p 'test_*.py' -q
+          mkdir -p witness release
+          cp scale-frontier exact/game/scale-frontier
+          (cd exact/game && zip -q -r ../../raw.zip scale-frontier assets world)
+          python3 package_release.py --input raw.zip --output release/Scale-v0.8.25-Linux-x64.zip --platform linux --version v0.8.25 --kind bootstrap --channel stable
+          python3 release_gate.py release/Scale-v0.8.25-Linux-x64.zip --tag v0.8.25 --platform linux
+          sha256sum scale-frontier release/*.zip > witness/linux-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ascension-linux-candidate
+          path: release/Scale-v0.8.25-Linux-x64.zip
+          if-no-files-found: error
+      - name: Verify actual packaged native game
+        run: |
+          set -euo pipefail
+          mkdir -p profile/{data,config,cache,tmp}
+          export XDG_DATA_HOME="$PWD/profile/data" XDG_CONFIG_HOME="$PWD/profile/config" XDG_CACHE_HOME="$PWD/profile/cache" TMPDIR="$PWD/profile/tmp" SCALE_DISABLE_UPDATE_CHECKS=1 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
+          unzip -q release/Scale-v0.8.25-Linux-x64.zip -d installed
+          cd installed
+          ./scale-frontier --check-install
+          ./scale-frontier --self-test 2>&1 | tee ../witness/self-test.txt
+          timeout 600 xvfb-run -a ./scale-frontier --software --play-test 2>&1 | tee ../witness/play-test.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ascension-linux-witness
+          path: witness/
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Obtain identical verified terrain assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force exact | Out-Null
+          gh release download v0.8.24 --pattern Scale-v0.8.24-Linux-x64.zip --dir exact
+          if ($LASTEXITCODE -ne 0) { throw 'Missing verified asset' }
+          if ((Get-FileHash exact/Scale-v0.8.24-Linux-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd7aac7e4c01114601a1bea90ce20cfdaf95c9dd19544081373aa5a25cbc9093c') { throw 'Asset digest mismatch' }
+      - name: Verify real Windows updater handoff
+        shell: pwsh
+        run: |
+          python -m unittest tests.test_auto_update_handoff tests.test_windows_preview_channel tests.test_fresh_install_worlds -v
+          if ($LASTEXITCODE -ne 0) { throw 'Updater contracts failed' }
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/updater-windows-handoff-smoke.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Updater native handoff failed' }
+      - name: Compile actual Windows package and exercise native models and DirectX
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "exact\Scale-v0.8.24-Linux-x64.zip" -OutputDirectory "release" -Channel stable -RunDirectXValidation
+      - name: Build recovery tool for older Windows installations
+        shell: pwsh
+        run: |
+          python tools/build_continuum_recovery.py --output recovery
+          if ($LASTEXITCODE -ne 0) { throw 'Recovery packaging failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ascension-windows-recovery
+          path: recovery/Scale-Continuum-Recovery-Windows.zip
+          if-no-files-found: error
+      - name: Windows package gate
+        shell: pwsh
+        run: |
+          python release_gate.py release/Scale-v0.8.25-Windows-x64.zip --tag v0.8.25 --platform windows
+          if ($LASTEXITCODE -ne 0) { throw 'Windows package gate failed' }
+          Get-FileHash release/Scale-v0.8.25-Windows-x64.zip -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ascension-windows-candidate
+          path: release/Scale-v0.8.25-Windows-x64.zip
+          if-no-files-found: error
+  contact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install mesh build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Verify exact geometry and cross-tier contact
+        run: |
+          set -euo pipefail
+          flags="-std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc"
+          c++ $flags tests/immersion-world-contact.cpp src/world.cpp -o /tmp/contact
+          /tmp/contact strict
+          c++ $flags tests/immersion-exact-mesh.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/mesh
+          /tmp/mesh
+          c++ $flags tests/mining-detail-invalidation-smoke.cpp src/world.cpp -o /tmp/invalidation
+          /tmp/invalidation
+          c++ $flags tests/terra-root-patch.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/patch
+          /tmp/patch | tee terra-patch-metrics.txt
+          c++ $flags tests/terra-tree-ownership.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/tree
+          /tmp/tree
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: terra-root-patch-metrics
+          path: terra-patch-metrics.txt
+  linux-update:
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ascension-linux-candidate
+          path: candidate
+      - name: Verify actual v0.8.24 to v0.8.25 stable transaction
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y libsdl2-dev
+          mkdir -p historical
+          gh release download v0.8.24 --pattern 'Scale-v0.8.24-Linux-x64.zip' --dir historical
+          gh api repos/Reblebro/-Scale/releases/tags/v0.8.24 > historical/release.json
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          p=pathlib.Path('candidate/Scale-v0.8.25-Linux-x64.zip')
+          with p.open('rb') as stream:
+              digest=hashlib.file_digest(stream,'sha256').hexdigest()
+          pathlib.Path('candidate/release.json').write_text(json.dumps({'tag_name':'v0.8.25','draft':False,'prerelease':False,'assets':[{'name':p.name,'state':'uploaded','size':p.stat().st_size,'digest':'sha256:'+digest,'browser_download_url':'https://github.com/Reblebro/-Scale/releases/download/v0.8.25/'+p.name}]}))
+          PY
+          python3 tests/ascension_shipped_linux.py --old historical/Scale-v0.8.24-Linux-x64.zip --old-metadata historical/release.json --new candidate/Scale-v0.8.25-Linux-x64.zip --new-metadata candidate/release.json
+  windows-update:
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ascension-windows-candidate
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: ascension-windows-recovery
+          path: candidate
+      - name: Verify actual old stable to new stable package using untouched shipped updater
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force historical | Out-Null
+          gh release download v0.8.24 --pattern 'Scale-v0.8.24-Windows-x64.zip' --dir historical
+          if ($LASTEXITCODE -ne 0) { throw 'Missing historical release' }
+          gh api repos/Reblebro/-Scale/releases/tags/v0.8.24 > historical/v0.8.24.json
+          if ($LASTEXITCODE -ne 0) { throw 'Missing historical metadata' }
+          $zip=Get-Item -LiteralPath candidate/Scale-v0.8.25-Windows-x64.zip
+          $sha=(Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          @{tag_name='v0.8.25';draft=$false;prerelease=$false;assets=@(@{
+            name=$zip.Name;size=$zip.Length;state='uploaded';digest="sha256:$sha";
+            browser_download_url="https://github.com/Reblebro/-Scale/releases/download/v0.8.25/$($zip.Name)"
+          })} | ConvertTo-Json -Depth 5 | Set-Content candidate/v0.8.25.json -Encoding utf8
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/stable_immersion_acceptance_windows.ps1 -OldTag v0.8.24 -NewTag v0.8.25 -Mode shipped -OldZip historical/Scale-v0.8.24-Windows-x64.zip -OldMetadata historical/v0.8.24.json -NewZip candidate/Scale-v0.8.25-Windows-x64.zip -NewMetadata candidate/v0.8.25.json
+          if ($LASTEXITCODE -ne 0) { throw 'Stable Windows update acceptance failed' }
