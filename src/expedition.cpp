@@ -82,6 +82,7 @@ void Wildlife::route(Cell goal){
     }
 }
 void Wildlife::prepare(const micro::Area& area){
+    if(wave.enabled && !wave.active){defeated.set();return;}
     if(area.revision!=revision)survey(area);
     if(initialized)return;
     initialized=true;
@@ -107,8 +108,29 @@ void Wildlife::prepare(const micro::Area& area){
         for(int z=11;z<Depth-2;z++)for(int x=2;x<Width-2;x++)
             if(ground[index(x,z)]>0)candidates.push_back({x,ground[index(x,z)],z});
     }
+    // Reserve valid saved positions before fallback placement. They may be
+    // invalidated by terrain edits, in which case normal collision-checked
+    // spawning is used. Never resurrect a defeated slot.
+    std::bitset<Hostiles> resumed;
+    if(wave.enabled && wave.active){
+        for(int i=0;i<Hostiles;i++){
+            if(defeated[i] || !restoredWaveMobs[i])continue;
+            const auto& saved=*restoredWaveMobs[i];
+            const auto cell=floorCell(saved.feet);
+            if(!micro::within(cell) || area.overlaps(saved.feet,.62))continue;
+            enemies[i]=saved;resumed.set(i);
+            candidates.erase(std::remove_if(candidates.begin(),candidates.end(),[&](Cell p){
+                return std::hypot(p.x+.5-saved.feet.x,p.z+.5-saved.feet.z)<.8;
+            }),candidates.end());
+        }
+    }
+    restoredWaveMobs={};
     for(int i=0;i<Hostiles;i++){
         if(waves && i>=wave.population()){defeated.set(i);continue;}
+        if(resumed[i])continue;
+        // Legacy encounters keep their original slot generation order.
+        // A cleared wave slot never consumes a future live spawn candidate.
+        if(waves && defeated[i])continue;
         bool placed=false;
         while(!candidates.empty()){
             const auto pick=mix(std::uint32_t(421*i+area.level*1619+area.family*3251)+(waves?std::uint32_t(wave.number)*7919u:0u))%candidates.size();
@@ -135,15 +157,15 @@ void Wildlife::prepare(const micro::Area& area){
 void Wildlife::beginWave(const micro::Area& area,Cell anchor){
     if(!valid(anchor.x,anchor.z))return;
     wave.begin(anchor.x,anchor.z);
-    defeated.reset();enemies={};initialized=false;
+    defeated.reset();enemies={};restoredWaveMobs={};initialized=false;
     prepare(area);
 }
 int Wildlife::advance(const micro::Area& area,Vec player,double size,double dt,std::optional<Vec> predator){
     prepare(area);
+    if(wave.enabled && !wave.active)return 0;
     const Cell goal=floorCell(player);
     if(goal.x!=destination.x || goal.z!=destination.z)route(goal);
     int attacks=0;
-    if(wave.enabled && !wave.active)return attacks;
     for(int id=0;id<Hostiles;id++){
         if(defeated[id])continue;
         auto& mob=enemies[id];
@@ -195,6 +217,7 @@ int Wildlife::advance(const micro::Area& area,Vec player,double size,double dt,s
 bool Wildlife::hit(Vec eye,Vec ray,double range,double& contact,int damage){
     int closest=-1;
     contact=range;
+    if((wave.enabled && !wave.active) || damage<=0)return false;
     for(int i=0;i<Hostiles;i++){
         if(defeated[i])continue;
         const auto offset=enemies[i].feet+Vec{0,0.79,0}-eye;
