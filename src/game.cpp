@@ -6147,6 +6147,8 @@ bool Game::descend(bool shortcut){
     }
     if(level<0){surfaceYaw=yaw;surfacePitch=pitch;}
     else rope[level]={innerFeet,yaw,pitch,innerZoom};
+    // A successful portal crossing ends the previous realm's audio session.
+    resetWorldAudio();footstepGait.reset();ambientGain=0;
     family=gate;level=child;
     innerFeet=micro::Arrival;
     innerZoom=innerGoal=0;
@@ -6162,6 +6164,7 @@ void Game::ascend(){
     const double scale=innerSize()*micro::parentScale(previous);
     const Vec parentPoint=micro::toParent(family,previous,innerFeet)+
         (previous==0?gateAnchor(family)-micro::Entrances[family]:Vec{});
+    resetWorldAudio();footstepGait.reset();ambientGain=0;
     level--;
     vertical.reset();grounded=false;smoothInput={};previousJump=false;portalZoom=false;
     for(auto& bolt:bolts)bolt.age=1;
