@@ -4973,6 +4973,149 @@ void Game::verifyModern(const std::filesystem::path& data){
               "real campaign reload preserves shared currency and rejects duplicate wave reward");
         std::cout<<"PASS: Lifebloom native campaign progression migration and replay protection.\n";
     }
+    // Revenant: exercise the actual gameplay payout path and FRONTIER parser.
+    // Controlled enemy fixtures isolate the transaction from unrelated combat.
+    {
+        const auto waveRoot=std::filesystem::temp_directory_path()/("frontier-revenant-"+std::to_string(serial));
+        check(std::filesystem::create_directory(waveRoot),"create isolated Revenant campaign");
+        struct Cleanup {std::filesystem::path root;~Cleanup(){std::error_code ec;std::filesystem::remove_all(root,ec);}} cleanup{waveRoot};
+        const auto wavePath=waveRoot/"world.save";
+        const auto persist=[&](Game& game){
+            game.saveFile=wavePath;
+            const bool saved=game.save();game.readOnly();
+            check(saved,"Revenant campaign save commits");
+        };
+        int target=-1;
+        Vec savedPosition{};
+        decltype(bag) paidInventory{};
+        {
+            Game encounter(renderer,data,{},false,true);
+            encounter.family=0;encounter.level=0;encounter.innerFeet=micro::Arrival;
+            encounter.innerZoom=encounter.innerGoal=0;encounter.combatEnabled=true;
+            encounter.updateExpedition(0);
+            auto& mobs=encounter.wildlife(0,0);
+            check(mobs.wave.enabled && !mobs.wave.active && mobs.defeated.all() &&
+                  mobs.wave.wait==8.0,"new realm has peaceful preparation");
+            encounter.updateExpedition(7);
+            check(!mobs.wave.active && mobs.wave.wait==1.0,"preparation does not spawn early");
+            encounter.updateExpedition(1);
+            check(mobs.wave.active && !mobs.defeated.all(),"preparation starts actual horde");
+            for(int id=0;id<expedition::Hostiles;++id)if(!mobs.defeated[id]){target=id;break;}
+            check(target>=0,"valid zombie spawn");
+            // Leave one actual live slot; other hostiles represent prior defeats.
+            mobs.defeated.set();mobs.defeated.reset(target);
+            const auto center=mobs.enemies[target].feet+Vec{0,.79,0};
+            double contact=0;
+            check(mobs.hit(center-Vec{0,0,.1},{0,0,1},.2,contact,15) &&
+                  mobs.enemies[target].health==45 && mobs.wave.kills==0,"nonlethal hit before interruption");
+            savedPosition=mobs.enemies[target].feet;
+            persist(encounter);
+        }
+        {
+            Game encounter(renderer,data,wavePath,true,true);
+            check(encounter.saveFile==wavePath,"active encounter is readable");
+            encounter.readOnly();encounter.combatEnabled=true;
+            check(encounter.family==0 && encounter.level==0,"active realm survives restart");
+            auto& mobs=encounter.wildlife(0,0);
+            check(mobs.wave.active && mobs.wave.number==1 && !mobs.defeated[target] &&
+                  mobs.enemies[target].health==45 && length(mobs.enemies[target].feet-savedPosition)<1e-7,
+                  "interrupted wave restores live enemy health and position");
+            const auto center=mobs.enemies[target].feet+Vec{0,.79,0};
+            double contact=0;
+            check(mobs.hit(center-Vec{0,0,.1},{0,0,1},.2,contact,85) &&
+                  mobs.defeated.all() && mobs.wave.kills==1,"actual final hostile hit records clear");
+            check(encounter.progression.earn(lifebloom::Progression::MaxCredits),"wallet capacity fixture");
+            const auto before=encounter.bag;
+            encounter.updateExpedition(0);
+            check(mobs.wave.active && mobs.wave.number==1 && encounter.bag==before &&
+                  encounter.progression.completedWave(0,0)==0,"full wallet cannot consume or partially pay wave");
+            check(encounter.progression.spend(6),"make wallet capacity for first wave");
+            encounter.bag[Timber]=999999LL*FullBlock;
+            const auto full=encounter.bag;
+            encounter.updateExpedition(0);
+            check(mobs.wave.active && mobs.wave.kills==1 && encounter.bag==full &&
+                  encounter.progression.completedWave(0,0)==0 &&
+                  encounter.progression.balance()==lifebloom::Progression::MaxCredits-6,
+                  "full material storage cannot consume credits or partially pay materials");
+            persist(encounter);
+        }
+        {
+            Game encounter(renderer,data,wavePath,true,true);
+            check(encounter.saveFile==wavePath,"pending payout is readable");
+            encounter.readOnly();encounter.combatEnabled=true;
+            auto& mobs=encounter.wildlife(0,0);
+            check(mobs.wave.active && mobs.wave.number==1 && mobs.wave.kills==1 &&
+                  mobs.defeated.all() && encounter.progression.completedWave(0,0)==0 &&
+                  encounter.bag[Timber]==999999LL*FullBlock,"pending reward survives real restart");
+            encounter.bag[Timber]=0;
+            auto expected=encounter.bag;
+            const auto reward=revenant::rewardFor(1);
+            expected[Timber]+=reward.timber*FullBlock;expected[Stone]+=reward.stone*FullBlock;
+            expected[Iron]+=reward.iron*FullBlock;expected[Copper]+=reward.copper*FullBlock;
+            expected[Quartz]+=reward.quartz*FullBlock;expected[PulseRounds]+=reward.rounds*FullBlock;
+            expected[PulseCrystal]+=reward.crystals*FullBlock;
+            encounter.updateExpedition(0);
+            check(!mobs.wave.active && mobs.wave.number==2 && mobs.wave.wait==12 &&
+                  encounter.bag==expected && encounter.progression.completedWave(0,0)==1 &&
+                  encounter.progression.balance()==lifebloom::Progression::MaxCredits,
+                  "real gameplay retry pays exact inventory and credits together once");
+            encounter.family=1;encounter.updateExpedition(0);
+            check(encounter.wildlife(1,0).wave.number==1 &&
+                  encounter.progression.completedWave(1,0)==0 && encounter.bag==expected,
+                  "other realm has independent wave and no accidental payout");
+            encounter.family=0;encounter.updateExpedition(0);
+            check(encounter.bag==expected && mobs.wave.number==2,"returning to cleared realm does not repay");
+            paidInventory=expected;
+            persist(encounter);
+            // Block the actual temporary save path. The previously committed
+            // inventory and receipt must survive an unsuccessful new write.
+            const auto readBytes=[&](){
+                std::ifstream in(wavePath,std::ios::binary);
+                return std::string((std::istreambuf_iterator<char>(in)),{});
+            };
+            const auto committed=readBytes();
+            check(!committed.empty(),"committed wave save bytes exist");
+            auto blocked=wavePath;blocked+=".tmp";
+            check(std::filesystem::create_directory(blocked),"create save-write failure fixture");
+            check(encounter.progression.spend(1),"simulate uncommitted purchase");
+            encounter.bag[PulseRounds]-=FullBlock;
+            encounter.saveFile=wavePath;
+            const bool saved=encounter.save();encounter.readOnly();
+            check(!saved && readBytes()==committed,"failed temporary write preserves committed campaign bytes");
+            check(std::filesystem::remove(blocked),"remove save-write failure fixture");
+        }
+        {
+            Game encounter(renderer,data,wavePath,true,true);
+            check(encounter.saveFile==wavePath,"paid campaign is readable");
+            encounter.readOnly();encounter.combatEnabled=true;
+            auto& mobs=encounter.wildlife(0,0);
+            const auto paidBag=encounter.bag;
+            check(mobs.wave.number==2 && !mobs.wave.active && paidBag==paidInventory &&
+                  encounter.progression.completedWave(0,0)==1 &&
+                  encounter.progression.balance()==lifebloom::Progression::MaxCredits,
+                  "paid wave, exact inventory and receipt survive failed save and restart");
+            // Deliberate stale encounter snapshot with an already committed receipt.
+            mobs.wave.number=1;mobs.wave.begin(24,5);mobs.wave.killed();mobs.defeated.set();
+            persist(encounter);
+            encounter.updateExpedition(0);
+            check(!mobs.wave.active && mobs.wave.number==2 && encounter.bag==paidBag &&
+                  encounter.progression.balance()==lifebloom::Progression::MaxCredits,
+                  "stale receipt cannot duplicate materials or currency");
+        }
+        {
+            Game encounter(renderer,data,wavePath,true,true);
+            check(encounter.saveFile==wavePath,"stale snapshot is readable");
+            encounter.readOnly();encounter.combatEnabled=true;
+            auto& mobs=encounter.wildlife(0,0);
+            check(encounter.bag==paidInventory,"stale encounter save preserves paid inventory");
+            encounter.updateExpedition(0);
+            check(!mobs.wave.active && mobs.wave.number==2 && encounter.bag==paidInventory &&
+                  encounter.progression.completedWave(0,0)==1 &&
+                  encounter.progression.balance()==lifebloom::Progression::MaxCredits,
+                  "real stale snapshot reload repairs wave without duplicate payment");
+        }
+        std::cout<<"PASS: Revenant actual gameplay payout, capacity retry, interrupted encounters and receipt replay.\n";
+    }
     std::filesystem::remove(path);
     std::cout<<"Verified v0.6.0 starter gear, discrete scale, edited slopes, hidden routes, goblin chests, witness gravity and crouch, and campaign saves.\n";
 }
