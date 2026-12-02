@@ -1,0 +1,31 @@
+name: Homestead resource capacity preservation
+on:
+  push:
+    branches: [lifebloom/w3-inventory-preservation]
+    paths:
+      - src/homestead.hpp
+      - src/game.cpp
+      - tests/homestead-smoke.cpp
+      - .github/workflows/verify-homestead-resource-capacity.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: homestead-resource-capacity-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native construction and inventory capacity regression
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/homestead-smoke.cpp -o /tmp/homestead-smoke
+          /tmp/homestead-smoke
+      - name: Compile-check actual Game resource transactions
+        run: |
+          c++ -std=c++20 -fsyntax-only -Isrc src/game.cpp
