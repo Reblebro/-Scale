@@ -512,6 +512,7 @@ bool Game::shovel(int id,bool deposit){
         message("Craft a stone pick first"+keyHint(platform::C));return true;
     }
     const int material=harvestMaterial(id);
+    if(!deposit && !homestead::canReceive(bag[material])){message("Inventory full");return true;}
     if(deposit && bag[material]<FullBlock){message(std::string("Gather more ")+materialName(material));return true;}
     const Vec point=camera()+viewDirection(yaw,pitch)*target->distance;
     const Vec normal=length(target->surfaceNormal)>0.5?target->surfaceNormal:target->normal.v();
@@ -563,8 +564,9 @@ void Game::collect(bool exact) {
             for(int m=1;m<int(pieces.size());++m)if(harvestMaterial(m)==item)matching+=pieces[m];
             if(matching!=volume(local)){message("Shrink to recover this fragment, or scoop connected material");return;}
         }
+        const int item=furniture(hit.id)?furnitureBase(hit.id):harvestMaterial(hit.id);
+        if(!homestead::canReceive(bag[item])){message("Inventory full");return;}
         if(area.setDetail(local,selected,Air,bag[IronPick]>0)){
-            const int item=furniture(hit.id)?furnitureBase(hit.id):harvestMaterial(hit.id);
             bag[item]+=FullBlock;
             message(std::string("+1 ")+materialName(item));
             focus();
@@ -574,7 +576,9 @@ void Game::collect(bool exact) {
     if(gateTarget){
         if(!bag[IronPick]){message("Recovering a portal requires an iron pick");return;}
         const int i=*gateTarget;
-        bag[i==0?MeadowGate:QuartzGate]+=FullBlock;
+        const int item=i==0?MeadowGate:QuartzGate;
+        if(!homestead::canReceive(bag[item])){message("Inventory full");return;}
+        bag[item]+=FullBlock;
         gates[i].reset();gateTarget.reset();message("Portal recovered");return;
     }
     if(deviceTarget){
@@ -584,13 +588,16 @@ void Game::collect(bool exact) {
         }
         const int item=found->second.id;
         int refund=1;
+        auto mate=devices.end();
         if(item==Door && found->second.doorPart){
-            const auto mate=devices.find(homestead::partner(found->first,found->second.doorPart));
-            if(mate!=devices.end() && mate->second.id==Door &&
-               homestead::validDoorPair(found->second.doorPart,mate->second.doorPart)){
-                devices.erase(mate);
+            const auto candidate=devices.find(homestead::partner(found->first,found->second.doorPart));
+            if(candidate!=devices.end() && candidate->second.id==Door &&
+               homestead::validDoorPair(found->second.doorPart,candidate->second.doorPart)){
+                mate=candidate;
             }else if(found->second.doorPart==2)refund=0; // Never duplicate an orphaned upper half.
         }
+        if(!homestead::canReceive(bag[item],refund)){message("Inventory full");return;}
+        if(mate!=devices.end())devices.erase(mate);
         bag[item]+=refund*FullBlock;
         message(std::string("Recovered ")+materialName(item));
         devices.erase(found);refreshGrid();focus();return;
@@ -623,6 +630,7 @@ void Game::collect(bool exact) {
         for(int m=1;m<int(materials.size());++m)if(harvestMaterial(m)==harvestMaterial(id))matching+=materials[m];
         if(matching!=volume(level)){message("Shrink to recover this fragment, or scoop connected material");return;}
     }
+    if(!homestead::canReceive(bag[harvestMaterial(id)])){message("Inventory full");return;}
     const auto removed=-world.apply({level,cell,Air});
     if(removed>0){
         notePlayerTerrainEdit(camera()+viewDirection(yaw,pitch)*target->distance);
@@ -1037,6 +1045,11 @@ void Game::craft(){
     for(const auto& [id,qty]:plan.cost)if(bag[id]<std::int64_t(qty)*FullBlock){
         message(std::string("Need ")+std::to_string(qty)+" "+materialName(id));return;
     }
+    const int output=plan.makes==Tempering?IronPick:plan.makes==Generator?CrankGenerator:plan.makes;
+    const int count=(plan.makes==Tempering || plan.makes==Generator)?1:plan.count;
+    auto remaining=bag[output];
+    for(const auto& [id,qty]:plan.cost)if(id==output)remaining-=std::int64_t(qty)*FullBlock;
+    if(!homestead::canReceive(remaining,count)){message("Inventory full");return;}
     for(const auto& [id,qty]:plan.cost)bag[id]-=std::int64_t(qty)*FullBlock;
     if(plan.makes==Tempering){
         bag[Pick]=0;bag[IronPick]+=FullBlock;
@@ -4740,6 +4753,15 @@ void Game::verifyModern(const std::filesystem::path& data){
         world.apply({0,source,Timber,{},true});
         feet=source.v()+Vec{.56,1.001,.5};
         aim(source.v()+Vec{.5,.95,.5});
+        if(i==0){
+            bag[Timber]=homestead::MaxStock;
+            const auto revision=world.revision();
+            key(I);button(1);
+            check(bag[Timber]==homestead::MaxStock && world.revision()==revision &&
+                  world.sample(0,source).amount==FullVolume,
+                  "full timber inventory rejects exact and ordinary gathering without removing terrain");
+            bag[Timber]=0;
+        }
         const auto prior=bag[Timber];
         key(I);
         check(bag[Timber]==prior+FullBlock && !world.sample(0,source).amount,
@@ -4753,6 +4775,14 @@ void Game::verifyModern(const std::filesystem::path& data){
         key(Enter);key(C);
     };
     craftHome(21);craftHome(22);craftHome(24);
+    {
+        const auto planks=bag[Plank],timberStock=bag[Timber];
+        bag[Plank]=homestead::MaxStock-3*FullBlock;
+        craftHome(24);
+        check(bag[Plank]==homestead::MaxStock-3*FullBlock && bag[Timber]==timberStock,
+              "four-plank recipe refuses overflow before consuming ingredients");
+        bag[Plank]=planks;
+    }
     check(bag[Door]==FullBlock && bag[Seat]==FullBlock && bag[Plank]==4*FullBlock &&
           bag[Timber]==31*FullBlock,"field shelter crafting conserves the gathered timber");
     // Select grid mode through the Materials UI before exercising the actual

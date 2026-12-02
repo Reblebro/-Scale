@@ -31,6 +31,13 @@ inline Box cellBox(Cell cell,int tier) {
     const Vec lo=cell.v()*width;
     return {lo,lo+Vec{width,width,width}};
 }
+// Preserve the existing campaign parser's maximum accepted whole-unit stock.
+// Check before any irreversible terrain, fixture or ingredient transfer.
+inline constexpr std::int64_t MaxStock=999999LL*FullBlock;
+inline bool canReceive(std::int64_t balance,int count=1) {
+    return balance>=0 && balance<=MaxStock && count>=0 &&
+           std::int64_t(count)<=(MaxStock-balance)/FullBlock;
+}
 inline bool canSpend(std::int64_t balance,int count=1) {
     return count>0 && balance>=std::int64_t(count)*FullBlock;
 }
