@@ -1,5 +1,6 @@
 #pragma once
 #include "world.hpp"
+#include "witness-pressure.hpp"
 
 namespace dread {
 // All durations are in real seconds, not the world's scale-dependent clock.
@@ -16,6 +17,7 @@ struct Prey {
 constexpr int Pieces=6;
 struct Dropping {Vec from{},to{};bool ready{};};
 struct Event {
+    PressureResponse pressure;
     Mode mode=Mode::Watch;
     Prey prey{};
     Vec goal{},interest{},retreatOrigin{};
