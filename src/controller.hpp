@@ -282,6 +282,7 @@ public:
             receivedGyroEvent=true;lastGyroEvent=std::chrono::steady_clock::now();
         }else clearGyroTrace();
     }
+    void suspendGyro(){disableGyro();}
     const gamepad::GyroStream& gyroTrace() const{return gyroStream;}
     void touchEvent(const SDL_ControllerTouchpadEvent& event){
         if(!ownsEvent(event.which) || event.touchpad!=0 ||

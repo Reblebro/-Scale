@@ -706,7 +706,7 @@ int main(int argc,char* argv[]) {
                     controller.buttonEvent(event.cbutton);break;
                 case platform::Window:
                     if(event.window.event==12)focused=true;
-                    if(event.window.event==13)focused=false;
+                    if(event.window.event==13){focused=false;controller.suspendGyro();gyroMotion.reset();gyroContext=0;}
                     break;
                 case platform::Motion:
                     if(captured){motionX+=event.motion.xrel;motionY+=event.motion.yrel;mouseMoved=true;}

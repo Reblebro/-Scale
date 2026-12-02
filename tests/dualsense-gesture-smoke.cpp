@@ -227,6 +227,25 @@ int main(){
     assert(gyro.radiansPerSecond[0]==.20f);
     assert(gyro.radiansPerSecond[1]==-.30f);
     assert(gyro.radiansPerSecond[2]==.40f);
+    // Exercise the actual controller event boundary, not only the math filter.
+    pad.beginFrame();
+    SDL_ControllerSensorEvent reading{};
+    reading.type=platform::ControllerSensorUpdate;reading.sensor=platform::SensorGyro;
+    reading.which=42;reading.timestamp=1000;reading.timestamp_us=1000000;
+    reading.data[0]=.45f;reading.data[1]=-.65f;
+    pad.sensorEvent(reading);
+    reading.which=99;reading.timestamp=1005;reading.timestamp_us=1005000;
+    pad.sensorEvent(reading); // unrelated device must not advance timestamp
+    reading.which=42;reading.timestamp=1010;reading.timestamp_us=1010000;
+    pad.sensorEvent(reading);
+    pad.sample(true,true);
+    assert(pad.gyroSample().streaming);
+    assert(pad.gyroTrace().samples().size()==1);
+    assert(std::abs(pad.gyroTrace().samples()[0].seconds-.01)<1e-9);
+    pad.suspendGyro();
+    assert(!pad.gyroSample().streaming && pad.gyroTrace().samples().empty());
+    pad.sample(true,true);
+    assert(pad.gyroSample().valid && !pad.gyroSample().streaming);
     const int enabledBeforeFocus=gyroEnableCalls;
     pad.sample(false,true);
     gyro=pad.gyroSample();
