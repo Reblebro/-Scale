@@ -9,7 +9,7 @@ param(
     [Parameter(Mandatory=$true)][string]$NewMetadata,
     [Parameter(Mandatory=$true)][string]$OldTag,
     [Parameter(Mandatory=$true)][string]$NewTag,
-    [ValidateSet('shipped','candidate','preview','recovery')][string]$Mode='candidate',
+    [ValidateSet('shipped','shipped-explicit-root','candidate','preview','recovery')][string]$Mode='candidate',
     [string]$RecoveryBundle=''
 )
 $ErrorActionPreference='Stop'
@@ -153,7 +153,7 @@ try {
         Assert-Data $profile
         $updaterPath=$shipped
         Write-Host 'PASS: owner-invoked recovery, corrupt payload refusal, exclusive lock, idempotence, original executable and saves preserved'
-    } elseif ($Mode -eq 'shipped') {
+    } elseif ($Mode -in @('shipped','shipped-explicit-root')) {
         if (-not (Test-Path -LiteralPath $shipped -PathType Leaf)) {
             throw "Published $OldTag lacks its original Windows updater"
         }
@@ -299,13 +299,17 @@ exit $code
             if (-not $direct.HasExited) { try { $direct.Kill(); $null=$direct.WaitForExit(5000) } catch {} }
             $direct.Dispose()
         }
-    } elseif ($Mode -eq 'shipped') {
+    } elseif ($Mode -in @('shipped','shipped-explicit-root')) {
         # Exercise the actual historical CMD entry point with no explicit
         # -Root and no test wrapper. Discovery is disabled, not promotion.
         # Its updater must activate pending.txt during this natural launch.
         $launcher=Join-Path $root 'Play-!Scale.cmd'
         if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'Historical launcher missing' }
-        $out=& $launcher '--version' 2>&1
+        if ($Mode -eq 'shipped-explicit-root') {
+            # Same explicit root argument used by the historical executable's
+            # native bootstrap. This is not a test of the broken CMD entry point.
+            $out=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $shipped -Root $root -Launch -GameArguments '--version' 2>&1
+        } else { $out=& $launcher '--version' 2>&1 }
         $exit=$LASTEXITCODE
         $out | ForEach-Object { Write-Host $_ }
         if ($exit -ne 0 -or -not (@($out | ForEach-Object { ([string]$_).Trim() }) -ccontains ('!Scale '+$NewTag.Substring(1)))) {
@@ -317,7 +321,7 @@ exit $code
             throw 'Natural launcher activation did not finish transaction'
         }
         Assert-Data $profile
-        Write-Host 'PASS: unmodified published CMD launcher naturally promotes and runs candidate'
+        Write-Host "PASS: $Mode historical launcher route promotes and runs candidate"
     } else {
         Assert-Outcome (Promote-Pending) "activated $NewTag"
     }
@@ -329,7 +333,7 @@ exit $code
     }
     if (Test-Path -LiteralPath (Join-Path $State 'startup-check.txt')) { throw 'Healthy launch did not disarm rollback' }
     Assert-Data $profile
-    if ($Mode -eq 'shipped') {
+    if ($Mode -in @('shipped','shipped-explicit-root')) {
         # Candidate is healthy: load its real versioned updater and verify
         # it can refresh the root bootstrap while retaining a backup.
         $versioned=Join-Path (Current-Game).Directory 'updater/Scale-Updater.ps1'
@@ -344,6 +348,12 @@ exit $code
         }
         Assert-Data $profile
         Write-Host 'PASS: healthy candidate refreshes permanent updater and preserves data'
+        if ($Mode -eq 'shipped-explicit-root') {
+            $out=& (Join-Path $root 'Play-!Scale.cmd') '--version' 2>&1
+            if ($LASTEXITCODE -ne 0 -or -not (@($out | ForEach-Object { ([string]$_).Trim() }) -ccontains ('!Scale '+$NewTag.Substring(1)))) { throw 'CMD entry point still broken after updater refresh' }
+            Assert-Data $profile
+            Write-Host 'PASS: historical CMD entry point works after root updater refresh'
+        }
     }
     if ($Mode -eq 'recovery') {
         $fixed=Join-Path (Current-Game).Directory 'updater/Scale-Updater.ps1'

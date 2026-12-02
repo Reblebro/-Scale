@@ -1,7 +1,7 @@
 name: Ascension cumulative native acceptance (no publication)
 on:
   push:
-    branches: [qa/ascension-cumulative]
+    branches: [qa/ascension-cumulative, qa/ascension-release-repair]
   workflow_dispatch:
 concurrency:
   group: ascension-native-${{ github.ref }}
@@ -208,3 +208,14 @@ jobs:
           })} | ConvertTo-Json -Depth 5 | Set-Content candidate/v0.8.25.json -Encoding utf8
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/stable_immersion_acceptance_windows.ps1 -OldTag v0.8.24 -NewTag v0.8.25 -Mode shipped -OldZip historical/Scale-v0.8.24-Windows-x64.zip -OldMetadata historical/v0.8.24.json -NewZip candidate/Scale-v0.8.25-Windows-x64.zip -NewMetadata candidate/v0.8.25.json
           if ($LASTEXITCODE -ne 0) { throw 'Stable Windows update acceptance failed' }
+      - name: Independently test explicit-root historical upgrade route and recovery
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $argsCommon=@('-OldTag','v0.8.24','-NewTag','v0.8.25','-OldZip','historical/Scale-v0.8.24-Windows-x64.zip','-OldMetadata','historical/v0.8.24.json','-NewZip','candidate/Scale-v0.8.25-Windows-x64.zip','-NewMetadata','candidate/v0.8.25.json')
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/stable_immersion_acceptance_windows.ps1 @argsCommon -Mode shipped-explicit-root
+          $explicitExit=$LASTEXITCODE
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/stable_immersion_acceptance_windows.ps1 @argsCommon -Mode recovery -RecoveryBundle candidate/Scale-Continuum-Recovery-Windows.zip
+          $recoveryExit=$LASTEXITCODE
+          if ($explicitExit -ne 0 -or $recoveryExit -ne 0) { throw "Historical alternative routes failed: explicit=$explicitExit recovery=$recoveryExit" }

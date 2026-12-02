@@ -16,12 +16,16 @@ class XboxTests(unittest.TestCase):
                          'Pad::Back))game->controllerInteractOrAscend()',
                          'Pad::Jump))menuKey(platform::Enter)',
                          'controller.gameplayHeld(Pad::Jump)',
-                         'Pad::Aim))game->button(3)',
-                         'Pad::Fire))game->button(1)',
+                         'padAimEdge=controller.pressed(Pad::Aim)',
+                         'padFireEdge=controller.pressed(Pad::Fire)',
+                         'if(padAimEdge)game->button(3)',
+                         'if(padFireEdge)game->button(1)',
                          'game->key(platform::P)',
                          'game->key(platform::F)',
                          'game->key(platform::M)'):
             self.assertIn(fragment,s)
+        self.assertLess(s.index('game->applyGyroAim(d.yaw,d.pitch)'),s.index('if(padFireEdge)game->button(1)'))
+        self.assertLess(s.index('game->look(x*dt*740,y*dt*650,true)'),s.index('if(padFireEdge)game->button(1)'))
     def test_reloading_and_crafting(self):
         s=(R/'src/game.cpp').read_text()
         e=(R/'src/game-expedition.cpp').read_text()

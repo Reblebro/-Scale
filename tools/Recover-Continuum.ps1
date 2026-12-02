@@ -22,8 +22,8 @@ Assert-PlainPath $rootPath
 $manifestPath=Join-Path $rootPath 'scale-update.json'
 Assert-PlainPath $manifestPath
 $rootInfo=Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-if ($rootInfo.schema -ne 1 -or $rootInfo.version -notin @('v0.8.18','v0.8.20','v0.8.21') -or
-    ($rootInfo.channel -and $rootInfo.channel -cne 'stable')) { throw 'Recovery supports only affected stable v0.8.18/v0.8.20/v0.8.21 roots' }
+if ($rootInfo.schema -ne 1 -or $rootInfo.version -notin @('v0.8.18','v0.8.20','v0.8.21','v0.8.24') -or
+    ($rootInfo.channel -and $rootInfo.channel -cne 'stable')) { throw 'Recovery supports only affected stable v0.8.18/v0.8.20/v0.8.21/v0.8.24 roots' }
 if (Test-Path -LiteralPath (Join-Path $rootPath '.scale-updates/current.txt')) {
     throw 'An active version pointer already exists; root-only recovery refused'
 }
@@ -55,7 +55,9 @@ try {
     $existing=(Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($existing -cne $bundleInfo.sha256) {
         $original=[IO.File]::ReadAllText($destination)
-        if (-not $original.Contains('New build failed --check-install') -or -not $original.Contains('Start-Process -FilePath $exe')) {
+        $knownLegacy=$original.Contains('New build failed --check-install') -and $original.Contains('Start-Process -FilePath $exe')
+        $knownTerra=$rootInfo.version -ceq 'v0.8.24' -and $original.Contains('[string]$Root = (Split-Path -Parent $PSScriptRoot)') -and $original.Contains('# Continuum-Recovery-Protocol: 1') -and $original.Contains('function Repair-RootBootstrap')
+        if (-not ($knownLegacy -or $knownTerra)) {
             throw 'Unrecognized updater; recovery will not overwrite it'
         }
         $backup=$destination+'.continuum-original'
