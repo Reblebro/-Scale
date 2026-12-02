@@ -22,5 +22,5 @@ jobs:
       - name: Compile actual terrain engine and execute travel witness
         run: |
           set -euo pipefail
-          c++ -std=c++20 -O2 -pthread -Isrc tests/homestead-streamed-preservation.cpp src/world.cpp -o /tmp/homestead-streamed-preservation
+          c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/homestead-streamed-preservation.cpp src/world.cpp -o /tmp/homestead-streamed-preservation
           /tmp/homestead-streamed-preservation
