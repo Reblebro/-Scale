@@ -1,0 +1,110 @@
+name: Publish accepted Terra v0.8.24
+on:
+  push:
+    branches: [release/v0.8.24-terra-publish]
+    paths: [.github/workflows/publish-accepted-terra.yml]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: scale-stable-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: Reblebro/-Scale
+      ACCEPTED_SHA: 5f4eb73a7a119d12155019c21789abd28a11f35a
+      ACCEPTED_RUN: '46742699414'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify immutable acceptance and artifact provenance
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "$GH_REPO"
+          test "$(git rev-parse HEAD^)" = "$ACCEPTED_SHA"
+          test "$(git diff --name-only "$ACCEPTED_SHA" HEAD)" = ".github/workflows/publish-accepted-terra.yml"
+          test "$(gh api repos/$GH_REPO/git/ref/heads/qa/terra-continuous-world --jq .object.sha)" = "$ACCEPTED_SHA"
+          gh api repos/$GH_REPO/actions/runs/$ACCEPTED_RUN > run.json
+          gh api "repos/$GH_REPO/actions/runs/$ACCEPTED_RUN/jobs?per_page=100" > jobs.json
+          gh api "repos/$GH_REPO/actions/runs/$ACCEPTED_RUN/artifacts?per_page=100" > artifacts.json
+          python3 - <<'PY'
+          import json, os
+          r=json.load(open("run.json")); j=json.load(open("jobs.json")); a=json.load(open("artifacts.json"))
+          run=int(os.environ["ACCEPTED_RUN"]); sha=os.environ["ACCEPTED_SHA"]; repo=os.environ["GH_REPO"]
+          assert r["id"]==run and r["head_sha"]==sha and r["run_attempt"]==1
+          assert r["repository"]["full_name"]==repo and r["head_repository"]["full_name"]==repo
+          assert r["head_branch"]=="qa/terra-continuous-world"
+          assert r["path"]==".github/workflows/verify-terra-acceptance.yml"
+          assert r["status"]=="completed" and r["conclusion"]=="success"
+          expected={"contact":142983875266,"linux":142983875898,"windows":142983875986,"windows-update":142986569145,"linux-update":142986633789}
+          assert j["total_count"]==len(j["jobs"])==len(expected)
+          assert {x["name"]:x["id"] for x in j["jobs"]}==expected
+          assert all(x["run_id"]==run and x["run_attempt"]==1 and x["head_sha"]==sha and x["status"]=="completed" and x["conclusion"]=="success" for x in j["jobs"])
+          assert a["total_count"]==len(a["artifacts"])
+          expected_artifacts={
+             "immersion-linux-candidate":(15538402932,"eb6b7e35899ea94316851aa3b911fe100d0e0f967d068c1f3d7883528dab0cee"),
+             "immersion-windows-candidate":(15539721057,"76354ffbd8fc99c626a7ff283efdc3dc751349d131fdf7e0b4cb1ed108c0d621"),
+             "immersion-windows-recovery":(15539601225,"f922782306e60690a67d4352284d24e0c65101ee4b822c20d12e3c387fb1e3b5"),
+          }
+          for name,(aid,digest) in expected_artifacts.items():
+              rows=[x for x in a["artifacts"] if x["name"]==name]
+              assert len(rows)==1
+              x=rows[0]; w=x["workflow_run"]
+              assert x["id"]==aid and x["expired"] is False and x["digest"]=="sha256:"+digest
+              assert w["id"]==run and w["head_sha"]==sha and w["repository_id"]==r["repository"]["id"] and w["head_repository_id"]==r["head_repository"]["id"]
+          PY
+      - name: Download accepted archives without rebuilding
+        run: |
+          set -euo pipefail
+          mkdir release
+          gh run download "$ACCEPTED_RUN" --name immersion-linux-candidate --dir release
+          gh run download "$ACCEPTED_RUN" --name immersion-windows-candidate --dir release
+          gh run download "$ACCEPTED_RUN" --name immersion-windows-recovery --dir release
+          test "$(find release -type f | wc -l)" -eq 3
+          cd release
+          echo 'd7aac7e4c01114601a1bea90ce20cfdaf95c9dd19544081373aa5a25cbc9093c  Scale-v0.8.24-Linux-x64.zip' | sha256sum -c -
+          echo 'a18a5794ba8487cc5ee85f2af0cafee35859cb3db84100a3a5dbe7719e702161  Scale-v0.8.24-Windows-x64.zip' | sha256sum -c -
+          test -s Scale-Continuum-Recovery-Windows.zip
+          sha256sum *.zip > SHA256SUMS.txt
+          cd ..
+          python3 release_gate.py release/Scale-v0.8.24-Linux-x64.zip --tag v0.8.24 --platform linux
+          python3 release_gate.py release/Scale-v0.8.24-Windows-x64.zip --tag v0.8.24 --platform windows
+      - name: Publish and verify exact accepted release
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v0.8.21
+          if gh release view v0.8.24 >/dev/null 2>&1 || gh api repos/$GH_REPO/git/ref/tags/v0.8.24 >/dev/null 2>&1; then
+            echo 'Existing release or tag; refusing replacement'
+            exit 1
+          fi
+          gh release create v0.8.24 --draft --latest=false --target "$ACCEPTED_SHA" --title "v0.8.24 (Terra)" --notes "Improved terrain contact and forest ownership, microscopic mining, controller refinements, and updater repairs. Linux and Windows x64 packages passed hosted acceptance and upgrade tests. Older Windows installations may need the included Continuum recovery tool once. Physical hardware performance is not yet verified."
+          gh release upload v0.8.24 release/*.zip release/SHA256SUMS.txt
+          gh api "repos/$GH_REPO/releases?per_page=100" --paginate --slurp | jq '[.[][] | select(.tag_name=="v0.8.24")] | if length==1 then .[0] else error("ambiguous draft") end' > draft.json
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib
+          r=json.load(open("draft.json")); assert r["draft"] and not r["prerelease"] and r["target_commitish"]==os.environ["ACCEPTED_SHA"]
+          files={p.name:p for p in pathlib.Path("release").iterdir()}
+          assert len(r["assets"])==len(files) and {a["name"] for a in r["assets"]}==set(files)
+          for a in r["assets"]:
+              p=files[a["name"]]
+              with p.open("rb") as f: d=hashlib.file_digest(f,"sha256").hexdigest()
+              assert a["state"]=="uploaded" and a["size"]==p.stat().st_size and a["digest"]=="sha256:"+d
+          PY
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v0.8.21
+          gh release edit v0.8.24 --draft=false --prerelease=false --latest=true
+          gh api repos/$GH_REPO/releases/latest > latest.json
+          python3 - <<'PY'
+          import json,os
+          r=json.load(open("latest.json"))
+          assert r["tag_name"]=="v0.8.24" and not r["draft"] and not r["prerelease"]
+          assert r["target_commitish"]==os.environ["ACCEPTED_SHA"]
+          PY
+          gh release download v0.8.24 --dir downloaded
+          cmp release/SHA256SUMS.txt downloaded/SHA256SUMS.txt
+          (cd downloaded && sha256sum -c SHA256SUMS.txt)
