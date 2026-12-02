@@ -72,18 +72,24 @@ inline void shell(Geometry& g,const Arm& arm,double t0,double t1,double a0,doubl
         quad(pt(t0,a,.002),pt(t0+dt,b,lift),pt(t1-dt,b,lift),pt(t1,a,.002),bevel);
     }
 }
-inline void build(Geometry& g){
+inline void build(Geometry& g,int sleeveVariant=0,int gloveVariant=0){
+    const Color sleeveWeave=sleeveVariant==1?Color{.20f,.31f,.23f}:weave;
+    const Color sleeveArmor=sleeveVariant==1?Color{.31f,.40f,.26f}:ceramic;
+    const Color sleeveCarbon=sleeveVariant==1?Color{.12f,.18f,.11f}:carbon;
+    const Color gloveWeave=gloveVariant==1?Color{.25f,.17f,.10f}:weave;
+    const Color gloveArmor=gloveVariant==1?Color{.49f,.32f,.16f}:ceramic;
+    const Color gloveElastic=gloveVariant==1?Color{.14f,.09f,.06f}:elastic;
     const Arm arm;
     std::vector<Ring> sleeve;
     for(int i=0;i<=20;++i){const double t=i/20.;sleeve.push_back({arm.a+(arm.b-arm.a)*t,arm.radius(t),arm.radius(t)*.88});}
-    sweep(g,sleeve,arm.out,SuitWeaveTexture,weave,32);
-    // Offset interlocking carbon/ceramic panels across the visible forearm.
+    sweep(g,sleeve,arm.out,SuitWeaveTexture,sleeveWeave,32);
+    // Offset interlocking sleeveCarbon/sleeveArmor panels across the visible forearm.
     for(int i=0;i<3;++i){
         const double t=.08+i*.215;
-        shell(g,arm,t,t+.195,-.82,.73,.025,ceramic);
-        shell(g,arm,t+.018,t+.177,.79,1.50,.015,carbon);
-        shell(g,arm,t+.018,t+.177,-1.51,-.88,.016,carbon);
-        shell(g,arm,t+.048,t+.145,-.60,.50,.031,carbon);
+        shell(g,arm,t,t+.195,-.82,.73,.025,sleeveArmor);
+        shell(g,arm,t+.018,t+.177,.79,1.50,.015,sleeveCarbon);
+        shell(g,arm,t+.018,t+.177,-1.51,-.88,.016,sleeveCarbon);
+        shell(g,arm,t+.048,t+.145,-.60,.50,.031,sleeveCarbon);
         // Low profile cooling ribs, molded into the central armor insert.
         for(int k=0;k<3;++k){const double q=t+.064+k*.023;
             shell(g,arm,q,q+.009,-.45,.35,.035,bevel);
@@ -92,9 +98,9 @@ inline void build(Geometry& g){
     // Reinforced wrist gauntlet with four scalloped segments and a recessed
     // single status bar. The light is tiny relative to the black armor.
     for(int i=0;i<6;++i){const double a=-Pi+i*2*Pi/6;
-        shell(g,arm,.755,.965,a+.035,a+2*Pi/6-.035,.022,ceramic);
+        shell(g,arm,.755,.965,a+.035,a+2*Pi/6-.035,.022,sleeveArmor);
     }
-    shell(g,arm,.785,.935,-.50,.48,.032,carbon);
+    shell(g,arm,.785,.935,-.50,.48,.032,sleeveCarbon);
     shell(g,arm,.832,.852,-.32,.43,.036,violet,SuitLightTexture);
     // One restrained status mark on the outer/upper forearm, readable in hip view.
     shell(g,arm,.455,.48,.45,.79,.029,violet,SuitLightTexture);
@@ -108,7 +114,7 @@ inline void build(Geometry& g){
     const Vec wrist{.177,-.220,.324};
     sweep(g,{{arm.b,.075,.066},{wrist,.063,.051},{{.155,-.189,.365},.064,.048},
         {{.146,-.163,.414},.080,.046},{{.147,-.137,.492},.086,.037},{{.145,-.116,.536},.043,.025}},
-        {0,0,1},SuitWeaveTexture,weave,28);
+        {0,0,1},SuitWeaveTexture,gloveWeave,28);
     // Four fingers curl up the visible side, with differing lengths and a
     // deliberate gap between each. They stay outside the receiver panels.
     for(int i=0;i<4;++i){
@@ -117,20 +123,20 @@ inline void build(Geometry& g){
             d{.177,-.050-shorten,z+.017},e{.145,-.038-shorten,z+.018};
         const double r=i==3?.018:.021;
         sweep(g,{{a,r*1.12,r},{b,r,r*.85},{c,r*.86,r*.77},{d,r*.72,r*.69},{e,r*.45,r*.48}},
-            {0,0,1},SuitRubberTexture,elastic,16);
+            {0,0,1},SuitRubberTexture,gloveElastic,16);
         // Low curved armor on each knuckle, with rubber between segments.
         for(const auto& pair:{std::pair{a,b},std::pair{b,c},std::pair{c,d}}){
             const Vec p=pair.first+(pair.second-pair.first)*.18+Vec{.010,0,0};
             const Vec q=pair.first+(pair.second-pair.first)*.77+Vec{.010,0,0};
             sweep(g,{{p,r*.82,r*.60},{(p+q)*.5,r*.97,r*.71},{q,r*.72,r*.52}},
-                {0,0,1},SuitArmorTexture,ceramic,12);
+                {0,0,1},SuitArmorTexture,gloveArmor,12);
         }
     }
     // Thumb wraps forward along the underside; it is not a fifth parallel finger.
     sweep(g,{{{.131,-.207,.448},.031,.026},{{.089,-.197,.513},.027,.023},
         {{.055,-.153,.542},.022,.019},{{.060,-.118,.550},.016,.014}},
-        {1,0,0},SuitRubberTexture,elastic,18);
+        {1,0,0},SuitRubberTexture,gloveElastic,18);
     sweep(g,{{{.138,-.217,.457},.022,.014},{{.099,-.208,.508},.025,.019},
-        {{.073,-.184,.529},.016,.011}}, {1,0,0},SuitArmorTexture,ceramic,16);
+        {{.073,-.184,.529},.016,.011}}, {1,0,0},SuitArmorTexture,gloveArmor,16);
 }
 }
