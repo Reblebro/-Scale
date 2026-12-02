@@ -299,6 +299,25 @@ exit $code
             if (-not $direct.HasExited) { try { $direct.Kill(); $null=$direct.WaitForExit(5000) } catch {} }
             $direct.Dispose()
         }
+    } elseif ($Mode -eq 'shipped') {
+        # Exercise the actual historical CMD entry point with no explicit
+        # -Root and no test wrapper. Discovery is disabled, not promotion.
+        # Its updater must activate pending.txt during this natural launch.
+        $launcher=Join-Path $root 'Play-!Scale.cmd'
+        if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'Historical launcher missing' }
+        $out=& $launcher '--version' 2>&1
+        $exit=$LASTEXITCODE
+        $out | ForEach-Object { Write-Host $_ }
+        if ($exit -ne 0 -or -not (@($out | ForEach-Object { ([string]$_).Trim() }) -ccontains ('!Scale '+$NewTag.Substring(1)))) {
+            throw "Untouched historical CMD launcher failed to activate $NewTag (exit $exit)"
+        }
+        if ((Current-Game).Version.ToString(3) -cne $NewTag.Substring(1) -or
+            (Test-Path -LiteralPath (Join-Path $State 'pending.txt')) -or
+            (Test-Path -LiteralPath (Join-Path $State 'startup-check.txt'))) {
+            throw 'Natural launcher activation did not finish transaction'
+        }
+        Assert-Data $profile
+        Write-Host 'PASS: unmodified published CMD launcher naturally promotes and runs candidate'
     } else {
         Assert-Outcome (Promote-Pending) "activated $NewTag"
     }
@@ -310,6 +329,22 @@ exit $code
     }
     if (Test-Path -LiteralPath (Join-Path $State 'startup-check.txt')) { throw 'Healthy launch did not disarm rollback' }
     Assert-Data $profile
+    if ($Mode -eq 'shipped') {
+        # Candidate is healthy: load its real versioned updater and verify
+        # it can refresh the root bootstrap while retaining a backup.
+        $versioned=Join-Path (Current-Game).Directory 'updater/Scale-Updater.ps1'
+        $oldUpdaterHash=(Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash
+        . $versioned -Root $root -SkipUpdate -Force -Delegated | Out-Null
+        Repair-RootBootstrap
+        if ((Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash -cne
+            (Get-FileHash -LiteralPath $versioned -Algorithm SHA256).Hash) { throw 'Future root updater tether failed' }
+        if ($oldUpdaterHash -cne (Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash -and
+            (Get-FileHash -LiteralPath ($shipped+'.previous') -Algorithm SHA256).Hash -cne $oldUpdaterHash) {
+            throw 'Permanent updater refresh lost its rollback backup'
+        }
+        Assert-Data $profile
+        Write-Host 'PASS: healthy candidate refreshes permanent updater and preserves data'
+    }
     if ($Mode -eq 'recovery') {
         $fixed=Join-Path (Current-Game).Directory 'updater/Scale-Updater.ps1'
         if (-not ([IO.File]::ReadAllText($fixed)).Contains('# Continuum-Recovery-Protocol: 1')) {
