@@ -38,6 +38,16 @@ int main(){
         assert(homestead::canSpend(b*FullBlock,n)==(n>0&&b>=n));
         ++balances;
     }
+    for(int left=0;left<=16;++left)for(int count=-1;count<=17;++count){
+        const auto stock=homestead::MaxStock-std::int64_t(left)*FullBlock;
+        assert(homestead::canReceive(stock,count)==(count>=0 && count<=left));
+        ++balances;
+    }
+    assert(!homestead::canReceive(-1) && !homestead::canReceive(homestead::MaxStock+1));
+    assert(!homestead::canReceive(INT64_MAX) && !homestead::canReceive(INT64_MIN));
+    assert(!homestead::canReceive(homestead::MaxStock-FullBlock+1));
+    assert(homestead::canReceive(homestead::MaxStock,0));
+    std::cout<<"PASS save-compatible resource capacity boundaries\n";
     std::cout<<"PASS "<<snaps<<" snaps, "<<rotations<<" rotated AABBs, "<<pairs
              <<" door role combinations, "<<balances<<" inventory boundaries\n";
 }
