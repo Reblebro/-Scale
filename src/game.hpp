@@ -150,12 +150,7 @@ class Game {
     bool territoryReady=false;
     void updateMicroDistrict();
     std::array<settlement::Guard,GuardSites*settlement::GuardClasses> guards;
-    // The predator can be defeated, but returns after a concealed cooldown.
-    static constexpr int WitnessMaxHealth=1800;
-    int witnessHealth=WitnessMaxHealth;
-    // Death-to-respawn seconds; world-independent, advanced only by simulation dt.
-    double witnessRespawnLeft=0, witnessRespawnRetry=0;
-    bool witnessRespawnPending=false;
+    // The Witness has no mortal health or death/respawn state.
     // Tiny, inspectable behavioral memory. No model runtime or network connection.
     double witnessCaution=0, witnessCuriosity=0;
     void damageWitness(int amount);

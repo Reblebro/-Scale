@@ -3327,9 +3327,10 @@ bool Game::save() const {
     for(const auto& tile:consumedDeer)out<<"consumeddeer "<<tile.x<<" "<<tile.z<<"\n";
     if(rememberedVoice>=0)out<<"witnessvoice "<<rememberedVoice<<"\n";
     if(learnedVoices.any())out<<"witnessvoices "<<learnedVoices.to_ulong()<<"\n";
-    out<<"witnesshealth "<<witnessHealth<<"\n";
-    out<<"witnesshpv2 "<<witnessHealth<<"\n";
-    out<<"witnessrespawn "<<(witnessHealth<=0?(witnessRespawnPending?witnessRespawnLeft:60.):0.)<<"\n";
+    // Compatibility only: old versions see a living Witness.
+    out<<"witnesshealth "<<god::LegacyAliveHealth<<"\n";
+    out<<"witnesshpv2 "<<god::LegacyAliveHealth<<"\n";
+    out<<"witnessrespawn "<<god::LegacyRespawnSeconds<<"\n";
     out<<"witnessai "<<witnessCaution<<" "<<witnessCuriosity<<"\n";
     for(int set=0;set<2;set++)for(int depth=0;depth<micro::Count;depth++)
         if(fauna[set][depth] && fauna[set][depth]->missingElves.any())
@@ -3452,15 +3453,9 @@ void Game::load(){
             int voice;if(entry>>voice && voice>=0 && voice<=5){rememberedVoice=voice;learnedVoices.set(voice);}
         }else if(key=="witnessvoices"){
             unsigned long bits;if(entry>>bits && bits<64)learnedVoices|=std::bitset<6>(bits);
-        }else if(key=="witnesshealth"){
-            int hp;if(entry>>hp)witnessHealth=std::clamp(hp<=200?hp*9:hp,0,WitnessMaxHealth);
-        }else if(key=="witnesshpv2"){
-            int hp;if(entry>>hp)witnessHealth=std::clamp(hp,0,WitnessMaxHealth);
-        }else if(key=="witnessrespawn"){
-            double seconds;
-            if(entry>>seconds && std::isfinite(seconds) && witnessHealth<=0){
-                witnessRespawnPending=true;witnessRespawnLeft=std::clamp(seconds,0.,60.);
-            }
+        }else if(god::legacyMortalityKey(key)){
+            // Ignore all historical mortality values, including dead saves and malformed numbers.
+            continue;
         }else if(key=="witnessai"){
             double caution,curiosity;
             if(entry>>caution>>curiosity && std::isfinite(caution) && std::isfinite(curiosity)){
@@ -4205,7 +4200,7 @@ void Game::verifyModern(const std::filesystem::path& data){
         std::cerr<<"TERRA "<<stage<<" seed="<<*world.seed<<" feet="<<witness.feet.x<<","<<witness.feet.y<<","<<witness.feet.z
             <<" scale="<<body()<<" witnessScale="<<witness.scale<<" dt="<<1.0/60<<" fallSpeed="<<witness.fallSpeed
             <<" falling="<<witness.falling<<" active="<<witness.active<<" climbing="<<witness.climbing
-            <<" groundedPose="<<witness.groundedPose<<" health="<<witnessHealth<<" capture="<<wantsCapture()
+            <<" groundedPose="<<witness.groundedPose<<" immortal=true"<<" capture="<<wantsCapture()
             <<" hull="<<box.lo.x<<","<<box.lo.y<<","<<box.lo.z<<" -> "<<box.hi.x<<","<<box.hi.y<<","<<box.hi.z
             <<" overlap="<<overlapsField(witness.feet,width,2.25/4.15)
             <<" sweep="<<sweepField(witness.feet,width,1,-19.0/7200*body(),2.25/4.15)
@@ -5729,6 +5724,22 @@ void Game::verifyHorror(const std::filesystem::path& path){
     auto& impact=bolts[(nextBolt+bolts.size()-1)%bolts.size()];
     check(impact.absorbed && witness.feet==position && health==hp,"Shot harmed or moved the Witness or player");
     check(impact.impact==pulsefx::Impact::Witness,"Witness collision did not create its distinct visual impact");
+    // Exercise the real gameplay impact entry point, not a second model of it.
+    const auto stressMode=witness.horror.mode;
+    const double stressRage=witness.rage,stressCaution=witnessCaution;
+    for(int event=0;event<1000000;++event){
+        const int amount=event%4==0?85:event%4==1?185:event%4==2?24:2147483647;
+        damageWitness(amount);
+        check(witness.active && witness.feet==position && witness.horror.mode==stressMode,
+              "Immortal Witness lost presence, position or behavior through damage");
+        check(std::isfinite(witness.rage) && witness.rage>=0 && witness.rage<=1 &&
+              std::isfinite(witnessCaution) && witnessCaution>=0 && witnessCaution<=1,
+              "Witness impact response escaped bounded state");
+    }
+    // Do not bias the following behavioral acceptance scenarios.
+    witness.rage=stressRage;witnessCaution=stressCaution;
+    std::cout<<"Immortality: 1000000 gameplay impact events passed.\n";
+
     impact.age=.10;std::array<Light,8> lights{};flashLight(lights);
     check(lights[0].strength>0,"No impact light during the flash");
     impact.age=.21;lights={};flashLight(lights);check(lights[0].strength==0,"Impact light persisted");
@@ -5841,9 +5852,31 @@ void Game::verifyHorror(const std::filesystem::path& path){
     check(learnedVoices[2] && learnedVoices[4] && wildlife(family,level).missingElves.count()==1,"Multiple voices or elf persistence failed");
     level=family=-1;saveFile=path.string()+"-temporary.save";
     check(save(),"Horror save failed");
+    // Inject historical zero health and extreme values into a real save, before its terminator.
+    {
+        std::ifstream old(saveFile);
+        std::string legacy((std::istreambuf_iterator<char>(old)),{});
+        old.close();
+        const auto terminator=legacy.rfind("end\n");
+        check(terminator!=std::string::npos,"Missing save terminator");
+        legacy.insert(terminator,"witnesshealth -2147483648\nwitnesshpv2 0\nwitnessrespawn 60\n");
+        std::ofstream modified(saveFile,std::ios::trunc);
+        modified<<legacy;
+        modified.close();
+        check(bool(modified),"Legacy mortality fixture write failed");
+    }
     consumedDeer.clear();learnedVoices.reset();rememberedVoice=-1;fauna[0][expedition::Village]->missingElves.reset();
     load();
     check(consumedDeer.contains(preyID) && learnedVoices[2] && learnedVoices[4] && fauna[0][expedition::Village]->missingElves[2],"Horror state failed to reload");
+    check(save(),"Migrated horror save failed");
+    {
+        std::ifstream migrated(saveFile);
+        std::string data((std::istreambuf_iterator<char>(migrated)),{});
+        check(data.find("witnesshpv2 1800\n")!=std::string::npos &&
+              data.find("witnessrespawn 0\n")!=std::string::npos &&
+              data.find("witnesshpv2 0\n")==std::string::npos,
+              "Legacy mortality survived save migration");
+    }
     std::filesystem::remove(saveFile);saveFile.clear();
     std::cout<<"Live mesh hit/refund, terrain-blocked shot, miss, flash expiry, consumption, curiosity, false retreat and persistent village/voice state passed.\n";
 
