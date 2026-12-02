@@ -244,7 +244,7 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
     }
     // S15: settlements are built where players enter the finest surface tier,
     // not 14 metres from their starting point in a microscopic game.
-    if(read)load();
+    if(read){load();if(!saveFile.empty())identity::loadProfile(identity::profile(saveFile),wardrobe);}
     rifleLoaded=std::min({rifleLoaded,magazineCapacity(),int(bag[PulseRounds]/FullBlock)});
     if(modernWorld && world.seed){
         // Pre-territory saves used different goblin indices. Keep the original
@@ -344,7 +344,7 @@ void Game::setNorthTouchCursor(bool down,float x,float y){
     northTouchCursor=down && northTerminal;
     if(!northTouchCursor || !std::isfinite(x) || !std::isfinite(y))return;
     northTouchX=std::clamp(x,0.f,1.f);northTouchY=std::clamp(y,0.f,1.f);
-    northShopRow=std::clamp(int(northTouchY*4),0,3);
+    northShopRow=std::clamp(int(northTouchY*10),0,9);
 }
 void Game::look(double x,double y,bool controller) {
     if(!wantsCapture())return;
@@ -801,8 +801,44 @@ NorthOffer northOffer(int row,int magazine,int damage,bool automatic){
 }
 bool Game::ownsWeapon() const {return bag[PulseRifle]>=FullBlock;}
 void Game::purchaseNorth(){
+    if(northShopRow==4 || northShopRow==5){
+        const int slot=northShopRow-4;
+        if(wardrobe.owns(slot,1)){
+            wardrobe.equip(slot,1-wardrobe.equipped[slot]);
+            message("North: appearance equipped");
+            return;
+        }
+        const int material=slot==identity::Sleeve?Timber:Copper;
+        const int cost=slot==identity::Sleeve?12:4;
+        const int credits=slot==identity::Sleeve?15:25;
+        if(bag[material]>=std::int64_t(cost)*FullBlock)bag[material]-=std::int64_t(cost)*FullBlock;
+        else if(!progression.spend(credits)){message("North: insufficient outfit materials or credits");return;}
+        wardrobe.unlock(slot,1);
+        message("North: new appearance unlocked and equipped");
+        return;
+    }
+    if(northShopRow==6 || northShopRow==7){
+        const bool timber=northShopRow==6;
+        constexpr std::int64_t cap=999999LL*FullBlock;
+        if(!identity::exchange(bag[timber?Timber:Stone],bag[timber?Copper:Iron],
+            (timber?20LL:30LL)*FullBlock,FullBlock,cap)){
+            message("North: insufficient stock or inventory full");return;
+        }
+        message("North: trade completed");return;
+    }
+    if(northShopRow==8){
+        if(bag[Stone]<10LL*FullBlock || !progression.earn(2)){message("North: insufficient stone or wallet full");return;}
+        bag[Stone]-=10LL*FullBlock;message("North: earned 2 credits");return;
+    }
+    if(northShopRow==9){
+        if(bag[PulseRounds]>999999LL*FullBlock-12LL*FullBlock || !progression.spend(6)){
+            message("North: insufficient credits or ammunition inventory full");return;
+        }
+        bag[PulseRounds]+=12LL*FullBlock;message("North: ammunition purchased");return;
+    }
     const auto offer=northOffer(northShopRow,magazineLevel,damageLevel,autoFireEnabled);
     if(offer.maxed){message("Upgrade already at maximum");return;}
+    if(northShopRow==3 && bag[PulseRounds]>999999LL*FullBlock-12LL*FullBlock){message("North: ammunition inventory full");return;}
     if(bag[Iron]<std::int64_t(offer.iron)*FullBlock ||
        bag[Copper]<std::int64_t(offer.copper)*FullBlock ||
        bag[Quartz]<std::int64_t(offer.quartz)*FullBlock){
@@ -976,7 +1012,7 @@ void Game::key(int key) {
     if(northTerminal){
         if(key==Escape || key==E)northTerminal=false;
         else if(key==Up)northShopRow=std::max(0,northShopRow-1);
-        else if(key==Down)northShopRow=std::min(3,northShopRow+1);
+        else if(key==Down)northShopRow=std::min(9,northShopRow+1);
         else if(key==Enter)purchaseNorth();
         return;
     }
@@ -2798,14 +2834,14 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         return mouseX>=x && mouseX<x+w && mouseY>=y && mouseY<y+h;
     };
     if(northTerminal){
-        const float w=560*s,h=333*s,x=(width-w)/2,y=(height-h)/2;
-        if(hit(x+20*s,y+61*s,w-40*s,212*s)){
-            const int chosen=std::clamp(int((mouseY-y-61*s)/(53*s)),0,3);
+        const float w=620*s,h=545*s,x=(width-w)/2,y=(height-h)/2;
+        if(hit(x+18*s,y+61*s,w-36*s,420*s)){
+            const int chosen=std::clamp(int((mouseY-y-61*s)/(42*s)),0,9);
             // A new hover/focus should not spend resources on the first click.
             // A second click on the focused offer confirms the purchase.
             if(chosen==northShopRow)purchaseNorth();
             else northShopRow=chosen;
-        }else if(hit(x+20*s,y+286*s,w-40*s,31*s))northTerminal=false;
+        }else if(hit(x+20*s,y+514*s,w-40*s,25*s))northTerminal=false;
         return;
     }
     if(!settingsPage && paused){
@@ -2940,7 +2976,7 @@ void Game::menuScroll(int steps){
     }else if(materials){
         picker=std::clamp(picker-steps*2,0,int(buildPalette.size())-1);
     }else if(northTerminal){
-        northShopRow=std::clamp(northShopRow-steps,0,3);
+        northShopRow=std::clamp(northShopRow-steps,0,9);
     }
 }
 
@@ -3194,30 +3230,39 @@ void Game::drawInspectionObject(){
                   Pi-yaw+inspectionYaw,nullptr,1.2f,0,0,false,inspectionPitch);
 }
 void Game::drawNorthTerminal(float s){
-    const float w=560*s,h=333*s,x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
-    menuFrame(renderer,x,y,w,h,s,"NORTH  |  ARMORY TERMINAL");
-    for(int row=0;row<4;++row){
-        const float yy=y+(61+row*53)*s;
-        const auto offer=northOffer(row,magazineLevel,damageLevel,autoFireEnabled);
+    const float w=620*s,h=545*s,x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
+    menuFrame(renderer,x,y,w,h,s,"NORTH  |  TRADE & WARDROBE");
+    for(int row=0;row<10;++row){
+        const float yy=y+(61+row*42)*s;
         const bool selected=row==northShopRow;
-        raisedMenuButton(renderer,x+18*s,yy,w-36*s,48*s,s,selected);
+        raisedMenuButton(renderer,x+18*s,yy,w-36*s,39*s,s,selected);
         const float lift=liftedTextY(selected,s);
-        renderer.text(x+37*s,yy+3*s+lift,offer.name,
-                      selected?creamInk:menuInk,.88f*s);
-        const std::string cost=offer.maxed?"MAX / UNLOCKED":
-            "Iron "+std::to_string(offer.iron)+"  Copper "+std::to_string(offer.copper)+
-            "  Quartz "+std::to_string(offer.quartz);
-        renderer.text(x+37*s,yy+25*s+lift,cost,
-                      offer.maxed?mint:selected?goldInk:menuMuted,.73f*s);
+        std::string name,cost;bool owned=false;
+        if(row<4){
+            const auto offer=northOffer(row,magazineLevel,damageLevel,autoFireEnabled);
+            name=offer.name;owned=offer.maxed;
+            cost=owned?"MAX / UNLOCKED":"Iron "+std::to_string(offer.iron)+"  Copper "+
+                std::to_string(offer.copper)+"  Quartz "+std::to_string(offer.quartz);
+        }else if(row<6){
+            const int slot=row-4;owned=wardrobe.owns(slot,1);
+            name=slot==identity::Sleeve?"Mosswalker sleeve":"Coppertrail gloves";
+            cost=owned?(wardrobe.equipped[slot]?"EQUIPPED / Restore original":"UNLOCKED / Equip"):
+                slot==identity::Sleeve?"12 Timber or 15 credits (materials first)":"4 Copper or 25 credits (materials first)";
+        }else if(row<8){
+            name=row==6?"Exchange timber":"Exchange stone";
+            cost=row==6?"20 Timber -> 1 Copper":"30 Stone -> 1 Iron";
+        }else if(row==8){name="Sell stone for credits";cost="10 Stone -> 2 credits";}
+        else{name="Buy 12 pulse rounds with credits";cost="6 credits";}
+        renderer.text(x+37*s,yy+3*s+lift,name,selected?creamInk:menuInk,.88f*s);
+        renderer.text(x+37*s,yy+20*s+lift,cost,owned?mint:selected?goldInk:menuMuted,.69f*s);
     }
-    renderer.text(x+25*s,y+276*s,"In inventory: "+std::to_string(bag[Iron]/FullBlock)+" Iron  "+
-        std::to_string(bag[Copper]/FullBlock)+" Copper  "+std::to_string(bag[Quartz]/FullBlock)+" Quartz",
-        menuMuted,.74f*s);
-    renderer.text(x+25*s,y+302*s,
-                  "L STICK / D-PAD Select    A / ENTER Buy    B / ESC Back",
-                  menuInk,.68f*s);
+    renderer.text(x+25*s,y+489*s,"Stock: "+std::to_string(bag[Iron]/FullBlock)+" Iron  "+
+        std::to_string(bag[Copper]/FullBlock)+" Copper  "+std::to_string(bag[Quartz]/FullBlock)+" Quartz  "+
+        std::to_string(bag[Timber]/FullBlock)+" Timber  "+std::to_string(bag[Stone]/FullBlock)+" Stone",menuMuted,.68f*s);
+    renderer.text(x+25*s,y+503*s,"Credits: "+std::to_string(progression.balance()),goldInk,.72f*s);
+    renderer.text(x+25*s,y+519*s,"L STICK / D-PAD Select    A / ENTER Confirm    B / ESC Back",menuInk,.68f*s);
     if(northTouchCursor){
-        const float px=x+(28+northTouchX*500)*s,py=y+(61+northTouchY*212)*s;
+        const float px=x+(28+northTouchX*560)*s,py=y+(61+northTouchY*420)*s;
         renderer.rect(px-6*s,py-1*s,13*s,3*s,{.94f,.59f,1.f,.96f});
         renderer.rect(px-1*s,py-6*s,3*s,13*s,{.94f,.59f,1.f,.96f});
     }
@@ -3310,6 +3355,7 @@ bool Game::save() const {
     out<<"delbert "<<health<<" "<<battery<<" "<<armed<<" "<<(weapon==PulseRifle)<<" "<<weapon<<"\n";
     out<<"riflemods "<<magazineLevel<<" "<<damageLevel<<" "<<autoFireEnabled<<"\n";
     out<<"rifleloaded "<<rifleLoaded<<"\n";
+    wardrobe.write(out);
     progression.write(out);
     for(int i=0;i<int(guards.size());i++)if(guards[i].ready){
         const auto& guard=guards[i];
@@ -3358,7 +3404,8 @@ bool Game::save() const {
     out.close();
     if(!out)return false;
     std::filesystem::rename(pending,saveFile,error);
-    return !error;
+    if(error)return false;
+    return identity::saveProfile(identity::profile(saveFile),wardrobe);
 }
 void Game::load(){
     if(saveFile.empty())return;
@@ -3435,6 +3482,8 @@ void Game::load(){
                 damageLevel=std::clamp(damage,0,4);
                 autoFireEnabled=automatic!=0;
             }
+        }else if(key=="wardrobe1"){
+            wardrobe.read(entry);
         }else if(key=="rifleloaded"){
             int loaded;if(entry>>loaded)rifleLoaded=std::clamp(loaded,0,magazineCapacity());
         }else if(key=="goblin"){
@@ -5029,6 +5078,31 @@ void Game::verifySession(const std::filesystem::path& data){
     check(bag[PulseRounds]==roundsBeforeNorth+12*FullBlock,"North sells a dozen real rounds");
     // Restore pre-shop ammo for the later crafting and firing contract tests.
     bag[PulseRounds]=roundsBeforeNorth;
+    const auto stockBeforeCosmetics=bag;
+    const auto wardrobeBeforeTest=wardrobe;
+    const auto progressionBeforeShopTest=progression;
+    wardrobe={};
+    bag[Timber]=12*FullBlock;bag[Copper]=4*FullBlock;
+    northShopRow=4;key(Enter);
+    check(wardrobe.mesh()==1 && bag[Timber]==0,"North unlocks and equips sleeve for actual timber");
+    key(Enter);key(Enter);
+    check(wardrobe.mesh()==1 && bag[Timber]==0,"Unlocked clothing switches free without spending resources again");
+    northShopRow=5;key(Enter);
+    check(wardrobe.mesh()==3 && bag[Copper]==0,"North equips independent glove slot");
+    northShopRow=6;key(Enter);
+    check(bag[Copper]==0 && bag[Timber]==0,"North rejects insufficient stock");
+    bag[Timber]=20*FullBlock;
+    key(Enter);
+    check(bag[Copper]==FullBlock && bag[Timber]==0,"North exchange consumes timber for copper");
+    const auto creditsBeforeTrade=progression.balance();
+    bag[Stone]=30*FullBlock;northShopRow=8;
+    key(Enter);key(Enter);key(Enter);
+    check(progression.balance()==creditsBeforeTrade+6 && bag[Stone]==0,"North sells gathered stone for campaign credits");
+    northShopRow=9;const auto ammoBeforeCredits=bag[PulseRounds];key(Enter);
+    check(progression.balance()==creditsBeforeTrade && bag[PulseRounds]==ammoBeforeCredits+12*FullBlock,
+          "North spends shared campaign credits for ammunition");
+    progression=progressionBeforeShopTest;
+    bag=stockBeforeCosmetics;
     key(Escape);check(!northTerminal,"North terminal closes with Escape");
     feet={0.5,29.001,15.15};
     aim(wellCell.v()+Vec{0.5,0.44,0.5});
@@ -5057,11 +5131,13 @@ void Game::verifySession(const std::filesystem::path& data){
             "North location and resource production settings survive reload");
         check(restored.magazineLevel==1 && restored.damageLevel==1 && restored.autoFireEnabled &&
               restored.magazineCapacity()==16,"North rifle upgrades survive reload");
+        check(restored.wardrobe.mesh()==3 && restored.wardrobe.owns(identity::Sleeve,1) &&
+              restored.wardrobe.owns(identity::Gloves,1),"North wardrobe unlocks and equipment survive world reload");
     }
     saveFile.clear();
     // The armory upgrade persisted correctly; restore baseline weapon behavior
     // for subsequent preexisting semi-auto damage and crafting regression checks.
-    magazineLevel=damageLevel=0;autoFireEnabled=false;
+    magazineLevel=damageLevel=0;autoFireEnabled=false;wardrobe=wardrobeBeforeTest;
     {
         std::ofstream legacy(temporary);
         // v0.5.4 initially saved the target and joules without a budget or job.
