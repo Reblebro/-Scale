@@ -21,6 +21,7 @@
 #include <set>
 #include <stdexcept>
 #include <utility>
+#include <limits>
 
 namespace {
 constexpr double edgeOhms=0.32,lampOhms=8,houseOhms=80;
@@ -3970,6 +3971,32 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(modernWorld && world.seed && bag[PulseRifle]==FullBlock &&
         devices.at({-2,29,-4}).id==North,"starter rifle, North and procedural seed");
     check(!bag[QuartzSight] && !visibleRecipe(19),"starter does not require a separate sight");
+
+    // Regression: the CPU hit ray and the shader camera basis must agree
+    // throughout the supported vertical range, including yaw wrap.
+    for(int h=-180;h<=180;h+=3)for(int v=-154;v<=154;v+=2){
+        const double heading=h*Pi/180.,slope=v*.01;
+        const auto f=aimFrame(heading,slope);
+        const auto ray=viewDirection(heading,slope);
+        check(std::abs(length(f.forward)-1)<1e-12 &&
+              std::abs(length(f.right)-1)<1e-12 &&
+              std::abs(length(f.up)-1)<1e-12,"aim basis unit length");
+        check(std::abs(dot(ray,f.right))<1e-12 &&
+              std::abs(dot(ray,f.up))<1e-12 &&
+              std::abs(dot(ray,f.forward)-1)<1e-12,"camera ray projects to screen center");
+        check(length(cross(f.right,f.forward)-f.up)<1e-12,"camera basis handedness");
+    }
+    {
+        double h=Pi-.01,v=1.53;
+        check(applyAimDelta(h,v,.03,.1) && h<0 && v==AimPitchLimit,
+              "aim wraps yaw and saturates upward pitch");
+        check(applyAimDelta(h,v,-.03,-.02) && h>0 && v<AimPitchLimit,
+              "aim immediately leaves pitch limit when reversed");
+        const double savedH=h,savedV=v;
+        check(!applyAimDelta(h,v,std::numeric_limits<double>::infinity(),0) &&
+              h==savedH && v==savedV,"invalid input cannot poison the camera");
+    }
+
     key(X);check(armed && weapon==PulseRifle && sightOn,"starter rifle has an integrated sight");
     key(Z);check(sightOn,"permanent sight cannot be removed");
     check(rifleLoaded==std::min(RifleMagazineCapacity,int(bag[PulseRounds]/FullBlock)),
