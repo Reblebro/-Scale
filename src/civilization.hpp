@@ -28,6 +28,18 @@ inline Exchange exchange(std::array<std::int64_t,ItemLimit>& bag,int role,int& t
     trust=std::min(MaxReputation,reputation(trust)+2);
     return Exchange::Done;
 }
+// A surface chest belongs to a completed microscopic settlement, not
+// merely the nearest mathematical district anchor. Hidden realms use
+// their existing physical sites and do not enter this predicate.
+template<std::size_t N>
+inline bool surfaceChestAvailable(bool ready,int precision,double body,double cell,
+                                  int stage,const std::array<int,N>& order,int village){
+    if(!ready || precision!=FineDepth || !std::isfinite(body) ||
+       !std::isfinite(cell) || cell<=0. || body<.25*cell || body>4.*cell ||
+       village<0 || village>=int(N))return false;
+    const int completed=std::clamp(stage,0,int(N));
+    return std::find(order.begin(),order.begin()+completed,village)!=order.begin()+completed;
+}
 inline bool peaceful(bool armed,int health,bool defending,double attackAge){
     return !armed && health==110 && !defending && attackAge<0;
 }

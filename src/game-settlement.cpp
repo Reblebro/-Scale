@@ -1293,8 +1293,14 @@ bool Game::useGoblinSocial(){
 
 bool Game::useGoblinChest(){
     if(level<0 && modernWorld && world.seed){
+        // Reject invisible/macro or unfinished surface chests before goblin()
+        // can initialize a resident or the chest path can award resources.
+        if(!territoryReady || precision!=FineDepth)return false;
+        const int village=settlement::Territories::nearest(camera(),*world.seed,territoryFocus);
+        if(!civilization::surfaceChestAvailable(territoryReady,precision,body(),
+              settlement::Fortress::cell,territoryBuildStage,territoryOrder,village))return false;
         const int previous=activeGoblinVillage;
-        activeGoblinVillage=settlement::Territories::nearest(camera(),*world.seed,territoryFocus);
+        activeGoblinVillage=village;
         const bool used=useGoblinChestVillage();
         activeGoblinVillage=previous;
         return used;

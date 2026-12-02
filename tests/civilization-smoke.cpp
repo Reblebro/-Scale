@@ -5,6 +5,30 @@ static void check(bool pass,const char* text){if(!pass)throw std::runtime_error(
 int main(){
     using namespace civilization;
     int cases=0;
+    constexpr double cell=1./65536.;
+    const std::array<int,4> order{2,0,3,1};
+    for(int stage=-1;stage<=6;++stage)for(int village=-1;village<=4;++village){
+        const auto complete=std::clamp(stage,0,4);
+        const bool expected=village>=0 && village<4 &&
+            std::find(order.begin(),order.begin()+complete,village)!=order.begin()+complete;
+        check(surfaceChestAvailable(true,FineDepth,cell,cell,stage,order,village)==expected,
+              "only completed village chests are accessible");
+        check(!surfaceChestAvailable(false,FineDepth,cell,cell,stage,order,village),
+              "uninitialized district chest accessible");
+        check(!surfaceChestAvailable(true,FineDepth-1,cell,cell,stage,order,village),
+              "coarse tier chest accessible");
+        check(!surfaceChestAvailable(true,FineDepth,1.,cell,stage,order,village),
+              "macro player chest accessible");
+    }
+    check(surfaceChestAvailable(true,FineDepth,.25*cell,cell,1,order,2),
+          "supported lower scale boundary");
+    check(surfaceChestAvailable(true,FineDepth,4.*cell,cell,1,order,2),
+          "supported upper scale boundary");
+    check(!surfaceChestAvailable(true,FineDepth,.24*cell,cell,1,order,2) &&
+          !surfaceChestAvailable(true,FineDepth,4.01*cell,cell,1,order,2),
+          "unsupported scale boundary");
+    check(!surfaceChestAvailable(true,FineDepth,cell,0.,1,order,2),
+          "zero settlement scale rejected");
     for(int role=0;role<3;++role){
         const auto& o=offer(role);
         std::array<std::int64_t,ItemLimit> bag{};
