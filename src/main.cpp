@@ -664,6 +664,7 @@ int main(int argc,char* argv[]) {
             bool mouseMoved=false;
             std::array<int,16> clicks{};
             std::size_t clickCount=0;
+            bool padFireEdge=false,padAimEdge=false;
             const auto gameInput=[&](int code){
                 using namespace platform;
                 if(code==F7){
@@ -965,9 +966,9 @@ int main(int argc,char* argv[]) {
                     if(controller.pressed(Pad::Weapon))game->key(platform::X);
                     if(controller.pressed(Pad::Grow))game->wheel(-1);
                     if(controller.pressed(Pad::Shrink))game->wheel(1);
-                    if(controller.pressed(Pad::Fire))game->button(1);
+                    padFireEdge=controller.pressed(Pad::Fire);
                     // LT remains aim while armed; unarmed LT is place/interact.
-                    if(controller.pressed(Pad::Aim))game->button(3);
+                    padAimEdge=controller.pressed(Pad::Aim);
                     if(controller.pressed(Pad::DDown))game->key(platform::F);
                     if(controller.pressed(Pad::DUp))game->key(platform::M);
                     if(controller.pressed(Pad::DLeft))game->key(platform::LeftBracket);
@@ -1010,13 +1011,13 @@ int main(int argc,char* argv[]) {
                 nextMenuUpdateCheck=now+MenuUpdateRefresh;
             }
             const bool next=game && focused && game->wantsCapture();
-            if(next!=captured){captured=next;window.capture(captured);motionX=motionY=0;mouseMoved=false;}
+            if(next!=captured){captured=next;window.capture(captured);motionX=motionY=0;mouseMoved=false;
+                clickCount=0;padFireEdge=padAimEdge=false;}
             const auto* keys=SDL_GetKeyboardState(nullptr);
             const auto mouseButtons=SDL_GetMouseState(nullptr,nullptr);
             const auto held=[&](int action){return bindings.down(action,keys,mouseButtons);};
             if(captured){
                 window.look(*game,motionX,motionY,mouseMoved);
-                for(std::size_t i=0;i<clickCount;i++)game->button(clicks[i],held(platform::Shift));
             }
             if(game){
                 game->frameDuration(elapsed);
@@ -1054,6 +1055,12 @@ int main(int argc,char* argv[]) {
                         game->gyroAimGain(),true);
                     game->applyGyroAim(d.yaw,d.pitch);
                 }else gyroMotion.reset();
+                // Resolve all look sources before any edge-triggered world action.
+                if(captured){
+                    if(padFireEdge)game->button(1);
+                    if(padAimEdge)game->button(3);
+                    for(std::size_t i=0;i<clickCount;i++)game->button(clicks[i],held(platform::Shift));
+                }
                 if(!captured)sprint.reset();
                 game->update(dt,controls,elapsed);
             }else {

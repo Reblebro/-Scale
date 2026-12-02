@@ -21,6 +21,7 @@
 #include <set>
 #include <stdexcept>
 #include <utility>
+#include <limits>
 
 namespace {
 constexpr double edgeOhms=0.32,lampOhms=8,houseOhms=80;
@@ -337,8 +338,7 @@ void Game::rotateInspection(double dx,double dy){
 }
 void Game::applyGyroAim(double yawDelta,double pitchDelta){
     if(!gyroAimAllowed() || !std::isfinite(yawDelta) || !std::isfinite(pitchDelta))return;
-    yaw=std::remainder(yaw+std::clamp(yawDelta,-.10,.10),2*Pi);
-    pitch=std::clamp(pitch+std::clamp(pitchDelta,-.10,.10),-1.54,1.54);
+    applyAimDelta(yaw,pitch,std::clamp(yawDelta,-.10,.10),std::clamp(pitchDelta,-.10,.10));
 }
 void Game::setNorthTouchCursor(bool down,float x,float y){
     northTouchCursor=down && northTerminal;
@@ -349,8 +349,7 @@ void Game::setNorthTouchCursor(bool down,float x,float y){
 void Game::look(double x,double y,bool controller) {
     if(!wantsCapture())return;
     const double speed=controller?joystickSensitivity:sensitivity;
-    yaw=std::remainder(yaw+x*0.0025*speed,2*Pi);
-    pitch=std::clamp(pitch-y*0.0025*speed,-1.54,1.54);
+    applyAimDelta(yaw,pitch,x*0.0025*speed,-y*0.0025*speed);
 }
 void Game::wheel(double amount) {
     if(!wantsCapture())return;
@@ -2103,11 +2102,11 @@ void Game::drawField(){
     if(usedTurns!=generator.turns)makeCoil();
     if(dirtyGrid)makeCircuitMesh();
     const Vec eye=camera();
-    const Vec dir=viewDirection(yaw,pitch);
-    const Vec right=unit(cross(dir,{0,1,0}));
+    const auto frame=aimFrame(yaw,pitch);
+    const Vec dir=frame.forward,right=frame.right;
     const double scale=body();
     const bool underground=feet.y<23&&feet.x>63&&feet.x<83&&std::abs(feet.z-24)<6;
-    View view{eye,dir,right,cross(right,dir)};
+    View view{eye,dir,right,frame.up};
     view.near=std::max(2e-7,scale*0.034);
     view.detailBody=scale;
     // The former 90-degree vertical lens miniaturized everyday props beside
@@ -3967,6 +3966,32 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(modernWorld && world.seed && bag[PulseRifle]==FullBlock &&
         devices.at({-2,29,-4}).id==North,"starter rifle, North and procedural seed");
     check(!bag[QuartzSight] && !visibleRecipe(19),"starter does not require a separate sight");
+
+    // Regression: the CPU hit ray and the shader camera basis must agree
+    // throughout the supported vertical range, including yaw wrap.
+    for(int h=-180;h<=180;h+=3)for(int v=-154;v<=154;v+=2){
+        const double heading=h*Pi/180.,slope=v*.01;
+        const auto f=aimFrame(heading,slope);
+        const auto ray=viewDirection(heading,slope);
+        check(std::abs(length(f.forward)-1)<1e-12 &&
+              std::abs(length(f.right)-1)<1e-12 &&
+              std::abs(length(f.up)-1)<1e-12,"aim basis unit length");
+        check(std::abs(dot(ray,f.right))<1e-12 &&
+              std::abs(dot(ray,f.up))<1e-12 &&
+              std::abs(dot(ray,f.forward)-1)<1e-12,"camera ray projects to screen center");
+        check(length(cross(f.right,f.forward)-f.up)<1e-12,"camera basis handedness");
+    }
+    {
+        double h=Pi-.01,v=1.53;
+        check(applyAimDelta(h,v,.03,.1) && h<0 && v==AimPitchLimit,
+              "aim wraps yaw and saturates upward pitch");
+        check(applyAimDelta(h,v,-.03,-.02) && h>0 && v<AimPitchLimit,
+              "aim immediately leaves pitch limit when reversed");
+        const double savedH=h,savedV=v;
+        check(!applyAimDelta(h,v,std::numeric_limits<double>::infinity(),0) &&
+              h==savedH && v==savedV,"invalid input cannot poison the camera");
+    }
+
     key(X);check(armed && weapon==PulseRifle && sightOn,"starter rifle has an integrated sight");
     key(Z);check(sightOn,"permanent sight cannot be removed");
     check(rifleLoaded==std::min(RifleMagazineCapacity,int(bag[PulseRounds]/FullBlock)),
@@ -5482,8 +5507,9 @@ void Game::drawMicro(){
         meshFamily=family;meshLevel=level;
     }
     const auto& info=micro::details(level);
-    const auto eye=camera(),dir=viewDirection(yaw,pitch),right=unit(cross(dir,{0,1,0}));
-    View view{eye,dir,right,cross(right,dir)};
+    const auto frame=aimFrame(yaw,pitch);
+    const auto eye=camera(),dir=frame.forward,right=frame.right;
+    View view{eye,dir,right,frame.up};
     view.fov*=std::array<float,5>{1.25f,1.111111f,1.f,.909091f,.833333f}[renderer.graphics().fovScale];
     view.ambient=modernWorld?(level==0?.76f:.80f):(level>=4?.84f:.86f);
     // The room uses a stable local light direction rather than the surface

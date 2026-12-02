@@ -91,6 +91,24 @@ inline double rayBox(Vec origin,Vec dir,Vec lower,Vec upper,double reach) {
     }
     return near;
 }
+// Canonical zero-roll camera basis. +yaw turns toward +X; +pitch looks up.
+ // Derive right from yaw, not a cross product that degenerates at the poles.
+struct AimFrame { Vec forward,right,up; };
+inline AimFrame aimFrame(double yaw,double pitch) {
+    const double sy=std::sin(yaw),cy=std::cos(yaw);
+    const double sp=std::sin(pitch),cp=std::cos(pitch);
+    return {{sy*cp,sp,-cy*cp},{cy,0,sy},{-sy*sp,cp,cy*sp}};
+}
+inline constexpr double AimPitchLimit=1.54;
+inline bool applyAimDelta(double& yaw,double& pitch,double dyaw,double dpitch) {
+    if(!std::isfinite(yaw) || !std::isfinite(pitch) ||
+       !std::isfinite(dyaw) || !std::isfinite(dpitch))return false;
+    // Reduce each finite operand before adding so even extreme input cannot overflow.
+    yaw=std::remainder(std::remainder(yaw,2*Pi)+std::remainder(dyaw,2*Pi),2*Pi);
+    pitch=std::clamp(std::clamp(pitch,-AimPitchLimit,AimPitchLimit)+
+        std::clamp(dpitch,-2*AimPitchLimit,2*AimPitchLimit),-AimPitchLimit,AimPitchLimit);
+    return true;
+}
 inline Vec viewDirection(double yaw,double pitch) {
-    return {std::sin(yaw)*std::cos(pitch),std::sin(pitch),-std::cos(yaw)*std::cos(pitch)};
+    return aimFrame(yaw,pitch).forward;
 }
