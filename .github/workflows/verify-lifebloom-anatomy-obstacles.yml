@@ -1,0 +1,19 @@
+name: Lifebloom Anatomy obstacle fixture (reserve)
+on:
+  push:
+    branches: [lifebloom/w8-obstacle-witness]
+    paths: ['tests/witness-anatomy-obstacles.cpp','.github/workflows/verify-lifebloom-anatomy-obstacles.yml']
+permissions:
+  contents: read
+jobs:
+  terrain-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra tests/witness-anatomy-obstacles.cpp src/contact-rig.cpp -o /tmp/obstacle
+          /tmp/obstacle
