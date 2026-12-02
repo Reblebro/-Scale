@@ -1,7 +1,7 @@
 name: Lifebloom Revenant native encounter regression
 on:
   push:
-    branches: [feature/lifebloom-revenant]
+    branches: [feature/lifebloom-revenant, lifebloom/w5-revenant-convergence]
   workflow_dispatch:
 permissions:
   contents: read
