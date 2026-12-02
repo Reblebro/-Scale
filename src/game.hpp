@@ -184,6 +184,10 @@ class Game {
     std::array<Vec,2> goblinFootTargets(settlement::Guard& guard);
     void drawGoblin(const View& view);
     void drawGoblinVillage(const View& view);
+    bool useGoblinSocial();
+    int goblinSocialTarget() const;
+    std::string goblinSocialPrompt() const;
+    std::array<int,settlement::Territories::Factions+1> goblinReputation{};
     bool useGoblinChest();
     bool useGoblinChestVillage();
     double goblinHit(Vec eye,Vec ray,double reach) const;

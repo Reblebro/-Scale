@@ -1,0 +1,26 @@
+name: Lifebloom W4 civilization acceptance
+on:
+  push:
+    branches: [lifebloom/w4-civilization]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  civilization:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Trade and routine contracts
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/civilization-smoke.cpp -o /tmp/civilization
+          /tmp/civilization
+      - name: Native build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev
+          bash build.sh
+      - name: Existing regression contracts
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -q

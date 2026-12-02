@@ -4,6 +4,7 @@
 #include "natural-world.hpp"
 #include "lantern-art.hpp"
 #include "goblin-city-surface.hpp"
+#include "civilization.hpp"
 
 double Game::goblinScale() const{
     return settlement::GuardScale*(level<0 && modernWorld?settlement::Fortress::cell:1.0);
@@ -886,6 +887,20 @@ void Game::updateGoblinVillage(double dt){
             const double angularRate=dt>1e-6?delta/dt:0.;
             guard.visualTurn=std::clamp(guard.visualTurn+angularRate*.085,-1.,1.);
         };
+        // A deliberate peaceful greeting turns the resident toward the
+        // visitor. Combat, injury, weapons and departure cancel invitations.
+        // Gravity and threat checks above always run before this override.
+        if(!civilization::peaceful(armed,guard.health,guard.defending,guard.attackAge) ||
+           playerDistance>5.5*factor || fighting || guard.visualClock>=guard.socialUntil){
+            guard.socialPending=false;guard.socialUntil=0.;
+        }
+        if(guard.socialUntil>guard.visualClock && guard.fallSpeed<=.2){
+            const Vec to=player-guard.feet;
+            const double wanted=std::atan2(to.x,to.z);
+            turn(wanted,7.);
+            guard.headTurn=std::clamp(std::remainder(wanted-guard.yaw,2*Pi),-.95,.95);
+            continue;
+        }
         // An approaching player interrupts patrol temporarily. When quiet
         // returns the guards resume their individual routines, not a permanent
         // chest-staring state.
@@ -910,7 +925,7 @@ void Game::updateGoblinVillage(double dt){
             else if(dread::horizontal(guard.patrolGoal-guard.feet)<.85*factor ||
                     guard.blockTime>2.8){
                 ++guard.patrolIndex;
-                const Vec shift=posts[(guard.patrolIndex*5+role*3)%int(posts.size())];
+                const Vec shift=posts[civilization::patrolPost(role,guard.patrolIndex,night)];
                 // Villages patrol their own courtyards. One scout may use a
                 // faction dirt road, never a road into hostile territory.
                 guard.patrolGoal=guardChest()+shift*factor;
@@ -921,13 +936,13 @@ void Game::updateGoblinVillage(double dt){
                     guard.patrolGoal=settlement::Fortress::patrolTarget(
                         guard.patrolGoal,origin);
                 }
-                if(level<0 && world.seed && role==1 && guard.patrolIndex%9==0){
+                if(level<0 && world.seed && role==1 && !night && guard.patrolIndex%9==0){
                     const int neighbor=settlement::Territories::faction(activeGoblinVillage)*3+
                         (settlement::Territories::district(activeGoblinVillage)==0?1:0);
                     guard.patrolGoal=settlement::Territories::roadPoint(
                         neighbor,settlement::Territories::district(activeGoblinVillage)==0?.85:.10,*world.seed,territoryFocus);
                 }
-                guard.patrolWait=.65+std::fmod(double(role*3+guard.patrolIndex)*1.93,2.1);
+                guard.patrolWait=civilization::restDuration(role,guard.patrolIndex,night);
                 guard.blockTime=0;
                 guard.routeActive=false;
             }
@@ -1214,6 +1229,66 @@ void Game::drawGoblinVillage(const View& view){
         }
         renderer.draw(mesh,guard.feet,goblinScale(),guard.yaw);
     }
+}
+
+int Game::goblinSocialTarget() const{
+    if(!modernWorld || !settlement::site(level))return -1;
+    if(level<0 && (precision!=FineDepth || !territoryReady))return -1;
+    const double factor=goblinScale()/settlement::GuardScale;
+    const double size=level<0?body():innerSize();
+    // Do not let a giant exchange goods with microscopic inhabitants.
+    if(size<.25*factor || size>4.*factor)return -1;
+    double reach=std::min(4.*size,4.5*factor);
+    if(target)reach=std::min(reach,target->distance);
+    if(reach<=0)return -1;
+    double hit;
+    return goblinTarget(camera(),viewDirection(yaw,pitch),reach,hit);
+}
+std::string Game::goblinSocialPrompt() const{
+    const int id=goblinSocialTarget();
+    if(id<0)return {};
+    const auto& guard=guards[id];
+    const auto& o=civilization::offer(id/GuardSites);
+    std::string label=std::string("Goblin ")+o.role;
+    if(armed)return label+" | Holster";
+    if(!civilization::peaceful(armed,guard.health,guard.defending,guard.attackAge))
+        return label+" | Unavailable";
+    return label+" | "+bindings->name(platform::E)+(guard.socialPending && guard.visualClock<guard.socialUntil?" Trade":" Greet");
+}
+bool Game::useGoblinSocial(){
+    const int id=goblinSocialTarget();
+    if(id<0)return false;
+    auto& guard=guards[id];
+    const Vec eye=camera(),ray=viewDirection(yaw,pitch);
+    double hit;
+    if(goblinTarget(eye,ray,4.5*goblinScale()/settlement::GuardScale,hit)!=id)return false;
+    // Recheck actual collision geometry on the input event (including doors).
+    if(witnessRay(eye,ray,hit))return false;
+    if(!civilization::peaceful(armed,guard.health,guard.defending,guard.attackAge)){
+        guard.socialPending=false;guard.socialUntil=0.;
+        message(armed?"Holster your weapon to greet the goblin":"The goblin cannot trade right now");
+        return true;
+    }
+    const int role=id/GuardSites;
+    const int faction=level<0?settlement::Territories::faction(id%GuardSites):settlement::Territories::Factions;
+    int& trust=goblinReputation[faction];
+    const auto& o=civilization::offer(role);
+    const std::string terms=std::to_string(o.cost)+" "+materialName(o.input)+" for "+
+        std::to_string(o.quantity)+" "+materialName(o.output);
+    if(!guard.socialPending || guard.visualClock>=guard.socialUntil){
+        civilization::greet(trust);
+        guard.socialPending=true;guard.socialUntil=guard.visualClock+5.;
+        guard.routeActive=false;
+        message(std::string(o.role)+" acknowledges you. "+terms+" | Interact again");
+        return true;
+    }
+    guard.socialPending=false;guard.socialUntil=guard.visualClock+1.2;
+    switch(civilization::exchange(bag,role,trust)){
+        case civilization::Exchange::Done:message("Traded "+terms+" | Reputation "+std::to_string(trust));break;
+        case civilization::Exchange::Insufficient:message("Need "+std::to_string(o.cost)+" "+materialName(o.input));break;
+        case civilization::Exchange::Full:message("Inventory is full");break;
+    }
+    return true;
 }
 
 bool Game::useGoblinChest(){
