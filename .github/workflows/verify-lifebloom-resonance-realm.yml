@@ -1,0 +1,23 @@
+name: Lifebloom Resonance real SDL lifecycle witness
+on:
+  push:
+    branches: [lifebloom/w7-realm-audio-witness]
+permissions:
+  contents: read
+jobs:
+  audio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Real SDL audio device and realm transition reset witness
+        env:
+          SDL_AUDIODRIVER: dummy
+        run: |
+          c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/resonance-sdl-lifecycle.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/realm-audio
+          /tmp/realm-audio
+      - name: Compile cumulative production realm transition integration
+        run: c++ -std=c++20 -pthread -fsyntax-only src/game.cpp src/game-expedition.cpp
