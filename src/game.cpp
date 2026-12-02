@@ -4804,6 +4804,50 @@ void Game::verifyModern(const std::filesystem::path& data){
     constructionMode=false;
     std::cout<<"PASS: gathered 36 timber, field-crafted furnishings, constructed an inhabitable cabin and opened its rotated door.\\n";
 
+    // Actual campaign-file witness: choose four genuine stone cells of the
+    // already installed capital which are naturally air before installation.
+    // Different level-7 parents keep the three edits and control independent.
+    const auto preservationSeed=*world.seed;
+    const auto preservationFocus=settlement::Territories::NoFocus;
+    const int fineN=subdivisions(FineDepth);
+    const Cell siteStart=floorCell(settlement::Territories::origin(0,preservationSeed,preservationFocus)*fineN);
+    std::array<Cell,4> siteCells{};
+    std::array<std::size_t,4> sitePhases{};
+    {
+        World virgin(data);
+        virgin.setSeed(preservationSeed);virgin.sculptedTerrain=true;
+        int count=0;
+        using F=settlement::Fortress;
+        for(int z=0;z<F::depth && count<4;++z)for(int x=0;x<F::width && count<4;++x)
+            for(int y=F::height-1;y>=1 && count<4;--y){
+                if(F::material(x,y,z)!=Stone)continue;
+                const Cell p=siteStart+Cell{x,y,z};
+                if(world.sample(FineDepth,p).id!=Stone)continue;
+                const Cell root=parent(p,fineN),tile=parent(root,32);
+                virgin.require(tile.x,tile.z);
+                if(virgin.sample(FineDepth,p).amount)continue;
+                bool distinct=true;
+                for(int i=0;i<count;++i)distinct&=parent(siteCells[i],4)!=parent(p,4);
+                if(!distinct)continue;
+                siteCells[count]=p;
+                // The actual village slice cursor: row order and blueprint
+                // phase 96 of 98. This tests the production regeneration path.
+                sitePhases[count]=(std::size_t(z)*F::width+x)*(F::height+4)*98+
+                                  std::size_t(y+4)*98+96;
+                ++count;
+            }
+        check(count==4,"preservation witness located four naturally clear authored stone cells");
+    }
+    check(world.apply({FineDepth,siteCells[0],Air})<0,"mine real authored settlement stone");
+    world.apply({FineDepth,siteCells[1],Timber,{},true});
+    const Cell coarseOwner=parent(siteCells[2],4);
+    world.apply({FineDepth-1,coarseOwner,Clay,{},true});
+    check(world.sample(FineDepth,siteCells[1]).id==Timber &&
+          world.sample(FineDepth,siteCells[2]).id==Clay &&
+          !world.sample(FineDepth,siteCells[0]).amount &&
+          world.sample(FineDepth,siteCells[3]).id==Stone,
+          "live campaign contains explicit air, player timber, coarser clay and a generated control");
+
     const auto serial=std::chrono::steady_clock::now().time_since_epoch().count();
     const auto path=std::filesystem::temp_directory_path()/("frontier-v060-"+std::to_string(serial)+".save");
     saveFile=path;
@@ -4843,6 +4887,30 @@ void Game::verifyModern(const std::filesystem::path& data){
               !loaded.devices.at(homesteadDoor+homestead::DoorUp).closed &&
               loaded.bag[Timber]==bag[Timber] && loaded.bag[Plank]==bag[Plank],
               "cabin geometry, rotated linked door and spent inventory survive a real save/reload");
+        // Load has run through the actual FRONTIER file parser above. The
+        // settlement is not installed yet. Explicit air must remain journaled
+        // even when its pre-generation target is naturally empty.
+        bool airIntent=false;
+        for(const auto& [chunk,records]:loaded.world.saveChunks())
+            for(const auto& e:records)
+                airIntent|=e.level==FineDepth && e.position==siteCells[0] && e.id==Air;
+        check(airIntent,"campaign reload retained explicit Air before regeneration");
+        for(auto phase:sitePhases){
+            settlement::Territories::installVillageSlice(loaded.world,preservationSeed,0,
+                preservationFocus,phase,1);
+        }
+        check(!loaded.world.sample(FineDepth,siteCells[0]).amount,
+              "actual campaign reload preserves mined wall through settlement regeneration");
+        check(loaded.world.sample(FineDepth,siteCells[1]).id==Timber &&
+              loaded.world.architectural({siteCells[1],FineDepth,Timber}),
+              "actual campaign reload preserves same-scale construction");
+        check(loaded.world.sample(FineDepth-1,coarseOwner).id==Clay &&
+              loaded.world.sample(FineDepth-1,coarseOwner).amount==volume(FineDepth-1) &&
+              loaded.world.architectural({coarseOwner,FineDepth-1,Clay}),
+              "actual campaign reload preserves coarse authored matter against finer generation");
+        check(loaded.world.sample(FineDepth,siteCells[3]).id==Stone,
+              "unowned neighboring authored settlement cell still generates");
+        std::cout<<"PASS: real campaign save/load retains explicit Air, same-tier and mixed-tier building intent during settlement regeneration.\\n";
         const auto savedOre=loaded.world.ray(seam+Vec{0,1,0},{0,-1,0},0,2);
         check(bool(savedOre)==bool(exposed) && (!savedOre || std::abs(savedOre->distance-exposed->distance)<1e-8) &&
               loaded.bag[IronOre]==bag[IronOre],"ore surfaces and gathered volume survive reloading");
