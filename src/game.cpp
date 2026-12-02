@@ -5849,9 +5849,31 @@ void Game::verifyHorror(const std::filesystem::path& path){
     check(learnedVoices[2] && learnedVoices[4] && wildlife(family,level).missingElves.count()==1,"Multiple voices or elf persistence failed");
     level=family=-1;saveFile=path.string()+"-temporary.save";
     check(save(),"Horror save failed");
+    // Inject historical zero health and extreme values into a real save, before its terminator.
+    {
+        std::ifstream old(saveFile);
+        std::string legacy((std::istreambuf_iterator<char>(old)),{});
+        old.close();
+        const auto terminator=legacy.rfind("end\n");
+        check(terminator!=std::string::npos,"Missing save terminator");
+        legacy.insert(terminator,"witnesshealth -2147483648\nwitnesshpv2 0\nwitnessrespawn 60\n");
+        std::ofstream modified(saveFile,std::ios::trunc);
+        modified<<legacy;
+        modified.close();
+        check(bool(modified),"Legacy mortality fixture write failed");
+    }
     consumedDeer.clear();learnedVoices.reset();rememberedVoice=-1;fauna[0][expedition::Village]->missingElves.reset();
     load();
     check(consumedDeer.contains(preyID) && learnedVoices[2] && learnedVoices[4] && fauna[0][expedition::Village]->missingElves[2],"Horror state failed to reload");
+    check(save(),"Migrated horror save failed");
+    {
+        std::ifstream migrated(saveFile);
+        std::string data((std::istreambuf_iterator<char>(migrated)),{});
+        check(data.find("witnesshpv2 1800\n")!=std::string::npos &&
+              data.find("witnessrespawn 0\n")!=std::string::npos &&
+              data.find("witnesshpv2 0\n")==std::string::npos,
+              "Legacy mortality survived save migration");
+    }
     std::filesystem::remove(saveFile);saveFile.clear();
     std::cout<<"Live mesh hit/refund, terrain-blocked shot, miss, flash expiry, consumption, curiosity, false retreat and persistent village/voice state passed.\n";
 
