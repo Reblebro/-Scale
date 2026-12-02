@@ -4987,6 +4987,7 @@ void Game::verifyModern(const std::filesystem::path& data){
         };
         int target=-1;
         Vec savedPosition{};
+        decltype(bag) paidInventory{};
         {
             Game encounter(renderer,data,{},false,true);
             encounter.family=0;encounter.level=0;encounter.innerFeet=micro::Arrival;
@@ -5064,7 +5065,24 @@ void Game::verifyModern(const std::filesystem::path& data){
                   "other realm has independent wave and no accidental payout");
             encounter.family=0;encounter.updateExpedition(0);
             check(encounter.bag==expected && mobs.wave.number==2,"returning to cleared realm does not repay");
+            paidInventory=expected;
             persist(encounter);
+            // Block the actual temporary save path. The previously committed
+            // inventory and receipt must survive an unsuccessful new write.
+            const auto readBytes=[&](){
+                std::ifstream in(wavePath,std::ios::binary);
+                return std::string((std::istreambuf_iterator<char>(in)),{});
+            };
+            const auto committed=readBytes();
+            check(!committed.empty(),"committed wave save bytes exist");
+            auto blocked=wavePath;blocked+=".tmp";
+            check(std::filesystem::create_directory(blocked),"create save-write failure fixture");
+            check(encounter.progression.spend(1),"simulate uncommitted purchase");
+            encounter.bag[PulseRounds]-=FullBlock;
+            encounter.saveFile=wavePath;
+            const bool saved=encounter.save();encounter.readOnly();
+            check(!saved && readBytes()==committed,"failed temporary write preserves committed campaign bytes");
+            check(std::filesystem::remove(blocked),"remove save-write failure fixture");
         }
         {
             Game encounter(renderer,data,wavePath,true,true);
@@ -5072,8 +5090,10 @@ void Game::verifyModern(const std::filesystem::path& data){
             encounter.readOnly();encounter.combatEnabled=true;
             auto& mobs=encounter.wildlife(0,0);
             const auto paidBag=encounter.bag;
-            check(mobs.wave.number==2 && !mobs.wave.active &&
-                  encounter.progression.completedWave(0,0)==1,"paid wave and receipt survive restart");
+            check(mobs.wave.number==2 && !mobs.wave.active && paidBag==paidInventory &&
+                  encounter.progression.completedWave(0,0)==1 &&
+                  encounter.progression.balance()==lifebloom::Progression::MaxCredits,
+                  "paid wave, exact inventory and receipt survive failed save and restart");
             // Deliberate stale encounter snapshot with an already committed receipt.
             mobs.wave.number=1;mobs.wave.begin(24,5);mobs.wave.killed();mobs.defeated.set();
             persist(encounter);
@@ -5087,9 +5107,9 @@ void Game::verifyModern(const std::filesystem::path& data){
             check(encounter.saveFile==wavePath,"stale snapshot is readable");
             encounter.readOnly();encounter.combatEnabled=true;
             auto& mobs=encounter.wildlife(0,0);
-            const auto paidBag=encounter.bag;
+            check(encounter.bag==paidInventory,"stale encounter save preserves paid inventory");
             encounter.updateExpedition(0);
-            check(!mobs.wave.active && mobs.wave.number==2 && encounter.bag==paidBag &&
+            check(!mobs.wave.active && mobs.wave.number==2 && encounter.bag==paidInventory &&
                   encounter.progression.completedWave(0,0)==1 &&
                   encounter.progression.balance()==lifebloom::Progression::MaxCredits,
                   "real stale snapshot reload repairs wave without duplicate payment");
