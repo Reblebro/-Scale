@@ -5,6 +5,7 @@
 #include <ostream>
 #include <filesystem>
 #include <fstream>
+#include <string>
 
 namespace identity {
 // Stable slot IDs. Bit zero is always unlocked. All cosmetics are visual only.
@@ -30,7 +31,7 @@ struct Wardrobe {
     }
     bool read(std::istream& in){
         unsigned a,b;int c,d;
-        if(!(in>>a>>b>>c>>d))return false;
+        if(!(in>>a>>b>>c>>d) || a>3 || b>3)return false;
         unlocked[0]=(a&3u)|1u;unlocked[1]=(b&3u)|1u;
         equipped[0]=owns(0,c)?c:0;equipped[1]=owns(1,d)?d:0;return true;
     }
@@ -39,7 +40,9 @@ struct Wardrobe {
     }
 };
 inline std::filesystem::path profile(const std::filesystem::path& save){
-    if(save.empty())return {};
+    // Explicit custom save filenames retain their local wardrobe only; the
+    // registered world library shares its character profile.
+    if(save.empty() || save.filename()!="world.save")return {};
     auto root=save.parent_path();
     if(root.parent_path().filename()=="worlds")root=root.parent_path().parent_path();
     return root/"character.wardrobe";
