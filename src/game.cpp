@@ -717,7 +717,7 @@ void Game::place(bool exact) {
         const auto cell=*snap;
         bool placed=false;
         if(level>=0){
-            placed=layer(family,level).setDetail(tier,cell,id);
+            placed=layer(family,level).setDetail(tier,cell,id,false,{},!furniture(id));
         }else if(furniture(id)){
             Device part{id,true,constructionFace()};
             part.quarterTurn=constructionTurn;
@@ -3308,7 +3308,7 @@ void Game::drawSettings(float s){
 
 void Game::drawCommandWheel(float s){
     const float cx=fieldWidth*.5f,cy=fieldHeight*.5f;
-    constexpr std::array<const char*,6> labels={
+    const std::array<const char*,6> labels={
         constructionActive() && level<0 && homestead::basicFurniture(placement[selected])?"ROTATE":"INSPECT","INVENTORY","MAP","CRAFT","FLASHLIGHT","MATERIALS"
     };
     renderer.rect(cx-86*s,cy-18*s,172*s,36*s,{.07f,.08f,.17f,.95f});
@@ -3428,7 +3428,6 @@ namespace {
 void writeTerrainEdit(std::ostream& out,const Edit& edit){
     out<<edit.level<<" "<<edit.position.x<<" "<<edit.position.y<<" "<<edit.position.z<<" "<<edit.id;
     if(edit.surface)for(auto h:*edit.surface)out<<" "<<h;
-    if(edit.architectural)out<<" arch";
     out<<"\n";
 }
 bool readTerrainEdit(std::istream& entry,Edit& edit){
@@ -3511,7 +3510,10 @@ bool Game::save() const {
     for(int i=0;i<ItemLimit;i++)if(bag[i])out<<"bag "<<i<<" "<<bag[i]<<"\n";
     for(const auto& [tile,edits]:world.saveChunks()){
         out<<"chunk "<<tile.x<<" "<<tile.z<<"\n";
-        for(const auto& edit:edits){out<<"edit ";writeTerrainEdit(out,edit);}
+        for(const auto& edit:edits){
+            out<<"edit ";writeTerrainEdit(out,edit);
+            if(edit.architectural){out<<"arch ";writeTerrainEdit(out,edit);}
+        }
     }
     for(const auto& [cell,device]:devices)out<<"dev "<<cell.x<<" "<<cell.y<<" "<<cell.z<<" "
         <<device.id<<" "<<device.closed<<" "<<device.normal.x<<" "<<device.normal.y<<" "<<device.normal.z<<" "<<device.material<<" "<<device.energy<<" "
@@ -3666,12 +3668,13 @@ void Game::load(){
             int room,depth,id;Cell cell;
             if(entry>>room>>depth>>cell.x>>cell.y>>cell.z>>id && room>=0 && room<2 && depth>=0 && depth<micro::Count &&
                 micro::within(cell) && (terrainEditsAllowed(id) || furniture(id)))layer(room,depth).set(cell,id);
-        }else if(key=="tinyfine"){
+        }else if(key=="tinyfine" || key=="tinyarch"){
             int room,depth;
             Edit edit{};
             if(entry>>room>>depth && room>=0 && room<2 && depth>=0 && depth<micro::Count &&
-                readTerrainEdit(entry,edit) && edit.level>0 && edit.level<=FineDepth)
-                layer(room,depth).setDetail(edit.level,edit.position,edit.id,true,edit.surface);
+                readTerrainEdit(entry,edit) && edit.level>=(key=="tinyarch"?0:1) && edit.level<=FineDepth)
+                layer(room,depth).setDetail(edit.level,edit.position,edit.id,true,edit.surface,
+                    edit.architectural || key=="tinyarch");
         }else if(key=="hotbar"){
             int id;
             if(entry>>id){
@@ -3710,9 +3713,12 @@ void Game::load(){
         }else if(key=="bag") {
             int id;std::int64_t units;
             if(entry>>id>>units && id>0 && id<ItemLimit && units>=0 && units<std::int64_t(FullBlock)*1000000)bag[id]=(units/FullBlock)*FullBlock;
-        }else if(key=="edit") {
-            Edit edit;
-            if(readTerrainEdit(entry,edit))world.apply(edit);
+        }else if(key=="edit" || key=="arch") {
+            Edit edit{};
+            if(readTerrainEdit(entry,edit)){
+                edit.architectural=edit.architectural || key=="arch";
+                world.apply(edit);
+            }
         }else if(key=="dev"){
             Cell c,n;int id,closed;
             if(entry>>c.x>>c.y>>c.z>>id>>closed>>n.x>>n.y>>n.z &&
@@ -5887,9 +5893,15 @@ void Game::saveMicro(std::ostream& out) const {
         for(const auto& [pos,id]:nests[group][depth]->edits)
             out<<"tiny "<<group<<" "<<depth<<" "<<pos.x<<" "<<pos.y<<" "<<pos.z<<" "<<id<<"\n";
         for(const auto& [chunk,edits]:nests[group][depth]->blocks().saveChunks()){
-            for(const auto& edit:edits)if(edit.level>0){
-                out<<"tinyfine "<<group<<" "<<depth<<" ";
-                writeTerrainEdit(out,edit);
+            for(const auto& edit:edits){
+                if(edit.level>0){
+                    out<<"tinyfine "<<group<<" "<<depth<<" ";
+                    writeTerrainEdit(out,edit);
+                }
+                if(edit.architectural){
+                    out<<"tinyarch "<<group<<" "<<depth<<" ";
+                    writeTerrainEdit(out,edit);
+                }
             }
         }
     }
