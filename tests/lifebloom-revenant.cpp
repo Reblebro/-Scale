@@ -39,9 +39,9 @@ int main(){
     std::cout<<"PASS: 10000 wave numbers, preparation, reward replay, save validation and bounded escalation\n";
 #ifndef REVENANT_LEDGER_ONLY
     int tested=0;
-    for(int family=0;family<2;++family)for(int depth=0;depth<micro::Count;++depth){
+    for(bool modern:{false,true})for(int family=0;family<2;++family)for(int depth=0;depth<micro::Count;++depth){
         if(depth==expedition::Village)continue;
-        micro::Area area(family,depth);
+        micro::Area area(family,depth,modern?std::optional<std::uint64_t>{62108432}:std::nullopt,modern);
         expedition::Wildlife wildlife;
         wildlife.wave.enable(false);
         wildlife.prepare(area);
