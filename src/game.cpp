@@ -996,21 +996,23 @@ void Game::key(int key) {
             if(key==G)settingsPage=3;
             if(key==M)tuxedoKittenMeow();
             if(key==Enter){
-                if(settingsRow==7)settingsPage=2;
-                else if(settingsRow==8)settingsPage=3;
-                else if(settingsRow==9)tuxedoKittenMeow();
+                if(settingsRow==9)settingsPage=2;
+                else if(settingsRow==10)settingsPage=3;
+                else if(settingsRow==11)tuxedoKittenMeow();
             }
             if(key==Up)settingsRow=std::max(0,settingsRow-1);
-            if(key==Down)settingsRow=std::min(9,settingsRow+1);
+            if(key==Down)settingsRow=std::min(11,settingsRow+1);
             if(key==Left || key==Right){
                 const int dir=key==Right?1:-1;
                 if(settingsRow==0)sensitivity=std::clamp(sensitivity+dir*.1,.4,2.6);
                 else if(settingsRow==1)joystickSensitivity=std::clamp(joystickSensitivity+dir*.1,.35,3.);
                 else if(settingsRow==2)renderer.renderScale(std::clamp(renderer.renderScale()+dir*5,25,200));
-                else if(settingsRow==3)gyroAimEnabled=dir>0;
+                else if(settingsRow==3)gyroAimMode=std::clamp(gyroAimMode+dir,0,2);
                 else if(settingsRow==4)gyroAimSensitivity=std::clamp(gyroAimSensitivity+dir*.1,.2,3.);
                 else if(settingsRow==5)gyroInspectEnabled=dir>0;
                 else if(settingsRow==6)gyroInspectSensitivity=std::clamp(gyroInspectSensitivity+dir*.1,.2,3.);
+                else if(settingsRow==7)gyroInvertYaw=dir>0;
+                else if(settingsRow==8)gyroInvertPitch=dir>0;
             }
         }else if(settingsPage==3){
             if(key==Up)graphicsRow=graphicsui::step(graphicsRow,-1);
@@ -2869,13 +2871,13 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         return;
     }
     if(!settingsPage)return;
-    const float w=596*s,h=(settingsPage==1?468:550)*s;
+    const float w=596*s,h=(settingsPage==1?544:550)*s;
     const float x=(width-w)/2,y=(height-h)/2;
     if(settingsPage!=3 && hit(x+w-138*s,y+5*s,128*s,33*s)){key(platform::Escape);return;}
     if(settingsPage==1){
         const int action=menuui::hitSettingsHome(mouseX,mouseY,width,height);
         switch(action){
-            case 0:case 1:case 2:case 3:case 4:case 5:case 6:
+            case 0:case 1:case 2:case 3:case 4:case 5:case 6:case 7:case 8:
                 // Clicking the label should focus a setting, not silently
                 // decrease it. Only the visible arrow targets change values.
                 settingsRow=action;
@@ -2884,9 +2886,9 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
                 else if(mouseX>=x+(w-44*s) && mouseX<x+(w-17*s))
                     key(platform::Right);
                 break;
-            case 7:settingsRow=7;key(platform::Enter);break;
-            case 8:settingsRow=8;key(platform::G);break;
-            case 9:settingsRow=9;tuxedoKittenMeow();break;
+            case 9:settingsRow=9;key(platform::Enter);break;
+            case 10:settingsRow=10;key(platform::G);break;
+            case 11:settingsRow=11;tuxedoKittenMeow();break;
         }
         return;
     }
@@ -2948,7 +2950,7 @@ void Game::menuScroll(int steps){
 
 void Game::drawSettings(float s){
     const auto dash=graphicsui::frame(fieldWidth,fieldHeight);
-    const float w=(settingsPage==3?dash.w:596*s),h=(settingsPage==3?dash.h:(settingsPage==1?468:550)*s),
+    const float w=(settingsPage==3?dash.w:596*s),h=(settingsPage==3?dash.h:(settingsPage==1?544:550)*s),
         x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
     const std::string heading=settingsPage==1?"Settings":settingsPage==3?"Graphics":
         controlTab==0?"Controls: "+std::string(input::category(input::actions[bindingRow].first)):
@@ -3041,27 +3043,29 @@ void Game::drawSettings(float s){
         return;
     }
     if(settingsPage==1){
-        const std::array<std::string,7> settingsLabels={
+        const std::array<std::string,9> settingsLabels={
             "Mouse sensitivity","Joystick sensitivity","3D resolution",
-            "Gyro aim (ADS only)","Gyro aim sensitivity",
-            "Gyro inspection  ","Gyro inspection speed"
+            "Gyro aim mode","Gyro aim sensitivity",
+            "Gyro inspection  ","Gyro inspection speed","Gyro invert yaw","Gyro invert pitch"
         };
-        const std::array<std::string,7> values={
+        const std::array<std::string,9> values={
             number(sensitivity*100,0)+"%",number(joystickSensitivity*100,0)+"%",
             std::to_string(renderer.renderScale())+"%",
-            gyroAimEnabled?"ON":"OFF",number(gyroAimSensitivity*100,0)+"%",
-            gyroInspectEnabled?"ON":"OFF",number(gyroInspectSensitivity*100,0)+"%"
+            gyroAimMode==0?"OFF":gyroAimMode==1?"ADS":"ALWAYS",number(gyroAimSensitivity*100,0)+"%",
+            gyroInspectEnabled?"ON":"OFF",number(gyroInspectSensitivity*100,0)+"%",
+            gyroInvertYaw?"ON":"OFF",gyroInvertPitch?"ON":"OFF"
         };
-        const std::array<float,7> meter={
+        const std::array<float,9> meter={
             float(std::clamp((sensitivity-.4)/2.2,0.,1.)),
             float(std::clamp((joystickSensitivity-.35)/2.65,0.,1.)),
             float(std::clamp((renderer.renderScale()-25)/175.,0.,1.)),
-            gyroAimEnabled?1.f:0.f,
+            float(gyroAimMode)*.5f,
             float(std::clamp((gyroAimSensitivity-.2)/2.8,0.,1.)),
             gyroInspectEnabled?1.f:0.f,
-            float(std::clamp((gyroInspectSensitivity-.2)/2.8,0.,1.))
+            float(std::clamp((gyroInspectSensitivity-.2)/2.8,0.,1.)),
+            gyroInvertYaw?1.f:0.f,gyroInvertPitch?1.f:0.f
         };
-        for(int i=0;i<7;++i){
+        for(int i=0;i<9;++i){
             const bool selected=settingsRow==i;
             const float top=y+(52+i*38)*s;
             const float lift=liftedTextY(selected,s);
@@ -3085,18 +3089,18 @@ void Game::drawSettings(float s){
             "Controls & Button Mapping      ENTER","Graphics                              G",
             "TUXEDO KITTEN    [ MEOW ]    M"
         };
-        for(int i=7;i<10;++i){
+        for(int i=9;i<12;++i){
             const bool selected=settingsRow==i;
-            const float top=y+(325+(i-7)*39-(i==9?1:0))*s;
+            const float top=y+(401+(i-9)*39-(i==11?1:0))*s;
             raisedMenuButton(renderer,x+17*s,top,w-34*s,34*s,s,selected);
             renderer.text(x+29*s,top+7*s+liftedTextY(selected,s),
-                          settingsButtons[i-7],selected?creamInk:menuInk,
-                          i==9?.82f*s:.90f*s);
+                          settingsButtons[i-9],selected?creamInk:menuInk,
+                          i==11?.82f*s:.90f*s);
         }
-        renderer.text(x+25*s,y+446*s,
+        renderer.text(x+25*s,y+522*s,
             std::string(touchSurfaceConnected?"Touchpad: FOUND":"Touchpad: NOT DETECTED")+
             "   |   "+(gyroSensorSampling?"Gyro: SAMPLING":
-                     gyroSensorConnected?"Gyro: FOUND":"Gyro: NOT DETECTED"),
+                     gyroSensorConnected?"Gyro: WAITING FOR DATA":"Gyro: UNAVAILABLE"),
             menuMuted,.70f*s);
         return;
     }
@@ -3338,8 +3342,9 @@ bool Game::save() const {
         out<<"northfollow "<<northHome->x<<" "<<northHome->y<<" "<<northHome->z<<" "<<northFeet.x<<" "<<northFeet.y<<" "<<northFeet.z<<" "<<northHeading<<"\n";
     out<<"look "<<sensitivity<<"\n";
     out<<"joysticklook "<<joystickSensitivity<<"\n";
-    out<<"gyrocontrols "<<gyroAimEnabled<<" "<<gyroAimSensitivity<<" "
-        <<gyroInspectEnabled<<" "<<gyroInspectSensitivity<<"\n";
+    out<<"gyrocontrols "<<gyroAimMode<<" "<<gyroAimSensitivity<<" "
+        <<gyroInspectEnabled<<" "<<gyroInspectSensitivity<<" "
+        <<gyroInvertYaw<<" "<<gyroInvertPitch<<"\n";
     out<<"hotbar "<<int(placement[selected])<<"\n";
     out<<"rig "<<generator.rpm<<" "<<generator.turns<<" "<<generator.field<<" "<<generator.test<<"\n";
     for(int i=0;i<ItemLimit;i++)if(bag[i])out<<"bag "<<i<<" "<<bag[i]<<"\n";
@@ -3521,7 +3526,14 @@ void Game::load(){
             int aim,inspect;double gain,inspectGain;
             if(entry>>aim>>gain>>inspect>>inspectGain && std::isfinite(gain) &&
                std::isfinite(inspectGain)){
-                gyroAimEnabled=aim!=0;
+                // The four-field legacy record defaulted to off even on
+                // capable hardware. Migrate it once to ADS; new explicit
+                // off and inversion choices round-trip in the six-field record.
+                int invertYaw=0,invertPitch=0;
+                if(entry>>invertYaw>>invertPitch){
+                    gyroAimMode=std::clamp(aim,0,2);
+                    gyroInvertYaw=invertYaw!=0;gyroInvertPitch=invertPitch!=0;
+                }else gyroAimMode=1;
                 gyroInspectEnabled=inspect!=0;
                 gyroAimSensitivity=std::clamp(gain,.2,3.);
                 gyroInspectSensitivity=std::clamp(inspectGain,.2,3.);

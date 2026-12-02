@@ -647,6 +647,7 @@ int main(int argc,char* argv[]) {
         gamepad::MenuNavigator menuNavigation;
         input::SprintLatch sprint;
         gamepad::GyroMotion gyroMotion;
+        int gyroContext=0;
         double viewHeldSeconds=0;
         bool viewWasDown=false,viewOpenedWheel=false,viewArmed=false;
         bool running=true,captured=false,fullscreen=window.fullscreen;
@@ -700,6 +701,7 @@ int main(int argc,char* argv[]) {
                     controller.reconnect();break;
                 case ControllerTouchpadDown:case ControllerTouchpadMotion:case ControllerTouchpadUp:
                     controller.touchEvent(event.ctouchpad);break;
+                case ControllerSensorUpdate:controller.sensorEvent(event.csensor);break;
                 case ControllerButtonDown:case ControllerButtonUp:
                     controller.buttonEvent(event.cbutton);break;
                 case platform::Window:
@@ -834,7 +836,7 @@ int main(int argc,char* argv[]) {
                 game->setGamepadConnected(controller.connected());
                 game->setTouchpadAvailable(controller.hasTouchSurface());
                 const auto& gyro=controller.gyroSample();
-                game->setGyroStatus(gyro.available,gyro.valid);
+                game->setGyroStatus(gyro.available,gyro.streaming);
                 game->setNorthTouchCursor(controller.touchDown(),controller.touchX(),controller.touchY());
                 // An SDL gesture can move and release entirely within one
                 // frame. Apply its FINAL direction, including the cancel zone,
@@ -1044,17 +1046,26 @@ int main(int argc,char* argv[]) {
                     if(x!=0 || y!=0)game->look(x*dt*740,y*dt*650,true);
                 }
                 const auto& gyro=controller.gyroSample();
-                if(focused && gyro.valid && game->inspectingObject() &&
-                   game->gyroInspectionAllowed()){
-                    const auto d=gyroMotion.step(gyro.radiansPerSecond,dt,
-                        game->gyroInspectGain(),true);
-                    game->rotateInspection(d.yaw,d.pitch);
-                }else if(focused && captured && gyro.valid && controls.aim &&
-                         game->gyroAimAllowed()){
-                    const auto d=gyroMotion.step(gyro.radiansPerSecond,dt,
-                        game->gyroAimGain(),true);
-                    game->applyGyroAim(d.yaw,d.pitch);
-                }else gyroMotion.reset();
+                const int nextGyroContext=focused && gyro.streaming?
+                    (game->gyroInspectionAllowed()?2:
+                     captured && game->gyroAimActive(controls.aim)?1:0):0;
+                if(!gyro.streaming || !focused)gyroMotion.reset();
+                // Events collected before a context transition cannot rotate
+                // the newly opened view. The next batch belongs to that view.
+                if(gyro.streaming && focused && nextGyroContext==gyroContext){
+                    for(const auto& sample:controller.gyroTrace().samples()){
+                        if(nextGyroContext==0){
+                            gyroMotion.observe(sample.rates,sample.seconds);
+                            continue;
+                        }
+                        const auto d=gyroMotion.step(sample.rates,sample.seconds,
+                            nextGyroContext==1?game->gyroAimGain():game->gyroInspectGain(),true,
+                            game->gyroYawInverted(),game->gyroPitchInverted());
+                        if(nextGyroContext==1)game->applyGyroAim(d.yaw,d.pitch);
+                        else game->rotateInspection(d.yaw,d.pitch);
+                    }
+                }
+                gyroContext=nextGyroContext;
                 // Resolve all look sources before any edge-triggered world action.
                 if(captured){
                     if(padFireEdge)game->button(1);

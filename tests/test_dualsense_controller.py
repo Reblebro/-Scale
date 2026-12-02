@@ -21,7 +21,7 @@ class DualSenseTests(unittest.TestCase):
         self.assertIn("sampleGyro(focused);",pad)
         self.assertIn("gyroReading.radiansPerSecond",pad)
         self.assertIn("const auto& gyro=controller.gyroSample();",main)
-        self.assertIn("game->setGyroStatus(gyro.available,gyro.valid);",main)
+        self.assertIn("game->setGyroStatus(gyro.available,gyro.streaming);",main)
         self.assertIn("Gyro: SAMPLING",game)
         self.assertNotIn("controller.gyroSample().radiansPerSecond",main)
         self.assertNotIn("game->look(gyro",main)

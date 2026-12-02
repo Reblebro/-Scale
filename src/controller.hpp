@@ -2,6 +2,8 @@
 
 #include "platform.hpp"
 #include "gamepad-bindings.hpp"
+#include "gyro-controls.hpp"
+#include <chrono>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -47,21 +49,28 @@ public:
     enum class Swipe { None, Day, Night, PreviousMaterial, NextMaterial, Map, Flashlight };
     // Raw sensor capability only. No gameplay/menu action consumes these rates.
     struct GyroSample {
-        bool available=false,enabled=false,valid=false;
+        bool available=false,enabled=false,valid=false,streaming=false;
         // Angular rates: X=pitch, Y=yaw, Z=roll (radians per second).
         std::array<float,3> radiansPerSecond{};
     };
 private:
     Swipe gesture=Swipe::None;
     GyroSample gyroReading{};
+    gamepad::GyroStream gyroStream;
+    bool hardwareTimestamp=false,receivedGyroEvent=false;
+    std::chrono::steady_clock::time_point lastGyroEvent{};
+    void clearGyroTrace(){
+        gyroStream.reset();receivedGyroEvent=false;gyroReading.streaming=false;
+    }
     void disableGyro(){
         if(pad && gyroReading.enabled)
             SDL_GameControllerSetSensorEnabled(pad,platform::SensorGyro,0);
         gyroReading.enabled=gyroReading.valid=false;
+        clearGyroTrace();
         gyroReading.radiansPerSecond.fill(0.f);
     }
     void discoverGyro(){
-        gyroReading={};
+        gyroReading={};clearGyroTrace();
         if(pad && SDL_GameControllerGetAttached(pad))
             gyroReading.available=SDL_GameControllerHasSensor(pad,platform::SensorGyro)!=0;
     }
@@ -73,7 +82,7 @@ private:
         }
         if(!gyroReading.enabled){
             if(SDL_GameControllerSetSensorEnabled(pad,platform::SensorGyro,1)!=0){
-                gyroReading.valid=false;
+                gyroReading.valid=false;clearGyroTrace();
                 gyroReading.radiansPerSecond.fill(0.f);
                 return;
             }
@@ -84,12 +93,25 @@ private:
             std::all_of(std::begin(rates),std::end(rates),[](float v){return std::isfinite(v);});
         gyroReading.valid=good;
         if(good)gyroReading.radiansPerSecond={rates[0],rates[1],rates[2]};
-        else gyroReading.radiansPerSecond.fill(0.f);
+        else {gyroReading.radiansPerSecond.fill(0.f);clearGyroTrace();}
+        gyroReading.streaming=good && receivedGyroEvent &&
+            std::chrono::steady_clock::now()-lastGyroEvent<std::chrono::milliseconds(150);
+        if(!gyroReading.streaming && receivedGyroEvent)clearGyroTrace();
     }
-    SDL_GameController* open(){
-        for(int i=0;i<SDL_NumJoysticks();++i)
-            if(SDL_IsGameController(i))if(auto* result=SDL_GameControllerOpen(i))return result;
-        return nullptr;
+    SDL_GameController* open(bool requireGyro=false){
+        SDL_GameController* fallback=nullptr;
+        for(int i=0;i<SDL_NumJoysticks();++i){
+            if(!SDL_IsGameController(i))continue;
+            auto* candidate=SDL_GameControllerOpen(i);
+            if(!candidate)continue;
+            if(SDL_GameControllerHasSensor(candidate,platform::SensorGyro)){
+                if(fallback)SDL_GameControllerClose(fallback);
+                return candidate;
+            }
+            if(!requireGyro && !fallback)fallback=candidate;
+            else SDL_GameControllerClose(candidate);
+        }
+        return fallback;
     }
     void resetTouch(bool block){
         mode=Mode::Idle;dualMode=DualMode::Undecided;
@@ -191,7 +213,16 @@ private:
         return joystick && SDL_JoystickInstanceID(joystick)==which;
     }
 public:
-    Controller(){if(SDL_InitSubSystem(0x2000)==0)pad=open();discoverGyro();}
+    Controller(){
+        // SDL2's enhanced reports expose motion sensors on Bluetooth PS pads.
+        // Default-priority hints still respect a user's environment override.
+        SDL_SetHint("SDL_JOYSTICK_HIDAPI_PS4_RUMBLE","1");
+        SDL_SetHint("SDL_JOYSTICK_HIDAPI_PS5_RUMBLE","1");
+        SDL_version version{};SDL_GetVersion(&version);
+        hardwareTimestamp=version.major==2 && version.minor>=26;
+        if(SDL_InitSubSystem(0x2000)==0)pad=open();
+        discoverGyro();
+    }
     ~Controller(){disableGyro();if(pad)SDL_GameControllerClose(pad);}
     Controller(const Controller&)=delete;
     Controller& operator=(const Controller&)=delete;
@@ -212,11 +243,16 @@ public:
                 disableGyro();
                 gyroReading.available=available;
             }
-            return;
+            if(available)return;
+            auto* candidate=open(true);
+            if(!candidate)return;
+            disableGyro();SDL_GameControllerClose(pad);pad=candidate;
+        }else{
+            disableGyro();
+            if(pad)SDL_GameControllerClose(pad);
+            pad=open();
         }
-        disableGyro();
-        if(pad)SDL_GameControllerClose(pad);
-        pad=open();discoverGyro();previous.fill(false);current.fill(false);
+        discoverGyro();previous.fill(false);current.fill(false);
         rawPrevious.fill(false);rawCurrent.fill(false);
         captureActive=captureNeutral=false;
         blockedGameplay.fill(false);resetTouch(true);
@@ -234,10 +270,19 @@ public:
     // Begin before SDL_PollEvent() so even a complete down/move/up in one
     // rendered frame survives as one gesture instead of vanishing on release.
     void beginFrame(){
+        gyroStream.beginFrame();
         frameStarted=true;gesture=Swipe::None;scrubEvent=0;clickEvent=false;
         commandStarted=commandReleased=false;
         sawTouchEvent=false;sawButtonRelease=false;
     }
+    void sensorEvent(const SDL_ControllerSensorEvent& event){
+        if(!gyroReading.enabled || event.sensor!=platform::SensorGyro || !ownsEvent(event.which))return;
+        if(gyroStream.push({event.data[0],event.data[1],event.data[2]},event.timestamp,
+                          hardwareTimestamp?event.timestamp_us:0)){
+            receivedGyroEvent=true;lastGyroEvent=std::chrono::steady_clock::now();
+        }else clearGyroTrace();
+    }
+    const gamepad::GyroStream& gyroTrace() const{return gyroStream;}
     void touchEvent(const SDL_ControllerTouchpadEvent& event){
         if(!ownsEvent(event.which) || event.touchpad!=0 ||
            event.finger<0 || event.finger>=int(streamedFingers.size()))return;
@@ -268,7 +313,7 @@ public:
         frameStarted=false;
         previous=current;current.fill(false);
         rawPrevious=rawCurrent;rawCurrent.fill(false);
-        // Passive sensor capture, independent of and unused by gameplay actions.
+        // Poll capability and health; only timestamped sensor events drive aiming.
         sampleGyro(focused);
         if(!pad || !focused || !SDL_GameControllerGetAttached(pad)){
             resetTouch(true);scope=Scope::None;

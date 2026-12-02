@@ -7,15 +7,15 @@ ROOT=Path(__file__).resolve().parents[1]
 class ControllerSettingsNavigation(unittest.TestCase):
     def test_all_settings_actions_are_reachable(self):
         game=(ROOT/"src/game.cpp").read_text()
-        self.assertIn("settingsRow=std::min(9,settingsRow+1);",game)
-        self.assertIn("if(settingsRow==7)settingsPage=2;",game)
-        self.assertIn("else if(settingsRow==8)settingsPage=3;",game)
-        self.assertIn("else if(settingsRow==9)tuxedoKittenMeow();",game)
+        self.assertIn("settingsRow=std::min(11,settingsRow+1);",game)
+        self.assertIn("if(settingsRow==9)settingsPage=2;",game)
+        self.assertIn("else if(settingsRow==10)settingsPage=3;",game)
+        self.assertIn("else if(settingsRow==11)tuxedoKittenMeow();",game)
         self.assertNotIn("if(key==Enter || key==T)settingsPage=2;",game)
         # Mouse and gamepad must enter the same selected Settings action.
-        self.assertIn("case 7:settingsRow=7;key(platform::Enter);break;",game)
-        self.assertIn("case 8:settingsRow=8;key(platform::G);break;",game)
-        self.assertIn("case 9:settingsRow=9;tuxedoKittenMeow();break;",game)
+        self.assertIn("case 9:settingsRow=9;key(platform::Enter);break;",game)
+        self.assertIn("case 10:settingsRow=10;key(platform::G);break;",game)
+        self.assertIn("case 11:settingsRow=11;tuxedoKittenMeow();break;",game)
 
     def test_gamepad_must_not_assign_keyboard_bindings(self):
         main=(ROOT/"src/main.cpp").read_text()

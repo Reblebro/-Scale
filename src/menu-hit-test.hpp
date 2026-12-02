@@ -61,13 +61,13 @@ inline Rect homeDesktop(int width,int height){
     return {baseX+51*s,baseY+657*s,144*s,36*s};
 }
 inline int hitSettingsHome(float x,float y,int width,int height){
-    const float s=scale(width,height),w=596*s,h=468*s;
+    const float s=scale(width,height),w=596*s,h=544*s;
     const float left=(width-w)/2,top=(height-h)/2;
-    for(int i=0;i<7;++i)
+    for(int i=0;i<9;++i)
         if(Rect{left+17*s,top+(52+38*i)*s,w-34*s,36*s}.contains(x,y))return i;
-    if(Rect{left+17*s,top+325*s,w-34*s,34*s}.contains(x,y))return 7; // keybinds
-    if(Rect{left+17*s,top+364*s,w-34*s,34*s}.contains(x,y))return 8; // graphics
-    if(Rect{left+17*s,top+402*s,w-34*s,34*s}.contains(x,y))return 9; // kitten
+    if(Rect{left+17*s,top+401*s,w-34*s,34*s}.contains(x,y))return 9; // keybinds
+    if(Rect{left+17*s,top+440*s,w-34*s,34*s}.contains(x,y))return 10; // graphics
+    if(Rect{left+17*s,top+478*s,w-34*s,34*s}.contains(x,y))return 11; // kitten
     return -1;
 }
 } // namespace menuui
