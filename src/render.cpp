@@ -1,4 +1,6 @@
 #include "render.hpp"
+#include "terrain-normals.hpp"
+#include "horizon-performance.hpp"
 #include "platform.hpp"
 #include "world.hpp"
 #include "natural-world.hpp"
@@ -1374,28 +1376,14 @@ void Mesh::clear() {
     indexBuffer=buffer=vao=0;vertices=0;localSphere={};
 }
 void Mesh::uploadTerrain(Geometry& data){
-    // Clipped shovel patches and adjoining materials have separate triangles.
-    // Average the shading at coincident positions while keeping the actual
-    // intersection planes used by mining and collision unchanged.
-    struct NormalSum {Vec sum;};
-    std::unordered_map<Cell,NormalSum,CellHash> normals;
-    const auto key=[](const Vertex& v){
-        return Cell{int(std::lround(v.x*1048576.0)),int(std::lround(v.y*1048576.0)),
-                    int(std::lround(v.z*1048576.0))};
-    };
-    for(std::size_t i=0;i<data.points.size();i+=3){
-        const auto& a=data.points[i];const auto& b=data.points[i+1];const auto& c=data.points[i+2];
-        const Vec face=cross(Vec{b.x-a.x,b.y-a.y,b.z-a.z},Vec{c.x-a.x,c.y-a.y,c.z-a.z});
-        for(int j=0;j<3;j++)normals[key(data.points[i+j])].sum+=face;
+    {
+        horizon::Scope timing(horizon::TerrainNormals);
+        horizon::smoothTerrainNormals(data.points);
     }
-    for(auto& v:data.points){
-        const Vec face{v.nx,v.ny,v.nz};
-        const Vec average=unit(normals[key(v)].sum);
-        if(dot(average,face)<=0)continue;
-        const auto normal=unit(average*0.86+face*0.14);
-        v.nx=normal.x;v.ny=normal.y;v.nz=normal.z;
+    {
+        horizon::Scope timing(horizon::TerrainUpload);
+        upload(data);
     }
-    upload(data);
     terrainSurface=true;
 }
 void Mesh::upload(const Geometry& data,bool stream) {
@@ -2022,6 +2010,27 @@ void Renderer::configureField(unsigned shader){
 void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const Cut* cut,float emissive,
                     float cellGrid,float lodBias,bool insideCut,double pitch,double gait){
     if(!mesh.vertices)return;
+    if(cut && mesh.localSphere.valid){
+        const auto sphere=viewvisibility::placed(mesh.localSphere,origin,scale,angle,pitch,gait);
+        // The shader only discards fragments; it never relocates vertices.
+        // Include floating-point transform error and owner-normal inset in
+        // the enclosing sphere. Intersecting/uncertain meshes keep clipping.
+        const double error=32*std::numeric_limits<float>::epsilon()*
+            (length(origin-view.camera)+std::abs(scale)*
+             (length(mesh.localSphere.center)+mesh.localSphere.radius+std::abs(gait)));
+        const auto relation=viewvisibility::cutRelation(sphere,cut->lo,cut->hi,
+            std::abs(cut->ownerInset)+error);
+        if((insideCut && relation==viewvisibility::CutRelation::Outside) ||
+           (!insideCut && relation==viewvisibility::CutRelation::Inside)){
+            if(horizon::profile.enabled)++horizon::profile.cutDrawRejected;
+            return;
+        }
+        if((insideCut && relation==viewvisibility::CutRelation::Inside) ||
+           (!insideCut && relation==viewvisibility::CutRelation::Outside)){
+            cut=nullptr;
+            if(horizon::profile.enabled)++horizon::profile.cutShaderElided;
+        }
+    }
     // This only suppresses an off-camera draw. GPU buffers, gameplay, and
     // the separate canopy/creature shadow passes remain unchanged.
     if(!cut && width_>0 && height_>0 && mesh.localSphere.valid &&
