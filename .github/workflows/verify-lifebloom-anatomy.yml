@@ -1,0 +1,49 @@
+name: Lifebloom Anatomy native rig acceptance
+on:
+  push:
+    branches: [lifebloom/worker-8-anatomy]
+    paths: ['src/contact-rig.cpp', 'tests/witness-anatomy-smoke.cpp', '.github/workflows/verify-lifebloom-anatomy.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Compare baseline and candidate rig
+        run: |
+          set -euo pipefail
+          git show 788d7a495d6ecd63c0ff0a3b75289f78822ee689:src/contact-rig.cpp > /tmp/baseline.cpp
+          c++ -std=c++20 -O2 -Isrc tests/witness-anatomy-smoke.cpp /tmp/baseline.cpp -o /tmp/baseline
+          set +e
+          /tmp/baseline | tee baseline.txt
+          baseline_rc=${PIPESTATUS[0]}
+          set -e
+          echo "baseline_exit=$baseline_rc" | tee -a baseline.txt
+          for test in witness-anatomy-smoke witness-crawl-smoke witness-self-clearance-smoke; do
+            c++ -std=c++20 -O2 -Isrc "tests/$test.cpp" src/contact-rig.cpp -o "/tmp/$test"
+            "/tmp/$test" | tee "$test.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: anatomy-linux-results
+          path: '*.txt'
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native MSVC contact solver
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          for %%T in (witness-anatomy-smoke witness-crawl-smoke witness-self-clearance-smoke) do (
+            cl /nologo /EHsc /std:c++20 /O2 /I src tests\%%T.cpp src\contact-rig.cpp /Fe:%%T.exe || exit /b 1
+            %%T.exe || exit /b 1
+          )
