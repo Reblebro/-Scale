@@ -94,6 +94,11 @@ class World {
     std::unordered_map<Cell,TerrainTile,CellHash> tiles;
     std::unordered_map<Cell,std::unique_ptr<Node>,CellHash> modified;
     std::vector<Edit> changes;
+    // Authored intent is separate from physical modifications (which also
+    // contain procedural architecture). Coordinates use their own tier.
+    std::array<std::unordered_set<Cell,CellHash>,FineDepth+1> playerExact,playerSubtree;
+    void rememberEdit(const Edit& edit);
+    MatterVolume applyIntent(Edit edit,bool record,bool replay);
     std::unordered_set<Cell,CellHash> disturbed;
     std::unordered_map<Cell,TerrainRoof,CellHash> localRoofs;
     std::unordered_map<Cell,std::uint64_t,CellHash> changedTiles,changedTreeTiles,changedRoots;
@@ -141,7 +146,12 @@ public:
     void clearEdits();
     Sample sample(int level,Cell pos) const;
     Composition composition(int level,Cell pos) const;
+    // Non-recorded writes are procedural and cannot overlap player intent.
     MatterVolume apply(Edit edit,bool record=true);
+    // A saved explicit edit remains owned even if its material currently
+    // matches the base, notably Air before a settlement is regenerated.
+    MatterVolume restore(Edit edit);
+    bool playerEditIntersects(int level,Cell pos) const;
     Partition partition(int level,Cell pos) const;
     BlockPattern pattern(Cell root) const;
     bool editedChildren(Cell root) const;

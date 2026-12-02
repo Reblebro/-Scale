@@ -642,7 +642,12 @@ MatterVolume World::write(Node& current,int layer,const Edit& edit,bool profile)
     return current.amount-previous;
 }
 
-void World::clearEdits() { disturbed.clear(); modified.clear(); changes.clear(); changedTiles.clear(); changedExactTiles.clear(); changedTreeTiles.clear(); changedRoots.clear(); changedRootLevels.clear(); revision_++; }
+void World::clearEdits() {
+    disturbed.clear(); modified.clear(); changes.clear();
+    for(auto& tier:playerExact)tier.clear();
+    for(auto& tier:playerSubtree)tier.clear();
+    changedTiles.clear(); changedExactTiles.clear(); changedTreeTiles.clear(); changedRoots.clear(); changedRootLevels.clear(); revision_++;
+}
 
 std::map<Cell,std::vector<Edit>> World::saveChunks() const {
     std::map<Cell,std::vector<Edit>> result;
@@ -720,18 +725,49 @@ std::uint64_t World::detailVersion(Bounds area,int level) const {
     return version;
 }
 
+void World::rememberEdit(const Edit& edit) {
+    changes.push_back(edit);
+    playerExact[edit.level].insert(edit.position);
+    Cell ancestor=edit.position;
+    for(int level=edit.level;level>=0;--level,ancestor=parent(ancestor))
+        playerSubtree[level].insert(ancestor);
+}
+
+bool World::playerEditIntersects(int level,Cell pos) const {
+    if(level<0 || level>FineDepth)return false;
+    if(!playerSubtree[0].contains(parent(pos,subdivisions(level))))return false;
+    // A generated ancestor may cover an owned descendant; a generated
+    // descendant may lie inside an owned ancestor. Unowned siblings stay free.
+    if(playerSubtree[level].contains(pos))return true;
+    for(int tier=level-1;tier>=0;--tier){
+        pos=parent(pos);
+        if(playerExact[tier].contains(pos))return true;
+    }
+    return false;
+}
+
 MatterVolume World::apply(Edit edit,bool record) {
+    return applyIntent(std::move(edit),record,false);
+}
+MatterVolume World::restore(Edit edit) {
+    return applyIntent(std::move(edit),true,true);
+}
+MatterVolume World::applyIntent(Edit edit,bool record,bool replay) {
     if (edit.level<0 || edit.level>FineDepth || edit.id<0 || edit.id>Bedrock) return 0;
     if(edit.surface && !sculptable(edit.id))return 0;
     const Cell root=parent(edit.position,subdivisions(edit.level));
     if (root.x < -2048 || root.x>=2048 || root.z < -2048 || root.z>=2048 || root.y<1 || root.y>=heightLimit()) return 0;
+    if(!record && playerEditIntersects(edit.level,edit.position))return 0;
     auto tile=parent(root,32);
     if(!generated)require(tile.x,tile.z);
     const auto before=sample(edit.level,edit.position);
     if(!edit.surface && edit.id==before.id && before.amount==(edit.id?volume(edit.level):0)){
         const auto existing=partition(edit.level,edit.position);
         if(!existing.divided && existing.material==edit.id && !leafRoof({edit.position,edit.level,edit.id}) &&
-           (!edit.architectural || architectural({edit.position,edit.level,edit.id})))return 0;
+           (!edit.architectural || architectural({edit.position,edit.level,edit.id}))){
+            if(replay)rememberEdit(edit);
+            return 0;
+        }
     }
     const auto priorPattern=edit.level>3?pattern(root):BlockPattern{};
     const bool leavesLivingMesh=edit.level>3 && uneditedTreeMaterial(root)!=Air;
@@ -750,7 +786,7 @@ MatterVolume World::apply(Edit edit,bool record) {
         }
     }
     const auto delta=write(*tree,0,edit,profiled);
-    if (record) changes.push_back(edit);
+    if (record) rememberEdit(edit);
     revision_++;
     changedRoots[root]=revision_;
     auto& tierVersions=changedRootLevels[root];

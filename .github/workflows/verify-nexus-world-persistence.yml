@@ -1,0 +1,21 @@
+name: Lifebloom Nexus world persistence API
+on:
+  push:
+    branches: [lifebloom/nexus-world-persistence]
+permissions:
+  contents: read
+jobs:
+  native-intent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native world intent and save replay fixture
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/world-player-intent-smoke.cpp src/world.cpp src/settlement.cpp -o /tmp/world-intent
+          /tmp/world-intent
+      - name: Compile actual campaign load integration
+        run: c++ -std=c++20 -pthread -fsyntax-only src/game.cpp

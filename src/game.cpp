@@ -3818,7 +3818,7 @@ void Game::load(){
             Edit edit{};
             if(readTerrainEdit(entry,edit)){
                 edit.architectural=edit.architectural || key=="arch";
-                world.apply(edit);
+                world.restore(edit);
             }
         }else if(key=="dev"){
             Cell c,n;int id,closed;
