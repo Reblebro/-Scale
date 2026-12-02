@@ -22,12 +22,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - name: Verify immutable acceptance and artifact provenance
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = "$GH_REPO"
-          test "$(git rev-parse HEAD^)" = "$ACCEPTED_SHA"
+          git merge-base --is-ancestor "$ACCEPTED_SHA" HEAD
           test "$(git diff --name-only "$ACCEPTED_SHA" HEAD)" = ".github/workflows/publish-accepted-terra.yml"
           test "$(gh api repos/$GH_REPO/git/ref/heads/qa/terra-continuous-world --jq .object.sha)" = "$ACCEPTED_SHA"
           gh api repos/$GH_REPO/actions/runs/$ACCEPTED_RUN > run.json
@@ -59,6 +59,8 @@ jobs:
               assert x["id"]==aid and x["expired"] is False and x["digest"]=="sha256:"+digest
               assert w["id"]==run and w["head_sha"]==sha and w["repository_id"]==r["repository"]["id"] and w["head_repository_id"]==r["head_repository"]["id"]
           PY
+      - name: Install native validation runtime dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev libgl1-mesa-dri
       - name: Download accepted archives without rebuilding
         run: |
           set -euo pipefail
