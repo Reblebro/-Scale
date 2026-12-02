@@ -275,7 +275,7 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
     }
     refreshGrid();
 }
-Game::~Game(){save();}
+Game::~Game(){resetWorldAudio();save();}
 double Game::body() const {return std::pow(0.25,zoom);}
 double Game::timeRate() const {
     if(level>=0)return std::pow(0.28,level+2+innerZoom);

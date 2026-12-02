@@ -1,0 +1,20 @@
+name: Lifebloom Resonance lifecycle and cost witness
+on:
+  push:
+    branches: [lifebloom/w7-audio-lifecycle-witness]
+permissions:
+  contents: read
+jobs:
+  mixer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native production mixer lifecycle and timing
+        run: |
+          c++ -std=c++20 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/resonance-mixer-smoke.cpp src/atmosphere.cpp -o /tmp/mixer
+          /tmp/mixer
+      - name: Check audio teardown integration
+        run: c++ -std=c++20 -pthread -fsyntax-only src/game.cpp src/game-expedition.cpp

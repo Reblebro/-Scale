@@ -1141,6 +1141,15 @@ void forestAudio(bool enabled,double gain,bool night){
     }
     forestMixer.fill();
 }
+void resetWorldAudio(){
+    // The mixer outlives Game instances. No source from a departed campaign
+    // may replay after the picker opens or another world is entered.
+    if(forestMixer.device)SDL_ClearQueuedAudio(forestMixer.device);
+    for(auto& clip:forestMixer.clips)clip.position=clip.data.size();
+    forestMixer.gain=forestMixer.target=forestMixer.wind=0;
+    forestMixer.voiceTime=10;forestMixer.voiceStrength=0;
+    forestMixer.voiceAmbient=false;forestMixer.dark=false;
+}
 void loadCreatureVoices(const std::filesystem::path& assets){
     constexpr std::array<const char*,4> names={"aurel","mira","lethan","sable"};
     for(int id=0;id<4;id++){
