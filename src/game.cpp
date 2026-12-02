@@ -5726,6 +5726,7 @@ void Game::verifyHorror(const std::filesystem::path& path){
     check(impact.impact==pulsefx::Impact::Witness,"Witness collision did not create its distinct visual impact");
     // Exercise the real gameplay impact entry point, not a second model of it.
     const auto stressMode=witness.horror.mode;
+    const double stressRage=witness.rage,stressCaution=witnessCaution;
     for(int event=0;event<1000000;++event){
         const int amount=event%4==0?85:event%4==1?185:event%4==2?24:2147483647;
         damageWitness(amount);
@@ -5735,6 +5736,8 @@ void Game::verifyHorror(const std::filesystem::path& path){
               std::isfinite(witnessCaution) && witnessCaution>=0 && witnessCaution<=1,
               "Witness impact response escaped bounded state");
     }
+    // Do not bias the following behavioral acceptance scenarios.
+    witness.rage=stressRage;witnessCaution=stressCaution;
     std::cout<<"Immortality: 1000000 gameplay impact events passed.\n";
 
     impact.age=.10;std::array<Light,8> lights{};flashLight(lights);
