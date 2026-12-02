@@ -62,7 +62,7 @@ inline void line(Geometry& g,Vec a,Vec b,double radius,Color color,int m=RifleGl
     g.tube(a,b,radius,m,color,6);
 }
 inline constexpr double Scale=.64,Forward=.72,Side=.49,Drop=.32,AimDrop=Scale*.316,HipTurn=.13;
-inline void build(Geometry& body,Geometry& optic,Geometry& glow,Geometry& lens){
+inline void build(Geometry& body,Geometry& optic,Geometry& glow,Geometry& lens,bool includeSuit=true){
     // Chunky dark receiver, silver-gray bevels and a stepped forward shroud.
     panel(body,{-.125,-.15,-.63},{.125,.105,.38},.035,graphite);
     panel(body,{-.135,-.17,-.47},{.135,-.075,.42},.025,dark);
@@ -162,6 +162,6 @@ inline void build(Geometry& body,Geometry& optic,Geometry& glow,Geometry& lens){
         glow.tube({s*.124,.242,-.105},{s*.127,.242,-.105},.006,RifleGlowTexture,amber,10);
     }
     glow.stone({0,centerY,-.224},.0026,RifleGlowTexture,amber,4,8);
-    techsuit::build(body);
+    if(includeSuit)techsuit::build(body);
 }
 }
