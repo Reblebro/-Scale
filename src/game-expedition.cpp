@@ -70,6 +70,14 @@ double Game::sweepField(Vec pos,double scale,int axis,double distance,double hei
 expedition::Wildlife& Game::wildlife(int set,int depth){
     auto& animals=fauna[set][depth];
     if(!animals)animals=std::make_unique<expedition::Wildlife>();
+    // The first access may be a shot or draw, before updateExpedition.
+    // Migrate a saved partial legacy encounter before prepare() can mutate
+    // its defeated mask. A fresh modern realm must start with intermission.
+    if(modernWorld && depth!=expedition::Village && !animals->wave.enabled){
+        animals->wave.enable(animals->defeated.any() && !animals->defeated.all());
+        if(!animals->wave.active && family==set && level==depth)
+            message("Survival waves: prepare for the first horde");
+    }
     animals->prepare(layer(set,depth));
     return *animals;
 }
@@ -93,10 +101,6 @@ void Game::updateExpedition(double dt){
     // original encounter behavior. Old partial clears retain their remaining foes.
     if(modernWorld && level!=expedition::Village){
         auto& wave=area.wave;
-        if(!wave.enabled){
-            wave.enable(area.defeated.any() && !area.defeated.all());
-            if(!wave.active){area.defeated.set();message("Survival waves: prepare for the first horde");}
-        }
         const int paid=progression.completedWave(family,level);
         const bool campaignComplete=paid==lifebloom::Progression::MaxWave;
         if(wave.active && area.defeated.all()){

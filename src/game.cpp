@@ -5022,10 +5022,16 @@ void Game::verifyModern(const std::filesystem::path& data){
             Game encounter(renderer,data,{},false,true);
             encounter.family=0;encounter.level=0;encounter.innerFeet=micro::Arrival;
             encounter.innerZoom=encounter.innerGoal=0;encounter.combatEnabled=true;
-            encounter.updateExpedition(0);
+            // A first render or weapon access must not populate legacy
+            // crawlers before the ordinary simulation update.
             auto& mobs=encounter.wildlife(0,0);
+            double prematureContact=100;
             check(mobs.wave.enabled && !mobs.wave.active && mobs.defeated.all() &&
-                  mobs.wave.wait==8.0,"new realm has peaceful preparation");
+                  mobs.wave.wait==8.0 &&
+                  !mobs.hit(micro::Arrival,{0,0,1},100,prematureContact,85),
+                  "first realm access cannot expose or hit enemies before preparation");
+            encounter.updateExpedition(0);
+            check(mobs.wave.wait==8.0 && !mobs.wave.active,"zero-time update keeps preparation");
             encounter.updateExpedition(7);
             check(!mobs.wave.active && mobs.wave.wait==1.0,"preparation does not spawn early");
             encounter.updateExpedition(1);
@@ -5039,6 +5045,10 @@ void Game::verifyModern(const std::filesystem::path& data){
             check(mobs.hit(center-Vec{0,0,.1},{0,0,1},.2,contact,15) &&
                   mobs.enemies[target].health==45 && mobs.wave.kills==0,"nonlethal hit before interruption");
             savedPosition=mobs.enemies[target].feet;
+            // Encode a pre-wave partial encounter in another realm using
+            // the historical fauna-only save record; no wave record exists.
+            encounter.fauna[1][1]=std::make_unique<expedition::Wildlife>();
+            encounter.fauna[1][1]->defeated.set(0);
             persist(encounter);
         }
         {
@@ -5046,6 +5056,10 @@ void Game::verifyModern(const std::filesystem::path& data){
             check(encounter.saveFile==wavePath,"active encounter is readable");
             encounter.readOnly();encounter.combatEnabled=true;
             check(encounter.family==0 && encounter.level==0,"active realm survives restart");
+            auto& historical=encounter.wildlife(1,1);
+            check(historical.wave.enabled && historical.wave.active && historical.wave.number==1 &&
+                  historical.wave.anchorX==-1 && historical.defeated[0] && !historical.defeated.all(),
+                  "historical partial fauna migrates without resurrecting defeated slot");
             auto& mobs=encounter.wildlife(0,0);
             check(mobs.wave.active && mobs.wave.number==1 && !mobs.defeated[target] &&
                   mobs.enemies[target].health==45 && length(mobs.enemies[target].feet-savedPosition)<1e-7,
