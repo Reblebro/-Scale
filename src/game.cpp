@@ -2601,6 +2601,16 @@ void Game::drawHud(){
     const double heightMeters=level>=0?micro::details(level).cellMeters*innerSize():body();
     renderer.text(px,py,meters(hullHeight()*heightMeters)+" tall",creamInk,0.88f*s);
     if(level>=0)renderer.text(px,py+26*s,micro::details(level).name,soft,0.78f*s);
+    if(modernWorld && level>=0 && level!=expedition::Village && fauna[family][level]){
+        const auto& encounter=*fauna[family][level];
+        const auto& w=encounter.wave;
+        if(w.enabled){
+            const std::string info="WAVE "+std::to_string(w.number)+(w.active?
+                "  |  "+std::to_string(expedition::Hostiles-encounter.defeated.count())+" remaining":
+                "  |  Prepare "+std::to_string(int(std::ceil(w.wait)))+"s");
+            renderer.text(px,py+50*s,info,amber,.74f*s);
+        }
+    }
     const float cx=width*0.5f,cy=height*0.5f;
     if(hurtCooldown>0.3){
         const Color damage{0.65f,0.03f,0.02f,float((hurtCooldown-0.3)*0.72)};
@@ -3474,6 +3484,14 @@ void Game::load(){
                 auto& encounter=fauna[set][depth];
                 if(!encounter)encounter=std::make_unique<expedition::Wildlife>();
                 encounter->missingElves=std::bitset<4>(bits);
+            }
+        }else if(key=="revenantwave"){
+            int set,depth,n,running,kills,x,z;double wait;
+            if(entry>>set>>depth>>n>>running>>kills>>wait>>x>>z && set>=0 && set<2 &&
+                depth>=0 && depth<micro::Count && depth!=expedition::Village){
+                auto& encounter=fauna[set][depth];
+                if(!encounter)encounter=std::make_unique<expedition::Wildlife>();
+                encounter->wave.restore(n,running,kills,wait,x,z,micro::Width,micro::Depth);
             }
         }else if(key=="fauna"){
             int set,depth;unsigned long bits;
@@ -5706,6 +5724,13 @@ void Game::drawMicro(){
 
 void Game::saveMicro(std::ostream& out) const {
     out<<"flight "<<flying<<"\n";
+    for(int set=0;set<2;++set)for(int depth=0;depth<micro::Count;++depth){
+        const auto& encounter=fauna[set][depth];
+        if(!encounter || !encounter->wave.enabled)continue;
+        const auto& w=encounter->wave;
+        out<<"revenantwave "<<set<<" "<<depth<<" "<<w.number<<" "<<w.active<<" "<<w.kills<<" "
+            <<w.wait<<" "<<w.anchorX<<" "<<w.anchorZ<<"\n";
+    }
     if(level>=0){
         out<<"micro "<<family<<" "<<level<<" "<<innerFeet.x<<" "<<innerFeet.y<<" "<<innerFeet.z<<" "
             <<yaw<<" "<<pitch<<" "<<innerZoom<<"\n";
