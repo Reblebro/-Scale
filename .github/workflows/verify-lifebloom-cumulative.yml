@@ -75,6 +75,7 @@ jobs:
           grep -F 'PASS: actual dead legacy campaign migrates' ../witness/play-test.txt
           grep -F 'PASS: Lifebloom native campaign progression migration and replay protection.' ../witness/play-test.txt
           grep -F 'PASS: native campaign explicit Air replay and procedural protection.' ../witness/play-test.txt
+          grep -F 'PASS: real campaign save/load retains explicit Air, same-tier and mixed-tier building intent during settlement regeneration.' ../witness/play-test.txt
       - name: Compare inherited full horror scenario against exact published Ascension
         run: |
           set -euo pipefail

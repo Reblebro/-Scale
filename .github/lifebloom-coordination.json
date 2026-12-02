@@ -17,7 +17,7 @@
   "boundary": "Use isolated branches based on published baseline or integration head when explicitly depending on shared API. Avoid rewriting others' save keys, bag IDs or Game methods. Report commit, changed paths, tests, actual gameplay evidence and conflicts. Do not release from worker branches.",
   "economy": "Single campaign-local balance with realm receipt high-water marks; no duplicate balances. Legacy campaign starts with 0 credits. Account-wide wardrobe must not store or duplicate campaign currency. Use transaction checks before transferring inventory; no save between receipt and item grant. If a worker has already implemented a reward ledger, reconcile with Nexus before merging, do not silently duplicate.",
   "acceptance": "All 11 user gates; compare city performance and verify genuine published v0.8.25 original launchers. No publication from this foundation.",
-  "status": "World preservation convergence: W2 guard, Nexus campaign replay, W4/W8 strict independent witnesses, W3 micro witness, Identity profile resilience and stale test repair. Cumulative retest required; city performance RED.",
+  "status": "Emergency continuity recovered: #51 private wardrobe protection and #50 exact rendering reuse integrated; previous exact candidate passed 260 Python tests and independent terrain witnesses but failed cabin door fixture (player overlaps upper door cell). Corrected exterior standing fixture; W3 actual settlement campaign witness integrated. Cumulative retest required. 50% loading target remains RED.",
   "coordination_issue": "https://github.com/Reblebro/-Scale/issues/33",
   "integrated_heads": {
     "2": "2cd99c42e4ce035fd9a32d44213cfecab8cd1610",
@@ -44,12 +44,18 @@
     "w4_baseline_reproduction": 46818762718,
     "w8_baseline_reproduction": 46818711788,
     "w3_micro": 46818923899,
-    "resonance_mixer": 46816389102
+    "resonance_mixer": 46816389102,
+    "previous_cumulative": 46819631974,
+    "previous_cumulative_contact": "success",
+    "previous_python_tests": 260,
+    "package_profile": 46819902568,
+    "render_reuse_native": 46819246209,
+    "render_reuse_comparison": 46819393647
   },
   "checkpoint": {
     "identity": "Nexus",
     "remaining": "Cumulative builds, genuine campaign playthrough, historical upgrades, meaningful city-loading improvement, independent John review.",
-    "next": "Verify exact cumulative native jobs, independent world witnesses and historical update; Horizon owns rendering investigation; optional expansion isolated.",
+    "next": "Retest exact cumulative candidate; W2 continue measured optimization toward 50%; W5 actual gameplay payout witness pending allocation; historical upgrades and John's review mandatory.",
     "authorization": "Only publish after all 11 Lifebloom gates pass.",
     "assignment": "Nexus exclusive integration and release gate; W2 render performance; W3/W4/W8 strict terrain witnesses; W6 preservation; W7 mixer. No overlapping implementation accepted.",
     "optional_isolated": [
@@ -68,7 +74,10 @@
       "1e7bbbc94ec0026c0585a321fc573c7ffd2d0c08",
       "d900f6896361610974c34680aa424251d7aab070"
     ],
-    "resonance": "21d6fa7c2b32c25f7067f52b130f240b9de7d3f2"
+    "resonance": "21d6fa7c2b32c25f7067f52b130f240b9de7d3f2",
+    "package_profile": "1aa2669c82383569de5c00ac809e9e9d8c8e8dae",
+    "render_reuse": "92c017e4f57186f27aa34fd31cff1246f46e0083",
+    "campaign_preservation": "591d0fc8aadfbf08d0bbcc8498db4e3d706967b3"
   },
   "performance": {
     "npc_cost_reduction_percent": 89.52,
@@ -77,6 +86,18 @@
     "inhabited_p99_reduction_percent": 4.7,
     "initial_loading_p99_increase_percent": 1.18,
     "physical_gpu_certified": false,
-    "gate": "RED"
+    "gate": "RED",
+    "render_reuse_matched_candidate": {
+      "loading_p99_before_ms": 1550.46,
+      "loading_p99_after_ms": 959.969,
+      "loading_p99_reduction_percent": 38.08,
+      "loading_fps_improvement_percent": 1.72,
+      "inhabited_fps_improvement_percent": 1.12,
+      "inhabited_p99_reduction_percent": 2.02,
+      "loading_pixel_difference": 0,
+      "inhabited_pixel_difference": 0,
+      "physical_site_checksum_identical": true,
+      "physical_gpu_certified": false
+    }
   }
 }
