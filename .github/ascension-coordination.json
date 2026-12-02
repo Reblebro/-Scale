@@ -16,14 +16,16 @@
     "8": "Independent acceptance, physical vs synthetic evidence, performance; no publication."
   },
   "handoff": "Use isolated branches rooted at the immutable baseline; report branch, exact head, changed paths, dependencies and test results. Integration does not imply acceptance. Do not alter another worker's branch.",
-  "status": "All worker contributions integrated. Mandatory acceptance pending.",
+  "status": "All lanes integrated; first Windows candidate failed duplicate-script contract; repaired updater; cumulative retest required.",
   "integrated_heads": {
-    "2": "d24715bf04f1fbd661bffca7c72108d4675efcc9",
+    "2": "03b94eb6764562c1c4276d277ecb4290910e998c",
     "3": "e5f3d7dcc77b5faf4d18e424d27f3b4f413c0c88",
-    "4": "89c3befa2ff79d40f85fcbf853ba4451993059c0",
+    "4": "861c80766cddf40d3b1f660827d05b994ad080a4",
     "5": "286398f3633e4b357ce46c5c4764f8268369300b",
     "6": "a83389359527d77ed15fba17d41256ae88bde4cf",
-    "7": "ac8a2d5123928d61dce9f2bd5fb5309ed1f82850",
-    "8": "3fa0786972f48a73690ed6756195a68a80e141f0"
-  }
+    "7": "3cf339df3ba18924ef20e4d66c2068c735045baf",
+    "8": "a64c1627d0edac442db246e70d0a11ea27ef6195"
+  },
+  "superseded_run": 46804016687,
+  "gyro_convergence": "bd4a9e2fcf783615463bd615fdc482597ae97ab0"
 }
