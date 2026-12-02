@@ -362,6 +362,7 @@ class Game {
     bool constructionMode=false;
     int constructionTurn{};
     bool constructionActive() const;
+    Cell constructionFace() const;
     std::optional<Cell> constructionCell() const;
     bool constructionReady(Cell cell,int id);
     void drawConstructionPreview();
