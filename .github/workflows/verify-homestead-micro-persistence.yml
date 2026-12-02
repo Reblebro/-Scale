@@ -1,0 +1,28 @@
+name: Homestead microscopic construction persistence witness
+on:
+  push:
+    branches: [lifebloom/w3-micro-construction-persistence]
+    paths:
+      - tests/homestead-micro-persistence.cpp
+      - .github/workflows/verify-homestead-micro-persistence.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: homestead-micro-persistence-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install existing native build dependency
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Compile and execute actual realm overlay witness
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/homestead-micro-persistence.cpp src/expedition.cpp src/micro.cpp src/settlement.cpp src/world.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/homestead-micro-persistence
+          /tmp/homestead-micro-persistence
