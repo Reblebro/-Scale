@@ -219,9 +219,18 @@ vec3 canopyAir(vec3 ray,float travel){
     return mix(vec3(1.0,.81,.48),vec3(1.0,.46,.20),solarTwilight)*sum*stepLength*.025*phase*shadowWeight;
 }
 )GLSL";
-std::string withCanopy(const char* shader){
+// At microscopic scale canopyActive is false. Compile that exact shader
+// behavior without generating dead shadow-filter and volumetric sampling
+// code. The full program remains available for every active-shadow view.
+constexpr const char* inactiveCanopyLighting=R"GLSL(
+const bool canopyActive=false;
+uniform float shadowWeight;
+float canopySun(vec3 point,vec3 normal){return 1.0;}
+vec3 canopyAir(vec3 ray,float travel){return vec3(0.0);}
+)GLSL";
+std::string withCanopy(const char* shader,bool inactive=false){
     std::string source(shader);
-    source.insert(source.find('\n')+1,canopyLighting);
+    source.insert(source.find('\n')+1,inactive?inactiveCanopyLighting:canopyLighting);
     return source;
 }
 constexpr const char* fieldVertex=R"GLSL(#version 330 core
@@ -1520,6 +1529,14 @@ void GraphicsOptions::save(const std::filesystem::path& file) const{
     if(out){std::filesystem::rename(temp,file,error);if(error)std::filesystem::remove(temp,error);}
 }
 
+unsigned Renderer::buildFieldProgram(int index){
+    std::string fragment=withCanopy(fieldFragment,horizon::fieldProgramWithoutCanopy(index));
+    std::string options;
+    if(horizon::fieldProgramClipped(index))options+="#define CLIPPED\n";
+    if(horizon::fieldProgramLogDepth(index))options+="#define LOG_DEPTH\n";
+    fragment.insert(fragment.find('\n')+1,options);
+    return program(fieldVertex,fragment.c_str());
+}
 Renderer::Renderer(const std::filesystem::path& assets) {
     loadGL();
     glGetIntegerv(0x8d57,&maxSamples); // GL_MAX_SAMPLES
@@ -1533,14 +1550,8 @@ Renderer::Renderer(const std::filesystem::path& assets) {
             glGetFloatv(0x84ff,&maxAnisotropy);break;
         }
     }
-    for(int index=0;index<int(worldPrograms.size());index++){
-        std::string fragment=withCanopy(fieldFragment);
-        std::string options;
-        if(index&1)options+="#define CLIPPED\n";
-        if(index&2)options+="#define LOG_DEPTH\n";
-        fragment.insert(fragment.find('\n')+1,options);
-        worldPrograms[index]=program(fieldVertex,fragment.c_str());
-    }
+    for(int index=0;index<horizon::initialFieldPrograms;++index)
+        worldPrograms[index]=buildFieldProgram(index);
     hudProgram=program(hudVertex,hudFragment);
     const auto skySource=withCanopy(skyFragment);
     skyProgram=program(skyVertex,skySource.c_str());
@@ -1642,6 +1653,7 @@ Renderer::~Renderer() {
     glDeleteBuffers(1,&hudBuffer);glDeleteVertexArrays(1,&hudVao);
     glDeleteTextures(1,&menuFont);glDeleteTextures(1,&font);glDeleteTextures(1,&atlas);
     for(auto shader:worldPrograms){
+        if(!shader)continue;
         uniformCache.erase(shader);
         glDeleteProgram(shader);
     }
@@ -2037,7 +2049,11 @@ void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const 
        !viewvisibility::visible(viewvisibility::placed(mesh.localSphere,origin,scale,angle,pitch,gait),
            view.camera,view.forward,view.right,view.up,view.fov,
            double(width_)/height_,view.near,view.far,view.detailBody))return;
-    const int index=(logarithmicDepth?2:0)+(cut?1:0);
+    const int index=horizon::fieldProgramIndex(logarithmicDepth,cut!=nullptr,canopyActive);
+    // The unusual active-canopy/log-depth combination gets the original
+    // full shader, on demand. No prewarm draws or shifted startup work
+    // for the ordinary microscopic path.
+    if(!worldPrograms[index])worldPrograms[index]=buildFieldProgram(index);
     const unsigned shader=worldPrograms[index];
     auto& state=fieldState[index];
     if(activeField!=shader){
