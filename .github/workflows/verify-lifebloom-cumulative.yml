@@ -325,15 +325,20 @@ jobs:
           # Ascension fixed the old root detection defect; no expected-failure waiver.
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/stable_immersion_acceptance_windows.ps1 -OldTag v0.8.25 -NewTag v0.8.26 -Mode shipped -OldZip historical/Scale-v0.8.25-Windows-x64.zip -OldMetadata historical/v0.8.25.json -NewZip candidate/Scale-v0.8.26-Windows-x64.zip -NewMetadata candidate/v0.8.26.json
           if ($LASTEXITCODE -ne 0) { throw 'Untouched Ascension CMD upgrade failed' }
-      - name: Independently test explicit-root historical upgrade route and recovery
+      - name: Independently test explicit-root and native Ascension upgrade routes
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           $argsCommon=@('-OldTag','v0.8.25','-NewTag','v0.8.26','-OldZip','historical/Scale-v0.8.25-Windows-x64.zip','-OldMetadata','historical/v0.8.25.json','-NewZip','candidate/Scale-v0.8.26-Windows-x64.zip','-NewMetadata','candidate/v0.8.26.json')
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/stable_immersion_acceptance_windows.ps1 @argsCommon -Mode shipped-explicit-root
           $explicitExit=$LASTEXITCODE
-          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/stable_immersion_acceptance_windows.ps1 @argsCommon -Mode recovery -RecoveryBundle candidate/Scale-Continuum-Recovery-Windows.zip
-          $recoveryExit=$LASTEXITCODE
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/stable_immersion_acceptance_windows.ps1 @argsCommon -Mode shipped-native
           $nativeExit=$LASTEXITCODE
-          if ($explicitExit -ne 0 -or $recoveryExit -ne 0 -or $nativeExit -ne 0) { throw "Historical alternative routes failed: explicit=$explicitExit recovery=$recoveryExit native=$nativeExit" }
+          if ($explicitExit -ne 0 -or $nativeExit -ne 0) { throw "Historical alternative routes failed: explicit=$explicitExit native=$nativeExit" }
+      - name: Verify supported legacy recovery matrix and safe Ascension refusal
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pwsh -NoProfile -NonInteractive -File tests/foundry_recovery_matrix.ps1 -CandidateZip candidate/Scale-v0.8.26-Windows-x64.zip -CandidateMetadata candidate/v0.8.26.json -RecoveryBundle candidate/Scale-Continuum-Recovery-Windows.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Historical recovery matrix failed' }
