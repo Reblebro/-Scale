@@ -1,0 +1,26 @@
+name: Civilization independent settlement preservation witness
+on:
+  push:
+    branches: [lifebloom/w4-preservation-witness]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile exact production terrain and settlement code
+        run: c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/settlement-preservation-witness.cpp src/world.cpp src/settlement.cpp -o /tmp/preservation
+      - name: Reproduce known defect on pinned unfixed candidate
+        run: |
+          set -euo pipefail
+          /tmp/preservation --expect-known-loss | tee preservation.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: civilization-preservation-witness
+          path: preservation.txt
