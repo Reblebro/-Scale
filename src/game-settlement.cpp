@@ -806,6 +806,7 @@ void Game::updateMicroDistrict(){
 }
 
 void Game::updateGoblin(double dt){
+    goblinSocialClock+=std::clamp(dt,0.,2.);
     horizon::Scope timing(horizon::Npc);
     if(level>=0 || !modernWorld || !world.seed){
         updateGoblinVillage(dt);return;
@@ -891,10 +892,10 @@ void Game::updateGoblinVillage(double dt){
         // visitor. Combat, injury, weapons and departure cancel invitations.
         // Gravity and threat checks above always run before this override.
         if(!civilization::peaceful(armed,guard.health,guard.defending,guard.attackAge) ||
-           playerDistance>5.5*factor || fighting || guard.visualClock>=guard.socialUntil){
+           playerDistance>5.5*factor || fighting || goblinSocialClock>=guard.socialUntil){
             guard.socialPending=false;guard.socialUntil=0.;
         }
-        if(guard.socialUntil>guard.visualClock && guard.fallSpeed<=.2){
+        if(guard.socialUntil>goblinSocialClock && guard.fallSpeed<=.2){
             const Vec to=player-guard.feet;
             const double wanted=std::atan2(to.x,to.z);
             turn(wanted,7.);
@@ -1220,7 +1221,9 @@ void Game::drawGoblinVillage(const View& view){
                 const auto feet=goblinFootTargets(guard);
                 goblinRigs[i].poseIndexed(goblinPosed,guard.stride,guard.visualMotion,
                     guard.visualClock+role*1.618,guard.headTurn,guard.attackAge,
-                    guard.visualTurn,double(guard.patrolIndex+role*3),&feet);
+                    guard.visualTurn,double(guard.patrolIndex+role*3),&feet,
+                    civilization::peaceful(armed,guard.health,guard.defending,guard.attackAge)?
+                    civilization::nod(goblinSocialClock-guard.socialNodStart):0.);
             }
             {
                 horizon::Scope timing(horizon::PoseUpload);
@@ -1253,7 +1256,7 @@ std::string Game::goblinSocialPrompt() const{
     if(armed)return label+" | Holster";
     if(!civilization::peaceful(armed,guard.health,guard.defending,guard.attackAge))
         return label+" | Unavailable";
-    return label+" | "+bindings->name(platform::E)+(guard.socialPending && guard.visualClock<guard.socialUntil?" Trade":" Greet");
+    return label+" | "+bindings->name(platform::E)+(guard.socialPending && goblinSocialClock<guard.socialUntil?" Trade":" Greet");
 }
 bool Game::useGoblinSocial(){
     const int id=goblinSocialTarget();
@@ -1275,14 +1278,16 @@ bool Game::useGoblinSocial(){
     const auto& o=civilization::offer(role);
     const std::string terms=std::to_string(o.cost)+" "+materialName(o.input)+" for "+
         std::to_string(o.quantity)+" "+materialName(o.output);
-    if(!guard.socialPending || guard.visualClock>=guard.socialUntil){
+    if(!guard.socialPending || goblinSocialClock>=guard.socialUntil){
         civilization::greet(trust);
-        guard.socialPending=true;guard.socialUntil=guard.visualClock+5.;
+        guard.socialPending=true;guard.socialUntil=goblinSocialClock+5.;
+        guard.socialNodStart=goblinSocialClock;
         guard.routeActive=false;
         message(std::string(o.role)+" acknowledges you. "+terms+" | Interact again");
         return true;
     }
-    guard.socialPending=false;guard.socialUntil=guard.visualClock+1.2;
+    guard.socialPending=false;guard.socialUntil=goblinSocialClock+1.2;
+    guard.socialNodStart=goblinSocialClock;
     switch(civilization::exchange(bag,role,trust)){
         case civilization::Exchange::Done:message("Traded "+terms+" | Reputation "+std::to_string(trust));break;
         case civilization::Exchange::Insufficient:message("Need "+std::to_string(o.cost)+" "+materialName(o.input));break;

@@ -575,7 +575,7 @@ void GoblinRig::compactSkin(){
     for(std::size_t i=0;i<bones.size();++i)append(bones[i].mesh,compactBones[i]);
     append(armament,compactWeapon);
 }
-void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double collapse,double look,double attack,int piece,bool indexed,double turn,double duty,const std::array<Vec,2>* footTargets) const{
+void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double collapse,double look,double attack,int piece,bool indexed,double turn,double duty,const std::array<Vec,2>* footTargets,double acknowledgment) const{
     if(bones.empty()){out.points.clear();return;}motion=std::clamp(motion,0.,1.);std::vector<Vec> angles(bones.size());
     const double step=std::sin(phase),breath=std::sin(idle*2.1);
     const double rest=1.-motion,weight=std::sin(idle*.49+role*.8),
@@ -630,6 +630,10 @@ void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double
         angles[l.upper]={-1.12,-.28,.20};angles[l.elbow]={-.46,-.76,.20};angles[l.wrist]={.10,.2,0};
         for(int d=0;d<5;d++)for(int j=0;j<3;j++)angles[l.digit[d][j]].x=.32+.12*j;
     }else if(role==2){const auto& r=sides[1];angles[r.upper].x=.14;angles[r.upper].z=.05;angles[r.elbow].x=.87;angles[r.wrist].x=.55;angles[r.wrist].z=1.10;}
+    if(attack<0 && collapse<=0){
+        const double nod=std::clamp(acknowledgment,0.,1.)*rest;
+        angles[head].x+=.30*nod;angles[neck].x+=.08*nod;
+    }
     if(attack>=0){
         const double t=std::clamp(attack,0.,1.);
         const double ready=std::sin(Pi*std::clamp(t/.44,0.,1.));
@@ -799,6 +803,16 @@ void goblinAnimationTests(){
                 std::memcmp(&original.points[i],&animated.points[indices[i]],sizeof(Vertex))!=0)
                 throw std::runtime_error("Goblin animated geometry differs after indexing");
         }
+        Geometry nodNeutral,nodGreeting;
+        rig.poseIndexed(nodNeutral,0.,0.,1.3,0.,-1.,0.,0.);
+        rig.poseIndexed(nodGreeting,0.,0.,1.3,0.,-1.,0.,0.,nullptr,1.);
+        if(nodNeutral.points.size()!=nodGreeting.points.size())throw std::runtime_error("Goblin greeting changed skin topology");
+        double nodChange=0.;
+        for(std::size_t i=0;i<nodNeutral.points.size();i++){
+            const auto& a=nodNeutral.points[i];const auto& b=nodGreeting.points[i];
+            nodChange=std::max(nodChange,length(Vec{a.x-b.x,a.y-b.y,a.z-b.z}));
+        }
+        if(nodChange<.01)throw std::runtime_error("Goblin acknowledgment did not move rig");
         // Ankle IK must respond to unequal real-world ground heights without
         // breaking the indexed geometry or producing nonfinite vertices.
         const std::array<Vec,2> planted{{Vec{-.098,.095,.02},Vec{.098,.19,-.04}}};

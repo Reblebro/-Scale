@@ -766,7 +766,7 @@ struct Guard {
     int patrolIndex{};
     bool routeActive{};
     // Runtime-only invitation window: never resumes an unfinished trade on load.
-    double socialUntil{};
+    double socialUntil{}, socialNodStart=-1.;
     bool socialPending{};
     // Runtime-only shoe contacts, never part of world saves. Each foot is
     // locked while it supports weight and released for its next stride.

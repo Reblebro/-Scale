@@ -188,6 +188,7 @@ class Game {
     int goblinSocialTarget() const;
     std::string goblinSocialPrompt() const;
     std::array<int,settlement::Territories::Factions+1> goblinReputation{};
+    double goblinSocialClock{}; // Advances even outside an active settlement.
     bool useGoblinChest();
     bool useGoblinChestVillage();
     double goblinHit(Vec eye,Vec ray,double reach) const;

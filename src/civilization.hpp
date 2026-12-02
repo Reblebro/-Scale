@@ -13,6 +13,12 @@ inline constexpr std::array<Offer,3> Offers{{
     {"Merchant",Clay,3,Quartz,1}
 }};
 inline const Offer& offer(int role){return Offers[std::clamp(role,0,2)];}
+// A finite, smooth nonverbal acknowledgment; no audio or attack animation.
+inline double nod(double age){
+    if(age<=0. || age>=.85 || !std::isfinite(age))return 0.;
+    const double t=age/.85;
+    return std::sin(Pi*t)*(.7+.3*std::cos(2*Pi*t));
+}
 inline constexpr int MaxReputation=100;
 inline constexpr std::int64_t InventoryLimit=std::int64_t(999999)*FullBlock;
 inline int reputation(int value){return std::clamp(value,0,MaxReputation);}
