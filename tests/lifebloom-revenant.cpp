@@ -37,6 +37,26 @@ int main(){
     }
     check(revenant::speed(10,0)>revenant::speed(1,0) && revenant::speed(1,0)!=revenant::speed(1,2),"varied escalating behavior");
     std::cout<<"PASS: 10000 wave numbers, preparation, reward replay, save validation and bounded escalation\n";
+    lifebloom::Progression economy;
+    revenant::Wave receipt;receipt.enable(false);receipt.begin(24,5);receipt.killed();
+    check(economy.earn(lifebloom::Progression::MaxCredits),"fill wallet");
+    check(revenant::settle(receipt,economy,0,0).state==revenant::Settlement::Pending &&
+          receipt.active && receipt.number==1 && receipt.kills==1 && economy.completedWave(0,0)==0,"full wallet retains reward");
+    check(economy.spend(7),"make room");
+    auto paid=revenant::settle(receipt,economy,0,0);
+    check(paid.state==revenant::Settlement::Paid && paid.credits==7 && paid.wave==1 &&
+          economy.completedWave(0,0)==1 && receipt.number==2 && !receipt.active,"shared receipt commits once");
+    revenant::Wave replay;replay.enable(false);replay.begin(24,5);replay.killed();
+    check(revenant::settle(replay,economy,0,0).state==revenant::Settlement::AlreadyPaid &&
+          replay.number==2 && !replay.active,"duplicate receipt suppresses all rewards");
+    check(economy.spend(100),"wallet space");
+    receipt.begin(24,5);receipt.killed();
+    check(revenant::settle(receipt,economy,0,0).state==revenant::Settlement::Paid &&
+          economy.completedWave(0,0)==2,"next shared receipt");
+    revenant::Wave skipped;skipped.enable(false);skipped.number=4;skipped.begin(24,5);skipped.killed();
+    check(revenant::settle(skipped,economy,0,0).state==revenant::Settlement::Invalid &&
+          skipped.active && economy.completedWave(0,0)==2,"skip does not mint credits");
+    std::cout<<"PASS: shared wave currency, pending wallet, duplicate material gate and ordered receipts\n";
 #ifndef REVENANT_LEDGER_ONLY
     int tested=0;
     for(bool modern:{false,true})for(int family=0;family<2;++family)for(int depth=0;depth<micro::Count;++depth){
