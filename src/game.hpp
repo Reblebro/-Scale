@@ -14,6 +14,7 @@
 #include "controls.hpp"
 #include "gamepad-bindings.hpp"
 #include "settlement.hpp"
+#include "horizon-performance.hpp"
 #include "goblin-rig.hpp"
 #include "atmosphere.hpp"
 #include <chrono>
@@ -165,8 +166,8 @@ class Game {
     std::array<std::array<Vec,dread::Pieces>,3> guardianPieceCenter{};
 
     Geometry goblinPosed;
-    std::array<int,6> goblinPoseSlots{-1,-1,-1,-1,-1,-1};
-    std::array<double,6> goblinPoseClocks{-1,-1,-1,-1,-1,-1};
+    std::array<std::array<Mesh,2>,6> extraGoblinPoses;
+    std::array<horizon::PoseSlots<3>,6> goblinPoseCache;
     int goblinSlot() const;
     double goblinScale() const;
     settlement::Guard& goblin(int role=0);

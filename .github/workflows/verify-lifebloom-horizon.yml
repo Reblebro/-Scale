@@ -1,0 +1,54 @@
+name: Lifebloom Horizon W2 comparative native checks
+on:
+  push:
+    branches: ['lifebloom/w2-horizon']
+permissions:
+  contents: read
+concurrency:
+  group: lifebloom-horizon
+  cancel-in-progress: true
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare identical deterministic settlement workloads
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -pthread -DSCALE_HORIZON_UNCACHED tests/horizon-cache-smoke.cpp -o /tmp/horizon-old
+          c++ -std=c++20 -O2 -pthread tests/horizon-cache-smoke.cpp -o /tmp/horizon-new
+          /usr/bin/time -f 'reference_peak_rss_kib=%M' /tmp/horizon-old | tee /tmp/old.txt
+          /usr/bin/time -f 'optimized_peak_rss_kib=%M' /tmp/horizon-new | tee /tmp/new.txt
+          python3 - <<'PY'
+          import pathlib,re
+          old,new=[pathlib.Path(p).read_text() for p in ('/tmp/old.txt','/tmp/new.txt')]
+          def value(s,k):return float(re.search(rf'{k}=([^\s]+)',s).group(1))
+          assert value(old,'checksum')==value(new,'checksum')
+          a,b=value(old,'elapsed_ms'),value(new,'elapsed_ms')
+          print(f'Anchor/road CPU reduction: {100*(a-b)/a:.2f}% ({a:.2f} -> {b:.2f} ms)')
+          assert b<a, 'Cached workload must be faster on the same runner'
+          PY
+      - name: Build actual game and run existing regression suite
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev
+          bash build.sh
+          python3 -m unittest discover -s tests -p 'test_*.py' -q
+      - name: Native settlement road and world checks
+        run: |
+          c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/goblin-fortress-road-smoke.cpp src/world.cpp src/settlement.cpp -o /tmp/road
+          /tmp/road
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native deterministic cache regression
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /O2 /EHsc tests\horizon-cache-smoke.cpp /Fe:horizon-test.exe
+          if errorlevel 1 exit /b 1
+          horizon-test.exe

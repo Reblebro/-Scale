@@ -43,6 +43,7 @@ settlement::Guard& Game::goblin(int role){
 
 void Game::makeFortressDetails(){
     if(!world.seed)return;
+    settlement::Territories::prepareBlueprints();
     // One immutable art mesh complements the physical tier-eight voxel
     // architecture. No imported assets, animation job, or extra dimension.
     Geometry stone,light;
@@ -758,10 +759,11 @@ void Game::updateMicroDistrict(){
         for(int role=0;role<settlement::GuardClasses;role++)
             for(int village=0;village<settlement::Territories::VillageCount;village++)
                 guards[village+role*GuardSites]={};
-        for(auto& id:goblinPoseSlots)id=-1;
+        for(auto& cache:goblinPoseCache)cache.reset();
     }
     const int stage=territoryBuildStage;
     if(stage>=settlement::Territories::VillageCount+8)return;
+    horizon::Scope timing(horizon::Construction);
     // A single S15 update used to place 20,000+ fine voxels synchronously.
     // Budget both wall-clock time and edit count, so slow CPUs keep rendering.
     const auto started=std::chrono::steady_clock::now();
@@ -803,6 +805,7 @@ void Game::updateMicroDistrict(){
 }
 
 void Game::updateGoblin(double dt){
+    horizon::Scope timing(horizon::Npc);
     if(level>=0 || !modernWorld || !world.seed){
         updateGoblinVillage(dt);return;
     }
@@ -1108,6 +1111,7 @@ void Game::trackCityMasonryEdits(){
 }
 
 void Game::drawGoblin(const View& view){
+    horizon::Scope timing(horizon::CityDraw);
     if(level>=0 || !modernWorld || !world.seed){drawGoblinVillage(view);return;}
     const int previous=activeGoblinVillage;
     if(!territoryReady)return;
@@ -1142,6 +1146,7 @@ void Game::drawGoblinVillage(const View& view){
             if(!cached.valid || cached.anchor!=anchor ||
                (cached.revision!=cityMasonryEdits[index] &&
                 now-cached.lastBuild>=std::chrono::milliseconds(90))){
+                horizon::Scope timing(horizon::Masonry);
                 Geometry rebuilt;
                 goblincityart::physicalMasonry(rebuilt,world,anchor,district);
                 cached.mesh.upload(rebuilt);
@@ -1190,16 +1195,24 @@ void Game::drawGoblinVillage(const View& view){
         // At 20Hz even at long range, 30Hz close. The animation clock advances
         // in real seconds and never snaps to a coarse 12-frame distant cycle.
         const double tick=std::floor(guard.visualClock*(lod?20:30));
-        // Independent upload slots prevent one guard's pose from overwriting another.
-        if(goblinPoseSlots[i]!=guardId(role) || goblinPoseClocks[i]!=tick){
-            const auto feet=goblinFootTargets(guard);
-            goblinRigs[i].poseIndexed(goblinPosed,guard.stride,guard.visualMotion,
-                guard.visualClock+role*1.618,guard.headTurn,guard.attackAge,
-                guard.visualTurn,double(guard.patrolIndex+role*3),&feet);
-            goblinModels[i].uploadIndexed(goblinPosed,goblinRigs[i].skinIndices());
-            goblinPoseSlots[i]=guardId(role);goblinPoseClocks[i]=tick;
+        // Multiple visible villages used to overwrite the same role/LOD
+        // buffer on every draw, defeating the 20/30Hz pose cache.
+        const auto choice=goblinPoseCache[i].select(guardId(role),tick);
+        auto& mesh=choice.slot==0?goblinModels[i]:extraGoblinPoses[i][choice.slot-1];
+        if(choice.upload){
+            {
+                horizon::Scope timing(horizon::Pose);
+                const auto feet=goblinFootTargets(guard);
+                goblinRigs[i].poseIndexed(goblinPosed,guard.stride,guard.visualMotion,
+                    guard.visualClock+role*1.618,guard.headTurn,guard.attackAge,
+                    guard.visualTurn,double(guard.patrolIndex+role*3),&feet);
+            }
+            {
+                horizon::Scope timing(horizon::PoseUpload);
+                mesh.uploadIndexed(goblinPosed,goblinRigs[i].skinIndices());
+            }
         }
-        renderer.draw(goblinModels[i],guard.feet,goblinScale(),guard.yaw);
+        renderer.draw(mesh,guard.feet,goblinScale(),guard.yaw);
     }
 }
 
