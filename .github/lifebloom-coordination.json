@@ -1,0 +1,21 @@
+{
+  "project": "Lifebloom",
+  "baseline": "788d7a495d6ecd63c0ff0a3b75289f78822ee689",
+  "baseline_tag": "v0.8.25",
+  "integration_branch": "release/v0.8.26-lifebloom",
+  "target": "v0.8.26",
+  "worker_contracts": {
+    "1": "Nexus: progression persistence, integration, release acceptance and publication; own src/lifebloom-progression.hpp and its record in Game::save/load.",
+    "2": "Horizon: city streaming, mesh preparation, rendering and measured performance.",
+    "3": "Homestead: resources, construction, recipes and building persistence.",
+    "4": "Civilization: goblin interaction and peaceful exchange, use shared economy when applicable.",
+    "5": "Revenant: realm waves, call progression.claimWave(family,depth,wave,credits) once on completed encounter, same campaign transaction as resource rewards.",
+    "6": "Identity: North shop and wardrobe; use progression.balance(), earn(), spend() for shared currency, preserve existing resource offers and global appearance ownership.",
+    "7": "Resonance: environmental audio, footsteps, sound scheduling.",
+    "8": "Anatomy: independently planted limbs, climbing, terrain-aware contacts; preserve god. immortality."
+  },
+  "boundary": "Use isolated branches based on published baseline or integration head when explicitly depending on shared API. Avoid rewriting others' save keys, bag IDs or Game methods. Report commit, changed paths, tests, actual gameplay evidence and conflicts. Do not release from worker branches.",
+  "economy": "Single campaign-local balance with realm receipt high-water marks; no duplicate balances. Legacy campaign starts with 0 credits. Account-wide wardrobe must not store or duplicate campaign currency. Use transaction checks before transferring inventory; no save between receipt and item grant. If a worker has already implemented a reward ledger, reconcile with Nexus before merging, do not silently duplicate.",
+  "acceptance": "All 11 user gates; compare city performance and verify genuine published v0.8.25 original launchers. No publication from this foundation.",
+  "status": "Initial production persistence and contract tests only; no full gameplay loop or release certified."
+}

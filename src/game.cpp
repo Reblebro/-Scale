@@ -3314,6 +3314,7 @@ bool Game::save() const {
     out<<"delbert "<<health<<" "<<battery<<" "<<armed<<" "<<(weapon==PulseRifle)<<" "<<weapon<<"\n";
     out<<"riflemods "<<magazineLevel<<" "<<damageLevel<<" "<<autoFireEnabled<<"\n";
     out<<"rifleloaded "<<rifleLoaded<<"\n";
+    progression.write(out);
     for(int i=0;i<int(guards.size());i++)if(guards[i].ready){
         const auto& guard=guards[i];
         out<<"goblin "<<i<<" "<<guard.feet.x<<" "<<guard.feet.y<<" "<<guard.feet.z<<" "<<
@@ -3379,13 +3380,21 @@ void Game::load(){
         readOnly();
         return;
     }
+    progression={}; // historical saves have no Lifebloom economy record
+    bool progressionSeen=false;
     std::size_t read=0;
     bool complete=false;
     while(std::getline(in,line) && read++<600000) {
         std::istringstream entry(line);
         std::string key;entry>>key;
         if(key=="end"){complete=true;break;}
-        if(key=="mode"){
+        if(key=="lifebloom_progress"){
+            if(progressionSeen || !progression.read(entry)){
+                message("Progression record is invalid or newer. Original save kept intact.");
+                readOnly();
+            }
+            progressionSeen=true;
+        }else if(key=="mode"){
             if(entry>>modernWorld)world.sculptedTerrain=modernWorld;
         }else if(key=="roll"){
             double wait;

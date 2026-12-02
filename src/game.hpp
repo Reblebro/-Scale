@@ -1,5 +1,6 @@
 #pragma once
 #include "daylight.hpp"
+#include "lifebloom-progression.hpp"
 #include "witness-cover.hpp"
 #include "witness-horror.hpp"
 #include "render.hpp"
@@ -71,6 +72,8 @@ class Game {
     int awardLoot(int maxCount);
     void rollLoot();
     std::array<std::int64_t,ItemLimit> bag{};
+    // Shared economy for realm rewards, goblin trade and North shop.
+    lifebloom::Progression progression;
     std::unordered_map<Cell,Device,CellHash> devices;
     std::unordered_map<Cell,Chunks,CellHash> chunks;
     struct TrailCache {std::uint64_t revision{},seed{};std::vector<Vec> posts;};
