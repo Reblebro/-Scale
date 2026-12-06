@@ -1,0 +1,35 @@
+#version 460
+#extension GL_EXT_ray_query : require
+// Native offscreen primary and shadow ray queries. Diagnostic materials only.
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0) uniform accelerationStructureEXT scene;
+layout(set=0,binding=1,std430) buffer Output { uint pixel[]; } outData;
+const uvec2 extent=uvec2(320,180);
+bool hit(vec3 origin,vec3 dir,float tmin,float tmax,out float t,out int primitive){
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q,scene,gl_RayFlagsOpaqueEXT,0xff,origin,tmin,dir,tmax);
+    while(rayQueryProceedEXT(q)){}
+    if(rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionTriangleEXT)return false;
+    t=rayQueryGetIntersectionTEXT(q,true);
+    primitive=rayQueryGetIntersectionPrimitiveIndexEXT(q,true);
+    return true;
+}
+void main(){
+    uvec2 p=gl_GlobalInvocationID.xy;
+    if(any(greaterThanEqual(p,extent)))return;
+    vec2 uv=(vec2(p)+.5)/vec2(extent)*2.-1.;
+    uv.y=-uv.y;
+    vec3 origin=vec3(0,2,-5);
+    vec3 dir=normalize(vec3(uv.x*float(extent.x)/float(extent.y),uv.y-.28,1));
+    float t;int primitive;
+    uint color=0x799dc9u;
+    if(hit(origin,dir,.001,100.,t,primitive)){
+        if(primitive<2){
+            vec3 position=origin+dir*t;
+            float shadowT;int shadowPrimitive;
+            bool shadow=hit(position+vec3(0,.002,0),normalize(vec3(-.65,.8,-.4)),.001,100.,shadowT,shadowPrimitive);
+            color=shadow?0x283818u:0x75a645u;
+        }else color=0xb99b81u;
+    }
+    outData.pixel[p.y*extent.x+p.x]=color;
+}

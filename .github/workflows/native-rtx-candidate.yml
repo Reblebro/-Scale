@@ -1,0 +1,170 @@
+name: Native RTX and temporal candidate
+on:
+  push:
+    branches: [seth-main/native-rtx-dlss]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools libsdl2-dev xvfb xauth
+      - name: Temporal motion and existing DLSS contract
+        run: |
+          g++ -std=c++20 -O2 tests/temporal-motion-smoke.cpp -o /tmp/temporal && /tmp/temporal
+          g++ -std=c++20 -O2 tests/dlss-contract-smoke.cpp -o /tmp/dlss && /tmp/dlss
+          g++ -std=c++20 -O2 tests/dlss-game-frame-smoke.cpp -o /tmp/dlss-game && /tmp/dlss-game
+          g++ -std=c++20 -O2 tests/dlss-motion-history-smoke.cpp -o /tmp/motion-history && /tmp/motion-history
+          g++ -std=c++20 -O2 tests/dlss-ray-compose-smoke.cpp -o /tmp/ray-compose && /tmp/ray-compose
+      - name: Compile and validate native ray-query shader and executable
+        run: |
+          glslangValidator --target-env vulkan1.2 -V experiments/rtx/ray-query.comp -o /tmp/ray.spv
+          spirv-val --target-env vulkan1.2 /tmp/ray.spv
+          glslangValidator --target-env vulkan1.2 -V experiments/rtx/ray-image.comp -o /tmp/image.spv
+          spirv-val --target-env vulkan1.2 /tmp/image.spv
+          g++ -std=c++20 -O2 experiments/rtx/ray-query.cpp -lvulkan -o /tmp/ray-proof
+      - name: Dispatch on available Vulkan ICD
+        run: |
+          set +e
+          /tmp/ray-proof /tmp/ray.spv
+          code=$?
+          set -e
+          if [ "$code" = 77 ]; then echo 'No RT-capable ICD: runtime test skipped, compile verified'; elif [ "$code" != 0 ]; then exit "$code"; else /tmp/ray-proof /tmp/image.spv /tmp/ray-image.ppm; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-ray-image
+          path: /tmp/ray-image.ppm
+          if-no-files-found: ignore
+      - name: Compile game shadow shader and exercise reusable bridge
+        run: |
+          glslangValidator --target-env vulkan1.2 -V experiments/rtx/game-shadow.comp -o /tmp/game-shadow.spv
+          spirv-val --target-env vulkan1.2 /tmp/game-shadow.spv
+          g++ -std=c++20 -O2 -DSCALE_RT_LIBRARY tests/rt-shadow-bridge-smoke.cpp experiments/rtx/ray-query.cpp -lvulkan -o /tmp/shadow-smoke
+          set +e
+          /tmp/shadow-smoke /tmp/game-shadow.spv
+          code=$?
+          set -e
+          if [ "$code" = 77 ]; then echo 'Ray runtime unsupported; compile only'; elif [ "$code" != 0 ]; then exit "$code"; fi
+      - name: Build opt-in game executable
+        run: |
+          sh experiments/rtx/build-game.sh
+          ./scale-frontier-rt-experimental --version
+      - name: Exercise real gameplay RTX composition
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p world
+          cc -O3 src/worldgen.c -lm -o /tmp/scale-worldgen
+          /tmp/scale-worldgen
+          export SCALE_RT_SHADER="$PWD/experiments/rtx/game-shadow.spv"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          xvfb-run -a ./scale-frontier-rt-experimental --preview-rt /tmp/rt --no-save 2>&1 | tee /tmp/rt.log
+          grep -F 'PASS: real gameplay ray-shadow composite' /tmp/rt.log
+          grep -F 'PASS actual RTX graphics setting' /tmp/rt.log
+          grep -F 'PASS streamed micro terrain ray trace:' /tmp/rt.log
+          python3 tests/check-rt-preview.py /tmp/rt-fixture-off.ppm /tmp/rt-fixture-on.ppm
+          for tier in 1 2 4 8; do python3 tests/check-rt-preview.py /tmp/rt-micro-$tier-off.ppm /tmp/rt-micro-$tier-on.ppm; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gameplay-ray-shadow-preview
+          path: |
+            /tmp/rt-*.ppm
+            /tmp/rt.log
+          if-no-files-found: ignore
+      - name: Package isolated Linux RTX test overlay
+        run: |
+          mkdir -p /tmp/rtx-overlay/experiments/rtx
+          cp scale-frontier-rt-experimental /tmp/rtx-overlay/
+          cp experiments/rtx/game-shadow.spv /tmp/rtx-overlay/experiments/rtx/
+          cp Play-Scale-RTX-experimental.sh /tmp/rtx-overlay/
+          chmod +x /tmp/rtx-overlay/Play-Scale-RTX-experimental.sh /tmp/rtx-overlay/scale-frontier-rt-experimental
+          tar -C /tmp/rtx-overlay -czf /tmp/Scale-RTX-Linux-experimental.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Scale-RTX-Linux-experimental
+          path: /tmp/Scale-RTX-Linux-experimental.tar.gz
+          if-no-files-found: error
+  ngx-sdk-compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libvulkan-dev libsdl2-dev glslang-tools spirv-tools mesa-vulkan-drivers xvfb xauth
+      - name: Fetch pinned official NVIDIA SDK headers only
+        run: |
+          git init /tmp/scale-ngx
+          git -C /tmp/scale-ngx remote add origin https://github.com/NVIDIA/DLSS.git
+          git -C /tmp/scale-ngx sparse-checkout set --no-cone '/include/' '/lib/Linux_x86_64/libnvsdk_ngx.a'
+          git -C /tmp/scale-ngx fetch --depth=1 --filter=blob:none origin 9981c6350dc58c0ce21f024fd65e31e851c31689
+          git -C /tmp/scale-ngx checkout --detach FETCH_HEAD
+      - name: Compile real NGX call sites
+        run: g++ -std=c++20 -I/tmp/scale-ngx/include -c tests/ngx-sr-compile.cpp -o /tmp/ngx-sr.o
+      - name: Link actual NVIDIA DLSS hardware probe (not executed on CPU CI)
+        run: g++ -std=c++20 -O2 -I/tmp/scale-ngx/include experiments/dlss/ngx-proof.cpp /tmp/scale-ngx/lib/Linux_x86_64/libnvsdk_ngx.a -lvulkan -ldl -pthread -o /tmp/ngx-proof
+      - name: Build actual gameplay NGX path
+        run: |
+          SCALE_NGX_SDK=/tmp/scale-ngx sh experiments/rtx/build-game.sh
+          ./scale-frontier-dlss-experimental --version
+      - name: Test real motion attachment without pretending NGX is available
+        run: |
+          set -euo pipefail
+          mkdir -p world
+          cc -O3 src/worldgen.c -lm -o /tmp/scale-worldgen
+          /tmp/scale-worldgen
+          SCALE_RT_SHADER="$PWD/experiments/rtx/game-shadow.spv" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./scale-frontier-dlss-experimental --preview-rt /tmp/rt-motion --no-save 2>&1 | tee /tmp/motion.log
+          grep -F 'PASS live motion attachment:' /tmp/motion.log
+          grep -F 'PASS motion attachment survives' /tmp/motion.log
+          grep -F 'PASS real combined input:' /tmp/motion.log
+      - name: Package separate experimental graphics executable
+        run: |
+          mkdir -p /tmp/dlss-overlay/experiments/rtx
+          cp scale-frontier-dlss-experimental /tmp/dlss-overlay/
+          cp experiments/rtx/game-shadow.spv /tmp/dlss-overlay/experiments/rtx/
+          cp Play-Scale-DLSS-experimental.sh /tmp/dlss-overlay/
+          chmod +x /tmp/dlss-overlay/Play-Scale-DLSS-experimental.sh
+          tar -C /tmp/dlss-overlay -czf /tmp/Scale-DLSS-Linux-experimental.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Scale-DLSS-Linux-experimental
+          path: /tmp/Scale-DLSS-Linux-experimental.tar.gz
+          if-no-files-found: error
+  windows-rtx:
+    needs: linux
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Scale-RTX-Linux-experimental
+          path: rt-shader
+      - name: Prepare validated shader
+        shell: pwsh
+        run: |
+          tar -xf rt-shader/Scale-RTX-Linux-experimental.tar.gz -C rt-shader
+          if (-not (Test-Path 'rt-shader/experiments/rtx/game-shadow.spv')) { throw 'Validated shader missing' }
+      - name: Install Vulkan development libraries
+        shell: pwsh
+        run: |
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $root) { $root = 'C:/vcpkg' }
+          & "$root/vcpkg.exe" install vulkan-headers:x64-windows vulkan-loader:x64-windows --classic
+          if ($LASTEXITCODE -ne 0) { throw 'Vulkan SDK install failed' }
+          "SCALE_VULKAN_ROOT=$root/installed/x64-windows" >> $env:GITHUB_ENV
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build independent Windows RTX overlay
+        shell: pwsh
+        run: |
+          ./Build-RTX-Windows.ps1 -Shader 'rt-shader/experiments/rtx/game-shadow.spv' -VulkanRoot $env:SCALE_VULKAN_ROOT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Scale-RTX-Windows-experimental
+          path: rtx-windows/Scale-RTX-Windows-experimental.zip
+          if-no-files-found: error

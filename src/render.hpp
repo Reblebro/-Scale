@@ -2,10 +2,20 @@
 #include "math.hpp"
 #include "render-target-policy.hpp"
 #include "view-visibility.hpp"
+#ifdef SCALE_EXPERIMENTAL_DLSS
+#include "dlss-game-bridge.hpp"
+#include "dlss-motion-history.hpp"
+#include "temporal-motion.hpp"
+#include <chrono>
+#endif
 #include <filesystem>
 #include <string_view>
 #include <string>
 #include <vector>
+#ifdef SCALE_EXPERIMENTAL_RT
+#include "rt-shadow-bridge.hpp"
+#include <memory>
+#endif
 
 enum SurfaceTexture { SkinTexture=32,ClothTexture,LeatherTexture,BrassTexture,FluxTexture,RoofingTexture,TextureCount,NorthSkinTexture=TextureCount,WitnessSkinTexture,WitnessBoneTexture,WitnessToothTexture,TrailSurfaceTexture,WitnessEyeTexture,WitnessMantleTexture,RifleMetalTexture,RifleGlowTexture,RifleGripTexture,RifleLensTexture,SuitWeaveTexture,SuitArmorTexture,SuitRubberTexture,SuitLightTexture,GoblinSkinTexture,GoblinHairTexture,GoblinLeatherTexture,GoblinBronzeTexture,GoblinClothTexture,GoblinAmberTexture,GoblinEyeTexture,DeerFurTexture,FeedingBloodTexture,NorthMaskTexture,NorthMetalTexture,NorthClothTexture,NorthGlowTexture,GateStoneTexture,GateEnergyTexture,GateRuneTexture };
 struct Color { float r,g,b,a=1; };
@@ -25,6 +35,12 @@ struct Mesh {
     int vertices{};
     viewvisibility::Sphere localSphere{};
     bool terrainSurface{},twoSidedLeaf{};
+#ifdef SCALE_EXPERIMENTAL_RT
+    std::shared_ptr<const std::vector<float>> rayPositions,rayNormals;
+#endif
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    std::uint64_t motionId{};
+#endif
     Mesh()=default;
     Mesh(const Mesh&)=delete;
     Mesh& operator=(const Mesh&)=delete;
@@ -60,7 +76,13 @@ struct View {
 struct GraphicsOptions {
     int resolution=100, aa=0, bloom=0, shadows=2, rays=2, distance=2, detail=2, foliage=2, vsync=1, fps=3, occlusion=0, shadowRange=2, anisotropy=0, shadowFilter=1, hdr=0, exposure=2, bloomThreshold=2, bloomQuality=1, backend=0; // requested: 0 OpenGL, 1 Vulkan/Zink, 2 Direct3D 11, 3 Direct3D 12 (requires restart; fallback while incomplete)
     bool operator==(const GraphicsOptions&) const=default;
-    static constexpr int Count=19;
+    static constexpr int BaseCount=19;
+#ifdef SCALE_EXPERIMENTAL_RT
+    int rtxShadows=1; // only available in the separate RTX build
+    static constexpr int Count=20;
+#else
+    static constexpr int Count=BaseCount;
+#endif
     int value(int row) const;
     void adjust(int row,int direction);
     void preset(int level);
@@ -88,10 +110,39 @@ class Renderer {
     GraphicsOptions graphics_{};
     int activeBackend_=0; // the engine actually running, never conflated with requested backend
     unsigned postProgram{};
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    bool dlssRequested{},dlssFrame{},dlssFailed{},dlssLogged{},dlssEvaluated{};
+    unsigned dlssTexture{},dlssFrameId{};
+    std::array<float,2> dlssJitter{};
+    bool finishDLSS();
+    std::vector<float> rayInputMask;
+    std::size_t dlssShadowPixels{};
+    unsigned dlssVelocity{};
+    int velocityWidth{},velocityHeight{};
+    dlssmotion::History dlssHistory;
+    temporal::Frame dlssPrevious{},dlssCurrent{};
+    std::chrono::steady_clock::time_point dlssLast{};
+    bool dlssReset=true,dlssMotionTest=false,dlssHistoryValid=false;
+    float dlssDelta=16.667f;
+    std::vector<float> readDLSSMotion(bool& reset);
+#endif
+#ifdef SCALE_EXPERIMENTAL_RT
+    rtbridge::Request rayFrame;
+    Vec rayAnchor{};
+    double rayUnit=1;
+    rtbridge::Stats rayStats{};
+    const char* rayShader{};
+    unsigned rayMask{};
+    bool rayFailed{},rayOverlay{},rayTranslucent{},rayLogged{},rayEnabled=true,rayComposited{},rayWeapon{};
+    std::size_t rayHits{},rayOccluded{};
+    void captureRayMesh(const Mesh&,Vec,double,double,double,double,const Cut*,bool);
+    bool finishRayMask();
+#endif
     int shadowSize=768;
     double shadowRadius=58.0;
     bool scaledScene=false;
     void beginScene();
+    void restoreScene();
     View view;
     std::array<Light,8> fieldLights{};
     double viewFog{};
@@ -124,6 +175,22 @@ class Renderer {
     std::size_t frameIndex{};
     void glyph(float x,float y,float w,float h,int character,Color tint,bool menu=false);
 public:
+#ifdef SCALE_EXPERIMENTAL_DLSS
+    void experimentalMotionTest(bool enabled){dlssMotionTest=enabled;dlssHistory.clear();dlssHistoryValid=false;}
+    std::vector<float> experimentalMotionPixels(bool& reset){return readDLSSMotion(reset);}
+    std::size_t experimentalCombinedInput();
+    bool experimentalDLSSActive() const{return dlssEvaluated;}
+    std::size_t experimentalDLSSShadowPixels() const{return dlssShadowPixels;}
+#endif
+#ifdef SCALE_EXPERIMENTAL_RT
+    void experimentalRayEnabled(bool enabled){rayEnabled=enabled;}
+    void experimentalRayCaptureOverlay(bool value){rayWeapon=value;}
+    bool experimentalRayActive() const{return rayComposited;}
+    std::size_t experimentalRayHits() const{return rayHits;}
+    std::size_t experimentalRayOccluded() const{return rayOccluded;}
+    std::size_t experimentalRayVertices() const{return rayFrame.vertices.size()/3;}
+    rtbridge::Stats experimentalRayStats() const{return rayStats;}
+#endif
     void activeBackend(int backend){activeBackend_=backend;}
     int activeBackend() const{return activeBackend_;}
     explicit Renderer(const std::filesystem::path& assets);
