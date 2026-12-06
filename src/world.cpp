@@ -609,6 +609,7 @@ MatterVolume World::write(Node& current,int layer,const Edit& edit,bool profile)
     if (layer==edit.level) {
         current.fill=edit.id;
         current.built=(profile || edit.surface.has_value()) && edit.id!=Air;
+        current.architectural=edit.architectural && edit.id!=Air;
         current.surface.reset();
         if(edit.surface){
             TerrainRoof patch;
@@ -628,10 +629,11 @@ MatterVolume World::write(Node& current,int layer,const Edit& edit,bool profile)
         current.branches.emplace_back(index,std::make_unique<Node>(current.fill,volume(layer+1)));
         child=current.branches.back().second.get();
         child->built=current.built;
+        child->architectural=current.architectural;
         child->surface=current.surface;
     }
     current.amount+=write(*child,layer+1,edit,profile);
-    if (child->fill==current.fill && child->branches.empty() && (!child->fill || (child->built==current.built && child->surface==current.surface)))
+    if (child->fill==current.fill && child->branches.empty() && (!child->fill || (child->built==current.built && child->architectural==current.architectural && child->surface==current.surface)))
         std::erase_if(current.branches,[&](const auto& entry){return entry.first==index;});
     if (current.amount==0) {
         current.branches.clear();
@@ -701,6 +703,8 @@ std::uint64_t World::detailVersion(Bounds area,int level) const {
 MatterVolume World::apply(Edit edit,bool record) {
     if (edit.level<0 || edit.level>FineDepth || edit.id<0 || edit.id>Bedrock) return 0;
     if(edit.surface && !sculptable(edit.id))return 0;
+    // Generated architectural metadata is session-local, never save data.
+    if(record && edit.architectural)return 0;
     const Cell root=parent(edit.position,subdivisions(edit.level));
     if (root.x < -2048 || root.x>=2048 || root.z < -2048 || root.z>=2048 || root.y<1 || root.y>=heightLimit()) return 0;
     auto tile=parent(root,32);
@@ -708,7 +712,8 @@ MatterVolume World::apply(Edit edit,bool record) {
     const auto before=sample(edit.level,edit.position);
     if(!edit.surface && edit.id==before.id && before.amount==(edit.id?volume(edit.level):0)){
         const auto existing=partition(edit.level,edit.position);
-        if(!existing.divided && existing.material==edit.id && !leafRoof({edit.position,edit.level,edit.id}))return 0;
+        if(!existing.divided && existing.material==edit.id && !leafRoof({edit.position,edit.level,edit.id}) &&
+           (!edit.architectural || architectural({edit.position,edit.level,edit.id})))return 0;
     }
     const auto* roof=rawRoof(root);
     const bool profiled=roof && roof->covers(root.y) && !treeThroughRoof(root);
@@ -730,10 +735,10 @@ MatterVolume World::apply(Edit edit,bool record) {
     changedRoots[root]=revision_;
     auto& tierVersions=changedRootLevels[root];
     for(int tier=edit.level;tier<=FineDepth;++tier)tierVersions[tier]=revision_;
-    // The coarse (meter-sized) forest mesh cannot represent changes to a
-    // 1/65,536-meter fortress voxel. Leave its cached trees, terrain and
-    // shadows alone; only the matching detailed tier needs invalidation.
-    if(edit.level<=3){
+    // A coarse tile also owns mesh.exact, which contains refined leaves
+    // including microscopic settlements. Invalidate that tile on every edit;
+    // tree/shadow invalidation remains restricted to coarse changes.
+    {
         changedTiles[{tile.x,0,tile.z}]=revision_;
         // Face meshes share edges; tile seams need their diagonal owner.
         const int lx=root.x-tile.x*32,lz=root.z-tile.z*32;
@@ -741,7 +746,7 @@ MatterVolume World::apply(Edit edit,bool record) {
         if(lz==0 || lz==31)changedTiles[{tile.x,0,tile.z+(lz==0?-1:1)}]=revision_;
         if((lx==0 || lx==31) && (lz==0 || lz==31))
             changedTiles[{tile.x+(lx==0?-1:1),0,tile.z+(lz==0?-1:1)}]=revision_;
-        if(naturalTree(root)){
+        if(edit.level<=3 && naturalTree(root)){
             for(int dz=(lz==0?-1:0);dz<=(lz==31?1:0);++dz)
                 for(int dx=(lx==0?-1:0);dx<=(lx==31?1:0);++dx)
                     changedTreeTiles[{tile.x+dx,0,tile.z+dz}]=revision_;
@@ -830,8 +835,21 @@ void World::visitFaceNeighbors(Leaf voxel,int side,const std::function<void(Leaf
 }
 
 
+bool World::architectural(Leaf leaf) const {
+    const auto root=parent(leaf.position,subdivisions(leaf.level));
+    auto found=modified.find(root);
+    if(found==modified.end())return false;
+    const Node* node=found->second.get();
+    for(int depth=1;depth<=leaf.level;++depth){
+        const auto* child=node->branch(address(parent(leaf.position,subdivisions(leaf.level-depth))));
+        if(!child)break;
+        node=child;
+    }
+    return node->architectural;
+}
+
 std::optional<TerrainStone> World::shapedPiece(Leaf leaf) const {
-    if(!sculptedTerrain || !sculptable(leaf.material))return {};
+    if(!sculptedTerrain || !sculptable(leaf.material) || architectural(leaf))return {};
     const int n=subdivisions(leaf.level);
     const Cell root=parent(leaf.position,n);
     if(root.y>=latticeFrom || leafRoof(leaf))return {};
@@ -1125,6 +1143,22 @@ void overworldFortressTests(const std::filesystem::path& path){
     settlement::Fortress::install(game,seed);
     const auto at=[&](int x,int y,int z){return game.sample(FineDepth,origin+Cell{x,y,z}).id;};
     const auto check=[](bool ok,const char* why){if(!ok)throw std::runtime_error(why);};
+    // Independent synthetic cache regression: an exact fine leaf needs its
+    // owning coarse tile refreshed, without dirtying unrelated trees.
+    {
+        World cache([](Cell){return int(Air);});
+        const Cell tile{0,0,0};
+        const auto old=cache.meshVersion(tile),tree=cache.treeVersion(tile);
+        cache.apply({FineDepth,{12,2*n+8,12},Stone},false);
+        check(cache.meshVersion(tile)>old,"fine architecture left exact tile mesh stale");
+        check(cache.treeVersion(tile)==tree,"fine architecture dirtied tree mesh");
+    }
+    check(settlement::Territories::completedVillages(2)==2 &&
+          settlement::Territories::roadStage(2) &&
+          settlement::Territories::stageVillage(2)==1 &&
+          settlement::Territories::completedVillages(3)==2 &&
+          settlement::Territories::completedVillages(20)==12,
+          "district stage order delayed roads or activated unbuilt villages");
     check(game.sample(0,{8,30,-1}).id==before,"fortress overwrote top-tier terrain");
     check(at(20,0,17)!=Air,"tier-eight courtyard floor missing");
     check(at(0,3,8)==Stone,"tier-eight curtain wall missing");

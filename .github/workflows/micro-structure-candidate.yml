@@ -1,0 +1,28 @@
+name: Micro structure candidate validation
+on:
+  push:
+    branches: [seth-main/micro-structure-cache-road-repair]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  micro:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Focused native regression
+        run: |
+          g++ -std=c++20 -O1 -pthread -ffunction-sections -fdata-sections tests/micro-structure-repair-smoke.cpp src/world.cpp -Wl,--gc-sections -o /tmp/micro-smoke
+          /tmp/micro-smoke
+      - name: Build integrated game
+        run: bash build.sh
+      - name: Seeded world regression
+        run: |
+          mkdir -p world
+          cc -O3 src/worldgen.c -lm -o /tmp/scale-worldgen
+          /tmp/scale-worldgen
+          ./scale-frontier --self-test

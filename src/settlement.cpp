@@ -9,6 +9,18 @@
 #include "witness-horror.hpp"
 
 namespace settlement {
+namespace {
+// Bridge the gap below a level floor on a sloping roof. Stop at existing
+// solid terrain, and cap work per column to avoid filling unbounded voids.
+void supportColumn(World& world,Cell bottom){
+    constexpr int maxExtension=128;
+    for(int i=1;i<=maxExtension;++i){
+        Cell p=bottom+Cell{0,-i,0};
+        if(world.sample(FineDepth,p).solid())break;
+        world.apply({FineDepth,p,Stone,{},true},false);
+    }
+}
+}
 void Fortress::install(World& world,std::uint64_t seed){
     // Terrain leaf edits at tier 8. This fortress uses the SAME World::visit,
     // collision, mining and save overlay as player-made blocks. It does not
@@ -23,8 +35,9 @@ void Fortress::install(World& world,std::uint64_t seed){
         // Clear trunks and sloping earth from the gate openings and rooms.
         // This site is authored in fine matter; every doorway must be real
         // navigable air even when a tree overlaps the seed-specific location.
+        if(y==-4)supportColumn(world,pos);
         if(world.sample(FineDepth,pos).id==id)continue;
-        if(world.apply({FineDepth,pos,id},false))++built;
+        if(world.apply({FineDepth,pos,id,{},true},false))++built;
     }
     (void)built;
 }
@@ -40,8 +53,9 @@ void Territories::installVillage(World& world,std::uint64_t seed,int village,Vec
     for(int z=0;z<d;z++)for(int x=0;x<w;x++)for(int y=-4;y<h;y++){
         const int material=y<0?Stone:major?Fortress::material(x,y,z):villageMaterial(village,x,y,z);
         const Cell pos=start+Cell{x,y,z};
+        if(y==-4)supportColumn(world,pos);
         if(world.sample(FineDepth,pos).id!=material)
-            world.apply({FineDepth,pos,material},false);
+            world.apply({FineDepth,pos,material,{},true},false);
     }
 }
 void Territories::installRoad(World& world,std::uint64_t seed,int village,Vec focus){
@@ -53,17 +67,20 @@ void Territories::installRoad(World& world,std::uint64_t seed,int village,Vec fo
         const double t=double(step)/steps;
         const Vec p=roadPoint(village,t,seed,focus);
         const Vec ahead=roadPoint(village,std::min(1.,t+.001),seed,focus);
-        Vec dir=ahead-p;const double length=std::hypot(dir.x,dir.z);
+        const Vec behind=roadPoint(village,std::max(0.,t-.001),seed,focus);
+        Vec dir=ahead-behind;const double length=std::hypot(dir.x,dir.z);
         if(length<1e-12)continue;
         const Vec sideways{dir.z/length,0,-dir.x/length};
         for(int width=-2;width<=2;width++){
             const Vec u=p+sideways*(width*Fortress::cell);
             const Cell cell=floorCell((u+Vec{0,.1*Fortress::cell,0})*n);
             const Cell foundation{cell.x,cell.y-1,cell.z};
-            if(world.sample(FineDepth,foundation).id==Air)
-                world.apply({FineDepth,foundation,Stone},false);
+            if(!world.sample(FineDepth,foundation).solid()){
+                supportColumn(world,foundation);
+                world.apply({FineDepth,foundation,Stone,{},true},false);
+            }
             if(world.sample(FineDepth,cell).id!=Dirt)
-                world.apply({FineDepth,cell,Dirt},false);
+                world.apply({FineDepth,cell,Dirt,{},true},false);
             for(int dy=1;dy<=3;dy++){
                 const Cell air{cell.x,cell.y+dy,cell.z};
                 if(world.sample(FineDepth,air).id!=Air)world.apply({FineDepth,air,Air},false);
@@ -97,8 +114,9 @@ bool Territories::installVillageSlice(World& world,std::uint64_t seed,int villag
         const int x=int(column%w),z=int(column/w);
         const int material=y<0?Stone:major?Fortress::material(x,y,z):villageMaterial(village,x,y,z);
         const Cell pos=start+Cell{x,y,z};
+        if(y==-4)supportColumn(world,pos);
         if(world.sample(FineDepth,pos).id!=material)
-            world.apply({FineDepth,pos,material},false);
+            world.apply({FineDepth,pos,material,{},true},false);
     }
     return cursor>=total;
 }
@@ -121,7 +139,8 @@ bool Territories::installRoadSlice(World& world,std::uint64_t seed,int village,V
            cache.focus.x!=focus.x || cache.focus.y!=focus.y || cache.focus.z!=focus.z){
             const Vec p=roadPoint(village,t,seed,focus);
             const Vec ahead=roadPoint(village,std::min(1.,t+.001),seed,focus);
-            const Vec dir=ahead-p;
+            const Vec behind=roadPoint(village,std::max(0.,t-.001),seed,focus);
+            const Vec dir=ahead-behind;
             const double length=std::hypot(dir.x,dir.z);
             cache={seed,village,step,focus,p,length<1e-12?Vec{}:Vec{dir.z/length,0,-dir.x/length},
                    length>=1e-12};
@@ -129,10 +148,12 @@ bool Territories::installRoadSlice(World& world,std::uint64_t seed,int village,V
         if(!cache.valid)continue;
         const Cell cell=floorCell((cache.point+cache.side*(width*Fortress::cell)+Vec{0,.1*Fortress::cell,0})*n);
         const Cell foundation{cell.x,cell.y-1,cell.z};
-        if(world.sample(FineDepth,foundation).id==Air)
-            world.apply({FineDepth,foundation,Stone},false);
+        if(!world.sample(FineDepth,foundation).solid()){
+            supportColumn(world,foundation);
+            world.apply({FineDepth,foundation,Stone,{},true},false);
+        }
         if(world.sample(FineDepth,cell).id!=Dirt)
-            world.apply({FineDepth,cell,Dirt},false);
+            world.apply({FineDepth,cell,Dirt,{},true},false);
         for(int dy=1;dy<=3;dy++){
             const Cell air{cell.x,cell.y+dy,cell.z};
             if(world.sample(FineDepth,air).id!=Air)world.apply({FineDepth,air,Air},false);

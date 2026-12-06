@@ -52,7 +52,7 @@ struct Sample {
 constexpr double ShovelRadius=0.6625; // in active-tier cells
 constexpr bool sculptable(int id){return id>=Grass && id<=Quartz;}
 using SoilHeights=std::array<std::int16_t,4>; // 1/256 of a leaf above its base
-struct Edit { int level; Cell position; int id; std::optional<SoilHeights> surface{}; };
+struct Edit { int level; Cell position; int id; std::optional<SoilHeights> surface{}; bool architectural{}; };
 struct Leaf {
     Cell position;
     int level,material;
@@ -68,6 +68,7 @@ struct BlockPattern { int material{}; std::uint64_t mask{}; bool refined{}; };
 struct Node {
     int fill{};
     bool built{};
+    bool architectural{};
     std::shared_ptr<const TerrainRoof> surface;
     MatterVolume amount{};
     std::vector<std::pair<int,std::unique_ptr<Node>>> branches;
@@ -142,6 +143,7 @@ public:
     Partition partition(int level,Cell pos) const;
     BlockPattern pattern(Cell root) const;
     bool editedChildren(Cell root) const;
+    bool architectural(Leaf leaf) const;
     // Returns the inventory units actually transferred by a single stroke.
     std::int64_t shovel(Vec point,int tier,int material,bool deposit,std::int64_t budget,
                         const std::function<bool(Leaf)>& allowed,Vec normal={0,1,0});
