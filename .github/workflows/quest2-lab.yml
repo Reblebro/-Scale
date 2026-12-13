@@ -1,7 +1,7 @@
-name: Quest 2 Lab 5 terrain uploads
+name: Quest 2 Lab 5 autosave deadline
 on:
   push:
-    branches: [john/quest2-terrain-uploads]
+    branches: [john/quest2-save-deadline]
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,6 +21,7 @@ jobs:
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-frame-timing-test.cpp -o /tmp/scale-vr-frame-timing && /tmp/scale-vr-frame-timing
       - run: c++ -std=c++20 -pthread -O2 -Wall -Wextra -Werror tests/vr-save-worker-test.cpp -o /tmp/scale-vr-save && /tmp/scale-vr-save
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-terrain-upload-test.cpp -o /tmp/scale-vr-terrain-upload && /tmp/scale-vr-terrain-upload
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-save-schedule-test.cpp -o /tmp/scale-vr-save-schedule && /tmp/scale-vr-save-schedule
   apk:
     needs: stereo
     runs-on: ubuntu-24.04
@@ -73,12 +74,12 @@ jobs:
               assert b'VR_SAVE background commit' in z.read('lib/arm64-v8a/libscale_quest.so'), 'background save was not packaged'
               assert b'terrain_dirty_entries=%u terrain_uploads=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'terrain upload counters were not packaged'
           PY
-          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-Lab5-Terrain-Uploads.apk
-          sha256sum Scale-Quest2-Lab5-Terrain-Uploads.apk > SHA256SUMS-QuestLab.txt
+          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-Lab5-Save-Deadline.apk
+          sha256sum Scale-Quest2-Lab5-Save-Deadline.apk > SHA256SUMS-QuestLab.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Scale-Quest2-Lab5-Terrain-Uploads-CI
+          name: Scale-Quest2-Lab5-Save-Deadline-CI
           path: |
-            Scale-Quest2-Lab5-Terrain-Uploads.apk
+            Scale-Quest2-Lab5-Save-Deadline.apk
             SHA256SUMS-QuestLab.txt
           if-no-files-found: error
