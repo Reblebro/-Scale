@@ -1,4 +1,26 @@
-pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+// The opt-in is for ephemeral CI builds affected by Maven Central 429s.
+// The mirror is Google's documented Maven Central endpoint; no versions change.
+pluginManagement {
+    repositories {
+        google()
+        if (System.getenv('SCALE_QUEST_CI_MIRROR') == '1') {
+            maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2/') }
+        } else {
+            mavenCentral()
+            gradlePluginPortal()
+        }
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        if (System.getenv('SCALE_QUEST_CI_MIRROR') == '1') {
+            maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2/') }
+        } else {
+            mavenCentral()
+        }
+    }
+}
 rootProject.name = 'ScaleQuest2'
 include ':app'
