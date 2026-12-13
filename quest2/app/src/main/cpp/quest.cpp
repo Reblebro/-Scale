@@ -14,6 +14,7 @@
 #include "vr-selection.hpp"
 #include "vr-world.hpp"
 #include "vr-swapchain.hpp"
+#include "quest-gpu-timer.hpp"
 #include <chrono>
 #include <array>
 #include <vector>
@@ -98,8 +99,22 @@ struct Lab {
             glBindBuffer(GL_ARRAY_BUFFER,buildVbo);glBufferData(GL_ARRAY_BUFFER,world.structures.size()*sizeof(scalevr::TerrainVertex),world.structures.data(),GL_DYNAMIC_DRAW);
         }
     }
-    unsigned timedFrames{};double cpuSum{},cpuPeak{};
-    XrDuration period{};
+    scalevr::QuestGpuTimer gpuTimer;
+    scalevr::FrameTiming frameTiming;
+    void reportTiming(){
+        using T=scalevr::TimingSamples;
+        const T& cpu=frameTiming.submitWall;
+        const T& gpu=frameTiming.stereoGpu;
+        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest",
+            "VR_TIMING frames=%u submitted=%u runtime_skip=%u invalid_views=%u image_wait=%u "
+            "submit_wall_mean_ms=%.2f submit_wall_peak_ms=%.2f submit_over_budget=%u "
+            "predicted_period_ms=%.2f gpu_timer=%s gpu_samples=%u stereo_gpu_mean_ms=%.2f stereo_gpu_peak_ms=%.2f",
+            frameTiming.frames,cpu.count,frameTiming.runtimeSkips,frameTiming.invalidViews,
+            frameTiming.imageWaits,cpu.meanMs(),cpu.peakMs,frameTiming.submitOverBudget,
+            double(frameTiming.lastPeriodNs)/1e6,gpuTimer.supported()?"available":"unavailable",
+            gpu.count,gpu.meanMs(),gpu.peakMs);
+        frameTiming={};
+    }
     static scalevr::Pose pose(XrPosef p){
         return {{p.position.x,p.position.y,p.position.z},{p.orientation.x,p.orientation.y,p.orientation.z,p.orientation.w}};
     }
@@ -109,6 +124,7 @@ struct Lab {
             // The runtime owns the color images. Finish outstanding GLES
             // work before destroying their swapchains, never in the frame loop.
             glFinish();
+            gpuTimer.release();
             for(auto& e:eyes){glDeleteFramebuffers(1,&e.fbo);glDeleteRenderbuffers(1,&e.depth);}
             glDeleteBuffers(1,&buildVbo);glDeleteVertexArrays(1,&buildVao);
             glDeleteBuffers(1,&selectionVbo);glDeleteVertexArrays(1,&selectionVao);
@@ -324,6 +340,7 @@ struct Lab {
             if(ec||(exists&&!world.load(savePath))){preserveSave=false;log("Existing Quest save unreadable; leaving it untouched");}
         }
         initGraphics();
+        (void)gpuTimer.init();
         GLint major=0,minor=0;glGetIntegerv(GL_MAJOR_VERSION,&major);glGetIntegerv(GL_MINOR_VERSION,&minor);
         auto version=XR_MAKE_VERSION(major,minor,0);require(version>=req.minApiVersionSupported&&version<=req.maxApiVersionSupported,"Unsupported GLES version");
         XrGraphicsBindingOpenGLESAndroidKHR binding{XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};binding.display=display;binding.config=config;binding.context=context;
@@ -355,7 +372,7 @@ struct Lab {
             if(e.type==XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED){
                 auto state=reinterpret_cast<XrEventDataSessionStateChanged*>(&e)->state;
                 focused=state==XR_SESSION_STATE_FOCUSED;
-                if(!focused){disarm();persist();}
+                if(!focused){disarm();gpuTimer.invalidate();persist();}
                 if(state==XR_SESSION_STATE_READY&&!running){XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};begin.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;XR(xrBeginSession(session,&begin));running=true;}
                 else if(state==XR_SESSION_STATE_STOPPING&&running){XR(xrEndSession(session));running=false;}
                 else if(state==XR_SESSION_STATE_EXITING||state==XR_SESSION_STATE_LOSS_PENDING)exit=true;
@@ -428,7 +445,13 @@ struct Lab {
         std::array<XrCompositionLayerProjectionView,2> layers{{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}}};
         XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};layer.space=space;
         const XrCompositionLayerBaseHeader* submitted=nullptr;
+        auto outcome=scalevr::FrameOutcome::runtimeSkip;
         if(state.shouldRender){
+            outcome=scalevr::FrameOutcome::invalidViews;
+            const auto gpu=gpuTimer.collect();
+            frameTiming.stereoGpu.count+=gpu.count;
+            frameTiming.stereoGpu.totalMs+=gpu.totalMs;
+            frameTiming.stereoGpu.peakMs=std::max(frameTiming.stereoGpu.peakMs,gpu.peakMs);
             std::array<XrView,2> views{{{XR_TYPE_VIEW},{XR_TYPE_VIEW}}};XrViewState vs{XR_TYPE_VIEW_STATE};uint32_t count=0;
             XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};locate.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;locate.displayTime=state.predictedDisplayTime;locate.space=space;
             XR(xrLocateViews(session,&locate,&vs,2,&count,views.data()));
@@ -438,14 +461,17 @@ struct Lab {
                         const Vec head=(pose(views[0].pose).position+pose(views[1].pose).position)*.5;
                         constexpr auto tracked=XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
                         const auto controllers=updateControls(state.predictedDisplayTime,head,(vs.viewStateFlags&tracked)==tracked);
+                        const auto measured=gpuTimer.measure();
                         for(size_t i=0;i<2;++i)
                             drawEye(i,views[i],indices[i],controllers,layers[i]);
                     });
                 if(rendered){
+                    outcome=scalevr::FrameOutcome::submitted;
                     consecutiveImageMisses=0;
                     layer.viewCount=2;layer.views=layers.data();
                     submitted=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
                 }else{
+                    outcome=scalevr::FrameOutcome::imageWait;
                     // Don't apply a terrain edit or snap turn to an unseen frame.
                     disarm();
                     if(++consecutiveImageMisses==1||consecutiveImageMisses%72==0)
@@ -459,17 +485,13 @@ struct Lab {
             disarm();
             stereoImages.recycle(ready,release);
         }
-        // CPU submission interval excludes xrWaitFrame; not GPU time or measured display FPS.
-        if(submitted){
-            const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-cpuStart).count();
-            if(period!=state.predictedDisplayPeriod){timedFrames=0;cpuSum=cpuPeak=0;period=state.predictedDisplayPeriod;}
-            cpuSum+=ms;cpuPeak=std::max(cpuPeak,ms);
-            if(++timedFrames==180){
-                __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","180 frames CPU submit mean=%.2f ms peak=%.2f ms runtime period=%.2f ms",cpuSum/timedFrames,cpuPeak,double(period)/1e6);
-                timedFrames=0;cpuSum=cpuPeak=0;
-            }
-        }
         end.submit(submitted);
+        // Wall time spent preparing and submitting, not CPU busy time. It
+        // excludes xrWaitFrame and the save below, and is not displayed FPS.
+        const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now()-cpuStart).count();
+        frameTiming.finish(outcome,static_cast<std::uint64_t>(ns),state.predictedDisplayPeriod);
+        if(frameTiming.frames>=180) reportTiming();
         if(world.saveDirty&&std::chrono::steady_clock::now()>=nextSave){persist();nextSave=std::chrono::steady_clock::now()+std::chrono::seconds(5);}
     }
 };
