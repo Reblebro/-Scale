@@ -11,6 +11,7 @@
 #include "vr-stereo.hpp"
 #include "vr-terrain.hpp"
 #include "vr-rig.hpp"
+#include "vr-selection.hpp"
 #include <chrono>
 #include <array>
 #include <vector>
@@ -38,11 +39,15 @@ struct Lab {
     GLuint program{},vao{},vbo{},terrainVao{},terrainVbo{};GLsizei terrainCount{};GLint matrix{};
     bool running=false,exit=false,focused=false;
     XrActionSet controls{XR_NULL_HANDLE};
-    XrAction aim{XR_NULL_HANDLE},turn{XR_NULL_HANDLE};
+    XrAction aim{XR_NULL_HANDLE},turn{XR_NULL_HANDLE},select{XR_NULL_HANDLE};
     std::array<XrPath,2> hands{};
     std::array<XrSpace,2> handSpaces{};
     scalevr::TrackingRig rig;
-    GLuint handVao{},handVbo{};
+    GLuint handVao{},handVbo{},selectionVao{},selectionVbo{};
+    std::vector<scalevr::TerrainVertex> terrain;
+    scalevr::SelectionTrigger trigger;
+    std::optional<scalevr::SurfaceHit> selected;
+    void disarm(){rig.snap(0,{},false);trigger.press(0,false);}
     unsigned timedFrames{};double cpuSum{},cpuPeak{};
     XrDuration period{};
     static scalevr::Pose pose(XrPosef p){
@@ -51,6 +56,7 @@ struct Lab {
     ~Lab(){
         if(display!=EGL_NO_DISPLAY&&context!=EGL_NO_CONTEXT){
             for(auto& e:eyes){glDeleteFramebuffers(1,&e.fbo);glDeleteRenderbuffers(1,&e.depth);}
+            glDeleteBuffers(1,&selectionVbo);glDeleteVertexArrays(1,&selectionVao);
             glDeleteBuffers(1,&handVbo);glDeleteVertexArrays(1,&handVao);
             glDeleteBuffers(1,&terrainVbo);glDeleteVertexArrays(1,&terrainVao);
             glDeleteBuffers(1,&vbo);glDeleteVertexArrays(1,&vao);glDeleteProgram(program);
@@ -85,7 +91,7 @@ struct Lab {
         program=glCreateProgram();glAttachShader(program,vs);glAttachShader(program,fs);glLinkProgram(program);
         glDeleteShader(vs);glDeleteShader(fs);GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);require(ok,"shader link");matrix=glGetUniformLocation(program,"m");
         // Generate once. Both eyes reuse the same uploaded vertex buffer.
-        const auto terrain=scalevr::terrainPatch();terrainCount=GLsizei(terrain.size());
+        terrain=scalevr::terrainPatch();terrainCount=GLsizei(terrain.size());
         glGenVertexArrays(1,&terrainVao);glBindVertexArray(terrainVao);
         glGenBuffers(1,&terrainVbo);glBindBuffer(GL_ARRAY_BUFFER,terrainVbo);
         glBufferData(GL_ARRAY_BUFFER,terrain.size()*sizeof(scalevr::TerrainVertex),terrain.data(),GL_STATIC_DRAW);
@@ -106,6 +112,12 @@ struct Lab {
         glGenVertexArrays(1,&handVao);glBindVertexArray(handVao);glGenBuffers(1,&handVbo);
         glBindBuffer(GL_ARRAY_BUFFER,handVbo);glBufferData(GL_ARRAY_BUFFER,sizeof(marker),marker,GL_STATIC_DRAW);
         glEnableVertexAttribArray(0);glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,0,nullptr);
+        // World-space selection ring; allocate once, no per-eye uploads.
+        std::array<float,16*3> ring{};
+        for(int i=0;i<16;++i){double a=i*2*Pi/16;ring[i*3]=float(.12*std::cos(a));ring[i*3+2]=float(.12*std::sin(a));}
+        glGenVertexArrays(1,&selectionVao);glBindVertexArray(selectionVao);glGenBuffers(1,&selectionVbo);
+        glBindBuffer(GL_ARRAY_BUFFER,selectionVbo);glBufferData(GL_ARRAY_BUFFER,sizeof(ring),ring.data(),GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,0,nullptr);
     }
     GLsizei vertexCount{};
     XrPath path(const char* name){XrPath p;XR(xrStringToPath(instance,name,&p));return p;}
@@ -122,10 +134,15 @@ struct Lab {
         ac.countSubactionPaths=1;ac.subactionPaths=&hands[1];
         std::strcpy(ac.actionName,"snap_turn");std::strcpy(ac.localizedActionName,"Snap turn");
         XR(xrCreateAction(controls,&ac,&turn));
-        std::array<XrActionSuggestedBinding,3> bindings{{
+        ac={XR_TYPE_ACTION_CREATE_INFO};ac.actionType=XR_ACTION_TYPE_FLOAT_INPUT;
+        ac.countSubactionPaths=1;ac.subactionPaths=&hands[1];
+        std::strcpy(ac.actionName,"terrain_select");std::strcpy(ac.localizedActionName,"Select terrain");
+        XR(xrCreateAction(controls,&ac,&select));
+        std::array<XrActionSuggestedBinding,4> bindings{{
             {aim,path("/user/hand/left/input/aim/pose")},
             {aim,path("/user/hand/right/input/aim/pose")},
-            {turn,path("/user/hand/right/input/thumbstick")}}};
+            {turn,path("/user/hand/right/input/thumbstick")},
+            {select,path("/user/hand/right/input/trigger/value")}}};
         XrInteractionProfileSuggestedBinding profile{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
         profile.interactionProfile=path("/interaction_profiles/oculus/touch_controller");
         profile.countSuggestedBindings=uint32_t(bindings.size());profile.suggestedBindings=bindings.data();
@@ -140,11 +157,11 @@ struct Lab {
     }
     std::array<std::optional<scalevr::Pose>,2> updateControls(XrTime time,Vec head,bool headTracked){
         std::array<std::optional<scalevr::Pose>,2> out{};
-        if(!focused||!headTracked){rig.snap(0,head,false);return out;}
+        if(!focused||!headTracked){disarm();return out;}
         XrActiveActionSet active{controls,XR_NULL_PATH};
         XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};sync.countActiveActionSets=1;sync.activeActionSets=&active;
         XrResult result=xrSyncActions(session,&sync);
-        if(result==XR_SESSION_NOT_FOCUSED){rig.snap(0,head,false);return out;}check(result,"xrSyncActions");
+        if(result==XR_SESSION_NOT_FOCUSED){disarm();return out;}check(result,"xrSyncActions");
         XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};get.action=turn;get.subactionPath=hands[1];
         XrActionStateVector2f stick{XR_TYPE_ACTION_STATE_VECTOR2F};XR(xrGetActionStateVector2f(session,&get,&stick));
         rig.snap(stick.currentState.x,head,stick.isActive);
@@ -155,6 +172,13 @@ struct Lab {
             constexpr auto required=XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT|
                 XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
             if((location.locationFlags&required)==required)out[i]=rig.toWorld(pose(location.pose));
+        }
+        get.action=select;get.subactionPath=hands[1];
+        XrActionStateFloat state{XR_TYPE_ACTION_STATE_FLOAT};XR(xrGetActionStateFloat(session,&get,&state));
+        if(trigger.press(state.currentState,state.isActive&&out[1].has_value())){
+            const auto& hand=*out[1];
+            selected=scalevr::selectTerrain(terrain,hand.position,scalevr::rotate(hand.orientation,{0,0,-1}));
+            if(selected)__android_log_print(ANDROID_LOG_INFO,"ScaleQuest","Terrain selection triangle=%zu distance=%.2f",selected->triangle,selected->distance);
         }
         return out;
     }
@@ -167,7 +191,7 @@ struct Lab {
         XrInstanceCreateInfoAndroidKHR ai{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};ai.applicationVM=app->activity->vm;ai.applicationActivity=app->activity->clazz;
         XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};ci.next=&ai;
         std::strncpy(ci.applicationInfo.applicationName,"!Scale Quest Lab",XR_MAX_APPLICATION_NAME_SIZE-1);
-        ci.applicationInfo.applicationVersion=1;ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,0);
+        ci.applicationInfo.applicationVersion=4;ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,0);
         ci.enabledExtensionCount=2;ci.enabledExtensionNames=extensions;XR(xrCreateInstance(&ci,&instance));
         XrSystemGetInfo si{XR_TYPE_SYSTEM_GET_INFO};si.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;XR(xrGetSystem(instance,&si,&system));
         PFN_xrGetOpenGLESGraphicsRequirementsKHR requirements{};
@@ -206,7 +230,7 @@ struct Lab {
             if(e.type==XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED){
                 auto state=reinterpret_cast<XrEventDataSessionStateChanged*>(&e)->state;
                 focused=state==XR_SESSION_STATE_FOCUSED;
-                if(!focused)rig.snap(0,{},false);
+                if(!focused)disarm();
                 if(state==XR_SESSION_STATE_READY&&!running){XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};begin.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;XR(xrBeginSession(session,&begin));running=true;}
                 else if(state==XR_SESSION_STATE_STOPPING&&running){XR(xrEndSession(session));running=false;}
                 else if(state==XR_SESSION_STATE_EXITING||state==XR_SESSION_STATE_LOSS_PENDING)exit=true;
@@ -243,6 +267,11 @@ struct Lab {
                     glUseProgram(program);glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
                     glBindVertexArray(terrainVao);glDrawArrays(GL_TRIANGLES,0,terrainCount);
                     glBindVertexArray(vao);glVertexAttrib3f(1,.30f,.85f,.56f);glDrawArrays(GL_LINES,0,vertexCount);
+                    if(selected){
+                        const auto marker=scalevr::multiply(m,scalevr::model({selected->point+Vec{0,.035,0},{}}));
+                        glUniformMatrix4fv(matrix,1,GL_FALSE,marker.data());glBindVertexArray(selectionVao);
+                        glVertexAttrib3f(1,1.f,.8f,.12f);glDrawArrays(GL_LINE_LOOP,0,16);
+                    }
                     glBindVertexArray(handVao);
                     for(size_t hand=0;hand<controllers.size();++hand)if(controllers[hand]){
                         const auto handMatrix=scalevr::multiply(m,scalevr::model(*controllers[hand]));
@@ -255,8 +284,8 @@ struct Lab {
                     layers[i].pose=p;layers[i].fov=f;layers[i].subImage.swapchain=e.swap;layers[i].subImage.imageRect.extent={e.width,e.height};
                 }
                 layer.viewCount=2;layer.views=layers.data();submitted=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
-            }else rig.snap(0,{},false);
-        }else rig.snap(0,{},false);
+            }else disarm();
+        }else disarm();
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};end.displayTime=state.predictedDisplayTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         end.layerCount=submitted?1:0;end.layers=submitted?&submitted:nullptr;
         // CPU submission interval excludes xrWaitFrame; not GPU time or measured display FPS.
