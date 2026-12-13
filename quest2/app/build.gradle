@@ -7,8 +7,8 @@ android {
         applicationId 'com.omnivareth.scale.questlab'
         minSdk 29
         targetSdk 32
-        versionCode 4
-        versionName '0.8.26-questlab.4'
+        versionCode 5
+        versionName '0.8.26-questlab.5'
         ndk { abiFilters 'arm64-v8a' }
         externalNativeBuild { cmake { cppFlags '-std=c++20' } }
     }
