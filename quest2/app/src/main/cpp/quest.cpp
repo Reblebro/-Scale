@@ -13,9 +13,11 @@
 #include "vr-rig.hpp"
 #include "vr-selection.hpp"
 #include "vr-world.hpp"
+#include "vr-save-worker.hpp"
 #include "vr-swapchain.hpp"
 #include "quest-gpu-timer.hpp"
 #include <chrono>
+#include <memory>
 #include <array>
 #include <vector>
 #include <stdexcept>
@@ -75,15 +77,17 @@ struct Lab {
     GLuint buildVao{},buildVbo{};GLsizei buildCount{};
     std::array<scalevr::SelectionTrigger,7> buttons{};
     std::optional<scalevr::SurfaceHit> selected;
-    std::filesystem::path savePath;
-    bool preserveSave=true;
+    std::unique_ptr<scalevr::SaveWorker<scalevr::LabWorld::SaveSnapshot>> saveWriter;
     std::chrono::steady_clock::time_point nextSave{};
     void disarm(){rig.snap(0,{},false);for(auto& button:buttons)button.press(0,false);}
     void persist(){
-        if(preserveSave&&!savePath.empty()&&world.saveDirty){
-            if(!world.save(savePath))log("Quest save failed; previous file retained");
-            else log("Quest world saved");
-        }
+        if(!saveWriter||!world.saveDirty)return;
+        if(saveWriter->savedGeneration()==world.saveGeneration){world.saveDirty=false;return;}
+        saveWriter->submit(world.saveGeneration,world.snapshot());
+    }
+    void periodicSave(){
+        const auto now=std::chrono::steady_clock::now();
+        if(world.saveDirty&&now>=nextSave){persist();nextSave=now+std::chrono::seconds(5);}
     }
     void uploadChanges(){
         if(!world.dirtyCells.empty()){
@@ -334,10 +338,17 @@ struct Lab {
         require(requirements!=nullptr,"GLES requirements unavailable");
         XrGraphicsRequirementsOpenGLESKHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR};XR(requirements(instance,system,&req));
         if(app->activity->internalDataPath){
-            savePath=std::filesystem::path(app->activity->internalDataPath)/"quest-world-v1.txt";
+            const auto savePath=std::filesystem::path(app->activity->internalDataPath)/"quest-world-v1.txt";
             std::error_code ec;
             bool exists=std::filesystem::exists(savePath,ec);
-            if(ec||(exists&&!world.load(savePath))){preserveSave=false;log("Existing Quest save unreadable; leaving it untouched");}
+            if(ec||(exists&&!world.load(savePath)))log("Existing Quest save unreadable; leaving it untouched");
+            else saveWriter=std::make_unique<scalevr::SaveWorker<scalevr::LabWorld::SaveSnapshot>>(
+                [savePath](const auto& snapshot){
+                    bool ok=false;
+                    try{ok=snapshot.save(savePath);}catch(const std::exception&){}
+                    log(ok?"VR_SAVE background commit":"VR_SAVE write failed; previous file retained");
+                    return ok;
+                });
         }
         initGraphics();
         (void)gpuTimer.init();
@@ -487,12 +498,11 @@ struct Lab {
         }
         end.submit(submitted);
         // Wall time spent preparing and submitting, not CPU busy time. It
-        // excludes xrWaitFrame and the save below, and is not displayed FPS.
+        // excludes xrWaitFrame and the later save enqueue, and is not displayed FPS.
         const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now()-cpuStart).count();
         frameTiming.finish(outcome,static_cast<std::uint64_t>(ns),state.predictedDisplayPeriod);
         if(frameTiming.frames>=180) reportTiming();
-        if(world.saveDirty&&std::chrono::steady_clock::now()>=nextSave){persist();nextSave=std::chrono::steady_clock::now()+std::chrono::seconds(5);}
     }
 };
 }
@@ -508,6 +518,7 @@ void android_main(android_app* app){
             }
             if(app->destroyRequested)break;
             lab.events();if(lab.running&&!lab.exit)lab.frame();
+            if(!lab.exit)lab.periodicSave();
         }
     }catch(const std::exception& e){__android_log_print(ANDROID_LOG_ERROR,"ScaleQuest","%s",e.what());}
     if(!app->destroyRequested)ANativeActivity_finish(app->activity);

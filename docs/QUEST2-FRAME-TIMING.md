@@ -7,7 +7,7 @@ frame calls. Use on-device Logcat with the `ScaleQuest` tag.
   complete stereo submissions from the three reasons the app didn't draw.
 - `submit_wall_*_ms` measures wall time from after `xrWaitFrame` through
   `xrEndFrame` on submitted frames. It includes image waits, but excludes
-  frame pacing in `xrWaitFrame` and the later on-thread save. It is not CPU
+  frame pacing in `xrWaitFrame` and the later save enqueue. It is not CPU
   utilization. `submit_over_budget` compares each measurement with that
   frame's own positive predicted period, not the final period in the log.
 - `stereo_gpu_*_ms` is sampled GLES eye rendering, not compositor time or

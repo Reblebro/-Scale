@@ -4,6 +4,7 @@
 #include <sstream>
 #include <filesystem>
 #include <cstdio>
+#include <cstdint>
 #include <unistd.h>
 
 namespace scalevr {
@@ -17,6 +18,7 @@ struct LabWorld {
     std::vector<int> dirtyCells;
     int resources=0;
     bool structuresDirty=true,saveDirty=false;
+    std::uint64_t saveGeneration=0;
     LabWorld():terrain(GridSide*GridSide*6){
         for(int z=0;z<GridStride;++z)for(int x=0;x<GridStride;++x)
             base[z*GridStride+x]=ground(x-TerrainRadius,z-TerrainRadius);
@@ -51,7 +53,7 @@ struct LabWorld {
         if(std::abs(edits[i]+delta)>MaxEdit||resources-delta<0)return false;
         for(int dz=-1;dz<=0;++dz)for(int dx=-1;dx<=0;++dx)
             if(blocks[(z+dz)*GridSide+x+dx])return false;
-        edits[i]+=delta;resources-=delta;saveDirty=true;
+        edits[i]+=delta;resources-=delta;saveDirty=true;++saveGeneration;
         for(int dz=-1;dz<=0;++dz)for(int dx=-1;dx<=0;++dx)refresh(x+dx,z+dz);
         return true;
     }
@@ -78,7 +80,7 @@ struct LabWorld {
         if(std::hypot(x-TerrainRadius+.5-head.x,z-TerrainRadius+.5-head.z)<2.5)return false;
         auto r=roof(x,z);
         if(r.high()-r.low()>.5||blocks[i]+delta<0||blocks[i]+delta>MaxStack||resources-BlockCost*delta<0)return false;
-        blocks[i]+=delta;resources-=BlockCost*delta;structuresDirty=saveDirty=true;return true;
+        blocks[i]+=delta;resources-=BlockCost*delta;structuresDirty=saveDirty=true;++saveGeneration;return true;
     }
     bool landing(Vec p)const{
         if(!interior(p))return false;
@@ -104,20 +106,38 @@ struct LabWorld {
         }
         structuresDirty=false;
     }
-    bool valid()const{
-        long long balance=resources;
-        if(resources<0)return false;
-        for(int e:edits){if(e< -MaxEdit||e>MaxEdit)return false;balance+=e;}
-        for(int b:blocks){if(b<0||b>MaxStack)return false;balance+=b*BlockCost;}
-        return balance==0;
-    }
-    std::string encode()const{
-        std::ostringstream s;s<<"SCALE_QUEST_WORLD_1 "<<resources<<'\n';
-        for(int e:edits)s<<e<<' ';
-        s<<'\n';
-        for(int b:blocks)s<<b<<' ';
-        s<<'\n';return s.str();
-    }
+    // Small value snapshot: no geometry, no XR state and no shared mutation.
+    struct SaveSnapshot {
+        std::array<int,GridStride*GridStride> edits;
+        std::array<int,GridSide*GridSide> blocks;
+        int resources;
+        bool valid()const{
+            long long balance=resources;
+            if(resources<0)return false;
+            for(int e:edits){if(e< -MaxEdit||e>MaxEdit)return false;balance+=e;}
+            for(int b:blocks){if(b<0||b>MaxStack)return false;balance+=b*BlockCost;}
+            return balance==0;
+        }
+        std::string encode()const{
+            std::ostringstream s;s<<"SCALE_QUEST_WORLD_1 "<<resources<<'\n';
+            for(int e:edits)s<<e<<' ';
+            s<<'\n';
+            for(int b:blocks)s<<b<<' ';
+            s<<'\n';return s.str();
+        }
+        bool save(const std::filesystem::path& file)const{
+            if(!valid())return false;
+            auto tmp=file;tmp+=".tmp";auto data=encode();
+            FILE* f=std::fopen(tmp.c_str(),"wb");if(!f)return false;
+            bool ok=std::fwrite(data.data(),1,data.size(),f)==data.size();
+            ok=std::fflush(f)==0&&ok;ok=fsync(fileno(f))==0&&ok;ok=std::fclose(f)==0&&ok;
+            if(ok)ok=std::rename(tmp.c_str(),file.c_str())==0;
+            if(!ok){std::remove(tmp.c_str());return false;}return true;
+        }
+    };
+    SaveSnapshot snapshot()const{return {edits,blocks,resources};}
+    bool valid()const{return snapshot().valid();}
+    std::string encode()const{return snapshot().encode();}
     bool decode(const std::string& data){
         if(data.size()>100000)return false;
         std::istringstream s(data);std::string magic;int inventory;
@@ -146,13 +166,8 @@ struct LabWorld {
         return bool(f.read(data.data(),std::streamsize(size)))&&decode(data);
     }
     bool save(const std::filesystem::path& file){
-        if(!valid())return false;
-        auto tmp=file;tmp+=".tmp";auto data=encode();
-        FILE* f=std::fopen(tmp.c_str(),"wb");if(!f)return false;
-        bool ok=std::fwrite(data.data(),1,data.size(),f)==data.size();
-        ok=std::fflush(f)==0&&ok;ok=fsync(fileno(f))==0&&ok;ok=std::fclose(f)==0&&ok;
-        if(ok)ok=std::rename(tmp.c_str(),file.c_str())==0;
-        if(!ok){std::remove(tmp.c_str());return false;}saveDirty=false;return true;
+        if(!snapshot().save(file))return false;
+        saveDirty=false;return true;
     }
 };
 }
