@@ -1,0 +1,18 @@
+# !Scale | Quest 2 native target
+
+Baseline: Lifebloom 0.8.26 candidate (bff2b5066bd6fcf240c41f76e76b228ea295b389), not an already published desktop release.
+Branch: john/quest2-native. Desktop source, saves, launchers and releases unchanged.
+
+Lab 1 is a separate Android ARM64 OpenXR app. It uses the headset runtime, GLES 3, native stereo eye poses and asymmetric projections, and a stationary metre-grid. It is not the full game, does not use PC streaming, and does not provide locomotion or controller gameplay yet. The lab package identity is separate from future production saves. The CI artifact is a debug-signed APK, not a verified headset release.
+
+## Performance and comfort contract
+
+- Baseline 72 Hz (13.89 ms per frame), stretch 90 Hz (11.11 ms). Measure CPU and GPU times independently and sustained thermal behavior on Quest 2. No claimed hardware FPS until tested.
+- Runtime-recommended per-eye dimensions; no desktop resolution assumptions. Stereo math must maintain physical tracking and scale eye offsets consistently with world units. Avoid forcing monocular FOV or camera roll.
+- The game port requires a GLES shader/texture/target audit, explicit render-to-eye framebuffer support, one simulation update per predicted frame (not one per eye), shared terrain streaming and geometry, controller action/pose bindings, Android assets and app-private save paths.
+- No forced camera shake, artificial head motion or motion blur. Snap-turn and seated/standing options before locomotion is enabled. Track loss must not drive movement.
+- Use native OpenXR runtime facilities, not a substitute desktop graphics process. No additional service expenditure.
+
+## Verification
+
+Host stereo math test plus Android build and ARM64 ELF checks gate the lab artifact. Physical session startup, both eye images, head tracking, frame pacing, controls, persistence, and thermal performance require actual hardware. No automated publication to existing desktop channels.

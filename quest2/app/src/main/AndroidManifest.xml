@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-feature android:name="android.hardware.vr.headtracking" android:version="1" android:required="true"/>
+    <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
+    <application android:label="!Scale Quest Lab" android:allowBackup="false" android:hasCode="false">
+        <meta-data android:name="com.oculus.supportedDevices" android:value="quest2"/>
+        <activity android:name="android.app.NativeActivity" android:exported="true"
+            android:launchMode="singleTask" android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density">
+            <meta-data android:name="android.app.lib_name" android:value="scale_quest"/>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+                <category android:name="com.oculus.intent.category.VR"/>
+                <category android:name="org.khronos.openxr.intent.category.IMMERSIVE_HMD"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
