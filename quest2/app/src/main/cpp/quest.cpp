@@ -9,6 +9,7 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include "vr-stereo.hpp"
+#include "vr-terrain.hpp"
 #include <array>
 #include <vector>
 #include <stdexcept>
@@ -32,11 +33,12 @@ struct Lab {
     XrSession session{XR_NULL_HANDLE};XrSpace space{XR_NULL_HANDLE};
     EGLDisplay display{EGL_NO_DISPLAY};EGLContext context{EGL_NO_CONTEXT};EGLSurface surface{EGL_NO_SURFACE};
     EGLConfig config{};std::array<Eye,2> eyes;
-    GLuint program{},vao{},vbo{};GLint matrix{};
+    GLuint program{},vao{},vbo{},terrainVao{},terrainVbo{};GLsizei terrainCount{};GLint matrix{};
     bool running=false,exit=false;
     ~Lab(){
         if(display!=EGL_NO_DISPLAY&&context!=EGL_NO_CONTEXT){
             for(auto& e:eyes){glDeleteFramebuffers(1,&e.fbo);glDeleteRenderbuffers(1,&e.depth);}
+            glDeleteBuffers(1,&terrainVbo);glDeleteVertexArrays(1,&terrainVao);
             glDeleteBuffers(1,&vbo);glDeleteVertexArrays(1,&vao);glDeleteProgram(program);
         }
         for(auto& e:eyes)if(e.swap!=XR_NULL_HANDLE)xrDestroySwapchain(e.swap);
@@ -62,14 +64,20 @@ struct Lab {
         EGLint ca[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};context=eglCreateContext(display,config,EGL_NO_CONTEXT,ca);
         EGLint pa[]={EGL_WIDTH,16,EGL_HEIGHT,16,EGL_NONE};surface=eglCreatePbufferSurface(display,config,pa);
         require(context!=EGL_NO_CONTEXT&&surface!=EGL_NO_SURFACE&&eglMakeCurrent(display,surface,surface,context),"EGL context");
-        GLuint vs=shader(GL_VERTEX_SHADER,"#version 300 es\nlayout(location=0) in vec3 p; uniform mat4 m; void main(){gl_Position=m*vec4(p,1.0);}");
-        GLuint fs=shader(GL_FRAGMENT_SHADER,"#version 300 es\nprecision mediump float; out vec4 c; void main(){c=vec4(0.30,0.85,0.56,1.0);}");
+        GLuint vs=shader(GL_VERTEX_SHADER,"#version 300 es\nlayout(location=0) in vec3 p; layout(location=1) in vec3 color; out vec3 tint; uniform mat4 m; void main(){tint=color;gl_Position=m*vec4(p,1.0);}");
+        GLuint fs=shader(GL_FRAGMENT_SHADER,"#version 300 es\nprecision mediump float; in vec3 tint; out vec4 c; void main(){c=vec4(tint,1.0);}");
         program=glCreateProgram();glAttachShader(program,vs);glAttachShader(program,fs);glLinkProgram(program);
         glDeleteShader(vs);glDeleteShader(fs);GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);require(ok,"shader link");matrix=glGetUniformLocation(program,"m");
-        // Fixed, stationary metre-grid: head translation and rotation can be checked without artificial motion.
+        // Generate once. Both eyes reuse the same uploaded vertex buffer.
+        const auto terrain=scalevr::terrainPatch();terrainCount=GLsizei(terrain.size());
+        glGenVertexArrays(1,&terrainVao);glBindVertexArray(terrainVao);
+        glGenBuffers(1,&terrainVbo);glBindBuffer(GL_ARRAY_BUFFER,terrainVbo);
+        glBufferData(GL_ARRAY_BUFFER,terrain.size()*sizeof(scalevr::TerrainVertex),terrain.data(),GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),nullptr);
+        glEnableVertexAttribArray(1);glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),reinterpret_cast<void*>(3*sizeof(float)));
+        // Stationary landmark, not a head-locked reticle or artificial motion.
         std::vector<float> vertices;
         auto point=[&](float x,float y,float z){vertices.insert(vertices.end(),{x,y,z});};
-        for(int i=-5;i<=5;++i){float x=float(i);point(x,-1.5f,-8);point(x,-1.5f,2);point(-5,-1.5f,x-3);point(5,-1.5f,x-3);}
         // A single metre-wide landmark two metres forward.
         point(-.5f,0,-2);point(.5f,0,-2);point(.5f,0,-2);point(.5f,1,-2);
         point(.5f,1,-2);point(-.5f,1,-2);point(-.5f,1,-2);point(-.5f,0,-2);
@@ -154,7 +162,9 @@ struct Lab {
                     glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,e.depth);
                     require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Eye framebuffer incomplete");
                     glViewport(0,0,e.width,e.height);glEnable(GL_DEPTH_TEST);glClearColor(.035f,.055f,.075f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-                    glUseProgram(program);glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());glBindVertexArray(vao);glDrawArrays(GL_LINES,0,vertexCount);
+                    glUseProgram(program);glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
+                    glBindVertexArray(terrainVao);glDrawArrays(GL_TRIANGLES,0,terrainCount);
+                    glBindVertexArray(vao);glVertexAttrib3f(1,.30f,.85f,.56f);glDrawArrays(GL_LINES,0,vertexCount);
                     glBindFramebuffer(GL_FRAMEBUFFER,0);glFlush();
                     XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};XR(xrReleaseSwapchainImage(e.swap,&ri));
                     layers[i].pose=p;layers[i].fov=f;layers[i].subImage.swapchain=e.swap;layers[i].subImage.imageRect.extent={e.width,e.height};
