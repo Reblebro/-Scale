@@ -1,7 +1,7 @@
-name: Quest 2 native lab
+name: Quest 2 Lab 5 frame reliability
 on:
   push:
-    branches: [john/quest2-native]
+    branches: [john/quest2-frame-reliability]
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,6 +17,7 @@ jobs:
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-rig-test.cpp -o /tmp/scale-vr-rig && /tmp/scale-vr-rig
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-selection-test.cpp -o /tmp/scale-vr-selection && /tmp/scale-vr-selection
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-world-test.cpp -o /tmp/scale-vr-world && /tmp/scale-vr-world
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-swapchain-test.cpp -o /tmp/scale-vr-swapchain && /tmp/scale-vr-swapchain
   apk:
     needs: stereo
     runs-on: ubuntu-24.04
@@ -64,12 +65,12 @@ jobs:
                   assert b[:6]==b'\x7fELF\x02\x01' and b[18:20]==b'\xb7\x00', f
               assert not any(x.startswith('lib/') and not x.startswith('lib/arm64-v8a/') for x in n)
           PY
-          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-Lab5.apk
-          sha256sum Scale-Quest2-Lab5.apk > SHA256SUMS-QuestLab.txt
+          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-Lab5-Frame-Reliability.apk
+          sha256sum Scale-Quest2-Lab5-Frame-Reliability.apk > SHA256SUMS-QuestLab.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Scale-Quest2-Lab5-NOT-FULL-GAME
+          name: Scale-Quest2-Lab5-Frame-Reliability-CI
           path: |
-            Scale-Quest2-Lab5.apk
+            Scale-Quest2-Lab5-Frame-Reliability.apk
             SHA256SUMS-QuestLab.txt
           if-no-files-found: error
