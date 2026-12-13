@@ -18,6 +18,12 @@ frame calls. Use on-device Logcat with the `ScaleQuest` tag.
   slots bound pending work; a busy slot never waits, and disjoint or stale
   readings on focus loss are ignored.
 
+- `terrain_dirty_entries` counts the previous per-cell updates, including
+  repeated cell IDs. `terrain_uploads` counts the merged GL calls. Only
+  adjacent dirty cells are batched, so unchanged cells aren't uploaded. A
+  single interior terrain edit changes four cells in two span uploads;
+  geometry, collision, structures, and initial mesh allocation are unchanged.
+
 The log counts work done by the app. It cannot measure displayed FPS,
 compositor reprojection, or sustained thermal performance. Confirm these
 on a physical Quest 2. No quality, gameplay, save-format, or refresh-rate

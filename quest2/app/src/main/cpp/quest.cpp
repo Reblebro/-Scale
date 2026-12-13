@@ -13,6 +13,7 @@
 #include "vr-rig.hpp"
 #include "vr-selection.hpp"
 #include "vr-world.hpp"
+#include "vr-terrain-upload.hpp"
 #include "vr-save-worker.hpp"
 #include "vr-swapchain.hpp"
 #include "quest-gpu-timer.hpp"
@@ -89,13 +90,19 @@ struct Lab {
         const auto now=std::chrono::steady_clock::now();
         if(world.saveDirty&&now>=nextSave){persist();nextSave=now+std::chrono::seconds(5);}
     }
+    unsigned terrainDirtyEntries=0,terrainUploadCalls=0;
     void uploadChanges(){
         if(!world.dirtyCells.empty()){
             glBindBuffer(GL_ARRAY_BUFFER,terrainVbo);
-            for(int cell:world.dirtyCells){
-                size_t start=size_t(cell)*6;
-                glBufferSubData(GL_ARRAY_BUFFER,start*sizeof(scalevr::TerrainVertex),6*sizeof(scalevr::TerrainVertex),world.terrain.data()+start);
-            }
+            constexpr size_t vertsPerCell=6;
+            terrainDirtyEntries+=static_cast<unsigned>(world.dirtyCells.size());
+            scalevr::forEachTerrainUpload(world.dirtyCells,world.terrain.size()/vertsPerCell,
+                [&](size_t first,size_t count){
+                    const size_t start=first*vertsPerCell;
+                    glBufferSubData(GL_ARRAY_BUFFER,start*sizeof(scalevr::TerrainVertex),
+                        count*vertsPerCell*sizeof(scalevr::TerrainVertex),world.terrain.data()+start);
+                    ++terrainUploadCalls;
+                });
             world.dirtyCells.clear();
         }
         if(world.structuresDirty){
@@ -112,11 +119,13 @@ struct Lab {
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest",
             "VR_TIMING frames=%u submitted=%u runtime_skip=%u invalid_views=%u image_wait=%u "
             "submit_wall_mean_ms=%.2f submit_wall_peak_ms=%.2f submit_over_budget=%u "
-            "predicted_period_ms=%.2f gpu_timer=%s gpu_samples=%u stereo_gpu_mean_ms=%.2f stereo_gpu_peak_ms=%.2f",
+            "predicted_period_ms=%.2f gpu_timer=%s gpu_samples=%u stereo_gpu_mean_ms=%.2f stereo_gpu_peak_ms=%.2f "
+            "terrain_dirty_entries=%u terrain_uploads=%u",
             frameTiming.frames,cpu.count,frameTiming.runtimeSkips,frameTiming.invalidViews,
             frameTiming.imageWaits,cpu.meanMs(),cpu.peakMs,frameTiming.submitOverBudget,
             double(frameTiming.lastPeriodNs)/1e6,gpuTimer.supported()?"available":"unavailable",
-            gpu.count,gpu.meanMs(),gpu.peakMs);
+            gpu.count,gpu.meanMs(),gpu.peakMs,terrainDirtyEntries,terrainUploadCalls);
+        terrainDirtyEntries=terrainUploadCalls=0;
         frameTiming={};
     }
     static scalevr::Pose pose(XrPosef p){
