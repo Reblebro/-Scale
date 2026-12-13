@@ -13,6 +13,7 @@
 #include "vr-rig.hpp"
 #include "vr-selection.hpp"
 #include "vr-world.hpp"
+#include "vr-swapchain.hpp"
 #include <chrono>
 #include <array>
 #include <vector>
@@ -22,10 +23,30 @@
 #include <algorithm>
 
 namespace {
-void check(XrResult r,const char* where){if(XR_FAILED(r))throw std::runtime_error(std::string(where)+": "+std::to_string(r));}
+void check(XrResult r,const char* where){if(XR_FAILED(r)||r==XR_SESSION_LOSS_PENDING)throw std::runtime_error(std::string(where)+": "+std::to_string(r));}
 #define XR(call) check((call),#call)
 void require(bool b,const char* message){if(!b)throw std::runtime_error(message);}
 void log(const char* s){__android_log_print(ANDROID_LOG_INFO,"ScaleQuest", "%s",s);}
+// Close a frame already begun even if rendering fails. Do not submit an
+// incomplete projection layer. A failed end call is never retried.
+struct FrameEnd {
+    XrSession session;
+    XrFrameEndInfo info{XR_TYPE_FRAME_END_INFO};
+    FrameEnd(XrSession s, XrTime time):session(s){
+        info.displayTime=time;
+        info.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    }
+    FrameEnd(const FrameEnd&)=delete;
+    FrameEnd& operator=(const FrameEnd&)=delete;
+    ~FrameEnd(){if(session!=XR_NULL_HANDLE)(void)xrEndFrame(session,&info);}
+    void submit(const XrCompositionLayerBaseHeader* layer){
+        info.layerCount=layer?1:0;
+        info.layers=layer?&layer:nullptr;
+        const auto s=session;
+        session=XR_NULL_HANDLE;
+        XR(xrEndFrame(s,&info));
+    }
+};
 struct Eye {
     XrSwapchain swap{XR_NULL_HANDLE};
     int width{},height{};
@@ -37,6 +58,8 @@ struct Lab {
     XrSession session{XR_NULL_HANDLE};XrSpace space{XR_NULL_HANDLE};
     EGLDisplay display{EGL_NO_DISPLAY};EGLContext context{EGL_NO_CONTEXT};EGLSurface surface{EGL_NO_SURFACE};
     EGLConfig config{};std::array<Eye,2> eyes;
+    scalevr::StereoImages stereoImages;
+    unsigned consecutiveImageMisses{};
     GLuint program{},vao{},vbo{},terrainVao{},terrainVbo{};GLsizei terrainCount{};GLint matrix{};
     bool running=false,exit=false,focused=false;
     XrActionSet controls{XR_NULL_HANDLE};
@@ -82,7 +105,10 @@ struct Lab {
     }
     ~Lab(){
         persist();
-        if(display!=EGL_NO_DISPLAY&&context!=EGL_NO_CONTEXT){
+        if(context!=EGL_NO_CONTEXT&&eglGetCurrentContext()==context){
+            // The runtime owns the color images. Finish outstanding GLES
+            // work before destroying their swapchains, never in the frame loop.
+            glFinish();
             for(auto& e:eyes){glDeleteFramebuffers(1,&e.fbo);glDeleteRenderbuffers(1,&e.depth);}
             glDeleteBuffers(1,&buildVbo);glDeleteVertexArrays(1,&buildVao);
             glDeleteBuffers(1,&selectionVbo);glDeleteVertexArrays(1,&selectionVao);
@@ -338,10 +364,67 @@ struct Lab {
         }
         if(result!=XR_EVENT_UNAVAILABLE)check(result,"xrPollEvent");
     }
+    uint32_t acquireEye(size_t eye){
+        XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+        uint32_t index=0;
+        XR(xrAcquireSwapchainImage(eyes[eye].swap,&acquire,&index));
+        return index;
+    }
+    bool waitEye(size_t eye,XrDuration timeout){
+        XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+        wait.timeout=timeout;
+        const auto result=xrWaitSwapchainImage(eyes[eye].swap,&wait);
+        check(result,"xrWaitSwapchainImage");
+        return result==XR_SUCCESS;
+    }
+    void releaseEye(size_t eye){
+        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        XR(xrReleaseSwapchainImage(eyes[eye].swap,&release));
+    }
+    void drawEye(size_t i,const XrView& eyeView,uint32_t index,
+                 const std::array<std::optional<scalevr::Pose>,2>& controllers,
+                 XrCompositionLayerProjectionView& layerView){
+        const auto& p=eyeView.pose;const auto& f=eyeView.fov;auto& e=eyes[i];
+        auto m=scalevr::multiply(scalevr::projection({f.angleLeft,f.angleRight,f.angleDown,f.angleUp},.05*rig.scale,100),
+            scalevr::view(rig.toWorld(pose(p))));
+        glBindFramebuffer(GL_FRAMEBUFFER,e.fbo);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,e.images.at(index).image,0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,e.depth);
+        require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Eye framebuffer incomplete");
+        glViewport(0,0,e.width,e.height);glEnable(GL_DEPTH_TEST);glClearColor(.035f,.055f,.075f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        glUseProgram(program);glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
+        glBindVertexArray(terrainVao);glDrawArrays(GL_TRIANGLES,0,terrainCount);
+        if(buildCount){glBindVertexArray(buildVao);glDrawArrays(GL_TRIANGLES,0,buildCount);}
+        glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
+        glBindVertexArray(vao);glVertexAttrib3f(1,.30f,.85f,.56f);glDrawArrays(GL_LINES,0,vertexCount);
+        if(selected){
+            const auto marker=scalevr::multiply(m,scalevr::model({selected->point+Vec{0,.035,0},{}}));
+            glUniformMatrix4fv(matrix,1,GL_FALSE,marker.data());glBindVertexArray(selectionVao);
+            glVertexAttrib3f(1,1.f,.8f,.12f);glDrawArrays(GL_LINE_LOOP,0,16);
+        }
+        glBindVertexArray(handVao);
+        for(size_t hand=0;hand<controllers.size();++hand)if(controllers[hand]){
+            auto handModel=scalevr::model(*controllers[hand]);
+            for(int col=0;col<3;++col)for(int row=0;row<3;++row)handModel[col*4+row]*=float(rig.scale);
+            const auto handMatrix=scalevr::multiply(m,handModel);
+            glUniformMatrix4fv(matrix,1,GL_FALSE,handMatrix.data());
+            glVertexAttrib3f(1,hand==0?.2f:1.f,.7f,hand==0?1.f:.2f);
+            glDrawArrays(GL_LINES,0,6);
+        }
+        // Depth is private scratch, cleared before the next draw.
+        // Preserve the runtime color attachment for composition.
+        constexpr GLenum scratch=GL_DEPTH_ATTACHMENT;
+        glInvalidateFramebuffer(GL_FRAMEBUFFER,1,&scratch);
+        glBindFramebuffer(GL_FRAMEBUFFER,0);glFlush();
+        layerView.pose=p;layerView.fov=f;layerView.subImage.swapchain=e.swap;layerView.subImage.imageRect.extent={e.width,e.height};
+    }
     void frame(){
         XrFrameWaitInfo wait{XR_TYPE_FRAME_WAIT_INFO};XrFrameState state{XR_TYPE_FRAME_STATE};XR(xrWaitFrame(session,&wait,&state));
         const auto cpuStart=std::chrono::steady_clock::now();
         XrFrameBeginInfo begin{XR_TYPE_FRAME_BEGIN_INFO};XR(xrBeginFrame(session,&begin));
+        FrameEnd end(session,state.predictedDisplayTime);
+        auto acquire=[this](size_t eye){return acquireEye(eye);};
+        auto ready=[this](size_t eye,XrDuration timeout){return waitEye(eye,timeout);};
+        auto release=[this](size_t eye){releaseEye(eye);};
         std::array<XrCompositionLayerProjectionView,2> layers{{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}}};
         XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};layer.space=space;
         const XrCompositionLayerBaseHeader* submitted=nullptr;
@@ -350,47 +433,32 @@ struct Lab {
             XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};locate.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;locate.displayTime=state.predictedDisplayTime;locate.space=space;
             XR(xrLocateViews(session,&locate,&vs,2,&count,views.data()));
             if(count==2&&(vs.viewStateFlags&XR_VIEW_STATE_POSITION_VALID_BIT)&&(vs.viewStateFlags&XR_VIEW_STATE_ORIENTATION_VALID_BIT)){
-                const Vec head=(pose(views[0].pose).position+pose(views[1].pose).position)*.5;
-                constexpr auto tracked=XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
-                const auto controllers=updateControls(state.predictedDisplayTime,head,(vs.viewStateFlags&tracked)==tracked);
-                for(size_t i=0;i<2;++i){
-                    const auto& p=views[i].pose;const auto& f=views[i].fov;auto& e=eyes[i];
-                    auto m=scalevr::multiply(scalevr::projection({f.angleLeft,f.angleRight,f.angleDown,f.angleUp},.05*rig.scale,100),
-                        scalevr::view(rig.toWorld(pose(p))));
-                    XrSwapchainImageAcquireInfo ac{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};uint32_t index;XR(xrAcquireSwapchainImage(e.swap,&ac,&index));
-                    XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;XR(xrWaitSwapchainImage(e.swap,&wi));
-                    glBindFramebuffer(GL_FRAMEBUFFER,e.fbo);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,e.images.at(index).image,0);
-                    glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,e.depth);
-                    require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Eye framebuffer incomplete");
-                    glViewport(0,0,e.width,e.height);glEnable(GL_DEPTH_TEST);glClearColor(.035f,.055f,.075f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-                    glUseProgram(program);glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
-                    glBindVertexArray(terrainVao);glDrawArrays(GL_TRIANGLES,0,terrainCount);
-                    if(buildCount){glBindVertexArray(buildVao);glDrawArrays(GL_TRIANGLES,0,buildCount);}
-                    glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
-                    glBindVertexArray(vao);glVertexAttrib3f(1,.30f,.85f,.56f);glDrawArrays(GL_LINES,0,vertexCount);
-                    if(selected){
-                        const auto marker=scalevr::multiply(m,scalevr::model({selected->point+Vec{0,.035,0},{}}));
-                        glUniformMatrix4fv(matrix,1,GL_FALSE,marker.data());glBindVertexArray(selectionVao);
-                        glVertexAttrib3f(1,1.f,.8f,.12f);glDrawArrays(GL_LINE_LOOP,0,16);
-                    }
-                    glBindVertexArray(handVao);
-                    for(size_t hand=0;hand<controllers.size();++hand)if(controllers[hand]){
-                        auto handModel=scalevr::model(*controllers[hand]);
-                        for(int col=0;col<3;++col)for(int row=0;row<3;++row)handModel[col*4+row]*=float(rig.scale);
-                        const auto handMatrix=scalevr::multiply(m,handModel);
-                        glUniformMatrix4fv(matrix,1,GL_FALSE,handMatrix.data());
-                        glVertexAttrib3f(1,hand==0?.2f:1.f,.7f,hand==0?1.f:.2f);
-                        glDrawArrays(GL_LINES,0,6);
-                    }
-                    glBindFramebuffer(GL_FRAMEBUFFER,0);glFlush();
-                    XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};XR(xrReleaseSwapchainImage(e.swap,&ri));
-                    layers[i].pose=p;layers[i].fov=f;layers[i].subImage.swapchain=e.swap;layers[i].subImage.imageRect.extent={e.width,e.height};
+                const bool rendered=stereoImages.render(state.predictedDisplayPeriod,acquire,ready,release,
+                    [&](const std::array<uint32_t,2>& indices){
+                        const Vec head=(pose(views[0].pose).position+pose(views[1].pose).position)*.5;
+                        constexpr auto tracked=XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
+                        const auto controllers=updateControls(state.predictedDisplayTime,head,(vs.viewStateFlags&tracked)==tracked);
+                        for(size_t i=0;i<2;++i)
+                            drawEye(i,views[i],indices[i],controllers,layers[i]);
+                    });
+                if(rendered){
+                    consecutiveImageMisses=0;
+                    layer.viewCount=2;layer.views=layers.data();
+                    submitted=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
+                }else{
+                    // Don't apply a terrain edit or snap turn to an unseen frame.
+                    disarm();
+                    if(++consecutiveImageMisses==1||consecutiveImageMisses%72==0)
+                        __android_log_print(ANDROID_LOG_WARN,"ScaleQuest","Stereo image deadline missed (%u); retrying the same images",consecutiveImageMisses);
                 }
-                layer.viewCount=2;layer.views=layers.data();submitted=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
-            }else disarm();
-        }else disarm();
-        XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};end.displayTime=state.predictedDisplayTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-        end.layerCount=submitted?1:0;end.layers=submitted?&submitted:nullptr;
+            }else{
+                disarm();
+                stereoImages.recycle(ready,release);
+            }
+        }else{
+            disarm();
+            stereoImages.recycle(ready,release);
+        }
         // CPU submission interval excludes xrWaitFrame; not GPU time or measured display FPS.
         if(submitted){
             const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-cpuStart).count();
@@ -401,7 +469,7 @@ struct Lab {
                 timedFrames=0;cpuSum=cpuPeak=0;
             }
         }
-        XR(xrEndFrame(session,&end));
+        end.submit(submitted);
         if(world.saveDirty&&std::chrono::steady_clock::now()>=nextSave){persist();nextSave=std::chrono::steady_clock::now()+std::chrono::seconds(5);}
     }
 };
