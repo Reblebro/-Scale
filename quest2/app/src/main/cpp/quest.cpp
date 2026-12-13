@@ -15,6 +15,7 @@
 #include "vr-world.hpp"
 #include "vr-terrain-upload.hpp"
 #include "vr-save-worker.hpp"
+#include "vr-save-schedule.hpp"
 #include "vr-swapchain.hpp"
 #include "quest-gpu-timer.hpp"
 #include <chrono>
@@ -79,16 +80,20 @@ struct Lab {
     std::array<scalevr::SelectionTrigger,7> buttons{};
     std::optional<scalevr::SurfaceHit> selected;
     std::unique_ptr<scalevr::SaveWorker<scalevr::LabWorld::SaveSnapshot>> saveWriter;
-    std::chrono::steady_clock::time_point nextSave{};
+    scalevr::SaveSchedule saveSchedule;
     void disarm(){rig.snap(0,{},false);for(auto& button:buttons)button.press(0,false);}
-    void persist(){
+    void persist(scalevr::SaveSchedule::Time now=scalevr::SaveSchedule::Clock::now()){
         if(!saveWriter||!world.saveDirty)return;
-        if(saveWriter->savedGeneration()==world.saveGeneration){world.saveDirty=false;return;}
+        if(saveWriter->savedGeneration()==world.saveGeneration){
+            world.saveDirty=false;saveSchedule.clear();return;
+        }
         saveWriter->submit(world.saveGeneration,world.snapshot());
+        saveSchedule.attempted(now);
     }
     void periodicSave(){
-        const auto now=std::chrono::steady_clock::now();
-        if(world.saveDirty&&now>=nextSave){persist();nextSave=now+std::chrono::seconds(5);}
+        if(!saveWriter||!world.saveDirty)return;
+        const auto now=scalevr::SaveSchedule::Clock::now();
+        if(saveSchedule.due(now))persist(now);
     }
     unsigned terrainDirtyEntries=0,terrainUploadCalls=0;
     void uploadChanges(){
@@ -322,7 +327,7 @@ struct Lab {
         }
         if(moved){out={};selected.reset();__android_log_print(ANDROID_LOG_INFO,"ScaleQuest","Rig scale=%.3f",rig.scale);}
         if(changed){
-            uploadChanges();nextSave=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+            saveSchedule.edited(scalevr::SaveSchedule::Clock::now());uploadChanges();
             __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","World edit resources=%d",world.resources);
             XrHapticActionInfo hi{XR_TYPE_HAPTIC_ACTION_INFO};hi.action=haptic;hi.subactionPath=hands[1];
             XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};vibration.duration=35000000;vibration.frequency=XR_FREQUENCY_UNSPECIFIED;vibration.amplitude=.25f;
