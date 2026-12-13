@@ -285,7 +285,7 @@ struct Lab {
                 auto p=selected->point;
                 if(dig!=fill&&!build&&!remove)changed=world.edit(p,dig?-1:1,worldHead);
                 else if(build&&!remove&&!dig&&!fill&&scalevr::LabWorld::interior(p)){
-                    int x=int(std::floor(p.x))+TerrainRadius,z=int(std::floor(p.z))+TerrainRadius;
+                    int x=int(std::floor(p.x))+scalevr::TerrainRadius,z=int(std::floor(p.z))+scalevr::TerrainRadius;
                     changed=world.build(z*scalevr::GridSide+x,1,worldHead);
                 }
                 if(changed)selected.reset();
