@@ -1,7 +1,7 @@
-name: Quest 2 Lab 5 frame timing
+name: Quest 2 Lab 5 background saves
 on:
   push:
-    branches: [john/quest2-render-metrics]
+    branches: [john/quest2-background-save]
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +19,7 @@ jobs:
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-world-test.cpp -o /tmp/scale-vr-world && /tmp/scale-vr-world
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-swapchain-test.cpp -o /tmp/scale-vr-swapchain && /tmp/scale-vr-swapchain
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-frame-timing-test.cpp -o /tmp/scale-vr-frame-timing && /tmp/scale-vr-frame-timing
+      - run: c++ -std=c++20 -pthread -O2 -Wall -Wextra -Werror tests/vr-save-worker-test.cpp -o /tmp/scale-vr-save && /tmp/scale-vr-save
   apk:
     needs: stereo
     runs-on: ubuntu-24.04
@@ -68,13 +69,14 @@ jobs:
                   assert b[:6]==b'\x7fELF\x02\x01' and b[18:20]==b'\xb7\x00', f
               assert not any(x.startswith('lib/') and not x.startswith('lib/arm64-v8a/') for x in n)
               assert b'VR_TIMING frames=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'timing logger was not packaged'
+              assert b'VR_SAVE background commit' in z.read('lib/arm64-v8a/libscale_quest.so'), 'background save was not packaged'
           PY
-          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-Lab5-Frame-Timing.apk
-          sha256sum Scale-Quest2-Lab5-Frame-Timing.apk > SHA256SUMS-QuestLab.txt
+          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-Lab5-Background-Save.apk
+          sha256sum Scale-Quest2-Lab5-Background-Save.apk > SHA256SUMS-QuestLab.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Scale-Quest2-Lab5-Frame-Timing-CI
+          name: Scale-Quest2-Lab5-Background-Save-CI
           path: |
-            Scale-Quest2-Lab5-Frame-Timing.apk
+            Scale-Quest2-Lab5-Background-Save.apk
             SHA256SUMS-QuestLab.txt
           if-no-files-found: error
