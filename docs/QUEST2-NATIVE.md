@@ -3,7 +3,7 @@
 Baseline: Lifebloom 0.8.26 candidate (bff2b5066bd6fcf240c41f76e76b228ea295b389), not an already published desktop release.
 Branch: john/quest2-native. Desktop source, saves, launchers and releases unchanged.
 
-Lab 2 is a separate Android ARM64 OpenXR app. It uses the headset runtime, GLES 3, native stereo eye poses and asymmetric projections, and a stationary landmark over a bounded 64 × 64 metre patch of the existing deterministic !Scale terrain height field. The terrain is generated/uploaded once and reused for both eyes. This is a surface-only adapter, not the editable world, original material renderer or complete simulation. It is not the full game, does not use PC streaming, and does not provide locomotion or controller gameplay yet. The lab package identity is separate from future production saves. The CI artifact is a debug-signed APK, not a verified headset release.
+Lab 3 is a separate Android ARM64 OpenXR app. It uses the headset runtime, GLES 3, native stereo eye poses and asymmetric projections, and a stationary landmark over a bounded 64 × 64 metre patch of the existing deterministic !Scale terrain height field. The terrain is generated/uploaded once and reused for both eyes. This is a surface-only adapter, not the editable world, original material renderer or complete simulation. It is not the full game, does not use PC streaming, and provides tracked Touch aim markers and neutral-gated 30-degree right-stick snap turns. No smooth locomotion, mining or construction yet. Head and hands use one rigid tracking transform; original runtime eye poses are submitted to the compositor. Focus or tracking loss disarms snap turn until neutral. CPU submission telemetry is not measured GPU time or displayed FPS. The lab package identity is separate from future production saves. The CI artifact is a debug-signed APK, not a verified headset release.
 
 ## Performance and comfort contract
 
@@ -15,4 +15,4 @@ Lab 2 is a separate Android ARM64 OpenXR app. It uses the headset runtime, GLES 
 
 ## Verification
 
-Host stereo math and terrain determinism tests plus Android build and ARM64 ELF checks gate the lab artifact. Physical session startup, both eye images, head tracking, frame pacing, controls, persistence, and thermal performance require actual hardware. No automated publication to existing desktop channels.
+Host stereo math, terrain determinism and snap-turn rig tests plus Android build and ARM64 ELF checks gate the lab artifact. Physical session startup, both eye images, head tracking, frame pacing, controls, persistence, and thermal performance require actual hardware. No automated publication to existing desktop channels.

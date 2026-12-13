@@ -10,6 +10,8 @@
 #include <openxr/openxr_platform.h>
 #include "vr-stereo.hpp"
 #include "vr-terrain.hpp"
+#include "vr-rig.hpp"
+#include <chrono>
 #include <array>
 #include <vector>
 #include <stdexcept>
@@ -34,16 +36,30 @@ struct Lab {
     EGLDisplay display{EGL_NO_DISPLAY};EGLContext context{EGL_NO_CONTEXT};EGLSurface surface{EGL_NO_SURFACE};
     EGLConfig config{};std::array<Eye,2> eyes;
     GLuint program{},vao{},vbo{},terrainVao{},terrainVbo{};GLsizei terrainCount{};GLint matrix{};
-    bool running=false,exit=false;
+    bool running=false,exit=false,focused=false;
+    XrActionSet controls{XR_NULL_HANDLE};
+    XrAction aim{XR_NULL_HANDLE},turn{XR_NULL_HANDLE};
+    std::array<XrPath,2> hands{};
+    std::array<XrSpace,2> handSpaces{};
+    scalevr::TrackingRig rig;
+    GLuint handVao{},handVbo{};
+    unsigned timedFrames{};double cpuSum{},cpuPeak{};
+    XrDuration period{};
+    static scalevr::Pose pose(XrPosef p){
+        return {{p.position.x,p.position.y,p.position.z},{p.orientation.x,p.orientation.y,p.orientation.z,p.orientation.w}};
+    }
     ~Lab(){
         if(display!=EGL_NO_DISPLAY&&context!=EGL_NO_CONTEXT){
             for(auto& e:eyes){glDeleteFramebuffers(1,&e.fbo);glDeleteRenderbuffers(1,&e.depth);}
+            glDeleteBuffers(1,&handVbo);glDeleteVertexArrays(1,&handVao);
             glDeleteBuffers(1,&terrainVbo);glDeleteVertexArrays(1,&terrainVao);
             glDeleteBuffers(1,&vbo);glDeleteVertexArrays(1,&vao);glDeleteProgram(program);
         }
         for(auto& e:eyes)if(e.swap!=XR_NULL_HANDLE)xrDestroySwapchain(e.swap);
+        for(auto hand:handSpaces)if(hand!=XR_NULL_HANDLE)xrDestroySpace(hand);
         if(space!=XR_NULL_HANDLE)xrDestroySpace(space);
         if(session!=XR_NULL_HANDLE)xrDestroySession(session);
+        if(controls!=XR_NULL_HANDLE)xrDestroyActionSet(controls);
         if(instance!=XR_NULL_HANDLE)xrDestroyInstance(instance);
         if(display!=EGL_NO_DISPLAY){eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
             if(surface!=EGL_NO_SURFACE)eglDestroySurface(display,surface);
@@ -85,8 +101,63 @@ struct Lab {
         glGenVertexArrays(1,&vao);glBindVertexArray(vao);glGenBuffers(1,&vbo);glBindBuffer(GL_ARRAY_BUFFER,vbo);
         glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(float),vertices.data(),GL_STATIC_DRAW);
         glEnableVertexAttribArray(0);glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,0,nullptr);
+        // Small tracked aim marker and forward line; no synthetic hand pose.
+        const float marker[]={-.035f,0,0,.035f,0,0,0,-.035f,0,0,.035f,0,0,0,0,0,0,-.35f};
+        glGenVertexArrays(1,&handVao);glBindVertexArray(handVao);glGenBuffers(1,&handVbo);
+        glBindBuffer(GL_ARRAY_BUFFER,handVbo);glBufferData(GL_ARRAY_BUFFER,sizeof(marker),marker,GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,0,nullptr);
     }
     GLsizei vertexCount{};
+    XrPath path(const char* name){XrPath p;XR(xrStringToPath(instance,name,&p));return p;}
+    void initControls(){
+        hands={path("/user/hand/left"),path("/user/hand/right")};
+        XrActionSetCreateInfo set{XR_TYPE_ACTION_SET_CREATE_INFO};
+        std::strcpy(set.actionSetName,"gameplay");std::strcpy(set.localizedActionSetName,"Gameplay");
+        XR(xrCreateActionSet(instance,&set,&controls));
+        XrActionCreateInfo ac{XR_TYPE_ACTION_CREATE_INFO};
+        ac.actionType=XR_ACTION_TYPE_POSE_INPUT;ac.countSubactionPaths=2;ac.subactionPaths=hands.data();
+        std::strcpy(ac.actionName,"hand_aim");std::strcpy(ac.localizedActionName,"Controller aim");
+        XR(xrCreateAction(controls,&ac,&aim));
+        ac={XR_TYPE_ACTION_CREATE_INFO};ac.actionType=XR_ACTION_TYPE_VECTOR2F_INPUT;
+        ac.countSubactionPaths=1;ac.subactionPaths=&hands[1];
+        std::strcpy(ac.actionName,"snap_turn");std::strcpy(ac.localizedActionName,"Snap turn");
+        XR(xrCreateAction(controls,&ac,&turn));
+        std::array<XrActionSuggestedBinding,3> bindings{{
+            {aim,path("/user/hand/left/input/aim/pose")},
+            {aim,path("/user/hand/right/input/aim/pose")},
+            {turn,path("/user/hand/right/input/thumbstick")}}};
+        XrInteractionProfileSuggestedBinding profile{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        profile.interactionProfile=path("/interaction_profiles/oculus/touch_controller");
+        profile.countSuggestedBindings=uint32_t(bindings.size());profile.suggestedBindings=bindings.data();
+        XR(xrSuggestInteractionProfileBindings(instance,&profile));
+        for(size_t i=0;i<hands.size();++i){
+            XrActionSpaceCreateInfo sc{XR_TYPE_ACTION_SPACE_CREATE_INFO};sc.action=aim;
+            sc.subactionPath=hands[i];sc.poseInActionSpace.orientation.w=1;
+            XR(xrCreateActionSpace(session,&sc,&handSpaces[i]));
+        }
+        XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+        attach.countActionSets=1;attach.actionSets=&controls;XR(xrAttachSessionActionSets(session,&attach));
+    }
+    std::array<std::optional<scalevr::Pose>,2> updateControls(XrTime time,Vec head,bool headTracked){
+        std::array<std::optional<scalevr::Pose>,2> out{};
+        if(!focused||!headTracked){rig.snap(0,head,false);return out;}
+        XrActiveActionSet active{controls,XR_NULL_PATH};
+        XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};sync.countActiveActionSets=1;sync.activeActionSets=&active;
+        XrResult result=xrSyncActions(session,&sync);
+        if(result==XR_SESSION_NOT_FOCUSED){rig.snap(0,head,false);return out;}check(result,"xrSyncActions");
+        XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};get.action=turn;get.subactionPath=hands[1];
+        XrActionStateVector2f stick{XR_TYPE_ACTION_STATE_VECTOR2F};XR(xrGetActionStateVector2f(session,&get,&stick));
+        rig.snap(stick.currentState.x,head,stick.isActive);
+        for(size_t i=0;i<hands.size();++i){
+            get.action=aim;get.subactionPath=hands[i];XrActionStatePose state{XR_TYPE_ACTION_STATE_POSE};
+            XR(xrGetActionStatePose(session,&get,&state));if(!state.isActive)continue;
+            XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};XR(xrLocateSpace(handSpaces[i],space,time,&location));
+            constexpr auto required=XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT|
+                XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+            if((location.locationFlags&required)==required)out[i]=rig.toWorld(pose(location.pose));
+        }
+        return out;
+    }
     void init(android_app* app){
         PFN_xrInitializeLoaderKHR loader{};
         XR(xrGetInstanceProcAddr(XR_NULL_HANDLE,"xrInitializeLoaderKHR",reinterpret_cast<PFN_xrVoidFunction*>(&loader)));
@@ -110,6 +181,7 @@ struct Lab {
         XrSessionCreateInfo sc{XR_TYPE_SESSION_CREATE_INFO};sc.next=&binding;sc.systemId=system;XR(xrCreateSession(instance,&sc,&session));
         XrReferenceSpaceCreateInfo rs{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};rs.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_LOCAL;rs.poseInReferenceSpace.orientation.w=1;
         XR(xrCreateReferenceSpace(session,&rs,&space));
+        initControls();
         uint32_t count=0;XR(xrEnumerateViewConfigurationViews(instance,system,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,0,&count,nullptr));require(count==2,"Expected stereo views");
         std::array<XrViewConfigurationView,2> views{{{XR_TYPE_VIEW_CONFIGURATION_VIEW},{XR_TYPE_VIEW_CONFIGURATION_VIEW}}};
         XR(xrEnumerateViewConfigurationViews(instance,system,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,2,&count,views.data()));
@@ -133,6 +205,8 @@ struct Lab {
         while((result=xrPollEvent(instance,&e))==XR_SUCCESS){
             if(e.type==XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED){
                 auto state=reinterpret_cast<XrEventDataSessionStateChanged*>(&e)->state;
+                focused=state==XR_SESSION_STATE_FOCUSED;
+                if(!focused)rig.snap(0,{},false);
                 if(state==XR_SESSION_STATE_READY&&!running){XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};begin.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;XR(xrBeginSession(session,&begin));running=true;}
                 else if(state==XR_SESSION_STATE_STOPPING&&running){XR(xrEndSession(session));running=false;}
                 else if(state==XR_SESSION_STATE_EXITING||state==XR_SESSION_STATE_LOSS_PENDING)exit=true;
@@ -143,6 +217,7 @@ struct Lab {
     }
     void frame(){
         XrFrameWaitInfo wait{XR_TYPE_FRAME_WAIT_INFO};XrFrameState state{XR_TYPE_FRAME_STATE};XR(xrWaitFrame(session,&wait,&state));
+        const auto cpuStart=std::chrono::steady_clock::now();
         XrFrameBeginInfo begin{XR_TYPE_FRAME_BEGIN_INFO};XR(xrBeginFrame(session,&begin));
         std::array<XrCompositionLayerProjectionView,2> layers{{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}}};
         XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};layer.space=space;
@@ -152,10 +227,13 @@ struct Lab {
             XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};locate.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;locate.displayTime=state.predictedDisplayTime;locate.space=space;
             XR(xrLocateViews(session,&locate,&vs,2,&count,views.data()));
             if(count==2&&(vs.viewStateFlags&XR_VIEW_STATE_POSITION_VALID_BIT)&&(vs.viewStateFlags&XR_VIEW_STATE_ORIENTATION_VALID_BIT)){
+                const Vec head=(pose(views[0].pose).position+pose(views[1].pose).position)*.5;
+                constexpr auto tracked=XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
+                const auto controllers=updateControls(state.predictedDisplayTime,head,(vs.viewStateFlags&tracked)==tracked);
                 for(size_t i=0;i<2;++i){
                     const auto& p=views[i].pose;const auto& f=views[i].fov;auto& e=eyes[i];
                     auto m=scalevr::multiply(scalevr::projection({f.angleLeft,f.angleRight,f.angleDown,f.angleUp},.05,100),
-                        scalevr::view({{p.position.x,p.position.y,p.position.z},{p.orientation.x,p.orientation.y,p.orientation.z,p.orientation.w}}));
+                        scalevr::view(rig.toWorld(pose(p))));
                     XrSwapchainImageAcquireInfo ac{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};uint32_t index;XR(xrAcquireSwapchainImage(e.swap,&ac,&index));
                     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;XR(xrWaitSwapchainImage(e.swap,&wi));
                     glBindFramebuffer(GL_FRAMEBUFFER,e.fbo);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,e.images.at(index).image,0);
@@ -165,15 +243,33 @@ struct Lab {
                     glUseProgram(program);glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
                     glBindVertexArray(terrainVao);glDrawArrays(GL_TRIANGLES,0,terrainCount);
                     glBindVertexArray(vao);glVertexAttrib3f(1,.30f,.85f,.56f);glDrawArrays(GL_LINES,0,vertexCount);
+                    glBindVertexArray(handVao);
+                    for(size_t hand=0;hand<controllers.size();++hand)if(controllers[hand]){
+                        const auto handMatrix=scalevr::multiply(m,scalevr::model(*controllers[hand]));
+                        glUniformMatrix4fv(matrix,1,GL_FALSE,handMatrix.data());
+                        glVertexAttrib3f(1,hand==0?.2f:1.f,.7f,hand==0?1.f:.2f);
+                        glDrawArrays(GL_LINES,0,6);
+                    }
                     glBindFramebuffer(GL_FRAMEBUFFER,0);glFlush();
                     XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};XR(xrReleaseSwapchainImage(e.swap,&ri));
                     layers[i].pose=p;layers[i].fov=f;layers[i].subImage.swapchain=e.swap;layers[i].subImage.imageRect.extent={e.width,e.height};
                 }
                 layer.viewCount=2;layer.views=layers.data();submitted=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
+            }else rig.snap(0,{},false);
+        }else rig.snap(0,{},false);
+        XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};end.displayTime=state.predictedDisplayTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        end.layerCount=submitted?1:0;end.layers=submitted?&submitted:nullptr;
+        // CPU submission interval excludes xrWaitFrame; not GPU time or measured display FPS.
+        if(submitted){
+            const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-cpuStart).count();
+            if(period!=state.predictedDisplayPeriod){timedFrames=0;cpuSum=cpuPeak=0;period=state.predictedDisplayPeriod;}
+            cpuSum+=ms;cpuPeak=std::max(cpuPeak,ms);
+            if(++timedFrames==180){
+                __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","180 frames CPU submit mean=%.2f ms peak=%.2f ms runtime period=%.2f ms",cpuSum/timedFrames,cpuPeak,double(period)/1e6);
+                timedFrames=0;cpuSum=cpuPeak=0;
             }
         }
-        XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};end.displayTime=state.predictedDisplayTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-        end.layerCount=submitted?1:0;end.layers=submitted?&submitted:nullptr;XR(xrEndFrame(session,&end));
+        XR(xrEndFrame(session,&end));
     }
 };
 }
