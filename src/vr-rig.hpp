@@ -1,5 +1,7 @@
 #pragma once
 #include "vr-stereo.hpp"
+#include <array>
+#include <optional>
 
 namespace scalevr {
 inline Quaternion compose(Quaternion a,Quaternion b){
@@ -40,6 +42,16 @@ struct TrackingRig {
         yaw=std::remainder(yaw-(x>0?1:-1)*Pi/6,2*Pi);
         origin=pivot-rotate(orientation(),head)*scale;
         return true;
+    }
+
+    using Hands=std::array<std::optional<Pose>,2>;
+    Hands turnAndLocateHands(double stick,Vec head,bool stickActive,Hands tracked){
+        // Aim tracking and stick input are independent. A last-known pose
+        // must not arm a turn; require a new neutral sample after loss.
+        snap(stick,head,stickActive&&tracked[1].has_value());
+        // Transform both hands after the turn so aim and rendering agree.
+        for(auto& hand:tracked)if(hand)hand=toWorld(*hand);
+        return tracked;
     }
 };
 inline Matrix model(Pose p){

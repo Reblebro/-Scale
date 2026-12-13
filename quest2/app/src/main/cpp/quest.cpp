@@ -276,15 +276,15 @@ struct Lab {
         if(result==XR_SESSION_NOT_FOCUSED){disarm();return out;}check(result,"xrSyncActions");
         XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};get.action=turn;get.subactionPath=hands[1];
         XrActionStateVector2f stick{XR_TYPE_ACTION_STATE_VECTOR2F};XR(xrGetActionStateVector2f(session,&get,&stick));
-        rig.snap(stick.currentState.x,head,stick.isActive);
         for(size_t i=0;i<hands.size();++i){
             get.action=aim;get.subactionPath=hands[i];XrActionStatePose state{XR_TYPE_ACTION_STATE_POSE};
             XR(xrGetActionStatePose(session,&get,&state));if(!state.isActive)continue;
             XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};XR(xrLocateSpace(handSpaces[i],space,time,&location));
             constexpr auto required=XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT|
                 XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
-            if((location.locationFlags&required)==required)out[i]=rig.toWorld(pose(location.pose));
+            if((location.locationFlags&required)==required)out[i]=pose(location.pose);
         }
+        out=rig.turnAndLocateHands(stick.currentState.x,head,stick.isActive,out);
         auto press=[&](size_t idx,XrAction action,size_t hand,bool analog,bool tracked){
             get.action=action;get.subactionPath=hands[hand];
             if(analog){XrActionStateFloat s{XR_TYPE_ACTION_STATE_FLOAT};XR(xrGetActionStateFloat(session,&get,&s));return buttons[idx].press(s.currentState,s.isActive&&tracked);}
