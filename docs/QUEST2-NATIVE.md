@@ -3,7 +3,7 @@ Baseline Lifebloom 0.8.26 candidate; desktop versions remain untouched.
 Standalone ARM64 GLES3 OpenXR prototype, no PC streaming. Uses the existing deterministic world-height function with a bounded 64x64 surface adapter, not the full voxel world.
 
 ## Gameplay
-- Physical head tracking and Touch aim markers; right stick snap-turn. The right controller must be tracked, and its stick must return to neutral after tracking or focus is lost.
+- Physical head tracking and Touch aim markers; right stick snap-turn. The right controller must be tracked, and its stick must settle inside a wide neutral zone for 100 ms before each turn. A turn requires a strong horizontal input held for 55 ms; short spikes and diagonal input are ignored. Tracking or focus loss clears the pending turn.
 - Left trigger: squeeze lightly to preview a valid landing spot as a cyan ring, then squeeze fully to teleport. No smooth locomotion; blocks and steep surfaces rejected as landing targets.
 - Right trigger: excavate a quarter-unit terrain vertex step; right grip: fill with earned material.
 - Left X: place a block using right controller aim; left Y: remove a targeted block. Four material units per block, up to four blocks per column. Recovered material is conserved. Edits near the player or under structures are rejected.

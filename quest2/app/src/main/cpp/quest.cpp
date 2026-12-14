@@ -81,7 +81,7 @@ struct Lab {
     std::optional<scalevr::SurfaceHit> selected,landingPreview;
     std::unique_ptr<scalevr::SaveWorker<scalevr::LabWorld::SaveSnapshot>> saveWriter;
     scalevr::SaveSchedule saveSchedule;
-    void disarm(){landingPreview.reset();rig.snap(0,{},false);for(auto& button:buttons)button.press(0,false);}
+    void disarm(){landingPreview.reset();rig.turnInput.clear();for(auto& button:buttons)button.press(0,false);}
     void persist(scalevr::SaveSchedule::Time now=scalevr::SaveSchedule::Clock::now()){
         if(!saveWriter||!world.saveDirty)return;
         if(saveWriter->savedGeneration()==world.saveGeneration){
@@ -284,7 +284,8 @@ struct Lab {
                 XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
             if((location.locationFlags&required)==required)out[i]=pose(location.pose);
         }
-        out=rig.turnAndLocateHands(stick.currentState.x,head,stick.isActive,out);
+        out=rig.turnAndLocateHands(stick.currentState.x,stick.currentState.y,head,stick.isActive,out,
+            scalevr::SnapTurnInput::Clock::now());
         auto press=[&](size_t idx,XrAction action,size_t hand,bool analog,bool tracked){
             get.action=action;get.subactionPath=hands[hand];
             if(analog){XrActionStateFloat s{XR_TYPE_ACTION_STATE_FLOAT};XR(xrGetActionStateFloat(session,&get,&s));return buttons[idx].press(s.currentState,s.isActive&&tracked);}
