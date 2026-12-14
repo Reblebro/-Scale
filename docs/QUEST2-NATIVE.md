@@ -4,7 +4,7 @@ Standalone ARM64 GLES3 OpenXR prototype, no PC streaming. Uses the existing dete
 
 ## Gameplay
 - Physical head tracking and Touch aim markers; right stick snap-turn. The right controller must be tracked, and its stick must return to neutral after tracking or focus is lost.
-- Left trigger: point at terrain and teleport. No smooth locomotion; blocks and steep surfaces rejected as landing targets.
+- Left trigger: squeeze lightly to preview a valid landing spot as a cyan ring, then squeeze fully to teleport. No smooth locomotion; blocks and steep surfaces rejected as landing targets.
 - Right trigger: excavate a quarter-unit terrain vertex step; right grip: fill with earned material.
 - Left X: place a block using right controller aim; left Y: remove a targeted block. Four material units per block, up to four blocks per column. Recovered material is conserved. Edits near the player or under structures are rejected.
 - Right A/B: shrink/grow through 1, 1/2, 1/4, 1/8 body scale. Shared scaled headset and controller positions, scale-adjusted near plane, original compositor poses, no artificial animated camera movement.

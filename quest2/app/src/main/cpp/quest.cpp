@@ -78,10 +78,10 @@ struct Lab {
     scalevr::LabWorld world;
     GLuint buildVao{},buildVbo{};GLsizei buildCount{};
     std::array<scalevr::SelectionTrigger,7> buttons{};
-    std::optional<scalevr::SurfaceHit> selected;
+    std::optional<scalevr::SurfaceHit> selected,landingPreview;
     std::unique_ptr<scalevr::SaveWorker<scalevr::LabWorld::SaveSnapshot>> saveWriter;
     scalevr::SaveSchedule saveSchedule;
-    void disarm(){rig.snap(0,{},false);for(auto& button:buttons)button.press(0,false);}
+    void disarm(){landingPreview.reset();rig.snap(0,{},false);for(auto& button:buttons)button.press(0,false);}
     void persist(scalevr::SaveSchedule::Time now=scalevr::SaveSchedule::Clock::now()){
         if(!saveWriter||!world.saveDirty)return;
         if(saveWriter->savedGeneration()==world.saveGeneration){
@@ -292,23 +292,30 @@ struct Lab {
         };
         const bool right=out[1].has_value(),left=out[0].has_value();
         bool dig=press(0,select,1,true,right),fill=press(1,fillAction,1,true,right);
-        bool jump=press(2,teleportAction,0,true,left);
+        get.action=teleportAction;get.subactionPath=hands[0];
+        XrActionStateFloat teleportTrigger{XR_TYPE_ACTION_STATE_FLOAT};
+        XR(xrGetActionStateFloat(session,&get,&teleportTrigger));
+        const bool teleportActive=teleportTrigger.isActive&&left;
+        const bool jump=buttons[2].press(teleportTrigger.currentState,teleportActive);
+        const bool preview=teleportActive&&(jump||(buttons[2].armed&&teleportTrigger.currentState>=.20f));
         bool shrink=press(3,shrinkAction,1,false,right),grow=press(4,growAction,1,false,right);
         bool build=press(5,buildAction,0,false,left&&right),remove=press(6,removeAction,0,false,left&&right);
         Vec worldHead=rig.toWorld({head,{}}).position;
         auto floor=world.height(worldHead);
+        landingPreview.reset();
+        if(floor&&preview){
+            const auto& hand=*out[0];
+            const auto dir=scalevr::rotate(hand.orientation,{0,0,-1});
+            landingPreview=world.teleportTarget(hand.position,dir,12*rig.scale);
+        }
         bool changed=false,moved=false;
         if(floor&&(shrink!=grow)){
             if(world.landing(worldHead))moved=rig.rescale(std::clamp(rig.scale*(shrink?.5:2.),.125,1.),head,*floor);
-        }else if(floor&&jump&&left){
-            auto hand=*out[0];auto dir=scalevr::rotate(hand.orientation,{0,0,-1});
-            auto target=scalevr::selectTerrain(world.terrain,hand.position,dir,12*rig.scale);
-            auto obstruction=world.hitBlock(hand.position,dir,12*rig.scale);
-            if(target&&(!obstruction||obstruction->second>target->distance)&&world.landing(target->point))
-                moved=rig.teleport(target->point,head,*floor);
+        }else if(floor&&jump){
+            if(landingPreview)moved=rig.teleport(landingPreview->point,head,*floor);
         }else if(right&&(dig||fill||build||remove)){
             const auto& hand=*out[1];auto dir=scalevr::rotate(hand.orientation,{0,0,-1});
-            selected=scalevr::selectTerrain(world.terrain,hand.position,dir,8*rig.scale);
+            selected=world.terrainRay(hand.position,dir,8*rig.scale);
             auto block=world.hitBlock(hand.position,dir,8*rig.scale);
             bool blockFirst=block&&(!selected||block->second<selected->distance);
             if(blockFirst){
@@ -325,8 +332,9 @@ struct Lab {
                 if(changed)selected.reset();
             }
         }
-        if(moved){out={};selected.reset();__android_log_print(ANDROID_LOG_INFO,"ScaleQuest","Rig scale=%.3f",rig.scale);}
+        if(moved){out={};selected.reset();landingPreview.reset();__android_log_print(ANDROID_LOG_INFO,"ScaleQuest","Rig scale=%.3f",rig.scale);}
         if(changed){
+            landingPreview.reset();
             saveSchedule.edited(scalevr::SaveSchedule::Clock::now());uploadChanges();
             __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","World edit resources=%d",world.resources);
             XrHapticActionInfo hi{XR_TYPE_HAPTIC_ACTION_INFO};hi.action=haptic;hi.subactionPath=hands[1];
@@ -442,6 +450,13 @@ struct Lab {
             const auto marker=scalevr::multiply(m,scalevr::model({selected->point+Vec{0,.035,0},{}}));
             glUniformMatrix4fv(matrix,1,GL_FALSE,marker.data());glBindVertexArray(selectionVao);
             glVertexAttrib3f(1,1.f,.8f,.12f);glDrawArrays(GL_LINE_LOOP,0,16);
+        }
+        if(landingPreview){
+            auto markModel=scalevr::model({landingPreview->point+Vec{0,.055*rig.scale,0},{}});
+            markModel[0]*=float(rig.scale);markModel[10]*=float(rig.scale);
+            const auto marker=scalevr::multiply(m,markModel);
+            glUniformMatrix4fv(matrix,1,GL_FALSE,marker.data());glBindVertexArray(selectionVao);
+            glVertexAttrib3f(1,.27f,.95f,1.f);glDrawArrays(GL_LINE_LOOP,0,16);
         }
         glBindVertexArray(handVao);
         for(size_t hand=0;hand<controllers.size();++hand)if(controllers[hand]){

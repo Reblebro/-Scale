@@ -1,7 +1,7 @@
-name: Quest 2 Lab 5 tracking comfort
+name: Quest 2 Lab 5 landing preview
 on:
   push:
-    branches: [john/quest2-tracking-comfort]
+    branches: [john/quest2-landing-preview]
   workflow_dispatch:
 permissions:
   contents: read
@@ -74,12 +74,12 @@ jobs:
               assert b'VR_SAVE background commit' in z.read('lib/arm64-v8a/libscale_quest.so'), 'background save was not packaged'
               assert b'terrain_dirty_entries=%u terrain_uploads=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'terrain upload counters were not packaged'
           PY
-          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-Lab5-Tracking-Comfort.apk
-          sha256sum Scale-Quest2-Lab5-Tracking-Comfort.apk > SHA256SUMS-QuestLab.txt
+          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-Lab5-Landing-Preview.apk
+          sha256sum Scale-Quest2-Lab5-Landing-Preview.apk > SHA256SUMS-QuestLab.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Scale-Quest2-Lab5-Tracking-Comfort-CI
+          name: Scale-Quest2-Lab5-Landing-Preview-CI
           path: |
-            Scale-Quest2-Lab5-Tracking-Comfort.apk
+            Scale-Quest2-Lab5-Landing-Preview.apk
             SHA256SUMS-QuestLab.txt
           if-no-files-found: error

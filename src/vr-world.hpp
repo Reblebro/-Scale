@@ -91,6 +91,36 @@ struct LabWorld {
         }
         return true;
     }
+    // Only visit terrain cells under the finite ray's horizontal bounds.
+    // Each row uses the exact rendered triangles and original triangle order.
+    std::optional<SurfaceHit> terrainRay(Vec from,Vec direction,double reach)const{
+        if(!finite(from)||!finite(direction)||!std::isfinite(reach)||reach<=0)return {};
+        const auto magnitude=length(direction);
+        if(!std::isfinite(magnitude)||magnitude<1e-9)return {};
+        const Vec end=from+direction/magnitude*reach;
+        if(!finite(end))return {};
+        constexpr double edge=TerrainRadius;
+        auto cell=[=](double p){return std::clamp(int(std::floor(std::clamp(p,-edge,edge)))+TerrainRadius,0,GridSide-1);};
+        const int x0=cell(std::min(from.x,end.x)-1e-7),x1=cell(std::max(from.x,end.x)+1e-7);
+        const int z0=cell(std::min(from.z,end.z)-1e-7),z1=cell(std::max(from.z,end.z)+1e-7);
+        std::optional<SurfaceHit> nearest;
+        for(int z=z0;z<=z1;++z){
+            const auto start=std::size_t((z*GridSide+x0)*6);
+            auto row=std::span<const TerrainVertex>(terrain).subspan(start,(x1-x0+1)*6);
+            auto hit=selectTerrain(row,from,direction,reach);
+            if(hit&&(!nearest||hit->distance<nearest->distance)){
+                hit->triangle+=start/3;nearest=hit;
+            }
+        }
+        return nearest;
+    }
+    std::optional<SurfaceHit> teleportTarget(Vec from,Vec direction,double reach)const{
+        auto hit=terrainRay(from,direction,reach);
+        if(!hit||!landing(hit->point))return {};
+        auto obstruction=hitBlock(from,direction,reach);
+        if(obstruction&&obstruction->second<=hit->distance)return {};
+        return hit;
+    }
     void rebuildStructures(){
         structures.clear();
         constexpr int faces[6][4]={{0,3,2,1},{4,5,6,7},{0,1,5,4},{3,7,6,2},{0,4,7,3},{1,2,6,5}};

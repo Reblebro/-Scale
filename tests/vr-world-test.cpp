@@ -2,6 +2,7 @@
 #include "../src/vr-rig.hpp"
 #include <cassert>
 #include <iostream>
+#include <random>
 int main(){
     using namespace scalevr;
     LabWorld w;Vec head{0,0,0};
@@ -17,6 +18,30 @@ int main(){
     auto hit=w.hitBlock({8.5,box.hi.y+1,8.5},{0,-1,0},3);
     assert(hit&&hit->first==cell&&std::abs(hit->second-1)<1e-9);
     assert(!w.landing({8.5,0,8.5}));assert(!w.edit({8,0,8},-1,head));
+    assert(!w.teleportTarget({8.5,box.hi.y+1,8.5},{0,-1,0},5));
+    assert(w.teleportTarget({0,0,0},{0,-1,0},4));
+    assert(!w.teleportTarget({0,0,0},{0,-1,0},1));
+    assert(!w.teleportTarget({40,0,40},{0,-1,0},4));
+    std::mt19937 rng(515);
+    std::uniform_real_distribution<double> pos(-37,37),dir(-1,1),reach(.25,15.);
+    for(int i=0;i<500;++i){
+        const Vec from{pos(rng),dir(rng)*3,pos(rng)};
+        const Vec ray{dir(rng),dir(rng),dir(rng)};
+        const double dist=reach(rng);
+        const auto whole=selectTerrain(w.terrain,from,ray,dist),bounded=w.terrainRay(from,ray,dist);
+        assert(bool(whole)==bool(bounded));
+        if(whole){
+            assert(whole->triangle==bounded->triangle);
+            assert(std::abs(whole->distance-bounded->distance)<1e-9);
+        }
+    }
+    for(int x=-32;x<=32;++x)for(int z=-32;z<=32;++z){
+        if(x%4!=0&&z%4!=0)continue;
+        const auto whole=selectTerrain(w.terrain,{double(x),4,double(z)},{0,-1,0},12);
+        const auto bounded=w.terrainRay({double(x),4,double(z)},{0,-1,0},12);
+        assert(bool(whole)==bool(bounded));
+        if(whole)assert(whole->triangle==bounded->triangle);
+    }
     auto encoded=w.encode();LabWorld restored;
     assert(restored.decode(encoded)&&restored.valid()&&restored.blocks==w.blocks&&restored.edits==w.edits);
     assert(!restored.decode(encoded+"junk")&&restored.blocks==w.blocks);
