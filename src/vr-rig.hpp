@@ -51,7 +51,7 @@ struct TrackingRig {
         return {origin+rotate(orientation(),tracked.position)*scale,compose(orientation(),tracked.orientation)};
     }
     bool rescale(double next,Vec head,double floor){
-        if(!finite(head)||!std::isfinite(floor)||!std::isfinite(next)||next<.125||next>1||next==scale)return false;
+        if(!finite(head)||!std::isfinite(floor)||!std::isfinite(next)||next<.125||next>4||next==scale)return false;
         Vec pivot=toWorld({head,{}}).position;
         const double eyeHeight=std::clamp((pivot.y-floor)/scale,.65,2.2);
         scale=next;pivot.y=floor+eyeHeight*scale;

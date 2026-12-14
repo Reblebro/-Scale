@@ -2,7 +2,14 @@
 Baseline Lifebloom 0.8.26 candidate; desktop versions remain untouched.
 Standalone ARM64 GLES3 OpenXR prototype, no PC streaming. Uses the existing deterministic world-height function with a bounded 64x64 surface adapter, not the full voxel world.
 
-## Gameplay
+## Colossus Arena
+- The prototype opens in the arena: a moving walker framed by a ruined aqueduct and an ember moon. Right trigger fires an energy pulse; left trigger previews or performs a teleport.
+- A shrinks and B grows. Scale runs from 1/8× to 4×. Become small (1/2× or below) to unseal the lower cyan vent, then grow (2× or above) to open the amber crown. Two hits per seal; the four lights above the walker show progress. Terrain and sandbox blocks can stop a shot.
+- An orange ground ring warns before a strike. Teleport outside it; three green lights above the right hand show remaining integrity. Pull the right trigger after losing to restart. Cleared walkers return for another wave.
+- Press the left stick to switch between the shooter and the original sandbox. The sandbox still caps size at 1× and uses the original private terrain save. Arena progress is session-only.
+- One animation/update and one small dynamic geometry upload per rendered stereo frame, shared by both eyes. Neither attacks nor size changes use artificial camera shake. Headset comfort, visuals, and frame rate still need physical verification.
+
+## Sandbox and shared controls
 - Physical head tracking and Touch aim markers; right stick snap-turn. The right controller must be tracked, and its stick must settle inside a wide neutral zone for 100 ms before each turn. A turn requires a strong horizontal input held for 55 ms; short spikes and diagonal input are ignored. Tracking or focus loss clears the pending turn.
 - Left trigger: squeeze lightly to preview a valid landing spot as a cyan ring, then squeeze fully to teleport. No smooth locomotion; blocks and steep surfaces rejected as landing targets.
 - Right trigger: excavate a quarter-unit terrain vertex step; right grip: fill with earned material.
@@ -13,5 +20,5 @@ Standalone ARM64 GLES3 OpenXR prototype, no PC streaming. Uses the existing dete
 - Only altered terrain cells are uploaded, geometry shared between eyes, one world action per frame. Structures rebuild only when changed.
 
 ## Verification limits
-Host stereo, terrain, selection, rig and world tests plus Android compile and ARM64 ELF checks gate the debug APK. No measured headset FPS or physical compatibility yet. No full collision system, streamed voxel excavation, enemies, original desktop art/materials, full construction, campaign, or save compatibility. The surface adapter cannot be mistaken for the complete desktop game. Physical room-scale safety remains the headset runtime boundary; use a clear area.
+Host stereo, terrain, selection, rig and world tests plus Android compile and ARM64 ELF checks gate the debug APK. No measured headset FPS or physical compatibility yet. No full collision system, streamed voxel excavation, desktop enemies/art/materials, full construction, campaign, or desktop save compatibility. The surface adapter cannot be mistaken for the complete desktop game. Physical room-scale safety remains the headset runtime boundary; use a clear area.
 72 Hz baseline (13.89ms), 90 Hz preferred (11.11ms). CPU submission logging excludes wait-frame and does not measure GPU/display FPS. No forced blur or camera shake. Additional service expenditure $0.

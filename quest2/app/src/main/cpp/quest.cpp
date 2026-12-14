@@ -13,6 +13,7 @@
 #include "vr-rig.hpp"
 #include "vr-selection.hpp"
 #include "vr-world.hpp"
+#include "vr-arena.hpp"
 #include "vr-terrain-upload.hpp"
 #include "vr-save-worker.hpp"
 #include "vr-save-schedule.hpp"
@@ -70,14 +71,37 @@ struct Lab {
     XrActionSet controls{XR_NULL_HANDLE};
     XrAction aim{XR_NULL_HANDLE},turn{XR_NULL_HANDLE},select{XR_NULL_HANDLE},teleportAction{XR_NULL_HANDLE},
         fillAction{XR_NULL_HANDLE},shrinkAction{XR_NULL_HANDLE},growAction{XR_NULL_HANDLE},
-        buildAction{XR_NULL_HANDLE},removeAction{XR_NULL_HANDLE},haptic{XR_NULL_HANDLE};
+        buildAction{XR_NULL_HANDLE},removeAction{XR_NULL_HANDLE},modeAction{XR_NULL_HANDLE},haptic{XR_NULL_HANDLE};
     std::array<XrPath,2> hands{};
     std::array<XrSpace,2> handSpaces{};
     scalevr::TrackingRig rig;
     GLuint handVao{},handVbo{},selectionVao{},selectionVbo{};
     scalevr::LabWorld world;
     GLuint buildVao{},buildVbo{};GLsizei buildCount{};
-    std::array<scalevr::SelectionTrigger,7> buttons{};
+    bool arenaMode=true;
+    scalevr::Arena arena;
+    GLuint horizonVao{},horizonVbo{},arenaVao{},arenaVbo{};
+    GLsizei horizonCount{},arenaCount{};
+    std::vector<scalevr::TerrainVertex> arenaMesh;
+    std::array<scalevr::SelectionTrigger,8> buttons{};
+    Vec walkerBase()const{
+        Vec p=arena.walker();
+        p.y=world.height(p).value_or(-1.65);
+        return p;
+    }
+    void uploadArena(const std::optional<scalevr::Pose>& hand){
+        if(!arenaMode)return;
+        scalevr::arenaLive(arenaMesh,arena,walkerBase(),rig.scale,hand,world);
+        arenaCount=GLsizei(arenaMesh.size());
+        glBindBuffer(GL_ARRAY_BUFFER,arenaVbo);
+        glBufferData(GL_ARRAY_BUFFER,arenaMesh.size()*sizeof(scalevr::TerrainVertex),arenaMesh.data(),GL_STREAM_DRAW);
+    }
+    void vibrate(float strength){
+        XrHapticActionInfo hi{XR_TYPE_HAPTIC_ACTION_INFO};hi.action=haptic;hi.subactionPath=hands[1];
+        XrHapticVibration pulse{XR_TYPE_HAPTIC_VIBRATION};pulse.duration=35000000;
+        pulse.frequency=XR_FREQUENCY_UNSPECIFIED;pulse.amplitude=strength;
+        xrApplyHapticFeedback(session,&hi,reinterpret_cast<XrHapticBaseHeader*>(&pulse));
+    }
     std::optional<scalevr::SurfaceHit> selected,landingPreview;
     std::unique_ptr<scalevr::SaveWorker<scalevr::LabWorld::SaveSnapshot>> saveWriter;
     scalevr::SaveSchedule saveSchedule;
@@ -144,6 +168,8 @@ struct Lab {
             glFinish();
             gpuTimer.release();
             for(auto& e:eyes){glDeleteFramebuffers(1,&e.fbo);glDeleteRenderbuffers(1,&e.depth);}
+            glDeleteBuffers(1,&arenaVbo);glDeleteVertexArrays(1,&arenaVao);
+            glDeleteBuffers(1,&horizonVbo);glDeleteVertexArrays(1,&horizonVao);
             glDeleteBuffers(1,&buildVbo);glDeleteVertexArrays(1,&buildVao);
             glDeleteBuffers(1,&selectionVbo);glDeleteVertexArrays(1,&selectionVao);
             glDeleteBuffers(1,&handVbo);glDeleteVertexArrays(1,&handVao);
@@ -191,6 +217,17 @@ struct Lab {
         glEnableVertexAttribArray(0);glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),nullptr);
         glEnableVertexAttribArray(1);glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),reinterpret_cast<void*>(3*sizeof(float)));
         uploadChanges();
+        auto meshBuffer=[](GLuint& vao,GLuint& vbo){
+            glGenVertexArrays(1,&vao);glBindVertexArray(vao);
+            glGenBuffers(1,&vbo);glBindBuffer(GL_ARRAY_BUFFER,vbo);
+            glEnableVertexAttribArray(0);glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),nullptr);
+            glEnableVertexAttribArray(1);glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),reinterpret_cast<void*>(3*sizeof(float)));
+        };
+        meshBuffer(horizonVao,horizonVbo);
+        std::vector<scalevr::TerrainVertex> horizon;
+        scalevr::arenaScenery(horizon);horizonCount=GLsizei(horizon.size());
+        glBufferData(GL_ARRAY_BUFFER,horizon.size()*sizeof(scalevr::TerrainVertex),horizon.data(),GL_STATIC_DRAW);
+        meshBuffer(arenaVao,arenaVbo);arenaMesh.reserve(2048);
         // Stationary landmark, not a head-locked reticle or artificial motion.
         std::vector<float> vertices;
         auto point=[&](float x,float y,float z){vertices.insert(vertices.end(),{x,y,z});};
@@ -243,7 +280,8 @@ struct Lab {
         action(buildAction,XR_ACTION_TYPE_BOOLEAN_INPUT,"build","Place block",0);
         action(removeAction,XR_ACTION_TYPE_BOOLEAN_INPUT,"remove","Remove block",0);
         action(haptic,XR_ACTION_TYPE_VIBRATION_OUTPUT,"feedback","Feedback",1);
-        std::array<XrActionSuggestedBinding,11> bindings{{
+        action(modeAction,XR_ACTION_TYPE_BOOLEAN_INPUT,"arena_toggle","Switch arena or sandbox",0);
+        std::array<XrActionSuggestedBinding,12> bindings{{
             {aim,path("/user/hand/left/input/aim/pose")},
             {aim,path("/user/hand/right/input/aim/pose")},
             {turn,path("/user/hand/right/input/thumbstick")},
@@ -254,6 +292,7 @@ struct Lab {
             {growAction,path("/user/hand/right/input/b/click")},
             {buildAction,path("/user/hand/left/input/x/click")},
             {removeAction,path("/user/hand/left/input/y/click")},
+            {modeAction,path("/user/hand/left/input/thumbstick/click")},
             {haptic,path("/user/hand/right/output/haptic")}}};
         XrInteractionProfileSuggestedBinding profile{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
         profile.interactionProfile=path("/interaction_profiles/oculus/touch_controller");
@@ -267,7 +306,7 @@ struct Lab {
         XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
         attach.countActionSets=1;attach.actionSets=&controls;XR(xrAttachSessionActionSets(session,&attach));
     }
-    std::array<std::optional<scalevr::Pose>,2> updateControls(XrTime time,Vec head,bool headTracked){
+    std::array<std::optional<scalevr::Pose>,2> updateControls(XrTime time,Vec head,bool headTracked,double elapsed){
         std::array<std::optional<scalevr::Pose>,2> out{};
         if(!focused||!headTracked){disarm();return out;}
         XrActiveActionSet active{controls,XR_NULL_PATH};
@@ -303,17 +342,42 @@ struct Lab {
         bool build=press(5,buildAction,0,false,left&&right),remove=press(6,removeAction,0,false,left&&right);
         Vec worldHead=rig.toWorld({head,{}}).position;
         auto floor=world.height(worldHead);
+        if(press(7,modeAction,0,false,left)){
+            arenaMode=!arenaMode;arena=scalevr::Arena{};selected.reset();disarm();
+            if(!arenaMode&&rig.scale>1.)rig.rescale(1.,head,floor.value_or(worldHead.y-1.65*rig.scale));
+            return {};
+        }
+        if(arenaMode){
+            Vec foot=worldHead;foot.y=floor.value_or(worldHead.y-1.65*rig.scale)+.12;
+            arena.step(elapsed,foot);
+        }
         landingPreview.reset();
         if(floor&&preview){
             const auto& hand=*out[0];
             const auto dir=scalevr::rotate(hand.orientation,{0,0,-1});
-            landingPreview=world.teleportTarget(hand.position,dir,12*rig.scale);
+            landingPreview=world.teleportTarget(hand.position,dir,arenaMode?std::max(4.,12*rig.scale):12*rig.scale);
+            if(arenaMode&&landingPreview&&!arena.room(landingPreview->point,rig.scale))landingPreview.reset();
         }
         bool changed=false,moved=false;
         if(floor&&(shrink!=grow)){
-            if(world.landing(worldHead))moved=rig.rescale(std::clamp(rig.scale*(shrink?.5:2.),.125,1.),head,*floor);
+            const double next=std::clamp(rig.scale*(shrink?.5:2.),.125,arenaMode?4.:1.);
+            if(world.landing(worldHead)&&(!arenaMode||arena.room(worldHead,next)))moved=rig.rescale(next,head,*floor);
         }else if(floor&&jump){
             if(landingPreview)moved=rig.teleport(landingPreview->point,head,*floor);
+        }else if(arenaMode){
+            if(dig&&right){
+                if(!arena.integrity){arena=scalevr::Arena{};}
+                else{
+                    const auto& hand=*out[1];const auto dir=scalevr::rotate(hand.orientation,{0,0,-1});
+                    double cover=35.;
+                    if(auto hit=world.terrainRay(hand.position,dir,cover))cover=hit->distance;
+                    if(auto hit=world.hitBlock(hand.position,dir,cover))cover=hit->second;
+                    auto shot=arena.shoot(hand.position,dir,rig.scale,walkerBase(),cover);
+                    vibrate(shot==scalevr::Arena::Shot::hit||shot==scalevr::Arena::Shot::cleared?.32f:.12f);
+                    __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_ARENA wave=%u seals=%d integrity=%d shot=%d",
+                        arena.wave,arena.seals,arena.integrity,int(shot));
+                }
+            }
         }else if(right&&(dig||fill||build||remove)){
             const auto& hand=*out[1];auto dir=scalevr::rotate(hand.orientation,{0,0,-1});
             selected=world.terrainRay(hand.position,dir,8*rig.scale);
@@ -338,9 +402,7 @@ struct Lab {
             landingPreview.reset();
             saveSchedule.edited(scalevr::SaveSchedule::Clock::now());uploadChanges();
             __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","World edit resources=%d",world.resources);
-            XrHapticActionInfo hi{XR_TYPE_HAPTIC_ACTION_INFO};hi.action=haptic;hi.subactionPath=hands[1];
-            XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};vibration.duration=35000000;vibration.frequency=XR_FREQUENCY_UNSPECIFIED;vibration.amplitude=.25f;
-            xrApplyHapticFeedback(session,&hi,reinterpret_cast<XrHapticBaseHeader*>(&vibration));
+            vibrate(.25f);
         }
         return out;
     }
@@ -441,10 +503,14 @@ struct Lab {
         glBindFramebuffer(GL_FRAMEBUFFER,e.fbo);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,e.images.at(index).image,0);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,e.depth);
         require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Eye framebuffer incomplete");
-        glViewport(0,0,e.width,e.height);glEnable(GL_DEPTH_TEST);glClearColor(.035f,.055f,.075f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        glViewport(0,0,e.width,e.height);glEnable(GL_DEPTH_TEST);glClearColor(arenaMode?.085f:.035f,arenaMode?.040f:.055f,arenaMode?.12f:.075f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         glUseProgram(program);glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
         glBindVertexArray(terrainVao);glDrawArrays(GL_TRIANGLES,0,terrainCount);
         if(buildCount){glBindVertexArray(buildVao);glDrawArrays(GL_TRIANGLES,0,buildCount);}
+        if(arenaMode){
+            glBindVertexArray(horizonVao);glDrawArrays(GL_TRIANGLES,0,horizonCount);
+            glBindVertexArray(arenaVao);glDrawArrays(GL_TRIANGLES,0,arenaCount);
+        }
         glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
         glBindVertexArray(vao);glVertexAttrib3f(1,.30f,.85f,.56f);glDrawArrays(GL_LINES,0,vertexCount);
         if(selected){
@@ -501,7 +567,9 @@ struct Lab {
                     [&](const std::array<uint32_t,2>& indices){
                         const Vec head=(pose(views[0].pose).position+pose(views[1].pose).position)*.5;
                         constexpr auto tracked=XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
-                        const auto controllers=updateControls(state.predictedDisplayTime,head,(vs.viewStateFlags&tracked)==tracked);
+                        const auto controllers=updateControls(state.predictedDisplayTime,head,(vs.viewStateFlags&tracked)==tracked,
+                            double(state.predictedDisplayPeriod)*1e-9);
+                        uploadArena(controllers[1]);
                         const auto measured=gpuTimer.measure();
                         for(size_t i=0;i<2;++i)
                             drawEye(i,views[i],indices[i],controllers,layers[i]);
