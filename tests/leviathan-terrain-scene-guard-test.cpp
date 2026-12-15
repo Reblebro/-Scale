@@ -84,20 +84,24 @@ int main(){
     // must remain inside the water footprint and below the free surface,
     // while its exact OBB may touch the bed only if the finite sweep proves
     // no initial penetration. The old diagonal sphere falsely rejects this.
-    scalevr::LabWorld contactWorld(true);contactWorld.base.fill(-4.);
+    scalevr::LabWorld contactWorld(true);contactWorld.base.fill(-7.);
     for(int z=scalevr::TerrainRadius-6;z<=scalevr::TerrainRadius-2;++z)
         for(int x=scalevr::TerrainRadius-2;x<=scalevr::TerrainRadius+2;++x)
             contactWorld.base[z*scalevr::GridStride+x]=-2.;
     WaterArea contactArea(contactWorld);
     LivingWaterScene contact(contactArea);
-    contact.human.rigid.body.position=contactArea.local({-2.5,-2.2,-8.});
-    contact.animal.rigid.body.position=contactArea.local({2.5,-2.4,-8.});
+    contact.human.rigid.body.position=contactArea.local({-2.5,-3.5,-8.});
+    contact.animal.rigid.body.position=contactArea.local({2.5,-3.5,-8.});
     contact.hull.rigid.body.position=contactArea.local({0.,-1.349,-4.});
     contact.hull.rigid.body.velocity={0,-1,0};
     contact.terrainContact=LivingWaterTerrainContact{&contactWorld,{0,0,512,64}};
     TerrainSceneGuard contactGuard{contactWorld,contactArea};
     assert(!contactGuard(contact.human,contact.animal,contact.hull,
                          contact.human,contact.animal,contact.hull));
+    std::cerr<<"legacy guard actor="<<contactGuard.rejectedActor
+        <<" humanRadius="<<std::max({1.45,length(SwimLower),length(SwimUpper)})
+        <<" fishRadius="<<TerrainSceneGuard::fishRadius(contact.animal)
+        <<" hullBedClearance="<<contactGuard.last.bedClearance<<std::endl;
     assert(contactGuard.rejectedActor==3);
     const auto contactBefore=contact;
     LivingWaterInputs contactInput;contactInput.pilot.surge=.15;contactInput.animal={.2,0};
