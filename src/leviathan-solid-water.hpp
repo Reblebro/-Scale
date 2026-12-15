@@ -6,7 +6,7 @@ namespace leviathan {
 // Single prescribed, rigid translating obstacle in the Lab 2 periodic patch.
 // A blocked face uses the obstacle's normal speed, and pressure modifies only
 // fluid-to-fluid faces. Optional fixed-mask dynamic projection below.
-// No free surface or moving-mask remap.
+// No free surface; discrete interior box remap below.
 class SolidWater {
     static constexpr int S=LocalWater::Side,N=LocalWater::Count;
     using Scalar=std::array<double,N>;
@@ -179,6 +179,82 @@ public:
            e1>e0+1e-10*std::max(1.,e0)||out.momentumResidual>1e-10*std::max(1.,scale))return out;
         water.velocity=next;body.velocity=speed;speed_=speed;
         out.bodyImpulse=impulse;out.accepted=true;return out;
+    }
+    // Occupancy is read-only to the transport owner; boundary values are
+    // constrained velocities, not free fluid momentum degrees of freedom.
+    const std::array<bool,N>& solidMask()const{return solid_;}
+    struct RemapReport {
+        int covered{},uncovered{}; std::array<int,3> transferred{};
+        double volume{},remapMomentumResidual{},remapEnergyResidual{};
+        CoupledReport pressure{}; bool accepted{};
+    };
+    // One-cell axial translation of an interior, grid-aligned box. On each
+    // swept line, pair disappearing and newly opened free faces by order.
+    // This equal-mass permutation preserves component momentum and energy
+    // before projection; it approximates displacement, not local advection.
+    // Pose/tick ownership stays with the caller; no angular or work model.
+    RemapReport translateAndProject(LocalWater& water,Body& body,int axis,int direction,
+                                    int limit=256,double tolerance=1e-8){
+        RemapReport out;
+        if(axis<0||axis>=3||(direction!=1&&direction!=-1)||!body.valid()||
+           !WaterFlow::valid(water)||!std::isfinite(water.origin.x)||
+           !std::isfinite(water.origin.y)||!std::isfinite(water.origin.z))return out;
+        auto trial=*this; trial.solid_.fill(false);
+        int count=0;
+        for(int i=0;i<N;++i)if(solid_[i]){
+            int p[3]={i%S,i/S%S,i/(S*S)};
+            // Avoid periodic-seam geometry and ambiguous swept ownership.
+            for(int a=0;a<3;++a)if(p[a]<1||p[a]>=S-1)return out;
+            p[axis]+=direction;
+            if(p[axis]<1||p[axis]>=S-1)return out;
+            trial.solid_[LocalWater::index(p[0],p[1],p[2])]=true;++count;
+        }
+        if(count==0)return out;
+        for(int i=0;i<N;++i){out.covered+=!solid_[i]&&trial.solid_[i];out.uncovered+=solid_[i]&&!trial.solid_[i];}
+        if(out.covered!=out.uncovered||out.covered==0)return out;
+        out.volume=out.covered*water.cellSize*water.cellSize*water.cellSize;
+        if(!std::isfinite(out.volume)||out.volume<=0.)return out;
+        const auto freeFace=[](const std::array<bool,N>& mask,int i,int a){
+            return !mask[i]&&!mask[WaterFlow::neighbor(i,a,1)];
+        };
+        auto next=water;
+        const int u=(axis+1)%3,v=(axis+2)%3;
+        for(int a=0;a<3;++a)for(int j=0;j<S;++j)for(int k=0;k<S;++k){
+            std::array<int,S> lost{},opened{};int nl=0,no=0;
+            for(int t=0;t<S;++t){
+                int p[3]{};p[axis]=t;p[u]=j;p[v]=k;
+                const int i=LocalWater::index(p[0],p[1],p[2]);
+                const bool old=freeFace(solid_,i,a),now=freeFace(trial.solid_,i,a);
+                if(old&&!now)lost[nl++]=i;
+                if(!old&&now)opened[no++]=i;
+            }
+            if(nl!=no)return out;
+            for(int t=0;t<nl;++t)next.velocity[opened[t]][a]=water.velocity[lost[t]][a];
+            out.transferred[a]+=nl;
+        }
+        auto account=[&](const Field& f,const std::array<bool,N>& mask){
+            Vec p{};double e=0.;
+            for(int i=0;i<N;++i)for(int a=0;a<3;++a)if(freeFace(mask,i,a)){
+                p[a]+=water.cellMass*f[i][a];e+=.5*water.cellMass*f[i][a]*f[i][a];
+            }
+            return std::pair{p,e};
+        };
+        const auto [p0,e0]=account(water.velocity,solid_);
+        const auto [p1,e1]=account(next.velocity,trial.solid_);
+        out.remapMomentumResidual=length(p1-p0);out.remapEnergyResidual=std::abs(e1-e0);
+        const double scale=std::sqrt(2.*e0)*std::sqrt(3.*N*water.cellMass);
+        if(!finite(p0)||!finite(p1)||!std::isfinite(e0)||!std::isfinite(e1)||!std::isfinite(scale)||
+           !std::isfinite(out.remapMomentumResidual)||!std::isfinite(out.remapEnergyResidual)||
+           out.remapMomentumResidual>1e-10*std::max(1.,scale)||out.remapEnergyResidual>1e-10*std::max(1.,e0))return out;
+        // Never feed stale solid slots into the solver's validation or state.
+        for(int i=0;i<N;++i)for(int a=0;a<3;++a)if(!freeFace(trial.solid_,i,a)){
+            const int j=WaterFlow::neighbor(i,a,1);
+            next.velocity[i][a]=trial.solid_[i]!=trial.solid_[j]?body.velocity[a]:0.;
+        }
+        auto candidate=body;
+        out.pressure=trial.projectCoupled(next,candidate,limit,tolerance);
+        if(!out.pressure.accepted||out.pressure.after>tolerance)return out;
+        *this=trial;water=next;body=candidate;out.accepted=true;return out;
     }
 };
 }
