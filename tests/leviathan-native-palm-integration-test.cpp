@@ -29,7 +29,7 @@ int main(){
     const auto before=actual.swimmer.rigid;
     assert(nativeHumanFaceSupport(before,before,actual.water,area,world,actual.sharedDomain.excluded()).supported);
     PalmWetAdmission admission(world,actual.sharedFootprint,actual.water,actual.sharedDomain,
-                               actual.sharedMaskCache,actual.sharedWorldOffset);
+                               actual.sharedDomain.maskCache(),actual.sharedWorldOffset);
     const Vec left=area.world(center+hands[0]->offset);
     const Vec right=area.world(center+hands[1]->offset);
     const auto clear=admission.inspect(left-sweep[0]*Step,left);
@@ -78,7 +78,7 @@ int main(){
     assert(remote>=0&&farthest>2.);
     assert(world.build(remote,1,{10,0,10}));
     const bool staleAccepted=actual.tick(area,hands,sweep,&world);
-    std::cout<<"STALE_DIAG accepted="<<staleAccepted<<" invalid="<<actual.sharedTerrainInvalid<<" stale="<<actual.sharedPalmGeometryChanged<<" stencil="<<actual.sharedPalmStencilRejects<<" geometry="<<actual.sharedPalmGeometryBlocked<<" invalid_palm="<<actual.sharedPalmInvalidRejects<<" cache_rebuilds="<<actual.sharedMaskCache.counters().rebuilds<<" cache_rejects="<<actual.sharedMaskCache.counters().rejections<<"\\n";
+    std::cout<<"STALE_DIAG accepted="<<staleAccepted<<" invalid="<<actual.sharedTerrainInvalid<<" stale="<<actual.sharedPalmGeometryChanged<<" stencil="<<actual.sharedPalmStencilRejects<<" geometry="<<actual.sharedPalmGeometryBlocked<<" invalid_palm="<<actual.sharedPalmInvalidRejects<<" cache_rebuilds="<<actual.sharedDomain.maskCache().counters().rebuilds<<" cache_rejects="<<actual.sharedDomain.maskCache().counters().rejections<<"\\n";
     assert(!staleAccepted&&actual.sharedTerrainInvalid&&actual.sharedPalmGeometryChanged==1);
     assert(actual.sharedDomainTicks==acceptedTicks&&sameBody(actual.swimmer.rigid,acceptedBody));
     assert(actual.water.velocity==acceptedField.velocity);
