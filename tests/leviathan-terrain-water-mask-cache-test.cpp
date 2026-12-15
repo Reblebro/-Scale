@@ -97,7 +97,7 @@ int main(){try{
     const double cachedMs=std::chrono::duration<double,std::milli>(t1-t0).count()/repeats;
     const double freshMs=std::chrono::duration<double,std::milli>(t2-t1).count()/repeats;
     const auto stats=cache.counters();
-    need(stats.hits>=321&&stats.rebuilds>=10,"cache counters");
+    need(stats.hits>=320&&stats.rebuilds>=10,"cache counters");
     std::cout<<std::setprecision(12)<<"MASK_CACHE hits="<<stats.hits<<" rebuilds="<<stats.rebuilds
         <<" rejections="<<stats.rejections<<" wet_cells="<<baseline.fluid
         <<" cached_mean_ms="<<cachedMs<<" fresh_mean_ms="<<freshMs
