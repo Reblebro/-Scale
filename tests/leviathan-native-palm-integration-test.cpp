@@ -59,7 +59,7 @@ int main(){
     // Pick a distant, currently admitted water cell whose 0.3m volume
     // actually intersects a future 1m construction block. A remote terrain
     // edit outside the active fluid mask would not be a valid stale-mask test.
-    int remote=-1;double farthest=-1.;
+    int remote=-1;double farthest=-1.;const double h=actual.water.cellSize;
     const auto& solid=actual.sharedDomain.excluded();
     for(int i=0;i<LocalWater::Count;++i)if(!solid[i]){
         const int x=i%LocalWater::Side,y=i/LocalWater::Side%LocalWater::Side,z=i/(LocalWater::Side*LocalWater::Side);
