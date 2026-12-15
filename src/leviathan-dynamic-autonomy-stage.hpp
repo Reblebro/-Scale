@@ -85,15 +85,21 @@ inline bool dynamicTailWetSupported(const DynamicTail& before,const DynamicTail&
     const std::array<Box,2> bounds{{
         dynamicSegmentSweep(before.torso,after.torso,before.species.length-before.tailLength),
         dynamicSegmentSweep(before.tail,after.tail,before.tailLength)}};
-    for(const auto& b:bounds){
+    for(const auto& b:bounds)
         if(!finite(b.lo)||!finite(b.hi)||
            !scalevr::wetClearance(world,footprint,{b.lo+worldOffset,b.hi+worldOffset}).clear())return false;
-        for(unsigned corner=0;corner<8;++corner){
-            const Vec p{corner&1?b.hi.x:b.lo.x,corner&2?b.hi.y:b.lo.y,corner&4?b.hi.z:b.lo.z};
-            if(!FaceCoupling::sample(water,p,solid))return false;
-        }
-    }
-    return true;
+    // The staggered interpolation stencil is required at every actual force
+    // application point, not at the corners of an orientation-independent
+    // bounding sphere. Requiring fictitious corner stencils would reject
+    // otherwise supported animals in a shallow but valid wet column.
+    const auto supportedAt=[&](const DynamicTail& actor){
+        const Vec fin=actor.tail.body.position+
+            scalevr::rotate(actor.tail.orientation,{0,0,actor.tailLength*.5});
+        return FaceCoupling::sample(water,actor.torso.body.position,solid)&&
+               FaceCoupling::sample(water,actor.tail.body.position,solid)&&
+               FaceCoupling::sample(water,fin,solid);
+    };
+    return supportedAt(before)&&supportedAt(after);
 }
 // Spawn-only whole-actor yaw rotation. Positive game yaw points toward +X,
 // opposite the conventional positive right-handed Y quaternion rotation.
