@@ -155,7 +155,7 @@ int main(){
     const auto actorVelocityBeforeInvalidation=fullBody.body.velocity;
     const auto actorAngularMomentumBeforeInvalidation=fullBody.angularMomentum;
     const auto waterBeforeInvalidation=fullField.velocity;
-    assert(world.edit({0,0,0},1,{10,0,10}));
+    assert(world.edit({0,-4,0},-1,{10,0,10}));
     assert(!geometry.matches(world,wet,water,offset));
     const auto invalidated=domain.advance(world,fullField,.001,0.,192,192,1e-8);
     assert(invalidated.status==CanonicalWetDomain::Status::GeometryChanged);
