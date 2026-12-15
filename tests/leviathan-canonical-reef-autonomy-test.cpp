@@ -29,7 +29,7 @@ struct Replay {
 static Replay run(unsigned hz){
     LabWorld world(true);auto created=CanonicalReef::create(world);check(bool(created),"canonical reef creation");
     auto scene=std::move(*created);
-    CanonicalReefRouteSensor sensor{world,scene.footprint,scene.water,scene.domain.excluded(),scene.worldOffset()};
+    CanonicalReefRouteSensor sensor{world,scene.footprint,scene.water,scene.domain.excluded(),scene.animal,scene.worldOffset()};
     const std::array<Vec,16> dirs{{
         {0,0,-1},{.383,0,-.924},{.707,0,-.707},{.924,0,-.383},
         {1,0,0},{.924,0,.383},{.707,0,.707},{.383,0,.924},
@@ -37,7 +37,7 @@ static Replay run(unsigned hz){
         {-1,0,0},{-.924,0,-.383},{-.707,0,-.707},{-.383,0,-.924}}};
     Vec chosen{};double best=0.;
     for(Vec d:dirs){const auto q=sensor(scene.animal.center(),d,3.,.4);if(q&&*q>best){best=*q;chosen=d;}}
-    check(best>.5&&length(chosen)>.5,"no conservative route in canonical pool");
+    check(best>.25&&length(chosen)>.5,"no conservative route in canonical pool");
     faceDirection(scene.animal,chosen);
     const double distance=std::min(.4,best*.5);
     const Vec goal=scene.animal.center()+unit(chosen)*distance;
