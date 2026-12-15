@@ -105,7 +105,9 @@ Request decide(Memory& m,const Profile& p,const Species& species,
             };
             const double ahead=sensed(0.);
             const double direct=sensed(targetDelta);
-            const double warning=std::min(range,std::max(.1,2.*speed+p.envelopeRadius*.35));
+            // Anticipate the requested cruise acceleration as well as measured speed.
+            // Otherwise drag can briefly hide a nearby obstacle before thrust resumes.
+            const double warning=std::min(range,std::max(.1,2.*std::max(speed,targetSpeed)+p.envelopeRadius*.35));
             const Vec rel=horizontal(o.velocity-o.current);
             const double along=dot(rel,heading(o.yaw+targetDelta));
             const double cruise=std::clamp(.45+.35*(throughSpeed-along),0.,1.);
