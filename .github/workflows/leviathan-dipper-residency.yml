@@ -5,6 +5,8 @@ on:
     paths:
       - 'src/leviathan-water-residency.hpp'
       - 'tests/leviathan-water-residency-test.cpp'
+      - 'src/leviathan-water-history.hpp'
+      - 'tests/leviathan-water-history-test.cpp'
       - '.github/workflows/leviathan-dipper-residency.yml'
   workflow_dispatch:
 permissions:
@@ -21,3 +23,7 @@ jobs:
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-water-residency-test.cpp -o /tmp/leviathan-water-residency && /tmp/leviathan-water-residency
       - name: Actual LocalWater sanitizer
         run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-water-residency-test.cpp -o /tmp/leviathan-water-residency-san && /tmp/leviathan-water-residency-san
+      - name: Dormant water ownership regression
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-water-history-test.cpp -o /tmp/leviathan-water-history && /tmp/leviathan-water-history
+      - name: Dormant water ownership sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-water-history-test.cpp -o /tmp/leviathan-water-history-san && /tmp/leviathan-water-history-san
