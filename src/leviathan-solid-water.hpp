@@ -44,6 +44,13 @@ public:
             solid_[LocalWater::index(x,y,z)]=true;
         return true;
     }
+    // Fixed stationary voxel occupancy, supplied by the canonical geometry
+    // owner. No remap, dynamic obstacle reaction or cut-cell interpretation.
+    bool setStationaryMask(const std::array<bool,N>& mask){
+        if(std::all_of(mask.begin(),mask.end(),[](bool v){return v;})||
+           std::none_of(mask.begin(),mask.end(),[](bool v){return v;}))return false;
+        solid_=mask;speed_={};return true;
+    }
     Report project(LocalWater& water,int limit=160,double tolerance=1e-8)const{
         Report out;
         if(!WaterFlow::valid(water)||limit<1||!std::isfinite(tolerance)||tolerance<=0.)return out;
