@@ -1,7 +1,7 @@
 name: Leviathan W07 native shared terrain-water swimmer
 on:
   push:
-    branches: [leviathan/w7-native-shared-water]
+    branches: [leviathan/w7-native-shared-water, physics/w12-native-swim-ledger]
 permissions:
   contents: read
 jobs:
@@ -20,6 +20,10 @@ jobs:
         run: |
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-shared-swimmer-test.cpp -o /tmp/shared-swimmer
           /usr/bin/time -f 'tracked_swimmer_peak_rss_kib=%M elapsed_s=%e' /tmp/shared-swimmer
+      - name: Wetted-section drag scaling and momentum exchange
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-shared-drag-test.cpp -o /tmp/shared-drag
+          /tmp/shared-drag
       - name: Existing native tracked swimming and sealed reef regressions
         run: |
           set -euo pipefail
@@ -33,3 +37,5 @@ jobs:
           /tmp/native-shared-water-san
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-shared-swimmer-test.cpp -o /tmp/shared-swimmer-san
           /tmp/shared-swimmer-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-shared-drag-test.cpp -o /tmp/shared-drag-san
+          /tmp/shared-drag-san
