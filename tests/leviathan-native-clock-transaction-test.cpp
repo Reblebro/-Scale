@@ -234,14 +234,15 @@ static void trackingGapDiscardsInterval(){
     assert(interrupted.scene.clock.ticks()==1&&interrupted.scene.clock.discardedTicks()==7);
     assert(interrupted.scene.sharedDomainTicks==1&&interrupted.scene.autonomyTicks==1);
     assert(interrupted.scene.dropped==1);
-    std::cout<<"NATIVE_GAP discarded_ticks=7 discarded_fraction_units=200000000 stale_sweep=0 recovery=matched\\n";
+    std::cout<<"NATIVE_GAP discarded_ticks=7 discarded_fraction_units=200000000 stale_sweep=0 recovery=matched\n";
 }
 
 int main(){
     try{
         std::cout<<std::setprecision(12);
         cadenceReplay();
-        partialBatchRollback();\n        trackingGapDiscardsInterval();
+        partialBatchRollback();
+        trackingGapDiscardsInterval();
         std::cout<<"PASS native Quest clock cadence, accepted-prefix rollback and recovery\n";
     }catch(const std::exception& e){
         std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;
