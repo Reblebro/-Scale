@@ -1,0 +1,36 @@
+name: Leviathan W08 point-tail reaction
+on:
+  push:
+    branches: [leviathan/w8-anatomy-point-tail]
+    paths: ['src/leviathan-point-tail.hpp','tests/leviathan-point-tail-test.cpp','.github/workflows/leviathan-w8-anatomy.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Existing physical regressions
+        run: |
+          set -euo pipefail
+          for t in leviathan-physics-test leviathan-swim3d-test leviathan-flow-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t
+            /tmp/$t
+          done
+      - name: Point-tail analytic reaction and shared-water witness
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-point-tail-test.cpp -o /tmp/w8-tail
+          /usr/bin/time -v /tmp/w8-tail 2>&1 | tee w8-tail.txt
+      - name: Address and undefined behavior sanitizer
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-point-tail-test.cpp -o /tmp/w8-tail-san
+          /tmp/w8-tail-san
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: w8-tail-measurements
+          path: w8-tail.txt
