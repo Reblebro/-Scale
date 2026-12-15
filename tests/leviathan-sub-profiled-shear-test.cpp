@@ -33,6 +33,23 @@ int main(){
         summed+=p.normal*p.area;
     }
     assert(length(summed)<1e-12);
+    // Align the body's slip with a real curved-hull panel normal, with
+    // tangential motion at floating-point scale. The same corrected
+    // projection must be used in geometry and the primitive.
+    PilotedSub normalHull;
+    auto normalField=makeNearSurfaceWater(2.,{-12,-24,-12},20,35);assert(normalField);
+    auto panels=hullShearGeometry(normalHull);assert(panels);
+    const Vec n=panels->surfaces[43].normal;
+    const Vec tangent=unit(cross(n,{0,1,0}));
+    normalHull.rigid.body.velocity=n*2.+tangent*1e-14;
+    const auto normalBefore=energy(normalHull,*normalField);
+    const auto normalP=momentum(normalHull,*normalField);
+    const auto normalReport=applyProfiledHullShear(normalHull,*normalField,20,35);
+    assert(normalReport.accepted&&normalReport.shear.dissipated>0.);
+    assert(normalReport.shear.applied<128);
+    assert(length(momentum(normalHull,*normalField)-normalP)<1e-6);
+    assert(std::abs(energy(normalHull,*normalField)+normalReport.shear.dissipated-normalBefore)<1e-6);
+    std::cout<<"PASS near-normal curved hull panel and consistent shear projection\n";
     const auto cold=run(5,35),warm=run(30,35),fresh=run(20,0),sea=run(20,35),moving=run(20,35,{.4,.2,-.3});
     assert(cold.report.coefficient>warm.report.coefficient);
     assert(length(cold.report.shear.bodyImpulse)>length(warm.report.shear.bodyImpulse));
