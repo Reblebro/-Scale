@@ -117,6 +117,45 @@ static Vec hydrostaticExternalAngularImpulse(const DynamicTail& fish,
     };
     return torque(fish.torso)+torque(fish.tail);
 }
+static Vec rigidAngularAboutOrigin(const RigidSwimBody& body){
+    return body.angularMomentum+cross(body.body.position,body.body.velocity*body.body.mass);
+}
+// Diagnostic wrapper around the production adapter. It attributes the exact
+// dual-centroid angular change to thrust versus passive drag without changing
+// the production impulses, weights, mass model or acceptance decision.
+struct AngularAuditTailLoads {
+    behavior::SharedFaceTailLoads delegate;
+    const CutFaceGeometry& geometry;
+    mutable Vec thrustAngularDelta{},resistAngularDelta{};
+    mutable unsigned thrustCalls{},resistCalls{};
+    std::optional<ImpulseReport> thrust(RigidSwimBody& body,LocalWater& water,
+        Vec at,Vec direction,double requested,double budget)const{
+        DualCentroidAudit beforeAudit{},afterAudit{};
+        const Vec before=rigidAngularAboutOrigin(body)+
+            cutAngularMomentum(water,geometry,&beforeAudit);
+        assert(beforeAudit.invalid==0);
+        ++thrustCalls;
+        auto result=delegate.thrust(body,water,at,direction,requested,budget);
+        const Vec after=rigidAngularAboutOrigin(body)+
+            cutAngularMomentum(water,geometry,&afterAudit);
+        assert(afterAudit.invalid==0);
+        if(result)thrustAngularDelta+=after-before;
+        return result;
+    }
+    bool resist(RigidSwimBody& body,LocalWater& water,double lengthMetres,double dt)const{
+        DualCentroidAudit beforeAudit{},afterAudit{};
+        const Vec before=rigidAngularAboutOrigin(body)+
+            cutAngularMomentum(water,geometry,&beforeAudit);
+        assert(beforeAudit.invalid==0);
+        ++resistCalls;
+        const bool accepted=delegate.resist(body,water,lengthMetres,dt);
+        const Vec after=rigidAngularAboutOrigin(body)+
+            cutAngularMomentum(water,geometry,&afterAudit);
+        assert(afterAudit.invalid==0);
+        if(accepted)resistAngularDelta+=after-before;
+        return accepted;
+    }
+};
 
 // Fault-injection wrapper only. All actual impulses still go through the
 // production SharedFaceTailLoads and FaceCoupling implementation.
@@ -203,7 +242,8 @@ int main(){
     const TailIntent intent{.08,.15};
     const auto originalFish=fish;
     const auto originalWater=water;
-    const behavior::SharedFaceTailLoads loads{zeroVolume,&geometry};
+    const behavior::SharedFaceTailLoads baseLoads{zeroVolume,&geometry};
+    const AngularAuditTailLoads loads{baseLoads,geometry};
 
     // Exercise the exact production load adapter used by TrackedSwimmer::tick.
     auto expectedFish=fish;
@@ -241,12 +281,12 @@ int main(){
     // modified the trial. Neither the actor nor any variable-mass face commits.
     auto rejectedFish=originalFish;
     auto rejectedWater=originalWater;
-    LateRejectCutFaceLoads fail{loads,originalWater.velocity};
+    LateRejectCutFaceLoads fail{baseLoads,originalWater.velocity};
     const auto rejected=rejectedFish.stepWithLoads(rejectedWater,intent,fail,Step);
     assert(!rejected.accepted&&fail.thrustCalls==1&&fail.resistCalls==2);
     assert(fail.firstResistChanged&&fail.sawPartialMutation);
     assert(sameAnimal(rejectedFish,originalFish)&&sameWater(rejectedWater,originalWater));
-    const auto retry=rejectedFish.stepWithLoads(rejectedWater,intent,loads,Step);
+    const auto retry=rejectedFish.stepWithLoads(rejectedWater,intent,baseLoads,Step);
     assert(retry.accepted&&sameAnimal(rejectedFish,expectedFish)&&
         sameWater(rejectedWater,expectedWater));
 
@@ -324,7 +364,7 @@ int main(){
     const Vec interiorL0=totalAngularMomentum(interiorExpectedFish,interiorExpectedWater,geometry);
     const double interiorE0=interiorExpectedFish.energy()+cutEnergy(interiorExpectedWater,geometry);
     const auto interiorExpected=interiorExpectedFish.stepWithLoads(
-        interiorExpectedWater,intent,loads,Step);
+        interiorExpectedWater,intent,baseLoads,Step);
     assert(interiorExpected.accepted&&interiorExpected.sweeps>0&&interiorExpected.motorWork>0.);
     assert(interiorExpectedWater.velocity!=water.velocity);
     assert(geometry.matches(world,footprint,interiorExpectedWater,worldOffset));
@@ -346,7 +386,7 @@ int main(){
     // segment load rejection, not merely pass the near-surface stress case.
     auto interiorRejectedFish=interiorOriginalFish;
     auto interiorRejectedWater=interiorOriginalWater;
-    LateRejectCutFaceLoads interiorFail{loads,interiorOriginalWater.velocity};
+    LateRejectCutFaceLoads interiorFail{baseLoads,interiorOriginalWater.velocity};
     const auto interiorRejected=interiorRejectedFish.stepWithLoads(
         interiorRejectedWater,intent,interiorFail,Step);
     assert(!interiorRejected.accepted&&interiorFail.thrustCalls==1&&
@@ -355,7 +395,7 @@ int main(){
     assert(sameAnimal(interiorRejectedFish,interiorOriginalFish));
     assert(sameWater(interiorRejectedWater,interiorOriginalWater));
     const auto interiorRetry=interiorRejectedFish.stepWithLoads(
-        interiorRejectedWater,intent,loads,Step);
+        interiorRejectedWater,intent,baseLoads,Step);
     assert(interiorRetry.accepted&&sameAnimal(interiorRejectedFish,interiorExpectedFish)&&
         sameWater(interiorRejectedWater,interiorExpectedWater));
 
@@ -378,7 +418,7 @@ int main(){
             longRunFailureStage=2;break;
         }
         const double energyBefore=longFish.energy()+cutEnergy(longWater,geometry);
-        const auto step=longFish.stepWithLoads(longWater,intent,loads,Step);
+        const auto step=longFish.stepWithLoads(longWater,intent,baseLoads,Step);
         if(!step.accepted){longRunFailureStage=3;break;}
         const double energyAfter=longFish.energy()+cutEnergy(longWater,geometry);
         const double allowed=step.motorWork+step.thrustWork+step.constraintGain+
@@ -450,6 +490,15 @@ int main(){
         <<" coupling_angular_dx_Nms="<<couplingAngularResidual.x
         <<" coupling_angular_dy_Nms="<<couplingAngularResidual.y
         <<" coupling_angular_dz_Nms="<<couplingAngularResidual.z
+        <<" thrust_angular_delta_Nms="<<length(loads.thrustAngularDelta)
+        <<" thrust_angular_dx_Nms="<<loads.thrustAngularDelta.x
+        <<" thrust_angular_dy_Nms="<<loads.thrustAngularDelta.y
+        <<" thrust_angular_dz_Nms="<<loads.thrustAngularDelta.z
+        <<" resist_angular_delta_Nms="<<length(loads.resistAngularDelta)
+        <<" resist_angular_dx_Nms="<<loads.resistAngularDelta.x
+        <<" resist_angular_dy_Nms="<<loads.resistAngularDelta.y
+        <<" resist_angular_dz_Nms="<<loads.resistAngularDelta.z
+        <<" load_audit_calls="<<loads.thrustCalls<<"/"<<loads.resistCalls
         <<" min_open_dual_volume_m3="<<minOpenDualVolume
         <<" max_dual_centroid_offset_m="<<maxCentroidOffset
         <<" energy_excess_J="<<energyExcess
