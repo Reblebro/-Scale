@@ -20,7 +20,8 @@ int main(){
     assert(lee->facets.force==Vec{}&&lee->facets.torque==Vec{}&&lee->facets.dragPower==0);
     const auto mesh=johnProxy(human.dimensions);
     double maxForce=0,maxPower=0,maxTorque=0,maxParallel=0,meanForce=0;
-    unsigned cases=0,zeroReference=0,missingPanel=0;
+    unsigned cases=0,zeroReference=0,missingPanel=0,missingConditioned=0;
+    double conditionedForce=0,conditionedPower=0,conditionedTorque=0;
     for(int pose=0;pose<3;++pose){
         human.rigid.body.position={0,pose==2?0.:-2.,-6};
         human.rigid.orientation=pose==2?Orientation{std::sqrt(.5),0,0,std::sqrt(.5)}:Orientation{};
@@ -44,6 +45,12 @@ int main(){
             assert(std::abs(dot(v->panels.force,u)+v->panels.dragPower)<1e-10);
             if(v->facets.dragPower<=1e-14){++zeroReference;continue;}
             if(v->panels.dragPower<=1e-14)++missingPanel;
+            if(v->conditioned.dragPower<=1e-14)++missingConditioned;
+            conditionedForce=std::max(conditionedForce,length(v->conditioned.force-v->facets.force)/length(v->facets.force));
+            conditionedPower=std::max(conditionedPower,std::abs(v->conditioned.dragPower/v->facets.dragPower-1));
+            conditionedTorque=std::max(conditionedTorque,length(v->conditioned.torque-v->facets.torque));
+            assert(v->equivalentCount<=128);
+            assert(std::abs(dot(v->conditioned.force,u)+v->conditioned.dragPower)<1e-10);
             const double error=length(v->panels.force-v->facets.force)/length(v->facets.force);
             maxForce=std::max(maxForce,error);meanForce+=error;
             maxPower=std::max(maxPower,std::abs(v->panels.dragPower/v->facets.dragPower-1));
@@ -54,7 +61,8 @@ int main(){
     }
     assert(cases+zeroReference==192&&cases>0&&std::isfinite(maxForce)&&std::isfinite(maxTorque));
     // A diagnostic gate: exact geometry does NOT establish exact nonlinear forces.
-    assert(maxForce>1e-3&&maxParallel>1e-8);
+    assert(maxForce>1e-3&&maxParallel>1e-8&&missingPanel==7);
+    assert(missingConditioned==0&&conditionedForce<1e-9&&conditionedPower<1e-9);
     auto a=humanNormalOracle(mesh,human,area,{1,2,3});auto b=humanNormalOracle(mesh,human,area,{2,4,6});
     assert(a&&b&&close(b->facets.force,a->facets.force*4)&&close(b->facets.torque,a->facets.torque*4));
     assert(std::abs(b->facets.dragPower-a->facets.dragPower*8)<1e-9);
@@ -63,6 +71,8 @@ int main(){
     std::cout<<std::setprecision(12)<<"NORMAL_ORACLE cases="<<cases<<" mean_force_relative_error="<<meanForce/cases
              <<" zero_reference_cases="<<zeroReference<<" missing_panel_cases="<<missingPanel
              <<" max_force_relative_error="<<maxForce<<" max_power_relative_error="<<maxPower
-             <<" max_torque_factor_error="<<maxTorque<<" max_irreducible_bin_moment_factor="<<maxParallel<<"\n";
+             <<" max_torque_factor_error="<<maxTorque<<" max_irreducible_bin_moment_factor="<<maxParallel
+             <<" conditioned_force_relative_error="<<conditionedForce<<" conditioned_power_relative_error="<<conditionedPower
+             <<" conditioned_torque_factor_error="<<conditionedTorque<<" conditioned_missing_cases="<<missingConditioned<<"\n";
     std::cout<<"PASS exact clipped facet force/torque, bin ledger, passive power identity, quadratic/cubic scaling, dry/lee controls\n";
 }
