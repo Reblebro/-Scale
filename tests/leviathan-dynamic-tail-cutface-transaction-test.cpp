@@ -268,8 +268,7 @@ int main(){
     assert(behavior::dynamicTailWetSupported(interiorOriginalFish,interiorExpectedFish,
         interiorExpectedWater,zeroVolume,world,footprint,worldOffset,&geometry));
     const Vec interiorP1=totalMomentum(interiorExpectedFish,interiorExpectedWater,geometry);
-    const Vec interiorL1=faceCenterAngularProxy(
-        interiorExpectedFish,interiorExpectedWater,zeroVolume,geometry);
+    const Vec interiorL1=totalAngularMomentum(interiorExpectedFish,interiorExpectedWater,geometry);
     const double interiorE1=interiorExpectedFish.energy()+cutEnergy(interiorExpectedWater,geometry);
     const double interiorAllowedWork=interiorExpected.motorWork+interiorExpected.thrustWork+
         interiorExpected.constraintGain+std::max(0.,interiorExpected.hydrostaticWork);
