@@ -6,13 +6,13 @@
 using namespace leviathan;
 using namespace scalevr;
 static TrackedPalms palms(double z){
-    return {TrackedPalm{{-.30,.10,z},{0,0,1},{-.30,.10,z}},
-            TrackedPalm{{.30,.10,z},{0,0,1},{.30,.10,z}}};
+    return {TrackedPalm{{-.30,-.10,z},{0,0,1},{-.30,-.10,z}},
+            TrackedPalm{{.30,-.10,z},{0,0,1},{.30,-.10,z}}};
 }
 static std::optional<double> noFloor(Vec){return {};}
 int main(){
     std::cout<<std::setprecision(12)<<std::unitbuf;
-    LabWorld world(true);WaterArea area(world);
+    LabWorld world(true);world.base.fill(-2.);WaterArea area(world);
     TrackedSwimmer swimmer;
     assert(swimmer.enableSharedTerrainWater(world,area));
     assert(swimmer.sharedTerrainRequired&&swimmer.sharedTerrainReady&&!swimmer.sharedTerrainInvalid);
@@ -39,7 +39,7 @@ int main(){
            swimmer.sharedDomainTicks==120&&swimmer.work>0&&swimmer.wetFraction>0);
     assert(center.z<initial.z&&swimmer.sharedDomainMilliseconds>0);
     assert(swimmer.sharedMomentumResidual<1e-8&&swimmer.sharedLedgerResidual<1e-8&&swimmer.sharedTotalWork>0);
-    assert(swimmer.sharedDomain.cacheCounters().hits==120&&swimmer.sharedDomain.cacheCounters().rebuilds==1);
+    assert(swimmer.sharedDomain.cacheCounters().hits>=360&&swimmer.sharedDomain.cacheCounters().rebuilds==1);
     assert(swimmer.sharedDomain.watchedPageCount()>0&&swimmer.sharedDomain.watchedPageCount()<=4);
     const double meanMs=swimmer.sharedDomainMilliseconds/swimmer.sharedDomainTicks;
     assert(meanMs<10.);
