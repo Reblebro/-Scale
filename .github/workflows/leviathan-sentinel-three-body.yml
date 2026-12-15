@@ -1,0 +1,36 @@
+name: Leviathan Sentinel cumulative three-actor water
+on:
+  push:
+    branches: [leviathan/w12-three-body-water]
+    paths:
+      - 'tests/leviathan-sentinel-three-body.cpp'
+      - '.github/workflows/leviathan-sentinel-three-body.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Three actors, shared field, causal controls and clock
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          c++ --version
+          mkdir -p witness
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-sentinel-three-body.cpp -o /tmp/three-actor
+          /usr/bin/time -v /tmp/three-actor 2>&1 | tee witness/host.txt
+      - name: Address and undefined behavior
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-sentinel-three-body.cpp -o /tmp/three-actor-san
+          /tmp/three-actor-san | tee witness/sanitizer.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sentinel-three-body-host
+          path: witness/
