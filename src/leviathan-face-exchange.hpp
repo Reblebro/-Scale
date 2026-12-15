@@ -38,20 +38,28 @@ inline std::optional<FaceSample> sampleFaces(const LocalWater& water,const FaceM
     return out;
 }
 struct FaceImpulseReport {bool accepted{};Vec impulse{};double work{},kineticChange{};};
-// Rigid is the existing RigidSwimBody contract. No pose/tick advancement.
-// Transpose deposition preserves first moments; do not use with collocated
-// fields or renormalize blocked weights. budget==0 means passive exchange.
-template<class Rigid>
-FaceImpulseReport facePointImpulse(Rigid& body,LocalWater& water,const FaceMask& solid,
-                                   Vec offset,Vec direction,double requested,double budget){
+// Uniform provider preserves the original rho*h^3 face inertia. Cut-cell
+// providers expose matchesField(), inverseMass(FaceSample), and faceMass(a,i).
+struct UniformFaceMass {
+    double mass{};
+    bool matchesField(const LocalWater& water)const{return water.validMetadata()&&water.cellMass==mass;}
+    template<class Sample> std::optional<Vec> inverseMass(const Sample& sample)const{return sample.inverseMass;}
+    double faceMass(int,int)const{return mass;}
+};
+// One impulse kernel for uniform and geometric face inertia. The transpose
+// deposit is always J*w/m_face; no blocked-weight renormalization.
+template<class Rigid,class MassModel>
+FaceImpulseReport facePointImpulseWithMass(Rigid& body,LocalWater& water,const FaceMask& solid,
+        Vec offset,Vec direction,double requested,double budget,const MassModel& masses){
     if(!body.valid()||!finite(offset)||!finite(direction)||!std::isfinite(requested)||requested<0.||
-       !std::isfinite(budget)||budget<0.)return {};
+       !std::isfinite(budget)||budget<0.||!masses.matchesField(water))return {};
     const auto sample=sampleFaces(water,solid,body.body.position+offset);
     const double norm=length(direction);
     if(!sample||!std::isfinite(norm)||norm<=1e-12)return {};
+    const auto inverseMass=masses.inverseMass(*sample);if(!inverseMass)return {};
     const Vec n=direction/norm,torque=cross(offset,n);
     double inverse=1./body.body.mass+dot(torque,body.inverseInertia(torque));
-    for(int a=0;a<3;++a)inverse+=n[a]*n[a]*sample->inverseMass[a];
+    for(int a=0;a<3;++a)inverse+=n[a]*n[a]*(*inverseMass)[a];
     const double relative=dot(body.pointVelocity(offset)-sample->velocity,n);
     if(!std::isfinite(inverse)||inverse<=0.||!std::isfinite(relative))return {};
     double j=0.;
@@ -74,11 +82,19 @@ FaceImpulseReport facePointImpulse(Rigid& body,LocalWater& water,const FaceMask&
     std::array<std::array<double,8>,3> updated{};
     for(int a=0;a<3;++a)for(int k=0;k<8;++k){
         const double w=sample->weight[a][k];if(w==0.)continue;
-        updated[a][k]=water.velocity[sample->id[a][k]][a]-impulse[a]*(w/water.cellMass);
+        const int id=sample->id[a][k];const double mass=masses.faceMass(a,id);
+        if(!std::isfinite(mass)||mass<=0.)return {};
+        updated[a][k]=water.velocity[id][a]-impulse[a]*(w/mass);
         if(!std::isfinite(updated[a][k]))return {};
     }
     for(int a=0;a<3;++a)for(int k=0;k<8;++k)if(sample->weight[a][k]!=0.)
         water.velocity[sample->id[a][k]][a]=updated[a][k];
     body=candidate;return {true,impulse,std::max(0.,change),change};
+}
+template<class Rigid>
+FaceImpulseReport facePointImpulse(Rigid& body,LocalWater& water,const FaceMask& solid,
+        Vec offset,Vec direction,double requested,double budget){
+    return facePointImpulseWithMass(body,water,solid,offset,direction,requested,budget,
+                                    UniformFaceMass{water.cellMass});
 }
 }
