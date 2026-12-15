@@ -1,0 +1,17 @@
+name: Leviathan W05 canonical bed face
+on:
+  push:
+    branches: [leviathan/w5-bed-face]
+permissions:
+  contents: read
+jobs:
+  face:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-bed-face-test.cpp -o /tmp/w5-bed-face && /tmp/w5-bed-face
+      - run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-bed-face-test.cpp -o /tmp/w5-bed-face-san && /tmp/w5-bed-face-san
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-bed-sweep-test.cpp -o /tmp/w5-bed && /tmp/w5-bed
