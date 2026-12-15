@@ -142,7 +142,7 @@ int main(){
     cutVelocity.velocity[witness]={1e-4,0,0};
     const auto rejected=swimmer.sharedDomain.advance(world,cutVelocity,Step,1e-6,256,192,1e-8);
     assert(rejected.status==CanonicalWetDomain::Status::Boundary);
-    assert(cutVelocity.velocity[witness]==Vec{1e-4,0,0});
+    assert((cutVelocity.velocity[witness]==Vec{1e-4,0,0}));
     std::cout<<"FULL_CELL_DOMAIN cut_cell_index="<<witness
         <<" exact_volume_m3="<<geometry.cellVolume[witness]
         <<" full_volume_m3="<<h3
