@@ -5,6 +5,33 @@
 #include <iostream>
 using namespace leviathan;
 using namespace scalevr;
+static Vec cutMomentum(const RigidSwimBody& body,const LocalWater& water,const CutFaceGeometry& g){
+    Vec p=body.body.mass*body.body.velocity;
+    for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
+        p[a]+=g.dualMass[a][i]*water.velocity[i][a];
+    return p;
+}
+static Vec cutAngularMomentum(const RigidSwimBody& body,const LocalWater& water,const CutFaceGeometry& g){
+    Vec L=body.angularMomentum+cross(body.body.position,body.body.mass*body.body.velocity);
+    const double h=water.cellSize;
+    for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)
+        for(int x=0;x<LocalWater::Side;++x){
+            const int i=LocalWater::index(x,y,z);
+            const Vec cell=water.origin+Vec{x+.5,y+.5,z+.5}*h;
+            for(int a=0;a<3;++a){
+                Vec face=cell;face[a]+=.5*h;
+                Vec p{};p[a]=g.dualMass[a][i]*water.velocity[i][a];
+                L+=cross(face,p);
+            }
+        }
+    return L;
+}
+static double cutEnergy(const RigidSwimBody& body,const LocalWater& water,const CutFaceGeometry& g){
+    double e=body.energy();
+    for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
+        e+=.5*g.dualMass[a][i]*water.velocity[i][a]*water.velocity[i][a];
+    return e;
+}
 
 struct CutSection {
     bool wet{},supported{},sampleAvailable{},positiveCutMass{};
@@ -150,6 +177,64 @@ int main(){
             <<" displaced="<<s.displaced<<" sample="<<s.sampleAvailable
             <<" cut_mass="<<s.positiveCutMass<<" supported="<<s.supported<<'\n';
     }
+
+    // Exercise W02's exact dual-mass impulse primitive at every wet human
+    // section of a surface-swimmer pose. This is a reference-only transaction:
+    // W07's full-cell pressure/transport is deliberately not bypassed.
+    assert(cut.bestComplete&&cut.bestCompleteWet==4);
+    RigidSwimBody cutBody=*cut.bestComplete;
+    cutBody.body.velocity={0,0,.5};
+    LocalWater cutField=swimmer.water;
+    const auto cutMask=geometry.zeroVolumeCells();
+    const Vec p0=cutMomentum(cutBody,cutField,geometry);
+    const Vec l0=cutAngularMomentum(cutBody,cutField,geometry);
+    const double e0=cutEnergy(cutBody,cutField,geometry);
+    double expectedEnergyChange=0.;
+    unsigned appliedSections=0;
+    for(size_t k=0;k<HumanVolume.size();++k){
+        const auto& section=cut.bestCompleteSections[k];
+        if(!section.wet)continue;
+        const Vec offset=scalevr::rotate(cutBody.orientation,{0,HumanVolume[k].y,0});
+        const auto sample=sampleFaces(cutField,cutMask,cutBody.body.position+offset);
+        assert(sample&&geometry.inverseMass(*sample));
+        const Vec relative=cutBody.pointVelocity(offset)-sample->velocity;
+        const double speed=length(relative);
+        assert(std::isfinite(speed)&&speed>1e-8);
+        const double areaSize=cutBody.body.area*section.displaced;
+        const double requested=.5*cutField.density*cutBody.body.drag*areaSize*speed*speed*Step;
+        assert(std::isfinite(requested)&&requested>0.);
+        const auto impulse=facePointImpulseWithMassW06Reference(
+            cutBody,cutField,cutMask,offset,relative*(-1./speed),requested,0.,geometry);
+        assert(impulse.accepted&&impulse.kineticChange<=1e-10);
+        expectedEnergyChange+=impulse.kineticChange;
+        ++appliedSections;
+    }
+    assert(appliedSections==cut.bestCompleteWet);
+    const Vec p1=cutMomentum(cutBody,cutField,geometry);
+    const Vec l1=cutAngularMomentum(cutBody,cutField,geometry);
+    const double e1=cutEnergy(cutBody,cutField,geometry);
+    const double pResidual=length(p1-p0),lResidual=length(l1-l0);
+    const double energyResidual=std::abs((e1-e0)-expectedEnergyChange);
+    assert(pResidual<1e-8&&lResidual<1e-8);
+    assert(e1<e0&&energyResidual<1e-8);
+    unsigned changedPartialCells=0;
+    for(int i=0;i<LocalWater::Count;++i){
+        const bool partial=geometry.cellVolume[i]>1e-12&&geometry.cellVolume[i]<h3*(1.-1e-10);
+        if(!partial||!swimmer.sharedDomain.excluded()[i])continue;
+        if(cutField.velocity[i]!=Vec{})++changedPartialCells;
+    }
+    auto transportTrial=cutField;
+    const auto cutTransport=swimmer.sharedDomain.advance(
+        world,transportTrial,Step,1e-6,256,192,1e-8);
+    if(changedPartialCells)assert(cutTransport.status==CanonicalWetDomain::Status::Boundary);
+    std::cout<<"CUT_SECTION_IMPULSE sections="<<appliedSections
+        <<" P_residual_Ns="<<pResidual<<" L_residual_kgm2s="<<lResidual
+        <<" energy_change_J="<<(e1-e0)
+        <<" expected_energy_change_J="<<expectedEnergyChange
+        <<" energy_residual_J="<<energyResidual
+        <<" changed_partial_cells="<<changedPartialCells
+        <<" full_cell_transport_status="<<int(cutTransport.status)
+        <<" committed_seconds="<<cutTransport.advancedSeconds<<'\n';
 
     // The existing W07 full-cell domain deliberately excludes mixed cells.
     // A velocity written to a positive-volume cut cell is therefore rejected
