@@ -82,7 +82,7 @@ int main(){
            swimmer.swimmer.rigid.body.velocity==bodyBeforeEdit.velocity);
     std::cout<<"QUEST_SHARED_SWIM admitted_cells="<<swimmer.sharedAdmittedCells
         <<" accepted_ticks="<<swimmer.sharedDomainTicks<<" displacement_m="
-        <<length(center-initial)<<" positive_stroke_work_J="<<swimmer.work
+        <<length(center-initial)<<" cumulative_stroke_work_J="<<swimmer.sharedTotalWork
         <<" mean_domain_ms="<<meanMs<<" P_residual_Ns="<<swimmer.sharedMomentumResidual
         <<" P_ledger_Ns="<<swimmer.sharedLedgerResidual
         <<" contact_impulse_Ns="<<length(swimmer.sharedContactImpulse)
