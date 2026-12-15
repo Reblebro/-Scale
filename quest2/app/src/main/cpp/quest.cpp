@@ -369,6 +369,8 @@ struct Lab {
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM canonical_terrain_ticks=%u domain_advance_ms=%.3f",swim.terrainTicks,swim.sharedDomainMilliseconds);
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM face_support rejects=%u missing_com=%u first=(%.3f,%.3f,%.3f)",swim.sharedSupportRejects,swim.sharedSupportMissingCenters,swim.sharedSupportFirstUnsupported.x,swim.sharedSupportFirstUnsupported.y,swim.sharedSupportFirstUnsupported.z);
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM palm_wet admitted=%u geometry_blocked=%u dry=%u stencil_rejected=%u stale_mask=%u invalid=%u",swim.sharedPalmAdmitted,swim.sharedPalmGeometryBlocked,swim.sharedPalmNoImmersion,swim.sharedPalmStencilRejects,swim.sharedPalmGeometryChanged,swim.sharedPalmInvalidRejects);
+        const auto& maskCache=swim.sharedDomain.cacheCounters();
+        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM mask_cache hits=%llu rebuilds=%llu rejects=%llu watched_pages=%zu",static_cast<unsigned long long>(maskCache.hits),static_cast<unsigned long long>(maskCache.rebuilds),static_cast<unsigned long long>(maskCache.rejections),swim.sharedDomain.watchedPageCount());
         if(swim.autonomyEnabled&&swim.autonomousAnimal)
             __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_AUTONOMY ticks=%u rejected=%u deferred=%u mode=%d x=%.3f y=%.3f z=%.3f motor_J=%.6f thrust_J=%.6f refund_J=%.6f route_q=%u route_cells=%u",
                 swim.autonomyTicks,swim.autonomyRejected,swim.autonomyDeferredTurns,
