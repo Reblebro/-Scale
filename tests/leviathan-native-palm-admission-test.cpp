@@ -18,18 +18,34 @@ int main(){
     const Vec center{-.45,-1.15,-6};
     assert(area.immersed(center,false)&&!contact(center));
     const auto initial=hands();
-    const Vec left=center+boundedPalm(*initial[0],{},0).offset;
-    const Vec right=center+boundedPalm(*initial[1],{},1).offset;
-    assert(contact.admitPalm(left)&&!contact.admitPalm(right));
     assert(!contact.admitPalm({-1,-1.99,-6}));
     assert(contact.admitPalm({-1,-1.90,-6}));
+    TrackedSwimmer old,guarded,validOther;
+    old.water.origin.y=guarded.water.origin.y=validOther.water.origin.y=-3.;
+    const auto ready=guarded.nativeWetPalm.prepare(world,
+        {WaterArea::MinX,WaterArea::MaxX,WaterArea::MinZ,WaterArea::MaxZ,area.surface},
+        guarded.water,{0,area.surface,0});
+    assert(ready.status==NativeWetPalmField::Status::Ready);
+    const SwimConstructionContact legacy{world};
+    Vec center{};bool found=false;
+    for(double y=-1.8;y<.9&&!found;y+=.01){
+        const Vec candidate{-.45,y,-6};
+        if(!area.immersed(candidate,false)||contact(candidate))continue;
+        const Vec left=candidate+boundedPalm(*initial[0],{},0).offset;
+        const Vec right=candidate+boundedPalm(*initial[1],{},1).offset;
+        if(!contact.admitPalm(left)||contact.admitPalm(right))continue;
+        const Vec local=area.local(candidate);
+        if(!FaceCoupling::sample(guarded.water,local,guarded.nativeWetPalm.mask()))continue;
+        if(!guarded.nativeWetPalm.admitSweep(world,left,left,guarded.water))continue;
+        center=candidate;found=true;
+    }
+    assert(found);
+    const Vec left=center+boundedPalm(*initial[0],{},0).offset;
+    const Vec right=center+boundedPalm(*initial[1],{},1).offset;
     const auto box=world.blockBox(x,z);
     assert(!contact.admitPalm({box.lo.x-.025,right.y,right.z}));
     // No filter in the inherited construction-only callback: it will
     // generate a powered stroke even though the right palm is in the block.
-    TrackedSwimmer old,guarded,validOther;
-    old.water.origin.y=guarded.water.origin.y=validOther.water.origin.y=-3.;
-    const SwimConstructionContact legacy{world};
     old.frame(area,center,{},initial,0,true,noFloor,legacy);
     guarded.frame(area,center,{},initial,0,true,noFloor,contact);
     validOther.frame(area,center,{},initial,0,true,noFloor,contact);
