@@ -1,0 +1,27 @@
+name: Leviathan W04 dynamic steering calibration
+on:
+  push:
+    branches: [leviathan/w04-bounded-tail-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  calibration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact existing dynamic tail baseline
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-dynamic-tail-test.cpp -o /tmp/baseline && /tmp/baseline
+      - name: Independent multi-cycle steering and course calibration
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-w04-dynamic-steering-test.cpp -o /tmp/steering
+          /usr/bin/time -v /tmp/steering 2>&1 | tee steering.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dynamic-steering-calibration
+          path: steering.txt
