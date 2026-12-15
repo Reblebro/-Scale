@@ -1,0 +1,28 @@
+name: Leviathan W10 stationary terrain water
+on:
+  push:
+    branches: [leviathan/w10-lab11-static-water]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  terrain-water:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Canonical terrain and shared actor witness
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-stationary-water-test.cpp -o /tmp/stationary
+          /usr/bin/time -v /tmp/stationary
+      - name: Sanitized terrain and shared actor witness
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-stationary-water-test.cpp -o /tmp/stationary-san
+          /tmp/stationary-san
+      - name: Preserve original solid and mask regressions
+        run: |
+          for test in leviathan-solid-water-test leviathan-coupled-solid-test leviathan-moving-mask-test leviathan-masked-transport-test vr-water-cells-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc "tests/$test.cpp" -o "/tmp/$test"
+            "/tmp/$test"
+          done
