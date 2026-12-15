@@ -19,6 +19,7 @@ int main(){try{
     TerrainWaterMaskCache cache;
     const auto* first=cache.get(world,wet,water,{});
     need(first&&first->fluid==400,"initial exact terrain mask");
+    need(cache.watchedPageCount()==4,"compact watch covers exactly the local 2x2 terrain pages");
     const TerrainWaterMask baseline=*first;
     const auto before=cache.counters();
     const auto* second=cache.get(world,wet,water,{});
