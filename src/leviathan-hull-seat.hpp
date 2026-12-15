@@ -1,11 +1,13 @@
 #pragma once
 #include "leviathan-piloted-sub.hpp"
-#include "leviathan-quest-swim.hpp"
+#include "vr-rig.hpp"
 #include "leviathan-contact-impulse.hpp"
 
 namespace leviathan {
 // A kinematic seat/reference-frame fixture, not a mass-coupled passenger.
 // The caller owns whether the human is advanced as a swimmer or carried.
+// Human supplies wet, swimmer.rigid and clearSamples(); native Quest uses
+// TrackedSwimmer. No POSIX world/persistence dependency in this adapter.
 // Coordinates: hull and swimmer in water-local metres; rig in world metres.
 // Keep physical head/hand orientation independent of hull roll/pitch/yaw.
 struct SeatTransitionReport {
@@ -37,7 +39,8 @@ struct HullSeat {
     static bool rigValid(const scalevr::TrackingRig& rig){
         return finite(rig.origin)&&std::isfinite(rig.yaw)&&rig.scale==1.;
     }
-    bool board(const PilotedSub& hull,TrackedSwimmer& human,scalevr::TrackingRig& rig,
+    template<class Human>
+    bool board(const PilotedSub& hull,Human& human,scalevr::TrackingRig& rig,
                Vec seatLocal,bool focused,bool tracked,SeatTransitionReport& report){
         report={};
         auto& b=human.swimmer.rigid;
@@ -61,7 +64,8 @@ struct HullSeat {
     // Call once after a committed hull tick, not per eye. Move the tracking
     // origin only by the carried anchor's displacement, preserving actual
     // room-scale head motion and the player's yaw.
-    bool carry(const PilotedSub& hull,TrackedSwimmer& human,scalevr::TrackingRig& rig,
+    template<class Human>
+    bool carry(const PilotedSub& hull,Human& human,scalevr::TrackingRig& rig,
                SeatTransitionReport& report){
         report={};
         auto& b=human.swimmer.rigid;
@@ -80,8 +84,8 @@ struct HullSeat {
     // Exit at the actual carried point with the hull point velocity.
     // A caller-provided authoritative clearance check must allow the exit.
     // No artificial launch impulse, hull roll or stale stroke sample.
-    template<class Clear>
-    bool leave(const PilotedSub& hull,TrackedSwimmer& human,scalevr::TrackingRig& rig,
+    template<class Human,class Clear>
+    bool leave(const PilotedSub& hull,Human& human,scalevr::TrackingRig& rig,
                bool focused,bool tracked,Clear&& clear,SeatTransitionReport& report){
         report={};
         if(!seated||!focused||!tracked||!hull.valid()||!contactBodyValid(hull.rigid)||!rigValid(rig))return false;
