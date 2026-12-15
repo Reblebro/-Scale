@@ -20,6 +20,7 @@ jobs:
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-world-test.cpp -o /tmp/scale-vr-world && /tmp/scale-vr-world
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-stream-test.cpp -o /tmp/scale-vr-stream && /tmp/scale-vr-stream
       - run: c++ -std=c++20 -pthread -O2 -Wall -Wextra -Werror tests/vr-chunk-worker-test.cpp -o /tmp/scale-vr-chunk-worker && /tmp/scale-vr-chunk-worker
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-visibility-test.cpp -o /tmp/scale-vr-visibility && /tmp/scale-vr-visibility
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-swapchain-test.cpp -o /tmp/scale-vr-swapchain && /tmp/scale-vr-swapchain
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-frame-timing-test.cpp -o /tmp/scale-vr-frame-timing && /tmp/scale-vr-frame-timing
       - run: c++ -std=c++20 -pthread -O2 -Wall -Wextra -Werror tests/vr-save-worker-test.cpp -o /tmp/scale-vr-save && /tmp/scale-vr-save
@@ -75,17 +76,18 @@ jobs:
               assert not any(x.startswith('lib/') and not x.startswith('lib/arm64-v8a/') for x in n)
               assert b'VR_STREAM resident=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'streaming was not packaged'
               assert b'async=%u stale=%u urgent=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'async stream metrics were not packaged'
+              assert b'VR_VISIBILITY occluded=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'visibility policy was not packaged'
               assert b'VR_ARENA wave=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'arena was not packaged'
               assert b'VR_TIMING frames=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'timing logger was not packaged'
               assert b'VR_SAVE background commit' in z.read('lib/arm64-v8a/libscale_quest.so'), 'background save was not packaged'
               assert b'terrain_dirty_entries=%u terrain_uploads=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'terrain upload counters were not packaged'
           PY
-          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-Lab7-AsyncStreaming.apk
-          sha256sum Scale-Quest2-Lab7-AsyncStreaming.apk > SHA256SUMS-QuestLab.txt
+          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-Lab8-Visibility.apk
+          sha256sum Scale-Quest2-Lab8-Visibility.apk > SHA256SUMS-QuestLab.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Scale-Quest2-Lab7-AsyncStreaming-CI
+          name: Scale-Quest2-Lab8-Visibility-CI
           path: |
-            Scale-Quest2-Lab7-AsyncStreaming.apk
+            Scale-Quest2-Lab8-Visibility.apk
             SHA256SUMS-QuestLab.txt
           if-no-files-found: error

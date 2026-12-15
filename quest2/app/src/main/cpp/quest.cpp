@@ -17,6 +17,7 @@
 #include "vr-terrain-upload.hpp"
 #include "vr-stream.hpp"
 #include "vr-chunk-worker.hpp"
+#include "vr-visibility.hpp"
 #include "vr-save-worker.hpp"
 #include "vr-save-schedule.hpp"
 #include "vr-swapchain.hpp"
@@ -81,6 +82,9 @@ struct Lab {
     scalevr::LabWorld world{true};
     scalevr::StreamPlan stream;
     scalevr::ChunkWorker chunkWorker;
+    scalevr::VisibilityCache visibilityCache;
+    scalevr::VisibilityPlan visibility;
+    std::optional<Vec> landingDemand;
     struct Mesh {GLuint vao{},vbo{};GLsizei count{};};
     struct Chunk {Mesh terrain,blocks;};
     std::array<Chunk,scalevr::ChunkCount> chunks{};
@@ -104,12 +108,20 @@ struct Lab {
         uploadMesh(chunks[id].blocks,scalevr::chunkStructures(world,id));++streamLoads;
     }
     void evictChunk(int id){freeMesh(chunks[id].terrain);freeMesh(chunks[id].blocks);++streamEvictions;}
-    void streamWorld(Vec head){
+    void streamWorld(Vec head,const std::array<XrView,2>& views,double dt){
         if(!scalevr::finite(head))return;
         streamCenter=head;
         stream.radius=scalevr::streamRadius(rig.scale,arenaMode);
+        visibilityCache.refresh(world);
+        std::array<scalevr::EyeInterest,2> viewInterest{};
+        for(size_t i=0;i<2;++i){const auto& f=views[i].fov;
+            viewInterest[i]={rig.toWorld(pose(views[i].pose)),{f.angleLeft,f.angleRight,f.angleDown,f.angleUp}};
+        }
+        const std::array<scalevr::EntityInterest,1> actors{{{arena.walker(),8.}}};
+        const auto interests=arenaMode&&arena.active()?std::span<const scalevr::EntityInterest>(actors):std::span<const scalevr::EntityInterest>{};
+        visibility.classify(visibilityCache,world,stream,head,viewInterest,interests,landingDemand,dt);
         for(int id=0;id<scalevr::ChunkCount;++id)
-            if(stream.resident[id]&&scalevr::chunkDistance(id,head)>stream.radius+scalevr::ChunkSide){
+            if(stream.resident[id]&&visibility.evict(id,stream,head)){
                 evictChunk(id);stream.resident[id]=false;
             }
         uploadChanges();
@@ -121,21 +133,21 @@ struct Lab {
             }
         // At most one background result upload per rendered stereo frame.
         if(auto result=chunkWorker.poll()){
-            if(result->current(world,stream,head)){
+            if(result->valid()&&result->generation==world.saveGeneration&&!stream.resident[result->id]&&visibility.wanted[result->id]){
                 uploadMesh(chunks[result->id].terrain,result->terrain);
                 uploadMesh(chunks[result->id].blocks,result->blocks);
                 stream.resident[result->id]=true;++streamLoads;++streamAsync;
             }else ++streamStale;
         }
-        int next=stream.nearestMissing(head);
+        int next=visibility.next(stream,head);
         if(next>=0)chunkWorker.request(next,world);
-        visibleRadius=stream.drawableRadius(head);
+        visibleRadius=visibility.radius(stream,head);
     }
     void drawWorld(){
         glUniform2f(fogCenter,float(streamCenter.x),float(streamCenter.z));
         glUniform1f(fogRadius,float(visibleRadius));
         glUniform3f(fogTint,arenaMode?.085f:.035f,arenaMode?.040f:.055f,arenaMode?.12f:.075f);
-        for(int id=0;id<scalevr::ChunkCount;++id)if(stream.resident[id]&&scalevr::chunkDistance(id,streamCenter)<=visibleRadius){
+        for(int id=0;id<scalevr::ChunkCount;++id)if(stream.resident[id]&&(visibility.visible[id]||scalevr::chunkDistance(id,streamCenter)<=2.)&&scalevr::chunkDistance(id,streamCenter)<=visibleRadius){
             for(const auto* mesh:{&chunks[id].terrain,&chunks[id].blocks})if(mesh->count){
                 glBindVertexArray(mesh->vao);glDrawArrays(GL_TRIANGLES,0,mesh->count);
             }
@@ -169,7 +181,7 @@ struct Lab {
     std::optional<scalevr::SurfaceHit> selected,landingPreview;
     std::unique_ptr<scalevr::SaveWorker<scalevr::LabWorld::SaveSnapshot>> saveWriter;
     scalevr::SaveSchedule saveSchedule;
-    void disarm(){landingPreview.reset();rig.turnInput.clear();for(auto& button:buttons)button.press(0,false);}
+    void disarm(){landingDemand.reset();landingPreview.reset();rig.turnInput.clear();for(auto& button:buttons)button.press(0,false);}
     void persist(scalevr::SaveSchedule::Time now=scalevr::SaveSchedule::Clock::now()){
         if(!saveWriter||!world.saveDirty)return;
         if(saveWriter->savedGeneration()==world.saveGeneration){
@@ -214,6 +226,8 @@ struct Lab {
             gpu.count,gpu.meanMs(),gpu.peakMs,terrainDirtyEntries,terrainUploadCalls);
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_STREAM resident=%u total=%d loads=%u evictions=%u radius=%.1f visible=%.1f async=%u stale=%u urgent=%u",
             stream.count(),scalevr::ChunkCount,streamLoads,streamEvictions,stream.radius,visibleRadius,streamAsync,streamStale,streamUrgent);
+        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_VISIBILITY occluded=%u offscreen=%u entity_pinned=%u",
+            visibility.hiddenCount,visibility.offscreenCount,visibility.entityCount);
         streamLoads=streamEvictions=streamAsync=streamStale=streamUrgent=0;
         terrainDirtyEntries=terrainUploadCalls=0;
         frameTiming={};
@@ -402,11 +416,12 @@ struct Lab {
             Vec foot=worldHead;foot.y=floor.value_or(worldHead.y-1.65*rig.scale)+.12;
             arena.step(elapsed,foot);
         }
-        landingPreview.reset();
+        landingPreview.reset();landingDemand.reset();
         if(floor&&preview){
             const auto& hand=*out[0];
             const auto dir=scalevr::rotate(hand.orientation,{0,0,-1});
             landingPreview=world.teleportTarget(hand.position,dir,arenaMode?std::max(4.,12*rig.scale):12*rig.scale);
+            if(landingPreview&&std::hypot(landingPreview->point.x-worldHead.x,landingPreview->point.z-worldHead.z)<=stream.radius)landingDemand=landingPreview->point;
             if(landingPreview&&(!stream.readyAround(landingPreview->point,2.0)||
                 std::hypot(landingPreview->point.x-worldHead.x,landingPreview->point.z-worldHead.z)>visibleRadius*.9||
                 (arenaMode&&!arena.room(landingPreview->point,rig.scale))))landingPreview.reset();
@@ -468,7 +483,7 @@ struct Lab {
         XrInstanceCreateInfoAndroidKHR ai{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};ai.applicationVM=app->activity->vm;ai.applicationActivity=app->activity->clazz;
         XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};ci.next=&ai;
         std::strncpy(ci.applicationInfo.applicationName,"!Scale Quest Lab",XR_MAX_APPLICATION_NAME_SIZE-1);
-        ci.applicationInfo.applicationVersion=7;ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,0);
+        ci.applicationInfo.applicationVersion=8;ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,0);
         ci.enabledExtensionCount=2;ci.enabledExtensionNames=extensions;XR(xrCreateInstance(&ci,&instance));
         XrSystemGetInfo si{XR_TYPE_SYSTEM_GET_INFO};si.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;XR(xrGetSystem(instance,&si,&system));
         PFN_xrGetOpenGLESGraphicsRequirementsKHR requirements{};
@@ -621,7 +636,7 @@ struct Lab {
                         constexpr auto tracked=XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
                         const auto controllers=updateControls(state.predictedDisplayTime,head,(vs.viewStateFlags&tracked)==tracked,
                             double(state.predictedDisplayPeriod)*1e-9);
-                        streamWorld(rig.toWorld({head,{}}).position);
+                        streamWorld(rig.toWorld({head,{}}).position,views,double(state.predictedDisplayPeriod)*1e-9);
                         uploadArena(controllers[1]);
                         const auto measured=gpuTimer.measure();
                         for(size_t i=0;i<2;++i)
