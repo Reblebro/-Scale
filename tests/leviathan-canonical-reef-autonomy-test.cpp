@@ -91,7 +91,10 @@ static Replay run(unsigned hz){
     check(scene.totalWork>0.&&state.actualWork>0.&&state.reservedWork>=state.actualWork-1e-8,
         "autonomous straight cruise did not produce bounded work");
     check(scene.maxMomentumResidual<1e-8&&std::isfinite(scene.pressureLoss),"canonical field accounting");
-    check(state.memory.remainingJoules<96.&&state.memory.remainingJoules>=0.&&\n          std::abs(96.-state.memory.remainingJoules-state.actualWork)<1e-6&&\n          std::abs(state.refundedWork-(state.reservedWork-state.actualWork))<1e-6,\n          "unused energy allowance was not refunded after accepted work");
+    check(state.memory.remainingJoules<96.&&state.memory.remainingJoules>=0.&&
+          std::abs(96.-state.memory.remainingJoules-state.actualWork)<1e-6&&
+          std::abs(state.refundedWork-(state.reservedWork-state.actualWork))<1e-6,
+          "unused energy allowance was not refunded after accepted work");
     std::cout<<std::setprecision(12)<<"W04_CANONICAL_AUTONOMY hz="<<hz
         <<" ticks="<<scene.clock.ticks()<<" decisions="<<state.memory.decisions
         <<" deferred_turns="<<state.deferredTurns<<" accepted="<<state.acceptedTicks
