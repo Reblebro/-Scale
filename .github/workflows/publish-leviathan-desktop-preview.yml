@@ -1,0 +1,63 @@
+name: Publish verified Leviathan desktop preview
+on:
+  push:
+    branches: [release/leviathan-desktop-publication]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: leviathan-preview-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BUILD_RUN: "49522447311"
+      SOURCE_SHA: 1481ad7e8fd5e43421d057d4a02a1933f895efac
+      PREVIEW_TAG: v0.8.26-leviathan.1
+    steps:
+      - name: Confirm both native gates completed and stable is untouched
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 80); do
+            gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" > candidate.json
+            jq -e --arg sha "$SOURCE_SHA" '.head_sha==$sha' candidate.json
+            if jq -e '.status=="completed"' candidate.json >/dev/null; then break; fi
+            sleep 15
+          done
+          jq -e --arg sha "$SOURCE_SHA" '.head_sha==$sha and .conclusion=="success"' candidate.json
+          gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN/jobs" > jobs.json
+          jq -e '[.jobs[]|select(.conclusion=="success")|.name]|sort == ["linux","release-candidate","windows"]' jobs.json
+          gh api "repos/$GH_REPO/releases/latest" --jq .tag_name > stable-before
+          if gh release view "$PREVIEW_TAG" >/dev/null 2>&1; then
+            echo 'An existing release is immutable; stopping.' >&2
+            exit 1
+          fi
+      - name: Fetch and verify only the exact build outputs
+        run: |
+          set -euo pipefail
+          mkdir release
+          for name in leviathan-desktop-linux leviathan-desktop-windows leviathan-desktop-checksums; do
+            gh run download "$BUILD_RUN" --name "$name" --dir release
+          done
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          test -s release/Scale-v0.8.26-Linux-x64.zip
+          test -s release/Scale-v0.8.26-Windows-x64.zip
+      - name: Publish opt-in preview without changing Latest
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          The usual !Scale Desktop game plus an optional, no-save Leviathan Desktop Lab, for Linux and Windows x64. Extract into its own folder and use Play-Leviathan-Lab to enter the reference tank, seeded reef, or terrain probe. Use Play-!Scale for the normal game.
+
+          Includes the verified Lab 12 and NEXUS shared physics source. The lab exposes a synthetic swimmer, an articulated fish, a piloted hull and passenger attachment, plus separate canonical reef and terrain-probe modes. These are bounded prototypes; they do not replace the campaign physics or enable Quest tracking on desktop. Remaining cut-cell/free-surface and campaign integration are not included.
+
+          Both hosted native package gates and archived-game tests passed. No claim of physical-device performance. This is a manual opt-in prerelease, not a stable updater target. SHA256SUMS.txt covers both downloads.
+          EOF
+          gh release create "$PREVIEW_TAG" release/Scale-v0.8.26-Linux-x64.zip release/Scale-v0.8.26-Windows-x64.zip release/SHA256SUMS.txt --draft --prerelease --latest=false --target "$SOURCE_SHA" --title "!Scale Leviathan Desktop Preview 1" --notes-file notes.md
+          gh release view "$PREVIEW_TAG" --json isDraft,isPrerelease,assets --jq '.isDraft and .isPrerelease and (.assets|length==3)' | grep -Fx true
+          gh release edit "$PREVIEW_TAG" --draft=false --prerelease --latest=false
+          gh release view "$PREVIEW_TAG" --json isDraft,isPrerelease,url,assets --jq 'select((.isDraft|not) and .isPrerelease and (.assets|length==3)) | .url' | grep -E '^https://github.com/'
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$(cat stable-before)"
