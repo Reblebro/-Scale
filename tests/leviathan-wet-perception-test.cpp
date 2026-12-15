@@ -62,8 +62,10 @@ int main(){
           first.motorWork+first.thrustWork<=request.reservedWork+1e-8,"real dynamic face actuation absent");
     check(world.encode()==before,"actuation changed canonical terrain");
     // Build through the real canonical edit interface. Reserve fixture
-    // inventory is deliberately sourced from four isolated excavation edits.
-    for(int i=0;i<4;++i)check(world.edit({-18,0,-18},-1,{}),"fixture excavation");
+    // inventory is deliberately sourced from sixteen isolated excavation edits
+    // (four resources per block, eight edits max at each vertex).
+    for(double x:{-18.,-20.})for(int i=0;i<8;++i)
+        check(world.edit({x,0,-18},-1,{}),"fixture excavation");
     const int cell=(TerrainRadius-8)*GridSide+TerrainRadius;
     for(int i=0;i<4;++i)check(world.build(cell,1,{}),"fixture construction");
     const auto edited=world.encode();mask=maskFor(world,wet,water,offset);
