@@ -130,4 +130,38 @@ int main(){
         return torso.body.position.z;
     };
     assert(std::abs(coupled(0))<1e-12&&coupled(1.5)>.1);
+    // Alignment under an imposed transverse torque and active limited hinge.
+    // The reference composes rows in a single 120 Hz tick; each actuator and
+    // external torque is applied once, then four bounded solver passes.
+    a=segment(2,{-.5,0,0},{1,1,1});b=segment(1,{.5,0,0},{.25,.25,.25});
+    b.orientation={std::sin(.01),0,0,std::cos(.01)};
+    JointAnchor pin{{.5,0,0},{-.5,0,0},.2,.25,25};
+    HingeAlignment align;align.maxImpulse=2.5;
+    HingeStop limit;limit.minimum=-.35;limit.maximum=.35;limit.maxImpulse=2.5;
+    const Vec startP=jointMomentum(a,b),startL=jointAngularMomentum(a,b);
+    Vec external{};
+    double maxGap=0,maxTilt=0,maxAngle=0,maxWork=0;
+    for(int i=0;i<1200;++i){
+        Vec applied{0,.6*Step,0};b.angularMomentum+=applied;external+=applied;
+        Vec axis=unit(scalevr::rotate(a.orientation,align.axisA)+scalevr::rotate(b.orientation,align.axisB));
+        auto drive=actuateAxis(a,b,axis,2.*std::sin(2*Pi*.8*i*Step),2.,4.,.02);
+        assert(drive.accepted);maxWork=std::max(maxWork,drive.positiveWork);
+        for(int k=0;k<4;++k){
+            auto link=solveAnchor(a,b,pin);
+            auto tilt=solveHingeAlignment(a,b,align);
+            auto bound=solveHingeStop(a,b,limit);
+            assert(link.accepted&&tilt.accepted&&bound.accepted);
+            maxGap=std::max(maxGap,link.separation);
+            maxTilt=std::max(maxTilt,tilt.angleError);
+            maxAngle=std::max(maxAngle,std::abs(bound.angle));
+        }
+        a.advance(Step);b.advance(Step);
+    }
+    double momentumResidual=length(jointMomentum(a,b)-startP);
+    double angularResidual=length(jointAngularMomentum(a,b)-startL-external);
+    std::cout<<"mixed_hinge ticks=1200 gap_m="<<maxGap<<" tilt_rad="<<maxTilt
+             <<" max_angle_rad="<<maxAngle<<" work_J_tick="<<maxWork
+             <<" P_error="<<momentumResidual<<" L_error="<<angularResidual<<'\n';
+    assert(maxGap<.005&&maxTilt<.05&&maxAngle<=.352&&maxWork<=.02+1e-12);
+    assert(momentumResidual<1e-9&&angularResidual<1e-8);
 }

@@ -104,10 +104,57 @@ inline AngularActuation actuateAxis(RigidSwimBody& a,RigidSwimBody& b,Vec axis,
     a=x;b=y;
     return {true,j,std::max(0.,work),work};
 }
-// Unilateral predictive angular stop for an already-aligned hinge.
+// Two transverse angular constraints align the local hinge axes. They do not
+// restrict rotation around the common axis. Apply after actuator/external work,
+// with anchor/contact iterations controlled by the tick owner.
+struct HingeAlignment {
+    Vec axisA{0,0,1},axisB{0,0,1};
+    double stabilization=.2,maxCorrectionRate=.5,maxImpulse=10.;
+};
+struct AlignmentResult {
+    bool accepted{};
+    double angleError{},transverseRateResidual{},impulseUsed{},kineticChange{};
+};
+inline AlignmentResult solveHingeAlignment(RigidSwimBody& a,RigidSwimBody& b,const HingeAlignment& h,
+                                            double dt=Step,unsigned iterations=8){
+    if(&a==&b||!jointBodyValid(a)||!jointBodyValid(b)||
+       !finite(h.axisA)||!finite(h.axisB)||std::abs(length(h.axisA)-1.)>1e-6||
+       std::abs(length(h.axisB)-1.)>1e-6||!std::isfinite(h.stabilization)||
+       h.stabilization<0||h.stabilization>1||!std::isfinite(h.maxCorrectionRate)||
+       h.maxCorrectionRate<0||!std::isfinite(h.maxImpulse)||h.maxImpulse<0||
+       !std::isfinite(dt)||dt<=0||dt>Step||iterations==0||iterations>32)return {};
+    auto x=a,y=b;
+    Vec na=scalevr::rotate(x.orientation,h.axisA),nb=scalevr::rotate(y.orientation,h.axisB);
+    const double cosine=std::clamp(dot(na,nb),-1.,1.);
+    // An antiparallel pair has no unique shortest alignment direction.
+    if(cosine<-.99)return {};
+    Vec n=unit(na+nb),error=cross(na,nb);
+    double sine=length(error),angle=std::atan2(sine,cosine),before=x.energy()+y.energy();
+    if(!finite(n)||!std::isfinite(angle)||!std::isfinite(before))return {};
+    Vec u=unit(cross(n,std::abs(n.x)<.7?Vec{1,0,0}:Vec{0,1,0})),v=cross(n,u),bias{};
+    if(sine>1e-12)bias=error*(std::min(h.maxCorrectionRate,h.stabilization*angle/dt)/sine);
+    double used=0;
+    for(unsigned pass=0;pass<iterations;++pass){
+        for(Vec tangent:{u,v}){
+            double k=dot(tangent,x.inverseInertia(tangent)+y.inverseInertia(tangent));
+            double rate=dot(y.omega()-x.omega()+bias,tangent);
+            if(!std::isfinite(k)||k<=0||!std::isfinite(rate))return {};
+            double remaining=std::max(0.,h.maxImpulse-used);
+            double j=std::clamp(-rate/k,-remaining,remaining);
+            x.angularMomentum+=tangent*(-j);y.angularMomentum+=tangent*j;
+            used+=std::abs(j);
+        }
+    }
+    Vec relative=y.omega()-x.omega();
+    double residual=length(relative-n*dot(relative,n)),change=x.energy()+y.energy()-before;
+    if(!jointBodyValid(x)||!jointBodyValid(y)||!std::isfinite(residual)||!std::isfinite(change))return {};
+    a=x;b=y;return {true,angle,residual,used,change};
+}
+// Unilateral predictive angular stop for a nearly aligned hinge.
 // Both local axes and reference vectors are unit and orthogonal. The signed
-// angle is limited to the principal branch (-pi,pi); reject misaligned axes
-// rather than misrepresent this as a complete arbitrary 3D hinge solver.
+// angle is limited to the principal branch (-pi,pi). For axis separation up
+// to 0.05 rad use the common bisector; reject larger misalignments so the
+// caller must recover alignment instead of silently accepting a bad stop.
 struct HingeStop {
     Vec axisA{0,0,1},axisB{0,0,1},refA{1,0,0},refB{1,0,0};
     double minimum=-.5,maximum=.5;
@@ -128,7 +175,7 @@ inline StopResult solveHingeStop(RigidSwimBody& a,RigidSwimBody& b,const HingeSt
        !std::isfinite(s.maxCorrectionRate)||s.maxCorrectionRate<0||
        !std::isfinite(s.maxImpulse)||s.maxImpulse<0||!std::isfinite(dt)||dt<=0||dt>Step)return {};
     Vec na=scalevr::rotate(a.orientation,s.axisA),nb=scalevr::rotate(b.orientation,s.axisB);
-    if(dot(na,nb)<1.-1e-6)return {};
+    if(dot(na,nb)<std::cos(.05))return {};
     Vec n=unit(na+nb);
     Vec x=scalevr::rotate(a.orientation,s.refA),y=scalevr::rotate(b.orientation,s.refB);
     x=unit(x-n*dot(x,n));y=unit(y-n*dot(y,n));
