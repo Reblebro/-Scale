@@ -39,6 +39,8 @@ struct DynamicTail {
         const double cap=s.mass*s.length*s.length*s.maxJointRate;
         alignment={{0,1,0},{0,1,0},.2,.5,cap};
         stop={{0,1,0},{0,1,0},{0,0,1},{0,0,1},-s.amplitude,s.amplitude,.5,cap};
+        // Passive loads must respect the same physical hinge speed limit.
+        stop.maxRelativeRate=s.maxJointRate;
         // Nominal torque cap, an engineering assumption derived from the
         // available power and joint speed, not measured muscle strength.
         maxTorque=2*s.power/s.maxJointRate;
@@ -145,6 +147,11 @@ struct DynamicTail {
             scalevr::rotate(a.tail.orientation,{0,1,0})),-1.,1.));
         if(!std::isfinite(r.angle)||!std::isfinite(r.rate)||!std::isfinite(r.gap)||
            !std::isfinite(r.tilt)||!std::isfinite(r.constraintGain))return r;
+        // W04's established acceptance envelope applies to the actual
+        // post-integration pose, not only the pre-advance velocity rows.
+        // Reject the entire staged step rather than clamp or teleport.
+        if(r.gap>=.01*species.length||std::abs(r.angle)>species.amplitude+.005||
+           std::abs(r.rate)>species.maxJointRate*1.05+1e-8||r.tilt>=.05)return r;
         for(Vec v:w.velocity)if(!finite(v))return r;
         *this=a;water=w;r.accepted=true;return r;
     }
