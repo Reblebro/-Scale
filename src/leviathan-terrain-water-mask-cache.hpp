@@ -1,18 +1,18 @@
 #pragma once
 #include "leviathan-terrain-water-mask.hpp"
+#include "leviathan-terrain-page-watch.hpp"
 
 namespace leviathan {
 // Cache only canonical occupancy, never velocity or pressure state.
 // LabWorld::base is immutable after construction; all runtime terrain,
-// construction and reload changes flow through edit/build/decode, whose
-// save/load/page generations form an exact invalidation contract.
+// construction changes flow through edit/build and reloads through decode.
+// Only pages intersecting the wet grid are watched; unrelated distant edits
+// do not rebuild the local mask. LabWorld page/load generations are exact.
 class TerrainWaterMaskCache {
 public:
     struct Counters {std::uint64_t hits{},rebuilds{},rejections{};};
 private:
-    const scalevr::LabWorld* world_{};
-    std::uint64_t saveGeneration_{},loadGeneration_{};
-    std::array<std::uint64_t,scalevr::WorldPageCount> pageGeneration_{};
+    TerrainPageWatch pageWatch_{};
     scalevr::WetFootprint footprint_{};
     Vec fieldOrigin_{},waterToWorld_{};
     double cellSize_{},density_{},cellMass_{};
@@ -24,18 +24,21 @@ private:
     }
     bool matches(const scalevr::LabWorld& world,const scalevr::WetFootprint& footprint,
                  const LocalWater& water,Vec waterToWorld)const{
-        return value_&&world_==&world&&saveGeneration_==world.saveGeneration&&
-            loadGeneration_==world.loadGeneration&&pageGeneration_==world.pageGeneration&&
-            same(footprint_,footprint)&&fieldOrigin_==water.origin&&
-            waterToWorld_==waterToWorld&&cellSize_==water.cellSize&&
-            density_==water.density&&cellMass_==water.cellMass;
+        return value_&&pageWatch_.matches(world)&&same(footprint_,footprint)&&
+            fieldOrigin_==water.origin&&waterToWorld_==waterToWorld&&
+            cellSize_==water.cellSize&&density_==water.density&&cellMass_==water.cellMass;
     }
-    void remember(const scalevr::LabWorld& world,const scalevr::WetFootprint& footprint,
+    bool remember(const scalevr::LabWorld& world,const scalevr::WetFootprint& footprint,
                   const LocalWater& water,Vec waterToWorld){
-        world_=&world;saveGeneration_=world.saveGeneration;loadGeneration_=world.loadGeneration;
-        pageGeneration_=world.pageGeneration;footprint_=footprint;fieldOrigin_=water.origin;
+        const Vec origin=water.origin+waterToWorld;
+        const Vec end=origin+Vec{LocalWater::Side*water.cellSize,
+                                 LocalWater::Side*water.cellSize,
+                                 LocalWater::Side*water.cellSize};
+        if(!pageWatch_.capture(world,origin,end))return false;
+        footprint_=footprint;fieldOrigin_=water.origin;
         waterToWorld_=waterToWorld;cellSize_=water.cellSize;density_=water.density;
         cellMass_=water.cellMass;
+        return true;
     }
 public:
     const TerrainWaterMask* get(const scalevr::LabWorld& world,
@@ -56,10 +59,14 @@ public:
         auto next=terrainWaterMask(world,footprint,water,waterToWorld);
         ++counters_.rebuilds;
         if(!next){invalidate();++counters_.rejections;return nullptr;}
-        value_=std::move(*next);remember(world,footprint,water,waterToWorld);
+        if(!remember(world,footprint,water,waterToWorld)){
+            invalidate();++counters_.rejections;return nullptr;
+        }
+        value_=std::move(*next);
         return &*value_;
     }
-    void invalidate(){value_.reset();world_=nullptr;}
+    void invalidate(){value_.reset();pageWatch_.invalidate();}
+    std::size_t watchedPageCount()const{return pageWatch_.watchedCount();}
     const Counters& counters()const{return counters_;}
     bool ready()const{return value_.has_value();}
 };
