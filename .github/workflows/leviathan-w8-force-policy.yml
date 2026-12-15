@@ -1,0 +1,39 @@
+name: Leviathan W08 force policy and staggered consumer
+on:
+  push:
+    branches: [leviathan/w8-force-policy]
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact W10 dependency, disposable only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/src/leviathan-face-exchange.hpp?ref=ed159cb2baaaeca1d4641c18b87ee0094904c78c" --jq .content | base64 -d > src/leviathan-face-exchange.hpp
+          test -s src/leviathan-face-exchange.hpp
+      - name: Original dynamic tail
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-dynamic-tail-test.cpp -o /tmp/tail
+          /tmp/tail
+      - name: Alternate field force stage
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-face-tail-test.cpp -o /tmp/face-tail
+          /usr/bin/time -v /tmp/face-tail 2>&1 | tee face-tail.txt
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-face-tail-test.cpp -o /tmp/san
+          /tmp/san
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: w8-face-tail-results
+          path: face-tail.txt

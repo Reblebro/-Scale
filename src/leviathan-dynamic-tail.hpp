@@ -13,6 +13,18 @@ struct DynamicTailReport {
     double angle{},rate{},gap{},tilt{},thrustImpulse{},motorWork{},thrustWork{},
         constraintGain{},constraintChange{};
 };
+// The existing load path remains the default. An alternate policy must
+// consume the same staged water for ALL its impulses and return failure
+// rather than silently omit a missing or invalid required sample.
+// Policies are immutable; no external state may be committed by callbacks.
+struct LegacyTailLoads {
+    std::optional<ImpulseReport> thrust(RigidSwimBody& b,LocalWater& w,Vec at,Vec direction,double j,double budget)const{
+        return pointImpulse(b,w,at,direction,j,budget);
+    }
+    bool resist(RigidSwimBody& b,LocalWater& w,double,double dt)const{
+        dragImpulse(b.body,w,dt);return true;
+    }
+};
 struct DynamicTail {
     Species species;
     RigidSwimBody torso,tail;
@@ -64,6 +76,10 @@ struct DynamicTail {
     Vec angularMomentum()const{return jointAngularMomentum(torso,tail);}
     double energy()const{return torso.energy()+tail.energy();}
     DynamicTailReport step(LocalWater& water,TailIntent intent,double dt=Step){
+        return stepWithLoads(water,intent,LegacyTailLoads{},dt);
+    }
+    template<class Loads>
+    DynamicTailReport stepWithLoads(LocalWater& water,TailIntent intent,const Loads& loads,double dt=Step){
         DynamicTailReport r;
         if(!jointBodyValid(torso)||!jointBodyValid(tail)||!std::isfinite(phase)||
            !std::isfinite(intent.effort)||!std::isfinite(intent.bend)||
@@ -130,12 +146,16 @@ struct DynamicTail {
         if(effort>0 && a.tail.body.position.y+fin.y<0){
             const double requested=.5*w.density*species.tailArea*species.thrustCoefficient*
                 speed*speed*a.tail.body.submerged()*dt;
-            const auto thrust=pointImpulse(a.tail,w,fin,direction,requested,std::max(0.,budget-r.motorWork));
-            r.thrustImpulse=thrust.impulse;r.thrustWork=thrust.work;
+            const auto thrust=loads.thrust(a.tail,w,fin,direction,requested,std::max(0.,budget-r.motorWork));
+            if(!thrust||!std::isfinite(thrust->impulse)||thrust->impulse<0||
+               !std::isfinite(thrust->work)||thrust->work<0||
+               thrust->work>std::max(0.,budget-r.motorWork)+1e-10*std::max(1.,budget))return r;
+            r.thrustImpulse=thrust->impulse;r.thrustWork=thrust->work;
         }
         // The original form drag area is partitioned exactly once. No
         // whole-body center drag, no duplicated hydrostatic displacement.
-        dragImpulse(a.torso.body,w,dt);dragImpulse(a.tail.body,w,dt);
+        if(!loads.resist(a.torso,w,species.length-tailLength,dt)||
+           !loads.resist(a.tail,w,tailLength,dt))return r;
         hydrostatics(a.torso.body,w,dt);hydrostatics(a.tail.body,w,dt);
         // W09 owns all constraint impulses. Motor and fluid impulses are
         // applied once; only the constraint rows repeat. Positive numerical
