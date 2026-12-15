@@ -457,17 +457,17 @@ int main(){
     // full-mass control, using the same DynamicTail and the same production
     // adapter. Only the tail's non-overlapping x-face stencil is fault-seeded.
     auto interiorViolentWater=interiorOriginalWater;
-    const auto interiorTorsoSample=FaceCoupling::sample(
+    const auto interiorHingeTorsoSample=FaceCoupling::sample(
         interiorViolentWater,interiorOriginalFish.torso.body.position,zeroVolume,geometry);
-    const auto interiorTailSample=FaceCoupling::sample(
+    const auto interiorHingeTailSample=FaceCoupling::sample(
         interiorViolentWater,interiorOriginalFish.tail.body.position,zeroVolume,geometry);
-    assert(interiorTorsoSample&&interiorTailSample);
+    assert(interiorHingeTorsoSample&&interiorHingeTailSample);
     std::array<bool,LocalWater::Count> interiorTorsoXFaces{};
-    for(int k=0;k<8;++k)if(interiorTorsoSample->weight[0][k]>0.)
-        interiorTorsoXFaces[interiorTorsoSample->id[0][k]]=true;
+    for(int k=0;k<8;++k)if(interiorHingeTorsoSample->weight[0][k]>0.)
+        interiorTorsoXFaces[interiorHingeTorsoSample->id[0][k]]=true;
     unsigned interiorSeededTailFaces=0;
-    for(int k=0;k<8;++k)if(interiorTailSample->weight[0][k]>0.){
-        const int id=interiorTailSample->id[0][k];
+    for(int k=0;k<8;++k)if(interiorHingeTailSample->weight[0][k]>0.){
+        const int id=interiorHingeTailSample->id[0][k];
         if(interiorTorsoXFaces[id]||!geometry.faceOpen(0,id))continue;
         interiorViolentWater.velocity[id].x=250.;
         ++interiorSeededTailFaces;
