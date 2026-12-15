@@ -37,6 +37,7 @@ int main(){
     validOther.frame(area,center,{},hands(.01,.01),8'333'334,true,noFloor,contact);
     assert(old.work>0&&guarded.work==0&&validOther.work>0);
     assert(guarded.ticks==1&&guarded.lastTime==8'333'334&&guarded.previous[1]);
+    assert(guarded.palmAdmitted==1&&guarded.palmRejected==1);
     assert(guarded.previous[1]->trackingPosition==hands(0,.01)[1]->trackingPosition);
     // Exact expected force state with the right load absent. Both measured
     // hands still fit the visual rig and retain their real tracking samples.
@@ -63,13 +64,16 @@ int main(){
     coupled.frame(area,p,{},initial,0,true,noFloor,contact,&world);
     p+=coupled.frame(area,p,{},hands(.01,.01),8'333'334,true,noFloor,contact,&world);
     assert(coupled.terrainTicks==1&&coupled.ticks==1&&coupled.work>0);
+    assert(coupled.palmAdmitted==1&&coupled.palmRejected==1);
     p+=coupled.frame(area,p,{},hands(.01,.02),16'666'668,true,noFloor,contact,&world);
     assert(coupled.terrainTicks==2&&coupled.ticks==2&&coupled.work==0);
+    assert(coupled.palmAdmitted==2&&coupled.palmRejected==2);
     const auto retained=coupled.previous[1]->trackingPosition;
     world.blocks[z*GridSide+x]=0;
     p+=coupled.frame(area,p,{},hands(.01,.02),25'000'002,true,noFloor,contact,&world);
     assert(coupled.terrainTicks==3&&coupled.ticks==3&&coupled.work==0);
     assert(coupled.previous[1]->trackingPosition==retained);
+    assert(coupled.palmAdmitted==4&&coupled.palmRejected==2);
     std::cout<<std::setprecision(12)<<"PALM_ADMISSION legacy_solid_work_J="<<old.work
              <<" filtered_solid_work_J="<<blockedWork<<" valid_other_work_J="<<validOther.work
              <<" coupled_clear_hand_work_J="<<coupled.work<<"\n";
