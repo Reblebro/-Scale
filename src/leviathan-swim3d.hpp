@@ -27,13 +27,35 @@ struct RigidSwimBody {
         double norm=std::hypot(std::hypot(orientation.x,orientation.y),std::hypot(orientation.z,orientation.w));
         return body.valid()&&finite(inertia)&&inertia.x>0&&inertia.y>0&&inertia.z>0&&finite(angularMomentum)&&std::isfinite(norm)&&norm>1e-10;
     }
-    void advance(double dt){
-        const Vec w=omega();double speed=length(w),angle=speed*dt;
-        if(speed>1e-12){
-            Vec axis=w/speed;double s=std::sin(angle*.5);
-            orientation=multiplyQ({axis.x*s,axis.y*s,axis.z*s,std::cos(angle*.5)},orientation);
-        }
-        body.position+=body.velocity*dt;
+    // World-space angular momentum is authoritative. Re-evaluate omega at
+    // a predicted midpoint orientation instead of freezing inverse inertia
+    // at the beginning of a step. This is an explicit second-order rotation
+    // approximation, not a constraint solve or exact energy-preserving map.
+    // The pose is committed only if both translation and rotation are finite.
+    bool advance(double dt){
+        if(!valid()||!std::isfinite(dt)||dt<0||dt>Step)return false;
+        if(dt==0)return true;
+        const Vec nextPosition=body.position+body.velocity*dt;
+        if(!finite(nextPosition))return false;
+        const auto start=scalevr::normalized(orientation);
+        auto rotateStep=[](Orientation q,Vec w,double duration)->std::optional<Orientation>{
+            if(!finite(w))return {};
+            const double speed=std::hypot(std::hypot(w.x,w.y),w.z);
+            const double angle=speed*duration;
+            if(!std::isfinite(angle))return {};
+            if(speed<=1e-12)return q;
+            const Vec axis=w/speed;
+            const double s=std::sin(angle*.5);
+            return multiplyQ({axis.x*s,axis.y*s,axis.z*s,std::cos(angle*.5)},q);
+        };
+        const auto middle=rotateStep(start,omega(),dt*.5);
+        if(!middle)return false;
+        const Vec local=inverseRotate(*middle,angularMomentum);
+        const Vec midOmega=scalevr::rotate(*middle,{local.x/inertia.x,local.y/inertia.y,local.z/inertia.z});
+        const auto next=rotateStep(start,midOmega,dt);
+        if(!next)return false;
+        orientation=*next;body.position=nextPosition;
+        return true;
     }
 };
 struct ImpulseReport {double impulse{},work{};};
@@ -122,7 +144,7 @@ struct Swim3D {
         }
         dragImpulse(rigid.body,water,dt);
         hydrostatics(rigid.body,water,dt);
-        rigid.advance(dt);return true;
+        return rigid.advance(dt);
     }
 };
 inline Vec angularMomentumWater(const LocalWater& water){
