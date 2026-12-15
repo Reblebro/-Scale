@@ -32,15 +32,18 @@ int main(){
     assert(support.wetSections==5&&support.supportedSections==5&&support.unsupportedSections==0);
     for(size_t i=0;i<2;++i)
         assert(FaceCoupling::sample(actual.water,start+hands[i]->offset,actual.sharedDomain.excluded()));
-    unsigned ticks=0,firstUnsupportedTick=0;
+    unsigned ticks=0,firstUnsupportedTick=0,firstControlUnsupportedTick=0;
     double supportedTravelAt60=0.,controlTravelAt60=0.;
     for(int i=0;i<120;++i){
         const auto unsupportedBefore=actual.sharedUnsupportedBodySamples;
+        const auto controlUnsupportedBefore=control.sharedUnsupportedBodySamples;
         assert(actual.tick(area,hands,stroke,&world));
         assert(control.tick(area,hands,rest,&world));
         ++ticks;
         if(!firstUnsupportedTick&&actual.sharedUnsupportedBodySamples>unsupportedBefore)
             firstUnsupportedTick=ticks;
+        if(!firstControlUnsupportedTick&&control.sharedUnsupportedBodySamples>controlUnsupportedBefore)
+            firstControlUnsupportedTick=ticks;
         if(ticks==60){
             supportedTravelAt60=actual.swimmer.rigid.body.position.z-start.z;
             controlTravelAt60=control.swimmer.rigid.body.position.z-start.z;
@@ -60,6 +63,8 @@ int main(){
     std::cout<<"HORIZONTAL_DRIFT first_unsupported_tick="<<firstUnsupportedTick
         <<" body_unsupported_samples="<<actual.sharedUnsupportedBodySamples
         <<" palm_unsupported_samples="<<actual.sharedUnsupportedPalmSamples
+        <<" control_first_unsupported_tick="<<firstControlUnsupportedTick
+        <<" control_unsupported_samples="<<control.sharedUnsupportedBodySamples
         <<" actual_orientation="<<actual.swimmer.rigid.orientation.x<<","
         <<actual.swimmer.rigid.orientation.y<<","<<actual.swimmer.rigid.orientation.z
         <<","<<actual.swimmer.rigid.orientation.w
