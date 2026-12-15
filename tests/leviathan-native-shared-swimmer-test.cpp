@@ -24,7 +24,7 @@ int main(){
     for(int i=1;i<=120;++i){
         const auto delta=swimmer.frame(area,center,{},palms(-.35+.005*i),
             std::int64_t(i)*1000000000/120,true,noFloor,contact,&world);
-        assert(finite(delta)&&!contact(center+delta));
+        assert(leviathan::finite(delta)&&!contact(center+delta));
         center+=delta;
     }
     assert(swimmer.wet&&swimmer.clock.ticks()==120&&swimmer.terrainTicks==120&&
