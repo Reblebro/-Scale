@@ -73,9 +73,14 @@ struct DynamicTail {
         const double targetRate=std::clamp(4*Pi*species.frequency*(target-a.jointAngle()),
             -species.maxJointRate,species.maxJointRate);
         const double budget=species.power*effort*dt;
-        const auto drive=actuateAxis(a.torso,a.tail,a.axis(),targetRate,species.maxJointRate,maxTorque,budget*.5,dt);
-        if(!drive.accepted)return r;
-        r.motorWork=drive.positiveWork;
+        // At zero effort the muscle is disengaged: do not actively drive
+        // the hinge back to neutral with a nominal zero-work motor. The
+        // joint, water forces and passive angular stops remain active.
+        if(effort>0 && budget>0){
+            const auto drive=actuateAxis(a.torso,a.tail,a.axis(),targetRate,species.maxJointRate,maxTorque,budget*.5,dt);
+            if(!drive.accepted)return r;
+            r.motorWork=drive.positiveWork;
+        }
         // Actual relative angular velocity, not a commanded pose difference.
         // Axial thrust acts at the distal fin on the dynamic tail. Its positive
         // coupled work shares the same budget as the internal motor.

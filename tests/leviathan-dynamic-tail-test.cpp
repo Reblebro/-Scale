@@ -64,7 +64,12 @@ int main(){
         DynamicTail drift(s,{0,-40,0});
         const auto p0=drift.momentum()+water.momentum();
         for(int i=0;i<120;++i){
-            const auto r=drift.step(water,{0,0});assert(r.accepted&&r.thrustImpulse==0&&r.motorWork==0);
+            const auto r=drift.step(water,{0,0});
+            if(!r.accepted||r.thrustImpulse!=0||r.motorWork!=0)
+                std::cerr<<"W8_PASSIVE_FAILURE length="<<s.length<<" tick="<<i<<" accepted="<<r.accepted
+                         <<" thrust="<<r.thrustImpulse<<" motor="<<r.motorWork<<" gap="<<r.gap
+                         <<" angle="<<r.angle<<" rate="<<r.rate<<std::endl;
+            assert(r.accepted&&r.thrustImpulse==0&&r.motorWork==0);
         }
         assert(drift.center().x>0);
         assert(length(drift.momentum()+water.momentum()-p0)<.001);
