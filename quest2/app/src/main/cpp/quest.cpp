@@ -116,14 +116,10 @@ struct Lab {
         const float x0=leviathan::WaterArea::MinX,x1=leviathan::WaterArea::MaxX,z0=leviathan::WaterArea::MinZ,z1=leviathan::WaterArea::MaxZ,y=float(pool.surface);
         auto v=[&](float x,float z){return scalevr::TerrainVertex{x,y,z,.035f,.30f,.43f};};
         uploadMesh(waterMesh,{v(x0,z0),v(x0,z1),v(x1,z1),v(x0,z0),v(x1,z1),v(x1,z0)});
-        if(swim.enableSharedTerrainWater(world,pool))
-            log("VR_SWIM shared canonical terrain-water field ready");
+        if(swim.enableSharedTerrainWater(world,pool,true))
+            log("VR_SWIM shared canonical terrain-water field + autonomous reef creature ready");
         else
-            log("VR_SWIM shared terrain-water admission failed; swimming remains fail-closed");
-        if(swim.enableSharedTerrainWater(world,pool))
-            log("VR_SWIM shared canonical terrain-water field ready");
-        else
-            log("VR_SWIM shared terrain-water admission failed; swimming remains fail-closed");
+            log("VR_SWIM shared canonical terrain-water admission failed; swimming remains fail-closed");
         auto source=leviathan::johnProxy();
         std::array<std::vector<scalevr::TerrainVertex>,16> parts;
         for(auto index:source.indices){auto p=source.vertices[index];float shade=float(.60+.40*std::max(0.,p.normal.y));
@@ -320,6 +316,12 @@ struct Lab {
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM wet=%d ticks=%u dropped=%u speed=%.3f immersion=%.3f contacts=%u",
             int(swim.wet),swim.ticks,swim.dropped,length(swim.swimmer.rigid.body.velocity),swim.wetFraction,swim.contacts);
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM canonical_terrain_ticks=%u",swim.terrainTicks);
+        if(swim.autonomyEnabled&&swim.autonomousAnimal)
+            __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_AUTONOMY ticks=%u rejected=%u deferred=%u mode=%d x=%.3f y=%.3f z=%.3f work_J=%.6f refund_J=%.6f",
+                swim.autonomyTicks,swim.autonomyRejected,swim.autonomyDeferredTurns,
+                int(swim.autonomyMemory.mode),swim.autonomousAnimal->center().x,
+                swim.autonomousAnimal->center().y,swim.autonomousAnimal->center().z,
+                swim.autonomyActualWork,swim.autonomyRefundedWork);
         streamLoads=streamEvictions=streamAsync=streamStale=streamUrgent=0;
         terrainDirtyEntries=terrainUploadCalls=0;
         frameTiming={};
