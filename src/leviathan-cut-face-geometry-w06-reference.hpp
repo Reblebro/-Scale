@@ -163,5 +163,53 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
         }
     out.valid=true;
     return out;
+template<class Rigid,class MassModel>
+FaceImpulseReport facePointImpulseWithMassW06Reference(
+    Rigid& body,LocalWater& water,const FaceMask& solid,Vec offset,Vec direction,
+    double requested,double budget,const MassModel& masses){
+    if(!body.valid()||!finite(offset)||!finite(direction)||!std::isfinite(requested)||
+       requested<0.||!std::isfinite(budget)||budget<0.||!masses.matchesField(water))return {};
+    const auto sample=sampleFaces(water,solid,body.body.position+offset);
+    const double norm=length(direction);
+    if(!sample||!std::isfinite(norm)||norm<=1e-12)return {};
+    const auto inverseMass=masses.inverseMass(*sample);
+    if(!inverseMass)return {};
+    const Vec n=direction/norm,torque=cross(offset,n);
+    double inverse=1./body.body.mass+dot(torque,body.inverseInertia(torque));
+    for(int a=0;a<3;++a)inverse+=n[a]*n[a]*(*inverseMass)[a];
+    const double relative=dot(body.pointVelocity(offset)-sample->velocity,n);
+    if(!std::isfinite(inverse)||inverse<=0.||!std::isfinite(relative))return {};
+    double j=0.;
+    if(budget==0.)j=std::min(requested,std::max(0.,-relative/inverse));
+    else{
+        const double disc=std::hypot(relative,std::sqrt(2.*inverse*budget));
+        if(!std::isfinite(disc))return {};
+        const double cap=relative>=0.?2.*budget/(disc+relative):(disc-relative)/inverse;
+        if(!std::isfinite(cap)||cap<0.)return {};
+        j=std::min(requested,cap);
+    }
+    if(!std::isfinite(j)||j<0.)return {};
+    const Vec impulse=n*j;
+    const double change=j*relative+.5*j*j*inverse;
+    if(!finite(impulse)||!std::isfinite(change)||
+       change>budget+1e-10*std::max(1.,budget))return {};
+    auto candidate=body;
+    candidate.body.velocity+=impulse/body.body.mass;
+    candidate.angularMomentum+=cross(offset,impulse);
+    if(!candidate.valid()||!std::isfinite(candidate.energy()))return {};
+    std::array<std::array<double,8>,3> updated{};
+    for(int a=0;a<3;++a)for(int k=0;k<8;++k){
+        const double w=sample->weight[a][k];if(w==0.)continue;
+        const int id=sample->id[a][k];const double mass=masses.faceMass(a,id);
+        if(!std::isfinite(mass)||mass<=0.)return {};
+        updated[a][k]=water.velocity[id][a]-impulse[a]*(w/mass);
+        if(!std::isfinite(updated[a][k]))return {};
+    }
+    for(int a=0;a<3;++a)for(int k=0;k<8;++k)
+        if(sample->weight[a][k]!=0.)
+            water.velocity[sample->id[a][k]][a]=updated[a][k];
+    body=candidate;
+    return {true,impulse,std::max(0.,change),change};
+}
 }
 }
