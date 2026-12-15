@@ -58,6 +58,8 @@ int main(){
         center+=delta;
     }
     assert(scene.sharedDomainTicks==240&&scene.clock.ticks()==240&&scene.autonomyTicks==240);
+    assert(scene.sharedPalmAdmitted>0&&scene.sharedPalmStencilRejects==0);
+    assert(scene.sharedSupportRejects==0&&scene.work>0.);
     assert(scene.autonomyRejected==0&&scene.autonomyMemory.decisions>0);
     assert(scene.autonomousAnimal->center().z<scene.autonomySpawn.z-1e-5);
     assert(scene.autonomyActualWork>0.&&scene.autonomyReservedWork>=scene.autonomyActualWork);
@@ -97,6 +99,7 @@ int main(){
     const auto humanBeforeEdit=scene.swimmer.rigid.body;
     assert(scene.frame(area,center,{},palms(-.35+.001*240),2025000000,true,noFloor,contact,&world)==Vec{});
     assert(scene.sharedTerrainInvalid&&scene.autonomyTicks==lostTickCount);
+    assert(scene.sharedPalmGeometryChanged>0);
     assert(scene.autonomousAnimal->center()==fishBeforeEdit&&
            sameAnimal(*scene.autonomousAnimal,animalBeforeEdit)&&
            sameMemory(scene.autonomyMemory,memoryBeforeEdit)&&scene.water.velocity==fieldBeforeEdit&&
