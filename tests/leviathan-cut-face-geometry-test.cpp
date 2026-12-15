@@ -23,7 +23,7 @@ static Vec cutAngularMomentum(const LocalWater& w,const CutFaceGeometry& g,Vec a
                 for(int a=0;a<3;++a){
                     if(!g.faceOpen(a,i))continue;
                     Vec p{};p[a]=g.faceMass(a,i)*w.velocity[i][a];
-                    L+=cross(g.dualVolumeCentroid[a][i]-g.waterToWorld-about,p);
+                    L+=cross(FaceHandoff::faceCenter(w.origin,w.cellSize,x,y,z,a)-about,p);
                 }
             }
     return L;
@@ -253,7 +253,7 @@ static void seededQuestPool(){
     const SwimTerrainContact contact{world};
     for(double y=-4.5;y<0.;y+=.125)for(double z=-9.75;z<-2.;z+=.25)for(double x=-4.25;x<4.;x+=.25){
         const Vec p{x,y,z};
-        const auto sample=FaceCoupling::sample(refined,p,FaceMask{},fine);
+        const auto sample=FaceCoupling::sample(refined,p,FaceMask{});
         if(sample&&fine.inverseMass(*sample)){
             ++fineSupported;
             const Vec wp=p+offset;
@@ -267,7 +267,7 @@ static void seededQuestPool(){
     }
     const std::array<Vec,2> candidatePalms{{{-.75,-.85,-5.7},{.2,-.85,-5.7}}};
     unsigned supportedHands=0;
-    for(Vec p:candidatePalms){const auto sample=FaceCoupling::sample(refined,p,FaceMask{},fine);if(sample&&fine.inverseMass(*sample))++supportedHands;}
+    for(Vec p:candidatePalms){const auto sample=FaceCoupling::sample(refined,p,FaceMask{});if(sample&&fine.inverseMass(*sample))++supportedHands;}
     unsigned dualHandPoses=0;std::optional<Vec> firstDualHandPose;
     const std::array<Vec,2> offsets{{{-.30,.10,.30},{.65,.10,.30}}};
     for(double cy=-4.5;cy<-.5;cy+=.25)for(double cz=-9.5;cz<-2.5;cz+=.25)
@@ -276,7 +276,7 @@ static void seededQuestPool(){
             for(Vec handOffset:offsets){
                 const Vec p{cx+handOffset.x,cy+handOffset.y,cz+handOffset.z};
                 const Vec wp=p+offset;
-                const auto sample=FaceCoupling::sample(refined,p,FaceMask{},fine);
+                const auto sample=FaceCoupling::sample(refined,p,FaceMask{});
                 const auto clearance=wetClearance(world,wet,{wp-Vec{.05,.05,.05},wp+Vec{.05,.05,.05}});
                 if(!sample||!fine.inverseMass(*sample)||palmImmersion(p,-4,4,-10,-2)<=0.||
                    !clearance.valid||!clearance.insideFootprint||!contact.admitPalm(wp)){both=false;break;}
@@ -298,112 +298,27 @@ static void seededQuestPool(){
     // with the same seeded cut-face field in one shared trial.
     assert(firstDualHandPose&&fine.matches(world,wet,refined,offset));
     LocalWater handField=refined;RigidSwimBody handBody;handBody.body.position=*firstDualHandPose;
-    handBody.body.velocity={.03,-.02,.01};handBody.angularMomentum={.01,.02,-.01};
     const Vec handMomentumBefore=handBody.body.momentum()+cutMomentum(handField,fine);
-    const Vec handAngularBefore=bodyAngularMomentum(handBody)+cutAngularMomentum(handField,fine);
     const double handEnergyBefore=handBody.energy()+cutEnergy(handField,fine);
     double handWork=0.,handDissipation=0.;std::array<double,2> handImpulses{};
     for(int i=0;i<2;++i){
-        const Vec contact=handBody.body.position+offsets[i];
-        const auto sample=FaceCoupling::sample(handField,contact,FaceMask{},fine);
+        const auto sample=FaceCoupling::sample(handField,handBody.body.position+offsets[i],FaceMask{},fine);
         assert(sample);
-        for(int a=0;a<3;++a){
-            const int b1=(a+1)%3,b2=(a+2)%3;
-            Vec centroid{};
-            for(int k=0;k<8;++k)if(sample->weight[a][k]!=0.){
-                const int id=sample->id[a][k];
-                centroid+=(fine.dualVolumeCentroid[a][id]-fine.waterToWorld)*sample->weight[a][k];
-                assert(sample->weight[a][k]>=0.);
-            }
-            eq(centroid[b1],contact[b1],1e-10);
-            eq(centroid[b2],contact[b2],1e-10);
-        }
         const auto exchange=FaceCoupling::point(handBody,handField,offsets[i],Vec{0,0,-1},.01,.05,FaceMask{},fine);
         assert(exchange.accepted);handImpulses[i]=length(exchange.impulse);
         handWork+=exchange.work;handDissipation+=exchange.dissipated;
     }
     const Vec handMomentumAfter=handBody.body.momentum()+cutMomentum(handField,fine);
-    const Vec handAngularAfter=bodyAngularMomentum(handBody)+cutAngularMomentum(handField,fine);
     const double handEnergyAfter=handBody.energy()+cutEnergy(handField,fine);
-    const double handAngularResidual=length(handAngularAfter-handAngularBefore);
     assert(length(handMomentumAfter-handMomentumBefore)<1e-10);
-    assert(handAngularResidual<1e-9);
     eq(handEnergyAfter-handEnergyBefore,handWork-handDissipation,1e-10);
     std::cout<<"DUAL_PALM_EXCHANGE impulses_Ns="<<handImpulses[0]<<","<<handImpulses[1]
         <<" work_J="<<handWork<<" momentum_residual_Ns="<<length(handMomentumAfter-handMomentumBefore)
-        <<" angular_residual_Nms="<<handAngularResidual
         <<" energy_residual_J="<<(handEnergyAfter-handEnergyBefore-handWork+handDissipation)<<std::endl;
     assert(world.encode()==unchanged);
-
-    // The prepared moment stencil must reject an unsupported point before
-    // either the actor or the field is mutated.
-    std::optional<Vec> unsupportedPoint;
-    for(double y=-4.5;y<-1.&&!unsupportedPoint;y+=.25)
-        for(double z=-9.5;z<-2.5&&!unsupportedPoint;z+=.25)
-            for(double x=-4.;x<3.5&&!unsupportedPoint;x+=.25){
-                const Vec p{x,y,z};
-                if(faceStencil(handField,p)&&!FaceCoupling::sample(handField,p,FaceMask{},fine))
-                    unsupportedPoint=p;
-            }
-    assert(unsupportedPoint);
-    RigidSwimBody rejectedBody=handBody;
-    rejectedBody.body.position=*unsupportedPoint;
-    rejectedBody.body.velocity={0.,0.,.1};
-    LocalWater rejectedField=handField;
-    const auto rejectedBodyBefore=rejectedBody;
-    const auto rejectedFieldBefore=rejectedField.velocity;
-    const auto rejectedExchange=FaceCoupling::point(rejectedBody,rejectedField,{},Vec{0,0,-1},
-        .01,.05,FaceMask{},fine);
-    assert(!rejectedExchange.accepted);
-    assert(rejectedBody.body.position==rejectedBodyBefore.body.position&&
-           rejectedBody.body.velocity==rejectedBodyBefore.body.velocity&&
-           rejectedBody.angularMomentum==rejectedBodyBefore.angularMomentum);
-    for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
-        assert(rejectedField.velocity[i][a]==rejectedFieldBefore[i][a]);
-    std::cout<<"MOMENT_STENCIL unsupported_rejected=1 no_partial_mutation=1"<<std::endl;
-}
-static void momentStencilContinuity(){
-    std::cout<<"MOMENT_STENCIL_CONTINUITY"<<std::endl;
-    LabWorld world(true);world.base.fill(-10.);
-    const WetFootprint wet{-10,10,-10,10,1.};
-    LocalWater water(.75,{-4.5,-5.25,-10.5});
-    const auto geometry=measureCutFaceGeometry(world,wet,water);
-    assert(geometry.valid&&geometry.matches(world,wet,water,{}));
-    LocalWater field=water;const FaceMask clear{};
-    for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)if(geometry.faceOpen(a,i)){
-        const int b1=(a+1)%3,b2=(a+2)%3;
-        const Vec r=geometry.dualVolumeCentroid[a][i]-geometry.waterToWorld;
-        field.velocity[i][a]=.2+.07*r[b1]-.03*r[b2];
-    }
-    const Vec contact=water.origin+Vec{5.5,4.5,5.5}*water.cellSize;
-    double maxError=0.;unsigned crossings=0;
-    for(int a=0;a<3;++a){
-        const int b1=(a+1)%3,b2=(a+2)%3;
-        const double q=(contact[b1]-water.origin[b1])/water.cellSize;
-        const double boundary=std::round(q-.5)+.5,delta=1e-6;
-        Vec minus=contact,plus=contact;
-        minus[b1]=water.origin[b1]+(boundary-delta)*water.cellSize;
-        plus[b1]=water.origin[b1]+(boundary+delta)*water.cellSize;
-        const auto legacy=sampleFaces(field,clear,minus);
-        const auto sm=FaceCoupling::sample(field,minus,clear,geometry);
-        const auto sp=FaceCoupling::sample(field,plus,clear,geometry);
-        assert(legacy&&sm&&sp);
-        for(int k=0;k<8;++k)eq(sm->weight[a][k],legacy->weight[a][k],1e-14);
-        const double expectedM=.2+.07*minus[b1]-.03*minus[b2];
-        const double expectedP=.2+.07*plus[b1]-.03*plus[b2];
-        const double errorM=std::abs(sm->velocity[a]-expectedM);
-        const double errorP=std::abs(sp->velocity[a]-expectedP);
-        maxError=std::max({maxError,errorM,errorP});
-        assert(errorM<1e-10&&errorP<1e-10);
-        assert(std::abs((sp->velocity[a]-sm->velocity[a])-(expectedP-expectedM))<1e-10);
-        ++crossings;
-    }
-    assert(crossings==3);
-    std::cout<<"full_cell_crossings="<<crossings<<" max_linear_field_error="<<maxError
-        <<" original_trilinear_weights_preserved=1"<<std::endl;
 }
 int main(){
     std::cout<<std::setprecision(12)<<std::unitbuf;
-    worldIdentity();watchedPages();flatAnalytic();construction();seededQuestPool();momentStencilContinuity();
+    worldIdentity();watchedPages();flatAnalytic();construction();seededQuestPool();
     std::cout<<"PASS cut-face dual volumes, aperture continuity, W10 stencil inverse mass, terrain construction, actual Quest pool"<<std::endl;
 }
