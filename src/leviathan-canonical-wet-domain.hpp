@@ -46,6 +46,7 @@ public:
     bool ready()const{return ready_;}
     const Mask& excluded()const{return admitted_.solid;}
     const TerrainWaterMaskCache::Counters& cacheCounters()const{return maskCache_.counters();}
+    std::size_t watchedPageCount()const{return maskCache_.watchedPageCount();}
     // Exact world/page/lattice identity check. The cache stores geometry only,
     // never live fluid or pressure state, and distant page edits remain hits.
     bool geometryUnchanged(const scalevr::LabWorld& world,const LocalWater& water)const{

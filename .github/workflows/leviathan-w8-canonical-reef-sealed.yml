@@ -33,6 +33,8 @@ jobs:
           c++ -std=c++20 -O2 tools/leviathan-interactive-lab.cpp -o /tmp/leviathan-interactive-lab
           printf 'fish .8 .5\nrun 20\nstatus\nquit\n' | /tmp/leviathan-interactive-lab --reef | tee reef-cli.txt
           grep -q 'RUN accepted=60 stopped=0' reef-cli.txt
+          grep -q 'mask_cache_hits=' reef-cli.txt
+          grep -q 'mask_cache_rebuilds=' reef-cli.txt
           printf 'status\nquit\n' | /tmp/leviathan-interactive-lab | grep 'STATE ticks=0'
       - name: Sanitizers
         run: |
