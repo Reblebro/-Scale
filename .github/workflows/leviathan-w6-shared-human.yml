@@ -1,0 +1,26 @@
+name: Leviathan W06 shared human water
+on:
+  push:
+    branches: [leviathan/w6-shared-human-loads]
+permissions:
+  contents: read
+jobs:
+  shared-human:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Shared field and unchanged native swimmer regressions
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-shared-human-test.cpp -o /tmp/shared-human
+          /usr/bin/time -v /tmp/shared-human
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-quest-swim-test.cpp -o /tmp/quest-swim
+          /tmp/quest-swim
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-tracked-cadence-test.cpp -o /tmp/cadence
+          /tmp/cadence
+      - name: Address and undefined behavior checks
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-shared-human-test.cpp -o /tmp/shared-human-san
+          /tmp/shared-human-san
