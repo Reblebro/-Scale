@@ -13,13 +13,13 @@ static MT::Mask box(){
 }
 // Lab-only transaction: copy the actual W10 projector as well as body and
 // field; no partial pressure impulse if the transport or final solve fails.
-// Mask is the same explicit fixture as setBox, NOT an independent runtime owner.
-static bool tick(SolidWater& wall,LocalWater& w,Body& b,const MT::Mask& m,
+// Mask comes directly from the W10 projector; there is no duplicate owner.
+static bool tick(SolidWater& wall,LocalWater& w,Body& b,
                  MT::Report& report,int graphLimit=192,int maxSubsteps=16,double* transportMs=nullptr){
     auto wc=w;auto bc=b;auto sc=wall;
     if(!sc.projectCoupled(wc,bc).accepted)return false;
     const auto begin=std::chrono::steady_clock::now();
-    report=MT::advance(wc,m,bc.velocity,Step,.04,maxSubsteps,graphLimit);
+    report=MT::advance(wc,sc.solidMask(),bc.velocity,Step,.04,maxSubsteps,graphLimit);
     if(transportMs)*transportMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
     if(!report.accepted||!sc.projectCoupled(wc,bc).accepted)return false;
     w=wc;b=bc;wall=sc;return true;
@@ -29,8 +29,8 @@ static Vec total(const LocalWater& w,const MT::Mask& m,const Body& b){
 }
 int main(){
     std::cout<<std::setprecision(12);
-    const auto m=box();
     SolidWater wall;assert(wall.setBox({4,4,4},{8,8,8},{}));
+    const auto m=wall.solidMask();assert(m==box());
     LocalWater w;Body b;b.mass=20000;b.velocity={.75,-.2,.1};
     assert(wall.projectCoupled(w,b).accepted);
     assert(MT::wallCompatible(w,m,b.velocity));
@@ -39,7 +39,7 @@ int main(){
     assert(!MT::wallCompatible(legacy,m,b.velocity));
     const auto before=w.velocity;const auto bv=b.velocity;
     MT::Report rejected;
-    assert(!tick(wall,w,b,m,rejected,1));
+    assert(!tick(wall,w,b,rejected,1));
     assert(w.velocity==before&&b.velocity==bv&&rejected.advancedSeconds==0);
     assert(rejected.failure==MT::Failure::GraphResidual);
     // Two disconnected chambers, with periodic wrap explicitly blocked by
@@ -96,9 +96,9 @@ int main(){
     for(int i=0;i<12;++i){
         MT::Report a,c;const Vec previous=b.velocity;
         const auto begin=std::chrono::steady_clock::now();
-        assert(tick(wall,w,b,m,a,192,16,&transportTimes[i]));
+        assert(tick(wall,w,b,a,192,16,&transportTimes[i]));
         times[i]=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
-        assert(tick(shiftedWall,shifted,shiftedBody,m,c));
+        assert(tick(shiftedWall,shifted,shiftedBody,c));
         assert(MT::wallCompatible(w,m,b.velocity)&&MT::wallCompatible(shifted,m,shiftedBody.velocity));
         maxP=std::max({maxP,length(total(w,m,b)-initialMomentum),length(total(shifted,m,shiftedBody)-shiftedMomentum)});
         maxShift=std::max(maxShift,length(shiftedBody.velocity-b.velocity-shift));
@@ -109,6 +109,46 @@ int main(){
         maxCfl=std::max({maxCfl,a.maxCfl,c.maxCfl});
     }
     assert(maxP<1e-4&&maxShift<1e-7&&maxGraph<=1e-8&&maxCfl<=.8&&maxSpeedChange>0);
+    // Aegis now exposes the authoritative occupancy and a discrete axial
+    // remap. Compose remap + transport + final pressure on copies; publish
+    // none of those components if a downstream graph solve fails. A remap
+    // here is a commanded fixture event, not a claim that a body traversed
+    // an entire 2m cell within one 120Hz tick.
+    const auto startMask=wall.solidMask();
+    const auto startField=w.velocity;
+    const Vec startVelocity=b.velocity;
+    {
+        auto trialWall=wall;auto trialWater=w;auto trialBody=b;
+        assert(trialWall.translateAndProject(trialWater,trialBody,0,1).accepted);
+        assert(trialWall.solidMask()!=startMask);
+        MT::Report failure;
+        assert(!tick(trialWall,trialWater,trialBody,failure,1));
+        assert(failure.failure==MT::Failure::GraphResidual);
+        // No successful outer transaction, so all original state remains.
+    }
+    assert(wall.solidMask()==startMask&&w.velocity==startField&&b.velocity==startVelocity);
+    double remapP=0,remapEnergyGain=0,remapGraph=0,volume=0;
+    const Vec totalBefore=total(w,wall.solidMask(),b);
+    for(int cycle=0;cycle<6;++cycle){
+        auto trialWall=wall;auto trialWater=w;auto trialBody=b;
+        const auto e0=MT::account(w,wall.solidMask(),{}).energy+b.energy();
+        const int axis=cycle/2,sign=cycle%2?-1:1;
+        const auto change=trialWall.translateAndProject(trialWater,trialBody,axis,sign);
+        assert(change.accepted&&change.covered==16&&change.uncovered==16);
+        assert(change.volume==128.);
+        MT::Report a;assert(tick(trialWall,trialWater,trialBody,a));
+        assert(MT::wallCompatible(trialWater,trialWall.solidMask(),trialBody.velocity));
+        const auto e1=MT::account(trialWater,trialWall.solidMask(),{}).energy+trialBody.energy();
+        remapEnergyGain=std::max(remapEnergyGain,e1-e0);
+        remapP=std::max(remapP,length(total(trialWater,trialWall.solidMask(),trialBody)-totalBefore));
+        remapGraph=std::max(remapGraph,a.graphDivergence);
+        volume+=change.volume;
+        wall=trialWall;w=trialWater;b=trialBody;
+    }
+    assert(wall.solidMask()==startMask&&remapP<1e-4&&remapEnergyGain<1e-6&&remapGraph<=1e-8);
+    std::cout<<"remap_events=6 transferred_volume_m3="<<volume<<" momentum_residual_Ns="<<remapP
+        <<" positive_energy_drift_J="<<remapEnergyGain<<" graph_divergence_per_s="<<remapGraph
+        <<" outer_rollback=1\n";
     std::sort(times.begin(),times.end());std::sort(transportTimes.begin(),transportTimes.end());
     std::cout<<"legacy_wall_violation=1 rollback=1 disconnected_leak="<<leak<<" shear_error_mps="<<maxShear<<"\n"
         <<"coupled_ticks=12 P_residual_Ns="<<maxP<<" translation_error_mps="<<maxShift<<" max_body_speed_change_mps="<<maxSpeedChange
