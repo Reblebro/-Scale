@@ -499,6 +499,14 @@ struct TrackedSwimmer {
     // each measured interval. No backlog after >50 ms or invalid samples.
     template<class Floor,class Obstacle=NoSwimObstacle>
     Vec frame(const WaterArea& area,Vec center,Orientation yaw,TrackedPalms hands,std::int64_t time,bool enabled,Floor&& floor,Obstacle&& blocked={},const scalevr::LabWorld* terrain=nullptr){
+        // Focus loss exits before normal frame timing. Account the whole
+        // elapsed interval first, then let suspend clear samples/fraction.
+        // Otherwise the next reacquisition resets lastTime (so no motion is
+        // replayed) but silently loses the elapsed ticks from the discard ledger.
+        if(!enabled&&lastTime&&time>*lastTime){
+            clock.discardElapsed(std::uint64_t(time)-std::uint64_t(*lastTime));
+            ++dropped;
+        }
         if(sharedTerrainRequired&&(!sharedTerrainReady||sharedTerrainInvalid)){suspend();return {};}
         if(!syncRegion(area,center,yaw,enabled,terrain))return {};
         auto& b=swimmer.rigid;
