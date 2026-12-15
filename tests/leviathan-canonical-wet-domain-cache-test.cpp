@@ -46,7 +46,7 @@ int main(){
     assert(denser.velocity==denserBefore);
     // Different world identity with the same mutation epochs must rebuild;
     // this copy has a different immutable base and therefore different wet mask.
-    LabWorld other(true);other.base.fill(-1.75);
+    LabWorld other(true);other.base.fill(area.surface+1.);
     auto otherWater=water;const auto otherBefore=otherWater.velocity;
     assert(domain.advance(other,otherWater,Step,1e-6,256,192,1e-8).status==
            CanonicalWetDomain::Status::GeometryChanged);
