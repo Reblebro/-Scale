@@ -1,0 +1,20 @@
+name: Leviathan VECTOR mixed articulation island
+on:
+  push:
+    branches: ['leviathan/w9-contact-island']
+permissions:
+  contents: read
+jobs:
+  mixed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Mixed island and inherited multi-link reference
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-mixed-island-test.cpp -o /tmp/mixed && /tmp/mixed
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-hinge-island-test.cpp -o /tmp/island && /tmp/island
+      - name: ASan and UBSan
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-mixed-island-test.cpp -o /tmp/mixed-san && /tmp/mixed-san
