@@ -14,6 +14,23 @@ static Vec cutMomentum(const LocalWater& w,const CutFaceGeometry& g){
 static double cutEnergy(const LocalWater& w,const CutFaceGeometry& g){
     double e=0.;for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)e+=.5*g.dualMass[a][i]*w.velocity[i][a]*w.velocity[i][a];return e;
 }
+static Vec cutAngularMomentum(const LocalWater& w,const CutFaceGeometry& g,Vec about={}){
+    Vec L{};
+    for(int z=0;z<LocalWater::Side;++z)
+        for(int y=0;y<LocalWater::Side;++y)
+            for(int x=0;x<LocalWater::Side;++x){
+                const int i=LocalWater::index(x,y,z);
+                for(int a=0;a<3;++a){
+                    if(!g.faceOpen(a,i))continue;
+                    Vec p{};p[a]=g.faceMass(a,i)*w.velocity[i][a];
+                    L+=cross(FaceHandoff::faceCenter(w.origin,w.cellSize,x,y,z,a)-about,p);
+                }
+            }
+    return L;
+}
+static Vec bodyAngularMomentum(const RigidSwimBody& body,Vec about={}){
+    return body.angularMomentum+cross(body.body.position-about,body.body.momentum());
+}
 static void eq(double a,double b,double tol=1e-10,std::source_location where=std::source_location::current()){
     if(!(std::abs(a-b)<=tol)){
         std::cerr<<"EQ_FAIL line="<<where.line()<<" actual="<<a<<" expected="<<b<<" tol="<<tol<<std::endl;
@@ -92,15 +109,35 @@ static void flatAnalytic(){
     // Exercise W10's actual point-impulse kernel with W02's cut dual masses.
     // Momentum and kinetic work are measured using the same face masses.
     LocalWater exchanged=water;
+    for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
+        if(g.faceOpen(a,i))
+            exchanged.velocity[i][a]=.01*(a+1)+.0003*(i%19)-.0002*(i%7);
     RigidSwimBody body;body.body.position={0,-.5,-.5};
+    body.body.velocity={.03,-.02,.01};body.angularMomentum={.01,.02,-.01};
+    const FaceMask noCellMask{};
     const Vec momentumBefore=body.body.momentum()+cutMomentum(exchanged,g);
     const double energyBefore=body.energy()+cutEnergy(exchanged,g);
-    const auto exchange=FaceCoupling::point(body,exchanged,{},Vec{1,0,0},.05,.1,FaceMask{},g);
+    const Vec angularBefore=bodyAngularMomentum(body)+cutAngularMomentum(exchanged,g);
+    const auto legacyBefore=bodyAngularMomentum(body)+FaceCoupling::angularMomentum(exchanged,{},noCellMask);
+    const auto measuredBefore=FaceCoupling::angularMomentum(exchanged,{},noCellMask,g);
+    assert(measuredBefore);
+    assert(length(*measuredBefore-cutAngularMomentum(exchanged,g))<1e-12);
+    assert(length(legacyBefore-(bodyAngularMomentum(body)+*measuredBefore))>1e-5);
+    const auto exchange=FaceCoupling::point(body,exchanged,{},Vec{1,0,0},.05,.1,noCellMask,g);
     assert(exchange.accepted&&exchange.work>0.&&exchange.energyResidual<1e-10);
     const Vec momentumAfter=body.body.momentum()+cutMomentum(exchanged,g);
     const double energyAfter=body.energy()+cutEnergy(exchanged,g);
+    const Vec angularAfter=bodyAngularMomentum(body)+cutAngularMomentum(exchanged,g);
+    const auto measuredAfter=FaceCoupling::angularMomentum(exchanged,{},noCellMask,g);
+    assert(measuredAfter);
+    assert(length(*measuredAfter-cutAngularMomentum(exchanged,g))<1e-12);
+    assert(length(angularAfter-angularBefore)<1e-9);
+    const auto legacyAfter=bodyAngularMomentum(body)+FaceCoupling::angularMomentum(exchanged,{},noCellMask);
+    assert(length(legacyAfter-legacyBefore)>1e-6);
     assert(length(momentumAfter-momentumBefore)<1e-10);
     eq(energyAfter-energyBefore,exchange.work-exchange.dissipated,1e-10);
+    auto stale=exchanged;stale.origin.x+=.01;
+    assert(!FaceCoupling::angularMomentum(stale,{},noCellMask,g));
     auto stale=exchanged;stale.origin.x+=.01;
     assert(!FaceCoupling::sample(stale,Vec{0,-.5,-.5},FaceMask{},g));
     for(int a=0;a<3;++a){
