@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water]
+    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water, physics/w12-native-swim-ledger]
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,12 +37,14 @@ jobs:
       - name: Combined native terrain and water admission
         run: |
           set -euo pipefail
-          for t in leviathan-native-wet-test leviathan-native-swim-bed-test leviathan-native-combined-test; do
+          for t in leviathan-native-wet-test leviathan-native-swim-bed-test leviathan-native-combined-test leviathan-native-shared-drag-test; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t
             /tmp/$t
           done
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-native-combined-test.cpp -o /tmp/native-combined-san
           /tmp/native-combined-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-shared-drag-test.cpp -o /tmp/native-shared-drag-san
+          /tmp/native-shared-drag-san
   apk:
     needs: [stereo, physics, fleet, desktop]
     runs-on: ubuntu-24.04
@@ -95,6 +97,7 @@ jobs:
               assert b'async=%u stale=%u urgent=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'async stream metrics were not packaged'
               assert b'VR_VISIBILITY occluded=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'visibility policy was not packaged'
               assert b'VR_SWIM wet=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'tracked swim was not packaged'
+              assert b'VR_SWIM shared_ledger active=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'shared swimmer momentum ledger was not packaged'
               assert b'immersion=%.3f contacts=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'swim contact metrics not packaged'
               assert b'VR_SWIM pool and John proxy ready' in z.read('lib/arm64-v8a/libscale_quest.so'), 'water and player mesh were not packaged'
               assert b'VR_ARENA wave=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'arena was not packaged'
