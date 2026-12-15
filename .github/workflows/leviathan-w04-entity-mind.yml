@@ -1,0 +1,21 @@
+name: Leviathan W04 identity-bound behavior transaction
+on:
+  push:
+    branches: [leviathan/w04-entity-mind]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Existing W02 entity region contract
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-entity-residency-test.cpp -o /tmp/region && /tmp/region
+      - name: Identity-bound behavior with actual body/field and late roster rejection
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-entity-mind-test.cpp -o /tmp/mind && /usr/bin/time -v /tmp/mind
+      - name: Sanitized entity mind transaction
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-entity-mind-test.cpp -o /tmp/mind-san && /tmp/mind-san
