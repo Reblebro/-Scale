@@ -31,6 +31,10 @@ private:
     bool ready_{};
     TerrainWaterMask admitted_{};
     scalevr::WetFootprint footprint_{};
+    // World mutation epochs let a fixed domain avoid rebuilding its full
+    // terrain mask every 120Hz tick. Any authoritative edit/load forces a
+    // fresh mask comparison before the next field commit.
+    mutable std::uint64_t saveGeneration_{},loadGeneration_{};
     SolidWater pressure_;
     static bool shell(int i){
         const int x=i%S,y=i/S%S,z=i/(S*S);
@@ -77,7 +81,8 @@ public:
            !pressure.setStationaryMask(mask->solid)){
             out.status=Status::NoWetSupport;return out;
         }
-        admitted_=*mask;footprint_=footprint;pressure_=pressure;ready_=true;
+        admitted_=*mask;footprint_=footprint;pressure_=pressure;
+        saveGeneration_=world.saveGeneration;loadGeneration_=world.loadGeneration;ready_=true;
         out.status=Status::Accepted;return out;
     }
     // The caller must keep body/clock/region state on the same outer trial.
@@ -89,8 +94,11 @@ public:
         if(!ready_||!WaterFlow::valid(water)||!std::isfinite(dt)||dt<=0||dt>Step||
            !std::isfinite(nu)||nu<0||pressureLimit<1||pressureLimit>256||graphLimit<1||
            graphLimit>256||!std::isfinite(tolerance)||tolerance<=0)return out;
-        const auto mask=terrainWaterMask(world,footprint_,water,admitted_.waterToWorld);
-        if(!mask||!terrainMaskUnchanged(admitted_,*mask)){out.status=Status::GeometryChanged;return out;}
+        if(world.saveGeneration!=saveGeneration_||world.loadGeneration!=loadGeneration_){
+            const auto mask=terrainWaterMask(world,footprint_,water,admitted_.waterToWorld);
+            if(!mask||!terrainMaskUnchanged(admitted_,*mask)){out.status=Status::GeometryChanged;return out;}
+            saveGeneration_=world.saveGeneration;loadGeneration_=world.loadGeneration;
+        }
         if(!zeroConstrained(water)){out.status=Status::Boundary;return out;}
         auto w=water;
         const auto step=advanceStationaryWater(pressure_,w,dt,nu,pressureLimit,graphLimit,16,tolerance);
