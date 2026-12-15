@@ -36,9 +36,9 @@ int main(){
     // sweep must stop closure without injecting artificial torque/energy.
     auto face=make({},{2,0,0},{});
     const auto fr=advanceRotatingBoxPlane(face,half,{{1,0,0},1},Step,{0,0,256,64});
-    assert(fr.status==RotatingPlaneStatus::Accepted&&fr.maxSimultaneous==4&&fr.impulses>=2);
+    assert(fr.status==RotatingPlaneStatus::Accepted&&fr.maxSimultaneous==4&&fr.impulses==1);
     assert(fr.maxPenetration<=fr.skin*.25&&fr.contactEnergyChange<=0);
-    assert(length(face.body.velocity)<1e-5&&length(face.angularMomentum)<1e-5);
+    assert(length(face.body.velocity)<1e-12&&length(face.angularMomentum)<1e-12);
     // Conservative vertex bound sampled against the actual midpoint
     // implementation for asymmetric inertia, varying orientations and dt.
     double maxBoundViolation=0.;
