@@ -39,7 +39,10 @@ int main(){
     }
     const auto bad=nativeHumanFaceSupport(*unsupportedBody,*unsupportedBody,swimmer.water,area,world,
                                            swimmer.sharedDomain.excluded());
+    const auto path=nativeHumanFaceSupport(*supportedBody,*unsupportedBody,swimmer.water,area,world,
+                                            swimmer.sharedDomain.excluded());
     assert(!bad.supported&&bad.wetSections>0&&bad.missingCenters>0);
+    assert(!path.supported&&path.missingCenters>0);
     // Demonstrate the existing runtime gap without altering its source:
     // an unsupported wet body currently advances because absent COM/palm
     // stencils are treated as omitted loads rather than a failed tick.
@@ -69,6 +72,7 @@ int main(){
         <<" best_missing_count="<<bestMissing
         <<" best_local="<<bestPosition.x<<","<<bestPosition.y<<","<<bestPosition.z
         <<" unsupported_COM_samples="<<bad.missingCenters
+        <<" crossing_path_missing_COM_samples="<<path.missingCenters
         <<" existing_tick_accepted_without_stencil="<<currentlyAccepted
         <<" ticks="<<swimmer.sharedDomainTicks<<'\n';
     std::cout<<"PASS read-only human COM face-support witness; confirms fail-open runtime case for W07 integration\n";
