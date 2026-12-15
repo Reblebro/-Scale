@@ -1,15 +1,19 @@
 #include "../src/leviathan-cut-face-geometry.hpp"
 #include <cassert>
 #include <iomanip>
+#include <source_location>
 #include <iostream>
 using namespace scalevr;
 using namespace leviathan;
-static void eq(double a,double b,double tol=1e-10){assert(std::abs(a-b)<=tol);}
+static void eq(double a,double b,double tol=1e-10,std::source_location where=std::source_location::current()){
+    if(!(std::abs(a-b)<=tol)){std::cerr<<\"EQ_FAIL line=\"<<where.line()<<\" actual=\"<<a<<\" expected=\"<<b<<\" tol=\"<<tol<<\"\
+\";std::abort();}
+}
 static void flatAnalytic(){
     LabWorld world(true);world.base.fill(-2.);
     const WetFootprint wet{-3,3,-3,3,0};
     LocalWater water(1.,{-2,-2.5,-2});
-    const auto g=measureCutFaceGeometry(world,wet,water);
+    std::cout<<\"FLAT_ANALYTIC\\n\";\n    const auto g=measureCutFaceGeometry(world,wet,water);
     assert(g.valid&&g.matches(world,wet,water,{}));
     const int full=LocalWater::index(1,1,1),surface=LocalWater::index(1,2,1);
     eq(g.dualVolume[0][full],1.);eq(g.dualMass[0][full],water.density);
@@ -33,7 +37,7 @@ static void flatAnalytic(){
     assert(!g.faceOpen(0,edge));
     // W10 owns interpolation weights. W02 replaces only the geometric
     // diagonal inverse mass using those exact ids/weights.
-    const auto sample=FaceCoupling::sample(water,Vec{0,-.5,-.5},FaceMask{});
+    std::cout<<\"FACE_SAMPLE\\n\";\n    const auto sample=FaceCoupling::sample(water,Vec{0,-.5,-.5},FaceMask{});
     assert(sample);
     const auto inverse=g.inverseMass(*sample);assert(inverse);
     eq(inverse->y,sample->inverseMass.y);
