@@ -65,7 +65,11 @@ struct DynamicTail {
         DynamicTailReport r;
         if(!jointBodyValid(torso)||!jointBodyValid(tail)||!std::isfinite(phase)||
            !std::isfinite(intent.effort)||!std::isfinite(intent.bend)||
-           !std::isfinite(dt)||dt<=0||dt>Step)return r;
+           !std::isfinite(dt)||dt<=0||dt>Step||
+           !std::isfinite(water.density)||water.density<=0||
+           !std::isfinite(water.cellMass)||water.cellMass<=0||
+           !std::isfinite(water.cellSize)||water.cellSize<=0||!finite(water.origin))return r;
+        for(Vec v:water.velocity)if(!finite(v))return r;
         // Bounded transactional adapter: no accepted half-body or fluid state.
         // W01/W07/W10 own the wider field-step transaction and scheduler.
         auto a=*this;auto w=water;
@@ -90,6 +94,11 @@ struct DynamicTail {
         constraints.maxSweeps=32;
         constraints.linearTolerance=1e-5*species.length*species.maxJointRate;
         constraints.angularTolerance=1e-5*species.maxJointRate;
+        // Independent numerical safety budget, 1% of nominal full-effort
+        // tick work; not additional actuator work, and not scaled by intent.
+        // An exhausted correction budget rejects the whole staged step.
+        const double numericalBudget=.01*species.power*dt;
+        constraints.maxPositiveRowEnergy=numericalBudget;
         auto constrain=[&](){
             if(r.sweeps>=64)return false;
             constraints.maxSweeps=std::min(32u,64-r.sweeps);
@@ -106,6 +115,7 @@ struct DynamicTail {
             constraints.anchor.maxImpulse=std::max(0.,a.pin.maxImpulse-r.anchorImpulse);
             constraints.alignment.maxImpulse=std::max(0.,a.alignment.maxImpulse-r.alignmentImpulse);
             constraints.stop.maxImpulse=std::max(0.,a.stop.maxImpulse-r.stopImpulse);
+            constraints.maxPositiveRowEnergy=std::max(0.,numericalBudget-r.constraintGain);
             return true;
         };
         if(!constrain())return r;

@@ -13,8 +13,11 @@ struct HingeSolve {
     unsigned maxSweeps=32;
     double linearTolerance=1e-5; // m/s, residual against stabilized target
     double angularTolerance=1e-5; // rad/s, residual against stabilized target
+    // Optional conservative cap on the sum of positive kinetic changes of
+    // individual rows (not net work or actuator energy). Units J.
+    double maxPositiveRowEnergy=std::numeric_limits<double>::max();
 };
-enum class HingeStatus { Invalid, Unconverged, Converged };
+enum class HingeStatus { Invalid, Unconverged, EnergyBudget, Converged };
 struct HingeSolveReport {
     HingeStatus status=HingeStatus::Invalid;
     unsigned sweeps{};
@@ -58,6 +61,7 @@ inline HingeSolveReport solveBoundedHinge(RigidSwimBody& a,RigidSwimBody& b,cons
     if(&a==&b||!jointBodyValid(a)||!jointBodyValid(b)||!std::isfinite(dt)||dt<=0||dt>Step||
        h.maxSweeps==0||h.maxSweeps>64||!std::isfinite(h.linearTolerance)||h.linearTolerance<0||
        !std::isfinite(h.angularTolerance)||h.angularTolerance<0||
+       !std::isfinite(h.maxPositiveRowEnergy)||h.maxPositiveRowEnergy<0||
        h.alignment.axisA!=h.stop.axisA||h.alignment.axisB!=h.stop.axisB)return r;
     auto x=a,y=b;
     const double before=x.energy()+y.energy();
@@ -89,6 +93,7 @@ inline HingeSolveReport solveBoundedHinge(RigidSwimBody& a,RigidSwimBody& b,cons
         if(!std::isfinite(r.positiveCorrectionWork)||!std::isfinite(r.kineticChange)||
            !std::isfinite(r.anchorImpulse)||!std::isfinite(r.alignmentImpulse)||!std::isfinite(r.stopImpulse)||
            !hingeResidual(x,y,h,dt,r))return r;
+        if(r.positiveCorrectionWork>h.maxPositiveRowEnergy){r.status=HingeStatus::EnergyBudget;return r;}
         if(r.linearResidual<=h.linearTolerance&&r.alignmentResidual<=h.angularTolerance&&r.stopResidual<=h.angularTolerance){
             a=x;b=y;r.status=HingeStatus::Converged;return r;
         }
