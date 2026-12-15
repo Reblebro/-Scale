@@ -138,7 +138,6 @@ static void flatAnalytic(){
     eq(energyAfter-energyBefore,exchange.work-exchange.dissipated,1e-10);
     auto stale=exchanged;stale.origin.x+=.01;
     assert(!FaceCoupling::angularMomentum(stale,{},noCellMask,g));
-    auto stale=exchanged;stale.origin.x+=.01;
     assert(!FaceCoupling::sample(stale,Vec{0,-.5,-.5},FaceMask{},g));
     for(int a=0;a<3;++a){
         double expected=0.;
