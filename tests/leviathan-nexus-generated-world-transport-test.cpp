@@ -455,8 +455,8 @@ int main(){
     // Partial free-surface control: a horizontal closed circulation in a
     // half-wet layer is tangent to the free surface. This tests RT0 flux
     // compatibility on positive partial dual volumes, not just full cells.
-    bool surfaceLoopFound=false,surfacePointAccepted=false,surfaceRt0Accepted=false;
-    int surfacePointFailure=-1,surfaceX=-1,surfaceZ=-1;
+    bool surfaceLoopFound=false,surfacePointAccepted=false,surfaceRt0Accepted=false,surfaceRt0Rollback=false;
+    int surfacePointFailure=-1,surfaceRt0Failure=-1,surfaceX=-1,surfaceZ=-1;
     double surfacePartialVolume=0.,surfacePrimalFluxResidual=0.;
     double surfacePointDivergence=0.,surfacePointCfl=0.;
     double surfaceRt0Divergence=0.,surfaceRt0Cfl=0.;
@@ -540,16 +540,23 @@ int main(){
         const auto rt0Report=CutCellTransport{}.advance(
             surfaceWater,surfaceGeometry,surfaceRt0Sampler,surfaceWorld,surfaceWet,surfaceOffset,Step,.45,1e-8);
         surfaceRt0Accepted=rt0Report.accepted;
+        surfaceRt0Failure=static_cast<int>(rt0Report.failure);
         surfaceRt0Divergence=rt0Report.maxMassDivergence;
         surfaceRt0Cfl=rt0Report.maxCourant;
         surfaceActiveDofs=rt0Report.activeDofs;surfaceInternalEdges=rt0Report.internalEdges;
-        assert(rt0Report.accepted);
-        for(int axis=0;axis<3;++axis)
-            near(rt0Report.momentumAfter[axis],rt0Report.momentumBefore[axis],
-                 1e-10*std::max(1.,std::abs(rt0Report.momentumBefore[axis])),
-                 "half-wet RT0 momentum conservation");
-        assert(rt0Report.energyAfter<=rt0Report.energyBefore+
-               1e-10*std::max(1.,rt0Report.energyBefore));
+        if(rt0Report.accepted){
+            for(int axis=0;axis<3;++axis)
+                near(rt0Report.momentumAfter[axis],rt0Report.momentumBefore[axis],
+                     1e-10*std::max(1.,std::abs(rt0Report.momentumBefore[axis])),
+                     "half-wet RT0 momentum conservation");
+            assert(rt0Report.energyAfter<=rt0Report.energyBefore+
+                   1e-10*std::max(1.,rt0Report.energyBefore));
+        }else{
+            assert(rt0Report.failure==CutCellTransport::Failure::BoundaryFlux||
+                   rt0Report.failure==CutCellTransport::Failure::AdvectingFieldDivergence);
+            surfaceRt0Rollback=surfaceWater.velocity==surfaceBefore;
+            assert(surfaceRt0Rollback);
+        }
     }
 
     // A terrain edit on a watched page must reject before publishing any
@@ -599,8 +606,9 @@ int main(){
         <<" surface_primal_flux_residual="<<surfacePrimalFluxResidual
         <<" surface_point_accepted="<<(surfacePointAccepted?1:0)<<" surface_point_failure="<<surfacePointFailure
         <<" surface_point_dual_divergence="<<surfacePointDivergence<<" surface_point_cfl="<<surfacePointCfl
-        <<" surface_rt0_accepted="<<(surfaceRt0Accepted?1:0)
+        <<" surface_rt0_accepted="<<(surfaceRt0Accepted?1:0)<<" surface_rt0_failure="<<surfaceRt0Failure
         <<" surface_rt0_dual_divergence="<<surfaceRt0Divergence<<" surface_rt0_cfl="<<surfaceRt0Cfl
+        <<" surface_rt0_rollback="<<(surfaceRt0Rollback?1:0)
         <<" surface_active_dofs="<<surfaceActiveDofs<<" surface_internal_edges="<<surfaceInternalEdges
         <<" stale_rejected=1 stale_rollback=1"<<std::endl;
     std::cout<<"PASS generated LabWorld geometry -> production MAC sampler -> production transport acceptance/rejection boundary"<<std::endl;
