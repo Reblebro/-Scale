@@ -1,0 +1,35 @@
+name: Leviathan Sentinel face sample contract
+on:
+  push:
+    branches: [leviathan/w12-face-sample-contract]
+    paths:
+      - 'tests/leviathan-sentinel-face-sample.cpp'
+      - '.github/workflows/leviathan-sentinel-face-sample.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Independent planner and staggered field transfer
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-sentinel-face-sample.cpp -o /tmp/faces
+          /tmp/faces
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-sentinel-face-sample.cpp -o /tmp/faces-san
+          /tmp/faces-san
+  body-sampling:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Strict body sampling compatibility
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-sentinel-face-sample.cpp -o /tmp/faces
+          /tmp/faces --require-staggered
