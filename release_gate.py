@@ -26,7 +26,8 @@ MAX_UNCOMPRESSED = 4_000_000_000
 MAX_ENTRIES = 2000
 ROOT_FILES = {"scale-frontier", "!Scale.exe", "SDL2.dll", "SDL2-LICENSE.txt", "README.txt",
               "README.md", "scale-update.json", "Play-!Scale.sh", "Play-!Scale.cmd",
-              "UPDATER-README.txt", "Start Here.txt", "Recover-!Scale.cmd"}
+              "UPDATER-README.txt", "Start Here.txt", "Recover-!Scale.cmd",
+              "Play-Leviathan-Lab.sh", "Play-Leviathan-Lab.cmd", "Leviathan-Lab.txt"}
 
 # Never distribute player-generated content, even if accidentally nested
 # under an otherwise legal assets/ directory. Procedural world/row-N.bin

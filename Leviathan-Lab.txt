@@ -1,0 +1,21 @@
+!Scale | Leviathan Desktop Lab
+
+Open Play-Leviathan-Lab beside the normal game's Play-!Scale launcher.
+The lab is separate from campaign saves. It does not write a player save.
+
+1: Shared-water reference tank with a swimmer, articulated fish and sub.
+2: Articulated reef fish in the canonical seeded sealed water domain.
+3: Steer the probe through the terrain-admitted water patch.
+
+Arrows: thrust and steering. W/S: raise/lower the sub or probe.
+Space: synthetic swimmer stroke in the reference tank.
+D: reset the reference tank beside the hull. E: attach/detach passenger.
+P: pause/resume. R: reset. Esc: leave.
+
+The colored markers show the accepted physical state from overhead.
+The reference tank has no actual terrain or free-surface dynamics. The
+seeded reef and probe use separate bounded, fully wet domains. These are
+desktop previews of integrated physics, not a replacement for campaign
+physics or Quest controller tracking. This build includes verified shared\nphysics source from Lab 12 and its direct NEXUS continuation; later cut-cell\nand full campaign integration are not part of these desktop modes.
+
+Install this preview in its own folder, not over an existing release.

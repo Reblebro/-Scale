@@ -20,7 +20,8 @@ BASE = Path(__file__).resolve().parent
 ALLOWED_ROOT = {'scale-frontier', '!Scale.exe', 'SDL2.dll',
                 'SDL2-LICENSE.txt', 'README.txt', 'README.md',
                 'scale-update.json', 'Play-!Scale.sh', 'Play-!Scale.cmd',
-                'UPDATER-README.txt', 'Start Here.txt', 'Recover-!Scale.cmd'}
+                'UPDATER-README.txt', 'Start Here.txt', 'Recover-!Scale.cmd',
+                'Play-Leviathan-Lab.sh','Play-Leviathan-Lab.cmd','Leviathan-Lab.txt'}
 ALLOWED_UPDATER = {'updater/scale_update.py', 'updater/Scale-Updater.ps1'}
 TERRAIN_ROW = re.compile(r'world/row-(-?(?:0|[1-9][0-9]*))\.bin\Z')
 
@@ -104,7 +105,7 @@ def build(source, output, platform, version, kind, reuse_world, world_reference=
             raise ValueError('Windows package must include SDL2.dll')
         for info in src.infolist():
             name = info.filename
-            if name == 'scale-update.json' or name.startswith('updater/') or name in {'Play-!Scale.sh', 'Play-!Scale.cmd', 'UPDATER-README.txt','Recover-!Scale.cmd'} or (platform == 'windows' and name == 'Start Here.txt'):
+            if name == 'scale-update.json' or name.startswith('updater/') or name in {'Play-!Scale.sh', 'Play-!Scale.cmd', 'UPDATER-README.txt','Recover-!Scale.cmd','Play-Leviathan-Lab.sh','Play-Leviathan-Lab.cmd','Leviathan-Lab.txt'} or (platform == 'windows' and name == 'Start Here.txt'):
                 continue
             if kind == 'update' and reuse_world and name.startswith('world/'):
                 continue
@@ -125,6 +126,13 @@ def build(source, output, platform, version, kind, reuse_world, world_reference=
             if platform == 'windows':
                 dst.writestr('Recover-!Scale.cmd', (BASE / 'Recover-!Scale.cmd').read_bytes())
             dst.writestr('scale-update.json',json.dumps({'schema':1,'version':version,'world':'bundled','channel':channel},sort_keys=True))
+            if channel == 'preview' and version == 'v0.8.26':
+                lab_launcher = 'Play-Leviathan-Lab.sh' if platform == 'linux' else 'Play-Leviathan-Lab.cmd'
+                lab_info = zipfile.ZipInfo(lab_launcher)
+                lab_info.external_attr = (0o100755 if platform == 'linux' else 0o100644) << 16
+                lab_info.compress_type = zipfile.ZIP_DEFLATED
+                dst.writestr(lab_info,(BASE / lab_launcher).read_bytes())
+                dst.writestr('Leviathan-Lab.txt',(BASE / 'Leviathan-Lab.txt').read_bytes())
             note = ('!Scale automatic updates\n\n'
                     + ('Launch with Play-!Scale.sh (or configure Steam to launch it).\n' if platform == 'linux'
                        else 'Double-click Play-!Scale.cmd or the main !Scale.exe for the update-aware launcher.\n')
