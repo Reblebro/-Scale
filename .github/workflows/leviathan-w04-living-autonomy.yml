@@ -1,0 +1,21 @@
+name: Leviathan W04 authoritative scene autonomy
+on:
+  push:
+    branches: [leviathan/w04-living-water-autonomy]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  autonomy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Existing living water transaction
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-living-water-test.cpp -o /tmp/scene && /tmp/scene
+      - name: Actual scene autonomy and memory rollback
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-living-autonomy-test.cpp -o /tmp/autonomy && /usr/bin/time -v /tmp/autonomy
+      - name: Sanitized scene autonomy
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-living-autonomy-test.cpp -o /tmp/autonomy-san && /tmp/autonomy-san
