@@ -1,4 +1,5 @@
 #include "../src/leviathan-living-water.hpp"
+#include "../src/vr-wet-clearance.hpp"
 #include <cassert>
 #include <iostream>
 using namespace leviathan;
@@ -72,5 +73,45 @@ int main(){
     const auto initial=actual;
     auto rejected=actual.advance(8333334ns,controls);
     assert(rejected.rejected&&rejected.stepped==0&&actual.lastReject==LivingWaterReject::HullContact);same(actual,initial);
+    // Real seeded pool: choose a physically clear *initial* upright
+    // hull position with W02's authorized-footprint placement contract.
+    // This is a fixture-only initial condition, not live auto-relocation.
+    // Other actors and the collocated fluid still use the legacy reference.
+    auto seededRun=LivingWaterScene(WaterArea(seeded));
+    const auto dims=seededRun.hull.halfExtent;
+    const scalevr::WetFootprint wet{WaterArea::MinX,WaterArea::MaxX,
+        WaterArea::MinZ,WaterArea::MaxZ,seededRun.area.surface};
+    double best=-1.;
+    Vec placement{};
+    for(double z=wet.minZ;z<=wet.maxZ;z+=.25)for(double x=wet.minX;x<=wet.maxX;x+=.25){
+        const auto band=scalevr::wetPlacementBand(seeded,wet,{x,0,z},{dims*(-1.),dims},.02);
+        if(band.available&&band.maxY-band.minY>best){
+            best=band.maxY-band.minY;placement={x,(band.minY+band.maxY)*.5,z};
+        }
+    }
+    assert(best>0.);
+    seededRun.hull.rigid.body.position=seededRun.area.local(placement);
+    seededRun.terrainContact=LivingWaterTerrainContact{&seeded,{0,0,512,64}};
+    const auto canonical=seeded.encode();
+    const auto start=seededRun.hull.rigid.body.position;
+    unsigned ticks=0;
+    for(int frame=0;frame<30;++frame){
+        const auto elapsed=std::chrono::nanoseconds((std::int64_t(frame+1)*1000000000+119)/120-
+            (std::int64_t(frame)*1000000000+119)/120);
+        const auto accepted=seededRun.advance(elapsed,[](std::uint64_t){
+            LivingWaterInputs x;x.pilot.surge=.15;return x;
+        });
+        assert(!accepted.rejected&&accepted.stepped==1);
+        assert(seededRun.last.terrainContact.status==CanonicalHullStatus::Accepted);
+        auto pose=seededRun.hull.rigid;
+        pose.body.position=seededRun.area.world(pose.body.position);
+        assert(sweepTerrainBed(seeded,pose,dims,0).kind==FiniteSweepKind::Clear);
+        ++ticks;
+    }
+    const auto distance=length(seededRun.hull.rigid.body.position-start);
+    assert(ticks==30&&seededRun.ledger.committed==30&&distance>0.&&seededRun.ledger.pilotWork>0.);
+    assert(seeded.encode()==canonical&&seeded.terrain.empty());
+    std::cout<<"SEEDED hull ticks="<<ticks<<" placement_band_m="<<best<<" travel_m="<<distance
+        <<" actuator_work_J="<<seededRun.ledger.pilotWork<<std::endl;
     std::cout<<"PASS shared canonical multi-cell hull contact, actual edit rejection/retry, pressure rollback and seeded overlap refusal\n";
 }
