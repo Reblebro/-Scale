@@ -33,7 +33,7 @@ static void flatAnalytic(){
     assert(!g.faceOpen(0,edge));
     // W10 owns interpolation weights. W02 replaces only the geometric
     // diagonal inverse mass using those exact ids/weights.
-    const auto sample=FaceCoupling::sample(water,FaceMask{},Vec{0,-.5,-.5});
+    const auto sample=FaceCoupling::sample(water,Vec{0,-.5,-.5},FaceMask{});
     assert(sample);
     const auto inverse=g.inverseMass(*sample);assert(inverse);
     eq(inverse->y,sample->inverseMass.y);
@@ -41,14 +41,15 @@ static void flatAnalytic(){
     for(int a=0;a<3;++a){
         double expected=0.;for(int k=0;k<8;++k){
             const int i=sample->id[a][k];const double w=sample->weight[a][k];
-            if(w==0.)continue;assert(g.faceOpen(a,i));expected+=w*w/g.dualMass[a][i];
+            if(w==0.)continue;
+            assert(g.faceOpen(a,i));expected+=w*w/g.dualMass[a][i];
         }eq((*inverse)[a],expected);
     }
     // A fully submerged, uniform patch reduces exactly to W10's original
     // rho*h^3 face mass and inverse-mass result.
     LocalWater fullWater(1.,{-2,-3,-2});
     const auto fullGeometry=measureCutFaceGeometry(world,wet,fullWater);assert(fullGeometry.valid);
-    const auto fullSample=FaceCoupling::sample(fullWater,FaceMask{},Vec{0,-1,-.5});
+    const auto fullSample=FaceCoupling::sample(fullWater,Vec{0,-1,-.5},FaceMask{});
     assert(fullSample);const auto fullInverse=fullGeometry.inverseMass(*fullSample);assert(fullInverse);
     eq(fullInverse->x,fullSample->inverseMass.x);eq(fullInverse->y,fullSample->inverseMass.y);
     eq(fullInverse->z,fullSample->inverseMass.z);
@@ -82,6 +83,7 @@ static void seededQuestPool(){
     const WetFootprint wet{-4,4,-10,-2,surface};
     LocalWater water(1.5,{-9,-15,-15});
     const Vec offset{0,surface,0};
+    const auto unchanged=world.encode();
     const auto g=measureCutFaceGeometry(world,wet,water);assert(g.valid);
     assert(g.matches(world,wet,water,offset)==false); // offset is part of the cache key
     const auto gw=measureCutFaceGeometry(world,wet,water,offset);assert(gw.valid&&gw.matches(world,wet,water,offset));
@@ -105,7 +107,7 @@ static void seededQuestPool(){
     const FaceMask noCellMask{};
     unsigned supported=0;
     for(double y=-3.;y<0.;y+=.25)for(double z=-9.;z<-2.;z+=.5)for(double x=-3.5;x<4.;x+=.5){
-        const auto s=FaceCoupling::sample(water,noCellMask,{x,y,z});
+        const auto s=FaceCoupling::sample(water,{x,y,z},noCellMask);
         if(s&&gw.inverseMass(*s))++supported;
     }
     std::cout<<"SEEDED_QUEST_CUT volume_m3="<<volume<<" positive_cells="<<positiveCells
@@ -113,7 +115,7 @@ static void seededQuestPool(){
     for(int a=0;a<3;++a)std::cout<<"component="<<a<<" open_faces="<<open[a]
         <<" partial_area="<<partialArea[a]<<" partial_dual_mass="<<partialMass[a]<<"\n";
     std::cout<<"W10_staggered_supported_samples="<<supported<<"\n";
-    assert(world.encode()==world.encode());
+    assert(world.encode()==unchanged);
 }
 int main(){
     std::cout<<std::setprecision(12)<<std::unitbuf;

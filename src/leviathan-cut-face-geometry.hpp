@@ -72,7 +72,7 @@ struct CutFaceGeometry {
     // Exact zero-volume cells only. Partial cells remain available to a
     // cut-face consumer; the mask is a conservative compatibility aid for
     // legacy full-cell algorithms, not the cut-face boundary definition.
-    FaceMask zeroVolumeCells()const{
+    std::array<bool,N> zeroVolumeCells()const{
         FaceMask result{};
         for(int i=0;i<N;++i)result[i]=!(cellVolume[i]>0.);
         return result;
