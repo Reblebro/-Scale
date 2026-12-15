@@ -77,7 +77,7 @@ int main(){
                 if(geometry.cellVolume[i]<full-1e-10||geometry.cellVolume[j]<full-1e-10)++partialFaces;
             }
         }
-    assert(wetCells>0&&partialCells>0&&partialFaces>0&&!faces.empty();
+    assert(wetCells>0&&partialCells>0&&partialFaces>0&&!faces.empty());
     std::vector<double> p(LocalWater::Count),q(LocalWater::Count),one(LocalWater::Count);
     for(int i=0;i<LocalWater::Count;++i)if(geometry.cellVolume[i]>0){
         p[i]=std::sin(.37*i)+.013*i;
