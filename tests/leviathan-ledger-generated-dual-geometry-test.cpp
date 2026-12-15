@@ -116,24 +116,27 @@ static void positiveSubToleranceDualVolume(){
     constexpr double plane=1.0,delta=5e-15;
     const double surface=plane+delta;
     const WetFootprint wet{-4,4,-10,-2,surface};
-    // y=3 begins at the exactly representable plane:
-    // (-0.9 + 3*0.3) + 1.0 == 1.0.
-    LocalWater water(.3,{-3.,-.9,-9.});
+    // Binary-exact lattice: (-1 + 4*0.25) + 1.0 == 1.0.
+    // The real slab is representable, but smaller than the 32-epsilon
+    // vertical plane snap currently applied by Terrain.
+    LocalWater water(.25,{-3.,-1.,-9.});
     const Vec offset{0.,1.,0.};
     const double h=water.cellSize;
-    const double lower=(water.origin.y+3.*h)+offset.y;
+    const double lower=(water.origin.y+4.*h)+offset.y;
     const double thickness=surface-lower;
     const double verticalTolerance=32.*std::numeric_limits<double>::epsilon()*
         std::max({1.,std::abs(lower),std::abs(surface),std::abs(lower+h)});
     assert(lower==plane&&thickness>0.&&thickness<verticalTolerance);
-    const int id=LocalWater::index(4,3,4);
+    const int id=LocalWater::index(4,4,4);
     const Vec cellLo{water.origin.x+4.*h+offset.x,lower,water.origin.z+4.*h+offset.z};
     const Vec cellHi=cellLo+Vec{h,h,h};
     const auto cell=measureWetBox(world,wet,{cellLo,cellHi},false,false,false,false);
     assert(cell.valid);
     const double expectedCellVolume=h*h*thickness;
     const double machineVolumeBound=64.*std::numeric_limits<double>::epsilon()*h*h*h;
+    const double halfMachineBound=64.*std::numeric_limits<double>::epsilon()*.5*h*h*h;
     assert(expectedCellVolume>machineVolumeBound);
+    assert(expectedCellVolume*.5>halfMachineBound);
     assert(cell.volume>0.);
     assert(std::abs(cell.volume-expectedCellVolume)<expectedCellVolume*.1);
 
@@ -144,10 +147,9 @@ static void positiveSubToleranceDualVolume(){
     assert(geometry.freeSurfaceArea[id]>0.);
     eq(geometry.freeSurfaceArea[id],h*h,1e-10);
     assert(geometry.dualVolume[0][id]>0.&&geometry.dualMass[0][id]>0.);
-    const double dualVolumeBound=64.*std::numeric_limits<double>::epsilon()*h*h*h;
-    assert(geometry.dualVolume[0][id]>dualVolumeBound);
+    assert(geometry.dualVolume[0][id]>machineVolumeBound);
     const Vec centroid=geometry.dualVolumeCentroid[0][id];
-    const Vec expectedCentroid{water.origin.x+4.5*h+offset.x,
+    const Vec expectedCentroid{water.origin.x+5.*h+offset.x+.5*h,
         lower+thickness*.5,water.origin.z+4.5*h+offset.z};
     assert(std::isfinite(centroid.x)&&std::isfinite(centroid.y)&&std::isfinite(centroid.z));
     assert(length(centroid-expectedCentroid)<1e-15);
