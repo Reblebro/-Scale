@@ -159,8 +159,12 @@ int main(){
         <<" y="<<slopeScene.ledger.anchorImpulse.y<<" z="<<slopeScene.ledger.anchorImpulse.z
         <<" verified="<<slopeScene.last.terrainContact.verifiedContactPoints
         <<" maxDrop="<<slopeScene.last.terrainContact.maxBedDrop<<std::endl;
-    assert(slopeScene.ledger.anchorImpulse.y>0.&&
-        std::hypot(slopeScene.ledger.anchorImpulse.x,slopeScene.ledger.anchorImpulse.z)>1e-6);
+    // Ledger is the reaction ON the anchored terrain, so its vertical
+    // component points down. The body receives the opposite impulse.
+    assert(slopeScene.ledger.anchorImpulse.y<0.&&
+        std::hypot(slopeScene.ledger.anchorImpulse.x,slopeScene.ledger.anchorImpulse.z)>1.);
+    assert(std::abs(slopeScene.ledger.anchorImpulse.x/(-slopeScene.ledger.anchorImpulse.y)-.08)<1e-6);
+    assert(std::abs(slopeScene.ledger.anchorImpulse.z/(-slopeScene.ledger.anchorImpulse.y)-.04)<1e-6);
     assert(slopeScene.last.terrainContact.verifiedContactPoints>0&&
         slopeScene.last.terrainContact.certifiedCells>4);
     assert(slopeScene.ledger.peakHullPenetration<=slopeScene.last.hullContact.skin*.25);
