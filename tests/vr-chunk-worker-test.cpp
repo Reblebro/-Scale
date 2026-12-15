@@ -2,6 +2,7 @@
 #include <cassert>
 #include <chrono>
 #include <iostream>
+#include <cstring>
 using namespace scalevr;
 static ChunkResult wait(ChunkWorker& worker){
     const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(5);
@@ -19,8 +20,15 @@ int main(){
     assert(!worker.request(-1,world));
     while(!worker.request(id,world))std::this_thread::yield();
     assert(!worker.request(id,world));
-    assert(world.edit({5,0,5},-1,head));
+    assert(world.edit({20,0,-20},-1,head));
+    auto unrelated=wait(worker);assert(unrelated.valid()&&unrelated.current(world,plan,head));
+    const auto bounds=chunkBounds(id);
+    const Vec seam{double(bounds.x1-TerrainRadius),0.,double(bounds.z0+4-TerrainRadius)};
+    const auto adjacentBefore=ChunkPage::capture(world,id+1);
+    while(!worker.request(id,world))std::this_thread::yield();
+    assert(world.edit(seam,-1,head));
     auto old=wait(worker);assert(old.valid()&&!old.current(world,plan,head));
+    assert(adjacentBefore!=ChunkPage::capture(world,id+1));
     while(!worker.request(id,world))std::this_thread::yield();
     auto fresh=wait(worker);assert(fresh.current(world,plan,head));
     auto expected=chunkTerrain(world,id);
@@ -34,6 +42,20 @@ int main(){
     int next=plan.nearestMissing(head);
     while(!worker.request(next,world))std::this_thread::yield();
     auto ready=wait(worker);assert(ready.current(world,plan,head));
-    assert(world.terrain.empty()&&world.resources==1&&world.valid());
-    std::cout<<"PASS bounded asynchronous chunk generation, stale/remote result rejection, readiness and saved edits\n";
+    assert(world.terrain.empty()&&world.resources==2&&world.valid());
+    assert(sizeof(ChunkPage)<=1024&&sizeof(LabWorld)>60000);
+    for(int i=0;i<4;++i)assert(world.edit({5,0,5},-1,head));
+    const int cell=(32+8)*64+32+8, withBlock=chunkForCell(cell);
+    while(!worker.request(withBlock,world))std::this_thread::yield();
+    assert(world.build(cell,1,head));
+    auto beforeBlock=wait(worker);
+    assert(beforeBlock.source!=ChunkPage::capture(world,withBlock));
+    while(!worker.request(withBlock,world))std::this_thread::yield();
+    auto afterBlock=wait(worker);
+    auto expectedBlocks=chunkStructures(world,withBlock);
+    auto expectedTerrain=chunkTerrain(world,withBlock);
+    assert(afterBlock.blocks.size()==36&&afterBlock.blocks.size()==expectedBlocks.size());
+    assert(std::memcmp(afterBlock.blocks.data(),expectedBlocks.data(),expectedBlocks.size()*sizeof(TerrainVertex))==0);
+    assert(std::memcmp(afterBlock.terrain.data(),expectedTerrain.data(),expectedTerrain.size()*sizeof(TerrainVertex))==0);
+    std::cout<<"PASS one-page jobs, shared border invalidation, unrelated edit isolation, byte-exact mesh and block snapshots\n";
 }

@@ -36,16 +36,18 @@ struct LabWorld {
         if(!interior(p))return {};
         return roof(int(std::floor(p.x))+TerrainRadius,int(std::floor(p.z))+TerrainRadius).height(p.x,p.z);
     }
-    std::array<TerrainVertex,6> cellMesh(int x,int z)const{
+    static std::array<TerrainVertex,6> meshForRoof(TerrainRoof r,int x,int z){
         std::array<TerrainVertex,6> result{};
-        if(!cellValid(x,z))return result;
-        int offset=0;auto r=roof(x,z);auto v=r.vertices();
+        int offset=0;auto v=r.vertices();
         float variation=.88f+.12f*float(natural::hash(x,z,LabSeed,19)&255)/255.f;
         for(auto f:TerrainRoof::faces){
             float light=float(std::clamp(.55+.45*dot(unit(cross(v[f[1]]-v[f[0]],v[f[2]]-v[f[0]])),unit({.4,1,.3})),.35,1.));
             for(int j:f){auto p=v[j];result[offset++]={float(p.x),float(p.y),float(p.z),.18f*light*variation,.40f*light*variation,.16f*light*variation};}
         }
         return result;
+    }
+    std::array<TerrainVertex,6> cellMesh(int x,int z)const{
+        return cellValid(x,z)?meshForRoof(roof(x,z),x,z):std::array<TerrainVertex,6>{};
     }
     void refresh(int x,int z,bool dirty=true){
         if(!cellValid(x,z))return;
@@ -136,18 +138,22 @@ struct LabWorld {
         if(obstruction&&obstruction->second<=hit->distance)return {};
         return hit;
     }
-    void appendStructures(std::vector<TerrainVertex>& out,int x0,int z0,int x1,int z1)const{
+    static void appendStack(std::vector<TerrainVertex>& out,int x,int z,int count,double top){
         constexpr int faces[6][4]={{0,3,2,1},{4,5,6,7},{0,1,5,4},{3,7,6,2},{0,4,7,3},{1,2,6,5}};
-        for(int z=z0;z<z1;++z)for(int x=x0;x<x1;++x)if(blocks[z*GridSide+x]){
-            int i=z*GridSide+x;auto b=blockBox(x,z);
-            for(int k=0;k<blocks[i];++k){
-                auto l=b.lo,h=b.hi;l.y+=k*.65;h.y=l.y+.65;
-                std::array<Vec,8> v{{{l.x,l.y,l.z},{h.x,l.y,l.z},{h.x,l.y,h.z},{l.x,l.y,h.z},
-                    {l.x,h.y,l.z},{h.x,h.y,l.z},{h.x,h.y,h.z},{l.x,h.y,h.z}}};
-                for(int f=0;f<6;++f){float shade=f==1?1.f:f<3?.7f:.85f;
-                    for(int j:{0,1,2,0,2,3}){auto p=v[faces[f][j]];out.push_back({float(p.x),float(p.y),float(p.z),.55f*shade,.35f*shade,.18f*shade});}}
+        const double wx=x-TerrainRadius,wz=z-TerrainRadius;
+        for(int k=0;k<count;++k){
+            const Vec l{wx+.1,top+k*.65,wz+.1},h{wx+.9,l.y+.65,wz+.9};
+            const std::array<Vec,8> v{{{l.x,l.y,l.z},{h.x,l.y,l.z},{h.x,l.y,h.z},{l.x,l.y,h.z},
+                {l.x,h.y,l.z},{h.x,h.y,l.z},{h.x,h.y,h.z},{l.x,h.y,h.z}}};
+            for(int f=0;f<6;++f){
+                float shade=f==1?1.f:f<3?.7f:.85f;
+                for(int j:{0,1,2,0,2,3}){auto p=v[faces[f][j]];out.push_back({float(p.x),float(p.y),float(p.z),.55f*shade,.35f*shade,.18f*shade});}
             }
         }
+    }
+    void appendStructures(std::vector<TerrainVertex>& out,int x0,int z0,int x1,int z1)const{
+        for(int z=z0;z<z1;++z)for(int x=x0;x<x1;++x)if(const int count=blocks[z*GridSide+x])
+            appendStack(out,x,z,count,roof(x,z).high());
     }
     void rebuildStructures(){
         structures.clear();appendStructures(structures,0,0,GridSide,GridSide);
