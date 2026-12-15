@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, physics/nexus-quest-palm-admission, physics/nexus-stationary-pressure-topology]
+    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, physics/nexus-quest-palm-admission, physics/nexus-stationary-pressure-topology, leviathan/w7-native-shared-water-integrated]
   workflow_dispatch:
 permissions:
   contents: read
