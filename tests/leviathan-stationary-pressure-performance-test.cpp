@@ -54,7 +54,7 @@ int main(){
         assert(next.setStationaryMask(f.mask)&&previous.setStationaryMask(f.mask));
         for(int seed=0;seed<12;++seed)for(int limit:{1,64,256}){
             auto a=input(f,seed),b=a;
-            const auto x=previous.projectStationary(a,limit),y=next.projectStationary(b,limit);
+            const auto x=previous.projectStationary(a,limit);const auto y=next.projectStationary(b,limit);
             assert(x.accepted==y.accepted&&a.velocity==b.velocity);
             assert(x.anchorImpulse==y.anchorImpulse&&x.energyBefore==y.energyBefore&&x.energyAfter==y.energyAfter);
             assert(x.projection.before==y.projection.before&&x.projection.after==y.projection.after&&
@@ -65,7 +65,7 @@ int main(){
         // than benchmarking a projection with an empty or fixed-zero RHS.
         auto a=input(f,17),b=a;
         for(int tick=0;tick<24;++tick){
-            auto x=previous.projectStationary(a),y=next.projectStationary(b);
+            auto x=previous.projectStationary(a);auto y=next.projectStationary(b);
             assert(x.accepted&&y.accepted&&a.velocity==b.velocity&&x.anchorImpulse==y.anchorImpulse);
             auto at=MaskedTransport::advance(a,f.mask,{},Step,1e-6);
             auto bt=MaskedTransport::advance(b,f.mask,{},Step,1e-6);
