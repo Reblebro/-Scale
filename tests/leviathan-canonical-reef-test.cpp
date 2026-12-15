@@ -40,8 +40,10 @@ int main(){
     // Canonical edit in an isolated copy raises terrain into admitted patch.
     auto edited=world;auto p=s.worldCenter();
     p.x=std::round(p.x);p.z=std::round(p.z);
+    // Obtain material via the original inventory contract, far outside the pool.
+    for(int i=0;i<8;++i)assert(edited.edit({-18,0,-18},-1,{20,0,20}));
     bool invalid=false;unsigned edits=0;
-    for(int i=0;i<12&&!invalid;++i){
+    for(int i=0;i<8&&!invalid;++i){
         assert(edited.edit(p,1,{20,0,20}));++edits;
         invalid=!s.whollyWet(edited);
     }
