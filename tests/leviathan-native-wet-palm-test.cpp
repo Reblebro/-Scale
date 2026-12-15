@@ -16,6 +16,9 @@ static void flatReference(){
     LocalWater water(2./3.,{-4.,-2.01,-10.});
     NativeWetPalmField field;
     const auto g=field.prepare(world,footprint(area),water,offset);
+    std::cerr<<"FLAT_ADMISSION status="<<int(g.status)<<" whole="<<g.wholeWet<<" partial="<<g.partial
+        <<" free="<<g.freeFacesX<<","<<g.freeFacesY<<","<<g.freeFacesZ<<" samples="<<g.samplePoints
+        <<" wet_volume="<<g.admittedVolume<<"\\n";
     assert(g.status==NativeWetPalmField::Status::Ready);
     assert(g.wholeWet>0&&g.freeFacesX>0&&g.freeFacesY>0&&g.freeFacesZ>0&&g.samplePoints>0);
     const Vec p{0,area.surface-.5,-6};
