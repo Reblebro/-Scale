@@ -20,6 +20,7 @@ static void show(const LivingWaterScene& s){
     actor("human",s.human.rigid);actor("fish",s.animal.rigid);actor("hull",s.hull.rigid);
     std::cout<<"LAST work_J human="<<s.last.humanWork<<" fish="<<s.last.animalWork
              <<" hull="<<s.last.pilotWork<<" divergence="<<s.last.divergence<<"\n";
+    std::cout<<"PASSENGER attached="<<bool(s.passengerAnchor)<<" gap_m="<<s.last.passengerGap<<" impulse_Ns="<<s.last.passengerImpulse<<" loss_J="<<s.last.passengerLoss<<"\n";
 }
 static bool end(std::istringstream& in){in>>std::ws;return in.eof();}
 static bool bounded(double x,double lo,double hi){return std::isfinite(x)&&x>=lo&&x<=hi;}
@@ -27,6 +28,7 @@ static void help(){
     std::cout<<"Commands: swim <signed m/s -3.5..3.5>, fish <effort 0..1> <bend -1..1>,\n"
              <<"pilot <surge> <sway> <heave> <pitch> <yaw> <roll> (each -1..1),\n"
              <<"run <1..80> (each interval 25ms), status, coast, reset, help, quit.\n"
+             <<"dock (reset to exterior port scenario), attach, detach (queued for next run).\n"
              <<"Controls latch until changed. Simulation advances only with run.\n"
              <<"Human strokes are synthetic inputs, not VR tracking.\n";
 }
@@ -49,7 +51,15 @@ int main(){
         if(cmd=="help"&&end(in)){help();continue;}
         if(cmd=="status"&&end(in)){show(s);continue;}
         if(cmd=="reset"&&end(in)){initialize();show(s);continue;}
-        if(cmd=="coast"&&end(in)){input.sweep={};input.animal={};input.pilot={};std::cout<<"OK coast\n";continue;}
+        if(cmd=="dock"&&end(in)){
+            initialize();s.human.rigid.body.position=s.hull.rigid.body.position+LivingWaterScene::PassengerPort;
+            std::cout<<"OK dock (reference scenario reset)\n";show(s);continue;
+        }
+        if((cmd=="attach"||cmd=="detach")&&end(in)){
+            input.passenger=cmd=="attach"?PassengerAction::Attach:PassengerAction::Detach;
+            input.sweep={};std::cout<<"OK "<<cmd<<" queued\n";continue;
+        }
+        if(cmd=="coast"&&end(in)){input.sweep={};input.animal={};input.pilot={};input.passenger=PassengerAction::None;std::cout<<"OK coast\n";continue;}
         if(cmd=="swim"){
             double x;
             if(in>>x&&end(in)&&bounded(x,-3.5,3.5)){
@@ -72,7 +82,7 @@ int main(){
             if(in>>intervals&&end(in)&&intervals>=1&&intervals<=80){
                 unsigned accepted=0;bool failed=false;
                 for(int i=0;i<intervals;++i){
-                    const auto r=s.advance(std::chrono::milliseconds(25),[&](auto){return input;});
+                    const auto r=s.advance(std::chrono::milliseconds(25),[&](auto){auto next=input;input.passenger=PassengerAction::None;return next;});
                     accepted+=unsigned(r.stepped);
                     if(r.rejected||r.discarded){failed=true;break;}
                 }
