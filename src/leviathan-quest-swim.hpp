@@ -3,6 +3,7 @@
 #include "leviathan-human-mesh.hpp"
 #include "vr-rig.hpp"
 #include "vr-world.hpp"
+#include "leviathan-swim-contact.hpp"
 
 namespace leviathan {
 // One bounded sandbox water volume, independent of saves and arena mode.
@@ -51,8 +52,8 @@ struct TrackedSwimmer {
     std::optional<std::int64_t> lastTime;
     TrackedPalms previous{};
     double accumulator{};
-    unsigned ticks{},dropped{};
-    double work{};
+    unsigned ticks{},dropped{},contacts{};
+    double work{},wetFraction{};
     void clearSamples(){lastTime.reset();previous={};accumulator=0;work=0;}
     // Tracking interruptions freeze inertial movement deliberately. Never
     // interpret a reappearing hand or a skipped frame as a stroke.
@@ -74,12 +75,12 @@ struct TrackedSwimmer {
     }
     // Use Lab 4's directional paddle and rotational point-impulse kernel,
     // with measured palm sweep in world axes rather than scripted joint deltas.
-    void tick(const TrackedPalms& hands,const std::array<Vec,2>& sweep){
+    void tick(const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep){
         auto& b=swimmer.rigid;
         work=0;
         for(size_t i=0;i<2;++i)if(hands[i]){
             const auto& h=*hands[i];Vec offset=h.offset;
-            double fraction=std::clamp((.05-(b.body.position.y+offset.y))/.10,0.,1.);
+            double fraction=palmImmersion(b.body.position+offset,area.MinX,area.MaxX,area.MinZ,area.MaxZ);
             if(fraction<=0)continue;
             double budget=length(sweep[i])>1e-7?Swim3D::Power*Step/2.:0.;
             auto component=[&](Vec axis,double area){
@@ -92,7 +93,20 @@ struct TrackedSwimmer {
             Vec n=unit(h.normal),t=unit(cross(n,{0,1,0}));if(length(t)<.5)t=unit(cross(n,{1,0,0}));
             component(n,.018);component(t,.018*.15);component(unit(cross(n,t)),.018*.15);
         }
-        dragImpulse(b.body,water,Step);hydrostatics(b.body,water,Step);b.advance(Step);
+        const auto wet=immersion(b,water.density,[&](Vec p){return area.inside(p);});
+        wetFraction=wet.fraction;
+        // Use distributed displacement for gravity/buoyancy, and scale
+        // the existing quadratic drag kernel by the immersed fraction.
+        double originalArea=b.body.area;
+        const double spherical=b.body.submerged();
+        if(spherical>1e-6){
+            b.body.area=originalArea*wet.fraction/spherical;
+            dragImpulse(b.body,water,Step);
+            b.body.area=originalArea;
+        }
+        b.body.velocity.y+=Gravity*(water.density*b.body.volume*wet.fraction/b.body.mass-1.)*Step;
+        b.angularMomentum+=wet.torque*Step;
+        b.advance(Step);
         ++ticks;
         if(ticks%4==0)water.diffuse(.035);
         fit(hands);
@@ -100,8 +114,8 @@ struct TrackedSwimmer {
     // Pose samples are time-stamped once per stereo frame. Integrate only
     // complete 120 Hz ticks, linearly interpolating hand locations within
     // each measured interval. No backlog after >50 ms or invalid samples.
-    template<class Floor>
-    Vec frame(const WaterArea& area,Vec center,Orientation yaw,TrackedPalms hands,std::int64_t time,bool enabled,Floor&& floor){
+    template<class Floor,class Obstacle=NoSwimObstacle>
+    Vec frame(const WaterArea& area,Vec center,Orientation yaw,TrackedPalms hands,std::int64_t time,bool enabled,Floor&& floor,Obstacle&& blocked={}){
         if(!syncRegion(area,center,yaw,enabled))return {};
         auto& b=swimmer.rigid;
         b.body.position=area.local(center); // include real room-scale translation
@@ -130,7 +144,10 @@ struct TrackedSwimmer {
                 sample[i]=TrackedPalm{a.offset*(1-f)+c.offset*f,normal,a.trackingPosition*(1-f)+c.trackingPosition*f};
             }
             const Vec before=b.body.position;
-            tick(sample,speed);
+            tick(area,sample,speed);
+            const Vec desired=b.body.position;
+            b.body.position=area.local(clipSwimMotion(area.world(before),area.world(desired),b.body.velocity,blocked));
+            if(length(b.body.position-desired)>1e-7)++contacts;
             // Physical crouching is not an artificial downward movement. If
             // already below our coarse clearance proxy, stop further simulated
             // descent instead of popping the camera upward. Reject a rising bed
@@ -147,6 +164,7 @@ struct TrackedSwimmer {
                 }
             }
             next+=Step;++count;
+            if(!area.immersed(area.world(b.body.position),true))break;
         }
         accumulator=std::clamp(accumulator+dt-count*Step,0.,Step);
         previous=hands;lastTime=time;

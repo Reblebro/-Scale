@@ -8,7 +8,7 @@ static TrackedPalms hands(double z){
 static std::optional<double> noFloor(Vec){return {};}
 static Vec replay(int hz){
     scalevr::LabWorld world(true);WaterArea area(world);TrackedSwimmer s;
-    Vec p{0,area.surface-.65,-6};
+    Vec p{0,area.surface-1.10,-6};
     for(int i=0;i<=hz;++i){
         double t=double(i)/hz;
         p+=s.frame(area,p,{},hands(-.35+.60*t),std::int64_t(i)*1000000000/hz,true,noFloor);
@@ -17,7 +17,7 @@ static Vec replay(int hz){
     return p;
 }
 int main(){
-    scalevr::LabWorld world(true);WaterArea area(world);TrackedSwimmer s;Vec p{0,area.surface-.65,-6};
+    scalevr::LabWorld world(true);WaterArea area(world);TrackedSwimmer s;Vec p{0,area.surface-1.10,-6};
     assert(!area.immersed({0,area.surface+.2,-6},false));assert(!area.immersed({5,area.surface-1,-6},true));
     for(int i=0;i<=120;++i)p+=s.frame(area,p,{},hands(-.3),std::int64_t(i)*1000000000/120,true,noFloor);
     assert(s.wet&&s.ticks==120&&length(s.swimmer.rigid.body.velocity)<1e-9);
@@ -39,7 +39,7 @@ int main(){
     auto a=replay(60),b=replay(72),c=replay(90),d=replay(120);
     assert(length(a-d)<.015&&length(b-d)<.015&&length(c-d)<.015);
     // Stationary physical hands with moving head/body: no false powered stroke.
-    TrackedSwimmer stationary;Vec center{0,area.surface-.65,-6};auto fixed=hands(-.25);
+    TrackedSwimmer stationary;Vec center{0,area.surface-1.10,-6};auto fixed=hands(-.25);
     stationary.frame(area,center,{},fixed,0,true,noFloor);
     for(int i=1;i<=60;++i){
         Vec shift{.001*i,0,0};auto movedHead=fixed;
@@ -72,6 +72,37 @@ int main(){
     assert(rig.teleport(dryLanding,trackedHead,rig.toWorld({trackedHead,{}}).position.y-1.65));
     body=rig.toWorld({trackedHead,{}}).position-Vec{0,WaterArea::EyeOffset,0};
     assert(length(crossing.frame(area,body,camera,hands(-.25),1016666667,true,floor))==0&&!crossing.wet);
+    // Distributed immersion and actual finite patch edges.
+    RigidSwimBody volume;volume.body.position={0,-2,-6};
+    auto full=immersion(volume,SeaDensity,[](Vec){return true;});
+    assert(std::abs(full.fraction-1)<1e-10);
+    volume.body.position.y=0;
+    auto partial=immersion(volume,SeaDensity,[](Vec){return true;});
+    assert(partial.fraction>0&&partial.fraction<1);
+    assert(palmImmersion({4.1,-.5,-6},-4,4,-10,-2)==0);
+    assert(palmImmersion({0,.1,-6},-4,4,-10,-2)==0);
+    assert(std::abs(palmImmersion({0,-.1,-6},-4,4,-10,-2)-1)<1e-10);
+    Vec velocity{2,0,1};
+    auto wall=[](Vec v){return v.x>=.3;};
+    auto clipped=clipSwimMotion({0,0,0},{.6,0,.2},velocity,wall);
+    assert(clipped.x<.3&&std::abs(clipped.z-.2)<1e-10&&velocity.x==0&&velocity.z==1);
+    velocity={2,0,0};assert(clipSwimMotion({.5,0,0},{.6,0,0},velocity,wall)==(Vec{.5,0,0}));
+    // Use actual saved construction occupancy and box geometry.
+    scalevr::LabWorld built(true);
+    int bx=scalevr::TerrainRadius,bz=scalevr::TerrainRadius-6;
+    built.blocks[bz*scalevr::GridSide+bx]=2;
+    auto box=built.blockBox(bx,bz);
+    Vec blockCenter=(box.lo+box.hi)*.5;
+    assert(swimBlockOverlap(built,blockCenter));
+    assert(!swimBlockOverlap(built,blockCenter+Vec{0,3,0}));
+    // Actual frame path with an obstacle: constrain artificial movement
+    // without affecting tracking origin or rotating the headset.
+    TrackedSwimmer contact;Vec pos{0,area.surface-1.1,-6};
+    contact.frame(area,pos,{},hands(-.25),0,true,noFloor);
+    contact.swimmer.rigid.body.velocity={1,0,-.3};
+    for(int i=1;i<=60;++i)
+        pos+=contact.frame(area,pos,{},hands(-.25),std::int64_t(i)*1000000000/120,true,noFloor,[](Vec p){return p.x>=.02;});
+    assert(contact.contacts>0&&pos.x<.02&&pos.z< -6);
     auto mesh=johnProxy();assert(mesh.indices.size()/3==11520);
     Swim3D swimmer;swimmer.joints[0]={1,.5,.6,0};
     auto rest=limb(swimmer.dimensions,0,{});auto posed=paddle(swimmer.dimensions,0,swimmer.joints[0]).limb;
@@ -79,5 +110,5 @@ int main(){
     assert(length(part.position+scalevr::rotate(part.orientation,rest.root)-posed.root)<1e-8);
     assert(length(part.position+scalevr::rotate(part.orientation,rest.joint)-posed.joint)<1e-8);
     std::cout<<"PASS still hands, tracked stroke, tracking/focus reseed, bounded catch-up, waterline, 60/72/90/120Hz cadence and John proxy rig\n";
-    std::cout<<"stroke displacement "<<length(a-Vec{0,area.surface-.65,-6})<<" m; cadence max delta "<<std::max({length(a-d),length(b-d),length(c-d)})<<" m\n";
+    std::cout<<"stroke displacement "<<length(a-Vec{0,area.surface-1.10,-6})<<" m; cadence max delta "<<std::max({length(a-d),length(b-d),length(c-d)})<<" m\n";
 }
