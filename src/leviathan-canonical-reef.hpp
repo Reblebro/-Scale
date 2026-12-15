@@ -26,13 +26,13 @@ struct CanonicalReef {
         footprint(wet),water(w),animal(ReefFish,center){}
     Vec worldOffset()const{return {0,footprint.surface,0};}
     Vec worldCenter()const{return animal.center()+worldOffset();}
-    static scalevr::Box segmentSweep(const RigidSwimBody& a,const RigidSwimBody& b,double len){
+    static Box segmentSweep(const RigidSwimBody& a,const RigidSwimBody& b,double len){
         // RigidSwimBody::advance uses a straight COM trajectory. An
         // orientation-independent enclosing sphere covers the entire rotation.
         const double axial=len*.5;
         const double minor=std::sqrt(3*a.body.volume/(4*Pi*axial));
         const double r=std::max({axial,minor,a.body.radius()});
-        scalevr::Box box;
+        Box box;
         for(int k=0;k<3;++k){
             box.lo[k]=std::min(a.body.position[k],b.body.position[k])-r;
             box.hi[k]=std::max(a.body.position[k],b.body.position[k])+r;
@@ -66,7 +66,7 @@ struct CanonicalReef {
             const double half=LocalWater::Side*h*.5;
             for(double z=wet.minZ+1;z<=wet.maxZ-1;z+=.25)
                 for(double x=wet.minX+1;x<=wet.maxX-1;x+=.25){
-                    const scalevr::Box offsets{{-half,-half,-half},{half,half,half}};
+                    const Box offsets{{-half,-half,-half},{half,half,half}};
                     const auto band=scalevr::wetPlacementBand(world,wet,{x,0,z},offsets,.02);
                     if(!band.valid||!band.available)continue;
                     const Vec c{x,(band.minY+band.maxY)*.5-wet.surface,z};
