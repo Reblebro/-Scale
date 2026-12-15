@@ -33,7 +33,7 @@ private:
     }
     bool maskCurrent()const{
         if(!domain_.ready()||!metadataCurrent())return false;
-        return domain_.geometryCurrent(world_);
+        return domain_.geometryCurrent(world_,water_);
     }
     // Exact union of all trilinear FaceCoupling stencils touched by every
     // point in the straight center path's AABB. A node is included only if
