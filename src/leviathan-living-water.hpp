@@ -5,6 +5,8 @@
 #include "leviathan-flow.hpp"
 #include "leviathan-rotating-plane.hpp"
 #include "leviathan-true-anchor.hpp"
+#include "leviathan-canonical-hull.hpp"
+#include <utility>
 
 namespace leviathan {
 // Bounded renderer-independent integration runway. All three actors use
@@ -24,9 +26,15 @@ struct LivingWaterHullContact {
     StaticPlane plane;
     RotatingPlaneOptions options{};
 };
+// Canonical hull contact mode, separate from the passenger constraint.
+struct LivingWaterTerrainContact {
+    const scalevr::LabWorld* world{};
+    RotatingPlaneOptions options{};
+};
 struct LivingWaterReport {
     double humanWork{},animalWork{},pilotWork{},divergence{};
     RotatingPlaneReport hullContact{};
+    CanonicalHullReport terrainContact{};
     double passengerGap{},passengerImpulse{},passengerLoss{};
 };
 // Integrated actuator work is counted once per accepted physics tick, not
@@ -38,7 +46,7 @@ struct LivingWaterLedger {
     double contactEnergyChange{},rotationEnergyChange{},peakHullPenetration{};
     std::uint64_t contactImpulses{};
 };
-enum class LivingWaterReject {None,State,Input,Human,Animal,Hull,Field,Domain,Telemetry,Provider,HullContact,Passenger};
+enum class LivingWaterReject {None,State,Input,Human,Animal,Hull,Field,Domain,Telemetry,Provider,HullContact,Passenger,Geometry};
 class LivingWaterScene {
 public:
     WaterArea area;
@@ -51,6 +59,7 @@ public:
     LivingWaterReport last{};
     LivingWaterLedger ledger{};
     std::optional<LivingWaterHullContact> hullContact;
+    std::optional<LivingWaterTerrainContact> terrainContact;
     LivingWaterReject lastReject=LivingWaterReject::None;
     unsigned rejected{};
     // Opt-in exterior restraint in the reference tank, not cabin boarding.
@@ -68,7 +77,8 @@ public:
 private:
     // All trial states, including pressure and actuator state, publish
     // together. Failed field acceptance must not advance any actor or tick.
-    LivingWaterReject step(const LivingWaterInputs& input,int pressureLimit=64){
+    template<class Guard>
+    LivingWaterReject step(const LivingWaterInputs& input,int pressureLimit,Guard& guard){
         // Validate the shared patch before any actor performs interpolation.
         // In particular, an invalid origin must not reach a grid index cast.
         if(!std::isfinite(area.surface)||!PilotedSub::validWater(water)||!WaterFlow::valid(water)||
@@ -76,6 +86,10 @@ private:
             return LivingWaterReject::State;
         if(!std::isfinite(input.animal.effort)||!std::isfinite(input.animal.bend)||
            !PilotedSub::validInput(input.pilot))return LivingWaterReject::Input;
+        if(terrainContact&&(hullContact||!terrainContact->world))return LivingWaterReject::HullContact;
+        try{if(!guard(std::as_const(human),std::as_const(animal),std::as_const(hull),
+                      std::as_const(human),std::as_const(animal),std::as_const(hull)))return LivingWaterReject::Geometry;}
+        catch(...){return LivingWaterReject::Geometry;}
         auto w=water;auto f=flow;auto h=human;auto a=animal;auto s=hull;
         LivingWaterReport report;
         auto anchor=passengerAnchor;
@@ -83,7 +97,7 @@ private:
             if(!anchor)return LivingWaterReject::Passenger;
             anchor.reset(); // current velocity is retained; no release kick
         }else if(input.passenger==PassengerAction::Attach){
-            if(anchor||hullContact)return LivingWaterReject::Passenger;
+            if(anchor||hullContact||terrainContact)return LivingWaterReject::Passenger;
             const Vec offset=h.rigid.body.position-s.rigid.body.position;
             const Vec local=inverseRotate(s.rigid.orientation,offset);
             const Vec relative=h.rigid.body.velocity-s.rigid.pointVelocity(offset);
@@ -91,7 +105,7 @@ private:
                 return LivingWaterReject::Passenger;
             anchor=local; // keep the actual position, not the nominal port
         }else if(input.passenger!=PassengerAction::None)return LivingWaterReject::Input;
-        if(anchor&&hullContact)return LivingWaterReject::Passenger;
+        if(anchor&&(hullContact||terrainContact))return LivingWaterReject::Passenger;
         double wet{};
         if(anchor){
             // The exterior passenger still experiences passive water loads.
@@ -115,6 +129,11 @@ private:
             if(!std::isfinite(report.passengerGap)||report.passengerGap>.002||
                !std::isfinite(report.passengerImpulse)||!std::isfinite(report.passengerLoss))
                 return LivingWaterReject::Passenger;
+        }else if(terrainContact){
+            report.terrainContact=advanceCanonicalHull(s.rigid,s.halfExtent,*terrainContact->world,
+                area.surface,Step,terrainContact->options);
+            if(report.terrainContact.status!=CanonicalHullStatus::Accepted)return LivingWaterReject::HullContact;
+            report.hullContact=report.terrainContact.motion;
         }else if(hullContact){
             report.hullContact=advanceRotatingBoxPlane(s.rigid,s.halfExtent,hullContact->plane,
                 Step,hullContact->options);
@@ -122,6 +141,9 @@ private:
                report.hullContact.advanced!=Step)return LivingWaterReject::HullContact;
         }else if(!s.rigid.advance(Step))return LivingWaterReject::Hull;
         if(!s.valid())return LivingWaterReject::Hull;
+        try{if(!guard(std::as_const(human),std::as_const(animal),std::as_const(hull),
+                      std::as_const(h),std::as_const(a),std::as_const(s)))return LivingWaterReject::Geometry;}
+        catch(...){return LivingWaterReject::Geometry;}
         report.animalWork=tail.positiveWork;report.pilotWork=pilot.positiveWork;
         const auto field=f.advance(w,Step,.04,16,pressureLimit);
         if(!field.accepted||field.advancedSeconds!=Step||!h.rigid.valid()||
@@ -156,6 +178,11 @@ private:
 public:
     template<class Input>
     OceanClock::Result advance(std::chrono::nanoseconds elapsed,Input&& input,int pressureLimit=64){
+        auto unrestricted=[](const auto&...){return true;};
+        return advanceGuarded(elapsed,std::forward<Input>(input),unrestricted,pressureLimit);
+    }
+    template<class Input,class Guard>
+    OceanClock::Result advanceGuarded(std::chrono::nanoseconds elapsed,Input&& input,Guard&& guard,int pressureLimit=64){
         return clock.advance(elapsed,[&](std::uint64_t tick,double){
             // A failed input provider must still pass through the clock's
             // normal rejected-tick accounting. Do not retry stale controls.
@@ -164,7 +191,7 @@ public:
                 lastReject=LivingWaterReject::Provider;++rejected;
                 return OceanClock::TickDecision::Reject;
             }
-            const auto reason=step(next,pressureLimit);
+            const auto reason=step(next,pressureLimit,guard);
             if(reason!=LivingWaterReject::None){lastReject=reason;++rejected;return OceanClock::TickDecision::Reject;}
             return OceanClock::TickDecision::Commit;
         });
