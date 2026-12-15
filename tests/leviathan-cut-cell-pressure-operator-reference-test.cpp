@@ -57,11 +57,14 @@ int main(){
     assert(geometry.valid);
     const double full=geometry.cellSize*geometry.cellSize*geometry.cellSize;
     std::vector<CutPressureFace> faces;
+    unsigned wetCells=0,partialCells=0;
     std::uint64_t partialFaces=0;
     for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)
         for(int x=0;x<LocalWater::Side;++x){
             const int i=LocalWater::index(x,y,z);
             if(geometry.cellVolume[i]<=1e-12)continue;
+            ++wetCells;
+            if(geometry.cellVolume[i]<full-1e-10)++partialCells;
             for(int axis=0;axis<3;++axis){
                 int nx=x,ny=y,nz=z;
                 if(axis==0)++nx;else if(axis==1)++ny;else ++nz;
@@ -74,7 +77,7 @@ int main(){
                 if(geometry.cellVolume[i]<full-1e-10||geometry.cellVolume[j]<full-1e-10)++partialFaces;
             }
         }
-    assert(geometry.partialCells>0&&geometry.partialFaces>0&&partialFaces>0&&!faces.empty());
+    assert(wetCells>0&&partialCells>0&&partialFaces>0&&!faces.empty());
     std::vector<double> p(LocalWater::Count),q(LocalWater::Count),one(LocalWater::Count);
     for(int i=0;i<LocalWater::Count;++i)if(geometry.cellVolume[i]>0){
         p[i]=std::sin(.37*i)+.013*i;
@@ -100,8 +103,8 @@ int main(){
     assert(constantResidual<1e-10);
     double minFraction=1.;
     for(double v:geometry.cellVolume)if(v>1e-12)minFraction=std::min(minFraction,v/full);
-    std::cout<<"CUT_PRESSURE_REFERENCE fluid_cells="<<geometry.wetCells
-             <<" partial_cells="<<geometry.partialCells<<" partial_faces="<<partialFaces
+    std::cout<<"CUT_PRESSURE_REFERENCE fluid_cells="<<wetCells
+             <<" partial_cells="<<partialCells<<" partial_faces="<<partialFaces
              <<" internal_faces="<<faces.size()<<" min_volume_fraction="<<minFraction
              <<" weighted_symmetry_rel="<<symmetry<<" quadratic_energy="<<positive
              <<" face_energy="<<faceEnergy<<" constant_pressure_residual="<<constantResidual<<"\n";
