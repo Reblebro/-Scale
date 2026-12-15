@@ -213,6 +213,27 @@ static void seededQuestPool(){
         <<" first_dual_pose="<<(firstDualHandPose?firstDualHandPose->x:999.)<<","<<(firstDualHandPose?firstDualHandPose->y:999.)<<","<<(firstDualHandPose?firstDualHandPose->z:999.)
         <<std::endl;
     assert(std::abs(fineVolume-volume)<1e-8&&finePositive>0&&finePartial>0&&fineSupported>0&&clearPalmStencils>0&&dualHandPoses>0);
+    // Two real palm offsets from one admitted body pose exchange momentum
+    // with the same seeded cut-face field in one shared trial.
+    assert(firstDualHandPose&&fine.matches(world,wet,refined,offset));
+    LocalWater handField=refined;RigidSwimBody handBody;handBody.body.position=*firstDualHandPose;
+    const Vec handMomentumBefore=handBody.body.momentum()+cutMomentum(handField,fine);
+    const double handEnergyBefore=handBody.energy()+cutEnergy(handField,fine);
+    double handWork=0.,handDissipation=0.;std::array<double,2> handImpulses{};
+    for(int i=0;i<2;++i){
+        const auto sample=FaceCoupling::sample(handField,handBody.body.position+offsets[i],FaceMask{},fine);
+        assert(sample);
+        const auto exchange=FaceCoupling::point(handBody,handField,offsets[i],Vec{0,0,-1},.01,.05,FaceMask{},fine);
+        assert(exchange.accepted);handImpulses[i]=length(exchange.impulse);
+        handWork+=exchange.work;handDissipation+=exchange.dissipated;
+    }
+    const Vec handMomentumAfter=handBody.body.momentum()+cutMomentum(handField,fine);
+    const double handEnergyAfter=handBody.energy()+cutEnergy(handField,fine);
+    assert(length(handMomentumAfter-handMomentumBefore)<1e-10);
+    eq(handEnergyAfter-handEnergyBefore,handWork-handDissipation,1e-10);
+    std::cout<<"DUAL_PALM_EXCHANGE impulses_Ns="<<handImpulses[0]<<","<<handImpulses[1]
+        <<" work_J="<<handWork<<" momentum_residual_Ns="<<length(handMomentumAfter-handMomentumBefore)
+        <<" energy_residual_J="<<(handEnergyAfter-handEnergyBefore-handWork+handDissipation)<<std::endl;
     assert(world.encode()==unchanged);
 }
 int main(){
