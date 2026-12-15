@@ -1,0 +1,22 @@
+name: Leviathan VECTOR Lab11 playable articulation
+on:
+  push:
+    branches: ['leviathan/w9-lab11-dynamic-play']
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Actual interactive lab and shared scene
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tools/leviathan-interactive-lab.cpp -o /tmp/lab
+          python3 tests/leviathan-interactive-lab-test.py /tmp/lab
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-lab11-dynamic-scene-test.cpp -o /tmp/scene && /tmp/scene
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-living-water-test.cpp -o /tmp/legacy && /tmp/legacy
+      - name: Sanitized dynamic scene
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-lab11-dynamic-scene-test.cpp -o /tmp/scene-san && /tmp/scene-san
