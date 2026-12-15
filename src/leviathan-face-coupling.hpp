@@ -45,6 +45,35 @@ struct FaceCoupling {
                     }
         return L;
     }
+    // Geometry-aware counterpart for variable face inertia. The legacy
+    // overload above intentionally retains uniform periodic semantics.
+    // A geometric provider must validate its field identity and may expose
+    // faceOpen() to exclude lateral walls and other constrained DOFs.
+    template<class MassModel>
+    static std::optional<Vec> angularMomentum(const LocalWater& w,Vec about,
+            const FaceMask& solid,const MassModel& masses){
+        if(!masses.matchesField(w)||!finite(about))return {};
+        Vec L{};
+        for(int z=0;z<LocalWater::Side;++z)
+            for(int y=0;y<LocalWater::Side;++y)
+                for(int x=0;x<LocalWater::Side;++x){
+                    const int i=LocalWater::index(x,y,z);
+                    for(int a=0;a<3;++a){
+                        if(solid[i]||solid[WaterFlow::neighbor(i,a,1)])continue;
+                        if constexpr(requires { masses.faceOpen(a,i); })
+                            if(!masses.faceOpen(a,i))continue;
+                        const double mass=masses.faceMass(a,i);
+                        if(!std::isfinite(mass)||mass<0.)return {};
+                        if(mass==0.)continue;
+                        const double velocity=w.velocity[i][a];
+                        if(!std::isfinite(velocity))return {};
+                        Vec momentum{};momentum[a]=mass*velocity;
+                        L+=cross(FaceHandoff::faceCenter(w.origin,w.cellSize,x,y,z,a)-about,momentum);
+                    }
+                }
+        if(!finite(L))return {};
+        return L;
+    }
     // One transactional accounting path for both uniform and cut-face mass.
     template<class MassModel>
     static Report pointWithMass(RigidSwimBody& body,LocalWater& w,Vec offset,Vec direction,
