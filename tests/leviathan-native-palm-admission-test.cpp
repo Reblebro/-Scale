@@ -45,7 +45,7 @@ int main(){
     expected.frame(area,center,{},initial,0,true,noFloor,contact);
     auto sample=hands(0,.01);
     for(size_t i=0;i<2;++i)sample[i]=boundedPalm(*sample[i],{},i);
-    assert(expected.tick(area,sample,{Vec{},Vec{0,0,.01/.008333334}},{true,false}));
+    assert(expected.tick(area,sample,{Vec{},Vec{0,0,.01/.008333334}},nullptr,{true,false}));
     assert(guarded.water.velocity==expected.water.velocity);
     assert(guarded.swimmer.rigid.body.velocity==expected.swimmer.rigid.body.velocity);
     assert(length(d)>0&&guarded.swimmer.joints[1].swing==expected.swimmer.joints[1].swing);
