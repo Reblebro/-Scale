@@ -29,3 +29,7 @@ jobs:
           cp anatomy-reference/src/leviathan-dynamic-tail.hpp src/
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-hinge-rate-tail-test.cpp -o /tmp/tail-rate
           /tmp/tail-rate
+      - name: Sanitized exact W08 consumer
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-hinge-rate-tail-test.cpp -o /tmp/tail-rate-san
+          /tmp/tail-rate-san
