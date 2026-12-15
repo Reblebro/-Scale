@@ -14,7 +14,7 @@ struct FaceHullLoadsReport {
     unsigned attemptedThrusters{};
     Vec passiveImpulse{},passiveTorqueImpulse{};
     double passiveDissipation{};
-    unsigned passiveStations{};
+    unsigned passiveStations{},skippedPassiveStations{};
     // Gravity/buoyancy are external to the fluid exchange ledger.
     Vec externalImpulse{},externalAngularImpulse{};
     bool accepted{};
@@ -65,14 +65,14 @@ inline bool applyFaceHullLoads(PilotedSub& hull,LocalWater& water,const FaceMask
         const Vec offset=scalevr::rotate(h.rigid.orientation,local);
         if(wet<=0.||h.rigid.body.position.y+offset.y>0.)continue;
         const auto sample=FaceCoupling::sample(w,h.rigid.body.position+offset,solid);
-        if(!sample)return reject(FaceHullFailure::DragStencil);
+        if(!sample){++out.skippedPassiveStations;continue;}
         const Vec relative=h.rigid.pointVelocity(offset)-sample->velocity;
         const double speed=length(relative);
-        if(!std::isfinite(speed))return false;
+        if(!std::isfinite(speed))return reject(FaceHullFailure::InvalidState);
         if(speed<1e-10)continue;
         const double requested=.5*w.density*h.rigid.body.drag*h.rigid.body.area/6.*
             wet*speed*speed*dt;
-        if(!std::isfinite(requested)||requested<0.)return false;
+        if(!std::isfinite(requested)||requested<0.)return reject(FaceHullFailure::InvalidState);
         if(requested==0.)continue;
         const auto exchange=FaceCoupling::point(h.rigid,w,offset,relative*(-1./speed),
             requested,0.,solid);
