@@ -608,55 +608,48 @@ static void generatedWholeDualAudit(){
             const Vec r=geometry.dualVolumeCentroid[a][id]-geometry.waterToWorld;
             continuityWater.velocity[id][a]=.2+.07*r[b1]-.03*r[b2];
         }
-    std::array<Vec,3> boundaryMinus{},boundaryPlus{};
-    std::array<std::array<double,8>,3> weightsMinus{},weightsPlus{};
-    std::array<std::array<int,8>,3> idsMinus{},idsPlus{};
-    bool continuityFound=false;
-    for(double y=-4.5;y<-.5&&!continuityFound;y+=.375)
-        for(double z=-9.5;z<-2.5&&!continuityFound;z+=.375)
-            for(double x=-3.5;x<3.5&&!continuityFound;x+=.375){
-                const Vec candidate{x,y,z};
-                bool supported=true;
-                for(int a=0;a<3&&supported;++a){
-                    const int b1=(a+1)%3;
+    double maxContinuityError=0.;
+    unsigned componentCrossings=0;
+    for(int a=0;a<3;++a){
+        const int b1=(a+1)%3,b2=(a+2)%3;
+        bool found=false;
+        for(int z=2;z<LocalWater::Side-2&&!found;++z)
+            for(int y=2;y<LocalWater::Side-2&&!found;++y)
+                for(int x=2;x<LocalWater::Side-2&&!found;++x){
+                    const Vec candidate=water.origin+
+                        Vec{double(x)+.5,double(y)+.5,double(z)+.5}*water.cellSize;
                     const double q=(candidate[b1]-water.origin[b1])/water.cellSize;
                     const double boundary=std::round(q-.5)+.5;
                     const double delta=1e-6;
-                    boundaryMinus[a]=candidate;
-                    boundaryPlus[a]=candidate;
-                    boundaryMinus[a][b1]=water.origin[b1]+(boundary-delta)*water.cellSize;
-                    boundaryPlus[a][b1]=water.origin[b1]+(boundary+delta)*water.cellSize;
-                    const auto sm=FaceCoupling::sample(continuityWater,boundaryMinus[a],noCellMask,geometry);
-                    const auto sp=FaceCoupling::sample(continuityWater,boundaryPlus[a],noCellMask,geometry);
-                    if(!sm||!sp||!centroidMomentWeights(*sm,geometry,boundaryMinus[a],a,weightsMinus[a])||
-                       !centroidMomentWeights(*sp,geometry,boundaryPlus[a],a,weightsPlus[a])){
-                        supported=false;break;
+                    Vec minus=candidate,plus=candidate;
+                    minus[b1]=water.origin[b1]+(boundary-delta)*water.cellSize;
+                    plus[b1]=water.origin[b1]+(boundary+delta)*water.cellSize;
+                    const auto sm=FaceCoupling::sample(continuityWater,minus,noCellMask,geometry);
+                    const auto sp=FaceCoupling::sample(continuityWater,plus,noCellMask,geometry);
+                    if(!sm||!sp)continue;
+                    std::array<double,8> wm{},wp{};
+                    if(!centroidMomentWeights(*sm,geometry,minus,a,wm)||
+                       !centroidMomentWeights(*sp,geometry,plus,a,wp))continue;
+                    std::array<int,8> idsM{},idsP{};
+                    for(int k=0;k<8;++k){idsM[k]=sm->id[a][k];idsP[k]=sp->id[a][k];}
+                    std::sort(idsM.begin(),idsM.end());std::sort(idsP.begin(),idsP.end());
+                    if(idsM==idsP)continue;
+                    double um=0.,up=0.;
+                    for(int k=0;k<8;++k){
+                        um+=wm[k]*continuityWater.velocity[sm->id[a][k]][a];
+                        up+=wp[k]*continuityWater.velocity[sp->id[a][k]][a];
                     }
-                    for(int k=0;k<8;++k){idsMinus[a][k]=sm->id[a][k];idsPlus[a][k]=sp->id[a][k];}
-                    auto sortedMinus=idsMinus[a],sortedPlus=idsPlus[a];
-                    std::sort(sortedMinus.begin(),sortedMinus.end());
-                    std::sort(sortedPlus.begin(),sortedPlus.end());
-                    if(sortedMinus==sortedPlus)supported=false;
+                    const double expectedM=.2+.07*minus[b1]-.03*minus[b2];
+                    const double expectedP=.2+.07*plus[b1]-.03*plus[b2];
+                    const double errorM=std::abs(um-expectedM),errorP=std::abs(up-expectedP);
+                    maxContinuityError=std::max({maxContinuityError,errorM,errorP});
+                    assert(errorM<1e-8&&errorP<1e-8);
+                    assert(std::abs((up-um)-(expectedP-expectedM))<1e-8);
+                    found=true;++componentCrossings;
                 }
-                if(supported)continuityFound=true;
-            }
-    assert(continuityFound);
-    double maxContinuityError=0.;
-    for(int a=0;a<3;++a){
-        const int b1=(a+1)%3,b2=(a+2)%3;
-        double um=0.,up=0.;
-        for(int k=0;k<8;++k){
-            um+=weightsMinus[a][k]*continuityWater.velocity[idsMinus[a][k]][a];
-            up+=weightsPlus[a][k]*continuityWater.velocity[idsPlus[a][k]][a];
-        }
-        const double expectedMinus=.2+.07*boundaryMinus[a][b1]-.03*boundaryMinus[a][b2];
-        const double expectedPlus=.2+.07*boundaryPlus[a][b1]-.03*boundaryPlus[a][b2];
-        maxContinuityError=std::max(maxContinuityError,std::abs(um-expectedMinus));
-        maxContinuityError=std::max(maxContinuityError,std::abs(up-expectedPlus));
-        assert(std::abs(um-expectedMinus)<1e-8&&std::abs(up-expectedPlus)<1e-8);
-        assert(std::abs((up-um)-(expectedPlus-expectedMinus))<1e-8);
+        assert(found);
     }
-    std::cout<<"LEDGER_MOMENT_CONTINUITY component_boundaries=3"
+    std::cout<<"LEDGER_MOMENT_CONTINUITY component_boundaries="<<componentCrossings
         <<" max_linear_field_error="<<maxContinuityError
         <<" stencil_indices_changed=1 interpolated_field_continuous=1"<<std::endl;
 
