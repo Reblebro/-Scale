@@ -1,0 +1,26 @@
+name: Leviathan Sentinel contact ledger
+on:
+  push:
+    branches: [leviathan/w12-contact-ledger]
+    paths:
+      - 'tests/leviathan-sentinel-contact-ledger.cpp'
+      - '.github/workflows/leviathan-sentinel-contact-ledger.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Independent accepted contact ledger oracle
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-sentinel-contact-ledger.cpp -o /tmp/contact-ledger
+          /tmp/contact-ledger
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-sentinel-contact-ledger.cpp -o /tmp/contact-ledger-san
+          /tmp/contact-ledger-san
