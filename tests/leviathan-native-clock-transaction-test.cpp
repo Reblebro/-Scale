@@ -221,7 +221,7 @@ static void trackingGapDiscardsInterval(){
     assert(primed==Vec{});
     reference.scene.clock.discardElapsed(60'000'000);
     reference.scene.dropped=1;
-    sameScenario(interrupted,reference);
+    sameScenario(interrupted,reference,"tracking gap");
 
     const auto resumedAt=68'333'334;
     const auto a=interrupted.scene.frame(*interrupted.area,interrupted.center,{},palmsAt(resumedAt),
@@ -230,7 +230,7 @@ static void trackingGapDiscardsInterval(){
         resumedAt,true,noFloor,*reference.contact,&reference.world);
     assert(leviathan::finite(a)&&leviathan::finite(b));
     interrupted.center+=a;reference.center+=b;
-    sameScenario(interrupted,reference);
+    sameScenario(interrupted,reference,"tracking gap");
     assert(interrupted.scene.clock.ticks()==1&&interrupted.scene.clock.discardedTicks()==7);
     assert(interrupted.scene.sharedDomainTicks==1&&interrupted.scene.autonomyTicks==1);
     assert(interrupted.scene.dropped==1);
