@@ -1,0 +1,3 @@
+# W07 native shared terrain-water proof
+
+Base: d68089c2dd5f1ab209c29e96968c6f7acc873a7b (Dipper Lab12 candidate). The Quest tracked swimmer currently owns a separate 1.5m periodic patch; this test probes a 27^3 field aligned to the actual 8m x 8m seeded Quest pool. Only fully submerged whole cells admitted by W03's canonical terrain mask receive face DOFs. W07 FaceCoupling supplies equal/opposite tracked-body impulse. W10 stationary pressure and masked transport advances the same field at 120Hz. Terrain is fixed for this first reference; any edit changing occupancy rejects without remap or state loss. This is an integration witness, not cut-cell/free-surface physics or device performance certification.

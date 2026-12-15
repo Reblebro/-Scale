@@ -5,6 +5,7 @@
 #include "vr-world.hpp"
 #include "leviathan-swim-contact.hpp"
 #include "leviathan-native-wet.hpp"
+#include "leviathan-canonical-wet-domain.hpp"
 #include "leviathan-clock.hpp"
 
 namespace leviathan {
@@ -53,8 +54,9 @@ inline Joint3 fitArm(const HumanDimensions& h,size_t i,Vec target,Vec normal){
 // already converted to world axes by the tracked input path. Fixed Step SI.
 // Hydrostatic loads are external in the reduced-order impulse ledger.
 struct TrackedWaterLoads {
-    double work{},wetFraction{};
+    double work{},wetFraction{},hydrostaticWork{};
     Vec hydrostaticImpulse{},hydrostaticTorqueImpulse{};
+    bool accepted{true};
 };
 inline TrackedWaterLoads applyTrackedWaterLoads(RigidSwimBody& b,LocalWater& water,
     const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep,
@@ -103,11 +105,79 @@ inline TrackedWaterLoads applyTrackedWaterLoads(RigidSwimBody& b,LocalWater& wat
         dragImpulse(b.body,water,Step);
         b.body.area=originalArea;
     }
+    const double beforeHydrostatic=b.energy();
     const double hydrostaticDelta=Gravity*(water.density*b.body.volume*wet.fraction/b.body.mass-1.)*Step;
     b.body.velocity.y+=hydrostaticDelta;
     report.hydrostaticImpulse={0,b.body.mass*hydrostaticDelta,0};
     report.hydrostaticTorqueImpulse=wet.torque*Step;
     b.angularMomentum+=report.hydrostaticTorqueImpulse;
+    report.hydrostaticWork=b.energy()-beforeHydrostatic;
+    return report;
+}
+// Same tracked human loads, now coupled to the canonical terrain mask and
+// W07 staggered face exchange. A palm without eight supported face samples
+// receives no impulse; no blocked face is renormalized or treated as water.
+inline TrackedWaterLoads applyTrackedSharedWaterLoads(RigidSwimBody& b,LocalWater& water,
+    const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep,
+    const scalevr::LabWorld& terrain,const FaceMask& solid){
+    TrackedWaterLoads report;
+    for(size_t i=0;i<2;++i)if(hands[i]){
+        const Vec offset=hands[i]->offset;
+        const Vec p=b.body.position+offset;
+        const double edge=std::min({p.x-area.MinX,area.MaxX-p.x,p.z-area.MinZ,area.MaxZ-p.z});
+        const double fraction=std::clamp(edge/.05,0.,1.)*
+            canonicalSectionWet(terrain,area.world(p),.05,area.surface);
+        if(fraction<=0||!FaceCoupling::sample(water,p,solid))continue;
+        double budget=length(sweep[i])>1e-7?Swim3D::Power*Step/2.:0.;
+        auto component=[&](Vec axis,double projectedArea){
+            const auto sample=FaceCoupling::sample(water,p,solid);
+            if(!sample){report.accepted=false;return;}
+            const double speed=dot(b.pointVelocity(offset)+sweep[i]-sample->velocity,axis);
+            const double requested=.5*water.density*1.1*projectedArea*speed*speed*fraction*Step;
+            const auto q=FaceCoupling::point(b,water,offset,axis*(speed>0?-1.:1.),
+                requested,budget,solid);
+            if(!q.accepted){report.accepted=false;return;}
+            budget=std::max(0.,budget-q.work);report.work+=q.work;
+        };
+        const Vec n=unit(hands[i]->normal);
+        Vec t=unit(cross(n,{0,1,0}));if(length(t)<.5)t=unit(cross(n,{1,0,0}));
+        component(n,.018);if(!report.accepted)return report;
+        component(t,.018*.15);if(!report.accepted)return report;
+        component(unit(cross(n,t)),.018*.15);if(!report.accepted)return report;
+    }
+    Immersion wet;
+    for(auto section:HumanVolume){
+        const Vec r=scalevr::rotate(b.orientation,{0,section.y,0});
+        const Vec p=b.body.position+r;
+        if(!area.inside(p))continue;
+        const double displaced=section.fraction*canonicalSectionWet(terrain,area.world(p),section.radius,area.surface);
+        wet.fraction+=displaced;
+        wet.torque+=cross(r,{0,water.density*Gravity*b.body.volume*displaced,0});
+    }
+    wet.fraction=std::clamp(wet.fraction,0.,1.);
+    report.wetFraction=wet.fraction;
+    // Passive torso resistance uses the same mask-aware face sample and
+    // cannot add kinetic energy. Near a cut-cell boundary it is omitted.
+    if(wet.fraction>1e-6){
+        const auto sample=FaceCoupling::sample(water,b.body.position,solid);
+        if(sample){
+            const Vec relative=b.body.velocity-sample->velocity;
+            const double speed=length(relative);
+            if(!std::isfinite(speed)){report.accepted=false;return report;}
+            if(speed>1e-10){
+                const double requested=.5*water.density*b.body.drag*b.body.area*speed*speed*Step;
+                const auto q=FaceCoupling::point(b,water,{},relative*(-1./speed),requested,0.,solid);
+                if(!q.accepted){report.accepted=false;return report;}
+            }
+        }
+    }
+    const double beforeHydrostatic=b.energy();
+    const double hydrostaticDelta=Gravity*(water.density*b.body.volume*wet.fraction/b.body.mass-1.)*Step;
+    b.body.velocity.y+=hydrostaticDelta;
+    report.hydrostaticImpulse={0,b.body.mass*hydrostaticDelta,0};
+    report.hydrostaticTorqueImpulse=wet.torque*Step;
+    b.angularMomentum+=report.hydrostaticTorqueImpulse;
+    report.hydrostaticWork=b.energy()-beforeHydrostatic;
     return report;
 }
 // Native and shared scene call the SAME force-only phase; transaction owner
@@ -128,6 +198,12 @@ inline bool trackedPhysicalTick(Swim3D& swimmer,LocalWater& water,const WaterAre
 struct TrackedSwimmer {
     Swim3D swimmer;
     LocalWater water{1.5,{-9,-15,-15}};
+    // Optional native Quest path: same tracked human, but a fine fixed field
+    // whose free face DOFs are admitted by actual canonical terrain.
+    CanonicalWetDomain sharedDomain;
+    bool sharedTerrainRequired{},sharedTerrainReady{},sharedTerrainInvalid{};
+    unsigned sharedAdmittedCells{},sharedDomainTicks{};
+    double sharedDomainMilliseconds{};
     bool wet=false;
     std::optional<std::int64_t> lastTime;
     TrackedPalms previous{};
@@ -137,6 +213,23 @@ struct TrackedSwimmer {
     static_assert(Step==OceanClock::Dt);
     unsigned ticks{},dropped{},contacts{},terrainTicks{};
     double work{},wetFraction{};
+    bool enableSharedTerrainWater(const scalevr::LabWorld& world,const WaterArea& area){
+        sharedTerrainRequired=true;
+        if(sharedTerrainReady||sharedTerrainInvalid||wet||ticks||clock.ticks())return false;
+        constexpr double h=.30,phase=.15;
+        const double width=LocalWater::Side*h;
+        LocalWater candidate(h,{(area.MinX+area.MaxX-width)*.5,phase-width,
+                                (area.MinZ+area.MaxZ-width)*.5});
+        CanonicalWetDomain domain;
+        const scalevr::WetFootprint footprint{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
+        const auto admission=domain.initialize(world,footprint,candidate,{0,area.surface,0});
+        if(admission.status!=CanonicalWetDomain::Status::Accepted||admission.admitted<300||
+           std::any_of(admission.freeFaces.begin(),admission.freeFaces.end(),[](unsigned n){return n==0;})){
+            sharedTerrainInvalid=true;return false;
+        }
+        water=std::move(candidate);sharedDomain=std::move(domain);
+        sharedAdmittedCells=admission.admitted;sharedTerrainReady=true;return true;
+    }
     void clearSamples(){lastTime.reset();previous={};clock.discardFraction();pendingSweep={};work=0;}
     // Tracking interruptions freeze inertial movement deliberately. Never
     // interpret a reappearing hand or a skipped frame as a stroke.
@@ -159,7 +252,38 @@ struct TrackedSwimmer {
     // Use Lab 4's directional paddle and rotational point-impulse kernel,
     // with measured palm sweep in world axes rather than scripted joint deltas.
     bool tick(const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep,const scalevr::LabWorld* terrain=nullptr){
-        // Trial state keeps a rejected impulse/pose from reaching the live pool.
+        // Native shared-field transaction: palm impulse, body advance,
+        // stationary pressure and masked transport commit as one tick.
+        if(sharedTerrainRequired){
+            if(!sharedTerrainReady||sharedTerrainInvalid||!terrain)return false;
+            auto trial=swimmer;auto field=water;
+            const auto before=sharedDomain.account(field);
+            const Vec p0=before.momentum+trial.rigid.body.momentum();
+            const double e0=before.energy+trial.rigid.energy();
+            auto loads=applyTrackedSharedWaterLoads(trial.rigid,field,area,hands,sweep,*terrain,sharedDomain.excluded());
+            if(!loads.accepted||!trial.rigid.advance(Step))return false;
+            const auto start=std::chrono::steady_clock::now();
+            const auto q=sharedDomain.advance(*terrain,field,Step,1e-6,256,192,1e-8);
+            sharedDomainMilliseconds+=std::chrono::duration<double,std::milli>(
+                std::chrono::steady_clock::now()-start).count();
+            if(q.status==CanonicalWetDomain::Status::GeometryChanged){sharedTerrainInvalid=true;return false;}
+            if(q.status!=CanonicalWetDomain::Status::Accepted||q.advancedSeconds!=Step)return false;
+            const auto after=sharedDomain.account(field);
+            const Vec residual=after.momentum+trial.rigid.body.momentum()-p0-
+                               q.wallImpulse-loads.hydrostaticImpulse;
+            const double momentumScale=std::sqrt(2.*std::max(0.,e0))*
+                                       std::sqrt(before.mass+trial.rigid.body.mass);
+            const double e1=after.energy+trial.rigid.energy();
+            const double energyLimit=e0+loads.work+std::max(0.,loads.hydrostaticWork)+1e-8*std::max(1.,e0);
+            if(!finite(residual)||!std::isfinite(momentumScale)||
+               length(residual)>1e-9*std::max(1.,momentumScale)||
+               !std::isfinite(e1)||e1>energyLimit)return false;
+            swimmer=trial;water=field;work=loads.work;wetFraction=loads.wetFraction;
+            ticks=static_cast<unsigned>(clock.ticks()+1);++terrainTicks;++sharedDomainTicks;
+            fit(hands);return true;
+        }
+        // Original reduced-order sandbox path remains available to non-Quest
+        // callers; the native app explicitly requires the shared terrain field.
         auto trial=swimmer;auto field=water;
         double nextWork{},nextWet{};
         if(!trackedPhysicalTick(trial,field,area,hands,sweep,nextWork,nextWet,terrain))return false;
@@ -174,6 +298,7 @@ struct TrackedSwimmer {
     // each measured interval. No backlog after >50 ms or invalid samples.
     template<class Floor,class Obstacle=NoSwimObstacle>
     Vec frame(const WaterArea& area,Vec center,Orientation yaw,TrackedPalms hands,std::int64_t time,bool enabled,Floor&& floor,Obstacle&& blocked={},const scalevr::LabWorld* terrain=nullptr){
+        if(sharedTerrainRequired&&(!sharedTerrainReady||sharedTerrainInvalid)){suspend();return {};}
         if(!syncRegion(area,center,yaw,enabled,terrain))return {};
         auto& b=swimmer.rigid;
         b.body.position=area.local(center); // include real room-scale translation
@@ -265,6 +390,10 @@ struct TrackedSwimmer {
         // The accepted interval is at most 50ms, hence at most six ticks.
         // A callback may stop at water exit; never retain dropped whole ticks.
         if(timing.rejected){++dropped;clock.discardFraction();pendingSweep={};}
+        // A changed canonical mask invalidates the active field. Clear
+        // tracking history immediately after the rejected callback so the
+        // next frame cannot reuse a pre-edit hand sample as a new stroke.
+        if(sharedTerrainInvalid){suspend();return {};}
         const auto tail=timing.rejected?0:std::min(frameUnits-consumed,clock.fractionUnits());
         for(size_t i=0;i<2;++i)
             pendingSweep[i]+=speed[i]*(Step*double(tail)/OceanClock::UnitsPerTick);
