@@ -1,0 +1,30 @@
+name: Leviathan W06 human wetted panels
+on:
+  push:
+    branches: [leviathan/w6-wetted-human-panels]
+permissions:
+  contents: read
+jobs:
+  geometry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 59d0e46d30f61674ad02ccbfbead2a24b9ff077a
+          path: dipper-reference
+          persist-credentials: false
+      - name: Exact SOQA panel dependencies
+        run: |
+          cp dipper-reference/src/leviathan-water-properties.hpp src/
+          cp dipper-reference/src/leviathan-surface-shear.hpp src/
+          cp dipper-reference/src/leviathan-normal-panels.hpp src/
+      - name: Verify articulated wetted geometry and normal load
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-human-wet-panels-test.cpp -o /tmp/w6-wet
+          /usr/bin/time -v /tmp/w6-wet
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-human-wet-panels-test.cpp -o /tmp/w6-wet-san
+          /tmp/w6-wet-san
