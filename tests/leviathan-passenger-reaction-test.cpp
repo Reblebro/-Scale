@@ -16,7 +16,7 @@ static Outcome replay(int hz){
     OceanClock clock;
     for(int i=1;i<=hz;++i){
         const auto ns=1000000000LL*i/hz-1000000000LL*(i-1)/hz;
-        const auto frame=clock.advance(std::chrono::nanoseconds(ns),[&](auto,double dt){
+        const auto frame=clock.advance(std::chrono::nanoseconds(ns),[&](auto tick,double dt){
             auto h=hull;auto p=person;auto w=field;PilotReport load;
             assert(h.applyForces(w,{.5,.1,0,0,.05,0},load,dt));
             // Shielded, neutrally supported passenger reference. No cabin
@@ -24,6 +24,19 @@ static Outcome replay(int hz){
             const auto beforeP=jointMomentum(h.rigid,p),beforeL=jointAngularMomentum(h.rigid,p);
             const auto e=h.rigid.energy()+p.energy();
             auto r=solvePassengerPoint(h,p,seat,dt);
+            if(!r.accepted){
+                auto x=h.rigid,y=p;
+                const auto gap=length(y.body.position-x.body.position-scalevr::rotate(x.orientation,seat.hullLocal));
+                const auto j=solveAnchor(x,y,{seat.hullLocal,{},0.,0.,seat.maxImpulse},dt,32);
+                const Vec pa=x.body.position+scalevr::rotate(x.orientation,seat.hullLocal);
+                const Vec pb=y.body.position,mid=pa+(pb-pa)*.5;
+                std::cerr.precision(15);
+                std::cerr<<"REJECT tick "<<tick<<" gap "<<gap<<" joint accepted "<<j.accepted
+                    <<" true anchor residual "<<j.velocityResidual<<" midpoint residual "
+                    <<length(y.pointVelocity(mid-y.body.position)-x.pointVelocity(mid-x.body.position))
+                    <<" impulse "<<j.impulseUsed<<" energy "<<j.kineticChange
+                    <<" P "<<length(jointMomentum(x,y)-beforeP)<<" L "<<length(jointAngularMomentum(x,y)-beforeL)<<"\n";
+            }
             assert(r.accepted);
             result.pError=std::max(result.pError,length(jointMomentum(h.rigid,p)-beforeP));
             result.lError=std::max(result.lError,length(jointAngularMomentum(h.rigid,p)-beforeL));
