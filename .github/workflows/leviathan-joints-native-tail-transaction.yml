@@ -1,0 +1,51 @@
+name: Leviathan Joints Native Tail Transaction
+on:
+  push:
+    branches:
+      - leviathan/joints-native-tail-transaction
+    paths:
+      - "src/leviathan-dynamic-tail.hpp"
+      - "src/leviathan-dynamic-autonomy-stage.hpp"
+      - "src/leviathan-quest-swim.hpp"
+      - "src/leviathan-face-coupling.hpp"
+      - "tests/leviathan-dynamic-tail-transaction-test.cpp"
+      - ".github/workflows/leviathan-joints-native-tail-transaction.yml"
+  pull_request:
+    branches:
+      - physics/nexus-native-human-fish-convergence
+    paths:
+      - "src/leviathan-dynamic-tail.hpp"
+      - "src/leviathan-dynamic-autonomy-stage.hpp"
+      - "src/leviathan-quest-swim.hpp"
+      - "src/leviathan-face-coupling.hpp"
+      - "tests/leviathan-dynamic-tail-transaction-test.cpp"
+      - ".github/workflows/leviathan-joints-native-tail-transaction.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-joints:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and run optimized native joint transaction
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror \
+            tests/leviathan-dynamic-tail-transaction-test.cpp \
+            -o /tmp/leviathan-dynamic-tail-transaction
+          /tmp/leviathan-dynamic-tail-transaction
+      - name: Compile and run AddressSanitizer, UBSan and float-cast-overflow
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
+            -fsanitize=address,undefined,float-cast-overflow \
+            -fno-sanitize-recover=all -fno-omit-frame-pointer \
+            tests/leviathan-dynamic-tail-transaction-test.cpp \
+            -o /tmp/leviathan-dynamic-tail-transaction-san
+          /tmp/leviathan-dynamic-tail-transaction-san
