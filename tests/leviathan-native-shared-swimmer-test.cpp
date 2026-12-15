@@ -38,7 +38,7 @@ int main(){
     assert(swimmer.wet&&swimmer.clock.ticks()==120&&swimmer.terrainTicks==120&&
            swimmer.sharedDomainTicks==120&&swimmer.work>0&&swimmer.wetFraction>0);
     assert(center.z<initial.z&&swimmer.sharedDomainMilliseconds>0);
-    assert(swimmer.sharedMomentumResidual<1e-8&&swimmer.sharedLedgerResidual<1e-8);
+    assert(swimmer.sharedMomentumResidual<1e-8&&swimmer.sharedLedgerResidual<1e-8&&swimmer.sharedTotalWork>0);
     const double meanMs=swimmer.sharedDomainMilliseconds/swimmer.sharedDomainTicks;
     assert(meanMs<10.);
     const auto fieldBeforeLoss=swimmer.water.velocity;
