@@ -1,0 +1,35 @@
+name: Leviathan W04 dynamic course MPC
+on:
+  push:
+    branches: [leviathan/w04-dynamic-course-mpc]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  course:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Existing W04 behavior and ownership regressions
+        run: |
+          set -euo pipefail
+          for name in leviathan-behavior-test leviathan-behavior-ownership-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$name.cpp -o /tmp/$name
+            /tmp/$name
+          done
+      - name: Receding-horizon actual dynamic-tail course experiment
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-dynamic-course-mpc-test.cpp -o /tmp/mpc
+          /usr/bin/time -v /tmp/mpc 2>&1 | tee mpc.txt
+      - name: Sanitized course experiment
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-dynamic-course-mpc-test.cpp -o /tmp/mpc-san
+          /tmp/mpc-san
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dynamic-course-mpc
+          path: mpc.txt
