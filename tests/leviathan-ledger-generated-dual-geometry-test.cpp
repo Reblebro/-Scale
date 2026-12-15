@@ -137,6 +137,12 @@ static void positiveSubToleranceDualVolume(){
     const double halfMachineBound=64.*std::numeric_limits<double>::epsilon()*.5*h*h*h;
     assert(expectedCellVolume>machineVolumeBound);
     assert(expectedCellVolume*.5>halfMachineBound);
+    std::cout<<"positive_subtolerance_expected_volume_m3="<<expectedCellVolume
+        <<" measured_volume_m3="<<cell.volume
+        <<" thickness_m="<<thickness
+        <<" vertical_snap_tolerance_m="<<verticalTolerance
+        <<" cell_machine_bound_m3="<<machineVolumeBound
+        <<" half_machine_bound_m3="<<halfMachineBound<<std::endl;
     assert(cell.volume>0.);
     assert(std::abs(cell.volume-expectedCellVolume)<expectedCellVolume*.1);
 
