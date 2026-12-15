@@ -30,12 +30,13 @@ int main(){try{
     // save epoch but cannot change this local field's occupancy. Only pages
     // touched by the wet grid need to invalidate the cached mask.
     const auto beforeDistant=cache.counters();
+    bool distantEditHit=false;
     need(world.edit({18,0,18},-1,{0,0,0}),"unrelated distant terrain edit");
     const auto* distant=cache.get(world,wet,water,{});
-    need(distant&&sameMask(*distant,baseline)&&
+    distantEditHit=distant&&sameMask(*distant,baseline)&&
          cache.counters().rebuilds==beforeDistant.rebuilds&&
-         cache.counters().hits==beforeDistant.hits+1,
-         "distant page edit must preserve local mask cache hit");
+         cache.counters().hits==beforeDistant.hits+1;
+    need(distantEditHit,"distant page edit must preserve local mask cache hit");
 
     // Cache hit is not permission to reuse a different lattice, transform,
     // density, cell mass or wet footprint.
