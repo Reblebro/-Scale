@@ -58,7 +58,7 @@ int main(){
 
     Fragment fragment=makeFragment(Stone);
     fragment.rigid.body.position={0.,-.65,-.5};
-    fragment.rigid.orientation={0.,0.,std::sin(Pi/4.),std::cos(Pi/4.)};
+    fragment.rigid.orientation={0.,0.,std::sin(Pi/8.),std::cos(Pi/8.)};
     const auto support=FaceCoupling::sample(water,fragment.rigid.body.position,solid);
     require(support.has_value(),"partial-wet fragment COM has a complete admitted face stencil");
 
