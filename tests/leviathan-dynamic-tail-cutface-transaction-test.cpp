@@ -120,6 +120,25 @@ static Vec hydrostaticExternalAngularImpulse(const DynamicTail& fish,
 static Vec rigidAngularAboutOrigin(const RigidSwimBody& body){
     return body.angularMomentum+cross(body.body.position,body.body.velocity*body.body.mass);
 }
+template<class Sample>
+static Vec predictedCentroidTorqueResidual(const Sample& sample,Vec point,Vec impulse,
+        const CutFaceGeometry& geometry){
+    Vec result{};
+    for(int a=0;a<3;++a){
+        Vec weightedCentroid{};double sum=0.;
+        for(int k=0;k<8;++k){
+            const double weight=sample.weight[a][k];
+            if(weight==0.)continue;
+            const int id=sample.id[a][k];
+            weightedCentroid+=(geometry.dualVolumeCentroid[a][id]-geometry.waterToWorld)*weight;
+            sum+=weight;
+        }
+        assert(std::abs(sum-1.)<1e-12);
+        Vec axis{};if(a==0)axis.x=1.;else if(a==1)axis.y=1.;else axis.z=1.;
+        result+=cross(point-weightedCentroid,axis)*impulse[a];
+    }
+    return result;
+}
 // Diagnostic wrapper around the production adapter. It attributes the exact
 // dual-centroid angular change to thrust versus passive drag without changing
 // the production impulses, weights, mass model or acceptance decision.
@@ -127,9 +146,14 @@ struct AngularAuditTailLoads {
     behavior::SharedFaceTailLoads delegate;
     const CutFaceGeometry& geometry;
     mutable Vec thrustAngularDelta{},resistAngularDelta{};
+    mutable Vec thrustCentroidPrediction{},resistCentroidPrediction{};
     mutable unsigned thrustCalls{},resistCalls{};
     std::optional<ImpulseReport> thrust(RigidSwimBody& body,LocalWater& water,
         Vec at,Vec direction,double requested,double budget)const{
+        const Vec point=body.body.position+at;
+        const auto sample=FaceCoupling::sample(water,point,delegate.solid,geometry);
+        assert(sample);
+        const Vec oldVelocity=body.body.velocity;
         DualCentroidAudit beforeAudit{},afterAudit{};
         const Vec before=rigidAngularAboutOrigin(body)+
             cutAngularMomentum(water,geometry,&beforeAudit);
@@ -139,10 +163,19 @@ struct AngularAuditTailLoads {
         const Vec after=rigidAngularAboutOrigin(body)+
             cutAngularMomentum(water,geometry,&afterAudit);
         assert(afterAudit.invalid==0);
-        if(result)thrustAngularDelta+=after-before;
+        if(result){
+            const Vec impulse=(body.body.velocity-oldVelocity)*body.body.mass;
+            thrustAngularDelta+=after-before;
+            thrustCentroidPrediction+=predictedCentroidTorqueResidual(
+                *sample,point,impulse,geometry);
+        }
         return result;
     }
     bool resist(RigidSwimBody& body,LocalWater& water,double lengthMetres,double dt)const{
+        const Vec point=body.body.position;
+        const auto sample=FaceCoupling::sample(water,point,delegate.solid,geometry);
+        assert(sample);
+        const Vec oldVelocity=body.body.velocity;
         DualCentroidAudit beforeAudit{},afterAudit{};
         const Vec before=rigidAngularAboutOrigin(body)+
             cutAngularMomentum(water,geometry,&beforeAudit);
@@ -152,7 +185,12 @@ struct AngularAuditTailLoads {
         const Vec after=rigidAngularAboutOrigin(body)+
             cutAngularMomentum(water,geometry,&afterAudit);
         assert(afterAudit.invalid==0);
-        if(accepted)resistAngularDelta+=after-before;
+        if(accepted){
+            const Vec impulse=(body.body.velocity-oldVelocity)*body.body.mass;
+            resistAngularDelta+=after-before;
+            resistCentroidPrediction+=predictedCentroidTorqueResidual(
+                *sample,point,impulse,geometry);
+        }
         return accepted;
     }
 };
@@ -498,6 +536,10 @@ int main(){
         <<" resist_angular_dx_Nms="<<loads.resistAngularDelta.x
         <<" resist_angular_dy_Nms="<<loads.resistAngularDelta.y
         <<" resist_angular_dz_Nms="<<loads.resistAngularDelta.z
+        <<" thrust_centroid_prediction_Nms="<<length(loads.thrustCentroidPrediction)
+        <<" thrust_prediction_error_Nms="<<length(loads.thrustAngularDelta-loads.thrustCentroidPrediction)
+        <<" resist_centroid_prediction_Nms="<<length(loads.resistCentroidPrediction)
+        <<" resist_prediction_error_Nms="<<length(loads.resistAngularDelta-loads.resistCentroidPrediction)
         <<" load_audit_calls="<<loads.thrustCalls<<"/"<<loads.resistCalls
         <<" min_open_dual_volume_m3="<<minOpenDualVolume
         <<" max_dual_centroid_offset_m="<<maxCentroidOffset
