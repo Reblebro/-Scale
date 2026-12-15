@@ -45,6 +45,8 @@ The test fixture confirms:
 - Construction subtraction and shared-face trace continuity.
 - Stale geometry rejection after in-domain edits and reload, unrelated-page cache hits, plus cross-world cache rejection when two worlds have identical epoch counters but different bed heights.
 - W10 sample weights paired with exact variable dual masses.
+- Per-axis dual-volume partition: the sum of all positive-face dual volumes along X, Y, and Z independently equals the same canonical wet volume when the local field contains the complete water region.
+- `zeroVolumeCells()` marks exactly zero-volume cells; partial cells remain distinct and are not promoted to full solids.
 - One-point and two-palm momentum and kinetic-energy accounting.
 - The actual seeded Quest pool contains 89.6459027327 m^3 of water.
 
