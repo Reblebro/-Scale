@@ -172,6 +172,47 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         if(!bounded(out.face[a*2+side],size[(a+1)%3]*size[(a+2)%3]))return {};
     out.valid=true;return out;
 }
+
+// Volume-only companion for dual-cell construction. It deliberately skips
+// all six face traces; callers that need boundary areas must use
+// measureWetBox(). This keeps the repeated half-cell measurements bounded.
+inline WetMeasure measureWetBoxVolume(const LabWorld& world,const WetFootprint& wet,const Box& cell){
+    using namespace wetmeasure;
+    WetMeasure out;
+    if(!finite(cell.lo)||!finite(cell.hi)||!LabWorld::interior(cell.lo)||!LabWorld::interior(cell.hi)||
+       !std::isfinite(wet.minX)||!std::isfinite(wet.maxX)||!std::isfinite(wet.minZ)||!std::isfinite(wet.maxZ)||
+       !std::isfinite(wet.surface)||wet.minX>=wet.maxX||wet.minZ>=wet.maxZ)return out;
+    const Vec size=cell.hi-cell.lo;
+    if(!finite(size)||size.x<=0||size.y<=0||size.z<=0)return out;
+    const double capacity=size.x*size.y*size.z;
+    if(!std::isfinite(capacity)||capacity<=0)return out;
+    const double lx=std::max(cell.lo.x,wet.minX),hx=std::min(cell.hi.x,wet.maxX);
+    const double lz=std::max(cell.lo.z,wet.minZ),hz=std::min(cell.hi.z,wet.maxZ);
+    const double ly=cell.lo.y,hy=std::min(cell.hi.y,wet.surface);
+    if(hx>lx&&hz>lz){
+        const int x0=int(std::floor(lx))+TerrainRadius,x1=int(std::ceil(hx))+TerrainRadius-1;
+        const int z0=int(std::floor(lz))+TerrainRadius,z1=int(std::ceil(hz))+TerrainRadius-1;
+        for(int z=z0;z<=z1;++z)for(int x=x0;x<=x1;++x){
+            const auto roof=world.roof(x,z);
+            if(!roofValid(roof))return {};
+            const double a=std::max(lx,roof.x0),b=std::min(hx,roof.x0+1);
+            const double c=std::max(lz,roof.z0),d=std::min(hz,roof.z0+1);
+            if(hy>ly)out.volume+=roofVolume(roof,a,b,c,d,ly,hy);
+            const int n=world.blocks[z*GridSide+x];
+            if(n<0||n>MaxStack)return {};
+            if(n){
+                const auto box=world.blockBox(x,z);
+                const double area=overlap(a,b,box.lo.x,box.hi.x)*overlap(c,d,box.lo.z,box.hi.z);
+                out.volume-=area*overlap(ly,hy,box.lo.y,box.hi.y);
+            }
+        }
+    }
+    if(!std::isfinite(out.volume)||out.volume < -1e-10*capacity||out.volume>capacity*(1.+1e-10))return {};
+    out.volume=std::clamp(out.volume,0.,capacity);
+    out.valid=true;
+    return out;
+}
+
 struct WetGridGeometry {
     bool valid{};
     std::array<WetMeasure,leviathan::LocalWater::Count> cells{};
