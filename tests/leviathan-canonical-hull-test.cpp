@@ -57,6 +57,27 @@ int main(){
     assert(world.edit({2,0,-4},-1,{10,100,10}));
     auto retry=changed.advance(8333334ns,controls);
     assert(!retry.rejected&&retry.stepped==1&&changed.ledger.contactImpulses>0);
+    // A lower nearby terrain patch is safe: allow it only when every
+    // physical contact point still lies on the supporting canonical bed.
+    auto lowered=fixture(world);
+    assert(world.edit({2,0,-4},-1,{10,100,10}));
+    auto acceptedLower=lowered.advance(8333334ns,controls);
+    assert(!acceptedLower.rejected&&acceptedLower.stepped==1);
+    assert(lowered.last.terrainContact.maxBedDrop>.24&&
+           lowered.last.terrainContact.verifiedContactPoints>=lowered.ledger.contactImpulses&&
+           lowered.ledger.contactImpulses>0);
+    assert(world.edit({2,0,-4},1,{10,100,10}));
+    // Deliberately remove real support under the corner of the hull. An
+    // upper supporting plane alone is insufficient: no virtual impulse.
+    auto pit=fixture(world);
+    assert(world.edit({1,0,-2},-1,{10,100,10}));
+    const auto beforePit=pit;
+    auto rejectedPit=pit.advance(8333334ns,controls);
+    assert(rejectedPit.rejected&&rejectedPit.stepped==0&&pit.lastReject==LivingWaterReject::HullContact);
+    same(pit,beforePit);
+    assert(world.edit({1,0,-2},1,{10,100,10}));
+    std::cout<<"SUPPORT drop_m="<<lowered.last.terrainContact.maxBedDrop
+        <<" real_points="<<lowered.last.terrainContact.verifiedContactPoints<<std::endl;
     // Pressure failure after valid canonical collision rejects the whole
     // transaction, including the mechanically staged anchor reaction.
     auto pressure=fixture(world);
