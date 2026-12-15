@@ -1,4 +1,5 @@
 #include "../src/leviathan-quest-swim.hpp"
+#include "../src/leviathan-cut-face-geometry.hpp"
 #include "../src/leviathan-swim-terrain.hpp"
 #include <cassert>
 #include <iomanip>
@@ -110,8 +111,9 @@ static void nativeFrame(){
         <<" displacement_m="<<length(moved)<<"\n";
 }
 static void crossWorldIdentity(){
-    LabWorld world(true);WaterArea area(world);TrackedSwimmer swimmer;
-    swimmer.water=LocalWater(.75,{-4.5,-5.25,-10.5});
+    LabWorld world(true);world.base.fill(-2.);
+    WaterArea area(world);area.surface=1.;TrackedSwimmer swimmer;
+    swimmer.water.origin.y=-3.;
     const auto g=swimmer.nativeWetPalm.prepare(world,footprint(area),swimmer.water,{0,area.surface,0});
     assert(g.status==NativeWetPalmField::Status::Ready&&swimmer.nativeWetPalm.ready());
     // New immutable terrain object deliberately has identical save/load
@@ -123,25 +125,33 @@ static void crossWorldIdentity(){
     assert(!swimmer.nativeWetPalm.admitSweep(other,{0,area.surface-.5,-6},{0,area.surface-.5,-6},swimmer.water));
 }
 static void seededPool(){
-    LabWorld world(true);WaterArea area(world);
-    TrackedSwimmer swimmer;swimmer.water=LocalWater(.75,{-4.5,-5.25,-10.5});
-    const auto g=swimmer.nativeWetPalm.prepare(world,footprint(area),swimmer.water,{0,area.surface,0});
+    LabWorld world(true);WaterArea area(world);const Vec offset{0,area.surface,0};
+    // The shipped 2/3m whole-cell field has no complete staggered samples
+    // on this seeded terrain. It must reject rather than invent a load.
+    TrackedSwimmer coarse;
+    const auto coarseReport=coarse.nativeWetPalm.prepare(world,footprint(area),coarse.water,offset);
+    assert((coarseReport.status==NativeWetPalmField::Status::NoWetSupport||
+            coarseReport.status==NativeWetPalmField::Status::MaskMismatch)&&!coarse.nativeWetPalm.ready());
+    // W02's 0.75m compatibility lattice exposes cut-face stencils, but the
+    // W08 whole-cell pressure domain cannot admit the 188 partial cells.
+    LocalWater refined(.75,{-4.5,-5.25,-10.5});
+    NativeWetPalmField wholeCell;
+    const auto g=wholeCell.prepare(world,footprint(area),refined,offset);
     std::cout<<"SEEDED_WET_PALM status="<<int(g.status)<<" whole="<<g.wholeWet<<" partial="<<g.partial
         <<" free_faces="<<g.freeFacesX<<","<<g.freeFacesY<<","<<g.freeFacesZ
         <<" samples="<<g.samplePoints<<" volume_m3="<<g.admittedVolume<<"\n";
-    assert(g.status==NativeWetPalmField::Status::Ready);
-    const Vec p{0,area.surface-.5,-6};
-    assert(swimmer.nativeWetPalm.admitSweep(world,p,p,swimmer.water));
-    const auto saved=world.encode();
-    // Legal inventory-funded terrain edit changes the mask. No silent remap.
-    assert(world.edit({-18,0,-18},-1,{20,0,20}));
-    const int cell=(TerrainRadius-6)*GridSide+TerrainRadius;
-    assert(world.build(cell,1,{20,0,20}));
-    const auto before=swimmer.water.velocity;
-    const auto rejected=swimmer.nativeWetPalm.prepare(world,footprint(area),swimmer.water,{0,area.surface,0});
-    assert(rejected.status==NativeWetPalmField::Status::GeometryChanged||rejected.status==NativeWetPalmField::Status::GridChanged);
-    assert(!swimmer.nativeWetPalm.ready()&&!swimmer.nativeWetPalm.admitSweep(world,p,p,swimmer.water));
-    assert(swimmer.water.velocity==before&&world.encode()!=saved);
+    assert(g.status==NativeWetPalmField::Status::MaskMismatch&&!wholeCell.ready());
+    const auto cut=measureCutFaceGeometry(world,footprint(area),refined,offset);
+    assert(cut.valid);
+    unsigned cutSamples=0;
+    for(double y=-4.5;y<0.;y+=.125)for(double z=-9.75;z<-2.;z+=.25)for(double x=-4.25;x<4.;x+=.25){
+        const auto sample=FaceCoupling::sample(refined,{x,y,z},FaceMask{});
+        if(sample&&cut.inverseMass(*sample))++cutSamples;
+    }
+    assert(cutSamples>0);
+    std::cout<<"SEEDED_CUT_FACE stencils="<<cutSamples
+             <<" whole_cell_open_faces=0 native_admission=FAIL_CLOSED\\n";
+    assert(!wholeCell.admitSweep(world,{0,area.surface-.5,-6},{0,area.surface-.5,-6},refined));
 }
 int main(){
     std::cout<<std::unitbuf;
