@@ -48,3 +48,21 @@ LEVIATHAN-D open: no integrated swimmer/creature/hull scene.
 CONTINUUM-A/B open: Lab8 not yet adapted, offscreen physical residency and dynamic save migrations unverified.
 CONVERGENCE open: no independent W12/Dipper final acceptance.
 Next: collect exact CI, integrate compatible body/contact/constraint and shared water sibling with owning workers, independently reproduce. No graphics, stable release, or paid expenditure.
+
+## Integration batch 1: exact frozen parent provenance
+Previous green 4562e31ceeaa9a2e110acd06db35c99f7af3f113, run 49457400921 physics/stereo/ARM64 passed. Candidate assembly uses exact selected blobs and the W05 swept witness inserted into W01's integer-clock test. One cumulative CI; no stable release. Individual CI does not transfer automatically to the assembled tree.
+
+| Lane | Exact source | Verified individual run |
+|---|---|---|
+| W01 midpoint | 0dfd261c46a29dc3f91a7efed1d04719c06d8a34 | 49457721575 |
+| W05 swept | 619005d6b17c495544444fbe9e23957cbb2e376b | 49457358470 |
+| W05 impulse | a4283cc9328d4dd199a3e398b6bdeb8400a13fd2 | 49457615334 |
+| W06 | 8f4faaec0b08c1c351334f39fe3a311cbbf60d05 | 49457542324 |
+| W07 | 76dfc6c45a07a486c84c19aaf94a0a970f41bb01 | 49457560035 |
+| W09 | 182049ce28c519b21b4a7a28ff17398587917e30 | 49457724745 |
+| W11 | 7e0ccb4571ebf72a989321bf448425831b8bdf0d | 49457498696 |
+| W08 | 8bf30978944051844409f5c0682d42c4e8f8d21c | 49457364383 |
+| W08 shared witness | 09d8517703d9210b2c595b427b2b22b7c07f441e | 49457642625 |
+| W12 | ae9a82eb48d5bb21137b8cac06dd961ede4e7897 | 49457500148 |
+
+W01 actual C++ and sanitizer run 49457721575: asymmetric torque-free 10 s rotor worst relative energy drift .47181460901 -> .000120076857204 at 120Hz; .0000186728772967 at 240Hz. Semi-implicit free fall error 0.08175/0.040875m; paired point impulse P=0, L=3.10862446895e-15. W06 run 49457542324 host/stereo/ARM64 passed; recorded pulse-hold mismatch .0584461504666m -> 4.83160178538e-11m. W05 real Quest swept construction callback and independent contact impulse contract integrated. W09 anchor/alignment/stop/actuation present, actual consumer pending. W07 exact pressure predecessor independently reproduced by W12; stricter periodic solver and independent tests now in cumulative tree. W08 and W11 exact headless tail/hull mechanism and shared-water control witness included, not native pilot/creature caller. W02 #79 still separate due overlapping native callsites; W03 #77 support/debris adapter and W04 #75 observed-water intent pending consumer integration; W10 body-field rollback and displacement review and Dipper #80 domain relocation pending. Pose rejection is not a complete coupled rollback; periodic field not ocean/free surface. No shared native swimmer/creature/hull scene yet. Last green rollback 4562e31ceeaa9a2e110acd06db35c99f7af3f113. Independent review and final SOQA pending. No graphics, publication, or paid work.

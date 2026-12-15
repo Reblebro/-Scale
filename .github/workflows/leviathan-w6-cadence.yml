@@ -1,0 +1,112 @@
+name: Leviathan W06 tracked fixed-tick replay
+on:
+  push:
+    branches: [leviathan/w6-clock-tracked-sweep]
+permissions:
+  contents: read
+jobs:
+  cadence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 4562e31ceeaa9a2e110acd06db35c99f7af3f113
+          path: baseline
+          persist-credentials: false
+      - name: Reproduce baseline loss with unchanged witness
+        run: |
+          cp tests/leviathan-tracked-cadence-test.cpp baseline/tests/
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror baseline/tests/leviathan-tracked-cadence-test.cpp -o /tmp/w6-baseline
+          code=0
+          /tmp/w6-baseline comparison || code=$?
+          test "$code" -eq 2
+      - name: Verify repaired production swimmer
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-tracked-cadence-test.cpp -o /tmp/w6-cadence
+          /tmp/w6-cadence
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-quest-swim-test.cpp -o /tmp/w6-swim
+          /tmp/w6-swim
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-clock-test.cpp -o /tmp/w6-clock
+          /tmp/w6-clock
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-swim3d-test.cpp -o /tmp/w6-swim3d
+          /tmp/w6-swim3d
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-stereo-test.cpp -o /tmp/w6-stereo
+          /tmp/w6-stereo
+      - name: Address and undefined behavior checks
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-tracked-cadence-test.cpp -o /tmp/w6-cadence-san
+          /tmp/w6-cadence-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-quest-swim-test.cpp -o /tmp/w6-swim-san
+          /tmp/w6-swim-san
+  apk:
+    needs: [cadence]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-read-only: false
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 ndk;27.2.12479018 cmake;3.22.1'
+      - run: sdkmanager --version && test -d "$ANDROID_HOME/ndk/27.2.12479018"
+      - name: Build native APK from documented CI mirror
+        env:
+          SCALE_QUEST_CI_MIRROR: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if gradle -p quest2 :app:assembleDebug --no-daemon --max-workers=2 > "$RUNNER_TEMP/quest-gradle.log" 2>&1; then
+              cat "$RUNNER_TEMP/quest-gradle.log"
+              exit 0
+            fi
+            cat "$RUNNER_TEMP/quest-gradle.log"
+            if ! grep -Eq 'status code 429|Too Many Requests' "$RUNNER_TEMP/quest-gradle.log" || [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt*45))"
+          done
+          exit 1
+      - name: Verify ARM64 native app and bundled loader
+        run: |
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          p='quest2/app/build/outputs/apk/debug/app-debug.apk'
+          with ZipFile(p) as z:
+              n=z.namelist()
+              for f in ('lib/arm64-v8a/libscale_quest.so','lib/arm64-v8a/libopenxr_loader.so'):
+                  assert f in n, f
+                  b=z.read(f)
+                  assert b[:6]==b'\x7fELF\x02\x01' and b[18:20]==b'\xb7\x00', f
+              assert not any(x.startswith('lib/') and not x.startswith('lib/arm64-v8a/') for x in n)
+              assert b'VR_STREAM resident=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'streaming was not packaged'
+              assert b'async=%u stale=%u urgent=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'async stream metrics were not packaged'
+              assert b'VR_VISIBILITY occluded=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'visibility policy was not packaged'
+              assert b'VR_SWIM wet=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'tracked swim was not packaged'
+              assert b'immersion=%.3f contacts=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'swim contact metrics not packaged'
+              assert b'VR_SWIM pool and John proxy ready' in z.read('lib/arm64-v8a/libscale_quest.so'), 'water and player mesh were not packaged'
+              assert b'VR_ARENA wave=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'arena was not packaged'
+              assert b'VR_TIMING frames=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'timing logger was not packaged'
+              assert b'VR_SAVE background commit' in z.read('lib/arm64-v8a/libscale_quest.so'), 'background save was not packaged'
+              assert b'terrain_dirty_entries=%u terrain_uploads=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'terrain upload counters were not packaged'
+          PY
+          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-W6-Tracked-Cadence.apk
+          sha256sum Scale-Quest2-W6-Tracked-Cadence.apk > SHA256SUMS-QuestLab.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Scale-Quest2-W6-Tracked-Cadence-CI
+          path: |
+            Scale-Quest2-W6-Tracked-Cadence.apk
+            SHA256SUMS-QuestLab.txt
+          if-no-files-found: error

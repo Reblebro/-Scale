@@ -101,6 +101,53 @@ int main(){
     Vec blockCenter=(box.lo+box.hi)*.5;
     assert(swimBlockOverlap(built,blockCenter));
     assert(!swimBlockOverlap(built,blockCenter+Vec{0,3,0}));
+    // Analytic contact position, including thin geometry below the old
+    // 4 cm sample interval and a grazing trajectory.
+    const Box thin{{.020,0,0},{.021,1,1}};
+    const Vec tinyLo{-.001,-.001,-.001},tinyHi{.001,.001,.001};
+    double stop=sweptBoxAxis({0,.5,.5},tinyLo,tinyHi,thin,0,.04);
+    assert(std::abs(stop-.019)<1e-12);
+    assert(sweptBoxAxis({0,1.01,.5},tinyLo,tinyHi,thin,0,.04)==.04);
+    double reverse=sweptBoxAxis({.04,.5,.5},tinyLo,tinyHi,thin,0,0);
+    assert(std::abs(reverse-.022)<1e-12);
+    // Real authoritative saved construction. The swept query must land
+    // within floating-point tolerance of the face and retain tangential speed.
+    const SwimConstructionContact construction{built};
+    Vec startContact{box.lo.x-.27-.333,blockCenter.y,blockCenter.z};
+    assert(!construction(startContact));
+    velocity={6,0,.25};
+    const auto sampled=clipSwimMotion(startContact,startContact+Vec{.6,0,.03},velocity,
+        [&](Vec p){return construction(p);});
+    const double sampledGap=box.lo.x-(sampled.x+.27);
+    assert(sampledGap>.001&&sampledGap<.04);
+    velocity={6,0,.25};
+    auto hit=clipSwimMotion(startContact,startContact+Vec{.6,0,.03},velocity,construction);
+    const double gap=box.lo.x-(hit.x+.27);
+    assert(gap>=-1e-12&&gap<1e-10&&!construction(hit));
+    assert(std::abs(hit.z-startContact.z-.03)<1e-12&&velocity.x==0&&velocity.z==.25);
+    // Repeat resting/tangential contacts without creep through the face.
+    for(int i=0;i<1000;++i){
+        velocity={1,0,0};hit=clipSwimMotion(hit,hit+Vec{.005,0,0},velocity,construction);
+        assert(!construction(hit)&&velocity.x==0);
+    }
+    assert(std::abs(box.lo.x-hit.x-.27)<1e-10);
+    // Physical head already overlapping does not cause artificial translation.
+    velocity={1,0,0};
+    assert(clipSwimMotion(blockCenter,blockCenter+Vec{1,0,0},velocity,construction)==blockCenter);
+    assert(length(velocity)==0);
+    // Render geometry can be absent: occupancy is still authoritative.
+    assert(built.terrain.empty()&&construction(blockCenter));
+    // The actual TrackedSwimmer::frame consumer, not only the direct query.
+    WaterArea builtWater(built);TrackedSwimmer actual;
+    Vec actualPos{box.lo.x-.27-.02,blockCenter.y,blockCenter.z};
+    assert(builtWater.immersed(actualPos,false)&&!construction(actualPos));
+    actual.frame(builtWater,actualPos,{},hands(-.25),0,true,noFloor,construction);
+    actual.swimmer.rigid.body.velocity={1,0,0};
+    for(int i=1;i<=12;++i)
+        actualPos+=actual.frame(builtWater,actualPos,{},hands(-.25),std::int64_t(i)*1000000000/120,true,noFloor,construction);
+    assert(actual.contacts>0&&!construction(actualPos));
+    assert(std::abs(actualPos.x-(box.lo.x-.27))<1e-10);
+    std::cout<<"PASS swept construction contact; sampled gap "<<sampledGap<<" m; exact gap "<<gap<<" m; 1000 repeated resting contacts; actual tracked frame contact\n";
     // Actual frame path with an obstacle: constrain artificial movement
     // without affecting tracking origin or rotating the headset.
     TrackedSwimmer contact;Vec pos{0,area.surface-1.1,-6};

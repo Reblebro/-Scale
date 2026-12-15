@@ -53,10 +53,12 @@ struct TrackedSwimmer {
     std::optional<std::int64_t> lastTime;
     TrackedPalms previous{};
     OceanClock clock;
+    // Measured capped palm displacement awaiting the next complete tick.
+    std::array<Vec,2> pendingSweep{};
     static_assert(Step==OceanClock::Dt);
     unsigned ticks{},dropped{},contacts{};
     double work{},wetFraction{};
-    void clearSamples(){lastTime.reset();previous={};clock.discardFraction();work=0;}
+    void clearSamples(){lastTime.reset();previous={};clock.discardFraction();pendingSweep={};work=0;}
     // Tracking interruptions freeze inertial movement deliberately. Never
     // interpret a reappearing hand or a skipped frame as a stroke.
     void suspend(){clearSamples();swimmer.rigid.body.velocity={};swimmer.rigid.angularMomentum={};}
@@ -150,18 +152,28 @@ struct TrackedSwimmer {
             speed[i]=capped(speed[i],3.5);
         }
         const auto first=OceanClock::UnitsPerTick-clock.fractionUnits();
-        std::uint64_t count=0;
+        const auto frameUnits=elapsed*OceanClock::Rate;
+        std::uint64_t count=0,consumed=0;
         clock.advance(std::chrono::nanoseconds(elapsed),[&](std::uint64_t,double){
-            const double f=std::clamp(double(first+count*OceanClock::UnitsPerTick)/
-                double(elapsed*OceanClock::Rate),0.,1.);
+            const auto endpoint=first+count*OceanClock::UnitsPerTick;
+            const double f=std::clamp(double(endpoint)/double(frameUnits),0.,1.);
             TrackedPalms sample;
             for(size_t i=0;i<2;++i){
                 auto a=*previous[i],c=*hands[i];Vec normal=unit(a.normal*(1-f)+c.normal*f);
                 if(length(normal)<.5)normal=c.normal;
                 sample[i]=TrackedPalm{a.offset*(1-f)+c.offset*f,normal,a.trackingPosition*(1-f)+c.trackingPosition*f};
             }
+            // Integer clock endpoints partition this frame's measured motion.
+            // Use the tick-mean sweep; do not solve sub-tick fluid motion.
+            const auto units=endpoint-consumed;
+            std::array<Vec,2> sweep{};
+            for(size_t i=0;i<2;++i){
+                pendingSweep[i]+=speed[i]*(Step*double(units)/OceanClock::UnitsPerTick);
+                sweep[i]=pendingSweep[i]/Step;
+            }
+            consumed=endpoint;pendingSweep={};
             const Vec before=b.body.position;
-            tick(area,sample,speed);
+            tick(area,sample,sweep);
             const Vec desired=b.body.position;
             b.body.position=area.local(clipSwimMotion(area.world(before),area.world(desired),b.body.velocity,blocked));
             if(length(b.body.position-desired)>1e-7)++contacts;
@@ -183,6 +195,11 @@ struct TrackedSwimmer {
             ++count;
             return area.immersed(area.world(b.body.position),true);
         });
+        // The accepted interval is at most 50ms, hence at most six ticks.
+        // A callback may stop at water exit; never retain dropped whole ticks.
+        const auto tail=std::min(frameUnits-consumed,clock.fractionUnits());
+        for(size_t i=0;i<2;++i)
+            pendingSweep[i]+=speed[i]*(Step*double(tail)/OceanClock::UnitsPerTick);
         previous=hands;lastTime=time;
         Vec delta=area.world(b.body.position)-center;
         if(!finite(delta)){suspend();return {};}

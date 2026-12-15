@@ -106,6 +106,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Convergence physical bodies, contacts, constraints and shared water
+        run: |
+          set -euo pipefail
+          for t in leviathan-rigid-reference-test leviathan-contact-impulse-test leviathan-joint-test leviathan-bounded-water-test leviathan-tracked-cadence-test leviathan-point-tail-test leviathan-piloted-sub-test leviathan-w8-shared-water-test leviathan-sentinel-oracle leviathan-sentinel-bounded; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t
+            /tmp/$t
+          done
+          /tmp/leviathan-sentinel-oracle --strict-pressure-cap
+      - name: Shared body and water sanitizer
+        run: |
+          set -euo pipefail
+          for t in leviathan-rigid-reference-test leviathan-w8-shared-water-test; do
+            c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/$t.cpp -o /tmp/$t-san
+            /tmp/$t-san
+          done
       - name: Deterministic hydrodynamics regressions
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-physics-test.cpp -o /tmp/leviathan && /tmp/leviathan
       - name: Address and undefined behavior checks
