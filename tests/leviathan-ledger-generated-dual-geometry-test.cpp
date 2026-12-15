@@ -598,16 +598,6 @@ static void generatedWholeDualAudit(){
         <<" predicted_energy_change_J="<<predictedEnergyChange
         <<" unsupported_rejected=1 no_partial_mutation=1"<<std::endl;
 
-    // Cross each component's transverse interpolation-cell boundary with a
-    // linear centroid-space velocity field. A moment-preserving stencil must
-    // reproduce the same analytic value on both sides despite index changes.
-    LocalWater continuityWater=water;
-    for(int id=0;id<LocalWater::Count;++id)for(int a=0;a<3;++a)
-        if(geometry.faceOpen(a,id)){
-            const int b1=(a+1)%3,b2=(a+2)%3;
-            const Vec r=geometry.dualVolumeCentroid[a][id]-geometry.waterToWorld;
-            continuityWater.velocity[id][a]=.2+.07*r[b1]-.03*r[b2];
-        }
     // Full-cell control: cross one transverse interpolation boundary for
     // each component and verify that the centroid-moment sample reproduces a
     // linear field continuously on both sides.
