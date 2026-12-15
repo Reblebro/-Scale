@@ -43,10 +43,13 @@ inline ShearReport applySurfaceShear(RigidSwimBody& body,LocalWater& water,
            sample->inverseMass<=0)return {};
         const Vec relative=trialBody.pointVelocity(s.offset)-sample->velocity;
         if(!finite(relative))return {};
-        const Vec tangent=relative-n*dot(relative,n);
+        // Cross-product projection avoids subtracting nearly equal vectors
+        // when slip is almost entirely normal to the surface.
+        const Vec tangent=cross(n,cross(relative,n));
         const double speed=length(tangent);
-        if(!std::isfinite(speed))return {};
-        if(speed<=1e-12)continue;
+        const double relativeSpeed=length(relative);
+        if(!std::isfinite(speed)||!std::isfinite(relativeSpeed))return {};
+        if(speed<=std::max(1e-12,64.*std::numeric_limits<double>::epsilon()*relativeSpeed))continue;
         const Vec direction=tangent*(-1./speed);
         const Vec lever=cross(s.offset,direction);
         const double inverse=1./trialBody.body.mass+sample->inverseMass+
