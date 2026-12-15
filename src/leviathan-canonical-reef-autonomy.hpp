@@ -4,6 +4,13 @@
 #include "leviathan-dynamic-autonomy-stage.hpp"
 
 namespace leviathan::behavior {
+struct CanonicalReefAutonomyState {
+    Memory memory{96.};
+    Request lastRequest{};
+    std::uint64_t acceptedTicks{},rejectedTicks{};
+    unsigned deferredTurns{};
+    double reservedWork{},refundedWork{},actualWork{};
+};
 // The dynamic-tail turning actuator is deliberately not guessed here.
 // Straight courses use the existing gait; a requested turn is safely deferred
 // with its energy reservation refunded until W08 course control is qualified.
