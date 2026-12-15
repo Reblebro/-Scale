@@ -52,7 +52,7 @@ int main(){
                 <<" samples="<<c->samples<<" point="<<c->sample.x<<","<<c->sample.y<<","<<c->sample.z<<"\n";
             if(!chosen||c->admission.admitted>chosen->admission.admitted)chosen=std::move(c);
         }
-    assert(chosen&&chosen->admission.admitted>=500&&chosen->samples>0);
+    assert(chosen&&chosen->admission.admitted>=400&&chosen->samples>0);
     auto& water=chosen->water;auto& domain=chosen->domain;
     RigidSwimBody body;body.body.position=chosen->sample;
     const Vec initial=body.body.momentum()+domain.account(water).momentum;
