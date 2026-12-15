@@ -42,8 +42,14 @@ inline bool clip(Polygon& poly,Vec normal,double bound){
 }
 struct Bin {double area{};Vec first{},normal{};};
 }
+struct IgnoreHumanWetFacet {
+    void operator()(size_t,Vec,Vec,double) const noexcept {}
+};
+// Optional read-only facet observer: bone/octant bin, body-local centroid, outward
+// body-local unit normal, clipped facet area. No additional traversal.
+template<class Observe=IgnoreHumanWetFacet>
 inline std::optional<HumanWetPanels> humanWetPanels(const HumanMesh& mesh,
-    const Swim3D& human,const WaterArea& area){
+    const Swim3D& human,const WaterArea& area,Observe observe={}){
     using namespace human_panel_detail;
     if(!human.rigid.valid()||!std::isfinite(area.surface)||
        mesh.indices.size()%3!=0||mesh.indices.size()>100000)return {};
@@ -84,6 +90,7 @@ inline std::optional<HumanWetPanels> humanWetPanels(const HumanMesh& mesh,
             if(!std::isfinite(wet))return {};
             if(wet<=1e-15)continue;
             const Vec center=inverseRotate(human.rigid.orientation,(a+b+c)/3.-human.rigid.body.position);
+            observe(8*bone+octant,center,n,wet);
             bin.area+=wet;bin.first+=center*wet;bin.normal+=n*wet;
             out.wetArea+=wet;out.wetAreaVector+=n*wet;
             out.projectedAxisArea+=Vec{std::max(0.,n.x),std::max(0.,n.y),std::max(0.,n.z)}*wet;
