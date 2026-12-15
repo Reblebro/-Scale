@@ -120,8 +120,54 @@ static Outcome wall(unsigned rate,double current){
     }else assert(out.fluidImpulse==0&&out.contacts==0&&length(out.wallReaction)==0);
     return out;
 }
+// Instantaneous oblique impact against a plane. Friction acts at the
+// physical sphere surface and can spin the child. The parent receives only
+// the existing joint impulses. No integration or pose correction during rows.
+static double obliqueImpact(double friction){
+    auto a=segment(2,{-1.5,0,0},{2,1,0});
+    auto b=segment(1,{-.5,0,0},{2,1,0});
+    const Vec p0=jointMomentum(a,b),l0=jointAngularMomentum(a,b);
+    const double e0=a.energy()+b.energy();
+    const Vec point{0,0,0},normal{1,0,0};
+    Vec reaction{};
+    double normalTotal=0,tangentTotal=0;
+    for(int i=0;i<64;++i){
+        const auto link=solveAnchor(a,b,pin,Step,1);
+        const auto align=solveHingeAlignment(a,b,HingeAlignment{},Step,1);
+        const auto stop=solveHingeStop(a,b,HingeStop{});
+        const auto hit=solveContact(b,nullptr,ContactPoint{point,normal,0,friction,0});
+        assert(link.accepted&&align.accepted&&stop.accepted&&hit.accepted);
+        assert(link.kineticChange<=1e-10&&align.kineticChange<=1e-10&&
+               stop.kineticChange<=1e-10&&hit.kineticChange<=1e-10);
+        reaction+=hit.anchorReaction;
+        normalTotal+=hit.normalImpulse;tangentTotal+=length(hit.tangentImpulse);
+    }
+    Vec va=a.pointVelocity({.5,0,0}),vb=b.pointVelocity({-.5,0,0});
+    const Vec contactV=b.pointVelocity(point-b.body.position);
+    const double pe=length(jointMomentum(a,b)+reaction-p0);
+    const double le=length(jointAngularMomentum(a,b)+cross(point,reaction)-l0);
+    const double e=a.energy()+b.energy(),residual=length(vb-va);
+    std::cout<<"oblique mu="<<friction<<" normal_impulse_Ns="<<normalTotal
+             <<" tangent_impulse_Ns="<<tangentTotal<<" contact_normal_m_s="<<contactV.x
+             <<" contact_slip_m_s="<<contactV.y<<" child_spin_rad_s="<<b.omega().z
+             <<" joint_residual_m_s="<<residual<<" P_error="<<pe<<" L_error="<<le
+             <<" energy_J="<<e<<'\n';
+    assert(pe<1e-10&&le<1e-10&&e<=e0+1e-10);
+    assert(residual<1e-8&&std::abs(contactV.x)<1e-8&&std::abs(normalTotal-6)<1e-8);
+    assert(tangentTotal<=friction*normalTotal+1e-10);
+    if(friction==0){
+        assert(std::abs(contactV.y-1)<1e-9&&std::abs(b.omega().z)<1e-9);
+    }else{
+        assert(std::abs(contactV.y)<1e-7&&std::abs(b.omega().z)>.1&&tangentTotal>0);
+    }
+    assert(a.advance(Step)&&b.advance(Step));
+    return e;
+}
+
 int main(){
     std::cout<<std::setprecision(12);
+    const double smooth=obliqueImpact(0),rough=obliqueImpact(.5);
+    assert(rough<smooth);
     const double one=collision(1),many=collision(32);
     assert(one>1&&many<1e-8);
     const auto off=wall(72,0),a=wall(72,1.5),b=wall(90,1.5),c=wall(120,1.5);
