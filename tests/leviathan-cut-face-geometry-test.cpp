@@ -160,7 +160,7 @@ static void seededQuestPool(){
             const Vec r{.05,.05,.05};
             const auto clearance=wetClearance(world,wet,{wp-r,wp+r});
             if(palmImmersion(p,-4,4,-10,-2)>0.&&clearance.valid&&clearance.insideFootprint&&
-               clearance.aboveBed&&clearance.clearConstruction){
+               contact.admitPalm(wp)){
                 ++clearPalmStencils;if(!firstClearPalm)firstClearPalm=p;
             }
         }
