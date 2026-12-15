@@ -15,8 +15,6 @@ int main(){
     const int x=TerrainRadius,z=TerrainRadius-6;
     world.blocks[z*GridSide+x]=2;
     WaterArea area(world);area.surface=1.;const SwimTerrainContact contact{world};
-    const Vec center{-.45,-1.15,-6};
-    assert(area.immersed(center,false)&&!contact(center));
     const auto initial=hands();
     assert(!contact.admitPalm({-1,-1.99,-6}));
     assert(contact.admitPalm({-1,-1.90,-6}));
@@ -39,8 +37,8 @@ int main(){
         if(!guarded.nativeWetPalm.admitSweep(world,left,left,guarded.water))continue;
         center=candidate;found=true;
     }
-    assert(found);
-    const Vec left=center+boundedPalm(*initial[0],{},0).offset;
+    assert(found&&area.immersed(center,false)&&!contact(center));
+    const Vec left+boundedPalm(*initial[0],{},0).offset;
     const Vec right=center+boundedPalm(*initial[1],{},1).offset;
     const auto box=world.blockBox(x,z);
     assert(!contact.admitPalm({box.lo.x-.025,right.y,right.z}));
