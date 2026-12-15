@@ -1,7 +1,7 @@
 name: Leviathan W7 staggered sampling and body coupling
 on:
   push:
-    branches: [leviathan/w7-face-coupling]
+    branches: [leviathan/w7-face-unification]
 permissions:
   contents: read
 jobs:
@@ -13,15 +13,19 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Recover exact W10 canonical primitive
+        run: |
+          mkdir -p /tmp/w10
+          git show ed159cb2baaaeca1d4641c18b87ee0094904c78c:src/leviathan-face-exchange.hpp > /tmp/w10/leviathan-face-exchange.hpp
       - name: Native coupling and independent Sentinel face oracle
         run: |
-          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-face-coupling-test.cpp -o /tmp/coupling
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -I/tmp/w10 tests/leviathan-face-coupling-test.cpp -o /tmp/coupling
           /usr/bin/time -f 'whole_process_peak_rss_kib=%M' /tmp/coupling
           git show efc432315df55355b2bdec7c1701e85b14700723:tests/leviathan-sentinel-face-sample.cpp > tests/w7-independent-face-oracle.cpp
           sed -i 's@#include "../src/leviathan-face-handoff.hpp"@#include "../src/leviathan-face-coupling.hpp"@;s/auto sample=w.sample(p)/auto sample=FaceCoupling::sample(w,p)/' tests/w7-independent-face-oracle.cpp
-          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/w7-independent-face-oracle.cpp -o /tmp/oracle
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -I/tmp/w10 tests/w7-independent-face-oracle.cpp -o /tmp/oracle
           /tmp/oracle --require-staggered
       - name: Sanitizers
         run: |
-          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-face-coupling-test.cpp -o /tmp/coupling-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer -Isrc -I/tmp/w10 tests/leviathan-face-coupling-test.cpp -o /tmp/coupling-san
           /tmp/coupling-san
