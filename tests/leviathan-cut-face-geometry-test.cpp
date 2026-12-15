@@ -315,10 +315,10 @@ static void thinDualVolumeCentroid(){
     // A unit-slope V valley has depth epsilon at x=0 and rises above
     // the free surface one epsilon away on either side.
     for(int z=0;z<GridStride;++z)for(int x=0;x<GridStride;++x)
-        world.base[z*GridStride+x]=std::abs(double(x-TerrainRadius))-epsilon;
-    const WetFootprint wet{-2,2,-2,2,0.};
+        world.base[z*GridStride+x]=7.25+std::abs(double(x-TerrainRadius))-epsilon;
+    const WetFootprint wet{-2,2,-2,2,7.25};
     LocalWater water(1.,{-1.25,-.625,-.75});
-    const Vec offset{.25,.125,-.25};
+    const Vec offset{.25,7.375,-.25};
     const auto geometry=measureCutFaceGeometry(world,wet,water,offset);
     assert(geometry.valid&&geometry.matches(world,wet,water,offset));
 
@@ -350,7 +350,7 @@ static void thinDualVolumeCentroid(){
     assert(std::isfinite(actualCentroid.x)&&std::isfinite(actualCentroid.y)&&
            std::isfinite(actualCentroid.z));
     assert(length(actualCentroid-expectedCentroid)<1e-9);
-    assert(length(expectedCentroid-Vec{0.,-epsilon/3.,-.5})<1e-9);
+    assert(length(expectedCentroid-Vec{0.,7.25-epsilon/3.,-.5})<1e-9);
     std::cout<<"thin_dual_volume_m3="<<volume<<" volume_tolerance_m3="<<volumeTolerance
         <<" aperture_m2="<<area<<" centroid="<<actualCentroid.x<<","
         <<actualCentroid.y<<","<<actualCentroid.z<<" face_open=1"<<std::endl;

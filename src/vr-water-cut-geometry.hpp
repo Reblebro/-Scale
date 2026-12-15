@@ -60,14 +60,22 @@ inline DepthIntegral depth(Polygon p,double y,bool includeMoment=true){
         const Vec a=p.p[0],b=p.p[i],c=p.p[i+1];
         const double area=.5*std::abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x));
         const double da=y-a.y,db=y-b.y,dc=y-c.y,sum=da+db+dc;
+        const double volume=area*sum/3.;
         out.area+=area;
-        out.volume+=area*sum/3.;
+        out.volume+=volume;
         if(includeMoment){
-            out.volumeMoment.x+=area/12.*((a.x+b.x+c.x)*sum+a.x*da+b.x*db+c.x*dc);
-            out.volumeMoment.z+=area/12.*((a.z+b.z+c.z)*sum+a.z*da+b.z*db+c.z*dc);
-            const double bedSquare=area/6.*(a.y*a.y+b.y*b.y+c.y*c.y+
-                a.y*b.y+b.y*c.y+c.y*a.y);
-            out.volumeMoment.y+=.5*(area*y*y-bedSquare);
+            // Accumulate horizontal moments relative to each clipped triangle
+            // instead of subtracting nearly equal world-coordinate terms.
+            const double xReference=(a.x+b.x+c.x)/3.;
+            const double zReference=(a.z+b.z+c.z)/3.;
+            out.volumeMoment.x+=xReference*volume+
+                area/12.*((a.x-xReference)*da+(b.x-xReference)*db+(c.x-xReference)*dc);
+            out.volumeMoment.z+=zReference*volume+
+                area/12.*((a.z-zReference)*da+(b.z-zReference)*db+(c.z-zReference)*dc);
+            // Integral_y = y*depth - depth^2/2. This avoids subtracting
+            // area*y^2 and the nearly equal bed-square term for thin water.
+            const double depthSquare=da*da+db*db+dc*dc+da*db+db*dc+dc*da;
+            out.volumeMoment.y+=y*volume-area/12.*depthSquare;
         }
     }
     return out;
