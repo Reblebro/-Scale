@@ -141,4 +141,87 @@ static void boundary(){
     }
     assert(false&&"expected original finite-domain rejection");
 }
-int main(){analytic();boundary();}
+// Finite geometry-only initialization search: no scene mutation, no
+// collider or fluid solver substitution. A candidate must satisfy the
+// declared AABBs, pairwise clearance, current footprint and field halo.
+struct PlacementCandidate {Vec center;Box padded;double cost;};
+static bool disjoint(const Box& a,const Box& b){
+    for(int i=0;i<3;++i)if(a.hi[i]<b.lo[i]||b.hi[i]<a.lo[i])return true;
+    return false;
+}
+static bool layout(const LabWorld& world,const WaterArea& area,const LivingWaterScene& scene,const char* label){
+    constexpr double margin=.02; // diagnostic clearance, not material tuning
+    constexpr unsigned cap=250000;
+    const WetFootprint wet{WaterArea::MinX,WaterArea::MaxX,WaterArea::MinZ,WaterArea::MaxZ,area.surface};
+    const auto& a=scene.animal;
+    const double r=std::max({.5*a.species.length,a.species.tailLever,a.rigid.body.radius()});
+    const std::array<Box,3> offsets{{
+        {scene.hull.halfExtent*(-1.),scene.hull.halfExtent},
+        {SwimLower,SwimUpper},
+        {{-r,-r,-r},{r,r,r}}
+    }};
+    const std::array<Vec,3> original{area.world(scene.hull.rigid.body.position),area.world(scene.human.rigid.body.position),area.world(a.rigid.body.position)};
+    std::array<std::vector<PlacementCandidate>,3> candidates;
+    for(int i=0;i<3;++i){
+        for(int zi=0;zi<=32;++zi)for(int xi=0;xi<=32;++xi){
+            Vec center{wet.minX+.25*xi,0,wet.minZ+.25*zi};
+            const auto band=wetPlacementBand(world,wet,center,offsets[i],margin);
+            if(!band.available)continue;
+            center.y=(band.minY+band.maxY)*.5;
+            const Vec pad{margin,margin,margin};
+            const Box box{center+offsets[i].lo-pad,center+offsets[i].hi+pad};
+            if(!wetClearance(world,wet,box).clear())continue;
+            const Vec shift{0,area.surface,0};
+            const WaterInterestBounds request{box.lo-shift,box.hi-shift};
+            if(planWaterInterest(scene.water,std::span<const WaterInterestBounds>(&request,1)).status!=WaterInterestStatus::Ready)continue;
+            const Vec d=center-original[i];
+            candidates[i].push_back({center,box,dot(d,d)});
+        }
+        std::stable_sort(candidates[i].begin(),candidates[i].end(),[](const auto& x,const auto& y){return x.cost<y.cost;});
+    }
+    unsigned checked=0;
+    std::array<PlacementCandidate,3> chosen{};
+    bool found=false,capped=false;
+    for(const auto& hull:candidates[0]){
+        for(const auto& human:candidates[1]){
+            if(!disjoint(hull.padded,human.padded))continue;
+            for(const auto& fish:candidates[2]){
+                if(checked>=cap){capped=true;break;}
+                ++checked;
+                if(!disjoint(fish.padded,hull.padded)||!disjoint(fish.padded,human.padded))continue;
+                chosen={hull,human,fish};found=true;break;
+            }
+            if(found||capped)break;
+        }
+        if(found||capped)break;
+    }
+    std::cout<<std::setprecision(12)<<"LAYOUT "<<label<<" hull_candidates="<<candidates[0].size()
+        <<" human_candidates="<<candidates[1].size()<<" fish_candidates="<<candidates[2].size()
+        <<" triples_checked="<<checked<<" capped="<<capped<<" found="<<found<<"\n";
+    if(found){
+        const std::array<const char*,3> names{"hull","human","fish"};
+        std::array<WaterInterestBounds,3> interests;
+        const Vec shift{0,area.surface,0};
+        for(int i=0;i<3;++i){
+            const auto& p=chosen[i];
+            const auto clearance=wetClearance(world,wet,p.padded);assert(clearance.clear());
+            interests[i]={p.padded.lo-shift,p.padded.hi-shift};
+            std::cout<<"LAYOUT_BODY "<<label<<" "<<names[i]<<" local_xyz="<<p.center.x<<","<<p.center.y-area.surface<<","<<p.center.z
+                <<" padded_bed_clearance_m="<<clearance.bedClearance<<" padded_surface_clearance_m="<<clearance.surfaceClearance<<"\n";
+        }
+        assert(planWaterInterest(scene.water,interests).status==WaterInterestStatus::Ready);
+    }
+    return found;
+}
+static void placementSearch(){
+    LabWorld world(true);const WaterArea area(world);const LivingWaterScene scene(area);
+    const auto saved=world.encode();
+    const auto original=scene.water.velocity;
+    LabWorld flat(true);flat.base.fill(area.surface-3.);
+    assert(layout(flat,area,scene,"analytic"));
+    // The seeded pool may or may not have sufficient space. Record the
+    // actual result rather than changing the scene to manufacture a pass.
+    (void)layout(world,area,scene,"seeded");
+    assert(world.encode()==saved&&scene.water.velocity==original);
+}
+int main(){analytic();boundary();placementSearch();}
