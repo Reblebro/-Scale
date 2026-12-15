@@ -267,6 +267,7 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
     const bool ownsFreeSurface=includeFaces&&includeFreeSurface&&
         wet.surface>ly+verticalTolerance&&wet.surface<=cell.hi.y+verticalTolerance;
     double freeSurfaceXMoment=0.,freeSurfaceZMoment=0.;
+    double unoccludedVolume=0.,removedVolume=0.;
     // Even a zero-volume neighbor has the same geometric trace on a
     // shared footprint/surface boundary. BC ownership is separate.
     if(hx>lx&&hz>lz){
@@ -279,6 +280,7 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         if(hy>ly){
             const auto wetVolume=roofVolume(roof,a,b,c,d,ly,hy,includeVolumeMoment);
             out.volume+=wetVolume.volume;
+            unoccludedVolume+=wetVolume.volume;
             if(includeVolumeMoment)out.volumeMoment+=wetVolume.firstMoment;
         }
         if(ownsFreeSurface){
@@ -306,6 +308,7 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
             const double by0=std::max(ly,box.lo.y),by1=std::min(hy,box.hi.y);
             const double removed=area*overlap(ly,hy,box.lo.y,box.hi.y);
             out.volume-=removed;
+            removedVolume+=removed;
             if(includeVolumeMoment&&removed>0.)
                 out.volumeMoment+=Vec{(bx0+bx1)*.5,(by0+by1)*.5,(bz0+bz1)*.5}*(-removed);
             if(ownsFreeSurface&&area>0.&&waterlineOccludesBlock(wet.surface,box.lo.y,box.hi.y)){
@@ -337,6 +340,18 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         if(!patch)return {};
         out.face[axis*2+side]=patch->area;
         out.faceMoment[axis*2+side]=patch->firstMoment;
+    }
+    // A fully construction-occluded box can leave a tiny positive residual
+    // after subtracting two nearly equal volumes. Snap only residuals below
+    // the subtraction's own floating-point error bound; do not impose a
+    // minimum volume on unoccluded cut cells.
+    if(removedVolume>0.&&std::isfinite(unoccludedVolume)&&std::isfinite(removedVolume)){
+        const double cancellationTolerance=32.*std::numeric_limits<double>::epsilon()*
+            std::max(unoccludedVolume,removedVolume);
+        if(std::abs(out.volume)<=cancellationTolerance){
+            out.volume=0.;
+            if(includeVolumeMoment)out.volumeMoment={};
+        }
     }
     const auto bounded=[](double& value,double max){
         if(!std::isfinite(value)||!std::isfinite(max)||value < -1e-10*max||value>max*(1+1e-10))return false;

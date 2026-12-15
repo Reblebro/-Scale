@@ -308,6 +308,27 @@ static void construction(){
     assert(!g.matches(world,wet,water,{}));
     assert(world.decode(saved)&&!g.matches(world,wet,water,{})); // reload invalidates cached geometry even when bytes match
 }
+static void blockCoveredDualVolume(){
+    std::cout<<"BLOCK_COVERED_DUAL_VOLUME"<<std::endl;
+    LabWorld world(true);world.base.fill(-2.);world.resources=100;
+    const int block=(TerrainRadius-6)*GridSide+TerrainRadius;
+    assert(world.build(block,1,{10,0,10}));
+    const WetFootprint wet{-4,4,-10,-2,0.};
+    LocalWater water(.3,{-1.8,-4.1,-7.8});
+    const auto geometry=measureCutFaceGeometry(world,wet,water);
+    assert(geometry.valid&&geometry.matches(world,wet,water,{}));
+    const int face=LocalWater::index(8,8,6);
+    const Box dualBox{{.6,-1.7,-5.85},{.9,-1.4,-5.55}};
+    const auto independent=measureWetBox(world,wet,dualBox);
+    assert(independent.valid&&independent.volume==0.);
+    assert(length(independent.volumeMoment)==0.);
+    assert(geometry.dualVolume[2][face]==0.);
+    assert(geometry.dualMass[2][face]==0.);
+    assert(length(geometry.dualVolumeCentroid[2][face])==0.);
+    assert(geometry.apertureArea[2][face]==0.);
+    assert(!geometry.faceOpen(2,face));
+    std::cout<<"covered_dual_volume_m3=0 residual_normalized=1 face_open=0"<<std::endl;
+}
 static void surfacePlaneNoSliver(){
     std::cout<<"SURFACE_PLANE_NO_SLIVER"<<std::endl;
     LabWorld world(true);world.base.fill(-1.);
@@ -690,6 +711,6 @@ static void seededQuestPool(){
 int main(){
     std::cout<<std::setprecision(12)<<std::unitbuf;
     worldIdentity();watchedPages();flatAnalytic();construction();waterlineBlockEndpoints();
-    surfacePlaneNoSliver();thinDualVolumeCentroid();seededDualBoundaryPatches();seededQuestPool();
+    blockCoveredDualVolume();surfacePlaneNoSliver();thinDualVolumeCentroid();seededDualBoundaryPatches();seededQuestPool();
     std::cout<<"PASS cut-face dual volumes, aperture continuity, W10 stencil inverse mass, terrain construction, actual Quest pool"<<std::endl;
 }
