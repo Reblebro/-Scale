@@ -341,9 +341,15 @@ static void seededQuestPool(){
     // Same world and water footprint, refined native-compatible 0.75m patch.
     // This is a compatibility experiment, not a production resolution change.
     LocalWater refined(.75,{-4.5,-5.25,-10.5});
-    const auto geometryStart=std::chrono::steady_clock::now();
-    const auto fine=measureCutFaceGeometry(world,wet,refined,offset);assert(fine.valid);
-    const double geometryMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-geometryStart).count();
+    std::array<double,9> geometryTimes{};
+    CutFaceGeometry fine{};
+    for(double& sample:geometryTimes){
+        const auto geometryStart=std::chrono::steady_clock::now();
+        fine=measureCutFaceGeometry(world,wet,refined,offset);assert(fine.valid);
+        sample=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-geometryStart).count();
+    }
+    std::sort(geometryTimes.begin(),geometryTimes.end());
+    const double geometryP50=geometryTimes[4],geometryP95=geometryTimes[8];
     double fineVolume=0.;unsigned finePositive=0,finePartial=0;
     std::array<unsigned,3> fineOpen{},finePartialArea{},finePartialMass{};
     std::array<double,3> fineDualVolumeSum{};
@@ -400,7 +406,8 @@ static void seededQuestPool(){
         <<" partial_mass_xyz="<<finePartialMass[0]<<","<<finePartialMass[1]<<","<<finePartialMass[2]
         <<" W10_supported_stencils="<<fineSupported<<" clear_palm_stencils="<<clearPalmStencils
         <<" first_clear_palm="<<(firstClearPalm?firstClearPalm->x:999.)<<","<<(firstClearPalm?firstClearPalm->y:999.)<<","<<(firstClearPalm?firstClearPalm->z:999.)
-        <<" geometry_build_ms="<<geometryMs<<" candidate_hands="<<supportedHands<<" dual_hand_poses="<<dualHandPoses
+        <<" geometry_build_p50_ms="<<geometryP50<<" geometry_build_p95_ms="<<geometryP95
+        <<" samples=9 candidate_hands="<<supportedHands<<" dual_hand_poses="<<dualHandPoses
         <<" first_dual_pose="<<(firstDualHandPose?firstDualHandPose->x:999.)<<","<<(firstDualHandPose?firstDualHandPose->y:999.)<<","<<(firstDualHandPose?firstDualHandPose->z:999.)
         <<std::endl;
     assert(std::abs(fineVolume-volume)<1e-8&&finePositive>0&&finePartial>0&&fineSupported>0&&clearPalmStencils>0&&dualHandPoses>0);
