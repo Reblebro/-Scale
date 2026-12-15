@@ -13,7 +13,7 @@ int main(){
     const int block=bz*GridSide+bx;
     world.resources=4;assert(world.build(block,1,{-4,0,-4}));
     const WetFootprint wet{-6,6,-6,6,0.};
-    LocalWater water(.3,{-1.8,-3.4,-1.8});
+    LocalWater water(.4,{-2.4,-4.7,-2.4});
     CanonicalWetDomain domain;
     const auto geometry=domain.initialize(world,wet,water);
     assert(geometry.status==CanonicalWetDomain::Status::Accepted);
@@ -21,7 +21,7 @@ int main(){
     PalmWetAdmission admission(world,wet,water,domain);
     const SwimTerrainContact endpointOnly{world};
 
-    const Vec left{-0.8,-1.5,.5},right{1.2,-1.5,.5},middle{.5,-1.5,.5};
+    const Vec left{-1.2,-1.5,.5},right{1.6,-1.5,.5},middle{.5,-1.5,.5};
     assert(endpointOnly.admitPalm(left)&&endpointOnly.admitPalm(right));
     assert(FaceCoupling::sample(water,left,domain.excluded()));
     assert(FaceCoupling::sample(water,right,domain.excluded()));
@@ -33,7 +33,7 @@ int main(){
 
     // The same full path above the block is geometrically clear and every
     // possible staggered trilinear stencil along it is admitted.
-    const Vec aboveLeft{-0.8,-.9,.5},aboveRight{1.2,-.9,.5},aboveMid{.5,-.9,.5};
+    const Vec aboveLeft{-1.2,-.7,.5},aboveRight{1.6,-.7,.5},aboveMid{.5,-.7,.5};
     assert(endpointOnly.admitPalm(aboveLeft)&&endpointOnly.admitPalm(aboveRight));
     assert(FaceCoupling::sample(water,aboveLeft,domain.excluded()));
     assert(FaceCoupling::sample(water,aboveRight,domain.excluded()));
@@ -58,7 +58,7 @@ int main(){
 
     // A palm crossing the free surface has exact 70% water volume. The
     // remaining mixed/shell stencil is not silently treated as full water.
-    const Vec surface{1.2,-.02,1.2};
+    const Vec surface{1.6,-.02,1.6};
     const auto partial=admission.inspect(surface,surface);
     assert(endpointOnly.admitPalm(surface));
     assert(std::abs(partial.wetFraction-.7)<1e-9);
