@@ -114,5 +114,5 @@ int main(){try{
         <<" rejections="<<stats.rejections<<" wet_cells="<<baseline.fluid
         <<" cached_mean_ms="<<cachedMs<<" fresh_mean_ms="<<freshMs
         <<" speedup="<<(cachedMs>0?freshMs/cachedMs:0)<<"\n"
-        <<"PASS exact no-edit reuse, distant_edit_hit=<<distantEditHit<<, lattice/transform/mass/surface identity, build/remove/edit/decode invalidation, cross-world rejection and state preservation\n";
+        <<"PASS exact no-edit reuse, distant_edit_hit="<<distantEditHit<<", lattice/transform/mass/surface identity, build/remove/edit/decode invalidation, cross-world rejection and state preservation\n";
 }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;}}
