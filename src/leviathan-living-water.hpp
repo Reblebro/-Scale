@@ -4,6 +4,7 @@
 #include "leviathan-piloted-sub.hpp"
 #include "leviathan-flow.hpp"
 #include "leviathan-rotating-plane.hpp"
+#include <utility>
 
 namespace leviathan {
 // Bounded renderer-independent integration runway. All three actors use
@@ -71,7 +72,7 @@ private:
            !PilotedSub::validInput(input.pilot))return LivingWaterReject::Input;
         // Guard is read-only and may refuse either initial or swept trial geometry.
         // The accepted clock and all physical state remain owned by this transaction.
-        try{if(!guard(human,animal,hull,human,animal,hull))return LivingWaterReject::Geometry;}
+        try{if(!guard(std::as_const(human),std::as_const(animal),std::as_const(hull),std::as_const(human),std::as_const(animal),std::as_const(hull)))return LivingWaterReject::Geometry;}
         catch(...){return LivingWaterReject::Geometry;}
         auto w=water;auto f=flow;auto h=human;auto a=animal;auto s=hull;
         LivingWaterReport report;
@@ -88,7 +89,7 @@ private:
                report.hullContact.advanced!=Step)return LivingWaterReject::HullContact;
         }else if(!s.rigid.advance(Step))return LivingWaterReject::Hull;
         if(!s.valid())return LivingWaterReject::Hull;
-        try{if(!guard(human,animal,hull,h,a,s))return LivingWaterReject::Geometry;}
+        try{if(!guard(std::as_const(human),std::as_const(animal),std::as_const(hull),std::as_const(h),std::as_const(a),std::as_const(s)))return LivingWaterReject::Geometry;}
         catch(...){return LivingWaterReject::Geometry;}
         report.animalWork=tail.positiveWork;report.pilotWork=pilot.positiveWork;
         const auto field=f.advance(w,Step,.04,16,pressureLimit);
