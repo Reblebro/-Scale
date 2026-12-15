@@ -38,7 +38,7 @@ int main(){
         center=candidate;found=true;
     }
     assert(found&&area.immersed(center,false)&&!contact(center));
-    const Vec left+boundedPalm(*initial[0],{},0).offset;
+    const Vec left=center+boundedPalm(*initial[0],{},0).offset;
     const Vec right=center+boundedPalm(*initial[1],{},1).offset;
     const auto box=world.blockBox(x,z);
     assert(!contact.admitPalm({box.lo.x-.025,right.y,right.z}));
