@@ -1,0 +1,16 @@
+name: Continuum W2 shared water interest and relocation witness
+on:
+  push:
+    branches: [continuum/w2-water-interest]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-water-interest-test.cpp -o /tmp/interest && /tmp/interest
+      - run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-water-interest-test.cpp -o /tmp/interest-san && /tmp/interest-san
