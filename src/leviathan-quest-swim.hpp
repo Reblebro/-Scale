@@ -54,8 +54,9 @@ inline Joint3 fitArm(const HumanDimensions& h,size_t i,Vec target,Vec normal){
 // already converted to world axes by the tracked input path. Fixed Step SI.
 // Hydrostatic loads are external in the reduced-order impulse ledger.
 struct TrackedWaterLoads {
-    double work{},wetFraction{},hydrostaticWork{};
+    double work{},dissipated{},wetFraction{},hydrostaticWork{};
     Vec hydrostaticImpulse{},hydrostaticTorqueImpulse{};
+    unsigned unsupportedPalm{},unsupportedBody{};
     bool accepted{true};
 };
 inline TrackedWaterLoads applyTrackedWaterLoads(RigidSwimBody& b,LocalWater& water,
@@ -121,23 +122,41 @@ inline TrackedWaterLoads applyTrackedSharedWaterLoads(RigidSwimBody& b,LocalWate
     const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep,
     const scalevr::LabWorld& terrain,const FaceMask& solid){
     TrackedWaterLoads report;
+    // Keep the existing five-section human proxy as the single source for
+    // both displaced volume and drag distribution.
+    std::array<double,HumanVolume.size()> displaced{};
+    std::array<Vec,HumanVolume.size()> offsets{};
+    Immersion wet;
+    for(size_t k=0;k<HumanVolume.size();++k){
+        const auto section=HumanVolume[k];
+        const Vec r=scalevr::rotate(b.orientation,{0,section.y,0});
+        const Vec p=b.body.position+r;offsets[k]=r;
+        if(!area.inside(p))continue;
+        displaced[k]=section.fraction*canonicalSectionWet(terrain,area.world(p),section.radius,area.surface);
+        wet.fraction+=displaced[k];
+        wet.torque+=cross(r,{0,water.density*Gravity*b.body.volume*displaced[k],0});
+    }
+    wet.fraction=std::clamp(wet.fraction,0.,1.);
+    report.wetFraction=wet.fraction;
     for(size_t i=0;i<2;++i)if(hands[i]){
         const Vec offset=hands[i]->offset;
         const Vec p=b.body.position+offset;
         const double edge=std::min({p.x-area.MinX,area.MaxX-p.x,p.z-area.MinZ,area.MaxZ-p.z});
         const double fraction=std::clamp(edge/.05,0.,1.)*
             canonicalSectionWet(terrain,area.world(p),.05,area.surface);
-        if(fraction<=0||!FaceCoupling::sample(water,p,solid))continue;
+        if(fraction<=0.)continue;
+        if(!FaceCoupling::sample(water,p,solid)){++report.unsupportedPalm;continue;}
         double budget=length(sweep[i])>1e-7?Swim3D::Power*Step/2.:0.;
         auto component=[&](Vec axis,double projectedArea){
             const auto sample=FaceCoupling::sample(water,p,solid);
             if(!sample){report.accepted=false;return;}
             const double speed=dot(b.pointVelocity(offset)+sweep[i]-sample->velocity,axis);
             const double requested=.5*water.density*1.1*projectedArea*speed*speed*fraction*Step;
+            if(requested<=1e-12)return;
             const auto q=FaceCoupling::point(b,water,offset,axis*(speed>0?-1.:1.),
                 requested,budget,solid);
             if(!q.accepted){report.accepted=false;return;}
-            budget=std::max(0.,budget-q.work);report.work+=q.work;
+            budget=std::max(0.,budget-q.work);report.work+=q.work;report.dissipated+=q.dissipated;
         };
         const Vec n=unit(hands[i]->normal);
         Vec t=unit(cross(n,{0,1,0}));if(length(t)<.5)t=unit(cross(n,{1,0,0}));
@@ -145,31 +164,25 @@ inline TrackedWaterLoads applyTrackedSharedWaterLoads(RigidSwimBody& b,LocalWate
         component(t,.018*.15);if(!report.accepted)return report;
         component(unit(cross(n,t)),.018*.15);if(!report.accepted)return report;
     }
-    Immersion wet;
-    for(auto section:HumanVolume){
-        const Vec r=scalevr::rotate(b.orientation,{0,section.y,0});
-        const Vec p=b.body.position+r;
-        if(!area.inside(p))continue;
-        const double displaced=section.fraction*canonicalSectionWet(terrain,area.world(p),section.radius,area.surface);
-        wet.fraction+=displaced;
-        wet.torque+=cross(r,{0,water.density*Gravity*b.body.volume*displaced,0});
-    }
-    wet.fraction=std::clamp(wet.fraction,0.,1.);
-    report.wetFraction=wet.fraction;
-    // Passive torso resistance uses the same mask-aware face sample and
-    // cannot add kinetic energy. Near a cut-cell boundary it is omitted.
-    if(wet.fraction>1e-6){
-        const auto sample=FaceCoupling::sample(water,b.body.position,solid);
-        if(sample){
-            const Vec relative=b.body.velocity-sample->velocity;
-            const double speed=length(relative);
-            if(!std::isfinite(speed)){report.accepted=false;return report;}
-            if(speed>1e-10){
-                const double requested=.5*water.density*b.body.drag*b.body.area*speed*speed*Step;
-                const auto q=FaceCoupling::point(b,water,{},relative*(-1./speed),requested,0.,solid);
-                if(!q.accepted){report.accepted=false;return report;}
-            }
-        }
+    // Drag area is apportioned by the exact same displaced-volume fractions
+    // used for hydrostatics. A barely immersed torso no longer receives the
+    // full-body drag coefficient/area. Each supported section exchanges its
+    // impulse at its own centre, including rotational point velocity.
+    for(size_t k=0;k<HumanVolume.size();++k){
+        if(displaced[k]<=0.)continue;
+        const Vec offset=offsets[k],p=b.body.position+offset;
+        const auto sample=FaceCoupling::sample(water,p,solid);
+        if(!sample){++report.unsupportedBody;continue;}
+        const Vec relative=b.pointVelocity(offset)-sample->velocity;
+        const double speed=length(relative);
+        if(!std::isfinite(speed)){report.accepted=false;return report;}
+        if(speed<=1e-10)continue;
+        const double areaSize=b.body.area*displaced[k];
+        const double requested=.5*water.density*b.body.drag*areaSize*speed*speed*Step;
+        if(requested<=1e-12)continue;
+        const auto q=FaceCoupling::point(b,water,offset,relative*(-1./speed),requested,0.,solid);
+        if(!q.accepted){report.accepted=false;return report;}
+        report.dissipated+=q.dissipated;
     }
     const double beforeHydrostatic=b.energy();
     const double hydrostaticDelta=Gravity*(water.density*b.body.volume*wet.fraction/b.body.mass-1.)*Step;
