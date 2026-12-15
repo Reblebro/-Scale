@@ -74,16 +74,4 @@ int main(){
         <<" momentum_residual_Ns="<<actual.sharedMomentumResidual
         <<" ledger_residual_Ns="<<actual.sharedLedgerResidual<<'\n';
     std::cout<<"PASS horizontal swimmer has a 60-tick supported propulsion window; drift witness records later section-support loss without hiding accepted partial ticks\n";
-    std::cout<<"HORIZONTAL_HUMAN wet_sections="<<support.wetSections
-        <<" supported_sections="<<support.supportedSections
-        <<" ticks="<<ticks
-        <<" body_z_travel_m="<<actualTravel.z
-        <<" zero_stroke_control_z_m="<<controlTravel.z
-        <<" work_J="<<actual.sharedTotalWork
-        <<" dissipation_J="<<actual.sharedDissipation
-        <<" unsupported_body="<<actual.sharedUnsupportedBodySamples
-        <<" unsupported_palms="<<actual.sharedUnsupportedPalmSamples
-        <<" momentum_residual_Ns="<<actual.sharedMomentumResidual
-        <<" ledger_residual_Ns="<<actual.sharedLedgerResidual<<'\n';
-    std::cout<<"PASS horizontal fully submerged tracked swimmer; all five wet body sections and both palms remain face-supported through 120 native ticks\n";
 }
