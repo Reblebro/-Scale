@@ -140,6 +140,7 @@ static void diagnoseFirstDualHalf(const LabWorld& world,const WetFootprint& wet,
                     const auto rightVolume=scalevr::measureWetBox(world,wet,{rightLo,hi},false,false,false,false);
                     const auto rightNoVolumeMoment=scalevr::measureWetBox(world,wet,{rightLo,hi},true,false,false,true);
                     const auto rightNoFaceMoment=scalevr::measureWetBox(world,wet,{rightLo,hi},true,true,false,false);
+                    const auto rightNoFaces=scalevr::measureWetBox(world,wet,{rightLo,hi},false,true,false,false);
                     const int tileX=int(std::floor(std::max(rightLo.x,wet.minX)))+TerrainRadius;
                     const int tileZ=int(std::floor(std::max(rightLo.z,wet.minZ)))+TerrainRadius;
                     const auto roof=world.roof(tileX,tileZ);
@@ -157,6 +158,7 @@ static void diagnoseFirstDualHalf(const LabWorld& world,const WetFootprint& wet,
                         <<" right_volume_valid="<<(rightVolume.valid?1:0)
                         <<" right_no_volume_moment_valid="<<(rightNoVolumeMoment.valid?1:0)
                         <<" right_no_face_moment_valid="<<(rightNoFaceMoment.valid?1:0)
+                        <<" right_no_faces_valid="<<(rightNoFaces.valid?1:0)
                         <<" left_volume="<<leftVolume.volume<<" right_volume="<<rightVolume.volume
                         <<" roof_volume="<<roofMeasure.volume
                         <<" roof_moment="<<roofMeasure.firstMoment.x<<","<<roofMeasure.firstMoment.y<<","<<roofMeasure.firstMoment.z
