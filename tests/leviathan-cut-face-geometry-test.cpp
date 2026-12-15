@@ -824,38 +824,38 @@ static void seededQuestPool(){
     // A geometry snapshot can match the water-field identity while containing
     // a corrupted active centroid. The consumer must reject it before solving
     // or mutating an actor/water exchange.
-    auto nonFiniteCentroid=fine;
-    int corruptedId=-1;
+    auto nexusNonFiniteCentroid=fine;
+    int nexusCorruptedId=-1;
     for(int k=0;k<8;++k)if(affineSample->weight[0][k]>0.){
-        corruptedId=affineSample->id[0][k];break;
+        nexusCorruptedId=affineSample->id[0][k];break;
     }
-    assert(corruptedId>=0);
+    assert(nexusCorruptedId>=0);
     for(int k=0;k<8;++k){
         const int id=affineSample->id[0][k];
-        if(id==corruptedId)continue;
-        nonFiniteCentroid.dualVolume[0][id]=0.;
-        nonFiniteCentroid.dualMass[0][id]=0.;
-        nonFiniteCentroid.apertureArea[0][id]=0.;
+        if(id==nexusCorruptedId)continue;
+        nexusNonFiniteCentroid.dualVolume[0][id]=0.;
+        nexusNonFiniteCentroid.dualMass[0][id]=0.;
+        nexusNonFiniteCentroid.apertureArea[0][id]=0.;
     }
-    nonFiniteCentroid.dualVolumeCentroid[0][corruptedId].x=
+    nexusNonFiniteCentroid.dualVolumeCentroid[0][nexusCorruptedId].x=
         std::numeric_limits<double>::quiet_NaN();
-    assert(nonFiniteCentroid.valid&&nonFiniteCentroid.matchesField(affineField));
-    assert(nonFiniteCentroid.faceOpen(0,corruptedId));
-    assert(!FaceCoupling::sample(affineField,affineContact,FaceMask{},nonFiniteCentroid));
-    LocalWater rejectedWater=affineField;
-    RigidSwimBody rejectedBody;
-    rejectedBody.body.position=affineContact;
-    rejectedBody.body.velocity={.03,-.02,.5};
-    rejectedBody.angularMomentum={.01,.02,-.01};
-    const auto rejectedBodyBefore=rejectedBody;
-    const auto rejectedWaterBefore=rejectedWater.velocity;
-    const auto rejectedExchange=FaceCoupling::point(
-        rejectedBody,rejectedWater,Vec{},Vec{0,0,-1},.01,.05,FaceMask{},nonFiniteCentroid);
-    assert(!rejectedExchange.accepted);
-    assert(rejectedBody.body.position==rejectedBodyBefore.body.position);
-    assert(rejectedBody.body.velocity==rejectedBodyBefore.body.velocity);
-    assert(rejectedBody.angularMomentum==rejectedBodyBefore.angularMomentum);
-    assert(rejectedWater.velocity==rejectedWaterBefore);
+    assert(nexusNonFiniteCentroid.valid&&nexusNonFiniteCentroid.matchesField(affineField));
+    assert(nexusNonFiniteCentroid.faceOpen(0,nexusCorruptedId));
+    assert(!FaceCoupling::sample(affineField,affineContact,FaceMask{},nexusNonFiniteCentroid));
+    LocalWater nexusRejectedWater=affineField;
+    RigidSwimBody nexusRejectedBody;
+    nexusRejectedBody.body.position=affineContact;
+    nexusRejectedBody.body.velocity={.03,-.02,.5};
+    nexusRejectedBody.angularMomentum={.01,.02,-.01};
+    const auto nexusRejectedBodyBefore=nexusRejectedBody;
+    const auto nexusRejectedWaterBefore=nexusRejectedWater.velocity;
+    const auto nexusRejectedExchange=FaceCoupling::point(
+        nexusRejectedBody,nexusRejectedWater,Vec{},Vec{0,0,-1},.01,.05,FaceMask{},nexusNonFiniteCentroid);
+    assert(!nexusRejectedExchange.accepted);
+    assert(nexusRejectedBody.body.position==nexusRejectedBodyBefore.body.position);
+    assert(nexusRejectedBody.body.velocity==nexusRejectedBodyBefore.body.velocity);
+    assert(nexusRejectedBody.angularMomentum==nexusRejectedBodyBefore.angularMomentum);
+    assert(nexusRejectedWater.velocity==nexusRejectedWaterBefore);
     std::cout<<"NONFINITE_CENTROID rejected=1 no_partial_mutation=1"<<std::endl;
 
     double generatedAffineError=0.;
