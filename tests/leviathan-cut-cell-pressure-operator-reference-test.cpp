@@ -55,7 +55,7 @@ int main(){
     const auto geometry=measureCutFaceGeometry(world,swimmer.sharedFootprint,swimmer.water,
                                                 swimmer.sharedWorldOffset);
     assert(geometry.valid);
-    constexpr double full=LocalWater::CellVolume;
+    const double full=geometry.cellSize*geometry.cellSize*geometry.cellSize;
     std::vector<CutPressureFace> faces;
     std::uint64_t partialFaces=0;
     for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)
