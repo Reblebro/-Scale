@@ -36,7 +36,11 @@ int main(){
     const auto p0=totalP(hull,water,mask),l0=totalL(hull,water,mask);
     FaceHullLoadsReport loads;
     const PilotCommand command{.7,.2,.1,.15,.2,-.1};
-    assert(applyFaceHullLoads(hull,water,mask,command,loads));
+    const bool loaded=applyFaceHullLoads(hull,water,mask,command,loads);
+    if(!loaded)std::cerr<<"HULL_LOAD_FAILURE="<<int(loads.failure)
+        <<" attempted="<<loads.attemptedThrusters<<" motors="<<loads.actuator.wetThrusters
+        <<" passive="<<loads.passiveStations<<std::endl;
+    assert(loaded);
     assert(loads.accepted&&loads.actuator.wetThrusters==8&&loads.actuator.positiveWork>0.);
     assert(loads.passiveDissipation>=0.&&loads.passiveStations<=6);
     const auto p1=totalP(hull,water,mask),l1=totalL(hull,water,mask);
