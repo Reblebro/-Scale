@@ -10,7 +10,7 @@ static double yaw(const DynamicTail& a){
     return std::atan2(f.x,-f.z); // W04 game yaw, not positive world Y spin
 }
 struct Result{
-    int accepted{};
+    int accepted{};bool invalid{};
     double yaw2{},yaw4{},yaw6{},course{},course4{},work{},gain{},thrust{},gap{},rate{},p{},l{},energyResidual{};
     Vec displacement{},velocity{};
 };
@@ -31,12 +31,19 @@ static Result run(Species species,double effort,double bend,double phase,double 
                 "rejected dynamic tick partially committed");
             break;
         }
+        const bool workValid=report.motorWork+report.thrustWork<=species.power*effort*Step+1e-7;
+        const bool anatomyValid=report.gap<.01*species.length&&std::abs(report.angle)<=species.amplitude+.005&&
+              std::abs(report.rate)<=species.maxJointRate*1.05+1e-8&&report.tilt<.05;
+        if(!workValid||!anatomyValid){
+            result.invalid=true;
+            std::cout<<std::setprecision(12)<<"W04_INVALID length="<<species.length<<" effort="<<effort
+                <<" bend="<<bend<<" phase="<<phase<<" current="<<current<<" tick="<<tick
+                <<" gap="<<report.gap<<" gapLimit="<<.01*species.length
+                <<" angle="<<report.angle<<" angleLimit="<<species.amplitude+.005
+                <<" rate="<<report.rate<<" rateLimit="<<species.maxJointRate*1.05+1e-8
+                <<" tilt="<<report.tilt<<" workValid="<<workValid<<std::endl;
+        }
         ++result.accepted;
-        check(report.motorWork+report.thrustWork<=species.power*effort*Step+1e-7,
-              "actuation exceeded declared work budget");
-        check(report.gap<.01*species.length&&std::abs(report.angle)<=species.amplitude+.005&&
-              std::abs(report.rate)<=species.maxJointRate*1.05+1e-8&&report.tilt<.05,
-              "accepted state exceeds existing anatomy tolerance");
         const double y=yaw(a);unwrapped+=std::remainder(y-lastYaw,2*Pi);lastYaw=y;
         if(result.accepted==240)result.yaw2=unwrapped;
         if(result.accepted==480){
@@ -51,6 +58,7 @@ static Result run(Species species,double effort,double bend,double phase,double 
         result.rate=std::max(result.rate,std::abs(report.rate));
         result.p=std::max(result.p,length(a.momentum()+water.momentum()-p0));
         result.l=std::max(result.l,length(a.angularMomentum()+angularMomentumWater(water)-l0));
+        if(result.invalid)break;
     }
     result.displacement=a.center()-origin;result.velocity=a.momentum()/species.mass;
     result.course=std::atan2(result.displacement.x,-result.displacement.z);
@@ -69,7 +77,7 @@ static Result run(Species species,double effort,double bend,double phase,double 
     return result;
 }
 int main(){
-    unsigned scenarios=0,complete=0,signChanges=0,courseMismatch=0,mirrorFailures=0;
+    unsigned scenarios=0,complete=0,signChanges=0,courseMismatch=0,mirrorFailures=0,invalid=0;
     // A reflected experiment must mirror gait phase as well as bias.
     // No phase is chosen after looking at the results.
     for(auto s:{ReefFish,Leviathan}){
@@ -78,7 +86,7 @@ int main(){
             const auto b=run(s,effort,-.8,std::remainder(phase+Pi,2*Pi),0.);
             scenarios+=2;
             for(const auto& q:{a,b}){
-                complete+=q.accepted==720;
+                complete+=q.accepted==720&&!q.invalid;invalid+=q.invalid;
                 if(q.accepted==720){
                     signChanges+=(q.yaw2*q.yaw6<0.);
                     courseMismatch+=(q.yaw6*q.course<0.);
@@ -94,17 +102,21 @@ int main(){
         }
         for(double bend:{-.8,0.,.8}){
             const auto q=run(s,.6,bend,0.,.3);
-            ++scenarios;complete+=q.accepted==720;
+            ++scenarios;complete+=q.accepted==720&&!q.invalid;invalid+=q.invalid;
             if(q.accepted==720){signChanges+=(q.yaw2*q.yaw6<0.);courseMismatch+=(q.yaw6*q.course<0.);}
         }
         const auto idle=run(s,0.,0.,0.,0.);
-        ++scenarios;complete+=idle.accepted==720;
+        ++scenarios;complete+=idle.accepted==720&&!idle.invalid;invalid+=idle.invalid;
         check(idle.accepted==720&&idle.work==0.&&length(idle.displacement)<1e-9,"idle source unexpectedly actuated");
     }
     // Long-horizon acceptance and symmetry are observations, not silently
     // certified. A failed integration candidate is recorded in the counts.
     std::cout<<"W04_CALIBRATION cases="<<scenarios<<" completed="<<complete
         <<" incomplete="<<scenarios-complete<<" yaw_sign_changes="<<signChanges
-        <<" torso_course_mismatch="<<courseMismatch<<" mirror_failures="<<mirrorFailures<<"\n";
+        <<" torso_course_mismatch="<<courseMismatch<<" mirror_failures="<<mirrorFailures
+        <<" accepted_invalid="<<invalid<<std::endl;
+    if(invalid||complete!=scenarios||mirrorFailures){
+        std::cerr<<"FAIL expanded steering envelope; all original tolerances retained"<<std::endl;return 1;
+    }
     std::cout<<"PASS calibration witness executed; NOT steering capability acceptance\n";
 }
