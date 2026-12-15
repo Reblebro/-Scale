@@ -103,8 +103,14 @@ inline std::optional<DynamicCourseCommand> dynamicCourseCommand(
         }
     };
     consider(-1.);consider(0.);consider(1.);
-    if(std::abs(.65+sine)>1e-12)consider((normalized-sine)/(.65+sine));
-    if(std::abs(.65-sine)>1e-12)consider((normalized-sine)/(.65-sine));
+    if(std::abs(.65*(1.+sine))>1e-12){
+        const double bend=(normalized-sine)/(.65*(1.+sine));
+        if(bend>=-1.&&bend<=0.)consider(bend);
+    }
+    if(std::abs(.65*(1.-sine))>1e-12){
+        const double bend=(normalized-sine)/(.65*(1.-sine));
+        if(bend>=0.&&bend<=1.)consider(bend);
+    }
     out.bend=bestBend;
     out.predictedJointRate=predictedJointRate(actor,effort,bestBend,dt);
     out.actuator={effort,bestBend};
