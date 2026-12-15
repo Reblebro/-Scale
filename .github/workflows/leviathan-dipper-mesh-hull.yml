@@ -1,0 +1,39 @@
+name: Dipper mesh hull load integration
+on:
+  push:
+    branches: [leviathan/dipper-calibrated-hull]
+    paths:
+      - 'src/leviathan-mesh-hull-loads.hpp'
+      - 'src/leviathan-surface-shear.hpp'
+      - 'src/leviathan-water-properties.hpp'
+      - 'src/leviathan-normal-panels.hpp'
+      - 'src/leviathan-hydrostatic-mesh.hpp'
+      - 'tests/leviathan-surface-shear-test.cpp'
+      - 'tests/leviathan-mesh-hull-loads-test.cpp'
+      - 'tests/leviathan-mesh-waterline-test.cpp'
+      - '.github/workflows/leviathan-dipper-mesh-hull.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Combined actual hull forces and fixed clock
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-mesh-hull-loads-test.cpp -o /tmp/mesh-hull && /tmp/mesh-hull
+      - name: Combined hull sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-mesh-hull-loads-test.cpp -o /tmp/mesh-hull-san && /tmp/mesh-hull-san
+      - name: Preserve original hull regression
+        run: c++ -std=c++20 -O2 tests/leviathan-piloted-sub-test.cpp -o /tmp/legacy-hull && /tmp/legacy-hull
+      - name: Preserve existing living water integration
+        run: c++ -std=c++20 -O2 tests/leviathan-living-water-test.cpp -o /tmp/living-water && /tmp/living-water
+      - name: Preserve original shear regression
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-surface-shear-test.cpp -o /tmp/shear && /tmp/shear
+      - name: Passive waterline crossings
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-mesh-waterline-test.cpp -o /tmp/mesh-waterline && /tmp/mesh-waterline
+      - name: Passive waterline sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-mesh-waterline-test.cpp -o /tmp/mesh-waterline-san && /tmp/mesh-waterline-san
