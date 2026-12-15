@@ -1,0 +1,79 @@
+name: Leviathan Expedition integration
+on:
+  push:
+    branches: [physics/dipper-leviathan-expedition]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build shared expedition executable and terrain probe
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O2 -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Wall -Wextra -Werror tools/leviathan-interactive-lab.cpp -o Scale-Leviathan-Expedition.exe
+          g++ -std=c++20 -O2 -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Wall -Wextra -Werror tools/leviathan-terrain-probe.cpp -o Scale-Leviathan-Terrain-Probe.exe
+      - name: Actual interactive acceptance
+        run: |
+          set -euo pipefail
+          python tests/leviathan-interactive-lab-test.py ./Scale-Leviathan-Expedition.exe
+          python tests/leviathan-terrain-probe-cli-test.py ./Scale-Leviathan-Terrain-Probe.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Scale-Leviathan-Expedition-${{ matrix.os }}
+          path: |
+            Scale-Leviathan-Expedition.exe
+            Scale-Leviathan-Terrain-Probe.exe
+          if-no-files-found: error
+  physics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [shared, sealed, inherited]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native combined regressions
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          case "$GROUP" in
+            shared) tests="leviathan-terrain-scene-guard-test leviathan-dynamic-terrain-test leviathan-lab11-dynamic-scene-test leviathan-living-water-passenger-test";;
+            sealed) tests="leviathan-canonical-reef-test leviathan-terrain-probe-test leviathan-masked-transport-test leviathan-solid-water-test";;
+            inherited) tests="leviathan-living-water-test leviathan-living-water-contact-test leviathan-sentinel-scene-transaction leviathan-true-anchor-test leviathan-w7-w8-pressure-composition";;
+          esac
+          for t in $tests; do
+            echo "=== $t ==="
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Itests/fixtures tests/$t.cpp -o /tmp/$t
+            /tmp/$t
+          done
+      - name: Sanitized physical paths
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          case "$GROUP" in
+            shared) tests="leviathan-dynamic-terrain-test leviathan-living-water-passenger-test";;
+            sealed) tests="leviathan-canonical-reef-test leviathan-terrain-probe-test";;
+            inherited) tests="leviathan-living-water-test";;
+          esac
+          for t in $tests; do
+            c++ -std=c++20 -O1 -g -Isrc -Itests/fixtures -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/$t.cpp -o /tmp/$t-san
+            /tmp/$t-san
+          done
