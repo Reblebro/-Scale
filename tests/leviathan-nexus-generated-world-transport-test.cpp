@@ -473,8 +473,8 @@ int main(){
         assert(surfaceRt0Sampler.valid);
         const double fullVolume=surfaceWater.cellSize*surfaceWater.cellSize*surfaceWater.cellSize;
         const int layer=6; // world y = [-0.375, +0.375], half below the y=0 free surface
-        for(int z=2;z<LocalWater::Side-2&&!surfaceLoopFound;++z)
-            for(int x=2;x<LocalWater::Side-2&&!surfaceLoopFound;++x){
+        for(int z=4;z<LocalWater::Side-2&&!surfaceLoopFound;++z)
+            for(int x=4;x<LocalWater::Side-2&&!surfaceLoopFound;++x){
                 const int a=LocalWater::index(x-1,layer,z-1);
                 const int b=LocalWater::index(x,layer,z-1);
                 const int d=LocalWater::index(x-1,layer,z);
