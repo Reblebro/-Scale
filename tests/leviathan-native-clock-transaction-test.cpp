@@ -107,6 +107,13 @@ static void samePhysical(const TrackedSwimmer& a,const TrackedSwimmer& b,const c
                  <<" delta="<<length(a.swimmer.rigid.angularMomentum-b.swimmer.rigid.angularMomentum)<<"\\n";
     assert(nearVec(a.swimmer.rigid.angularMomentum,b.swimmer.rigid.angularMomentum));
     assert(nearQuat(a.swimmer.rigid.orientation,b.swimmer.rigid.orientation));
+    for(std::size_t i=0;i<a.swimmer.joints.size();++i){
+        assert(near(a.swimmer.joints[i].swing,b.swimmer.joints[i].swing));
+        assert(near(a.swimmer.joints[i].spread,b.swimmer.joints[i].spread));
+        assert(near(a.swimmer.joints[i].bend,b.swimmer.joints[i].bend));
+        assert(near(a.swimmer.joints[i].feather,b.swimmer.joints[i].feather));
+    }
+    assert(near(a.swimmer.positiveWork,b.swimmer.positiveWork));
     assert(a.autonomousAnimal&&b.autonomousAnimal&&sameAnimal(*a.autonomousAnimal,*b.autonomousAnimal));
     assert(sameMemory(a.autonomyMemory,b.autonomyMemory));
     assert(a.water.velocity.size()==b.water.velocity.size());
