@@ -49,6 +49,7 @@ public:
     bool ready()const{return ready_;}
     const Mask& excluded()const{return admitted_.solid;}
     const TerrainWaterMaskCache::Counters& cacheCounters()const{return maskCache_.counters();}
+    TerrainWaterMaskCache& maskCache(){return maskCache_;}
     MaskedTransport::Account account(const LocalWater& w)const{
         return MaskedTransport::account(w,admitted_.solid,{});
     }
