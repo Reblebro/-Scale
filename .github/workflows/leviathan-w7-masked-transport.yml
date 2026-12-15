@@ -1,0 +1,32 @@
+name: Leviathan W7 masked transport and W10 coupling
+on:
+  push:
+    branches: [leviathan/w7-masked-transport]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mask:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Recover exact reviewed W10 sibling header without replacing cumulative files
+        run: |
+          mkdir -p /tmp/w10
+          git show 96c36fa636f067065b22382d958f22981890a744:src/leviathan-solid-water.hpp > /tmp/w10/leviathan-solid-water.hpp
+      - name: Native masked transport and coupled transaction
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -I/tmp/w10 tests/leviathan-masked-transport-test.cpp -o /tmp/masked
+          /usr/bin/time -f 'whole_process_peak_rss_kib=%M' /tmp/masked
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc -I/tmp/w10 tests/leviathan-masked-transport-test.cpp -o /tmp/masked-san
+          /tmp/masked-san
+      - name: Existing periodic regression
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-bounded-water-test.cpp -o /tmp/periodic
+          /tmp/periodic
