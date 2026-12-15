@@ -580,14 +580,16 @@ static void generatedWholeDualAudit(){
     assert(std::abs(referenceEnergyChange-predictedEnergyChange)<1e-9);
     assert(referenceEnergyChange<=1e-12);
 
+    const auto bodyBeforeUnsupported=momentBody;
+    const auto waterBeforeUnsupported=momentWater;
     std::array<double,8> unsupportedWeights{};
     const bool unsupported=centroidMomentWeights(*momentSample,geometry,
         contact+Vec{0.,10.,10.},0,unsupportedWeights);
     assert(!unsupported);
-    eqVec(momentBody.body.position,bodyBeforeMoment.body.position,0.);
-    eqVec(momentBody.body.velocity,bodyBeforeMoment.body.velocity,0.);
+    eqVec(momentBody.body.position,bodyBeforeUnsupported.body.position,0.);
+    eqVec(momentBody.body.velocity,bodyBeforeUnsupported.body.velocity,0.);
     for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
-        eq(momentWater.velocity[i][a],waterBeforeMoment.velocity[i][a],0.);
+        eq(momentWater.velocity[i][a],waterBeforeUnsupported.velocity[i][a],0.);
     std::cout<<"LEDGER_MOMENT_STENCIL"
         <<" accepted=1 component_stencils=3 nonnegative=1"
         <<" linear_momentum_residual_Ns="<<length(referenceMomentumResidual)
