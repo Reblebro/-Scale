@@ -1,0 +1,28 @@
+name: Leviathan W03 submerged debris contact composition
+on:
+  push:
+    branches: [leviathan/w03-submerged-debris-contact]
+    paths:
+      - tests/leviathan-submerged-debris-contact-test.cpp
+      - .github/workflows/leviathan-submerged-debris-contact.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native shared debris water and rotating contact
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/leviathan-submerged-debris-contact-test.cpp src/world.cpp -o /tmp/leviathan-submerged-debris-contact
+          /usr/bin/time -v /tmp/leviathan-submerged-debris-contact
+      - name: Address and undefined behavior checks
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -g -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc tests/leviathan-submerged-debris-contact-test.cpp src/world.cpp -o /tmp/leviathan-submerged-debris-contact-sanitize
+          /tmp/leviathan-submerged-debris-contact-sanitize
