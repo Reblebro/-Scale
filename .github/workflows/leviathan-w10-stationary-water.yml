@@ -23,6 +23,6 @@ jobs:
       - name: Preserve original solid and mask regressions
         run: |
           for test in leviathan-solid-water-test leviathan-coupled-solid-test leviathan-moving-mask-test leviathan-masked-transport-test vr-water-cells-test; do
-            c++ -std=c++20 -O2 -Wall -Wextra -Werror "tests/$test.cpp" -o "/tmp/$test"
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc "tests/$test.cpp" -o "/tmp/$test"
             "/tmp/$test"
           done
