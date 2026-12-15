@@ -46,6 +46,51 @@ inline Joint3 fitArm(const HumanDimensions& h,size_t i,Vec target,Vec normal){
     j.feather=std::clamp(std::atan2(dot(normal,alternate),dot(normal,p.normal)),-Pi/2,Pi/2);
     return j;
 }
+// Caller owns the body, shared field, accepted tick and rollback. This
+// phase applies impulses only: no pose integration, clock, or diffusion.
+// Inputs are the bounded palm offsets/normals and mean tracking-space sweep
+// already converted to world axes by the tracked input path. Fixed Step SI.
+// Hydrostatic loads are external in the reduced-order impulse ledger.
+struct TrackedWaterLoads {
+    double work{},wetFraction{};
+    Vec hydrostaticImpulse{},hydrostaticTorqueImpulse{};
+};
+inline TrackedWaterLoads applyTrackedWaterLoads(RigidSwimBody& b,LocalWater& water,
+    const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep){
+    TrackedWaterLoads report;
+    for(size_t i=0;i<2;++i)if(hands[i]){
+        const auto& h=*hands[i];Vec offset=h.offset;
+        double fraction=palmImmersion(b.body.position+offset,area.MinX,area.MaxX,area.MinZ,area.MaxZ);
+        if(fraction<=0)continue;
+        double budget=length(sweep[i])>1e-7?Swim3D::Power*Step/2.:0.;
+        auto component=[&](Vec axis,double area){
+            auto s=water.sample(b.body.position+offset);if(!s)return;
+            double speed=dot(b.pointVelocity(offset)+sweep[i]-s->velocity,axis);
+            double requested=.5*water.density*1.1*area*speed*speed*fraction*Step;
+            auto r=pointImpulse(b,water,offset,axis*(speed>0?-1.:1.),requested,budget);
+            budget=std::max(0.,budget-r.work);report.work+=r.work;
+        };
+        Vec n=unit(h.normal),t=unit(cross(n,{0,1,0}));if(length(t)<.5)t=unit(cross(n,{1,0,0}));
+        component(n,.018);component(t,.018*.15);component(unit(cross(n,t)),.018*.15);
+    }
+    const auto wet=immersion(b,water.density,[&](Vec p){return area.inside(p);});
+    report.wetFraction=wet.fraction;
+    // Use distributed displacement for gravity/buoyancy, and scale
+    // the existing quadratic drag kernel by the immersed fraction.
+    double originalArea=b.body.area;
+    const double spherical=b.body.submerged();
+    if(spherical>1e-6){
+        b.body.area=originalArea*wet.fraction/spherical;
+        dragImpulse(b.body,water,Step);
+        b.body.area=originalArea;
+    }
+    const double hydrostaticDelta=Gravity*(water.density*b.body.volume*wet.fraction/b.body.mass-1.)*Step;
+    b.body.velocity.y+=hydrostaticDelta;
+    report.hydrostaticImpulse={0,b.body.mass*hydrostaticDelta,0};
+    report.hydrostaticTorqueImpulse=wet.torque*Step;
+    b.angularMomentum+=report.hydrostaticTorqueImpulse;
+    return report;
+}
 struct TrackedSwimmer {
     Swim3D swimmer;
     LocalWater water{1.5,{-9,-15,-15}};
@@ -81,35 +126,8 @@ struct TrackedSwimmer {
     // with measured palm sweep in world axes rather than scripted joint deltas.
     void tick(const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep){
         auto& b=swimmer.rigid;
-        work=0;
-        for(size_t i=0;i<2;++i)if(hands[i]){
-            const auto& h=*hands[i];Vec offset=h.offset;
-            double fraction=palmImmersion(b.body.position+offset,area.MinX,area.MaxX,area.MinZ,area.MaxZ);
-            if(fraction<=0)continue;
-            double budget=length(sweep[i])>1e-7?Swim3D::Power*Step/2.:0.;
-            auto component=[&](Vec axis,double area){
-                auto s=water.sample(b.body.position+offset);if(!s)return;
-                double speed=dot(b.pointVelocity(offset)+sweep[i]-s->velocity,axis);
-                double requested=.5*water.density*1.1*area*speed*speed*fraction*Step;
-                auto r=pointImpulse(b,water,offset,axis*(speed>0?-1.:1.),requested,budget);
-                budget=std::max(0.,budget-r.work);work+=r.work;
-            };
-            Vec n=unit(h.normal),t=unit(cross(n,{0,1,0}));if(length(t)<.5)t=unit(cross(n,{1,0,0}));
-            component(n,.018);component(t,.018*.15);component(unit(cross(n,t)),.018*.15);
-        }
-        const auto wet=immersion(b,water.density,[&](Vec p){return area.inside(p);});
-        wetFraction=wet.fraction;
-        // Use distributed displacement for gravity/buoyancy, and scale
-        // the existing quadratic drag kernel by the immersed fraction.
-        double originalArea=b.body.area;
-        const double spherical=b.body.submerged();
-        if(spherical>1e-6){
-            b.body.area=originalArea*wet.fraction/spherical;
-            dragImpulse(b.body,water,Step);
-            b.body.area=originalArea;
-        }
-        b.body.velocity.y+=Gravity*(water.density*b.body.volume*wet.fraction/b.body.mass-1.)*Step;
-        b.angularMomentum+=wet.torque*Step;
+        const auto loads=applyTrackedWaterLoads(b,water,area,hands,sweep);
+        work=loads.work;wetFraction=loads.wetFraction;
         b.advance(Step);
         ticks=static_cast<unsigned>(clock.ticks()+1);
         if(ticks%4==0)water.diffuse(.035);
