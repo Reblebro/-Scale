@@ -608,46 +608,55 @@ static void generatedWholeDualAudit(){
             const Vec r=geometry.dualVolumeCentroid[a][id]-geometry.waterToWorld;
             continuityWater.velocity[id][a]=.2+.07*r[b1]-.03*r[b2];
         }
+    // Full-cell control: cross one transverse interpolation boundary for
+    // each component and verify that the centroid-moment sample reproduces a
+    // linear field continuously on both sides.
+    LabWorld flatWorld(true);
+    flatWorld.base.fill(-10.);
+    const WetFootprint flatWet{-10,10,-10,10,1.};
+    LocalWater flatWater(.75,{-4.5,-5.25,-10.5});
+    const auto flatGeometry=measureCutFaceGeometry(flatWorld,flatWet,flatWater,{});
+    assert(flatGeometry.valid&&flatGeometry.matches(flatWorld,flatWet,flatWater,{}));
+    LocalWater continuityWater=flatWater;
+    for(int id=0;id<LocalWater::Count;++id)for(int a=0;a<3;++a)
+        if(flatGeometry.faceOpen(a,id)){
+            const int b1=(a+1)%3,b2=(a+2)%3;
+            const Vec r=flatGeometry.dualVolumeCentroid[a][id]-flatGeometry.waterToWorld;
+            continuityWater.velocity[id][a]=.2+.07*r[b1]-.03*r[b2];
+        }
+    const Vec controlContact=flatWater.origin+Vec{5.5,4.5,5.5}*flatWater.cellSize;
     double maxContinuityError=0.;
     unsigned componentCrossings=0;
     for(int a=0;a<3;++a){
         const int b1=(a+1)%3,b2=(a+2)%3;
-        bool found=false;
-        for(int z=2;z<LocalWater::Side-2&&!found;++z)
-            for(int y=2;y<LocalWater::Side-2&&!found;++y)
-                for(int x=2;x<LocalWater::Side-2&&!found;++x){
-                    const Vec candidate=water.origin+
-                        Vec{double(x)+.5,double(y)+.5,double(z)+.5}*water.cellSize;
-                    const double q=(candidate[b1]-water.origin[b1])/water.cellSize;
-                    const double boundary=std::round(q-.5)+.5;
-                    const double delta=1e-6;
-                    Vec minus=candidate,plus=candidate;
-                    minus[b1]=water.origin[b1]+(boundary-delta)*water.cellSize;
-                    plus[b1]=water.origin[b1]+(boundary+delta)*water.cellSize;
-                    const auto sm=FaceCoupling::sample(continuityWater,minus,noCellMask,geometry);
-                    const auto sp=FaceCoupling::sample(continuityWater,plus,noCellMask,geometry);
-                    if(!sm||!sp)continue;
-                    std::array<double,8> wm{},wp{};
-                    if(!centroidMomentWeights(*sm,geometry,minus,a,wm)||
-                       !centroidMomentWeights(*sp,geometry,plus,a,wp))continue;
-                    std::array<int,8> idsM{},idsP{};
-                    for(int k=0;k<8;++k){idsM[k]=sm->id[a][k];idsP[k]=sp->id[a][k];}
-                    std::sort(idsM.begin(),idsM.end());std::sort(idsP.begin(),idsP.end());
-                    if(idsM==idsP)continue;
-                    double um=0.,up=0.;
-                    for(int k=0;k<8;++k){
-                        um+=wm[k]*continuityWater.velocity[sm->id[a][k]][a];
-                        up+=wp[k]*continuityWater.velocity[sp->id[a][k]][a];
-                    }
-                    const double expectedM=.2+.07*minus[b1]-.03*minus[b2];
-                    const double expectedP=.2+.07*plus[b1]-.03*plus[b2];
-                    const double errorM=std::abs(um-expectedM),errorP=std::abs(up-expectedP);
-                    maxContinuityError=std::max({maxContinuityError,errorM,errorP});
-                    assert(errorM<1e-8&&errorP<1e-8);
-                    assert(std::abs((up-um)-(expectedP-expectedM))<1e-8);
-                    found=true;++componentCrossings;
-                }
-        assert(found);
+        const double q=(controlContact[b1]-flatWater.origin[b1])/flatWater.cellSize;
+        const double boundary=std::round(q-.5)+.5;
+        const double delta=1e-6;
+        Vec minus=controlContact,plus=controlContact;
+        minus[b1]=flatWater.origin[b1]+(boundary-delta)*flatWater.cellSize;
+        plus[b1]=flatWater.origin[b1]+(boundary+delta)*flatWater.cellSize;
+        const auto sm=FaceCoupling::sample(continuityWater,minus,noCellMask,flatGeometry);
+        const auto sp=FaceCoupling::sample(continuityWater,plus,noCellMask,flatGeometry);
+        assert(sm&&sp);
+        std::array<double,8> wm{},wp{};
+        assert(centroidMomentWeights(*sm,flatGeometry,minus,a,wm));
+        assert(centroidMomentWeights(*sp,flatGeometry,plus,a,wp));
+        std::array<int,8> idsM{},idsP{};
+        for(int k=0;k<8;++k){idsM[k]=sm->id[a][k];idsP[k]=sp->id[a][k];}
+        std::sort(idsM.begin(),idsM.end());std::sort(idsP.begin(),idsP.end());
+        assert(idsM!=idsP);
+        double um=0.,up=0.;
+        for(int k=0;k<8;++k){
+            um+=wm[k]*continuityWater.velocity[sm->id[a][k]][a];
+            up+=wp[k]*continuityWater.velocity[sp->id[a][k]][a];
+        }
+        const double expectedM=.2+.07*minus[b1]-.03*minus[b2];
+        const double expectedP=.2+.07*plus[b1]-.03*plus[b2];
+        const double errorM=std::abs(um-expectedM),errorP=std::abs(up-expectedP);
+        maxContinuityError=std::max({maxContinuityError,errorM,errorP});
+        assert(errorM<1e-8&&errorP<1e-8);
+        assert(std::abs((up-um)-(expectedP-expectedM))<1e-8);
+        ++componentCrossings;
     }
     std::cout<<"LEDGER_MOMENT_CONTINUITY component_boundaries="<<componentCrossings
         <<" max_linear_field_error="<<maxContinuityError
