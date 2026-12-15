@@ -1,7 +1,7 @@
 name: Leviathan W04 native Quest autonomous reef creature
 on:
   push:
-    branches: [leviathan/w04-native-quest-autonomy]
+    branches: [leviathan/w04-native-quest-autonomy, leviathan/w04-dynamic-tail-turn-experiment]
 permissions:
   contents: read
 jobs:
