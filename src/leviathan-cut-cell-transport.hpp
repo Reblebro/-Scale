@@ -9,8 +9,8 @@
 
 namespace leviathan {
 // MAC interpolation adapter for the transport sampler. Geometry supplies the
-// area centroid of each dual-boundary patch. Inactive or out-of-patch velocity
-// DOFs contribute zero, preserving the closed-boundary convention.
+// world-space area centroid of each dual-boundary patch and its waterToWorld
+// translation. Inactive or out-of-patch velocity DOFs contribute zero.
 template<class Geometry>
 struct MacDualBoundarySampler {
     const LocalWater& water;
@@ -19,8 +19,9 @@ struct MacDualBoundarySampler {
                                      int side,int faceIndex)const{
         if(transportedComponent<0||transportedComponent>=3||normalAxis<0||normalAxis>=3||
            side<0||side>=2||faceIndex<0||faceIndex>=LocalWater::Count)return {};
-        const Vec point=geometry.dualBoundaryCentroid[transportedComponent][normalAxis][side][faceIndex];
-        if(!finite(point)||!water.validMetadata())return {};
+        const Vec worldPoint=geometry.dualBoundaryCentroid[transportedComponent][normalAxis][side][faceIndex];
+        if(!finite(worldPoint)||!finite(geometry.waterToWorld)||!water.validMetadata())return {};
+        const Vec point=worldPoint-geometry.waterToWorld;
         const Vec q=(point-water.origin)/water.cellSize;
         double g[3];int lo[3];double fraction[3];
         for(int axis=0;axis<3;++axis){
