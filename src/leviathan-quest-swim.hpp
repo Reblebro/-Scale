@@ -142,8 +142,8 @@ struct TrackedSwimmer {
     // interpret a reappearing hand or a skipped frame as a stroke.
     void suspend(){clearSamples();swimmer.rigid.body.velocity={};swimmer.rigid.angularMomentum={};}
     void leave(){suspend();wet=false;}
-    bool syncRegion(const WaterArea& area,Vec center,Orientation yaw,bool enabled){
-        bool next=enabled&&area.immersed(center,wet);
+    bool syncRegion(const WaterArea& area,Vec center,Orientation yaw,bool enabled,const scalevr::LabWorld* terrain=nullptr){
+        bool next=enabled&&area.immersed(center,wet)&&(!terrain||canonicalWaterColumn(*terrain,center,area.surface));
         if(next&&!wet){
             suspend();swimmer=Swim3D{};swimmer.rigid.body.position=area.local(center);
             swimmer.rigid.orientation=yaw;wet=true;
@@ -174,7 +174,7 @@ struct TrackedSwimmer {
     // each measured interval. No backlog after >50 ms or invalid samples.
     template<class Floor,class Obstacle=NoSwimObstacle>
     Vec frame(const WaterArea& area,Vec center,Orientation yaw,TrackedPalms hands,std::int64_t time,bool enabled,Floor&& floor,Obstacle&& blocked={},const scalevr::LabWorld* terrain=nullptr){
-        if(!syncRegion(area,center,yaw,enabled))return {};
+        if(!syncRegion(area,center,yaw,enabled,terrain))return {};
         auto& b=swimmer.rigid;
         b.body.position=area.local(center); // include real room-scale translation
         for(size_t i=0;i<2;++i){
@@ -254,7 +254,9 @@ struct TrackedSwimmer {
                 }
             }
             ++count;
-            return area.immersed(area.world(b.body.position),true)?OceanClock::TickDecision::Commit:OceanClock::TickDecision::CommitStop;
+            const Vec endpointWorld=area.world(b.body.position);
+            return area.immersed(endpointWorld,true)&&(!terrain||canonicalWaterColumn(*terrain,endpointWorld,area.surface))?
+                OceanClock::TickDecision::Commit:OceanClock::TickDecision::CommitStop;
         });
         // The accepted interval is at most 50ms, hence at most six ticks.
         // A callback may stop at water exit; never retain dropped whole ticks.
@@ -265,7 +267,7 @@ struct TrackedSwimmer {
         previous=hands;lastTime=time;
         Vec delta=area.world(b.body.position)-center;
         if(!finite(delta)){suspend();return {};}
-        if(!area.immersed(center+delta,true))leave();
+        if(!area.immersed(center+delta,true)||(terrain&&!canonicalWaterColumn(*terrain,center+delta,area.surface)))leave();
         return delta;
     }
 };
