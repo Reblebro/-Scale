@@ -318,6 +318,6 @@ int main(){
         <<" interior_momentum_residual_Ns="<<interiorMomentumError
         <<" interior_angular_residual_Nms="<<interiorAngularError
         <<" interior_energy_excess_J="<<interiorEnergyExcess
-        <<" interior_late_reject_rollback=1 interior_exact_retry=1\\n"
+        <<" interior_late_reject_rollback=1 interior_exact_retry=1\n"
         <<"PASS production SharedFaceTailLoads with terrain-derived cut-face mass and rollback\n";
 }
