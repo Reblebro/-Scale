@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water, leviathan/w04-native-quest-autonomy, physics/nexus-native-human-fish-convergence, leviathan/nexus-cut-pressure-reference-fix]
+    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water, leviathan/w04-native-quest-autonomy, physics/nexus-native-human-fish-convergence]
   workflow_dispatch:
 permissions:
   contents: read
@@ -191,6 +191,13 @@ jobs:
             c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/$t.cpp src/world.cpp -o /tmp/$t
             /tmp/$t
           done
+      - name: Native human/fish late rejection and exact recovery
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-autonomy-rollback-test.cpp -o /tmp/native-autonomy-rollback
+          /tmp/native-autonomy-rollback
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-autonomy-rollback-test.cpp -o /tmp/native-autonomy-rollback-san
+          /tmp/native-autonomy-rollback-san
       - name: Shared human, animal and hull transaction plus solid pressure and water interest
         run: |
           set -euo pipefail
