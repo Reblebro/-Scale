@@ -15,8 +15,23 @@ int main(){
     LocalWater water(h,{(area.MinX+area.MaxX-width)*.5,.15-width,
                         (area.MinZ+area.MaxZ-width)*.5});
     CanonicalWetDomain domain;
-    const auto initialized=domain.initialize(world,footprint,water,{0,area.surface,0});
+    const Vec worldOffset{0.,area.surface,0.};
+    const auto initialized=domain.initialize(world,footprint,water,worldOffset);
     assert(initialized.status==CanonicalWetDomain::Status::Accepted&&initialized.admitted==400);
+    const auto cutGeometry=measureCutFaceGeometry(world,footprint,water,worldOffset);
+    assert(cutGeometry.valid&&cutGeometry.matches(world,footprint,water,worldOffset));
+    // Find one genuinely admitted actor sample so the stale-geometry check
+    // exercises the production FaceCoupling entry point, not only metadata.
+    Vec supportedContact{};bool foundSupportedContact=false;
+    for(int z=2;z<LocalWater::Side-2&&!foundSupportedContact;++z)
+        for(int y=2;y<LocalWater::Side-2&&!foundSupportedContact;++y)
+            for(int x=2;x<LocalWater::Side-2&&!foundSupportedContact;++x){
+                const Vec p=water.origin+Vec{x+.5,y+.5,z+.5}*h;
+                if(FaceCoupling::sample(water,p,FaceMask{},cutGeometry)){
+                    supportedContact=p;foundSupportedContact=true;
+                }
+            }
+    assert(foundSupportedContact);
     for(int i=0;i<8;++i){
         const auto step=domain.advance(world,water,Step,1e-6,256,192,1e-8);
         assert(step.status==CanonicalWetDomain::Status::Accepted);
@@ -48,6 +63,11 @@ int main(){
     assert(handoff.projection.accepted&&handoff.projection.after<=1e-8);
     assert(staged.origin.x==water.origin.x+2*h);
     assert(planWaterInterest(staged,requests).status==WaterInterestStatus::Ready);
+    // The periodic face handoff moved velocity data, not the terrain geometry
+    // snapshot. The old cut-face mass/aperture map must reject the shifted field.
+    assert(!cutGeometry.matches(world,footprint,staged,worldOffset));
+    assert(!cutGeometry.matchesField(staged));
+    assert(!FaceCoupling::sample(staged,supportedContact,FaceMask{},cutGeometry));
 
     // CanonicalWetDomain must reject this shifted periodic field until one
     // transaction also rebuilds/remaps terrain geometry and pressure state.
@@ -61,6 +81,8 @@ int main(){
     const auto retry=domain.advance(world,water,Step,1e-6,256,192,1e-8);
     assert(retry.status==CanonicalWetDomain::Status::Accepted);
     assert(water.origin.x==stagedOrigin.x-2*h);
+    assert(cutGeometry.matches(world,footprint,water,worldOffset));
+    assert(FaceCoupling::sample(water,supportedContact,FaceMask{},cutGeometry));
 
     std::cout<<"PASS planner + periodic face handoff cannot bypass canonical wet-domain geometry/pressure gate; "
              <<"shift_cells=2 entered=288 exited=288 incoming_face_samples="<<incomingCalls
