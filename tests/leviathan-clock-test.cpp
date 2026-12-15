@@ -43,7 +43,7 @@ int main(){
     assert(stopCalls==1&&r.stepped==1&&r.discarded==2&&!r.rejected);
     assert(stop.ticks()==1&&stop.discardedTicks()==2);
     assert(stop.fractionUnits()==14'814'720&&
-           std::abs(r.alpha-double(14'814'720)/OceanClock::UnitsPerTick)<1e-15);
+           r.alpha==double(14'814'720)/OceanClock::UnitsPerTick);
     stop.discardFraction();
     assert(stop.fractionUnits()==0&&stop.discardedFractionUnits()==14'814'720);
 
