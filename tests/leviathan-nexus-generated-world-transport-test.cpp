@@ -281,35 +281,75 @@ int main(){
     // This is deliberately exploratory: either the generated dual geometry
     // accepts the closed circulation with conservative transport, or it
     // rejects at a named closed-boundary / dual-divergence gate with rollback.
-    struct Vortex {int a{},b{},d{},x{},y{},z{};bool full{};};
+    struct Vortex {int axisA{},axisB{},ab{},a{},b{},x{},y{},z{};};
     std::optional<Vortex> vortex;
     const double fullVolume=water.cellSize*water.cellSize*water.cellSize;
-    for(int pass=0;pass<2&&!vortex;++pass)
-        for(int z=2;z<LocalWater::Side-2&&!vortex;++z)
-            for(int y=2;y<LocalWater::Side-2&&!vortex;++y)
-                for(int x=2;x<LocalWater::Side-2&&!vortex;++x){
-                    const int a=LocalWater::index(x-1,y-1,z);
-                    const int b=LocalWater::index(x,y-1,z);
-                    const int d=LocalWater::index(x-1,y,z);
-                    if(!geometry.faceOpen(0,a)||!geometry.faceOpen(0,d)||
-                       !geometry.faceOpen(1,a)||!geometry.faceOpen(1,b))continue;
-                    const bool full=geometry.dualVolume[0][a]>=fullVolume*(1.-1e-9)&&
-                        geometry.dualVolume[0][d]>=fullVolume*(1.-1e-9)&&
-                        geometry.dualVolume[1][a]>=fullVolume*(1.-1e-9)&&
-                        geometry.dualVolume[1][b]>=fullVolume*(1.-1e-9);
-                    if((pass==0&&!full)||(pass==1&&full))continue;
-                    vortex=Vortex{a,b,d,x,y,z,full};
-                }
+    const double fullArea=water.cellSize*water.cellSize;
+    const double vortexAreaTolerance=1e-10*fullArea;
+    // Search all three coordinate planes for a four-face streamfunction loop
+    // that actually touches partial terrain geometry, not just the first XY cell.
+    for(int axisA=0;axisA<3&&!vortex;++axisA)
+        for(int axisB=axisA+1;axisB<3&&!vortex;++axisB)
+            for(int z=2;z<LocalWater::Side-2&&!vortex;++z)
+                for(int y=2;y<LocalWater::Side-2&&!vortex;++y)
+                    for(int x=2;x<LocalWater::Side-2&&!vortex;++x){
+                        int pAB[3]={x,y,z},pA[3]={x,y,z},pB[3]={x,y,z};
+                        --pAB[axisA];--pAB[axisB];--pA[axisA];--pB[axisB];
+                        const int ab=LocalWater::index(pAB[0],pAB[1],pAB[2]);
+                        const int a=LocalWater::index(pA[0],pA[1],pA[2]);
+                        const int b=LocalWater::index(pB[0],pB[1],pB[2]);
+                        if(!geometry.faceOpen(axisA,ab)||!geometry.faceOpen(axisA,a)||
+                           !geometry.faceOpen(axisB,ab)||!geometry.faceOpen(axisB,b))continue;
+                        const double areas[4]={
+                            geometry.apertureArea[axisA][ab],geometry.apertureArea[axisA][a],
+                            geometry.apertureArea[axisB][ab],geometry.apertureArea[axisB][b]};
+                        if(std::min({areas[0],areas[1],areas[2],areas[3]})<=vortexAreaTolerance)continue;
+                        const double volumes[4]={
+                            geometry.dualVolume[axisA][ab],geometry.dualVolume[axisA][a],
+                            geometry.dualVolume[axisB][ab],geometry.dualVolume[axisB][b]};
+                        bool partial=false;
+                        for(double volume:volumes)
+                            partial=partial||(volume>0.&&volume<fullVolume*(1.-1e-9));
+                        for(double area:areas)partial=partial||(area<fullArea*(1.-1e-9));
+                        if(!partial)continue;
+                        vortex=Vortex{axisA,axisB,ab,a,b,x,y,z};
+                    }
     int vortexFailure=-1;double vortexDivergence=0.,vortexCourant=0.;
     bool vortexAccepted=false,vortexRollback=false;
     int partialRt0Failure=-1;double partialRt0Divergence=0.,partialRt0Courant=0.;
     bool partialRt0Accepted=false,partialRt0Rollback=false;
+    double vortexPrimalDivergence=0.;
     if(vortex){
-        constexpr double speed=.05;
-        water.velocity[vortex->a].x=speed;
-        water.velocity[vortex->d].x=-speed;
-        water.velocity[vortex->a].y=-speed;
-        water.velocity[vortex->b].y=speed;
+        const double areas[4]={
+            geometry.apertureArea[vortex->axisA][vortex->ab],
+            geometry.apertureArea[vortex->axisA][vortex->a],
+            geometry.apertureArea[vortex->axisB][vortex->ab],
+            geometry.apertureArea[vortex->axisB][vortex->b]};
+        const double flux=.05*std::min({areas[0],areas[1],areas[2],areas[3]});
+        water.velocity[vortex->ab][vortex->axisA]=flux/areas[0];
+        water.velocity[vortex->a][vortex->axisA]=-flux/areas[1];
+        water.velocity[vortex->ab][vortex->axisB]=-flux/areas[2];
+        water.velocity[vortex->b][vortex->axisB]=flux/areas[3];
+        // Use aperture-integrated streamfunction fluxes, so the input field is
+        // genuinely divergence-free on the clipped primal MAC mesh.
+        for(int z=0;z<LocalWater::Side;++z)
+            for(int y=0;y<LocalWater::Side;++y)
+                for(int x=0;x<LocalWater::Side;++x){
+                    const int p[3]={x,y,z},id=LocalWater::index(x,y,z);
+                    const double volume=geometry.cellVolume[id];
+                    if(volume<=0.)continue;
+                    double net=0.;
+                    for(int axis=0;axis<3;++axis){
+                        net+=geometry.apertureArea[axis][id]*water.velocity[id][axis];
+                        if(p[axis]>0){
+                            int q[3]={x,y,z};--q[axis];
+                            const int neighbor=LocalWater::index(q[0],q[1],q[2]);
+                            net-=geometry.apertureArea[axis][neighbor]*water.velocity[neighbor][axis];
+                        }
+                    }
+                    vortexPrimalDivergence=std::max(vortexPrimalDivergence,std::abs(net/volume));
+                }
+        assert(vortexPrimalDivergence<1e-10);
         const auto beforeVortex=water.velocity;
         const auto report=CutCellTransport{}.advance(water,geometry,sampler,world,wet,offset,Step,.45,1e-8);
         vortexAccepted=report.accepted;
@@ -328,6 +368,7 @@ int main(){
             vortexRollback=water.velocity==beforeVortex;
             assert(vortexRollback);
         }
+        water.velocity=beforeVortex;
         const auto beforePartialRt0=water.velocity;
         const auto partialRt0Report=CutCellTransport{}.advance(
             water,geometry,partialRt0,world,wet,offset,Step,.45,1e-8);
@@ -348,6 +389,7 @@ int main(){
             partialRt0Rollback=water.velocity==beforePartialRt0;
             assert(partialRt0Rollback);
         }
+        water.velocity=beforePartialRt0;
     }
 
     // Full-cell control: the same production sampler and transport
@@ -657,8 +699,10 @@ int main(){
         <<" rt0_boundary_sample_mps="<<rt0BoundarySample<<" rt0_boundary_rejected=1 rt0_boundary_rollback=1"
         <<" rt0_zero_active_dofs="<<rt0Zero.activeDofs<<" rt0_zero_internal_edges="<<rt0Zero.internalEdges
         <<" vortex_candidate="<<(vortex?1:0)
-        <<" vortex_region="<<(vortex?(vortex->full?"full":"partial"):"none")
+        <<" vortex_region="<<(vortex?"partial":"none")
         <<" vortex_xyz="<<(vortex?vortex->x:-1)<<","<<(vortex?vortex->y:-1)<<","<<(vortex?vortex->z:-1)
+        <<" vortex_plane="<<(vortex?vortex->axisA:-1)<<","<<(vortex?vortex->axisB:-1)
+        <<" vortex_primal_divergence="<<vortexPrimalDivergence
         <<" vortex_accepted="<<(vortexAccepted?1:0)<<" vortex_failure="<<vortexFailure
         <<" vortex_max_mass_divergence="<<vortexDivergence<<" vortex_cfl="<<vortexCourant
         <<" vortex_rollback="<<(vortexRollback?1:0)
