@@ -38,13 +38,20 @@ int main(){
     assert(swimmer.wet&&swimmer.clock.ticks()==120&&swimmer.terrainTicks==120&&
            swimmer.sharedDomainTicks==120&&swimmer.work>0&&swimmer.wetFraction>0);
     assert(center.z<initial.z&&swimmer.sharedDomainMilliseconds>0);
+    assert(swimmer.sharedMomentumResidual<1e-8&&swimmer.sharedLedgerResidual<1e-8&&swimmer.sharedTotalWork>0);
+    assert(swimmer.sharedDomain.cacheCounters().hits==120&&swimmer.sharedDomain.cacheCounters().rebuilds==1);
+    assert(swimmer.sharedDomain.watchedPageCount()>0&&swimmer.sharedDomain.watchedPageCount()<=4);
     const double meanMs=swimmer.sharedDomainMilliseconds/swimmer.sharedDomainTicks;
     assert(meanMs<10.);
     const auto fieldBeforeLoss=swimmer.water.velocity;
+    const Vec trackingBefore=swimmer.sharedTrackingImpulse;
+    const Vec momentumBeforeLoss=swimmer.swimmer.rigid.body.momentum();
     auto lost=palms(-.35+.005*120);lost[0].reset();
     assert(swimmer.frame(area,center,{},lost,1008333334,true,noFloor,contact,&world)==Vec{});
     assert(!swimmer.lastTime&&swimmer.swimmer.rigid.body.velocity==Vec{}&&
            swimmer.water.velocity==fieldBeforeLoss);
+    assert(length(swimmer.sharedTrackingImpulse-trackingBefore+momentumBeforeLoss)<1e-8);
+    assert(swimmer.sharedLedgerResidual<1e-8);
     assert(swimmer.frame(area,center,{},palms(.25),1016666668,true,noFloor,contact,&world)==Vec{});
     assert(swimmer.clock.ticks()==120&&swimmer.lastTime);
     // Raise a distant pool bed. The player's column remains wet, but the
@@ -71,12 +78,22 @@ int main(){
     const auto bodyBeforeEdit=swimmer.swimmer.rigid.body;
     const auto delta=swimmer.frame(area,center,{},palms(.25),1025000002,true,noFloor,contact,&world);
     assert(delta==Vec{}&&swimmer.sharedTerrainInvalid&&!swimmer.lastTime);
+    assert(swimmer.sharedLedgerResidual<1e-8);
     assert(swimmer.water.velocity==fieldBeforeEdit&&
            swimmer.swimmer.rigid.body.position==bodyBeforeEdit.position&&
            swimmer.swimmer.rigid.body.velocity==bodyBeforeEdit.velocity);
     std::cout<<"QUEST_SHARED_SWIM admitted_cells="<<swimmer.sharedAdmittedCells
         <<" accepted_ticks="<<swimmer.sharedDomainTicks<<" displacement_m="
-        <<length(center-initial)<<" positive_stroke_work_J="<<swimmer.work
-        <<" mean_domain_ms="<<meanMs<<" tracking_loss_reset=1 terrain_edit_rollback=1\n"
+        <<length(center-initial)<<" cumulative_stroke_work_J="<<swimmer.sharedTotalWork
+        <<" mean_domain_ms="<<meanMs<<" P_residual_Ns="<<swimmer.sharedMomentumResidual
+        <<" P_ledger_Ns="<<swimmer.sharedLedgerResidual
+        <<" contact_impulse_Ns="<<length(swimmer.sharedContactImpulse)
+        <<" tracking_impulse_Ns="<<length(swimmer.sharedTrackingImpulse)
+        <<" drag_loss_J="<<swimmer.sharedDissipation
+        <<" mask_cache_hits="<<swimmer.sharedDomain.cacheCounters().hits
+        <<" mask_cache_rebuilds="<<swimmer.sharedDomain.cacheCounters().rebuilds
+        <<" mask_cache_rejections="<<swimmer.sharedDomain.cacheCounters().rejections
+        <<" mask_cache_watched_pages="<<swimmer.sharedDomain.watchedPageCount()
+        <<" tracking_loss_reset=1 terrain_edit_rollback=1\n"
         <<"PASS actual TrackedSwimmer uses canonical terrain mask, W07 face impulses and W10 pressure/transport on every accepted tick\n";
 }
