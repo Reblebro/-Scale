@@ -57,8 +57,7 @@ static Vec cutAngularMomentum(const LocalWater& water,const CutFaceGeometry& geo
     for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)
         for(int x=0;x<LocalWater::Side;++x){
             const int i=LocalWater::index(x,y,z);
-            const Vec cellCenter=water.origin+geometry.waterToWorld+
-                Vec{x+.5,y+.5,z+.5}*h;
+            const Vec cellCenter=water.origin+Vec{x+.5,y+.5,z+.5}*h;
             for(int a=0;a<3;++a){
                 if(!geometry.faceOpen(a,i))continue;
                 const double mass=geometry.faceMass(a,i);
