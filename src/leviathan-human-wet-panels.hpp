@@ -15,6 +15,8 @@ struct HumanWetPanels {
     double wetArea{},meshArea{};
     // Integral of n*dA for all clipped facets, expressed in body axes.
     Vec wetAreaVector{};
+    // One-sided projected facet area for +X,+Y,+Z flow, before binning.
+    Vec projectedAxisArea{};
 };
 namespace human_panel_detail {
 struct Polygon {std::array<Vec,10> vertices{};size_t count{};};
@@ -83,9 +85,10 @@ inline std::optional<HumanWetPanels> humanWetPanels(const HumanMesh& mesh,
             const Vec center=inverseRotate(human.rigid.orientation,(a+b+c)/3.-human.rigid.body.position);
             bin.area+=wet;bin.first+=center*wet;bin.normal+=n*wet;
             out.wetArea+=wet;out.wetAreaVector+=n*wet;
+            out.projectedAxisArea+=Vec{std::max(0.,n.x),std::max(0.,n.y),std::max(0.,n.z)}*wet;
         }
     }
-    if(!std::isfinite(out.meshArea)||!std::isfinite(out.wetArea)||!finite(out.wetAreaVector))return {};
+    if(!std::isfinite(out.meshArea)||!std::isfinite(out.wetArea)||!finite(out.wetAreaVector)||!finite(out.projectedAxisArea))return {};
     for(const auto& bin:bins)if(bin.area>0){
         const double magnitude=length(bin.normal);
         if(!std::isfinite(magnitude)||magnitude<=0||!finite(bin.first))return {};
