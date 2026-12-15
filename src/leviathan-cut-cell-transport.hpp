@@ -8,6 +8,44 @@
 #include <utility>
 
 namespace leviathan {
+// MAC interpolation adapter for the transport sampler. Geometry supplies the
+// area centroid of each dual-boundary patch. Inactive or out-of-patch velocity
+// DOFs contribute zero, preserving the closed-boundary convention.
+template<class Geometry>
+struct MacDualBoundarySampler {
+    const LocalWater& water;
+    const Geometry& geometry;
+    std::optional<double> operator()(int transportedComponent,int normalAxis,
+                                     int side,int faceIndex)const{
+        if(transportedComponent<0||transportedComponent>=3||normalAxis<0||normalAxis>=3||
+           side<0||side>=2||faceIndex<0||faceIndex>=LocalWater::Count)return {};
+        const Vec point=geometry.dualBoundaryCentroid[transportedComponent][normalAxis][side][faceIndex];
+        if(!finite(point)||!water.validMetadata())return {};
+        const Vec q=(point-water.origin)/water.cellSize;
+        double g[3];int lo[3];double fraction[3];
+        for(int axis=0;axis<3;++axis){
+            g[axis]=q[axis]-(axis==normalAxis?1.:.5);
+            if(!std::isfinite(g[axis])||std::abs(g[axis])>100000.)return {};
+            lo[axis]=int(std::floor(g[axis]));fraction[axis]=g[axis]-lo[axis];
+        }
+        double result{};
+        for(int mask=0;mask<8;++mask){
+            const int x=lo[0]+(mask&1),y=lo[1]+((mask>>1)&1),z=lo[2]+((mask>>2)&1);
+            const double weight=((mask&1)?fraction[0]:1.-fraction[0])*
+                ((mask&2)?fraction[1]:1.-fraction[1])*((mask&4)?fraction[2]:1.-fraction[2]);
+            if(weight<=0.||x<0||x>=LocalWater::Side||y<0||y>=LocalWater::Side||z<0||z>=LocalWater::Side)continue;
+            const int i=LocalWater::index(x,y,z);
+            if(!geometry.faceOpen(normalAxis,i))continue;
+            const double mass=geometry.dualMass[normalAxis][i];
+            const double velocity=water.velocity[i][normalAxis];
+            if(!std::isfinite(mass)||mass<=0.||!std::isfinite(velocity))return {};
+            result+=weight*velocity;
+        }
+        if(!std::isfinite(result))return {};
+        return result;
+    }
+};
+
 // Conservative first-order momentum transport on staggered dual control
 // volumes. Geometry must expose six clipped boundary areas per velocity DOF
 // as dualBoundaryArea[component][normalAxis][side][faceIndex]. The sampler
