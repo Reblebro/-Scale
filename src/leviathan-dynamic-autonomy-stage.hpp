@@ -2,12 +2,64 @@
 #include "leviathan-behavior.hpp"
 #include "leviathan-dynamic-tail.hpp"
 #include "leviathan-face-coupling.hpp"
+#include "vr-wet-clearance.hpp"
 
 namespace leviathan::behavior {
 // Caller-owned one-tick AI trial. It mutates neither the accepted actor,
 // water field, memory nor clock. The scene owner applies actuator, advances
 // its one shared field transaction, then settles measured work and publishes
 // memory only if that outer transaction commits.
+// Read-only route preview shared by the canonical host reef and native
+// Quest water transaction. Terrain uses the full conservative swept AABB;
+// staggered field support samples the actual two articulated segment centers.
+// The scene's own full-body support check remains authoritative per tick.
+struct DynamicWetRouteSensor {
+    const scalevr::LabWorld& world;
+    scalevr::WetFootprint footprint;
+    const LocalWater& water;
+    const FaceMask& solid;
+    const DynamicTail& animal;
+    Vec worldOffset{};
+    unsigned queries{},inspectedCells{};
+    static constexpr unsigned Refinements=8;
+    std::optional<double> operator()(Vec at,Vec direction,double range,double radius){
+        if(!finite(at)||!finite(direction)||!finite(worldOffset)||
+           !std::isfinite(range)||range<=0.||range>128.||
+           !std::isfinite(radius)||radius<=0.||radius>64.)return {};
+        const double magnitude=length(direction);
+        if(!std::isfinite(magnitude)||std::abs(magnitude-1.)>1e-8)return {};
+        const Vec start=at+worldOffset,pad{radius,radius,radius};
+        auto clear=[&](double distance){
+            const Vec end=start+direction*distance;
+            Box swept;
+            for(int axis=0;axis<3;++axis){
+                swept.lo[axis]=std::min(start[axis],end[axis])-pad[axis];
+                swept.hi[axis]=std::max(start[axis],end[axis])+pad[axis];
+            }
+            const auto q=scalevr::wetClearance(world,footprint,swept);
+            ++queries;inspectedCells+=q.cells;
+            if(!q.clear())return false;
+            const double spacing=std::max(water.cellSize*.5,.025);
+            const unsigned steps=std::max(1u,static_cast<unsigned>(std::ceil(distance/spacing)));
+            const Vec origin=animal.center();
+            const std::array<Vec,2> offsets{{animal.torso.body.position-origin,
+                                             animal.tail.body.position-origin}};
+            for(unsigned n=0;n<=steps;++n){
+                const Vec center=at+direction*(distance*double(n)/steps);
+                for(Vec offset:offsets)if(!FaceCoupling::sample(water,center+offset,solid))return false;
+            }
+            return true;
+        };
+        if(!clear(0.))return {};
+        if(clear(range))return range;
+        double lo=0.,hi=range;
+        for(unsigned i=0;i<Refinements;++i){
+            const double mid=lo+(hi-lo)*.5;
+            if(clear(mid))lo=mid;else hi=mid;
+        }
+        return lo;
+    }
+};
 struct DynamicAutonomyTrial {
     bool valid{},deferredTurn{},settled{};
     Memory memory{};

@@ -4,65 +4,6 @@
 #include "leviathan-dynamic-autonomy-stage.hpp"
 
 namespace leviathan::behavior {
-// Read-only terrain corridor query for the canonical reef. The actor remains
-// water-local; worldOffset maps its swept bounds into the saved LabWorld.
-// Every query reads current canonical geometry, so construction edits cannot
-// leave a stale route cache.
-struct CanonicalReefRouteSensor {
-    const scalevr::LabWorld& world;
-    scalevr::WetFootprint footprint;
-    const LocalWater& water;
-    const FaceMask& solid;
-    const DynamicTail& animal;
-    Vec worldOffset{};
-    unsigned queries{},inspectedCells{};
-    static constexpr unsigned Refinements=8;
-    std::optional<double> operator()(Vec at,Vec direction,double range,double radius){
-        if(!finite(at)||!finite(direction)||!finite(worldOffset)||
-           !std::isfinite(range)||range<=0.||range>128.||
-           !std::isfinite(radius)||radius<=0.||radius>64.)return {};
-        const double magnitude=length(direction);
-        if(!std::isfinite(magnitude)||std::abs(magnitude-1.)>1e-8)return {};
-        const Vec start=at+worldOffset,pad{radius,radius,radius};
-        auto clear=[&](double distance){
-            const Vec end=start+direction*distance;
-            Box swept;
-            for(int axis=0;axis<3;++axis){
-                swept.lo[axis]=std::min(start[axis],end[axis])-pad[axis];
-                swept.hi[axis]=std::max(start[axis],end[axis])+pad[axis];
-            }
-            const auto q=scalevr::wetClearance(world,footprint,swept);
-            ++queries;inspectedCells+=q.cells;
-            if(!q.clear())return false;
-            const double spacing=std::max(water.cellSize*.5,.025);
-            const unsigned steps=std::max(1u,static_cast<unsigned>(std::ceil(distance/spacing)));
-            const Vec origin=animal.center();
-            const std::array<Vec,2> offsets{{animal.torso.body.position-origin,
-                                             animal.tail.body.position-origin}};
-            for(unsigned n=0;n<=steps;++n){
-                const Vec center=at+direction*(distance*double(n)/steps);
-                for(Vec offset:offsets)if(!FaceCoupling::sample(water,center+offset,solid))return false;
-            }
-            return true;
-        };
-        const auto initial=clear(0.);
-        if(!initial)return {};
-        if(clear(range))return range;
-        double lo=0.,hi=range;
-        for(unsigned i=0;i<Refinements;++i){
-            const double mid=lo+(hi-lo)*.5;
-            if(clear(mid))lo=mid;else hi=mid;
-        }
-        return lo;
-    }
-};
-struct CanonicalReefAutonomyState {
-    Memory memory{96.};
-    Request lastRequest{};
-    std::uint64_t acceptedTicks{},rejectedTicks{};
-    unsigned deferredTurns{};
-    double reservedWork{},refundedWork{},actualWork{};
-};
 // The dynamic-tail turning actuator is deliberately not guessed here.
 // Straight courses use the existing gait; a requested turn is safely deferred
 // with its energy reservation refunded until W08 course control is qualified.
@@ -75,7 +16,7 @@ inline OceanClock::Result advanceCanonicalReefAutonomy(
        straightHeadingTolerance<0.||straightHeadingTolerance>Pi||
        !std::isfinite(state.memory.remainingJoules)||state.memory.remainingJoules<0.)
         return {0,0,double(scene.clock.fractionUnits())/OceanClock::UnitsPerTick,true};
-    CanonicalReefRouteSensor clearance{world,scene.footprint,scene.water,scene.domain.excluded(),scene.animal,scene.worldOffset()};
+    DynamicWetRouteSensor clearance{world,scene.footprint,scene.water,scene.domain.excluded(),scene.animal,scene.worldOffset()};
     std::optional<Memory> pending;
     std::uint64_t pendingTick{};
     auto publish=[&](){
