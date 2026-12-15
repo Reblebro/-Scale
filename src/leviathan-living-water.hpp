@@ -4,16 +4,19 @@
 #include "leviathan-piloted-sub.hpp"
 #include "leviathan-flow.hpp"
 #include "leviathan-rotating-plane.hpp"
+#include "leviathan-true-anchor.hpp"
 
 namespace leviathan {
 // Bounded renderer-independent integration runway. All three actors use
 // the same field and actual production kernels. Not a free surface or a
 // collision/streaming world. The clock is the sole accepted tick owner.
+enum class PassengerAction {None,Attach,Detach};
 struct LivingWaterInputs {
     TrackedPalms hands{};
     std::array<Vec,2> sweep{};
     TailIntent animal{};
     PilotCommand pilot{};
+    PassengerAction passenger=PassengerAction::None;
 };
 // Optional mechanical guide/contact proxy only. This is not a solid fluid
 // boundary: pressure/transport remain unmasked and no plane traction is claimed.
@@ -24,6 +27,7 @@ struct LivingWaterHullContact {
 struct LivingWaterReport {
     double humanWork{},animalWork{},pilotWork{},divergence{};
     RotatingPlaneReport hullContact{};
+    double passengerGap{},passengerImpulse{},passengerLoss{};
 };
 // Integrated actuator work is counted once per accepted physics tick, not
 // once per presentation frame. It is not a closed-system energy ledger.
@@ -34,7 +38,7 @@ struct LivingWaterLedger {
     double contactEnergyChange{},rotationEnergyChange{},peakHullPenetration{};
     std::uint64_t contactImpulses{};
 };
-enum class LivingWaterReject {None,State,Input,Human,Animal,Hull,Field,Domain,Telemetry,Provider,HullContact};
+enum class LivingWaterReject {None,State,Input,Human,Animal,Hull,Field,Domain,Telemetry,Provider,HullContact,Passenger};
 class LivingWaterScene {
 public:
     WaterArea area;
@@ -49,6 +53,10 @@ public:
     std::optional<LivingWaterHullContact> hullContact;
     LivingWaterReject lastReject=LivingWaterReject::None;
     unsigned rejected{};
+    // Opt-in exterior restraint in the reference tank, not cabin boarding.
+    // The attachment is transactional alongside the actor and water states.
+    std::optional<Vec> passengerAnchor;
+    static constexpr Vec PassengerPort{-1.6,.3,0};
     explicit LivingWaterScene(const WaterArea& a):area(a){
         human.rigid.body.position={-2.5,-1.1,-5};
         // Receiver behind the tail, not ahead of the direction of deposited momentum.
@@ -70,13 +78,44 @@ private:
            !PilotedSub::validInput(input.pilot))return LivingWaterReject::Input;
         auto w=water;auto f=flow;auto h=human;auto a=animal;auto s=hull;
         LivingWaterReport report;
+        auto anchor=passengerAnchor;
+        if(input.passenger==PassengerAction::Detach){
+            if(!anchor)return LivingWaterReject::Passenger;
+            anchor.reset(); // current velocity is retained; no release kick
+        }else if(input.passenger==PassengerAction::Attach){
+            if(anchor||hullContact)return LivingWaterReject::Passenger;
+            const Vec offset=h.rigid.body.position-s.rigid.body.position;
+            const Vec local=inverseRotate(s.rigid.orientation,offset);
+            const Vec relative=h.rigid.body.velocity-s.rigid.pointVelocity(offset);
+            if(!finite(local)||!finite(relative)||length(local-PassengerPort)>.3||length(relative)>.25)
+                return LivingWaterReject::Passenger;
+            anchor=local; // keep the actual position, not the nominal port
+        }else if(input.passenger!=PassengerAction::None)return LivingWaterReject::Input;
+        if(anchor&&hullContact)return LivingWaterReject::Passenger;
         double wet{};
-        if(!trackedPhysicalTick(h,w,area,input.hands,input.sweep,report.humanWork,wet))return LivingWaterReject::Human;
+        if(anchor){
+            // The exterior passenger still experiences passive water loads.
+            // Attached synthetic strokes do not add propulsion.
+            const auto loads=applyTrackedWaterLoads(h.rigid,w,area,{},{});
+            if(!h.rigid.valid()||!std::isfinite(loads.wetFraction)||
+                !finite(loads.hydrostaticImpulse)||!finite(loads.hydrostaticTorqueImpulse))
+                return LivingWaterReject::Human;
+        }else if(!trackedPhysicalTick(h,w,area,input.hands,input.sweep,report.humanWork,wet))return LivingWaterReject::Human;
         const auto tail=a.step(w,input.animal,Step);
         PilotReport pilot;
         if(!tail.advanced)return LivingWaterReject::Animal;
         if(!s.applyForces(w,input.pilot,pilot,Step))return LivingWaterReject::Hull;
-        if(hullContact){
+        if(anchor){
+            const auto joint=solveTrueAnchor(s.rigid,h.rigid,{*anchor,{},0.,0.,100.},.002,1e-8,Step);
+            if(!joint.accepted||!s.rigid.advance(Step)||!h.rigid.advance(Step))
+                return LivingWaterReject::Passenger;
+            report.passengerGap=length(h.rigid.body.position-s.rigid.body.position-scalevr::rotate(s.rigid.orientation,*anchor));
+            report.passengerImpulse=joint.impulseUsed;
+            report.passengerLoss=-joint.kineticChange;
+            if(!std::isfinite(report.passengerGap)||report.passengerGap>.002||
+               !std::isfinite(report.passengerImpulse)||!std::isfinite(report.passengerLoss))
+                return LivingWaterReject::Passenger;
+        }else if(hullContact){
             report.hullContact=advanceRotatingBoxPlane(s.rigid,s.halfExtent,hullContact->plane,
                 Step,hullContact->options);
             if(report.hullContact.status!=RotatingPlaneStatus::Accepted||
@@ -111,7 +150,7 @@ private:
            !std::isfinite(total.contactEnergyChange)||!std::isfinite(total.rotationEnergyChange)||
            !std::isfinite(total.peakHullPenetration))
             return LivingWaterReject::Telemetry;
-        water=w;flow=f;human=h;animal=a;hull=s;last=report;ledger=total;
+        water=w;flow=f;human=h;animal=a;hull=s;last=report;ledger=total;passengerAnchor=anchor;
         return LivingWaterReject::None;
     }
 public:

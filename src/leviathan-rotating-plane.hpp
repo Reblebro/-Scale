@@ -15,6 +15,9 @@ struct RotatingPlaneReport {
     unsigned substeps{},contactSweeps{},impulses{},maxSimultaneous{};
     double advanced{},skin{},maxPenetration{},maxImpulseGap{},contactEnergyChange{},rotationEnergyChange{};
     Vec anchorReaction{},anchorAngularReaction{};
+    // Accepted center path, including every free segment after impulses.
+    // Expand by shape radius for a conservative full-orientation envelope.
+    Box centerPath{};
 };
 struct BoxVertexContact {Vec arm{};double gap{},closing{};};
 inline std::optional<std::array<BoxVertexContact,8>> planeVertices(const RigidSwimBody& b,Vec half,StaticPlane p){
@@ -66,6 +69,7 @@ inline RotatingPlaneReport advanceRotatingBoxPlane(RigidSwimBody& body,Vec half,
     };
     for(auto v:*first)if(v.gap< -out.skin*.25)return reject(RotatingPlaneStatus::InitialOverlap);
     auto next=body;
+    out.centerPath={body.body.position,body.body.position};
     double remaining=dt;
     const double speedTol=out.skin/dt*.01;
     while(remaining>0.){
@@ -152,6 +156,10 @@ inline RotatingPlaneReport advanceRotatingBoxPlane(RigidSwimBody& body,Vec half,
         const auto after=planeVertices(next,half,plane);
         if(!after||!std::isfinite(next.energy()))return reject(RotatingPlaneStatus::Invalid);
         out.rotationEnergyChange+=next.energy()-before;
+        for(int axis=0;axis<3;++axis){
+            out.centerPath.lo[axis]=std::min(out.centerPath.lo[axis],next.body.position[axis]);
+            out.centerPath.hi[axis]=std::max(out.centerPath.hi[axis],next.body.position[axis]);
+        }
         for(auto v:*after){
             out.maxPenetration=std::max(out.maxPenetration,-v.gap);
             if(v.gap< -out.skin*.25)return reject(RotatingPlaneStatus::Unresolved);
