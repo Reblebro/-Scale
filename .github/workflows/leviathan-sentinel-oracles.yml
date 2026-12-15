@@ -1,0 +1,48 @@
+name: Leviathan Sentinel independent physical oracles
+on:
+  push:
+    branches: [leviathan/w12-independent-oracles]
+    paths:
+      - 'tests/leviathan-sentinel-oracle.cpp'
+      - '.github/workflows/leviathan-sentinel-oracles.yml'
+      - 'src/leviathan-*.hpp'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Independent reference and raw host timing
+        run: |
+          set -euo pipefail
+          c++ --version
+          git rev-parse HEAD
+          mkdir -p witness
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-sentinel-oracle.cpp -o /tmp/sentinel
+          /tmp/sentinel | tee witness/reference.txt
+      - name: Address and undefined behavior checks
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-sentinel-oracle.cpp -o /tmp/sentinel-san
+          /tmp/sentinel-san | tee witness/sanitizer.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sentinel-host-oracle
+          path: witness/
+  pressure-cap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Strict requested pressure residual acceptance
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-sentinel-oracle.cpp -o /tmp/sentinel
+          /tmp/sentinel --strict-pressure-cap
