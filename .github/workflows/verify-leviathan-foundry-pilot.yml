@@ -1,0 +1,44 @@
+name: Leviathan Foundry six-axis hull witness
+on:
+  push:
+    branches: [leviathan/w11-foundry-pilot]
+permissions:
+  contents: read
+concurrency:
+  group: foundry-pilot-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Analytic motor and coupled water witness
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-piloted-sub-test.cpp -o /tmp/piloted-sub
+          /tmp/piloted-sub
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-piloted-sub-test.cpp -o /tmp/piloted-sub-san
+          /tmp/piloted-sub-san
+      - name: Existing rigid human and fluid regression
+        run: |
+          set -euo pipefail
+          for name in physics flow swim3d quest-swim; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror "tests/leviathan-$name-test.cpp" -o "/tmp/$name"
+            "/tmp/$name"
+          done
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native x64 host hull witness
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /std:c++20 /EHsc /O2 /W4 /utf-8 tests\leviathan-piloted-sub-test.cpp /Fe:piloted-sub.exe
+          if errorlevel 1 exit /b 1
+          piloted-sub.exe
