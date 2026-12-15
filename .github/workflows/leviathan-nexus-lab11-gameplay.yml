@@ -1,7 +1,7 @@
 name: Nexus Lab11 gameplay convergence
 on:
   push:
-    branches: [physics/nexus-lab11-gameplay-convergence]
+    branches: [physics/nexus-lab11-gameplay-convergence, leviathan/w5-hull-contact-admission]
 permissions:
   contents: read
 jobs:
