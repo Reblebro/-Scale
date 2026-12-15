@@ -153,7 +153,7 @@ struct Lab {
                 scalevr::rotate(rig.orientation(),raw[i]->position)};
         }
         const Vec delta=swim.frame(pool,center,rig.orientation(),palms,time,focused&&!arenaMode&&rig.scale==1.,
-            [this](Vec p){return world.height(p);},leviathan::SwimConstructionContact{world});
+            [this](Vec p){return world.height(p);},leviathan::SwimConstructionContact{world},&world);
         rig.origin+=delta; // translation only, both eye orientations remain tracked
         for(auto& h:controllers)if(h)h->position+=delta;
         if(wasWet!=swim.wet)__android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM wet=%d ticks=%u",int(swim.wet),swim.ticks);
@@ -310,6 +310,7 @@ struct Lab {
             visibility.hiddenCount,visibility.offscreenCount,visibility.entityCount);
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM wet=%d ticks=%u dropped=%u speed=%.3f immersion=%.3f contacts=%u",
             int(swim.wet),swim.ticks,swim.dropped,length(swim.swimmer.rigid.body.velocity),swim.wetFraction,swim.contacts);
+        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM canonical_terrain_ticks=%u",swim.terrainTicks);
         streamLoads=streamEvictions=streamAsync=streamStale=streamUrgent=0;
         terrainDirtyEntries=terrainUploadCalls=0;
         frameTiming={};
@@ -494,7 +495,7 @@ struct Lab {
         bool build=press(5,buildAction,0,false,left&&right),remove=press(6,removeAction,0,false,left&&right);
         Vec worldHead=rig.toWorld({head,{}}).position;
         auto floor=world.height(worldHead);
-        swim.syncRegion(pool,worldHead-Vec{0,leviathan::WaterArea::EyeOffset,0},rig.orientation(),!arenaMode&&rig.scale==1.);
+        swim.syncRegion(pool,worldHead-Vec{0,leviathan::WaterArea::EyeOffset,0},rig.orientation(),!arenaMode&&rig.scale==1.,&world);
         if(press(7,modeAction,0,false,left)){
             arenaMode=!arenaMode;arena=scalevr::Arena{};selected.reset();disarm();swim.leave();
             if(!arenaMode&&rig.scale>1.)rig.rescale(1.,head,floor.value_or(worldHead.y-1.65*rig.scale));
