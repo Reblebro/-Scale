@@ -168,6 +168,74 @@ static void positiveSubToleranceDualVolume(){
         <<" face_open="<<(geometry.faceOpen(0,id)?1:0)
         <<" positive_mass_retained=1"<<std::endl;
 }
+static bool solveMoment3(double a[3][4],double out[3]){
+    for(int c=0;c<3;++c){
+        int pivot=c;
+        for(int r=c+1;r<3;++r)if(std::abs(a[r][c])>std::abs(a[pivot][c]))pivot=r;
+        if(std::abs(a[pivot][c])<1e-13)return false;
+        if(pivot!=c)for(int k=c;k<4;++k)std::swap(a[pivot][k],a[c][k]);
+        const double d=a[c][c];
+        for(int k=c;k<4;++k)a[c][k]/=d;
+        for(int r=0;r<3;++r)if(r!=c){
+            const double f=a[r][c];
+            for(int k=c;k<4;++k)a[r][k]-=f*a[c][k];
+        }
+    }
+    for(int i=0;i<3;++i){out[i]=a[i][3];if(!std::isfinite(out[i]))return false;}
+    return true;
+}
+template<class Sample>
+static bool centroidMomentWeights(const Sample& sample,const CutFaceGeometry& geometry,
+        Vec contact,int component,std::array<double,8>& result){
+    std::array<int,8> available{};int count=0;
+    for(int k=0;k<8;++k){
+        const int id=sample.id[component][k];
+        if(id<0||id>=LocalWater::Count||!geometry.faceOpen(component,id)||
+           geometry.faceMass(component,id)<=0.)continue;
+        available[count++]=k;
+    }
+    if(count<3)return false;
+    const int b1=(component+1)%3,b2=(component+2)%3;
+    double bestCost=std::numeric_limits<double>::infinity();
+    bool found=false;
+    result.fill(0.);
+    for(int ia=0;ia<count;++ia)for(int ib=ia+1;ib<count;++ib)for(int ic=ib+1;ic<count;++ic){
+        const int k[3]={available[ia],available[ib],available[ic]};
+        double matrix[3][4]{};
+        for(int n=0;n<3;++n){
+            const int id=sample.id[component][k[n]];
+            const Vec r=geometry.dualVolumeCentroid[component][id]-geometry.waterToWorld;
+            matrix[0][n]=1.;
+            matrix[1][n]=r[b1];
+            matrix[2][n]=r[b2];
+        }
+        matrix[0][3]=1.;matrix[1][3]=contact[b1];matrix[2][3]=contact[b2];
+        double w[3]{};
+        if(!solveMoment3(matrix,w))continue;
+        bool nonnegative=true;
+        for(double& value:w){
+            if(value< -1e-10||value>1.+1e-10){nonnegative=false;break;}
+            if(value<0.)value=0.;
+        }
+        if(!nonnegative)continue;
+        std::array<double,8> candidate{};
+        for(int n=0;n<3;++n)candidate[k[n]]=w[n];
+        double sum=0.,m1=0.,m2=0.,cost=0.;
+        for(int q=0;q<8;++q){
+            sum+=candidate[q];
+            const int id=sample.id[component][q];
+            if(id<0||id>=LocalWater::Count)continue;
+            const Vec r=geometry.dualVolumeCentroid[component][id]-geometry.waterToWorld;
+            m1+=candidate[q]*r[b1];m2+=candidate[q]*r[b2];
+            const double delta=candidate[q]-sample.weight[component][q];
+            cost+=delta*delta;
+        }
+        if(std::abs(sum-1.)>1e-8||std::abs(m1-contact[b1])>1e-8||
+           std::abs(m2-contact[b2])>1e-8)continue;
+        if(cost<bestCost){bestCost=cost;result=candidate;found=true;}
+    }
+    return found;
+}
 static void generatedWholeDualAudit(){
     std::cout<<"LEDGER_GENERATED_DUAL_GEOMETRY"<<std::endl;
     LabWorld world(true);
@@ -427,6 +495,106 @@ static void generatedWholeDualAudit(){
         <<" energy_residual_J="<<(energyAfter-energyBefore-exchange.work+exchange.dissipated)
         <<" work_J="<<exchange.work<<" dissipation_J="<<exchange.dissipated
         <<" exact_dual_centroid_functional=1 expected_open_torque_gap=1"<<std::endl;
+
+    // Reference-only constructive witness for Coupling: nonnegative
+    // barycentric weights on the existing 8-DOF stencil reproduce the
+    // contact point's two transverse dual-centroid coordinates. The same
+    // weights drive interpolation and transpose deposition.
+    LocalWater momentWater=water;
+    for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
+        if(geometry.faceOpen(a,i))
+            momentWater.velocity[i][a]=.01*(a+1)+.0003*(i%19)-.0002*(i%7);
+    RigidSwimBody momentBody;
+    momentBody.body.position=*supportedBodyPosition;
+    momentBody.body.velocity={.02,-.01,.5};
+    momentBody.angularMomentum={.01,.02,-.01};
+    const Vec contact=momentBody.body.position+contactOffset;
+    auto momentSample=FaceCoupling::sample(momentWater,contact,noCellMask,geometry);
+    assert(momentSample);
+    std::array<std::array<double,8>,3> momentWeights{};
+    for(int a=0;a<3;++a)
+        assert(centroidMomentWeights(*momentSample,geometry,contact,a,momentWeights[a]));
+    const auto bodyBeforeMoment=momentBody;
+    const auto waterBeforeMoment=momentWater;
+    for(int a=0;a<3;++a){
+        momentSample->velocity[a]=0.;
+        momentSample->inverseMass[a]=0.;
+        for(int k=0;k<8;++k){
+            const double w=momentWeights[a][k];
+            momentSample->weight[a][k]=w;
+            if(w==0.)continue;
+            const int id=momentSample->id[a][k];
+            const double mass=geometry.faceMass(a,id);
+            momentSample->velocity[a]+=w*momentWater.velocity[id][a];
+            momentSample->inverseMass[a]+=w*w/mass;
+        }
+    }
+    const Vec n{0,0,-1},torque=cross(contactOffset,n);
+    const double effectiveInverse=1./momentBody.body.mass+
+        dot(torque,momentBody.inverseInertia(torque))+momentSample->inverseMass.z;
+    const double relative=dot(momentBody.pointVelocity(contactOffset)-momentSample->velocity,n);
+    assert(std::isfinite(effectiveInverse)&&effectiveInverse>0.&&relative<0.);
+    const double j=std::min(.01,-relative/effectiveInverse);
+    assert(j>0.);
+    const Vec momentImpulse=n*j;
+    const double predictedEnergyChange=j*relative+.5*j*j*effectiveInverse;
+    momentBody.body.velocity+=momentImpulse/momentBody.body.mass;
+    momentBody.angularMomentum+=cross(contactOffset,momentImpulse);
+    for(int a=0;a<3;++a)for(int k=0;k<8;++k){
+        const double w=momentWeights[a][k];if(w==0.)continue;
+        const int id=momentSample->id[a][k];
+        momentWater.velocity[id][a]-=momentImpulse[a]*w/geometry.faceMass(a,id);
+    }
+    const auto exactTotalMomentum=[&](const RigidSwimBody& actor,const LocalWater& field){
+        Vec p=actor.body.momentum();
+        for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
+            p[a]+=geometry.faceMass(a,i)*field.velocity[i][a];
+        return p;
+    };
+    const auto exactTotalEnergy=[&](const RigidSwimBody& actor,const LocalWater& field){
+        double e=actor.energy();
+        for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
+            e+=.5*geometry.faceMass(a,i)*field.velocity[i][a]*field.velocity[i][a];
+        return e;
+    };
+    const auto exactTotalAngular=[&](const RigidSwimBody& actor,const LocalWater& field){
+        Vec l=actor.angularMomentum+cross(actor.body.position,actor.body.momentum());
+        for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)
+            for(int x=0;x<LocalWater::Side;++x){
+                const int id=LocalWater::index(x,y,z);
+                for(int a=0;a<3;++a)if(geometry.faceOpen(a,id)){
+                    Vec p{};p[a]=geometry.faceMass(a,id)*field.velocity[id][a];
+                    l+=cross(geometry.dualVolumeCentroid[a][id]-geometry.waterToWorld,p);
+                }
+            }
+        return l;
+    };
+    const Vec referenceMomentumResidual=exactTotalMomentum(momentBody,momentWater)-
+        exactTotalMomentum(bodyBeforeMoment,waterBeforeMoment);
+    const Vec referenceAngularResidual=exactTotalAngular(momentBody,momentWater)-
+        exactTotalAngular(bodyBeforeMoment,waterBeforeMoment);
+    const double referenceEnergyChange=exactTotalEnergy(momentBody,momentWater)-
+        exactTotalEnergy(bodyBeforeMoment,waterBeforeMoment);
+    assert(length(referenceMomentumResidual)<1e-10);
+    assert(length(referenceAngularResidual)<1e-9);
+    assert(std::abs(referenceEnergyChange-predictedEnergyChange)<1e-9);
+    assert(referenceEnergyChange<=1e-12);
+
+    std::array<double,8> unsupportedWeights{};
+    const bool unsupported=centroidMomentWeights(*momentSample,geometry,
+        contact+Vec{0.,10.,10.},0,unsupportedWeights);
+    assert(!unsupported);
+    eqVec(momentBody.body.position,bodyBeforeMoment.body.position,0.);
+    eqVec(momentBody.body.velocity,bodyBeforeMoment.body.velocity,0.);
+    for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
+        eq(momentWater.velocity[i][a],waterBeforeMoment.velocity[i][a],0.);
+    std::cout<<"LEDGER_MOMENT_STENCIL"
+        <<" accepted=1 component_stencils=3 nonnegative=1"
+        <<" linear_momentum_residual_Ns="<<length(referenceMomentumResidual)
+        <<" angular_momentum_residual_Nms="<<length(referenceAngularResidual)
+        <<" energy_change_J="<<referenceEnergyChange
+        <<" predicted_energy_change_J="<<predictedEnergyChange
+        <<" unsupported_rejected=1 no_partial_mutation=1"<<std::endl;
 
     // A local edit must invalidate the exact geometry snapshot.
     assert(world.edit({0,0,-6},1,{10,0,10}));
