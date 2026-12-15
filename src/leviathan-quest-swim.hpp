@@ -5,6 +5,7 @@
 #include "vr-world.hpp"
 #include "leviathan-swim-contact.hpp"
 #include "leviathan-clock.hpp"
+#include "leviathan-native-wet-palm.hpp"
 
 namespace leviathan {
 // One bounded sandbox water volume, independent of saves and arena mode.
@@ -56,22 +57,39 @@ struct TrackedWaterLoads {
     Vec hydrostaticImpulse{},hydrostaticTorqueImpulse{};
 };
 inline TrackedWaterLoads applyTrackedWaterLoads(RigidSwimBody& b,LocalWater& water,
-    const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep){
+    const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep,\n    const FaceMask* solid=nullptr){
     TrackedWaterLoads report;
     for(size_t i=0;i<2;++i)if(hands[i]){
         const auto& h=*hands[i];Vec offset=h.offset;
         double fraction=palmImmersion(b.body.position+offset,area.MinX,area.MaxX,area.MinZ,area.MaxZ);
         if(fraction<=0)continue;
         double budget=length(sweep[i])>1e-7?Swim3D::Power*Step/2.:0.;
-        auto component=[&](Vec axis,double area){
-            auto s=water.sample(b.body.position+offset);if(!s)return;
-            double speed=dot(b.pointVelocity(offset)+sweep[i]-s->velocity,axis);
-            double requested=.5*water.density*1.1*area*speed*speed*fraction*Step;
-            auto r=pointImpulse(b,water,offset,axis*(speed>0?-1.:1.),requested,budget);
-            budget=std::max(0.,budget-r.work);report.work+=r.work;
+        auto component=[&](Vec axis,double area)->bool{
+            Vec fluid{};
+            if(solid){
+                const auto s=FaceCoupling::sample(water,b.body.position+offset,*solid);
+                if(!s)return false;
+                fluid=s->velocity;
+            }else{
+                const auto s=water.sample(b.body.position+offset);if(!s)return true;
+                fluid=s->velocity;
+            }
+            const double speed=dot(b.pointVelocity(offset)+sweep[i]-fluid,axis);
+            const double requested=.5*water.density*1.1*area*speed*speed*fraction*Step;
+            if(solid){
+                const auto r=FaceCoupling::point(b,water,offset,axis*(speed>0?-1.:1.),requested,budget,*solid);
+                if(!r.accepted)return false;
+                budget=std::max(0.,budget-r.work);report.work+=r.work;
+            }else{
+                const auto r=pointImpulse(b,water,offset,axis*(speed>0?-1.:1.),requested,budget);
+                budget=std::max(0.,budget-r.work);report.work+=r.work;
+            }
+            return true;
         };
         Vec n=unit(h.normal),t=unit(cross(n,{0,1,0}));if(length(t)<.5)t=unit(cross(n,{1,0,0}));
-        component(n,.018);component(t,.018*.15);component(unit(cross(n,t)),.018*.15);
+        if(!component(n,.018)||!component(t,.018*.15)||!component(unit(cross(n,t)),.018*.15)){
+            report.accepted=false;return report;
+        }
     }
     const auto wet=immersion(b,water.density,[&](Vec p){return area.inside(p);});
     report.wetFraction=wet.fraction;
@@ -81,7 +99,18 @@ inline TrackedWaterLoads applyTrackedWaterLoads(RigidSwimBody& b,LocalWater& wat
     const double spherical=b.body.submerged();
     if(spherical>1e-6){
         b.body.area=originalArea*wet.fraction/spherical;
-        dragImpulse(b.body,water,Step);
+        if(solid){
+            const s=FaceCoupling::sample(water,b.body.position,*solid);
+            if(s){
+                const relative=b.body.velocity-s->velocity;
+                const speed=length(relative);
+                if(speed>1e-12){
+                    const requested=.5*water.density*b.body.drag*b.body.area*speed*speed*Step;
+                    const r=FaceCoupling::point(b,water,{},relative*(-1./speed),requested,0.,*solid);
+                    if(!r.accepted){report.accepted=false;b.body.area=originalArea;return report;}
+                }
+            }
+        }else dragImpulse(b.body,water,Step);
         b.body.area=originalArea;
     }
     const double hydrostaticDelta=Gravity*(water.density*b.body.volume*wet.fraction/b.body.mass-1.)*Step;
@@ -108,7 +137,7 @@ inline bool trackedPhysicalTick(Swim3D& swimmer,LocalWater& water,const WaterAre
 }
 struct TrackedSwimmer {
     Swim3D swimmer;
-    LocalWater water{1.5,{-9,-15,-15}};
+    LocalWater water{2./3.,{-4.,-2.01,-10.}};\n    NativeWetPalmField nativeWetPalm;\n    std::array<Vec,2> previousWorldPalm{};\n    std::array<bool,2> hasPreviousWorldPalm{};
     bool wet=false;
     std::optional<std::int64_t> lastTime;
     TrackedPalms previous{};
@@ -118,7 +147,7 @@ struct TrackedSwimmer {
     static_assert(Step==OceanClock::Dt);
     unsigned ticks{},dropped{},contacts{};
     double work{},wetFraction{};
-    void clearSamples(){lastTime.reset();previous={};clock.discardFraction();pendingSweep={};work=0;}
+    void clearSamples(){lastTime.reset();previous={};previousWorldPalm={};hasPreviousWorldPalm={};clock.discardFraction();pendingSweep={};work=0;}
     // Tracking interruptions freeze inertial movement deliberately. Never
     // interpret a reappearing hand or a skipped frame as a stroke.
     void suspend(){clearSamples();swimmer.rigid.body.velocity={};swimmer.rigid.angularMomentum={};}
@@ -168,7 +197,20 @@ struct TrackedSwimmer {
             }
             hands[i]=boundedPalm(*hands[i],yaw,i);
         }
-        if(!lastTime){previous=hands;lastTime=time;fit(hands);return {};}
+        if constexpr(requires{blocked.world;blocked.admitPalm(Vec{});}){
+            const scalevr::WetFootprint wet{WaterArea::MinX,WaterArea::MaxX,WaterArea::MinZ,WaterArea::MaxZ,area.surface};
+            nativeWetPalm.prepare(blocked.world,wet,water,{0,area.surface,0});
+        }
+        if(!lastTime){
+            previous=hands;lastTime=time;fit(hands);
+            if constexpr(requires{blocked.world;blocked.admitPalm(Vec{});}){
+                for(size_t i=0;i<2;++i){
+                    previousWorldPalm[i]=area.world(b.body.position+hands[i]->offset);
+                    hasPreviousWorldPalm[i]=true;
+                }
+            }
+            return {};
+        }
         // Unsigned subtraction after monotonic validation avoids signed
         // overflow even if the tracking time origin changes dramatically.
         const auto elapsed=time>*lastTime?std::uint64_t(time)-std::uint64_t(*lastTime):0;
@@ -211,13 +253,24 @@ struct TrackedSwimmer {
             consumed=endpoint;pendingSweep={};
             const Vec before=b.body.position;
             std::array<bool,2> admitted{true,true};
-            if constexpr(requires{blocked.admitPalm(Vec{});}){
-                for(size_t i=0;i<2;++i)
-                    admitted[i]=blocked.admitPalm(area.world(before+sample[i]->offset));
-            }
+            std::array<Vec,2> currentWorldPalm{};
+            if constexpr(requires{blocked.world;blocked.admitPalm(Vec{});}){
+                const scalevr::WetFootprint wet{WaterArea::MinX,WaterArea::MaxX,WaterArea::MinZ,WaterArea::MaxZ,area.surface};
+                nativeWetPalm.prepare(blocked.world,wet,water,{0,area.surface,0});
+                for(size_t i=0;i<2;++i){
+                    currentWorldPalm[i]=area.world(before+sample[i]->offset);
+                    admitted[i]=nativeWetPalm.ready()&&hasPreviousWorldPalm[i]&&
+                        blocked.admitPalm(currentWorldPalm[i])&&
+                        nativeWetPalm.admitSweep(blocked.world,previousWorldPalm[i],currentWorldPalm[i],water);
+                }
+                if(!tick(area,sample,sweep,admitted,&nativeWetPalm,&blocked.world))return OceanClock::TickDecision::Reject;
+                previousWorldPalm=currentWorldPalm;hasPreviousWorldPalm={true,true};
+            }else if constexpr(requires{blocked.admitPalm(Vec{});}){
+                for(size_t i=0;i<2;++i)admitted[i]=blocked.admitPalm(area.world(before+sample[i]->offset));
+                if(!tick(area,sample,sweep,admitted))return OceanClock::TickDecision::Reject;
+            }else if(!tick(area,sample,sweep))return OceanClock::TickDecision::Reject;
             // Filter loads only. Tracking history and visual arm fitting
             // still see both measured palms; no manufactured reacquisition.
-            if(!tick(area,sample,sweep,admitted))return OceanClock::TickDecision::Reject;
             const Vec desired=b.body.position;
             b.body.position=area.local(clipSwimMotion(area.world(before),area.world(desired),b.body.velocity,blocked));
             if(length(b.body.position-desired)>1e-7)++contacts;

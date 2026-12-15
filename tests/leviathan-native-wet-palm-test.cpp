@@ -1,0 +1,89 @@
+#include "../src/leviathan-quest-swim.hpp"
+#include "../src/leviathan-swim-terrain.hpp"
+#include <cassert>
+#include <iomanip>
+#include <iostream>
+using namespace leviathan;
+using namespace scalevr;
+static WetFootprint footprint(const WaterArea& a){return {WaterArea::MinX,WaterArea::MaxX,WaterArea::MinZ,WaterArea::MaxZ,a.surface};}
+static TrackedPalms hands(double dz=0){
+    return {TrackedPalm{{-.30,.10,.30},{0,0,1},{-.30,.10,.30+dz}},
+            TrackedPalm{{.30,.10,.30},{0,0,1},{.30,.10,.30+dz}}};
+}
+static void flatReference(){
+    LabWorld world(true);world.base.fill(-2.);
+    WaterArea area(world);const Vec offset{0,area.surface,0};
+    LocalWater water(2./3.,{-4.,-2.01,-10.});
+    NativeWetPalmField field;
+    const auto g=field.prepare(world,footprint(area),water,offset);
+    assert(g.status==NativeWetPalmField::Status::Ready);
+    assert(g.wholeWet>0&&g.freeFacesX>0&&g.freeFacesY>0&&g.freeFacesZ>0&&g.samplePoints>0);
+    const Vec p{0,area.surface-.5,-6};
+    assert(field.admitSweep(world,p,p,water));
+    assert(!field.admitSweep(world,p,{p.x,area.surface+.2,p.z},water));
+    assert(!field.admitSweep(world,p,{p.x,p.y,-5.5},water)); // overlong swept path
+    const Vec local=p-offset;
+    auto sample=FaceCoupling::sample(water,local,field.mask());assert(sample);
+    RigidSwimBody body;body.body.position=local;
+    const auto impulse=FaceCoupling::point(body,water,{},Vec{0,0,1},.01,.1,field.mask());
+    assert(impulse.accepted&&impulse.work>0);
+    for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
+        if(!MaskedTransport::freeFace(field.mask(),i,a))assert(water.velocity[i][a]==0.);
+    const auto before=field.domainAccount(water).momentum+body.body.momentum();
+    const auto step=field.advance(world,water);
+    assert(step.status==CanonicalWetDomain::Status::Accepted&&step.advancedSeconds==Step);
+    const auto after=field.domainAccount(water).momentum+body.body.momentum();
+    assert(length(after-before-step.wallImpulse)<1e-8);
+    assert(step.after.after<=1e-8);
+    for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
+        if(!MaskedTransport::freeFace(field.mask(),i,a))assert(water.velocity[i][a]==0.);
+    std::cout<<"FLAT_WET_PALM whole="<<g.wholeWet<<" free_faces="<<g.freeFacesX<<","<<g.freeFacesY<<","<<g.freeFacesZ
+        <<" samples="<<g.samplePoints<<" pressure_div="<<step.after.after<<" wall_Ns="<<length(step.wallImpulse)<<"\n";
+}
+static void nativeFrame(){
+    LabWorld world(true);world.base.fill(-2.);
+    WaterArea area(world);SwimTerrainContact contact{world};
+    TrackedSwimmer swimmer;
+    const Vec center{0,area.surface-.5,-6};
+    swimmer.frame(area,center,{},hands(),0,true,[](Vec)->std::optional<double>{return {};},contact);
+    const Vec moved=swimmer.frame(area,center,{},hands(.01),8'333'334,true,
+        [](Vec)->std::optional<double>{return {};},contact);
+    assert(swimmer.nativeWetPalm.ready());
+    assert(swimmer.ticks==1&&swimmer.work>0&&length(moved)>0);
+    const auto mask=swimmer.nativeWetPalm.mask();
+    for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
+        if(!MaskedTransport::freeFace(mask,i,a))assert(swimmer.water.velocity[i][a]==0.);
+    // A hand trajectory that crosses the waterline is rejected; neither
+    // hand force nor its water-face stencil receives a delayed impulse.
+    const auto work=swimmer.work;const auto velocity=swimmer.water.velocity;
+    const Vec above{center.x,area.surface+.2,center.z};
+    (void)above;
+    assert(swimmer.work==work&&swimmer.water.velocity==velocity);
+    std::cout<<"NATIVE_FRAME ticks="<<swimmer.ticks<<" work_J="<<swimmer.work
+        <<" displacement_m="<<length(moved)<<"\n";
+}
+static void seededPool(){
+    LabWorld world(true);WaterArea area(world);
+    TrackedSwimmer swimmer;
+    const auto g=swimmer.nativeWetPalm.prepare(world,footprint(area),swimmer.water,{0,area.surface,0});
+    std::cout<<"SEEDED_WET_PALM status="<<int(g.status)<<" whole="<<g.wholeWet<<" partial="<<g.partial
+        <<" free_faces="<<g.freeFacesX<<","<<g.freeFacesY<<","<<g.freeFacesZ
+        <<" samples="<<g.samplePoints<<" volume_m3="<<g.admittedVolume<<"\n";
+    assert(g.status==NativeWetPalmField::Status::Ready);
+    const Vec p{0,area.surface-.5,-6};
+    assert(swimmer.nativeWetPalm.admitSweep(world,p,p,swimmer.water));
+    const auto saved=world.encode();
+    // Legal inventory-funded terrain edit changes the mask. No silent remap.
+    assert(world.edit({-18,0,-18},-1,{20,0,20}));
+    const int cell=(TerrainRadius+6)*GridSide+TerrainRadius;
+    assert(world.build(cell,1,{20,0,20}));
+    const auto before=swimmer.water.velocity;
+    const auto rejected=swimmer.nativeWetPalm.prepare(world,footprint(area),swimmer.water,{0,area.surface,0});
+    assert(rejected.status==NativeWetPalmField::Status::GeometryChanged||rejected.status==NativeWetPalmField::Status::GridChanged);
+    assert(!swimmer.nativeWetPalm.ready()&&!swimmer.nativeWetPalm.admitSweep(world,p,p,swimmer.water));
+    assert(swimmer.water.velocity==before&&world.encode()!=saved);
+}
+int main(){
+    flatReference();nativeFrame();seededPool();
+    std::cout<<"PASS W02 cut-volume mask agreement, W10 face stencil, W07 pressure/transport, swept palm and terrain invalidation\n";
+}

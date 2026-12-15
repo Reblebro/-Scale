@@ -1,0 +1,55 @@
+name: Leviathan W08 native wet-palm coupling
+on:
+  push:
+    branches: [leviathan/w8-native-wet-palm]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Cut-cell admission, masked face coupling and native swimmer
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-wet-palm-test.cpp -o /tmp/wet-palm
+          /usr/bin/time -v /tmp/wet-palm
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-palm-admission-test.cpp -o /tmp/palm
+          /tmp/palm
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-swim-bed-test.cpp -o /tmp/bed
+          /tmp/bed
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-quest-swim-test.cpp -o /tmp/swim
+          /tmp/swim
+      - name: Sanitizers
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-native-wet-palm-test.cpp -o /tmp/wet-palm-san
+          /tmp/wet-palm-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-native-palm-admission-test.cpp -o /tmp/palm-san
+          /tmp/palm-san
+      - name: Build Quest 2 ARM64 APK
+        env:
+          SCALE_QUEST_CI_MIRROR: '1'
+        run: |
+          set -euo pipefail
+          gradle -p quest2 :app:assembleDebug --no-daemon --max-workers=2
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          p='quest2/app/build/outputs/apk/debug/app-debug.apk'
+          with ZipFile(p) as z:
+              b=z.read('lib/arm64-v8a/libscale_quest.so')
+              assert b'VR_SWIM pool and John proxy ready' in b
+              assert b'VR_SWIM wet=' in b
+          PY
+          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-W8-Native-Wet-Palm.apk
+          sha256sum Scale-Quest2-W8-Native-Wet-Palm.apk > SHA256SUMS-W8-Native-Wet-Palm.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Scale-Quest2-W8-Native-Wet-Palm
+          path: |
+            Scale-Quest2-W8-Native-Wet-Palm.apk
+            SHA256SUMS-W8-Native-Wet-Palm.txt
+          if-no-files-found: error
