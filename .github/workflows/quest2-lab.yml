@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview]
+    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12]
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,6 +34,15 @@ jobs:
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-quest-swim-test.cpp -o /tmp/leviathan-quest-swim && /tmp/leviathan-quest-swim
       - name: Tracked swimming sanitizer
         run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-quest-swim-test.cpp -o /tmp/leviathan-quest-swim-san && /tmp/leviathan-quest-swim-san
+      - name: Combined native terrain and water admission
+        run: |
+          set -euo pipefail
+          for t in leviathan-native-wet-test leviathan-native-swim-bed-test leviathan-native-combined-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t
+            /tmp/$t
+          done
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-native-combined-test.cpp -o /tmp/native-combined-san
+          /tmp/native-combined-san
   apk:
     needs: [stereo, physics, fleet, desktop]
     runs-on: ubuntu-24.04
@@ -93,13 +102,13 @@ jobs:
               assert b'VR_SAVE background commit' in z.read('lib/arm64-v8a/libscale_quest.so'), 'background save was not packaged'
               assert b'terrain_dirty_entries=%u terrain_uploads=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'terrain upload counters were not packaged'
           PY
-          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-Lab11-Leviathan-Convergence.apk
-          sha256sum Scale-Quest2-Lab11-Leviathan-Convergence.apk > SHA256SUMS-QuestLab.txt
+          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-Lab12-Leviathan-Expedition.apk
+          sha256sum Scale-Quest2-Lab12-Leviathan-Expedition.apk > SHA256SUMS-QuestLab.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Scale-Quest2-Lab11-Leviathan-Convergence-CI
+          name: Scale-Quest2-Lab12-Leviathan-Expedition-CI
           path: |
-            Scale-Quest2-Lab11-Leviathan-Convergence.apk
+            Scale-Quest2-Lab12-Leviathan-Expedition.apk
             SHA256SUMS-QuestLab.txt
           if-no-files-found: error
   physics:
@@ -184,6 +193,13 @@ jobs:
             c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/$t.cpp -o /tmp/$t-san
             /tmp/$t-san
           done
+      - name: Expedition shared and sealed-domain regression
+        run: |
+          set -euo pipefail
+          for t in leviathan-terrain-scene-guard-test leviathan-dynamic-terrain-test leviathan-lab11-dynamic-scene-test leviathan-living-water-passenger-test leviathan-canonical-reef-test leviathan-terrain-probe-test leviathan-masked-transport-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Itests/fixtures tests/$t.cpp -o /tmp/$t
+            /tmp/$t
+          done
   desktop:
     strategy:
       matrix:
@@ -197,11 +213,19 @@ jobs:
         with:
           persist-credentials: false
       - name: Build versioned reference tank
-        run: g++ -std=c++20 -O2 -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Wall -Wextra tools/leviathan-interactive-lab.cpp -o Scale-Leviathan-Lab11.exe
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O2 -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Wall -Wextra tools/leviathan-interactive-lab.cpp -o Scale-Leviathan-Lab12.exe
+          g++ -std=c++20 -O2 -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Wall -Wextra tools/leviathan-terrain-probe.cpp -o Scale-Leviathan-Terrain-Probe.exe
       - name: Run interactive acceptance
-        run: python tests/leviathan-interactive-lab-test.py ./Scale-Leviathan-Lab11.exe
+        run: |
+          set -euo pipefail
+          python tests/leviathan-interactive-lab-test.py ./Scale-Leviathan-Lab12.exe
+          python tests/leviathan-terrain-probe-cli-test.py ./Scale-Leviathan-Terrain-Probe.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: Scale-Leviathan-Lab11-${{ matrix.os }}
-          path: Scale-Leviathan-Lab11.exe
+          name: Scale-Leviathan-Lab12-${{ matrix.os }}
+          path: |
+            Scale-Leviathan-Lab12.exe
+            Scale-Leviathan-Terrain-Probe.exe
           if-no-files-found: error
