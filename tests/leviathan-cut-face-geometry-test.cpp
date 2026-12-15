@@ -20,6 +20,21 @@ static void eq(double a,double b,double tol=1e-10,std::source_location where=std
         std::abort();
     }
 }
+static void worldIdentity(){
+    LabWorld first(true),second(true);
+    first.base.fill(-2.0);
+    second.base.fill(-1.75); // equal generation counters, different physical terrain
+    assert(first.loadGeneration==second.loadGeneration);
+    assert(first.pageGeneration==second.pageGeneration);
+    const WetFootprint wet{-3,3,-3,3,0};
+    LocalWater water(1.,{-2,-2.5,-2});
+    const auto geometry=measureCutFaceGeometry(first,wet,water);
+    assert(geometry.valid&&geometry.matches(first,wet,water,{}));
+    assert(!geometry.matches(second,wet,water,{}));
+    const auto other=measureCutFaceGeometry(second,wet,water);
+    assert(other.valid&&other.matches(second,wet,water,{}));
+    assert(!other.matches(first,wet,water,{}));
+}
 static void flatAnalytic(){
     LabWorld world(true);world.base.fill(-2.);
     const WetFootprint wet{-3,3,-3,3,0};
@@ -241,6 +256,6 @@ static void seededQuestPool(){
 }
 int main(){
     std::cout<<std::setprecision(12)<<std::unitbuf;
-    flatAnalytic();construction();seededQuestPool();
+    worldIdentity();flatAnalytic();construction();seededQuestPool();
     std::cout<<"PASS cut-face dual volumes, aperture continuity, W10 stencil inverse mass, terrain construction, actual Quest pool"<<std::endl;
 }

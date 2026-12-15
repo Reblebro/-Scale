@@ -29,11 +29,12 @@ struct CutFaceGeometry {
     scalevr::WetFootprint footprint{};
     std::array<std::uint64_t,scalevr::WorldPageCount> pageGeneration{};
     std::uint64_t loadGeneration{};
+    const scalevr::LabWorld* worldIdentity{};
     bool valid{};
 
     bool matches(const scalevr::LabWorld& world,const scalevr::WetFootprint& wet,
                  const LocalWater& water,Vec offset)const{
-        return valid&&water.validMetadata()&&water.origin==fieldOrigin&&
+        return valid&&worldIdentity==&world&&water.validMetadata()&&water.origin==fieldOrigin&&
             water.cellSize==cellSize&&water.density==density&&offset==waterToWorld&&
             wet.minX==footprint.minX&&wet.maxX==footprint.maxX&&
             wet.minZ==footprint.minZ&&wet.maxZ==footprint.maxZ&&wet.surface==footprint.surface&&
@@ -95,6 +96,7 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
     if(!cells.valid)return out;
     out.fieldOrigin=water.origin;out.waterToWorld=worldOffset;out.cellSize=h;out.density=rho;
     out.footprint=wet;out.pageGeneration=world.pageGeneration;out.loadGeneration=world.loadGeneration;
+    out.worldIdentity=&world;
     for(int i=0;i<CutFaceGeometry::N;++i){
         const double v=cells.cells[i].volume;
         if(!std::isfinite(v)||v<0.||v>h3*(1.+1e-10))return {};
