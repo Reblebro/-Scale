@@ -60,7 +60,7 @@ struct CanonicalReefAutonomyState {
     Request lastRequest{};
     std::uint64_t acceptedTicks{},rejectedTicks{};
     unsigned deferredTurns{};
-    double reservedWork{},actualWork{};
+    double reservedWork{},refundedWork{},actualWork{};
 };
 // The dynamic-tail turning actuator is deliberately not guessed here.
 // Straight courses use the existing gait; a requested turn is safely deferred
@@ -114,9 +114,15 @@ inline OceanClock::Result advanceCanonicalReefAutonomy(
         }
         scene.rejection=scene.step(world,{effort,0.},pressureLimit);
         if(scene.rejection!=ReefReject::None){++state.rejectedTicks;return OceanClock::TickDecision::Reject;}
+        // The pre-tick reservation is a hard allowance. Charge measured
+        // positive actuator work and refund the unused allowance only after
+        // the canonical scene tick has committed.
+        const double unused=std::max(0.,request.reservedWork-scene.last.work);
+        trial.remainingJoules=std::min(state.memory.remainingJoules,trial.remainingJoules+unused);
         pending=trial;pendingTick=tick;
         state.lastRequest=request;++state.acceptedTicks;
-        state.reservedWork+=request.reservedWork;state.actualWork+=scene.last.work;
+        state.reservedWork+=request.reservedWork;state.refundedWork+=unused;
+        state.actualWork+=scene.last.work;
         if(deferred)++state.deferredTurns;
         return OceanClock::TickDecision::Commit;
     });
