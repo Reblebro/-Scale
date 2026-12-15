@@ -164,7 +164,7 @@ jobs:
       - name: Structural, autonomous creature, collision and patch transfer
         run: |
           set -euo pipefail
-          for t in leviathan-behavior-test leviathan-tail-intent-test leviathan-w04-autonomous-test leviathan-contact-sphere-test leviathan-water-residency-test; do
+          for t in leviathan-behavior-test leviathan-tail-intent-test leviathan-w04-autonomous-test leviathan-native-autonomy-test leviathan-contact-sphere-test leviathan-water-residency-test; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t
             /tmp/$t
           done
