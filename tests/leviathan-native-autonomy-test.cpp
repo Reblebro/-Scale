@@ -6,8 +6,8 @@
 using namespace leviathan;
 using namespace scalevr;
 static TrackedPalms palms(double z){
-    return {TrackedPalm{{-.30,.10,z},{0,0,1},{-.30,.10,z}},
-            TrackedPalm{{.30,.10,z},{0,0,1},{.30,.10,z}}};
+    return {TrackedPalm{{-.30,-.10,z},{0,0,1},{-.30,-.10,z}},
+            TrackedPalm{{.30,-.10,z},{0,0,1},{.30,-.10,z}}};
 }
 static std::optional<double> noFloor(Vec){return {};}
 static bool sameMemory(const behavior::Memory& a,const behavior::Memory& b){
