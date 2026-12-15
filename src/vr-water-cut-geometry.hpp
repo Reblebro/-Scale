@@ -190,9 +190,7 @@ inline bool within(double v,double lo,double hi){return v>=lo&&v<=hi;}
 inline bool waterlineOccludesBlock(double surface,double bottom,double top){
     if(!std::isfinite(surface)||!std::isfinite(bottom)||!std::isfinite(top)||top<=bottom)
         return false;
-    const double tolerance=32.*std::numeric_limits<double>::epsilon()*
-        std::max({1.,std::abs(surface),std::abs(bottom),std::abs(top)});
-    return surface>bottom+tolerance&&surface<=top+tolerance;
+    return surface>bottom&&surface<=top;
 }
 struct LinearBedMoment {
     double area{},qMoment{},yMoment{};
@@ -220,6 +218,44 @@ inline LinearBedMoment positiveBedStrip(double q0,double q1,double b0,double b1,
     out.yMoment=.5*width*(y*y-(ba*ba+ba*bb+bb*bb)/3.);
     return out;
 }
+inline LinearBedMoment positiveBedStripLayer(double q0,double q1,double b0,double b1,
+        double ly,double hy,bool includeMoments=true){
+    if(!(q1>q0)||!(hy>ly))return {};
+    const double width=q1-q0,bedDelta=b1-b0;
+    std::array<double,4> cuts{0.,1.,0.,0.};unsigned count=2;
+    if(bedDelta!=0.){
+        const double atLower=(ly-b0)/bedDelta,atUpper=(hy-b0)/bedDelta;
+        if(atLower>0.&&atLower<1.)cuts[count++]=atLower;
+        if(atUpper>0.&&atUpper<1.)cuts[count++]=atUpper;
+    }
+    std::sort(cuts.begin(),cuts.begin()+count);
+    LinearBedMoment out;
+    for(unsigned i=0;i+1<count;++i){
+        const double t0=cuts[i],t1=cuts[i+1];
+        if(!(t1>t0))continue;
+        const double qa=q0+width*t0,qb=q0+width*t1,segmentWidth=qb-qa;
+        const double ba=b0+bedDelta*t0,bb=b0+bedDelta*t1;
+        const double middle=(ba+bb)*.5;
+        if(middle<=ly){
+            const double slab=hy-ly,area=segmentWidth*slab;
+            out.area+=area;
+            if(includeMoments){
+                out.qMoment+=area*(qa+qb)*.5;
+                out.yMoment+=area*(hy+ly)*.5;
+            }
+        }else if(middle<hy){
+            const double d0=hy-ba,d1=hy-bb,dd=d1-d0,dq=qb-qa;
+            const double area=segmentWidth*(d0+d1)*.5;
+            out.area+=area;
+            if(includeMoments){
+                out.qMoment+=segmentWidth*(qa*d0+.5*(qa*dd+dq*d0)+dq*dd/3.);
+                const double h0=hy+ba,h1=hy+bb,dh=h1-h0;
+                out.yMoment+=.5*segmentWidth*(d0*h0+.5*(d0*dh+dd*h0)+dd*dh/3.);
+            }
+        }
+    }
+    return out;
+}
 struct FaceMeasure {
     double area{};
     Vec firstMoment{};
@@ -243,16 +279,9 @@ inline std::optional<FaceMeasure> vertical(const LabWorld& world,int axis,double
         for(auto segment:std::array<std::pair<double,double>,2>{{{start,mid},{mid,stop}}}){
             if(segment.second<=segment.first)continue;
             const double a=elevation(segment.first),b=elevation(segment.second);
-            if(includeMoments){
-                const auto top=positiveBedStrip(segment.first,segment.second,a,b,hy);
-                const auto bottom=positiveBedStrip(segment.first,segment.second,a,b,ly);
-                area+=top.area-bottom.area;
-                qMoment+=top.qMoment-bottom.qMoment;
-                yMoment+=top.yMoment-bottom.yMoment;
-            }else{
-                area+=positiveLinear(hy-a,hy-b,segment.second-segment.first)-
-                      positiveLinear(ly-a,ly-b,segment.second-segment.first);
-            }
+            const auto strip=positiveBedStripLayer(segment.first,segment.second,a,b,ly,hy,includeMoments);
+            area+=strip.area;
+            if(includeMoments){qMoment+=strip.qMoment;yMoment+=strip.yMoment;}
         }
         const int n=world.blocks[z*GridSide+x];if(n<0||n>MaxStack)return {};
         if(n){
