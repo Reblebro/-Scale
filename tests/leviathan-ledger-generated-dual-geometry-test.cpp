@@ -146,7 +146,7 @@ static void diagnoseFirstDualHalf(const LabWorld& world,const WetFootprint& wet,
                     const double rx0=std::max(rightLo.x,roof.x0),rx1=std::min(hi.x,roof.x0+1.);
                     const double rz0=std::max(rightLo.z,roof.z0),rz1=std::min(hi.z,roof.z0+1.);
                     const auto roofMeasure=scalevr::wetmeasure::roofVolume(
-                        roof,rx0,rx1,rz0,rz1,rightLo.y,hi.y,true);
+                        roof,rx0,rx1,rz0,rz1,rightLo.y,std::min(hi.y,wet.surface),true);
                     const Vec roofCentroid=roofMeasure.volume>0.?
                         roofMeasure.firstMoment*(1./roofMeasure.volume):Vec{};
                     const int blockCount=world.blocks[tileZ*GridSide+tileX];
