@@ -102,12 +102,12 @@ ld,fd=snapshots(loaded_dynamic)[-1],snapshots(free_dynamic)[-1]
 assert ld[:3]==fd[:3]==("240","0","0"), (loaded_dynamic,free_dynamic)
 assert passengers(loaded_dynamic)[-1][0]==1
 assert 0<forward_speed(ld,5)<forward_speed(fd,5)
-assert float(re.search(r"fish=([\\d.e+-]+)",ld[6]).group(1))>0
+assert float(re.search(r"fish=([\d.e+-]+)",ld[6]).group(1))>0
 assert "ARTICULATION" in loaded_dynamic and loaded_dynamic==run(commands[:2]+["attach"]+commands[2:])
 assert passengers(loaded_dynamic)[-1][1]<=.002
 released=run(commands[:2]+["attach"]+commands[2:]+["detach","swim 1.2","run 1"])
 assert snapshots(released)[-1][:3]==("243","0","0") and passengers(released)[-1][0]==0
-assert float(re.search(r"human=([\\d.e+-]+)",snapshots(released)[-1][6]).group(1))>0
+assert float(re.search(r"human=([\d.e+-]+)",snapshots(released)[-1][6]).group(1))>0
 print(f"EXPEDITION dynamic loaded={forward_speed(ld,5):.12g} unloaded={forward_speed(fd,5):.12g} gap={passengers(loaded_dynamic)[-1][1]:.12g}")
 
 # Sealed terrain mode is a separate domain; no collocated load deposition.
