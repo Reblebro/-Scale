@@ -22,8 +22,20 @@ static Result replay(Species species,double targetYaw,double phase,double curren
     for(unsigned tick=0;tick<720;++tick){
         const auto command=dynamicCourseCommand(actor,target,.8);
         check(bool(command)&&command->valid,"course command invalid");
+        const double beforeYaw=dynamicTailYaw(actor),beforeJoint=actor.jointAngle();
         const auto report=actor.stepWithLoads(water,command->actuator,FaceTailLoads{solid});
         check(report.accepted,"dynamic-tail step rejected");
+        if(species.length<1.&&targetYaw>0.&&phase==0.&&current==0.&&
+           (tick<3||tick==119||tick==239||tick==359||tick==479||tick==719)){
+            std::cout<<std::setprecision(12)<<"W04_COURSE_TRACE tick="<<tick
+                <<" yaw_before="<<beforeYaw<<" yaw_after="<<dynamicTailYaw(actor)
+                <<" yaw_error="<<command->yawError<<" yaw_rate="<<command->yawRate
+                <<" desired_yaw_rate="<<command->desiredYawRate
+                <<" joint_before="<<beforeJoint<<" joint_after="<<actor.jointAngle()
+                <<" joint_rate="<<actor.jointRate()<<" desired_joint_rate="<<command->desiredJointRate
+                <<" predicted_joint_rate="<<command->predictedJointRate<<" bend="<<command->bend
+                <<" actual_rate="<<report.rate<<"\n";
+        }
         ++out.ticks;out.work+=report.motorWork+report.thrustWork;out.gain+=report.constraintGain;
         out.maxRate=std::max(out.maxRate,std::abs(report.rate));
         out.maxMomentum=std::max(out.maxMomentum,length(actor.momentum()+water.momentum()-p0));
