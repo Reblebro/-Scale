@@ -2,6 +2,8 @@ name: Leviathan W02 cut-face dual geometry
 on:
   push:
     branches: [continuum/w2-cut-face-dual-mass]
+  pull_request:
+    branches: [leviathan/w6-native-palm-admission]
 permissions:
   contents: read
 jobs:
