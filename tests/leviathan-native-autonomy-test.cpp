@@ -125,8 +125,17 @@ int main(){
     // Separate native scene: request a lateral waypoint and verify the
     // DynamicTail hinge, not a pose correction, rotates the actual torso.
     {
-        LabWorld turnWorld(true);WaterArea turnArea(turnWorld);TrackedSwimmer turning;
+        LabWorld turnWorld(true);turnWorld.base.fill(-2.);
+        WaterArea turnArea(turnWorld);turnArea.surface=0.;TrackedSwimmer turning;
         assert(turning.enableSharedTerrainWater(turnWorld,turnArea,true));
+        const WetFootprint turnFootprint{turnArea.MinX,turnArea.MaxX,turnArea.MinZ,turnArea.MaxZ,turnArea.surface};
+        const Vec turnOffset{0.,turnArea.surface,0.};
+        for(const Vec heading:std::array<Vec,2>{{{1,0,0},{-1,0,0}}}){
+            auto probe=*turning.autonomousAnimal;
+            assert(behavior::orientDynamicTail(probe,heading));
+            assert(behavior::dynamicTailWetSupported(probe,probe,turning.water,
+                turning.sharedDomain.excluded(),turnWorld,turnFootprint,turnOffset));
+        }
         const Vec turnSpawn=turning.autonomousAnimal->center();
         turning.autonomyGoal=turnSpawn+Vec{.6,0,0};
         SwimTerrainContact turnContact{turnWorld};
@@ -169,8 +178,17 @@ int main(){
     // Mirror the maneuver in the opposite direction to catch sign errors
     // in the hinge-to-game-yaw mapping.
     {
-        LabWorld turnWorld(true);WaterArea turnArea(turnWorld);TrackedSwimmer turning;
+        LabWorld turnWorld(true);turnWorld.base.fill(-2.);
+        WaterArea turnArea(turnWorld);turnArea.surface=0.;TrackedSwimmer turning;
         assert(turning.enableSharedTerrainWater(turnWorld,turnArea,true));
+        const WetFootprint turnFootprint{turnArea.MinX,turnArea.MaxX,turnArea.MinZ,turnArea.MaxZ,turnArea.surface};
+        const Vec turnOffset{0.,turnArea.surface,0.};
+        for(const Vec heading:std::array<Vec,2>{{{1,0,0},{-1,0,0}}}){
+            auto probe=*turning.autonomousAnimal;
+            assert(behavior::orientDynamicTail(probe,heading));
+            assert(behavior::dynamicTailWetSupported(probe,probe,turning.water,
+                turning.sharedDomain.excluded(),turnWorld,turnFootprint,turnOffset));
+        }
         const Vec turnSpawn=turning.autonomousAnimal->center();
         turning.autonomyGoal=turnSpawn+Vec{-.6,0,0};
         SwimTerrainContact turnContact{turnWorld};
