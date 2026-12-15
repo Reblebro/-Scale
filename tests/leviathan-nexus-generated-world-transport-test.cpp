@@ -186,12 +186,11 @@ int main(){
     Rt0HalfPatchSampler partialRt0{world,wet,water,offset,geometry};
     assert(partialRt0.valid);
 
-    // Exercise the actual production MAC sampler at real generated dual-patch
-    // centroids. A linear field in the sampled normal coordinate must reproduce
-    // exactly after world-to-local offset conversion.
+    // Exercise the production MAC sampler at generated dual-patch centroids.
+    // A general 3D affine field must reproduce after world-to-local conversion.
     unsigned sampledAxes=0;
     double affineSamplerMaxError=0.;
-    constexpr Vec affineGradient{.125,-.0625,.03125};
+    const Vec affineGradient{.125,-.0625,.03125};
     constexpr double affineIntercept=.375;
     for(int axis=0;axis<3;++axis){
         const auto target=findTarget(geometry,water,axis,false);
@@ -380,7 +379,7 @@ int main(){
         const int d=LocalWater::index(x-1,y,z);
         assert(flatGeometry.faceOpen(0,a)&&flatGeometry.faceOpen(0,d)&&
                flatGeometry.faceOpen(1,a)&&flatGeometry.faceOpen(1,b));
-        for(const auto [component,id]:std::array<std::pair<int,int>,4>{{{0,a},{0,d},{1,a},{1,b}}}){
+        for(const auto& [component,id]:std::array<std::pair<int,int>,4>{{{0,a},{0,d},{1,a},{1,b}}}){
             near(flatGeometry.dualVolume[component][id],fullVolume,1e-12,"full support dual volume");
             near(flatGeometry.apertureArea[component][id],fullArea,1e-12,"full support aperture");
             for(int normal=0;normal<3;++normal)for(int side=0;side<2;++side)
@@ -521,6 +520,10 @@ int main(){
             <<" rt0_fluxes="<<rt0FluxDiagnostic.signedFlux[0]<<","<<rt0FluxDiagnostic.signedFlux[1]
             <<","<<rt0FluxDiagnostic.signedFlux[2]<<","<<rt0FluxDiagnostic.signedFlux[3]
             <<","<<rt0FluxDiagnostic.signedFlux[4]<<","<<rt0FluxDiagnostic.signedFlux[5]
+            <<" point_diag_valid="<<(pointFluxDiagnostic.valid?1:0)
+            <<" point_report_max_div="<<pointVortexDivergence
+            <<" rt0_diag_valid="<<(rt0FluxDiagnostic.valid?1:0)
+            <<" rt0_report_max_div="<<flatVortexDivergence
             <<" point_accepted="<<(pointVortexAccepted?1:0)
             <<" rt0_accepted="<<(flatVortexAccepted?1:0)<<" full_support=1"<<std::endl;
     }
@@ -647,6 +650,7 @@ int main(){
 
     std::cout<<"NEXUS_GENERATED_WORLD_TRANSPORT geometry_partial_cells="<<geometry.partialCells
         <<" free_surface_cells="<<geometry.freeSurfaceCells<<" sampled_axes="<<sampledAxes
+        <<" affine_sampler_max_error="<<affineSamplerMaxError
         <<" zero_active_dofs="<<zero.activeDofs<<" zero_internal_edges="<<zero.internalEdges
         <<" zero_max_mass_divergence="<<zero.maxMassDivergence<<" zero_cfl="<<zero.maxCourant
         <<" boundary_sample_mps="<<*boundarySample<<" boundary_rejected=1 boundary_rollback=1"
