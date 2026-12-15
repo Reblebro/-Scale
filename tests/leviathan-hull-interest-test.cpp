@@ -1,5 +1,6 @@
 #include "../src/leviathan-hull-interest.hpp"
 #include "../src/leviathan-water-residency.hpp"
+#include "../src/leviathan-sub-contact.hpp"
 #include <cassert>
 #include <iostream>
 #include <limits>
@@ -9,7 +10,45 @@ static void fill(LocalWater& w){
     for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)for(int x=0;x<LocalWater::Side;++x)
         w.velocity[LocalWater::index(x,y,z)]=affine(w.origin+Vec{x+.5,y+.5,z+.5}*w.cellSize);
 }
+// Actual verified W11 sphere-plane contact: the COM approaches an
+// anchored wall, reverses, and finishes behind its intermediate maximum.
+// A center-only endpoint envelope is insufficient even at a fixed dt.
+static void reboundSupport(){
+    PilotedSub hull;LocalWater water;
+    hull.rigid.body.position={8.,-12.,0};
+    hull.rigid.body.velocity={400.,0,0};
+    hull.rigid.body.drag=0.;
+    const auto start=hull;
+    const double radius=length(hull.halfExtent);
+    // At default patch's right sample edge x=11; set the wall beyond it
+    // so the accepted path needs a positive water shift.
+    const double impactCenter=9.6;
+    HullContactReport report;
+    assert(stepHullPlane(hull,water,{},{{-1,0,0},-(impactCenter+radius),0.,1.},report));
+    assert(report.hit&&report.contact.accepted);
+    const Vec impact=start.rigid.body.position+start.rigid.body.velocity*report.impactTime;
+    const std::array<Vec,3> path{start.rigid.body.position,impact,hull.rigid.body.position};
+    const auto endpoints=hullWaterInterest(start,path.back());
+    const auto full=hullWaterPathInterest(start,path);
+    assert(endpoints&&full);
+    assert(full->hi.x>endpoints->hi.x+1.);
+    const Vec farPoint=impact+Vec{radius,0,0};
+    assert(farPoint.x>endpoints->hi.x&&farPoint.x<=full->hi.x+1e-12);
+    const auto p=planWaterInterest(water,std::span<const WaterInterestBounds>(&*full,1));
+    assert(p.status==WaterInterestStatus::Shift);
+    assert(shiftWaterPatch(water,p.cells,[](Vec){return Vec{};}).accepted);
+    assert(hullInterestCovered(water,*full)&&water.sample(farPoint));
+    std::array<Vec,3> invalid=path;invalid[1].x=std::numeric_limits<double>::quiet_NaN();
+    assert(!hullWaterPathInterest(start,invalid));
+    invalid=path;invalid[0].x+=1.;
+    assert(!hullWaterPathInterest(start,invalid));
+    std::array<Vec,1026> tooMany{};
+    assert(!sweptShapeWaterInterest(tooMany,radius));
+    assert(!sweptShapeWaterInterest(path,std::numeric_limits<double>::infinity()));
+    std::cout<<"PASS actual rebound intermediate COM envelope, endpoint omission m="<<full->hi.x-endpoints->hi.x<<"\n";
+}
 int main(){
+    reboundSupport();
     PilotedSub hull;LocalWater field;
     hull.rigid.body.position={10.5,-12,0};
     const Vec end={11.,-12.1,.2};
