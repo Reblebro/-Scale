@@ -359,10 +359,11 @@ static void positiveSubToleranceDualVolume(){
 static void partialBlockSubToleranceSliver(){
     std::cout<<"PARTIAL_BLOCK_SUBTOLERANCE_SLIVER"<<std::endl;
     LabWorld world(true);world.base.fill(-3.);world.resources=100;
-    const int block=(TerrainRadius-6)*GridSide+TerrainRadius;
+    const int block=(TerrainRadius-6)*GridSide+(TerrainRadius-5);
     assert(world.build(block,1,{10,0,10}));
-    const WetFootprint wet{.09999999995,.10000000005,-5.8,-5.2,0.};
-    LocalWater water(1.,{-.90000000003,-3.,-6.});
+    constexpr double h=.95,faceX=-4.90000000003;
+    const WetFootprint wet{-4.90000000005,-4.89999999995,-5.8,-5.2,0.};
+    LocalWater water(h,{faceX-h,-3.,-5.9});
     const Vec offset{};
     const auto grid=measureWetGrid(world,wet,water,offset);
     std::cout<<"partial_grid_valid="<<grid.valid<<std::endl;
@@ -375,9 +376,9 @@ static void partialBlockSubToleranceSliver(){
                 Vec faceIndex{x+.5,y+.5,z+.5};faceIndex[a]+=.5;
                 Vec loIndex{x*1.,y*1.,z*1.},hiIndex{x+1.,y+1.,z+1.};
                 loIndex[a]+=.5;hiIndex[a]+=.5;
-                const Vec face=waterLatticePoint(water.origin,offset,faceIndex.x,faceIndex.y,faceIndex.z,1.);
-                const Vec lo=waterLatticePoint(water.origin,offset,loIndex.x,loIndex.y,loIndex.z,1.);
-                const Vec hi=waterLatticePoint(water.origin,offset,hiIndex.x,hiIndex.y,hiIndex.z,1.);
+                const Vec face=waterLatticePoint(water.origin,offset,faceIndex.x,faceIndex.y,faceIndex.z,h);
+                const Vec lo=waterLatticePoint(water.origin,offset,loIndex.x,loIndex.y,loIndex.z,h);
+                const Vec hi=waterLatticePoint(water.origin,offset,hiIndex.x,hiIndex.y,hiIndex.z,h);
                 Vec leftHi=hi,rightLo=lo;leftHi[a]=face[a];rightLo[a]=face[a];
                 const auto left=measureWetBox(world,wet,{lo,leftHi},true,true,false,true);
                 const auto right=measureWetBox(world,wet,{rightLo,hi},true,true,false,true);
@@ -389,10 +390,10 @@ static void partialBlockSubToleranceSliver(){
     std::cout<<"partial_geometry_valid="<<geometry.valid<<std::endl;
     assert(geometry.valid&&geometry.matches(world,wet,water,offset));
     const int face=LocalWater::index(0,0,0);
-    const Vec dualLo=waterLatticePoint(water.origin,offset,.5,0.,0.,1.);
-    const Vec dualHi=waterLatticePoint(water.origin,offset,1.5,1.,1.,1.);
+    const Vec dualLo=waterLatticePoint(water.origin,offset,.5,0.,0.,h);
+    const Vec dualHi=waterLatticePoint(water.origin,offset,1.5,1.,1.,h);
     const auto whole=measureWetBox(world,wet,{dualLo,dualHi},false,true,false,false);
-    const double oldVolumeTolerance=1e-10;
+    const double oldVolumeTolerance=1e-10*h*h*h;
     assert(whole.valid&&whole.volume>0.&&whole.volume<oldVolumeTolerance);
     assert(geometry.dualVolume[0][face]>0.&&geometry.dualVolume[0][face]<oldVolumeTolerance);
     assert(std::abs(geometry.dualVolume[0][face]-whole.volume)<1e-18);
@@ -404,8 +405,8 @@ static void partialBlockSubToleranceSliver(){
     assert(std::isfinite(actualCentroid.x)&&std::isfinite(actualCentroid.y)&&
            std::isfinite(actualCentroid.z));
     assert(length(actualCentroid-expectedCentroid)<1e-8);
-    const double faceX=waterLatticeCoordinate(water.origin.x,offset.x,1.,1.);
-    assert(length(geometry.apertureCentroid[0][face]-Vec{faceX,-2.5,-5.5})<1e-8);
+    const double sharedFaceX=waterLatticeCoordinate(water.origin.x,offset.x,1.,h);
+    assert(length(geometry.apertureCentroid[0][face]-Vec{sharedFaceX,-2.525,-5.5})<1e-8);
     std::cout<<"partial_block_volume_m3="<<geometry.dualVolume[0][face]
         <<" old_volume_tolerance_m3="<<oldVolumeTolerance
         <<" aperture_m2="<<geometry.apertureArea[0][face]<<" face_open=1"<<std::endl;
