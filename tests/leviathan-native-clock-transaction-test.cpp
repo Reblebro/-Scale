@@ -190,16 +190,46 @@ static void partialBatchRollback(){
     assert(rejected.scene.clock.discardedTicks()==2&&rejected.scene.clock.fractionUnits()==0);
     assert(rejected.scene.dropped==1&&rejected.scene.autonomyRejected==1);
 
-    // A clean one-tick reference plus the same discarded two-tick interval
-    // must match the accepted prefix of the rejected three-tick frame.
-    const auto referenceDelta=reference.scene.frame(*reference.area,reference.center,{},palmsAt(8'333'334),
-        8'333'334,true,noFloor,*reference.contact,&reference.world);
-    assert(leviathan::finite(referenceDelta));reference.center+=referenceDelta;
-    reference.scene.clock.discardElapsed(16'666'666);
+    // Reproduce the exact first fixed-tick sample and sweep from the
+    // three-tick frame, then reject the remaining due ticks in the reference.
+    TrackedPalms endHands=palmsAt(25'000'000),sample;
+    for(std::size_t i=0;i<2;++i)endHands[i]=boundedPalm(*endHands[i],{},i);
+    std::array<Vec,2> sweep{};
+    const double f=1./3.;
+    for(std::size_t i=0;i<2;++i){
+        const auto a=*reference.scene.previous[i],b=*endHands[i];
+        Vec normal=unit(a.normal*(1-f)+b.normal*f);
+        if(length(normal)<.5)normal=b.normal;
+        sample[i]=TrackedPalm{a.offset*(1-f)+b.offset*f,normal,
+            a.trackingPosition*(1-f)+b.trackingPosition*f};
+        sweep[i]=(b.trackingPosition-a.trackingPosition)/.025;
+    }
+    std::uint64_t referenceCalls{};
+    const auto referenceTiming=reference.scene.clock.advance(std::chrono::nanoseconds(25'000'000),
+        [&](std::uint64_t,double){
+            if(referenceCalls++!=0)return OceanClock::TickDecision::Reject;
+            const Vec before=reference.scene.swimmer.rigid.body.position;
+            if(!reference.scene.tick(*reference.area,sample,sweep,&reference.world))
+                return OceanClock::TickDecision::Reject;
+            const Vec desired=reference.scene.swimmer.rigid.body.position;
+            reference.scene.swimmer.rigid.body.position=reference.area->local(
+                clipSwimMotion(reference.area->world(before),reference.area->world(desired),
+                    reference.scene.swimmer.rigid.body.velocity,*reference.contact));
+            if(length(reference.scene.swimmer.rigid.body.position-desired)>1e-7)
+                ++reference.scene.contacts;
+            const Vec endpointWorld=reference.area->world(reference.scene.swimmer.rigid.body.position);
+            return reference.area->immersed(endpointWorld,true)&&
+                canonicalWaterColumn(reference.world,endpointWorld,reference.area->surface)?
+                OceanClock::TickDecision::Commit:OceanClock::TickDecision::CommitStop;
+        });
+    assert(referenceTiming.rejected&&reference.scene.clock.ticks()==1);
+    ++reference.scene.dropped;
+    reference.scene.clock.discardFraction();
     reference.scene.pendingSweep={};
-    reference.scene.previous=palmsAt(25'000'000);
+    reference.scene.previous=endHands;
     reference.scene.lastTime=25'000'000;
-    reference.scene.dropped=1;
+    const Vec referenceDelta=reference.area->world(reference.scene.swimmer.rigid.body.position)-reference.center;
+    assert(leviathan::finite(referenceDelta));reference.center+=referenceDelta;
     rejected.scene.autonomyGoal=reference.scene.autonomyGoal;
     sameScenario(rejected,reference,"rejected prefix");
 
