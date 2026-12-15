@@ -1,0 +1,39 @@
+name: Leviathan Sentinel face repair replay
+on:
+  push:
+    branches: [leviathan/w12-face-repair-replay]
+    paths:
+      - 'tests/leviathan-sentinel-face-repair.cpp'
+      - '.github/workflows/leviathan-sentinel-face-repair.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ed159cb2baaaeca1d4641c18b87ee0094904c78c
+          path: w10-reference
+          persist-credentials: false
+      - name: Verify shared dependencies and overlay exact W10 proposal only
+        run: |
+          set -euo pipefail
+          git -C w10-reference rev-parse HEAD
+          for f in leviathan-physics.hpp leviathan-flow.hpp leviathan-swim3d.hpp; do
+            cmp "src/$f" "w10-reference/src/$f"
+          done
+          cp w10-reference/src/leviathan-face-exchange.hpp src/
+      - name: Original strict reference and matched exchange
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-sentinel-face-repair.cpp -o /tmp/face-repair
+          /tmp/face-repair
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer tests/leviathan-sentinel-face-repair.cpp -o /tmp/face-repair-san
+          /tmp/face-repair-san
