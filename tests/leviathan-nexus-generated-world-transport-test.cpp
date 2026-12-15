@@ -452,6 +452,106 @@ int main(){
         flatVortexRollback=!rt0Report.accepted&&flatWater.velocity==rt0Before;
     }
 
+    // Partial free-surface control: a horizontal closed circulation in a
+    // half-wet layer is tangent to the free surface. This tests RT0 flux
+    // compatibility on positive partial dual volumes, not just full cells.
+    bool surfaceLoopFound=false,surfacePointAccepted=false,surfaceRt0Accepted=false;
+    int surfacePointFailure=-1,surfaceX=-1,surfaceZ=-1;
+    double surfacePartialVolume=0.,surfacePrimalFluxResidual=0.;
+    double surfacePointDivergence=0.,surfacePointCfl=0.;
+    double surfaceRt0Divergence=0.,surfaceRt0Cfl=0.;
+    int surfaceActiveDofs=0,surfaceInternalEdges=0;
+    {
+        LabWorld surfaceWorld(true);surfaceWorld.base.fill(-100.);surfaceWorld.resources=1000000;
+        const WetFootprint surfaceWet{-4,4,-10,-2,0.};
+        LocalWater surfaceWater(.75,{-4.5,-5.25,-10.5});
+        const Vec surfaceOffset{.25,.375,-.25};
+        const auto surfaceGeometry=measureCutFaceGeometry(surfaceWorld,surfaceWet,surfaceWater,surfaceOffset);
+        assert(surfaceGeometry.valid&&surfaceGeometry.matches(surfaceWorld,surfaceWet,surfaceWater,surfaceOffset));
+        MacDualBoundarySampler<CutFaceGeometry> surfacePointSampler{surfaceWater,surfaceGeometry};
+        Rt0HalfPatchSampler surfaceRt0Sampler{surfaceWorld,surfaceWet,surfaceWater,surfaceOffset,surfaceGeometry};
+        assert(surfaceRt0Sampler.valid);
+        const double fullVolume=surfaceWater.cellSize*surfaceWater.cellSize*surfaceWater.cellSize;
+        const int layer=6; // world y = [-0.375, +0.375], half below the y=0 free surface
+        for(int z=2;z<LocalWater::Side-2&&!surfaceLoopFound;++z)
+            for(int x=2;x<LocalWater::Side-2&&!surfaceLoopFound;++x){
+                const int a=LocalWater::index(x-1,layer,z-1);
+                const int b=LocalWater::index(x,layer,z-1);
+                const int d=LocalWater::index(x-1,layer,z);
+                if(!surfaceGeometry.faceOpen(0,a)||!surfaceGeometry.faceOpen(0,d)||
+                   !surfaceGeometry.faceOpen(2,a)||!surfaceGeometry.faceOpen(2,b))continue;
+                const double va=surfaceGeometry.dualVolume[0][a];
+                const double vd=surfaceGeometry.dualVolume[0][d];
+                const double vzA=surfaceGeometry.dualVolume[2][a];
+                const double vzB=surfaceGeometry.dualVolume[2][b];
+                if(!(va>0.&&va<fullVolume*(1.-1e-9)&&vd>0.&&vd<fullVolume*(1.-1e-9)&&
+                     vzA>0.&&vzA<fullVolume*(1.-1e-9)&&vzB>0.&&vzB<fullVolume*(1.-1e-9)))continue;
+                const double axA=surfaceGeometry.apertureArea[0][a];
+                const double axD=surfaceGeometry.apertureArea[0][d];
+                const double azA=surfaceGeometry.apertureArea[2][a];
+                const double azB=surfaceGeometry.apertureArea[2][b];
+                if(std::min({axA,axD,azA,azB})<=1e-10*surfaceWater.cellSize*surfaceWater.cellSize)continue;
+                const double flux=.05*std::min({axA,axD,azA,azB});
+                surfaceWater.velocity[a].x=flux/axA;
+                surfaceWater.velocity[d].x=-flux/axD;
+                surfaceWater.velocity[a].z=-flux/azA;
+                surfaceWater.velocity[b].z=flux/azB;
+                surfaceLoopFound=true;surfaceX=x;surfaceZ=z;
+                surfacePartialVolume=std::min({va,vd,vzA,vzB});
+            }
+        assert(surfaceLoopFound);
+        // Independently verify the cut-cell primal face-flux divergence is zero.
+        for(int z=0;z<LocalWater::Side;++z)
+            for(int y=0;y<LocalWater::Side;++y)
+                for(int x=0;x<LocalWater::Side;++x){
+                    const int i=LocalWater::index(x,y,z);
+                    const double rightX=surfaceGeometry.apertureArea[0][i]*surfaceWater.velocity[i].x;
+                    const double leftX=x>0?
+                        surfaceGeometry.apertureArea[0][LocalWater::index(x-1,y,z)]*
+                        surfaceWater.velocity[LocalWater::index(x-1,y,z)].x:0.;
+                    const double frontZ=surfaceGeometry.apertureArea[2][i]*surfaceWater.velocity[i].z;
+                    const double backZ=z>0?
+                        surfaceGeometry.apertureArea[2][LocalWater::index(x,y,z-1)]*
+                        surfaceWater.velocity[LocalWater::index(x,y,z-1)].z:0.;
+                    surfacePrimalFluxResidual=std::max(surfacePrimalFluxResidual,
+                        std::abs(rightX-leftX+frontZ-backZ));
+                }
+        near(surfacePrimalFluxResidual,0.,1e-12,"half-wet primal cut-cell flux divergence");
+        const auto surfaceBefore=surfaceWater.velocity;
+        const auto pointReport=CutCellTransport{}.advance(
+            surfaceWater,surfaceGeometry,surfacePointSampler,surfaceWorld,surfaceWet,surfaceOffset,Step,.45,1e-8);
+        surfacePointAccepted=pointReport.accepted;
+        surfacePointFailure=static_cast<int>(pointReport.failure);
+        surfacePointDivergence=pointReport.maxMassDivergence;
+        surfacePointCfl=pointReport.maxCourant;
+        if(pointReport.accepted){
+            for(int axis=0;axis<3;++axis)
+                near(pointReport.momentumAfter[axis],pointReport.momentumBefore[axis],
+                     1e-10*std::max(1.,std::abs(pointReport.momentumBefore[axis])),
+                     "half-wet point-sampler momentum conservation");
+            assert(pointReport.energyAfter<=pointReport.energyBefore+
+                   1e-10*std::max(1.,pointReport.energyBefore));
+        }else{
+            assert(pointReport.failure==CutCellTransport::Failure::AdvectingFieldDivergence||
+                   pointReport.failure==CutCellTransport::Failure::BoundaryFlux);
+            assert(surfaceWater.velocity==surfaceBefore);
+        }
+        surfaceWater.velocity=surfaceBefore;
+        const auto rt0Report=CutCellTransport{}.advance(
+            surfaceWater,surfaceGeometry,surfaceRt0Sampler,surfaceWorld,surfaceWet,surfaceOffset,Step,.45,1e-8);
+        surfaceRt0Accepted=rt0Report.accepted;
+        surfaceRt0Divergence=rt0Report.maxMassDivergence;
+        surfaceRt0Cfl=rt0Report.maxCourant;
+        surfaceActiveDofs=rt0Report.activeDofs;surfaceInternalEdges=rt0Report.internalEdges;
+        assert(rt0Report.accepted);
+        for(int axis=0;axis<3;++axis)
+            near(rt0Report.momentumAfter[axis],rt0Report.momentumBefore[axis],
+                 1e-10*std::max(1.,std::abs(rt0Report.momentumBefore[axis])),
+                 "half-wet RT0 momentum conservation");
+        assert(rt0Report.energyAfter<=rt0Report.energyBefore+
+               1e-10*std::max(1.,rt0Report.energyBefore));
+    }
+
     // A terrain edit on a watched page must reject before publishing any
     // transport candidate, even when the velocity field is otherwise valid.
     bool edited=false;
@@ -494,6 +594,14 @@ int main(){
         <<" rt0_vortex_dual_divergence="<<flatVortexDivergence<<" rt0_vortex_cfl="<<flatVortexCourant
         <<" flat_active_dofs="<<flatActiveDofs<<" flat_internal_edges="<<flatInternalEdges
         <<" rt0_vortex_rollback="<<(flatVortexRollback?1:0)
+        <<" surface_loop_found="<<(surfaceLoopFound?1:0)<<" surface_loop_xz="<<surfaceX<<","<<surfaceZ
+        <<" surface_min_dual_volume_m3="<<surfacePartialVolume
+        <<" surface_primal_flux_residual="<<surfacePrimalFluxResidual
+        <<" surface_point_accepted="<<(surfacePointAccepted?1:0)<<" surface_point_failure="<<surfacePointFailure
+        <<" surface_point_dual_divergence="<<surfacePointDivergence<<" surface_point_cfl="<<surfacePointCfl
+        <<" surface_rt0_accepted="<<(surfaceRt0Accepted?1:0)
+        <<" surface_rt0_dual_divergence="<<surfaceRt0Divergence<<" surface_rt0_cfl="<<surfaceRt0Cfl
+        <<" surface_active_dofs="<<surfaceActiveDofs<<" surface_internal_edges="<<surfaceInternalEdges
         <<" stale_rejected=1 stale_rollback=1"<<std::endl;
     std::cout<<"PASS generated LabWorld geometry -> production MAC sampler -> production transport acceptance/rejection boundary"<<std::endl;
 }
