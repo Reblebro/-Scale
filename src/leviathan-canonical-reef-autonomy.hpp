@@ -1,6 +1,7 @@
 #pragma once
 #include "leviathan-canonical-reef.hpp"
 #include "leviathan-behavior.hpp"
+#include "leviathan-dynamic-autonomy-stage.hpp"
 
 namespace leviathan::behavior {
 // Read-only terrain corridor query for the canonical reef. The actor remains
@@ -84,46 +85,19 @@ inline OceanClock::Result advanceCanonicalReefAutonomy(
     };
     const auto result=scene.clock.advance(elapsed,[&](std::uint64_t tick,double){
         publish();
-        const auto torsoFlow=FaceCoupling::sample(scene.water,scene.animal.torso.body.position,scene.domain.excluded());
-        const auto tailFlow=FaceCoupling::sample(scene.water,scene.animal.tail.body.position,scene.domain.excluded());
-        const Vec forward=scalevr::rotate(scene.animal.torso.orientation,{0,0,-1});
-        const double forwardLength=length(Vec{forward.x,0.,forward.z});
-        const double yaw=std::atan2(forward.x,-forward.z);
-        const Vec velocity=scene.animal.momentum()/scene.animal.species.mass;
-        const Vec current=torsoFlow&&tailFlow?
-            (torsoFlow->velocity*scene.animal.torso.body.mass+
-             tailFlow->velocity*scene.animal.tail.body.mass)/scene.animal.species.mass:Vec{};
-        const Observation observation{tick,scene.animal.center(),velocity,current,yaw,
-            bool(torsoFlow)&&bool(tailFlow)&&jointBodyValid(scene.animal.torso)&&
-            jointBodyValid(scene.animal.tail)&&forwardLength>.5&&finite(velocity)&&finite(current)};
-        auto trial=state.memory;
-        auto request=decide(trial,profile,scene.animal.species,observation,goal,clearance);
-        if(!request.accepted){scene.rejection=ReefReject::Input;++state.rejectedTicks;return OceanClock::TickDecision::Reject;}
-        bool deferred=false;
-        double effort=request.command.effort;
-        if(effort>0.&&std::abs(std::remainder(request.command.desiredYaw-yaw,2*Pi))>
-                       straightHeadingTolerance){
-            // decide() reserves a conservative actuator allowance. Since the
-            // only currently qualified dynamic-tail command is straight,
-            // refund the reservation before publishing this deferred decision.
-            trial.remainingJoules=std::min(state.memory.remainingJoules,
-                trial.remainingJoules+request.reservedWork);
-            trial.effort=0.;trial.mode=Mode::Avoid;
-            request.command.effort=0.;request.reservedWork=0.;request.mode=Mode::Avoid;
-            effort=0.;deferred=true;
-        }
-        scene.rejection=scene.step(world,{effort,0.},pressureLimit);
+        auto trial=stageDynamicAutonomy(scene.animal,scene.water,scene.domain.excluded(),
+            state.memory,tick,goal,clearance,profile,straightHeadingTolerance);
+        if(!trial.valid){scene.rejection=ReefReject::Input;++state.rejectedTicks;return OceanClock::TickDecision::Reject;}
+        scene.rejection=scene.step(world,trial.actuator,pressureLimit);
         if(scene.rejection!=ReefReject::None){++state.rejectedTicks;return OceanClock::TickDecision::Reject;}
-        // The pre-tick reservation is a hard allowance. Charge measured
-        // positive actuator work and refund the unused allowance only after
-        // the canonical scene tick has committed.
-        const double unused=std::max(0.,request.reservedWork-scene.last.work);
-        trial.remainingJoules=std::min(state.memory.remainingJoules,trial.remainingJoules+unused);
-        pending=trial;pendingTick=tick;
-        state.lastRequest=request;++state.acceptedTicks;
-        state.reservedWork+=request.reservedWork;state.refundedWork+=unused;
-        state.actualWork+=scene.last.work;
-        if(deferred)++state.deferredTurns;
+        if(!settleDynamicAutonomy(trial,scene.last.work)){
+            scene.rejection=ReefReject::Animal;++state.rejectedTicks;return OceanClock::TickDecision::Reject;
+        }
+        pending=trial.memory;pendingTick=tick;
+        state.lastRequest=trial.request;++state.acceptedTicks;
+        state.reservedWork+=trial.reservedWork;state.refundedWork+=trial.refundedWork;
+        state.actualWork+=trial.actualWork;
+        if(trial.deferredTurn)++state.deferredTurns;
         return OceanClock::TickDecision::Commit;
     });
     publish();
