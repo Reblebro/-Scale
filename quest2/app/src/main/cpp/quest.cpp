@@ -133,7 +133,7 @@ struct Lab {
             }
         // At most one background result upload per rendered stereo frame.
         if(auto result=chunkWorker.poll()){
-            if(result->valid()&&result->generation==world.saveGeneration&&!stream.resident[result->id]&&visibility.wanted[result->id]){
+            if(result->matchesWorld(world)&&!stream.resident[result->id]&&visibility.wanted[result->id]){
                 uploadMesh(chunks[result->id].terrain,result->terrain);
                 uploadMesh(chunks[result->id].blocks,result->blocks);
                 stream.resident[result->id]=true;++streamLoads;++streamAsync;
