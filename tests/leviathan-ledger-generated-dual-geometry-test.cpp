@@ -172,10 +172,10 @@ static void generatedWholeDualAudit(){
 
                     // Audit the primal pressure aperture independently from
                     // the dual-volume centroid and the six transport patches.
-                    const Vec cellLo=origin+Vec{x,y,z}*h;
+                    const Vec cellLo=origin+Vec{double(x),double(y),double(z)}*h;
                     const Vec cellHi=cellLo+Vec{h,h,h};
                     int neighborCell[3]={x,y,z};++neighborCell[a];
-                    const Vec neighborLo=origin+Vec{neighborCell[0],neighborCell[1],neighborCell[2]}*h;
+                    const Vec neighborLo=origin+Vec{double(neighborCell[0]),double(neighborCell[1]),double(neighborCell[2])}*h;
                     const auto primalLeft=measureWetBox(world,wet,{cellLo,cellHi},true,true,false,true);
                     const auto primalRight=measureWetBox(world,wet,{neighborLo,neighborLo+Vec{h,h,h}},true,true,false,true);
                     assert(primalLeft.valid&&primalRight.valid);
@@ -192,6 +192,9 @@ static void generatedWholeDualAudit(){
                     maxApertureAreaResidual=std::max(maxApertureAreaResidual,apertureResidual);
                     eq(geometry.apertureArea[a][id],expectedAperture,1e-8);
                     if(expectedAperture>0.){
+                        const double apertureMomentResidual=length(
+                            geometry.apertureCentroid[a][id]*geometry.apertureArea[a][id]-apertureMoment);
+                        maxApertureMomentResidual=std::max(maxApertureMomentResidual,apertureMomentResidual);
                         eqVec(geometry.apertureCentroid[a][id]*geometry.apertureArea[a][id],
                               apertureMoment,1e-8);
                         if(geometry.dualVolume[a][id]>volumeTolerance&&
@@ -227,7 +230,7 @@ static void generatedWholeDualAudit(){
         <<" reciprocal_area_residual_m2="<<maxReciprocalAreaResidual
         <<" reciprocal_first_moment_residual_m3="<<maxReciprocalMomentResidual
         <<" aperture_area_residual_m2="<<maxApertureAreaResidual
-        <<" aperture_first_moment_checked=1"
+        <<" aperture_first_moment_residual_m3="<<maxApertureMomentResidual
         <<" stale_page_rejected=1"<<std::endl;
 }
 int main(){
