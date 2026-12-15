@@ -1,0 +1,73 @@
+#include "../src/leviathan-dynamic-tail.hpp"
+#include <cassert>
+#include <iomanip>
+#include <iostream>
+using namespace leviathan;
+static LocalWater pool(){return LocalWater(10.,{-60,-110,-60});}
+struct Summary {double speed{},travel{},yaw{},thrust{},work{},correction{},gap{},angle{},rate{},p{},l{},energyError{};};
+static Summary replay(Species s,double effort,double bend,double dt){
+    auto water=pool();DynamicTail a(s,{0,-40,0});
+    const Vec origin=a.center(),p0=a.momentum()+water.momentum(),l0=a.angularMomentum()+angularMomentumWater(water);
+    const double e0=a.energy()+water.kineticEnergy();
+    assert(std::abs(a.torso.body.mass+a.tail.body.mass-s.mass)<1e-10*s.mass);
+    assert(std::abs(a.torso.body.volume+a.tail.body.volume-s.volume)<1e-10*s.volume);
+    assert(std::abs(a.torso.body.area+a.tail.body.area-s.area)<1e-10*s.area);
+    assert(a.anchorGap()<1e-10*s.length);
+    Summary out;
+    for(int i=0;i<int(std::round(2/dt));++i){
+        const auto r=a.step(water,{effort,bend},dt);
+        if(!r.accepted){std::cerr<<"W8_REJECT length="<<s.length<<" tick="<<i<<std::endl;std::abort();}
+        out.thrust+=r.thrustImpulse;out.work+=r.motorWork+r.thrustWork;out.correction+=r.constraintGain;
+        out.gap=std::max(out.gap,r.gap);out.angle=std::max(out.angle,std::abs(r.angle));
+        out.rate=std::max(out.rate,std::abs(r.rate));
+        out.p=std::max(out.p,length(a.momentum()+water.momentum()-p0));
+        out.l=std::max(out.l,length(a.angularMomentum()+angularMomentumWater(water)-l0));
+        assert(r.motorWork+r.thrustWork<=s.power*effort*dt+1e-7);
+        assert(r.tilt<.05);
+    }
+    out.speed=length(a.momentum()/s.mass);
+    out.travel=origin.z-a.center().z;
+    Vec forward=scalevr::rotate(a.torso.orientation,{0,0,-1});
+    out.yaw=std::atan2(-forward.x,-forward.z);
+    out.energyError=a.energy()+water.kineticEnergy()-e0-out.work-out.correction;
+    std::cout<<std::setprecision(10)<<"W8_DYNAMIC length_m="<<s.length<<" dt="<<dt<<" effort="<<effort
+        <<" bend="<<bend<<" travel_m="<<out.travel<<" speed_mps="<<out.speed<<" yaw_rad="<<out.yaw
+        <<" thrust_Ns="<<out.thrust<<" work_J="<<out.work<<" correction_gain_J="<<out.correction
+        <<" gap_m="<<out.gap<<" angle_rad="<<out.angle<<" rate_radps="<<out.rate
+        <<" P_residual_Ns="<<out.p<<" L_residual_Nms="<<out.l<<" energy_upper_error_J="<<out.energyError<<std::endl;
+    // Predetermined scaled limits for this planar, fully submerged fixture.
+    assert(out.gap<.01*s.length && out.angle<=s.amplitude+.005);
+    assert(out.rate<=s.maxJointRate*1.05+1e-8);
+    assert(out.p<1e-7*std::max(1.,out.thrust));
+    assert(out.l<1e-7*std::max(1.,out.thrust*s.length));
+    assert(out.energyError<1e-7*std::max(1.,out.work+out.correction));
+    if(effort==0)assert(out.thrust==0 && out.work==0 && out.speed<1e-10);
+    else assert(out.thrust>0 && out.travel>0 && out.speed>0);
+    return out;
+}
+int main(){
+    for(auto s:{ReefFish,Leviathan}){
+        const auto idle=replay(s,0,0,Step);
+        (void)idle;
+        const auto a=replay(s,1,.8,Step),b=replay(s,1,-.8,Step);
+        assert(a.yaw*b.yaw<0);
+        assert(std::abs(a.travel-b.travel)<1e-6*s.length);
+        assert(std::abs(a.yaw+b.yaw)<1e-6);
+        const auto finer=replay(s,1,.8,Step/2);
+        // Report the timestep sensitivity, not an unsupported convergence claim.
+        std::cout<<"W8_RESOLUTION length="<<s.length<<" travel_delta_m="<<std::abs(a.travel-finer.travel)
+                 <<" yaw_delta_rad="<<std::abs(a.yaw-finer.yaw)<<std::endl;
+        auto water=pool();water.velocity.fill({.5,0,0});
+        DynamicTail drift(s,{0,-40,0});
+        const auto p0=drift.momentum()+water.momentum();
+        for(int i=0;i<120;++i){
+            const auto r=drift.step(water,{0,0});assert(r.accepted&&r.thrustImpulse==0&&r.motorWork==0);
+        }
+        assert(drift.center().x>0);
+        assert(length(drift.momentum()+water.momentum()-p0)<.001);
+        const auto before=drift.center();const auto field=water.velocity;
+        assert(!drift.step(water,{std::numeric_limits<double>::quiet_NaN(),0}).accepted);
+        assert(drift.center()==before&&water.velocity==field);
+    }
+    std::cout<<"PASS two dynamic species segments, paired impulse, constraints, passive drift and bounded effort\n";
+}
