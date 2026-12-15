@@ -1,0 +1,24 @@
+name: Leviathan W06 human form resistance
+on:
+  push:
+    branches: [leviathan/w6-human-resistance]
+permissions:
+  contents: read
+jobs:
+  resistance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Human form resistance and existing tracked swimmer
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-human-resistance-test.cpp -o /tmp/w6-form
+          /tmp/w6-form
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-quest-swim-test.cpp -o /tmp/w6-swim
+          /tmp/w6-swim
+      - name: Address and undefined behavior checks
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-human-resistance-test.cpp -o /tmp/w6-form-san
+          /tmp/w6-form-san
