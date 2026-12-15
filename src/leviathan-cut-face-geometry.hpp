@@ -202,10 +202,14 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                 volume=std::clamp(volume,0.,h3);area=std::clamp(area,0.,h2);
                 out.dualVolume[a][id]=volume;
                 out.dualMass[a][id]=rho*volume;
-                out.apertureArea[a][id]=area;
-                out.apertureFraction[a][id]=area/h2;
-                if(area<=areaTolerance)out.apertureCentroid[a][id]={};
-                else{
+                if(area<=areaTolerance){
+                    area=0.;
+                    out.apertureArea[a][id]=0.;
+                    out.apertureFraction[a][id]=0.;
+                    out.apertureCentroid[a][id]={};
+                }else{
+                    out.apertureArea[a][id]=area;
+                    out.apertureFraction[a][id]=area/h2;
                     const Vec centroid=(leftMoment+rightMoment)*(.5/area);
                     const double centroidTolerance=1e-9*coordinateScale;
                     if(!finite(centroid)||std::abs(centroid[a]-face[a])>centroidTolerance)return {};

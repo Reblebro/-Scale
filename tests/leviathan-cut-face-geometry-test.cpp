@@ -133,6 +133,7 @@ static void flatAnalytic(){
     const auto bed=measureCutFaceGeometry(world,wet,bedWater);assert(bed.valid);
     const int bedFace=LocalWater::index(1,0,1);
     eq(bed.dualVolume[1][bedFace],.5);eq(bed.apertureArea[1][bedFace],0.);
+    eq(bed.apertureFraction[1][bedFace],0.);
     assert(length(bed.apertureCentroid[1][bedFace])==0.);
     eq(bed.dualBoundaryArea[1][1][0][bedFace],0.);
     assert(length(bed.dualBoundaryCentroid[1][1][0][bedFace])==0.);
