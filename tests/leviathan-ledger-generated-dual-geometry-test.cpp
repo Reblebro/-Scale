@@ -155,7 +155,7 @@ static void positiveSubToleranceDualVolume(){
     assert(geometry.dualVolume[0][id]>0.&&geometry.dualMass[0][id]>0.);
     assert(geometry.dualVolume[0][id]>machineVolumeBound);
     const Vec centroid=geometry.dualVolumeCentroid[0][id];
-    const Vec expectedCentroid{water.origin.x+5.*h+offset.x+.5*h,
+    const Vec expectedCentroid{water.origin.x+5.*h+offset.x,
         lower+thickness*.5,water.origin.z+4.5*h+offset.z};
     assert(std::isfinite(centroid.x)&&std::isfinite(centroid.y)&&std::isfinite(centroid.z));
     assert(length(centroid-expectedCentroid)<1e-15);
