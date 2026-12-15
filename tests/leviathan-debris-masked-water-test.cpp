@@ -85,7 +85,7 @@ int main(){
             "exact clipped wet geometry reports projection, solid area and free-surface cap");
     require(report.dragImpulse.x>0.,"passive current accelerates the fragment downstream");
     require(report.passiveKineticChange<=1e-10,"passive exchange does not create kinetic energy");
-    require(fragment.rigid.body.position==bodyPosition&&fragment.rigid.orientation==bodyOrientation,
+    require(fragment.rigid.body.position==bodyPosition&&\n            fragment.rigid.orientation.x==bodyOrientation.x&&\n            fragment.rigid.orientation.y==bodyOrientation.y&&\n            fragment.rigid.orientation.z==bodyOrientation.z&&\n            fragment.rigid.orientation.w==bodyOrientation.w,
             "force-only adapter never advances pose");
 
     const Vec momentumAfter=fragment.rigid.body.momentum()+maskedMomentum(water,solid);
