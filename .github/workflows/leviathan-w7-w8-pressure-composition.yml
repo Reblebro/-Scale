@@ -16,6 +16,8 @@ jobs:
       - name: Recover exact independent dependency headers
         run: |
           mkdir -p /tmp/physics-deps
+          # W08 source carries an earlier clock; use the exact accepted transactional clock.
+          git show 9e65b15e8a20311c74854abc58adcc4b5280281a:src/leviathan-clock.hpp > src/leviathan-clock.hpp
           git show ed159cb2baaaeca1d4641c18b87ee0094904c78c:src/leviathan-face-exchange.hpp > /tmp/physics-deps/leviathan-face-exchange.hpp
           git show 7c81255a0c33618ce976e058bf8c4a0c4cf01542:src/leviathan-face-coupling.hpp > /tmp/physics-deps/leviathan-face-coupling.hpp
           git show 71244ac8ea3ed6751d0c1bdb9f95cccdc6b76a48:src/leviathan-face-handoff.hpp > /tmp/physics-deps/leviathan-face-handoff.hpp
