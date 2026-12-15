@@ -64,5 +64,23 @@ int main(){
             <<" thrust_Ns="<<j<<" work_J="<<work<<" P_residual_Ns="<<pe<<" face_L_residual_Nms="<<le
             <<" energy_upper_error_J="<<ee<<" default_exact=1 blocked_rollback=1\n";
     }
+    // Choose an actual occupied cell which blocks the torso stencil while
+    // leaving the active tail fin stencil available. The motor and positive
+    // tail impulse must be staged before the late drag failure.
+    auto w=pool();DynamicTail a(Leviathan,{0,-40,0});
+    const auto start=a;const auto field=w.velocity;
+    const Vec fin=a.tail.body.position+Vec{0,0,a.tailLength*.5};
+    FaceMask late{};bool found=false;
+    for(int i=0;i<LocalWater::Count&&!found;++i){
+        late.fill(false);late[i]=true;
+        found=bool(sampleFaces(w,late,fin))&&!sampleFaces(w,late,a.torso.body.position);
+    }
+    assert(found);
+    auto control=a;auto cw=w;auto pass=control.stepWithLoads(cw,{1,0},FaceTailLoads{open});
+    assert(pass.accepted&&pass.thrustImpulse>0);
+    auto reject=a.stepWithLoads(w,{1,0},FaceTailLoads{late});
+    assert(!reject.accepted&&reject.thrustImpulse>0);
+    assert(same(a.torso,start.torso)&&same(a.tail,start.tail)&&a.phase==start.phase&&w.velocity==field);
+    std::cout<<"W8_LATE_MASK staged_thrust_Ns="<<reject.thrustImpulse<<" committed=0 unchanged=1"<<std::endl;
     std::cout<<"PASS matched staggered thrust and passive drag consumer with untouched default\n";
 }
