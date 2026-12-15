@@ -102,6 +102,70 @@ int main(){
            sameMemory(scene.autonomyMemory,memoryBeforeEdit)&&scene.water.velocity==fieldBeforeEdit&&
            scene.swimmer.rigid.body.position==humanBeforeEdit.position&&
            scene.swimmer.rigid.body.velocity==humanBeforeEdit.velocity);
+    // Separate native scene: request a lateral waypoint and verify the
+    // DynamicTail hinge, not a pose correction, rotates the actual torso.
+    {
+        LabWorld turnWorld(true);WaterArea turnArea(turnWorld);TrackedSwimmer turning;
+        assert(turning.enableSharedTerrainWater(turnWorld,turnArea,true));
+        const Vec turnSpawn=turning.autonomousAnimal->center();
+        turning.autonomyGoal=turnSpawn+Vec{.6,0,0};
+        SwimTerrainContact turnContact{turnWorld};
+        Vec turnCenter{};bool turnFound=false;double score=std::numeric_limits<double>::infinity();
+        for(double z=-9.5;z<=-2.5;z+=.25)for(double x=-3.5;x<=3.5;x+=.25){
+            const auto bed=turnWorld.height({x,0,z});if(!bed)continue;
+            Vec candidate{x,*bed+.90,z};
+            if(!turnArea.immersed(candidate,false)||!canonicalWaterColumn(turnWorld,candidate,turnArea.surface)||turnContact(candidate))continue;
+            const double q=x*x+(z+6.)*(z+6.);if(q<score){score=q;turnCenter=candidate;turnFound=true;}
+        }
+        assert(turnFound);
+        assert(turning.frame(turnArea,turnCenter,{},palms(-.35),0,true,noFloor,turnContact,&turnWorld)==Vec{});
+        for(int i=1;i<=1200;++i){
+            const auto delta=turning.frame(turnArea,turnCenter,{},palms(-.35+.001*i),
+                std::int64_t(i)*1000000000/120,true,noFloor,turnContact,&turnWorld);
+            assert(leviathan::finite(delta)&&!turnContact(turnCenter+delta));turnCenter+=delta;
+        }
+        const Vec forward=scalevr::rotate(turning.autonomousAnimal->torso.orientation,{0,0,-1});
+        const double yaw=std::atan2(forward.x,-forward.z);
+        std::cout<<"QUEST_TURN yaw_rad="<<yaw<<" tail_joint_rad="<<turning.autonomousAnimal->jointAngle()
+            <<" torso_omega_y="<<turning.autonomousAnimal->torso.omega().y
+            <<" bend="<<turning.autonomyLastBend<<" desired_yaw="<<turning.autonomyMemory.desiredYaw
+            <<" effort="<<turning.autonomyMemory.effort<<" mode="<<int(turning.autonomyMemory.mode)
+            <<" dx="<<turning.autonomousAnimal->center().x-turnSpawn.x
+            <<" work_J="<<turning.autonomyActualWork<<" rejected="<<turning.autonomyRejected<<"\n";
+        assert(turning.autonomyTicks==1200&&turning.autonomyRejected==0&&turning.autonomyDeferredTurns==0);
+        assert((yaw>.3&&turning.autonomousAnimal->center().x>turnSpawn.x+.01)&&
+            "native dynamic-tail hinge did not steer toward the lateral waypoint");
+    }
+    // Mirror the maneuver in the opposite direction to catch sign errors
+    // in the hinge-to-game-yaw mapping.
+    {
+        LabWorld turnWorld(true);WaterArea turnArea(turnWorld);TrackedSwimmer turning;
+        assert(turning.enableSharedTerrainWater(turnWorld,turnArea,true));
+        const Vec turnSpawn=turning.autonomousAnimal->center();
+        turning.autonomyGoal=turnSpawn+Vec{-.6,0,0};
+        SwimTerrainContact turnContact{turnWorld};
+        Vec turnCenter{};bool turnFound=false;double score=std::numeric_limits<double>::infinity();
+        for(double z=-9.5;z<=-2.5;z+=.25)for(double x=-3.5;x<=3.5;x+=.25){
+            const auto bed=turnWorld.height({x,0,z});if(!bed)continue;
+            Vec candidate{x,*bed+.90,z};
+            if(!turnArea.immersed(candidate,false)||!canonicalWaterColumn(turnWorld,candidate,turnArea.surface)||turnContact(candidate))continue;
+            const double q=x*x+(z+6.)*(z+6.);if(q<score){score=q;turnCenter=candidate;turnFound=true;}
+        }
+        assert(turnFound);
+        assert(turning.frame(turnArea,turnCenter,{},palms(-.35),0,true,noFloor,turnContact,&turnWorld)==Vec{});
+        for(int i=1;i<=1200;++i){
+            const auto delta=turning.frame(turnArea,turnCenter,{},palms(-.35+.001*i),
+                std::int64_t(i)*1000000000/120,true,noFloor,turnContact,&turnWorld);
+            assert(leviathan::finite(delta)&&!turnContact(turnCenter+delta));turnCenter+=delta;
+        }
+        const Vec forward=scalevr::rotate(turning.autonomousAnimal->torso.orientation,{0,0,-1});
+        const double yaw=std::atan2(forward.x,-forward.z);
+        std::cout<<"QUEST_TURN_LEFT yaw_rad="<<yaw<<" dx="
+            <<turning.autonomousAnimal->center().x-turnSpawn.x<<" rejected="<<turning.autonomyRejected<<"\n";
+        assert(turning.autonomyTicks==1200&&turning.autonomyRejected==0&&turning.autonomyDeferredTurns==0);
+        assert((yaw<-.3&&turning.autonomousAnimal->center().x<turnSpawn.x-.01)&&
+            "native dynamic-tail hinge did not steer toward the negative-X waypoint");
+    }
     std::cout<<"QUEST_AUTONOMY ticks="<<scene.autonomyTicks
         <<" travel_m="<<length(fishAfterCruise-scene.autonomySpawn)
         <<" actual_J="<<scene.autonomyActualWork

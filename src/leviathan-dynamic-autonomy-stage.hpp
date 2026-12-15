@@ -167,14 +167,13 @@ template<class Clearance>
 DynamicAutonomyTrial stageDynamicAutonomy(
     const DynamicTail& actor,const LocalWater& water,const FaceMask& solid,
     const Memory& acceptedMemory,std::uint64_t tick,Vec goal,Clearance&& clearance,
-    Profile profile=Reef,double straightHeadingTolerance=.25){
+    Profile profile=Reef,double yawResponseTime=2.){
     DynamicAutonomyTrial out;
     if(!jointBodyValid(actor.torso)||!jointBodyValid(actor.tail)||
        !std::isfinite(actor.species.mass)||actor.species.mass<=0.||
        !finite(goal)||!std::isfinite(acceptedMemory.remainingJoules)||
        acceptedMemory.remainingJoules<0.||
-       !std::isfinite(straightHeadingTolerance)||straightHeadingTolerance<0.||
-       straightHeadingTolerance>Pi)return out;
+       !std::isfinite(yawResponseTime)||yawResponseTime<=0.)return out;
     const auto torsoFlow=FaceCoupling::sample(water,actor.torso.body.position,solid);
     const auto tailFlow=FaceCoupling::sample(water,actor.tail.body.position,solid);
     const Vec forward=scalevr::rotate(actor.torso.orientation,{0,0,-1});
@@ -193,16 +192,17 @@ DynamicAutonomyTrial stageDynamicAutonomy(
     out.request=decide(out.memory,profile,actor.species,observation,goal,
         std::forward<Clearance>(clearance));
     if(!out.request.accepted)return {};
-    double effort=out.request.command.effort;
-    if(effort>0.&&std::abs(std::remainder(out.request.command.desiredYaw-yaw,2*Pi))>
-                   straightHeadingTolerance){
-        out.memory.remainingJoules=std::min(out.budgetBefore,
-            out.memory.remainingJoules+out.request.reservedWork);
-        out.memory.effort=0.;out.memory.mode=Mode::Avoid;
-        out.request.command.effort=0.;out.request.reservedWork=0.;
-        out.request.mode=Mode::Avoid;effort=0.;out.deferredTurn=true;
-    }
-    out.actuator={effort,0.};
+    const double effort=out.request.command.effort;
+    const double maxYawRate=actor.species.maxYawRate;
+    if(!std::isfinite(maxYawRate)||maxYawRate<=0.||
+       !std::isfinite(yawResponseTime)||yawResponseTime<=0.)return {};
+    const double headingError=std::remainder(out.request.command.desiredYaw-yaw,2*Pi);
+    // Course error becomes a bounded desired torso yaw rate. The actual
+    // two-body hinge supplies the torque and conserves angular momentum.
+    const double desiredOmega=-std::clamp(headingError/yawResponseTime,-maxYawRate,maxYawRate);
+    const double measuredOmega=actor.torso.omega().y;
+    const double bend=effort>0.?std::clamp((desiredOmega-measuredOmega)/maxYawRate,-1.,1.):0.;
+    out.actuator={effort,bend};
     out.reservedWork=out.request.reservedWork;
     out.valid=true;
     return out;

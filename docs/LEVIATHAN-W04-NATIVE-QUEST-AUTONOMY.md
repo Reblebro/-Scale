@@ -65,6 +65,8 @@ The native Quest-path witness executes 240 accepted 120 Hz ticks (2 simulated se
 | Host peak process memory | 5,264 KiB |
 | Host process elapsed time | 0.30 s |
 
+The witness also runs two 10-second lateral waypoint maneuvers using the actual articulated hinge: +X turns the torso +0.7349 rad and moves the fish +0.0559 m laterally; -X turns it -0.7758 rad and moves it -0.1169 m. Both have zero rejected ticks and zero deferred turns. These are bounded course-steering witnesses, not a full obstacle-course acceptance.
+
 The witness also verifies:
 - no state or energy-memory change during tracking loss and reconnection;
 - a canonical terrain edit changes the admitted mask and rejects the next tick;
@@ -77,7 +79,8 @@ These are host measurements, not Quest 2 device benchmarks.
 ## Explicit limitations
 
 - One ReefFish actor only; no entity registry, multi-creature scheduling, or handoff.
-- Straight gait only. Turning and obstacle-avoidance maneuvers are deferred until a DynamicTail course actuator passes its own acceptance gate.
+- One ReefFish actor only; no entity registry, multi-creature scheduling, or handoff.
+- The DynamicTail hinge now turns in both directions for clear lateral waypoints. Full obstacle-avoidance course acceptance, moving-terrain remap, and multi-entity interactions remain unverified.
 - No moving-terrain remap.
 - The human tracking frame still gates shared scene ticks; loss clears the human hand samples and does not synthesize a stroke.
 - No physical Quest 2 runtime test or on-device thermal/frame-time profile has been performed.

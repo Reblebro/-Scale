@@ -368,12 +368,12 @@ struct Lab {
             int(swim.wet),swim.ticks,swim.dropped,length(swim.swimmer.rigid.body.velocity),swim.wetFraction,swim.contacts);
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM canonical_terrain_ticks=%u domain_advance_ms=%.3f",swim.terrainTicks,swim.sharedDomainMilliseconds);
         if(swim.autonomyEnabled&&swim.autonomousAnimal)
-            __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_AUTONOMY ticks=%u rejected=%u deferred=%u mode=%d x=%.3f y=%.3f z=%.3f motor_J=%.6f thrust_J=%.6f refund_J=%.6f route_q=%u route_cells=%u",
+            __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_AUTONOMY ticks=%u rejected=%u deferred=%u mode=%d x=%.3f y=%.3f z=%.3f motor_J=%.6f thrust_J=%.6f refund_J=%.6f route_q=%u route_cells=%u bend=%.3f",
                 swim.autonomyTicks,swim.autonomyRejected,swim.autonomyDeferredTurns,
                 int(swim.autonomyMemory.mode),swim.autonomousAnimal->center().x,
                 swim.autonomousAnimal->center().y,swim.autonomousAnimal->center().z,
                 swim.autonomyMotorWork,swim.autonomyThrustWork,swim.autonomyRefundedWork,
-                swim.autonomyRouteQueries,swim.autonomyRouteCells);
+                swim.autonomyRouteQueries,swim.autonomyRouteCells,swim.autonomyLastBend);
         streamLoads=streamEvictions=streamAsync=streamStale=streamUrgent=0;
         terrainDirtyEntries=terrainUploadCalls=0;
         frameTiming={};
