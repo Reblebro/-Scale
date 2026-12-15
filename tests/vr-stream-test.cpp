@@ -26,7 +26,22 @@ int main(){
     assert(lazy.build((TerrainRadius-16)*GridSide+TerrainRadius-16,1,head));
     auto snapshot=lazy.encode();auto before=chunkTerrain(lazy,id);
     plan.update({-24,0,-24},1,false,load,evict);assert(plan.resident[id]);
+    // The authoritative collision queries remain usable when no mesh is
+    // resident. Compare terrain and construction hits against pre-eviction.
+    const Vec ray{-17.5,10,-17.5},blockRay{-15.5,10,-15.5};
+    const auto terrainHit=lazy.terrainRay(ray,{0,-1,0},30);
+    const auto blockHit=lazy.hitBlock(blockRay,{0,-1,0},30);
+    assert(terrainHit&&blockHit);
     plan.update({24,0,24},1,false,load,evict);assert(!plan.resident[id]&&evictions>0);
+    const auto hiddenTerrain=lazy.terrainRay(ray,{0,-1,0},30);
+    const auto hiddenBlock=lazy.hitBlock(blockRay,{0,-1,0},30);
+    assert(hiddenTerrain&&hiddenTerrain->triangle==terrainHit->triangle&&hiddenTerrain->distance==terrainHit->distance);
+    assert(hiddenBlock==blockHit&&lazy.encode()==snapshot);
+    for(int round=0;round<100;++round){
+        plan.update({-24,0,-24},1,false,load,evict);
+        plan.update({24,0,24},1,false,load,evict);
+        assert(lazy.hitBlock(blockRay,{0,-1,0},30)==blockHit&&lazy.encode()==snapshot);
+    }
     plan.update({-24,0,-24},1,false,load,evict);assert(plan.resident[id]);
     auto after=chunkTerrain(lazy,id);assert(before.size()==after.size());
     for(size_t i=0;i<before.size();++i)assert(before[i].y==after[i].y);
