@@ -1,0 +1,21 @@
+name: Leviathan VECTOR bounded hinge
+on:
+  push:
+    branches: ['leviathan/w9-bounded-hinge']
+permissions:
+  contents: read
+jobs:
+  hinge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Bounded hinge and inherited joint reference
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-bounded-hinge-test.cpp -o /tmp/hinge
+          /usr/bin/time -f 'peak_rss_KiB=%M wall_s=%e' /tmp/hinge
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-joint-test.cpp -o /tmp/joint && /tmp/joint
+      - name: ASan and UBSan
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-bounded-hinge-test.cpp -o /tmp/hinge-san && /tmp/hinge-san
