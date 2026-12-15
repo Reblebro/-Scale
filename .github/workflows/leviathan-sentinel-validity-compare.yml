@@ -1,0 +1,44 @@
+name: Leviathan Sentinel water validity comparison
+on:
+  push:
+    branches: [leviathan/w12-water-validity-compare]
+    paths:
+      - 'tests/leviathan-sentinel-validity-compare.cpp'
+      - '.github/workflows/leviathan-sentinel-validity-compare.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: W07
+            ref: c30e01f0eaa26a363c86fc18cd8fc4fd39bf71bd
+          - lane: W10
+            ref: bc8a2e7476381fef3406c27c6707980d63a7629b
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: candidate
+          persist-credentials: false
+      - name: Exact pinned candidate independent metadata gate
+        run: |
+          set -euo pipefail
+          git -C candidate rev-parse HEAD
+          cp tests/leviathan-sentinel-validity-compare.cpp candidate/tests/
+          cd candidate
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-sentinel-validity-compare.cpp -o /tmp/metadata
+          /tmp/metadata
+      - name: Sanitized metadata gate
+        if: always()
+        run: |
+          cd candidate
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer tests/leviathan-sentinel-validity-compare.cpp -o /tmp/metadata-san
+          /tmp/metadata-san
