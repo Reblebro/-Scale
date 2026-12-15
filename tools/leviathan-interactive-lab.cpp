@@ -1,7 +1,7 @@
 // Minimal interactive integration laboratory, not a finished game.
 // Uses the actual cumulative three-actor scene and accepted fixed clock.
-// Idealized bounded reference tank: no physical terrain/cut-cell admission,
-// VR tracking, rendering, native world streaming or measured species data.
+// Default idealized tank and explicit canonical flat-bed contact scenario.
+// No cut-cell pressure, VR tracking, rendering or measured species data.
 #include "../src/leviathan-living-water.hpp"
 #include <iomanip>
 #include <iostream>
@@ -20,6 +20,8 @@ static void show(const LivingWaterScene& s){
     actor("human",s.human.rigid);actor("fish",s.animal.rigid);actor("hull",s.hull.rigid);
     std::cout<<"LAST work_J human="<<s.last.humanWork<<" fish="<<s.last.animalWork
              <<" hull="<<s.last.pilotWork<<" divergence="<<s.last.divergence<<"\n";
+    std::cout<<"BED enabled="<<bool(s.terrainContact)<<" impulses="<<s.ledger.contactImpulses
+             <<" penetration_m="<<s.ledger.peakHullPenetration<<" anchor_Ns="<<length(s.ledger.anchorImpulse)<<"\n";
     std::cout<<"PASSENGER attached="<<bool(s.passengerAnchor)<<" gap_m="<<s.last.passengerGap<<" impulse_Ns="<<s.last.passengerImpulse<<" loss_J="<<s.last.passengerLoss<<"\n";
 }
 static bool end(std::istringstream& in){in>>std::ws;return in.eof();}
@@ -29,6 +31,7 @@ static void help(){
              <<"pilot <surge> <sway> <heave> <pitch> <yaw> <roll> (each -1..1),\n"
              <<"run <1..80> (each interval 25ms), status, coast, reset, help, quit.\n"
              <<"dock (reset to exterior port scenario), attach, detach (queued for next run).\n"
+             <<"bed (reset to canonical flat-bed hull contact scenario; no fluid wall).\n"
              <<"Controls latch until changed. Simulation advances only with run.\n"
              <<"Human strokes are synthetic inputs, not VR tracking.\n";
 }
@@ -36,12 +39,12 @@ int main(){
     scalevr::LabWorld world(true);WaterArea area(world);
     LivingWaterScene s(area);LivingWaterInputs input{};
     auto initialize=[&]{
-        s=LivingWaterScene(area);input={};
+        world=scalevr::LabWorld(true);area=WaterArea(world);s=LivingWaterScene(area);input={};
         input.hands={TrackedPalm{{-.3,.25,0},{0,0,1},{-.3,.25,0}},
                      TrackedPalm{{.3,.25,0},{0,0,1},{.3,.25,0}}};
     };
     initialize();
-    std::cout<<"!Scale Leviathan interactive reference tank (experimental; no terrain contact)\n";
+    std::cout<<"!Scale Leviathan interactive reference tank (experimental; bed scenario uses canonical hull contact)\n";
     help();show(s);
     std::string line;
     while(std::getline(std::cin,line)){
@@ -51,6 +54,12 @@ int main(){
         if(cmd=="help"&&end(in)){help();continue;}
         if(cmd=="status"&&end(in)){show(s);continue;}
         if(cmd=="reset"&&end(in)){initialize();show(s);continue;}
+        if(cmd=="bed"&&end(in)){
+            initialize();world.base.fill(-2.);area=WaterArea(world);s=LivingWaterScene(area);
+            s.hull.rigid.body.position={0,-.699,-4};s.hull.rigid.body.velocity={0,-1,0};
+            s.terrainContact=LivingWaterTerrainContact{&world,{0,0,512,64}};
+            std::cout<<"OK bed (flat canonical terrain reference reset)\n";show(s);continue;
+        }
         if(cmd=="dock"&&end(in)){
             initialize();s.human.rigid.body.position=s.hull.rigid.body.position+LivingWaterScene::PassengerPort;
             std::cout<<"OK dock (reference scenario reset)\n";show(s);continue;
