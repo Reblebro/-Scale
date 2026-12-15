@@ -35,6 +35,20 @@ LivingWaterScene previousGeometry(const WaterArea& area){
     s.hull.rigid.body.position={2.5,-1.7,-6};
     return s;
 }
+// Diagnostic only: reproduce the exact proposed tick on copies of committed state.
+void explain(const LivingWaterScene& s,const LivingWaterInputs& input){
+    auto w=s.water;auto f=s.flow;auto h=s.human;auto a=s.animal;auto v=s.hull;
+    double work{},wet{};PilotReport pilot;
+    const bool human=trackedPhysicalTick(h,w,s.area,input.hands,input.sweep,work,wet);
+    const auto tail=a.step(w,input.animal,Step);
+    const bool hull=v.applyForces(w,input.pilot,pilot,Step)&&v.rigid.advance(Step)&&v.valid();
+    const auto field=f.advance(w,Step,.04,16,64);
+    std::cout<<"REJECT tick="<<s.clock.ticks()<<" human="<<human<<" tail="<<tail.advanced<<" hull="<<hull
+             <<" field="<<field.accepted<<" field_failure="<<static_cast<int>(field.failure)
+             <<" divergence="<<field.after<<" residual="<<field.maxResidual<<"\n";
+    for(auto p:{h.rigid.body.position,a.rigid.body.position,v.rigid.body.position})
+        std::cout<<"PROPOSED_POSITION "<<p.x<<" "<<p.y<<" "<<p.z<<" footprint="<<s.area.inside(p)<<" sampled="<<bool(w.sample(p))<<"\n";
+}
 struct Replay {LivingWaterScene scene;double human{},hull{},momentum{},div{},work{};};
 Replay replay(const WaterArea& area,int hz,bool source,bool disconnected){
     Replay r{previousGeometry(area)};auto separate=previousGeometry(area);
@@ -46,9 +60,11 @@ Replay replay(const WaterArea& area,int hz,bool source,bool disconnected){
         auto start=std::chrono::steady_clock::now();
         auto t=r.scene.advance(elapsed,[&](auto){return commands(source&&!disconnected);});
         times.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
+        if(t.rejected)explain(r.scene,commands(source&&!disconnected));
         require(!t.rejected&&!t.discarded,"shared scene rejected normal tick");
         if(disconnected){
             auto control=separate.advance(elapsed,[](auto){return commands(true);});
+            if(control.rejected)explain(separate,commands(true));
             require(!control.rejected&&!control.discarded,"independent control scene rejected");
         }
         const auto p=r.scene.momentum()-initial;
