@@ -1,0 +1,37 @@
+name: Leviathan W08 anatomical windward panels
+on:
+  push:
+    branches: [leviathan/w8-oriented-panels]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact Dipper normal closure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for name in normal-panels water-properties surface-shear; do
+            path="src/leviathan-$name.hpp"
+            gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=59d0e46d30f61674ad02ccbfbead2a24b9ff077a" --jq .content | base64 -d > "$path"
+          done
+      - name: Native panel geometry and resistance witness
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-animal-panels-test.cpp -o /tmp/panels
+          /usr/bin/time -v /tmp/panels 2>&1 | tee panels.txt
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-animal-panels-test.cpp -o /tmp/san
+          /tmp/san
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: w8-panel-results
+          path: panels.txt
