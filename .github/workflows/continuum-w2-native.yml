@@ -1,0 +1,124 @@
+name: Continuum W2 Lab8 native compatibility
+on:
+  push:
+    branches: [continuum/w2-lab8-convergence]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stereo:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-stereo-test.cpp -o /tmp/scale-vr-test && /tmp/scale-vr-test
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-terrain-test.cpp -o /tmp/scale-vr-terrain && /tmp/scale-vr-terrain
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-rig-test.cpp -o /tmp/scale-vr-rig && /tmp/scale-vr-rig
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-arena-test.cpp -o /tmp/scale-vr-arena && /tmp/scale-vr-arena
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-selection-test.cpp -o /tmp/scale-vr-selection && /tmp/scale-vr-selection
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-world-test.cpp -o /tmp/scale-vr-world && /tmp/scale-vr-world
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-stream-test.cpp -o /tmp/scale-vr-stream && /tmp/scale-vr-stream
+      - run: c++ -std=c++20 -pthread -O2 -Wall -Wextra -Werror tests/vr-chunk-worker-test.cpp -o /tmp/scale-vr-chunk-worker && /tmp/scale-vr-chunk-worker
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-visibility-test.cpp -o /tmp/scale-vr-visibility && /tmp/scale-vr-visibility
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-swapchain-test.cpp -o /tmp/scale-vr-swapchain && /tmp/scale-vr-swapchain
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-frame-timing-test.cpp -o /tmp/scale-vr-frame-timing && /tmp/scale-vr-frame-timing
+      - run: c++ -std=c++20 -pthread -O2 -Wall -Wextra -Werror tests/vr-save-worker-test.cpp -o /tmp/scale-vr-save && /tmp/scale-vr-save
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-terrain-upload-test.cpp -o /tmp/scale-vr-terrain-upload && /tmp/scale-vr-terrain-upload
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-save-schedule-test.cpp -o /tmp/scale-vr-save-schedule && /tmp/scale-vr-save-schedule
+      - name: Shared integer physics clock reference
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-clock-test.cpp -o /tmp/leviathan-clock && /tmp/leviathan-clock
+      - name: Tracked swimming regression
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-quest-swim-test.cpp -o /tmp/leviathan-quest-swim && /tmp/leviathan-quest-swim
+      - name: Tracked swimming sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-quest-swim-test.cpp -o /tmp/leviathan-quest-swim-san && /tmp/leviathan-quest-swim-san
+  apk:
+    needs: [stereo, physics]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-read-only: false
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 ndk;27.2.12479018 cmake;3.22.1'
+      - run: sdkmanager --version && test -d "$ANDROID_HOME/ndk/27.2.12479018"
+      - name: Build native APK from documented CI mirror
+        env:
+          SCALE_QUEST_CI_MIRROR: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if gradle -p quest2 :app:assembleDebug --no-daemon --max-workers=2 > "$RUNNER_TEMP/quest-gradle.log" 2>&1; then
+              cat "$RUNNER_TEMP/quest-gradle.log"
+              exit 0
+            fi
+            cat "$RUNNER_TEMP/quest-gradle.log"
+            if ! grep -Eq 'status code 429|Too Many Requests' "$RUNNER_TEMP/quest-gradle.log" || [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt*45))"
+          done
+          exit 1
+      - name: Verify ARM64 native app and bundled loader
+        run: |
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          p='quest2/app/build/outputs/apk/debug/app-debug.apk'
+          with ZipFile(p) as z:
+              n=z.namelist()
+              for f in ('lib/arm64-v8a/libscale_quest.so','lib/arm64-v8a/libopenxr_loader.so'):
+                  assert f in n, f
+                  b=z.read(f)
+                  assert b[:6]==b'\x7fELF\x02\x01' and b[18:20]==b'\xb7\x00', f
+              assert not any(x.startswith('lib/') and not x.startswith('lib/arm64-v8a/') for x in n)
+              assert b'VR_STREAM resident=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'streaming was not packaged'
+              assert b'async=%u stale=%u urgent=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'async stream metrics were not packaged'
+              assert b'VR_VISIBILITY occluded=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'visibility policy was not packaged'
+              assert b'VR_SWIM wet=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'tracked swim was not packaged'
+              assert b'immersion=%.3f contacts=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'swim contact metrics not packaged'
+              assert b'VR_SWIM pool and John proxy ready' in z.read('lib/arm64-v8a/libscale_quest.so'), 'water and player mesh were not packaged'
+              assert b'VR_ARENA wave=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'arena was not packaged'
+              assert b'VR_TIMING frames=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'timing logger was not packaged'
+              assert b'VR_SAVE background commit' in z.read('lib/arm64-v8a/libscale_quest.so'), 'background save was not packaged'
+              assert b'terrain_dirty_entries=%u terrain_uploads=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'terrain upload counters were not packaged'
+          PY
+          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-Continuum-W2.apk
+          sha256sum Scale-Quest2-Continuum-W2.apk > SHA256SUMS-QuestLab.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Scale-Quest2-Continuum-W2-CI
+          path: |
+            Scale-Quest2-Continuum-W2.apk
+            SHA256SUMS-QuestLab.txt
+          if-no-files-found: error
+  physics:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Deterministic hydrodynamics regressions
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-physics-test.cpp -o /tmp/leviathan && /tmp/leviathan
+      - name: Address and undefined behavior checks
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-physics-test.cpp -o /tmp/leviathan-sanitize && /tmp/leviathan-sanitize
+      - name: Fluid pressure and wake regressions
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-flow-test.cpp -o /tmp/leviathan-flow && /tmp/leviathan-flow
+      - name: Fluid solver sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-flow-test.cpp -o /tmp/leviathan-flow-sanitize && /tmp/leviathan-flow-sanitize
+      - name: Human swimming and player mesh regressions
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-human-test.cpp -o /tmp/leviathan-human && /tmp/leviathan-human
+      - name: Human physics sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-human-test.cpp -o /tmp/leviathan-human-sanitize && /tmp/leviathan-human-sanitize
+      - name: Three-dimensional swimmer dynamics
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-swim3d-test.cpp -o /tmp/leviathan-swim3d && /tmp/leviathan-swim3d
+      - name: Three-dimensional swimmer sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-swim3d-test.cpp -o /tmp/leviathan-swim3d-sanitize && /tmp/leviathan-swim3d-sanitize

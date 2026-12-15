@@ -172,9 +172,10 @@ struct Lab {
         const std::array<scalevr::EntityInterest,1> actors{{{arena.walker(),8.}}};
         const auto interests=arenaMode&&arena.active()?std::span<const scalevr::EntityInterest>(actors):std::span<const scalevr::EntityInterest>{};
         visibility.classify(visibilityCache,world,stream,head,viewInterest,interests,landingDemand,dt);
+        stream.observeDemand(visibility.wanted);
         for(int id=0;id<scalevr::ChunkCount;++id)
             if(stream.resident[id]&&visibility.evict(id,stream,head)){
-                evictChunk(id);stream.resident[id]=false;
+                evictChunk(id);stream.resident[id]=false;stream.invalidateRender(id);
             }
         uploadChanges();
         // Emergency near-field only (startup or unexpected physical movement).
@@ -185,14 +186,14 @@ struct Lab {
             }
         // At most one background result upload per rendered stereo frame.
         if(auto result=chunkWorker.poll()){
-            if(result->valid()&&result->generation==world.saveGeneration&&!stream.resident[result->id]&&visibility.wanted[result->id]){
+            if(result->currentDemand(world,stream)){
                 uploadMesh(chunks[result->id].terrain,result->terrain);
                 uploadMesh(chunks[result->id].blocks,result->blocks);
                 stream.resident[result->id]=true;++streamLoads;++streamAsync;
             }else ++streamStale;
         }
         int next=visibility.next(stream,head);
-        if(next>=0)chunkWorker.request(next,world);
+        if(next>=0)chunkWorker.request(next,world,stream.requestEpoch[next]);
         visibleRadius=visibility.radius(stream,head);
     }
     void drawWorld(){
