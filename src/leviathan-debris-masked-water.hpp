@@ -25,10 +25,10 @@ struct MaskedDebrisWaterReport {
 // The conservative terrain query uses the fragment's complete rotated AABB.
 // The free-surface condition is intentionally not part of this test: the
 // exact clipped-cube geometry below decides how much of the body is wet.
-inline std::optional<scalevr::Box> fragmentBounds(const Fragment& fragment) {
+inline std::optional<Box> fragmentBounds(const Fragment& fragment) {
     if (!fragment.rigid.valid() || !finite(fragment.rigid.body.position)) return {};
     const Orientation q = scalevr::normalized(fragment.rigid.orientation);
-    scalevr::Box bounds;
+    Box bounds;
     const double inf = std::numeric_limits<double>::infinity();
     bounds.lo = {inf,inf,inf};
     bounds.hi = {-inf,-inf,-inf};
@@ -68,7 +68,7 @@ inline MaskedDebrisWaterReport applyMaskedDebrisWaterLoads(
     if (!std::isfinite(surfaceY)) return {};
     const auto localBounds=fragmentBounds(fragment);
     if (!localBounds) return {};
-    const scalevr::Box worldBounds{localBounds->lo+worldOffset,
+    const Box worldBounds{localBounds->lo+worldOffset,
                                    localBounds->hi+worldOffset};
     const auto clearance=scalevr::wetClearance(world,footprint,worldBounds);
     if (!clearance.valid || !clearance.insideFootprint ||
