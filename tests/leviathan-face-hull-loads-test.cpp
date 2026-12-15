@@ -121,5 +121,47 @@ int main(){
         lateHull.rigid.angularMomentum==oldLateHull.rigid.angularMomentum&&
         lateWater.velocity==oldLateWater.velocity);
     assert(domain.solidMask()==priorMask);
+    // Probe whether the current unmodified seeded world admits the full
+    // hull proxy at W10's refined .75 m field resolution. A negative result
+    // is reported honestly; never shrink the hull or invent a wet volume.
+    LabWorld seeded(true);WaterArea seededArea(seeded);
+    const WetFootprint pool{WaterArea::MinX,WaterArea::MaxX,
+        WaterArea::MinZ,WaterArea::MaxZ,seededArea.surface};
+    LocalWater fine(.75,{-4.5,-5.25,-10.5});
+    const Vec worldOffset{0,seededArea.surface,0};
+    const auto seededGeometry=classifyWaterCells(seeded,pool,fine,worldOffset);
+    assert(seededGeometry.valid&&seededGeometry.count(Kind::Wet)>0);
+    const auto seededMask=maskOf(seededGeometry);
+    SolidWater seededDomain;assert(seededDomain.setStationaryMask(seededMask));
+    const Box hullOffsets{-PilotedSub{}.halfExtent,PilotedSub{}.halfExtent};
+    bool seededFit=false;Vec seededPosition{};
+    for(double z=pool.minZ+1.8;z<=pool.maxZ-1.8&&!seededFit;z+=.25)
+        for(double x=pool.minX+1.25;x<=pool.maxX-1.25&&!seededFit;x+=.25){
+            const auto band=wetPlacementBand(seeded,pool,{x,0,z},hullOffsets,.02);
+            if(!band.available)continue;
+            PilotedSub candidate;
+            candidate.rigid.body.position=seededArea.local({x,(band.minY+band.maxY)*.5,z});
+            bool allMotors=true;
+            const auto half=candidate.halfExtent;
+            const std::array<Vec,8> offsets{{
+                {-half.x,0,0},{half.x,0,0},{0,0,-half.z},{0,0,half.z},
+                {-half.x,0,-half.z},{-half.x,0,half.z},{half.x,0,-half.z},{half.x,0,half.z}}};
+            for(Vec offset:offsets)allMotors=allMotors&&
+                bool(FaceCoupling::sample(fine,candidate.rigid.body.position+offset,seededMask));
+            if(allMotors){seededFit=true;seededPosition=candidate.rigid.body.position;}
+        }
+    if(seededFit){
+        PilotedSub seededHull;seededHull.rigid.body.position=seededPosition;
+        auto seededField=fine;FaceHullLoadsReport seededLoads;
+        assert(applyFaceHullLoads(seededHull,seededField,seededMask,command,seededLoads));
+        const auto pressure=advanceStationaryWater(seededDomain,seededField,Step,.04,256,192,16,1e-8);
+        assert(pressure.accepted&&pressure.final.projection.after<=1e-8);
+        std::cout<<"SEEDED_HULL fit=1 motors="<<seededLoads.actuator.wetThrusters
+            <<" wet_cells="<<seededGeometry.count(Kind::Wet)
+            <<" divergence="<<pressure.final.projection.after<<std::endl;
+    }else{
+        std::cout<<"SEEDED_HULL fit=0 wet_cells="<<seededGeometry.count(Kind::Wet)
+            <<" reason=no full-size OBB placement with eight free motor stencils"<<std::endl;
+    }
     std::cout<<"PASS W05 hull thrusters/passive drag on W10 face coupling, W10 pressure/transport, external-load ledger and fail-closed masked stencil\n";
 }
