@@ -79,6 +79,30 @@ inline RotatingPlaneReport advanceRotatingBoxPlane(RigidSwimBody& body,Vec half,
         // is applied only to the first impact row of this event; subsequent
         // rows are passive. No positional bias or accumulated warm start.
         bool solved=false,firstImpact=true;
+        // A symmetric face/edge impact with equal normal closing speeds
+        // has a resultant at its centroid. Avoid arbitrary corner ordering
+        // injecting spin into a flat normal impact. Asymmetric contact
+        // features still require individual vertex constraints below.
+        if(simultaneous>1){
+            Vec sum{};double minGap=out.skin,maxGap=-out.skin;
+            double minSpeed=std::numeric_limits<double>::infinity(),maxSpeed=-minSpeed;
+            for(auto v:*vertices)if(v.gap<=out.skin*.5){
+                sum+=v.arm;minGap=std::min(minGap,v.gap);maxGap=std::max(maxGap,v.gap);
+                minSpeed=std::min(minSpeed,v.closing);maxSpeed=std::max(maxSpeed,v.closing);
+            }
+            if(maxGap-minGap<=out.skin*.01&&minSpeed>speedTol&&maxSpeed-minSpeed<=speedTol){
+                const Vec point=next.body.position+sum/double(simultaneous);
+                const auto response=solveContact(next,nullptr,{point,plane.normal,0.,options.friction,options.restitution,.2});
+                if(!response.accepted)return reject(RotatingPlaneStatus::Unresolved);
+                if(response.normalImpulse>0){
+                    ++out.impulses;++out.contactSweeps;firstImpact=false;
+                    out.maxImpulseGap=std::max({out.maxImpulseGap,std::abs(minGap),std::abs(maxGap)});
+                    out.anchorReaction+=response.anchorReaction;
+                    out.anchorAngularReaction+=cross(point,response.anchorReaction);
+                    out.contactEnergyChange+=response.kineticChange;
+                }
+            }
+        }
         for(unsigned pass=0;pass<options.maxSweeps;++pass){
             bool closing=false;
             for(unsigned i=0;i<8;++i){
