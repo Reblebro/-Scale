@@ -4,6 +4,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <string_view>
 using namespace leviathan;
 using namespace std::chrono_literals;
 namespace {
@@ -50,12 +51,13 @@ void explain(const LivingWaterScene& s,const LivingWaterInputs& input){
         std::cout<<"PROPOSED_POSITION "<<p.x<<" "<<p.y<<" "<<p.z<<" footprint="<<s.area.inside(p)<<" sampled="<<bool(w.sample(p))<<"\n";
 }
 struct Replay {LivingWaterScene scene;double human{},hull{},momentum{},div{},work{};};
-Replay replay(const WaterArea& area,int hz,bool source,bool disconnected){
-    Replay r{previousGeometry(area)};auto separate=previousGeometry(area);
+Replay replay(const WaterArea& area,int hz,bool source,bool disconnected,bool legacy=false){
+    Replay r{legacy?previousGeometry(area):LivingWaterScene(area)};auto separate=r.scene;
+    const int seconds=legacy?8:2;
     const Vec initial=r.scene.momentum();
     std::vector<double> times;
-    // Same geometry, duration and >1e-9 m/s threshold as prior W12 witness.
-    for(int i=0;i<8*hz;++i){
+    // Separate bounded 2s Nexus geometry; old 8s experiment remains reproducible.
+    for(int i=0;i<seconds*hz;++i){
         auto elapsed=std::chrono::nanoseconds(std::int64_t(i+1)*1'000'000'000/hz-std::int64_t(i)*1'000'000'000/hz);
         auto start=std::chrono::steady_clock::now();
         auto t=r.scene.advance(elapsed,[&](auto){return commands(source&&!disconnected);});
@@ -76,12 +78,12 @@ Replay replay(const WaterArea& area,int hz,bool source,bool disconnected){
         r.work=std::max(r.work,r.scene.last.animalWork);
         require(r.scene.last.humanWork==0&&r.scene.last.pilotWork==0,"passive receiver actuated");
     }
-    require(r.scene.clock.ticks()==960&&r.scene.clock.fractionUnits()==0,"eight-second tick accounting");
+    require(r.scene.clock.ticks()==static_cast<unsigned>(seconds*120)&&r.scene.clock.fractionUnits()==0,"exact tick accounting");
     require(r.momentum<1e-7&&r.div<=1e-8,"momentum or divergence bound");
-    if(disconnected)require(separate.clock.ticks()==960&&separate.last.animalWork>0,"source control did not execute");
+    if(disconnected)require(separate.clock.ticks()==static_cast<unsigned>(seconds*120)&&separate.last.animalWork>0,"source control did not execute");
     std::sort(times.begin(),times.end());
     auto q=[&](double p){return times[static_cast<size_t>(std::ceil(p*times.size()))-1];};
-    std::cout<<"SCENE hz="<<hz<<" source="<<source<<" disconnected="<<disconnected<<" ticks="<<r.scene.clock.ticks()
+    std::cout<<"SCENE hz="<<hz<<" seconds="<<seconds<<" source="<<source<<" disconnected="<<disconnected<<" ticks="<<r.scene.clock.ticks()
         <<" human_peak_mps="<<r.human<<" hull_peak_mps="<<r.hull<<" horizontal_P_Ns="<<r.momentum<<" divergence_s_inv="<<r.div
         <<" peak_last_tick_animal_work_J="<<r.work<<" frame_advance_samples="<<times.size()
         <<" frame_advance_p50_ms="<<q(.5)<<" frame_advance_p95_ms="<<q(.95)<<" frame_advance_p99_ms="<<q(.99)<<std::endl;
@@ -122,12 +124,43 @@ void rollback(const WaterArea& area){
     require(!recovered.rejected&&recovered.stepped==3&&pressure.clock.ticks()==3&&pressure.clock.discardedTicks()==3,"pressure recovery failed");
     std::cout<<"ROLLBACK late_pilot=pass invalid_sweep=pass pressure_cap=pass recovered=pass committed_ticks="<<scene.clock.ticks()<<" discarded_ticks="<<scene.clock.discardedTicks()<<" fractional_units="<<scene.clock.fractionUnits()<<std::endl;
 }
+void boundaryRollback(const WaterArea& area){
+    auto s=previousGeometry(area);
+    for(unsigned tick=0;tick<960;++tick){
+        const auto before=s;
+        // Exactly one 120 Hz tick per call using integer ns endpoints.
+        // Ceil cumulative endpoints so first call advances a full tick.
+        const auto ns=(std::int64_t(tick+1)*1'000'000'000+119)/120-(std::int64_t(tick)*1'000'000'000+119)/120;
+        auto r=s.advance(std::chrono::nanoseconds(ns),[](auto){return commands(true);});
+        if(r.rejected){
+            require(r.stepped==0&&r.discarded==1&&s.clock.ticks()==before.clock.ticks(),"boundary advanced rejected tick");
+            same(s,before);
+            auto water=before.water;auto fish=before.animal;
+            const auto tail=fish.step(water,commands(true).animal,Step);
+            // Reconstruct the exact proposed tick, including upstream human loads.
+            auto w=before.water;auto h=before.human;auto a=before.animal;auto v=before.hull;auto f=before.flow;
+            auto input=commands(true);double work{},wet{};PilotReport pilot;
+            require(trackedPhysicalTick(h,w,area,input.hands,input.sweep,work,wet),"boundary diagnostic human failed");
+            require(a.step(w,input.animal,Step).advanced,"boundary diagnostic fish failed");
+            require(v.applyForces(w,input.pilot,pilot,Step)&&v.rigid.advance(Step),"boundary diagnostic hull failed");
+            const auto field=f.advance(w,Step,.04,16,64);
+            require(tail.advanced&&field.accepted,"boundary was actually field failure");
+            require(!area.inside(a.rigid.body.position)&&w.sample(a.rigid.body.position).has_value(),"expected fish crosses footprint while field available");
+            std::cout<<"DOMAIN_ROLLBACK tick="<<s.clock.ticks()<<" proposed_fish_x="<<a.rigid.body.position.x<<" proposed_fish_z="<<a.rigid.body.position.z<<" field_divergence="<<field.after<<" discarded="<<s.clock.discardedTicks()<<std::endl;
+            return;
+        }
+        require(r.stepped==1&&!r.discarded,"boundary test clock drift");
+    }
+    require(false,"expected bounded-domain refusal absent");
 }
-int main(){
+}
+int main(int argc,char** argv){
     try{
         std::cout<<std::setprecision(12);
         scalevr::LabWorld world(true);WaterArea area(world);
-        rollback(area);
+        rollback(area);boundaryRollback(area);
+        if(argc==2&&std::string_view(argv[1])=="--rollback-only")return 0;
+        if(argc==2&&std::string_view(argv[1])=="--legacy-geometry"){replay(area,72,true,false,true);return 0;}
         auto off=replay(area,72,false,false),separate=replay(area,72,true,true),on=replay(area,72,true,false);
         same(off.scene,separate.scene);
         require(off.human<1e-9&&off.hull<1e-9&&separate.human<1e-9&&separate.hull<1e-9,"source controls moved");
