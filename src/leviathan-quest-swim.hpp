@@ -262,6 +262,8 @@ struct TrackedSwimmer {
     bool autonomyEnabled{};
     unsigned autonomyTicks{},autonomyRejected{},autonomyDeferredTurns{},autonomyRouteQueries{},autonomyRouteCells{};
     double autonomyLastBend{};
+    unsigned autonomyInitialSupportRejects{},autonomyDecisionRejects{},autonomyActuatorRejects{};
+    unsigned autonomyPostSupportRejects{},autonomySettlementRejects{};
     double autonomyReservedWork{},autonomyRefundedWork{},autonomyActualWork{},
         autonomyMotorWork{},autonomyThrustWork{};
     bool sharedTerrainRequired{},sharedTerrainReady{},sharedTerrainInvalid{};
@@ -328,6 +330,8 @@ struct TrackedSwimmer {
         autonomyTicks=autonomyRejected=autonomyDeferredTurns=autonomyRouteQueries=autonomyRouteCells=0;
         autonomyReservedWork=autonomyRefundedWork=autonomyActualWork=0.;
         autonomyMotorWork=autonomyThrustWork=autonomyLastBend=0.;
+        autonomyInitialSupportRejects=autonomyDecisionRejects=autonomyActuatorRejects=0;
+        autonomyPostSupportRejects=autonomySettlementRejects=0;
         sharedAdmittedCells=admission.admitted;sharedTerrainReady=true;return true;
     }
     void clearSamples(){lastTime.reset();previous={};clock.discardFraction();pendingSweep={};work=0;}
@@ -370,7 +374,9 @@ struct TrackedSwimmer {
             double totalMass=before.mass+trial.rigid.body.mass;
             if(autonomyEnabled){
                 if(!fishTrial||!behavior::dynamicTailWetSupported(*fishTrial,*fishTrial,field,
-                    sharedDomain.excluded(),*terrain,footprint,worldOffset)){++autonomyRejected;return false;}
+                    sharedDomain.excluded(),*terrain,footprint,worldOffset)){
+                    ++autonomyRejected;++autonomyInitialSupportRejects;return false;
+                }
                 p0+=fishTrial->momentum();e0+=fishTrial->energy();totalMass+=fishTrial->species.mass;
             }
             PalmWetAdmission palmAdmission(*terrain,sharedFootprint,field,sharedDomain,
@@ -405,13 +411,16 @@ struct TrackedSwimmer {
                 autonomyTrial=behavior::stageDynamicAutonomy(*fishTrial,field,sharedDomain.excluded(),
                     autonomyMemory,sharedDomainTicks+1,autonomyGoal,clearance,behavior::Reef,.25);
                 routeQueries=clearance.queries;routeCells=clearance.inspectedCells;
-                if(!autonomyTrial.valid){++autonomyRejected;return false;}
+                if(!autonomyTrial.valid){++autonomyRejected;++autonomyDecisionRejects;return false;}
                 behavior::SharedFaceTailLoads fishLoads{sharedDomain.excluded()};
                 fishReport=fishTrial->stepWithLoads(field,autonomyTrial.actuator,fishLoads,Step);
-                if(!fishReport.accepted||!behavior::dynamicTailWetSupported(*autonomousAnimal,*fishTrial,
-                    field,sharedDomain.excluded(),*terrain,footprint,worldOffset)||
-                    !behavior::settleDynamicAutonomy(autonomyTrial,fishReport.motorWork+fishReport.thrustWork)){
-                    ++autonomyRejected;return false;
+                if(!fishReport.accepted){++autonomyRejected;++autonomyActuatorRejects;return false;}
+                if(!behavior::dynamicTailWetSupported(*autonomousAnimal,*fishTrial,
+                    field,sharedDomain.excluded(),*terrain,footprint,worldOffset)){
+                    ++autonomyRejected;++autonomyPostSupportRejects;return false;
+                }
+                if(!behavior::settleDynamicAutonomy(autonomyTrial,fishReport.motorWork+fishReport.thrustWork)){
+                    ++autonomyRejected;++autonomySettlementRejects;return false;
                 }
             }
             const auto humanSupport=nativeHumanFaceSupport(bodyBefore,trial.rigid,field,area,*terrain,

@@ -156,6 +156,11 @@ int main(){
             <<" rejected="<<turning.autonomyRejected
             <<" deferred="<<turning.autonomyDeferredTurns
             <<" shared_ticks="<<turning.sharedDomainTicks
+            <<" initial_support="<<turning.autonomyInitialSupportRejects
+            <<" decision="<<turning.autonomyDecisionRejects
+            <<" actuator="<<turning.autonomyActuatorRejects
+            <<" post_support="<<turning.autonomyPostSupportRejects
+            <<" settlement="<<turning.autonomySettlementRejects
             <<" invalid="<<turning.sharedTerrainInvalid<<std::endl;
         assert(turning.autonomyTicks==1200&&turning.autonomyRejected==0&&turning.autonomyDeferredTurns==0);
         assert((yaw>.3&&turning.autonomousAnimal->center().x>turnSpawn.x+.01)&&
