@@ -7,7 +7,8 @@ namespace leviathan {
 // No drag coefficients, skin layer, fluid loads, or pose advancement here.
 struct HumanWetPanel {
     Vec localOffset{},localNormal{};
-    double area{};
+    double area{}; // actual clipped facet area, for surface geometry
+    double normalArea{}; // magnitude of summed oriented area, for normal quadrature
 };
 struct HumanWetPanels {
     std::array<HumanWetPanel,128> panels{};
@@ -92,7 +93,10 @@ inline std::optional<HumanWetPanels> humanWetPanels(const HumanMesh& mesh,
     for(const auto& bin:bins)if(bin.area>0){
         const double magnitude=length(bin.normal);
         if(!std::isfinite(magnitude)||magnitude<=0||!finite(bin.first))return {};
-        out.panels[out.count++]={bin.first/bin.area,bin.normal/magnitude,bin.area};
+        // Every facet in this bin shares the same component signs. Using
+        // vector-area magnitude preserves the three axis projections;
+        // it does NOT preserve the full nonlinear force integral.
+        out.panels[out.count++]={bin.first/bin.area,bin.normal/magnitude,bin.area,magnitude};
     }
     return out;
 }
