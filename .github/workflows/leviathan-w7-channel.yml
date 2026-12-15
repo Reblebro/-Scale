@@ -1,0 +1,25 @@
+name: Leviathan W7 nonperiodic channel reference
+on:
+  push:
+    branches: [leviathan/w7-channel-boundary]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  channel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native boundary and existing periodic tests
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-channel-test.cpp -o /tmp/channel
+          /usr/bin/time -f 'whole_process_peak_rss_kib=%M' /tmp/channel
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-bounded-water-test.cpp -o /tmp/periodic
+          /tmp/periodic
+      - name: Address and undefined behavior checks
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-channel-test.cpp -o /tmp/channel-san
+          /tmp/channel-san
