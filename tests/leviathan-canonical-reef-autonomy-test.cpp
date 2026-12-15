@@ -37,9 +37,9 @@ static Replay run(unsigned hz){
         {-1,0,0},{-.924,0,-.383},{-.707,0,-.707},{-.383,0,-.924}}};
     Vec chosen{};double best=0.;
     for(Vec d:dirs){const auto q=sensor(scene.animal.center(),d,3.,.4);if(q&&*q>best){best=*q;chosen=d;}}
-    check(best>.25&&length(chosen)>.5,"no conservative route in canonical pool");
+    check(best>.4&&length(chosen)>.5,"no conservative route in canonical pool");
     faceDirection(scene.animal,chosen);
-    const double distance=std::min(.4,best*.5);
+    const double distance=std::min(.15,best*.3);
     const Vec goal=scene.animal.center()+unit(chosen)*distance;
     CanonicalReefAutonomyState state;state.memory=Memory{96.};
     const Vec initial=scene.animal.center();
@@ -74,6 +74,7 @@ static Replay run(unsigned hz){
     return Replay{std::move(scene),std::move(state),goal,unit(chosen),best,hz};
 }
 int main(){
+    std::cout<<std::unitbuf;
     auto a=run(72);auto b=run(90);auto c=run(120);
     check(a.scene.animal.torso.body.position==b.scene.animal.torso.body.position&&
           a.scene.animal.torso.body.position==c.scene.animal.torso.body.position&&
