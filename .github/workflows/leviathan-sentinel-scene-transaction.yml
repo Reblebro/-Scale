@@ -1,0 +1,38 @@
+name: Leviathan Sentinel cumulative transaction
+on:
+  push:
+    branches: [leviathan/w12-scene-transaction]
+    paths:
+      - 'tests/leviathan-sentinel-scene-transaction.cpp'
+      - '.github/workflows/leviathan-sentinel-scene-transaction.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact cumulative transaction and causal reference
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          c++ --version
+          mkdir -p witness
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-sentinel-scene-transaction.cpp -o /tmp/scene
+          /usr/bin/time -v /tmp/scene 2>&1 | tee witness/host.txt
+      - name: Address and undefined behavior
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p witness
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-sentinel-scene-transaction.cpp -o /tmp/scene-san
+          /tmp/scene-san 2>&1 | tee witness/sanitizer.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sentinel-scene-transaction
+          path: witness/
