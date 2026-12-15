@@ -15,6 +15,10 @@ struct DualGeometry {
     using Axis=std::array<Side,3>;
     std::array<Component,3> dualVolume{},dualMass{},apertureArea{};
     std::array<Axis,3> dualBoundaryArea{};
+    using VecComponent=std::array<Vec,N>;
+    using VecSide=std::array<VecComponent,2>;
+    using VecAxis=std::array<VecSide,3>;
+    std::array<VecAxis,3> dualBoundaryCentroid{};
     std::array<std::array<bool,N>,3> active{};
     Vec fieldOrigin{};
     double cellSize=1.,density=1.;
@@ -72,6 +76,25 @@ static Fixture cycleFixture(double speed=1.){
     f.water.velocity[f.a].z=1.;f.water.velocity[f.c].z=-1.;
     return f;
 }
+static void macBoundarySampling(){
+    LocalWater water(1.,{},1.);DualGeometry geometry;
+    const int a=id(3,4,4),b=id(4,4,4),transported=id(5,5,5);
+    geometry.open(0,a);geometry.open(0,b);
+    water.velocity[a].x=2.;water.velocity[b].x=4.;
+    geometry.dualBoundaryCentroid[2][0][1][transported]={4.5,4.5,4.5};
+    MacDualBoundarySampler<DualGeometry> sampler{water,geometry};
+    auto midpoint=sampler(2,0,1,transported);
+    assert(midpoint);near(*midpoint,3.,1e-12,"MAC midpoint interpolation failed");
+    geometry.dualBoundaryCentroid[2][0][1][transported]={4.,4.5,4.5};
+    auto exact=sampler(2,0,1,transported);
+    assert(exact);near(*exact,2.,1e-12,"MAC exact-face interpolation failed");
+    geometry.active[0][b]=false;
+    geometry.dualBoundaryCentroid[2][0][1][transported]={4.5,4.5,4.5};
+    auto wall=sampler(2,0,1,transported);
+    assert(wall);near(*wall,1.,1e-12,"inactive MAC face was not treated as closed");
+    std::cout<<"PASS MAC dual-boundary velocity sampling\n";
+}
+
 static void conservativeCycle(){
     auto f=cycleFixture();
     const auto r=CutCellTransport{}.advance(f.water,f.geometry,f.sampler,.1,.45,1e-12);
@@ -162,6 +185,6 @@ static void failClosedAndAtomic(){
     std::cout<<"PASS CFL, boundary, shared-patch, divergence and stale-geometry rollback\n";
 }
 int main(){
-    conservativeCycle();variableMassAreaCycle();failClosedAndAtomic();
+    macBoundarySampling();conservativeCycle();variableMassAreaCycle();failClosedAndAtomic();
     std::cout<<"PASS Leviathan cut-cell transport reference suite\n";
 }
