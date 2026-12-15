@@ -19,6 +19,16 @@ struct SwimTerrainContact {
         const auto q=scalevr::wetClearance(world,domain,box);
         return q.valid&&q.bedClearance>=0.;
     }
+    // Conservative palm-sized AABB, matching the existing .05m
+    // immersion proxy. This only admits a force application sample;
+    // waterline and footprint fractions still belong to palmImmersion.
+    bool admitPalm(Vec point)const{
+        constexpr Vec radius{.05,.05,.05};
+        const scalevr::WetFootprint domain{-scalevr::TerrainRadius,scalevr::TerrainRadius,
+            -scalevr::TerrainRadius,scalevr::TerrainRadius,0.};
+        const auto q=scalevr::wetClearance(world,domain,{point-radius,point+radius});
+        return q.valid&&q.aboveBed&&q.clearConstruction;
+    }
     bool operator()(Vec center)const{
         return !bedClear(swimBounds(center))||swimBlockOverlap(world,center);
     }
