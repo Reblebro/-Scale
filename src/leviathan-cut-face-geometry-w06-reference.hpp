@@ -213,4 +213,3 @@ FaceImpulseReport facePointImpulseWithMassW06Reference(
     return {true,impulse,std::max(0.,change),change};
 }
 }
-}
