@@ -612,7 +612,10 @@ int main(){
         <<" interior_momentum_residual_Ns="<<interiorMomentumError
         <<" interior_angular_residual_Nms="<<interiorAngularError
         <<" interior_energy_excess_J="<<interiorEnergyExcess
-        <<" interior_late_reject_rollback=1 interior_exact_retry=1\n"
+        <<" interior_late_reject_rollback=1 interior_exact_retry=1"
+        <<" near_surface_hinge_reject_rollback=1 near_surface_hinge_exact_retry=1"
+        <<" interior_hinge_reject_rollback=1 interior_hinge_exact_retry=1"
+        <<" interior_hinge_seeded_faces="<<interiorSeededTailFaces<<"\n"
         <<" long_run_accepted_ticks="<<longRunAccepted
         <<" long_run_failure_stage="<<longRunFailureStage
         <<" long_run_max_gap_m="<<longRunMaxGap
