@@ -3,6 +3,7 @@
 // Idealized bounded reference tank: no physical terrain/cut-cell admission,
 // VR tracking, rendering, native world streaming or measured species data.
 #include "../src/leviathan-living-water.hpp"
+#include "../src/leviathan-canonical-reef.hpp"
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -30,7 +31,49 @@ static void help(){
              <<"Controls latch until changed. Simulation advances only with run.\n"
              <<"Human strokes are synthetic inputs, not VR tracking.\n";
 }
-int main(){
+static int reefLab(){
+    scalevr::LabWorld world(true);
+    auto scene=CanonicalReef::create(world);
+    if(!scene){std::cerr<<"REEF unavailable: no supported canonical sealed wet patch\n";return 2;}
+    TailIntent input{};
+    auto status=[&]{
+        const auto p=scene->worldCenter(),v=scene->animal.momentum()/ReefFish.mass;
+        std::cout<<std::setprecision(12)<<"REEF ticks="<<scene->clock.ticks()<<" cell_m="<<scene->water.cellSize
+          <<" pos "<<p.x<<' '<<p.y<<' '<<p.z<<" vel "<<v.x<<' '<<v.y<<' '<<v.z
+          <<" wet_cells="<<scene->admission.admitted<<" actual_solid="<<scene->admission.solid
+          <<" anchor_Ns="<<length(scene->anchorReaction)<<" work_J="<<scene->totalWork<<" divergence="<<scene->last.divergence
+          <<" rejection="<<int(scene->rejection)<<"\n";
+    };
+    std::cout<<"!Scale canonical reef prototype (actual seeded terrain mask; sealed stationary pressure; no cut cells or free-surface dynamics)\n"
+      <<"Commands: fish <effort 0..1> <bend -1..1>, coast, run <1..80> (25ms each), status, reset, quit.\n";
+    status();std::string line;
+    while(std::getline(std::cin,line)){
+        std::istringstream in(line);std::string cmd;if(!(in>>cmd))continue;
+        if(cmd=="quit"&&end(in))return 0;
+        if(cmd=="status"&&end(in)){status();continue;}
+        if(cmd=="coast"&&end(in)){input={};std::cout<<"OK coast\n";continue;}
+        if(cmd=="reset"&&end(in)){scene=CanonicalReef::create(world);if(!scene)return 2;input={};status();continue;}
+        if(cmd=="fish"){
+            double e,b;if(in>>e>>b&&end(in)&&bounded(e,0,1)&&bounded(b,-1,1)){
+                input={e,b};std::cout<<"OK fish\n";continue;
+            }
+        }else if(cmd=="run"){
+            int count;if(in>>count&&end(in)&&count>=1&&count<=80){
+                unsigned ticks=0;bool stopped=false;
+                for(int i=0;i<count;++i){
+                    auto r=scene->advance(world,std::chrono::milliseconds(25),input);
+                    ticks+=unsigned(r.stepped);if(r.rejected||r.discarded){stopped=true;break;}
+                }
+                std::cout<<"RUN accepted="<<ticks<<" stopped="<<stopped<<"\n";status();continue;
+            }
+        }
+        std::cout<<"INVALID (state and controls unchanged)\n";
+    }
+    return 0;
+}
+int main(int argc,char** argv){
+    if(argc==2&&std::string(argv[1])=="--reef")return reefLab();
+    if(argc!=1){std::cerr<<"Usage: leviathan-interactive-lab [--reef]\n";return 2;}
     scalevr::LabWorld world(true);WaterArea area(world);
     LivingWaterScene s(area);LivingWaterInputs input{};
     auto initialize=[&]{
