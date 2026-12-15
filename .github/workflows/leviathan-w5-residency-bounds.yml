@@ -1,0 +1,16 @@
+name: Leviathan W05 W02 swept body residency
+on:
+  push:
+    branches: [leviathan/w5-residency-bounds]
+permissions:
+  contents: read
+jobs:
+  bounds:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-box-residency-test.cpp -o /tmp/w5-bounds && /tmp/w5-bounds
+      - run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-box-residency-test.cpp -o /tmp/w5-bounds-san && /tmp/w5-bounds-san
