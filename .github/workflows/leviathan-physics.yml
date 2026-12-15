@@ -24,3 +24,7 @@ jobs:
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-human-test.cpp -o /tmp/leviathan-human && /tmp/leviathan-human
       - name: Human physics sanitizer
         run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-human-test.cpp -o /tmp/leviathan-human-sanitize && /tmp/leviathan-human-sanitize
+      - name: Three-dimensional swimmer dynamics
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-swim3d-test.cpp -o /tmp/leviathan-swim3d && /tmp/leviathan-swim3d
+      - name: Three-dimensional swimmer sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-swim3d-test.cpp -o /tmp/leviathan-swim3d-sanitize && /tmp/leviathan-swim3d-sanitize
