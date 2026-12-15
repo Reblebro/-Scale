@@ -46,6 +46,46 @@ inline Joint3 fitArm(const HumanDimensions& h,size_t i,Vec target,Vec normal){
     j.feather=std::clamp(std::atan2(dot(normal,alternate),dot(normal,p.normal)),-Pi/2,Pi/2);
     return j;
 }
+// One physical step, no scheduler or field transport. Caller owns transaction and field.
+inline bool trackedPhysicalTick(Swim3D& swimmer,LocalWater& water,const WaterArea& area,
+                                const TrackedPalms& hands,const std::array<Vec,2>& sweep,
+                                double& work,double& wetFraction){
+        auto& b=swimmer.rigid;
+        if(!b.valid())return false;
+        for(size_t i=0;i<2;++i)
+            if(!finite(sweep[i])||length(sweep[i])>3.500000001||(hands[i]&&!validPalm(*hands[i])))return false;
+        work=0;
+        for(size_t i=0;i<2;++i)if(hands[i]){
+            const auto& h=*hands[i];Vec offset=h.offset;
+            double fraction=palmImmersion(b.body.position+offset,area.MinX,area.MaxX,area.MinZ,area.MaxZ);
+            if(fraction<=0)continue;
+            double budget=length(sweep[i])>1e-7?Swim3D::Power*Step/2.:0.;
+            auto component=[&](Vec axis,double area){
+                auto s=water.sample(b.body.position+offset);if(!s)return;
+                double speed=dot(b.pointVelocity(offset)+sweep[i]-s->velocity,axis);
+                double requested=.5*water.density*1.1*area*speed*speed*fraction*Step;
+                auto r=pointImpulse(b,water,offset,axis*(speed>0?-1.:1.),requested,budget);
+                budget=std::max(0.,budget-r.work);work+=r.work;
+            };
+            Vec n=unit(h.normal),t=unit(cross(n,{0,1,0}));if(length(t)<.5)t=unit(cross(n,{1,0,0}));
+            component(n,.018);component(t,.018*.15);component(unit(cross(n,t)),.018*.15);
+        }
+        const auto wet=immersion(b,water.density,[&](Vec p){return area.inside(p);});
+        wetFraction=wet.fraction;
+        // Use distributed displacement for gravity/buoyancy, and scale
+        // the existing quadratic drag kernel by the immersed fraction.
+        double originalArea=b.body.area;
+        const double spherical=b.body.submerged();
+        if(spherical>1e-6){
+            b.body.area=originalArea*wet.fraction/spherical;
+            dragImpulse(b.body,water,Step);
+            b.body.area=originalArea;
+        }
+        b.body.velocity.y+=Gravity*(water.density*b.body.volume*wet.fraction/b.body.mass-1.)*Step;
+        b.angularMomentum+=wet.torque*Step;
+        if(!b.advance(Step)||!std::isfinite(work)||!std::isfinite(wetFraction))return false;
+        return std::all_of(water.velocity.begin(),water.velocity.end(),[](Vec v){return finite(v);});
+}
 struct TrackedSwimmer {
     Swim3D swimmer;
     LocalWater water{1.5,{-9,-15,-15}};
@@ -79,41 +119,15 @@ struct TrackedSwimmer {
     }
     // Use Lab 4's directional paddle and rotational point-impulse kernel,
     // with measured palm sweep in world axes rather than scripted joint deltas.
-    void tick(const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep){
-        auto& b=swimmer.rigid;
-        work=0;
-        for(size_t i=0;i<2;++i)if(hands[i]){
-            const auto& h=*hands[i];Vec offset=h.offset;
-            double fraction=palmImmersion(b.body.position+offset,area.MinX,area.MaxX,area.MinZ,area.MaxZ);
-            if(fraction<=0)continue;
-            double budget=length(sweep[i])>1e-7?Swim3D::Power*Step/2.:0.;
-            auto component=[&](Vec axis,double area){
-                auto s=water.sample(b.body.position+offset);if(!s)return;
-                double speed=dot(b.pointVelocity(offset)+sweep[i]-s->velocity,axis);
-                double requested=.5*water.density*1.1*area*speed*speed*fraction*Step;
-                auto r=pointImpulse(b,water,offset,axis*(speed>0?-1.:1.),requested,budget);
-                budget=std::max(0.,budget-r.work);work+=r.work;
-            };
-            Vec n=unit(h.normal),t=unit(cross(n,{0,1,0}));if(length(t)<.5)t=unit(cross(n,{1,0,0}));
-            component(n,.018);component(t,.018*.15);component(unit(cross(n,t)),.018*.15);
-        }
-        const auto wet=immersion(b,water.density,[&](Vec p){return area.inside(p);});
-        wetFraction=wet.fraction;
-        // Use distributed displacement for gravity/buoyancy, and scale
-        // the existing quadratic drag kernel by the immersed fraction.
-        double originalArea=b.body.area;
-        const double spherical=b.body.submerged();
-        if(spherical>1e-6){
-            b.body.area=originalArea*wet.fraction/spherical;
-            dragImpulse(b.body,water,Step);
-            b.body.area=originalArea;
-        }
-        b.body.velocity.y+=Gravity*(water.density*b.body.volume*wet.fraction/b.body.mass-1.)*Step;
-        b.angularMomentum+=wet.torque*Step;
-        b.advance(Step);
+    bool tick(const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep){
+        // Trial state keeps a rejected impulse/pose from reaching the live pool.
+        auto trial=swimmer;auto field=water;
+        double nextWork{},nextWet{};
+        if(!trackedPhysicalTick(trial,field,area,hands,sweep,nextWork,nextWet))return false;
+        swimmer=trial;water=field;work=nextWork;wetFraction=nextWet;
         ticks=static_cast<unsigned>(clock.ticks()+1);
         if(ticks%4==0)water.diffuse(.035);
-        fit(hands);
+        fit(hands);return true;
     }
     // Pose samples are time-stamped once per stereo frame. Integrate only
     // complete 120 Hz ticks, linearly interpolating hand locations within
@@ -154,7 +168,7 @@ struct TrackedSwimmer {
         const auto first=OceanClock::UnitsPerTick-clock.fractionUnits();
         const auto frameUnits=elapsed*OceanClock::Rate;
         std::uint64_t count=0,consumed=0;
-        clock.advance(std::chrono::nanoseconds(elapsed),[&](std::uint64_t,double){
+        const auto timing=clock.advance(std::chrono::nanoseconds(elapsed),[&](std::uint64_t,double){
             const auto endpoint=first+count*OceanClock::UnitsPerTick;
             const double f=std::clamp(double(endpoint)/double(frameUnits),0.,1.);
             TrackedPalms sample;
@@ -173,7 +187,7 @@ struct TrackedSwimmer {
             }
             consumed=endpoint;pendingSweep={};
             const Vec before=b.body.position;
-            tick(area,sample,sweep);
+            if(!tick(area,sample,sweep))return OceanClock::TickDecision::Reject;
             const Vec desired=b.body.position;
             b.body.position=area.local(clipSwimMotion(area.world(before),area.world(desired),b.body.velocity,blocked));
             if(length(b.body.position-desired)>1e-7)++contacts;
@@ -193,11 +207,12 @@ struct TrackedSwimmer {
                 }
             }
             ++count;
-            return area.immersed(area.world(b.body.position),true);
+            return area.immersed(area.world(b.body.position),true)?OceanClock::TickDecision::Commit:OceanClock::TickDecision::CommitStop;
         });
         // The accepted interval is at most 50ms, hence at most six ticks.
         // A callback may stop at water exit; never retain dropped whole ticks.
-        const auto tail=std::min(frameUnits-consumed,clock.fractionUnits());
+        if(timing.rejected){++dropped;clock.discardFraction();pendingSweep={};}
+        const auto tail=timing.rejected?0:std::min(frameUnits-consumed,clock.fractionUnits());
         for(size_t i=0;i<2;++i)
             pendingSweep[i]+=speed[i]*(Step*double(tail)/OceanClock::UnitsPerTick);
         previous=hands;lastTime=time;

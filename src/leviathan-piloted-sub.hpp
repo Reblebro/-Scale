@@ -89,8 +89,7 @@ struct PilotedSub {
         // Hydrostatic force is external to the closed impulse-exchange ledger.
         rigid.angularMomentum+=cross(scalevr::rotate(rigid.orientation,buoyancyOffset),buoyant)*dt;
         hydrostatics(rigid.body,water,dt);
-        rigid.advance(dt);
-        return valid();
+        return rigid.advance(dt)&&valid();
     }
 };
 }
