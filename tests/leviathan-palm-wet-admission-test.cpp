@@ -42,28 +42,36 @@ int main(){
     assert(clear.accepted()&&clear.geometryClear&&clear.maskCurrent&&clear.stencilSupported);
     assert(clear.wetFraction>.999999&&clear.possibleStencilNodes>0);
 
-    // Reference the exact W06 palm request law through the existing W10
+    // Reference all three W06 palm components through the existing W10
     // masked point impulse. No collocated sample/deposition enters this test.
-    const Vec normal{0,0,1},sweep{0,0,1.2};
+    const Vec normal=unit(Vec{.2,.8,.5}),sweep{1.2,.4,.7};
     const auto atMid=admission.inspect(aboveMid,aboveMid);
     assert(atMid.accepted()&&FaceCoupling::sample(water,aboveMid,domain.excluded()));
     Swim3D swimmer;swimmer.rigid.body.position=aboveMid;
     const auto before=MaskedTransport::account(water,domain.excluded(),{});
     const Vec momentumBefore=before.momentum+swimmer.rigid.body.momentum();
-    const auto sample=FaceCoupling::sample(water,aboveMid,domain.excluded());assert(sample);
-    const double speed=dot(swimmer.rigid.pointVelocity({})+sweep-sample->velocity,normal);
-    const double requested=.5*water.density*1.1*.018*speed*speed*atMid.wetFraction*Step;
-    double budget=Swim3D::Power*Step/2.;
-    const auto impulse=FaceCoupling::point(swimmer.rigid,water,{},normal*(speed>0?-1.:1.),
-        requested,budget,domain.excluded());
-    assert(impulse.accepted&&impulse.work>0&&impulse.work<=budget&&std::isfinite(impulse.energyResidual));
+    Vec tangent=unit(cross(normal,{0,1,0}));if(length(tangent)<.5)tangent=unit(cross(normal,{1,0,0}));
+    const std::array<std::pair<Vec,double>,3> components{{
+        {normal,.018},{tangent,.018*.15},{unit(cross(normal,tangent)),.018*.15}}};
+    const double initialBudget=Swim3D::Power*Step/2.;
+    double budget=initialBudget,totalWork=0.;
+    for(const auto& [axis,area]:components){
+        const auto sample=FaceCoupling::sample(water,aboveMid,domain.excluded());assert(sample);
+        const double speed=dot(swimmer.rigid.pointVelocity({})+sweep-sample->velocity,axis);
+        const double requested=.5*water.density*1.1*area*speed*speed*atMid.wetFraction*Step;
+        const auto impulse=FaceCoupling::point(swimmer.rigid,water,{},axis*(speed>0?-1.:1.),
+            requested,budget,domain.excluded());
+        assert(impulse.accepted&&std::isfinite(impulse.energyResidual));
+        assert(impulse.work>=0&&impulse.work<=budget);
+        budget=std::max(0.,budget-impulse.work);totalWork+=impulse.work;
+    }
+    assert(totalWork>0&&totalWork<=initialBudget&&budget>=0);
     const auto after=MaskedTransport::account(water,domain.excluded(),{});
     const Vec momentumResidual=after.momentum+swimmer.rigid.body.momentum()-momentumBefore;
     assert(length(momentumResidual)<1e-10);
     for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
         if(!MaskedTransport::freeFace(domain.excluded(),i,a))
             assert(water.velocity[i][a]==0.);
-
     // A palm partly cut by a construction block has an exact 50% wet
     // volume; the geometry gate refuses the overlapping swept volume.
     const auto edge=admission.inspect({.9,-1.5,.5},{.9,-1.5,.5});
@@ -98,5 +106,5 @@ int main(){
              <<" crossed_wet_fraction="<<crossed.wetFraction
              <<" construction_edge_fraction="<<edge.wetFraction
              <<" surface_fraction="<<partial.wetFraction
-             <<" impulse_J="<<impulse.work<<" P_residual_Ns="<<length(momentumResidual)<<" rollback=1 stale_mask=1\n";
+             <<" impulse_J="<<totalWork<<" P_residual_Ns="<<length(momentumResidual)<<" budget_left_J="<<budget<<" rollback=1 stale_mask=1\n";
 }
