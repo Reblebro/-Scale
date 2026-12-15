@@ -50,6 +50,7 @@ int main(){
     q=prepareWetBoundary(water,flow,regions,physical,world,shallow,1,actors,shift,incoming);
     assert(q.status==WetBoundaryStatus::WetGeometry&&!q.clearance.belowSurface&&calls==0);unchanged();
     blocked=world;blocked.base.fill(-12.4);
+    for(int n=0;n<4;++n)assert(blocked.edit({-18,0,-18},-1,{}));
     const int cell=(TerrainRadius-8)*GridSide+TerrainRadius-9;
     assert(blocked.build(cell,1,{}));
     // A construction stack can intersect the envelope even when the bed is clear.
