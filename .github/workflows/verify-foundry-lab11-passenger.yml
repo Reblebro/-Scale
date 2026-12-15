@@ -1,0 +1,51 @@
+name: Leviathan Lab11 interactive passenger gameplay
+on:
+  push:
+    branches: [leviathan/w11-lab11-passenger-play]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Actual desktop interactive controls
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tools/leviathan-interactive-lab.cpp -o /tmp/leviathan-lab
+          python3 tests/leviathan-interactive-lab-test.py /tmp/leviathan-lab
+      - name: Shared scene regressions and true anchor
+        run: |
+          set -euo pipefail
+          for test in living-water living-water-contact living-water-passenger true-anchor; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-$test-test.cpp -o /tmp/$test
+            /tmp/$test
+          done
+      - name: Sanitized actual executable
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tools/leviathan-interactive-lab.cpp -o /tmp/leviathan-lab-san
+          python3 tests/leviathan-interactive-lab-test.py /tmp/leviathan-lab-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-living-water-passenger-test.cpp -o /tmp/passenger-san
+          /tmp/passenger-san
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lab11-passenger-Linux-reference
+          path: /tmp/leviathan-lab
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Actual desktop reference executable (no saves)
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /std:c++20 /EHsc /O2 /W4 /utf-8 /DSCALE_LEVIATHAN_REFERENCE_NO_SAVE tools\leviathan-interactive-lab.cpp /Fe:leviathan-lab.exe
+          if errorlevel 1 exit /b 1
+          python tests\leviathan-interactive-lab-test.py leviathan-lab.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lab11-passenger-Windows-reference
+          path: leviathan-lab.exe

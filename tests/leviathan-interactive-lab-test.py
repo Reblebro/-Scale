@@ -36,3 +36,45 @@ coast = run(active_commands + ["coast", "run 1"])
 assert snapshots(coast)[-1][:3] == ("243","0","0")
 print("PASS interactive controls, idle/active contrast for three actors, reset/replay, invalid-input isolation and coast")
 print("\n".join(b[3:]))
+
+# Actual executable: exterior passenger is carried through the common
+# human/hull/animal/water tick. The dock command is an explicit scenario reset,
+# not a teleport performed by attachment.
+def passengers(text):
+    return [(int(a),float(g),float(j),float(e)) for a,g,j,e in
+            re.findall(r"PASSENGER attached=(\d+) gap_m=([\d.e+-]+) impulse_Ns=([\d.e+-]+) loss_J=([\d.e+-]+)",text)]
+ride = run(["dock","attach","pilot 0.1 0 0 0 0 0","run 20","detach","coast","run 1"])
+ps = passengers(ride)
+assert any(a==1 and 0<=g<=.002 and j>0 and e>=0 for a,g,j,e in ps), ride
+assert ps[-1][0]==0 and snapshots(ride)[-1][:3]==("63","0","0"), ride
+# Remote laboratory pilot is unchanged, but attachment is rejected when
+# the person is outside the port. No accepted tick or actor displacement.
+remote = run(["attach","run 1"])
+assert "RUN accepted=0 stopped=1" in remote and passengers(remote)[-1][0]==0, remote
+assert snapshots(remote)[0][3:6]==snapshots(remote)[-1][3:6],remote
+# Detach is a one-shot action and the normal swim path resumes.
+release = run(["dock","attach","pilot 0.1 0 0 0 0 0","run 20","detach","swim 1.2","run 1"])
+assert passengers(release)[-1][0]==0 and snapshots(release)[-1][:3]==("63","0","0"),release
+assert float(re.findall(r"human=([\d.e+-]+)",snapshots(release)[-1][6])[0])>0,release
+print("PASS interactive attach, shared powered ride, release, and remote rejection")
+print(ride)
+
+# Matched two-second actual-executable comparison: the only control
+# difference is attaching the passenger. Both share the same active fish,
+# initial geometry, motor command and physical water field.
+controls=["fish 0.6 0","pilot 0.1 0 0 0 0 0","run 80"]
+unloaded=run(["dock"]+controls)
+loaded=run(["dock","attach"]+controls)
+u,l=snapshots(unloaded)[-1],snapshots(loaded)[-1]
+assert u[:3]==l[:3]==("240","0","0"),(unloaded,loaded)
+assert passengers(loaded)[-1][0]==1 and passengers(unloaded)[-1][0]==0
+def forward_speed(snapshot,actor_index):
+    return -float(snapshot[actor_index].split()[-2])
+loaded_speed=forward_speed(l,5)
+unloaded_speed=forward_speed(u,5)
+assert 0 < loaded_speed < unloaded_speed, (loaded,unloaded)
+assert float(re.findall(r"fish=([\d.e+-]+)",l[6])[0])>0
+assert snapshots(run(["dock","attach"]+controls))[-1]==l
+assert passengers(loaded)[-1][1]<=.002
+print("PASS 240-tick loaded/unloaded hull comparison with actual active fish, exact repeat")
+print(f"LOADING loaded_m_s={loaded_speed:.12g} unloaded_m_s={unloaded_speed:.12g} gap_m={passengers(loaded)[-1][1]:.12g}")
