@@ -73,6 +73,12 @@ FaceImpulseReport facePointImpulseWithSample(Rigid& body,LocalWater& water,const
             if(w==0.)continue;
             if(solid[id]||solid[WaterFlow::neighbor(id,a,1)]||
                !std::isfinite(water.velocity[id][a]))return {};
+            if constexpr(requires { masses.dualVolumeCentroid[0][0];masses.waterToWorld;
+                                    masses.fieldOrigin;masses.cellSize; }){
+                const Vec centroid=masses.dualVolumeCentroid[a][id];
+                const Vec local=(centroid-masses.waterToWorld-masses.fieldOrigin)/masses.cellSize;
+                if(!finite(centroid)||!finite(local))return {};
+            }
             if constexpr(requires { masses.faceOpen(a,id); })
                 if(!masses.faceOpen(a,id))return {};
             const double mass=masses.faceMass(a,id);

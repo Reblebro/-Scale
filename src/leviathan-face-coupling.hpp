@@ -21,6 +21,12 @@ struct FaceCoupling {
             const MassModel& masses,int component,int id){
         if(id<0||id>=LocalWater::Count||solid[id]||solid[WaterFlow::neighbor(id,component,1)]||
            !masses.faceOpen(component,id))return false;
+        if constexpr(requires { masses.dualVolumeCentroid[0][0];masses.waterToWorld;
+                                masses.fieldOrigin;masses.cellSize; }){
+            const Vec centroid=masses.dualVolumeCentroid[component][id];
+            const Vec local=(centroid-masses.waterToWorld-masses.fieldOrigin)/masses.cellSize;
+            if(!finite(centroid)||!finite(local))return false;
+        }
         const double mass=masses.faceMass(component,id);
         return std::isfinite(mass)&&mass>0.&&std::isfinite(water.velocity[id][component]);
     }
@@ -48,6 +54,8 @@ struct FaceCoupling {
     static bool solveMomentSubset(const std::array<Vec,4>& p,int count,Vec target,
             double tolerance,std::array<double,4>& weights){
         weights.fill(0.);
+        if(count<1||count>4||!finite(target)||!std::isfinite(tolerance)||tolerance<0.)return false;
+        for(int i=0;i<count;++i)if(!finite(p[i]))return false;
         if(count==1){
             if(length(p[0]-target)>tolerance)return false;
             weights[0]=1.;return true;
@@ -88,6 +96,7 @@ struct FaceCoupling {
     static bool centroidAlreadyMatches(const Sample& sample,const LocalWater& water,Vec contact,
             const FaceMask& solid,const MassModel& masses,int component){
         const Vec target=(contact-masses.fieldOrigin)/masses.cellSize;
+        if(!finite(target))return false;
         Vec moment{};double sum=0.;
         for(int k=0;k<8;++k){
             const double w=sample.weight[component][k];
@@ -98,7 +107,9 @@ struct FaceCoupling {
             moment+=centroidInFieldCells(masses,component,id)*w;sum+=w;
         }
         const double tolerance=1e-11*std::max({1.,std::abs(target.x),std::abs(target.y),std::abs(target.z)});
-        return std::abs(sum-1.)<=1e-12&&length(moment-target)<=tolerance;
+        const double residual=length(moment-target);
+        return finite(moment)&&std::isfinite(sum)&&std::abs(sum-1.)<=1e-12&&
+               std::isfinite(residual)&&residual<=tolerance;
     }
     template<class MassModel>
     static bool centroidMomentWeights(const Sample& sample,const LocalWater& water,Vec contact,
@@ -111,7 +122,9 @@ struct FaceCoupling {
         }
         if(count==0)return false;
         const Vec target=(contact-masses.fieldOrigin)/masses.cellSize;
+        if(!finite(target))return false;
         const double tolerance=1e-10*std::max({1.,std::abs(target.x),std::abs(target.y),std::abs(target.z)});
+        if(!std::isfinite(tolerance))return false;
         double bestCost=std::numeric_limits<double>::infinity();
         bool found=false;result.fill(0.);
         auto consider=[&](const std::array<int,4>& subset,int n){
@@ -130,12 +143,18 @@ struct FaceCoupling {
             if(candidate[largest]<0.)return;
             Vec moment{};double cost=0.;
             for(int q=0;q<8;++q){
-                const int id=sample.id[component][q];
-                moment+=centroidInFieldCells(masses,component,id)*candidate[q];
-                const double delta=candidate[q]-sample.weight[component][q];
+                const double weight=candidate[q];
+                const double delta=weight-sample.weight[component][q];
                 cost+=delta*delta;
+                if(weight==0.)continue;
+                const int id=sample.id[component][q];
+                if(!geometricDofAvailable(water,solid,masses,component,id))return;
+                const Vec centroid=centroidInFieldCells(masses,component,id);
+                if(!finite(centroid))return;
+                moment+=centroid*weight;
             }
-            if(length(moment-target)>tolerance||!std::isfinite(cost))return;
+            const double residual=length(moment-target);
+            if(!finite(moment)||!std::isfinite(residual)||residual>tolerance||!std::isfinite(cost))return;
             if(cost<bestCost){bestCost=cost;result=candidate;found=true;}
         };
         for(int a=0;a<count;++a)consider({a,0,0,0},1);

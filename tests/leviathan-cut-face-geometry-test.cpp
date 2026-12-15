@@ -2,6 +2,7 @@
 #include "../src/leviathan-swim-terrain.hpp"
 #include <algorithm>
 #include <cassert>
+#include <limits>
 #include <chrono>
 #include <cstdlib>
 #include <iomanip>
@@ -819,6 +820,44 @@ static void seededQuestPool(){
     const Vec affineContact=*firstDualHandPose+offsets[0];
     const auto affineSample=FaceCoupling::sample(affineField,affineContact,FaceMask{},fine);
     assert(affineSample);
+
+    // A geometry snapshot can match the water-field identity while containing
+    // a corrupted active centroid. The consumer must reject it before solving
+    // or mutating an actor/water exchange.
+    auto nonFiniteCentroid=fine;
+    int corruptedId=-1;
+    for(int k=0;k<8;++k)if(affineSample->weight[0][k]>0.){
+        corruptedId=affineSample->id[0][k];break;
+    }
+    assert(corruptedId>=0);
+    for(int k=0;k<8;++k){
+        const int id=affineSample->id[0][k];
+        if(id==corruptedId)continue;
+        nonFiniteCentroid.dualVolume[0][id]=0.;
+        nonFiniteCentroid.dualMass[0][id]=0.;
+        nonFiniteCentroid.apertureArea[0][id]=0.;
+    }
+    nonFiniteCentroid.dualVolumeCentroid[0][corruptedId].x=
+        std::numeric_limits<double>::quiet_NaN();
+    assert(nonFiniteCentroid.valid&&nonFiniteCentroid.matchesField(affineField));
+    assert(nonFiniteCentroid.faceOpen(0,corruptedId));
+    assert(!FaceCoupling::sample(affineField,affineContact,FaceMask{},nonFiniteCentroid));
+    LocalWater rejectedWater=affineField;
+    RigidSwimBody rejectedBody;
+    rejectedBody.body.position=affineContact;
+    rejectedBody.body.velocity={.03,-.02,.5};
+    rejectedBody.angularMomentum={.01,.02,-.01};
+    const auto rejectedBodyBefore=rejectedBody;
+    const auto rejectedWaterBefore=rejectedWater.velocity;
+    const auto rejectedExchange=FaceCoupling::point(
+        rejectedBody,rejectedWater,Vec{},Vec{0,0,-1},.01,.05,FaceMask{},nonFiniteCentroid);
+    assert(!rejectedExchange.accepted);
+    assert(rejectedBody.body.position==rejectedBodyBefore.body.position);
+    assert(rejectedBody.body.velocity==rejectedBodyBefore.body.velocity);
+    assert(rejectedBody.angularMomentum==rejectedBodyBefore.angularMomentum);
+    assert(rejectedWater.velocity==rejectedWaterBefore);
+    std::cout<<"NONFINITE_CENTROID rejected=1 no_partial_mutation=1"<<std::endl;
+
     double generatedAffineError=0.;
     const double affineExpected=.2+.07*affineContact.x-.03*affineContact.y+.05*affineContact.z;
     for(int a=0;a<3;++a){
