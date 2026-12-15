@@ -33,7 +33,11 @@ static bool sameAnimal(const DynamicTail& a,const DynamicTail& b){
 int main(){
     std::cout<<std::unitbuf;
     std::cout<<std::setprecision(12)<<std::unitbuf;
-    LabWorld world(true);WaterArea area(world);TrackedSwimmer scene;
+    LabWorld world(true);
+    // Controlled flat-bottom basin gives both actors a complete full-cell
+    // face stencil; seeded irregular-terrain support is covered separately.
+    world.base.fill(-2.);
+    WaterArea area(world);TrackedSwimmer scene;
     assert(scene.enableSharedTerrainWater(world,area,true));
     assert(scene.autonomyEnabled&&scene.autonomousAnimal&&scene.sharedTerrainReady);
     const WetFootprint footprint{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
