@@ -4,6 +4,7 @@
 #include "vr-rig.hpp"
 #include "vr-world.hpp"
 #include "leviathan-swim-contact.hpp"
+#include "leviathan-native-wet.hpp"
 #include "leviathan-clock.hpp"
 
 namespace leviathan {
@@ -56,11 +57,17 @@ struct TrackedWaterLoads {
     Vec hydrostaticImpulse{},hydrostaticTorqueImpulse{};
 };
 inline TrackedWaterLoads applyTrackedWaterLoads(RigidSwimBody& b,LocalWater& water,
-    const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep){
+    const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep,
+    const scalevr::LabWorld* terrain=nullptr){
     TrackedWaterLoads report;
     for(size_t i=0;i<2;++i)if(hands[i]){
         const auto& h=*hands[i];Vec offset=h.offset;
         double fraction=palmImmersion(b.body.position+offset,area.MinX,area.MaxX,area.MinZ,area.MaxZ);
+        if(terrain){
+            const Vec p=b.body.position+offset;
+            const double edge=std::min({p.x-area.MinX,area.MaxX-p.x,p.z-area.MinZ,area.MaxZ-p.z});
+            fraction=std::clamp(edge/.05,0.,1.)*canonicalSectionWet(*terrain,area.world(p),.05,area.surface);
+        }
         if(fraction<=0)continue;
         double budget=length(sweep[i])>1e-7?Swim3D::Power*Step/2.:0.;
         auto component=[&](Vec axis,double area){
@@ -73,13 +80,25 @@ inline TrackedWaterLoads applyTrackedWaterLoads(RigidSwimBody& b,LocalWater& wat
         Vec n=unit(h.normal),t=unit(cross(n,{0,1,0}));if(length(t)<.5)t=unit(cross(n,{1,0,0}));
         component(n,.018);component(t,.018*.15);component(unit(cross(n,t)),.018*.15);
     }
-    const auto wet=immersion(b,water.density,[&](Vec p){return area.inside(p);});
+    auto wet=immersion(b,water.density,[&](Vec p){return area.inside(p);});
+    if(terrain){
+        wet={};
+        for(auto section:HumanVolume){
+            const Vec r=scalevr::rotate(b.orientation,{0,section.y,0});
+            const Vec p=b.body.position+r;
+            if(!area.inside(p))continue;
+            const double displaced=section.fraction*canonicalSectionWet(*terrain,area.world(p),section.radius,area.surface);
+            wet.fraction+=displaced;
+            wet.torque+=cross(r,{0,water.density*Gravity*b.body.volume*displaced,0});
+        }
+        wet.fraction=std::clamp(wet.fraction,0.,1.);
+    }
     report.wetFraction=wet.fraction;
     // Use distributed displacement for gravity/buoyancy, and scale
     // the existing quadratic drag kernel by the immersed fraction.
     double originalArea=b.body.area;
     const double spherical=b.body.submerged();
-    if(spherical>1e-6){
+    if(spherical>1e-6&&(!terrain||canonicalSectionWet(*terrain,area.world(b.body.position),.05,area.surface)>0.)){
         b.body.area=originalArea*wet.fraction/spherical;
         dragImpulse(b.body,water,Step);
         b.body.area=originalArea;
@@ -95,12 +114,12 @@ inline TrackedWaterLoads applyTrackedWaterLoads(RigidSwimBody& b,LocalWater& wat
 // retains validation and pose advancement. No additional field transport.
 inline bool trackedPhysicalTick(Swim3D& swimmer,LocalWater& water,const WaterArea& area,
                                 const TrackedPalms& hands,const std::array<Vec,2>& sweep,
-                                double& work,double& wetFraction){
+                                double& work,double& wetFraction,const scalevr::LabWorld* terrain=nullptr){
     auto& b=swimmer.rigid;
-    if(!b.valid())return false;
+    if(!b.valid()||(terrain&&!water.validMetadata()))return false;
     for(size_t i=0;i<2;++i)
         if(!finite(sweep[i])||length(sweep[i])>3.500000001||(hands[i]&&!validPalm(*hands[i])))return false;
-    const auto loads=applyTrackedWaterLoads(b,water,area,hands,sweep);
+    const auto loads=applyTrackedWaterLoads(b,water,area,hands,sweep,terrain);
     work=loads.work;wetFraction=loads.wetFraction;
     if(!b.advance(Step)||!std::isfinite(work)||!std::isfinite(wetFraction)||
        !finite(loads.hydrostaticImpulse)||!finite(loads.hydrostaticTorqueImpulse))return false;
@@ -116,7 +135,7 @@ struct TrackedSwimmer {
     // Measured capped palm displacement awaiting the next complete tick.
     std::array<Vec,2> pendingSweep{};
     static_assert(Step==OceanClock::Dt);
-    unsigned ticks{},dropped{},contacts{};
+    unsigned ticks{},dropped{},contacts{},terrainTicks{};
     double work{},wetFraction{};
     void clearSamples(){lastTime.reset();previous={};clock.discardFraction();pendingSweep={};work=0;}
     // Tracking interruptions freeze inertial movement deliberately. Never
@@ -139,13 +158,14 @@ struct TrackedSwimmer {
     }
     // Use Lab 4's directional paddle and rotational point-impulse kernel,
     // with measured palm sweep in world axes rather than scripted joint deltas.
-    bool tick(const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep){
+    bool tick(const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep,const scalevr::LabWorld* terrain=nullptr){
         // Trial state keeps a rejected impulse/pose from reaching the live pool.
         auto trial=swimmer;auto field=water;
         double nextWork{},nextWet{};
-        if(!trackedPhysicalTick(trial,field,area,hands,sweep,nextWork,nextWet))return false;
+        if(!trackedPhysicalTick(trial,field,area,hands,sweep,nextWork,nextWet,terrain))return false;
         swimmer=trial;water=field;work=nextWork;wetFraction=nextWet;
         ticks=static_cast<unsigned>(clock.ticks()+1);
+        if(terrain)++terrainTicks;
         if(ticks%4==0)water.diffuse(.035);
         fit(hands);return true;
     }
@@ -153,7 +173,7 @@ struct TrackedSwimmer {
     // complete 120 Hz ticks, linearly interpolating hand locations within
     // each measured interval. No backlog after >50 ms or invalid samples.
     template<class Floor,class Obstacle=NoSwimObstacle>
-    Vec frame(const WaterArea& area,Vec center,Orientation yaw,TrackedPalms hands,std::int64_t time,bool enabled,Floor&& floor,Obstacle&& blocked={}){
+    Vec frame(const WaterArea& area,Vec center,Orientation yaw,TrackedPalms hands,std::int64_t time,bool enabled,Floor&& floor,Obstacle&& blocked={},const scalevr::LabWorld* terrain=nullptr){
         if(!syncRegion(area,center,yaw,enabled))return {};
         auto& b=swimmer.rigid;
         b.body.position=area.local(center); // include real room-scale translation
@@ -207,7 +227,7 @@ struct TrackedSwimmer {
             }
             consumed=endpoint;pendingSweep={};
             const Vec before=b.body.position;
-            if(!tick(area,sample,sweep))return OceanClock::TickDecision::Reject;
+            if(!tick(area,sample,sweep,terrain))return OceanClock::TickDecision::Reject;
             const Vec desired=b.body.position;
             b.body.position=area.local(clipSwimMotion(area.world(before),area.world(desired),b.body.velocity,blocked));
             if(length(b.body.position-desired)>1e-7)++contacts;
@@ -215,10 +235,17 @@ struct TrackedSwimmer {
             // already below our coarse clearance proxy, stop further simulated
             // descent instead of popping the camera upward. Reject a rising bed
             // that would require an abrupt artificial step.
-            if(auto y=floor(area.world(b.body.position));y){
+            auto y=terrain?canonicalSwimBed(*terrain,area.world(before),area.world(b.body.position)):
+                floor(area.world(b.body.position));
+            if(terrain&&!y){
+                // Unknown swept terrain: no artificial translation into it.
+                b.body.position=before;b.body.velocity={};
+            }
+            if(y){
                 const double minimum=*y-area.surface+.92;
                 if(b.body.position.y<minimum){
-                    if(minimum>before.y+.04){
+                    const auto prior=terrain?canonicalSwimBed(*terrain,area.world(before),area.world(before)):std::optional<double>{};
+                    if(minimum>before.y+.04&&(!terrain||!prior||*y>*prior+1e-9)){
                         b.body.position.x=before.x;b.body.position.z=before.z;
                         b.body.velocity.x=b.body.velocity.z=0;
                     }
