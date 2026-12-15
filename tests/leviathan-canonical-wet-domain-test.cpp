@@ -18,10 +18,10 @@ struct Scene {
     OceanClock clock;
     double peak{},work{},maxDiv{},maxP{},wallLoss{},wallMomentum{},ms{};
     Scene(){
-        world.base.fill(-2.);
+        world.base.fill(-2.75);
         receiver.body.position={0,-1.1,1.25};receiver.body.mass=10.;
         const auto g=domain.initialize(world,footprint,water);
-        assert(g.status==D::Status::Accepted&&g.wet==576&&g.admitted==400&&g.shellWet==176);
+        assert(g.status==D::Status::Accepted&&g.wet==720&&g.admitted==400&&g.shellWet==220&&g.interiorWetExcluded==100);
         assert(g.freeFaces[0]==360&&g.freeFaces[1]==300&&g.freeFaces[2]==360);
     }
     Vec p()const{return domain.account(water).momentum+fish.momentum()+receiver.body.momentum();}
@@ -101,11 +101,13 @@ int main(){
         if(!MaskedTransport::freeFace(s.domain.excluded(),i,a))assert(s.water.velocity[i][a]==0);
     // An authored excavation invalidates the accepted geometry. No
     // automatic reinitialization, lost water or mutation of world data.
-    const auto field=s.water;
-    assert(s.world.edit({-1,0,-1},-1,{20,0,20}));
-    const auto edited=s.world.encode();
-    assert(s.domain.advance(s.world,s.water).status==D::Status::GeometryChanged);
-    assert(s.water.velocity==field.velocity&&s.world.encode()==edited);
+    LabWorld dug(true);dug.base.fill(-2.);
+    LocalWater digWater(.5,{-3,-3,-3});D dig;
+    assert(dig.initialize(dug,s.footprint,digWater).status==D::Status::Accepted);
+    for(int x:{-1,0})for(int z:{-1,0})assert(dug.edit({double(x),0,double(z)},-1,{20,0,20}));
+    const auto edited=dug.encode();const auto field=digWater;
+    assert(dig.advance(dug,digWater).status==D::Status::GeometryChanged);
+    assert(digWater.velocity==field.velocity&&dug.encode()==edited);
     // A real construction edit in a fresh fixture is also rejected.
     Scene built;
     for(int i=0;i<4;++i)assert(built.world.edit({-18,0,-18},-1,{}));
@@ -116,10 +118,12 @@ int main(){
     // Rejected initial admission with an already populated field must
     // not discard its momentum.
     D noReset;assert(noReset.initialize(s.world,s.footprint,forced).status==D::Status::Invalid);
-    auto off=run(0,72),on=run(1,72),other=run(1,90);
+    auto off=run(0,72),on=run(1,72),other=run(1,90),third=run(1,120);
     assert(off.peak<1e-10&&on.peak>1e-8&&on.work>0&&on.maxDiv<=1e-8);
     assert(on.water.velocity==other.water.velocity&&on.fish.center()==other.fish.center()&&
            on.receiver.body.position==other.receiver.body.position&&on.work==other.work);
+    assert(on.water.velocity==third.water.velocity&&on.fish.center()==third.fish.center()&&
+           on.receiver.body.position==third.receiver.body.position&&on.work==third.work);
     auto control=on;assert(control.step(1));
     const auto before=on.water.velocity;const auto beforeFish=on.fish.center();const auto beforeReceiver=on.receiver.body.position;
     const auto failed=on.clock.advance(std::chrono::nanoseconds(8333334),[&](std::uint64_t,double){
@@ -127,7 +131,7 @@ int main(){
     });
     assert(failed.rejected&&failed.stepped==0&&on.clock.ticks()==120&&on.water.velocity==before&&
            on.fish.center()==beforeFish&&on.receiver.body.position==beforeReceiver);
-    std::cout<<"canonical_cells=400 free_faces=1020 seeded_free_wet="<<coarse.wet<<" shell_wet=176\n"
+    std::cout<<"canonical_cells=400 free_faces=1020 seeded_free_wet="<<coarse.wet<<" shell_wet=220 interior_wet_excluded=100\n"
         <<"first_pressure_wall_impulse_Ns="<<length(ok.wallImpulse)<<" residual_Ns="<<length(ok.momentumResidual)<<" divergence="<<ok.after.after<<"\n"
         <<"actual_animal_ticks=120 receiver_off_mps="<<off.peak<<" receiver_on_mps="<<on.peak
         <<" max_horizontal_P_residual_Ns="<<on.maxP<<" max_divergence_per_s="<<on.maxDiv
