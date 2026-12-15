@@ -80,7 +80,7 @@ public:
             if(!finite(next[i]))return out;
         }
         out.after=fluidRms(fluidDivergence(next))/water.cellSize;
-        if(!std::isfinite(out.after)||out.after>std::max(3.*tolerance,out.before*.01))return out;
+        if(!std::isfinite(out.after)||out.after>(stationary_?tolerance:std::max(3.*tolerance,out.before*.01)))return out;
         water.velocity=next;
         out.accepted=true;
         return out;
