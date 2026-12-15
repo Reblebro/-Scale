@@ -80,17 +80,31 @@ struct PilotedSub {
             pointImpulse(rigid,water,offset,relative*(-1./speed),requested,0.);
         }
     }
-    bool step(LocalWater& water,PilotCommand command,PilotReport& report,double dt=Step) {
+    static bool validWater(const LocalWater& water) {
+        if(!std::isfinite(water.cellSize)||water.cellSize<=0||!std::isfinite(water.density)||water.density<=0||
+           !std::isfinite(water.cellMass)||water.cellMass<=0||!finite(water.origin))return false;
+        for(Vec v:water.velocity)if(!finite(v))return false;
+        return true;
+    }
+    // Force stage for the shared contact/tick owner. Does not advance pose.
+    // Caller must stage changes and commit only after accepting the whole step.
+    bool applyForces(LocalWater& water,PilotCommand command,PilotReport& report,double dt=Step) {
         report={};
-        if(!valid()||!validInput(command)||!std::isfinite(dt)||dt<=0||dt>Step)return false;
+        if(!valid()||!validInput(command)||!std::isfinite(dt)||dt<=0||dt>Step||!validWater(water))return false;
         report=actuate(water,command,dt);
         passiveDrag(water,dt);
         const Vec buoyant{0,water.density*rigid.body.volume*Gravity*rigid.body.submerged(),0};
         // Hydrostatic force is external to the closed impulse-exchange ledger.
         rigid.angularMomentum+=cross(scalevr::rotate(rigid.orientation,buoyancyOffset),buoyant)*dt;
         hydrostatics(rigid.body,water,dt);
-        rigid.advance(dt);
-        return valid();
+        return valid()&&validWater(water)&&finite(report.impulse)&&finite(report.torqueImpulse)&&std::isfinite(report.positiveWork);
+    }
+    bool step(LocalWater& water,PilotCommand command,PilotReport& report,double dt=Step) {
+        report={};
+        auto next=*this;auto field=water;PilotReport trial;
+        if(!next.applyForces(field,command,trial,dt)||!next.rigid.advance(dt)||!next.valid())return false;
+        *this=next;water=field;report=trial;
+        return true;
     }
 };
 }

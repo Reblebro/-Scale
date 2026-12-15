@@ -1,0 +1,18 @@
+name: Leviathan W05 hull contact transaction
+on:
+  push:
+    branches: [leviathan/w5-hull-contact-stage]
+permissions:
+  contents: read
+jobs:
+  contact-stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-box-plane-stage-test.cpp -o /tmp/w5-stage && /tmp/w5-stage
+      - run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-box-plane-stage-test.cpp -o /tmp/w5-stage-san && /tmp/w5-stage-san
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-box-plane-test.cpp -o /tmp/w5-plane && /tmp/w5-plane
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-piloted-sub-test.cpp -o /tmp/w5-pilot && /tmp/w5-pilot

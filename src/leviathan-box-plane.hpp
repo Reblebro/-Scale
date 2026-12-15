@@ -78,4 +78,76 @@ inline std::optional<ContactPoint> boxPlaneContact(const RigidSwimBody& b,Vec ha
        !std::isfinite(bounceThreshold)||bounceThreshold<0)return {};
     return ContactPoint{s->point,p.normal,s->separation,friction,restitution,bounceThreshold};
 }
+enum class PlaneAdvanceStatus { Invalid, Accepted, InitialOverlap, RotationRequired };
+struct PlaneAdvance {
+    PlaneAdvanceStatus status=PlaneAdvanceStatus::Invalid;
+    double advanced{},contactGap{},finalSeparation{},contactEnergyChange{};
+    Vec anchorReaction{};
+    unsigned contacts{};
+};
+// Conservative rotational clearance envelope for the existing midpoint
+// body integrator. For any elapsed interval t, the total rotation angle
+// cannot exceed |L|*t/min(I), so every vertex moves by at most r*min(2,angle).
+inline double boxRotationTravel(const RigidSwimBody& b,Vec half,double dt){
+    const double omegaBound=length(b.angularMomentum)/std::min({b.inertia.x,b.inertia.y,b.inertia.z});
+    return length(half)*std::min(2.,omegaBound*dt);
+}
+// Advance an ALREADY force-staged body. No actuator, water, gravity or clock
+// operations. A clear rotating sweep is accepted conservatively; a collision
+// is supported only when angular motion is below the declared positional
+// tolerance. Ambiguous rotation/initial overlap is explicitly rejected.
+// All body writes commit only on success; outer tick owns body+water rollback.
+inline PlaneAdvance advanceBoxPlane(RigidSwimBody& body,Vec half,StaticPlane plane,double dt=Step,
+                                    double friction=0.,double restitution=0.){
+    if(!std::isfinite(dt)||dt<=0||dt>Step||!std::isfinite(friction)||friction<0||
+       !std::isfinite(restitution)||restitution<0||restitution>1)return {};
+    const auto start=boxPlaneSupport(body,half,plane);
+    if(!start)return {};
+    const double tol=1e-10*std::max({half.x,half.y,half.z});
+    if(!std::isfinite(tol)||tol<=0)return {};
+    if(start->separation< -tol)return {PlaneAdvanceStatus::InitialOverlap};
+    auto next=body;
+    const auto travel=boxRotationTravel(next,half,dt);
+    const double toward=std::max(0.,dot(next.body.velocity,plane.normal)*dt);
+    if(!std::isfinite(travel)||!std::isfinite(toward))return {};
+    PlaneAdvance out;
+    if(start->separation>toward+travel+tol){
+        if(!next.advance(dt))return {};
+    }else{
+        if(travel>tol*.25)return {PlaneAdvanceStatus::RotationRequired};
+        const auto event=sweepBoxPlaneLinear(next,half,plane,dt);
+        if(!event.valid)return {};
+        if(!event.hit){
+            if(!next.advance(dt))return {};
+        }else{
+            if(!next.advance(event.time))return {};
+            const auto support=boxPlaneSupport(next,half,plane);
+            if(!support||std::abs(support->separation)>tol)return {};
+            // Record the signed gap separately. A predicted linear impact
+            // within the declared numerical tolerance is a zero-gap contact
+            // event, not a fabricated penetration or positional correction.
+            out.contactGap=support->separation;
+            ContactPoint point{support->point,plane.normal,0.,friction,restitution,.2};
+            const auto response=solveContact(next,nullptr,point);
+            if(!response.accepted)return {};
+            out.anchorReaction=response.anchorReaction;
+            out.contactEnergyChange=response.kineticChange;
+            out.contacts=response.normalImpulse>0?1u:0u;
+            const double remaining=dt-event.time;
+            const double afterTravel=boxRotationTravel(next,half,remaining);
+            const double afterToward=std::max(0.,dot(next.body.velocity,plane.normal)*remaining);
+            if(!std::isfinite(afterTravel)||!std::isfinite(afterToward))return {};
+            if(support->separation-afterToward-afterTravel< -tol)
+                return {PlaneAdvanceStatus::RotationRequired};
+            if(!next.advance(remaining))return {};
+        }
+    }
+    const auto final=boxPlaneSupport(next,half,plane);
+    if(!final||final->separation< -tol)return {};
+    out.finalSeparation=final->separation;
+    out.advanced=dt;out.status=PlaneAdvanceStatus::Accepted;
+    body=next;
+    return out;
+}
+
 }
