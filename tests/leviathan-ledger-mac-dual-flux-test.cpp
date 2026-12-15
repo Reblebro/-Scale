@@ -76,7 +76,7 @@ int main(){
     const int a5=id(3,3,5),b5=id(4,3,5),d5=id(3,4,5);
 
     // The transported z-velocity lives on a four-DOF dual-grid cycle.
-    for(int face:{a,b,c,d})geometry.open(2,face);
+    for(int face:{a,b,c,d,id(3,3,3),id(4,4,3)})geometry.open(2,face);
 
     // Open only the MAC x/y faces needed by the dual-boundary sampler.
     for(int face:{a,a5,d,d5})geometry.open(0,face);
@@ -95,6 +95,10 @@ int main(){
 
     water.velocity[a].z=1.;
     water.velocity[c].z=-1.;
+    // The lower z faces match these values, making the z contribution to
+    // primal divergence zero as well.
+    water.velocity[id(3,3,3)].z=1.;
+    water.velocity[id(4,4,3)].z=-1.;
 
     for(const auto [x,y]:{std::pair{3,3},std::pair{4,3},std::pair{4,4},std::pair{3,4}})
         near(primalDivergence(water,x,y,4),0.,1e-12,"source MAC field is not primal-divergence-free");
