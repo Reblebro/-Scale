@@ -199,7 +199,7 @@ struct NativeMaskedSwimField {
     }
     void recordContactImpulse(Vec impulse){
         if(!finite(impulse))return;
-        externalImpulse+=impulse;contactReaction-=impulse;
+        externalImpulse+=impulse;contactReaction=contactReaction-impulse;
     }
     Vec externalAngularImpulse{};
 
@@ -325,7 +325,7 @@ struct TrackedSwimmer {
     void suspend(){
         clearSamples();
         if(maskedField.active){
-            maskedField.recordTrackingImpulse(-swimmer.rigid.body.momentum(),-swimmer.rigid.angularMomentum);
+            maskedField.recordTrackingImpulse(swimmer.rigid.body.momentum()*-1.,swimmer.rigid.angularMomentum*-1.);
         }
         swimmer.rigid.body.velocity={};swimmer.rigid.angularMomentum={};
     }
