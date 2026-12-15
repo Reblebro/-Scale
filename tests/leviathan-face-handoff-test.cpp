@@ -59,7 +59,8 @@ int main(){
     const auto before=wake;const auto pressure=flow.pressureImpulse;
     int attempted=0;
     auto invalid=H::shift(wake,flow,{1,0,0},[&](Vec,int)->std::optional<double>{
-        if(++attempted==17)return {};return 0.;
+        if(++attempted==17)return {};
+        return 0.;
     });
     assert(!invalid.accepted&&attempted==17&&wake.origin==before.origin&&wake.velocity==before.velocity&&flow.pressureImpulse==pressure);
     auto incoming=[](Vec p,int a)->std::optional<double>{return .1*std::sin(7*p.x+5*p.y+3*p.z+a);};
