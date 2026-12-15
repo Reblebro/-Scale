@@ -6,6 +6,8 @@
 #include "leviathan-swim-contact.hpp"
 #include "leviathan-native-wet.hpp"
 #include "leviathan-clock.hpp"
+#include "leviathan-face-coupling.hpp"
+#include "leviathan-canonical-wet-domain.hpp"
 
 namespace leviathan {
 // One bounded sandbox water volume, independent of saves and arena mode.
@@ -125,6 +127,186 @@ inline bool trackedPhysicalTick(Swim3D& swimmer,LocalWater& water,const WaterAre
        !finite(loads.hydrostaticImpulse)||!finite(loads.hydrostaticTorqueImpulse))return false;
     return std::all_of(water.velocity.begin(),water.velocity.end(),[](Vec v){return finite(v);});
 }
+enum class NativeMaskedSwimReject {None,Geometry,Support,Force,Pressure,Accounting};
+struct NativeMaskedSwimField {
+    CanonicalWetDomain domain;
+    LocalWater water{.25,{-2.75,-1.75,-8.75}};
+    bool attempted{},active{};
+    unsigned ticks{},admittedCells{},unsupportedPalmSamples{},unsupportedBodySamples{},handoffs{};
+    double cellSize{},lastWork{},totalWork{},lastWetFraction{},dissipation{},pressureLoss{},peakDivergence{};
+    double maxMomentumResidual{};
+    Vec anchorReaction{},externalImpulse{},contactReaction{},trackingImpulse{};
+    NativeMaskedSwimReject lastReject=NativeMaskedSwimReject::None;
+
+    void reset(){
+        domain=CanonicalWetDomain{};
+        water=LocalWater(.25,{-2.75,-1.75,-8.75});
+        attempted=active=false;ticks=admittedCells=unsupportedPalmSamples=unsupportedBodySamples=handoffs=0;
+        cellSize=lastWork=totalWork=lastWetFraction=dissipation=pressureLoss=peakDivergence=maxMomentumResidual=0.;
+        anchorReaction=externalImpulse=contactReaction=trackingImpulse={};
+        lastReject=NativeMaskedSwimReject::None;
+    }
+    bool fits(const WaterArea& area,Vec localCenter,const LocalWater& field)const{
+        if(!field.validMetadata())return false;
+        const Vec worldOrigin=field.origin+Vec{0,area.surface,0};
+        const Vec extent{LocalWater::Side*field.cellSize,LocalWater::Side*field.cellSize,LocalWater::Side*field.cellSize};
+        const Box inner{worldOrigin+Vec{field.cellSize,field.cellSize,field.cellSize},
+                        worldOrigin+extent-Vec{field.cellSize,field.cellSize,field.cellSize}};
+        const Box body=swimBounds(area.world(localCenter));
+        for(int a=0;a<3;++a)if(body.lo[a]<inner.lo[a]||body.hi[a]>inner.hi[a])return false;
+        return true;
+    }
+    bool initialize(const scalevr::LabWorld& world,const WaterArea& area,const RigidSwimBody& body){
+        if(attempted)return active;
+        attempted=true;
+        const scalevr::WetFootprint wet{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
+        const std::array<double,3> shifts{0.,-.25,.25};
+        const std::array<double,3> vertical{.25,0.,-.25};
+        for(double h:{.25,.20,.15}){
+            const double side=LocalWater::Side*h;
+            for(double dy:vertical)for(double dz:shifts)for(double dx:shifts){
+                const Vec origin{body.body.position.x-side*.5+dx,
+                    body.body.position.y-side*.55+dy,
+                    body.body.position.z-side*.5+dz};
+                LocalWater candidate(h,origin);
+                CanonicalWetDomain candidateDomain;
+                const auto admission=candidateDomain.initialize(world,wet,candidate,{0,area.surface,0});
+                if(admission.status!=CanonicalWetDomain::Status::Accepted||admission.admitted<32||
+                   !fits(area,body.body.position,candidate))continue;
+                bool sampled=false;
+                for(const auto section:HumanVolume){
+                    const Vec offset=scalevr::rotate(body.orientation,{0,section.y,0});
+                    const Vec p=body.body.position+offset;
+                    if(!area.inside(p))continue;
+                    if(canonicalSectionWet(world,area.world(p),section.radius,area.surface)<=0.)continue;
+                    if(FaceCoupling::sample(candidate,p,candidateDomain.excluded())){sampled=true;break;}
+                }
+                if(!sampled)continue;
+                water=candidate;domain=candidateDomain;cellSize=h;admittedCells=admission.admitted;
+                active=true;lastReject=NativeMaskedSwimReject::None;return true;
+            }
+        }
+        lastReject=NativeMaskedSwimReject::Support;
+        return false;
+    }
+    void deactivate(NativeMaskedSwimReject why){
+        if(active){active=false;++handoffs;}
+        lastReject=why;
+    }
+    void recordExternalImpulse(Vec impulse,Vec angular={}){
+        if(!finite(impulse)||!finite(angular))return;
+        externalImpulse+=impulse;
+        if(whyIsTracking_)trackingImpulse+=impulse;
+        externalAngularImpulse+=angular;
+    }
+    void recordContactImpulse(Vec impulse){
+        if(!finite(impulse))return;
+        externalImpulse+=impulse;contactReaction-=impulse;
+    }
+    Vec externalAngularImpulse{};
+
+    NativeMaskedSwimReject advance(const scalevr::LabWorld& world,const WaterArea& area,
+            RigidSwimBody& body,const TrackedPalms& hands,const std::array<Vec,2>& sweep){
+        if(!active)return NativeMaskedSwimReject::Support;
+        if(!fits(area,body.body.position,water))return NativeMaskedSwimReject::Support;
+        for(const auto& v:sweep)if(!finite(v)||length(v)>3.500000001)return NativeMaskedSwimReject::Force;
+        auto b=body;auto w=water;
+        const auto start=domain.account(w);
+        const Vec p0=start.momentum+b.body.momentum();
+        const double e0=start.energy+b.energy();
+        double powered=0.,lost=0.,wetFraction=0.;
+        Immersion wet{};
+        std::array<double,HumanVolume.size()> sectionWet{};
+        std::array<Vec,HumanVolume.size()> sectionOffset{};
+        for(size_t k=0;k<HumanVolume.size();++k){
+            const auto section=HumanVolume[k];
+            const Vec offset=scalevr::rotate(b.orientation,{0,section.y,0});
+            const Vec p=b.body.position+offset;sectionOffset[k]=offset;
+            if(!area.inside(p))continue;
+            sectionWet[k]=section.fraction*canonicalSectionWet(world,area.world(p),section.radius,area.surface);
+            wetFraction+=sectionWet[k];
+            wet.torque+=cross(offset,{0,w.density*Gravity*b.body.volume*sectionWet[k],0});
+        }
+        wetFraction=std::clamp(wetFraction,0.,1.);
+        const auto& mask=domain.excluded();
+        for(size_t i=0;i<2;++i)if(hands[i]){
+            const auto& hand=*hands[i];const Vec offset=hand.offset,p=b.body.position+offset;
+            const double edge=std::min({p.x-area.MinX,area.MaxX-p.x,p.z-area.MinZ,area.MaxZ-p.z});
+            const double fraction=std::clamp(edge/.05,0.,1.)*
+                canonicalSectionWet(world,area.world(p),.05,area.surface);
+            if(fraction<=0.)continue;
+            if(!FaceCoupling::sample(w,p,mask)){++unsupportedPalmSamples;continue;}
+            double budget=length(sweep[i])>1e-7?Swim3D::Power*Step/2.:0.;
+            const Vec n=unit(hand.normal);
+            Vec tangent=unit(cross(n,{0,1,0}));
+            if(length(tangent)<.5)tangent=unit(cross(n,{1,0,0}));
+            auto component=[&](Vec axis,double areaSize){
+                const auto sample=FaceCoupling::sample(w,p,mask);if(!sample)return false;
+                const double speed=dot(b.pointVelocity(offset)+sweep[i]-sample->velocity,axis);
+                const double requested=.5*w.density*1.1*areaSize*speed*speed*fraction*Step;
+                if(requested<=1e-12)return true;
+                const auto q=FaceCoupling::point(b,w,offset,axis*(speed>0.?-1.:1.),requested,budget,mask);
+                if(!q.accepted)return false;
+                budget=std::max(0.,budget-q.work);powered+=q.work;lost+=q.dissipated;
+                return true;
+            };
+            if(!component(n,.018)||!component(tangent,.018*.15)||
+               !component(unit(cross(n,tangent)),.018*.15))return NativeMaskedSwimReject::Force;
+        }
+        // Distributed passive torso drag uses only admissible staggered
+        // stencils. Surface/mixed cells are explicitly unresolved, never
+        // renormalized into dry or solid faces.
+        for(size_t k=0;k<HumanVolume.size();++k){
+            const double fraction=sectionWet[k];if(fraction<=0.)continue;
+            const Vec offset=sectionOffset[k],p=b.body.position+offset;
+            const auto sample=FaceCoupling::sample(w,p,mask);
+            if(!sample){++unsupportedBodySamples;continue;}
+            const Vec slip=b.pointVelocity(offset)-sample->velocity;
+            const double speed=length(slip);
+            if(!std::isfinite(speed))return NativeMaskedSwimReject::Force;
+            if(speed<=1e-10)continue;
+            const double areaSize=b.body.area*fraction;
+            const double requested=.5*w.density*b.body.drag*areaSize*speed*speed*Step;
+            if(requested<=1e-12)continue;
+            const auto q=FaceCoupling::point(b,w,offset,slip*(-1./speed),requested,0.,mask);
+            if(!q.accepted)return NativeMaskedSwimReject::Force;
+            lost+=q.dissipated;
+        }
+        // Background hydrostatics remain an explicit external field load;
+        // the staggered field handles hand/torso exchange and pressure.
+        const double beforeHydro=b.energy();
+        const double hydroDelta=Gravity*(w.density*b.body.volume*wetFraction/b.body.mass-1.)*Step;
+        b.body.velocity.y+=hydroDelta;
+        const Vec hydroImpulse{0,b.body.mass*hydroDelta,0};
+        const Vec hydroTorque=wet.torque*Step;
+        b.angularMomentum+=hydroTorque;
+        const double hydroWork=b.energy()-beforeHydro;
+        if(!b.advance(Step)||!fits(area,b.body.position,w))return NativeMaskedSwimReject::Support;
+        const auto fluid=domain.advance(world,w,Step,1e-6,256);
+        if(fluid.status==CanonicalWetDomain::Status::GeometryChanged)return NativeMaskedSwimReject::Geometry;
+        if(fluid.status!=CanonicalWetDomain::Status::Accepted||fluid.advancedSeconds!=Step)
+            return NativeMaskedSwimReject::Pressure;
+        const auto end=domain.account(w);
+        const Vec anchor=fluid.wallImpulse*(-1.);
+        const Vec residual=end.momentum+b.body.momentum()+anchor-p0-hydroImpulse;
+        const double endEnergy=end.energy+b.energy();
+        if(!finite(anchor)||!finite(residual)||length(residual)>1e-8||
+           length(fluid.momentumResidual)>1e-8||!std::isfinite(hydroWork)||
+           !std::isfinite(endEnergy)||endEnergy>e0+powered+hydroWork+1e-8)
+            return NativeMaskedSwimReject::Accounting;
+        for(int i=0;i<LocalWater::Count;++i)for(int c=0;c<3;++c)
+            if(!MaskedTransport::freeFace(mask,i,c)&&w.velocity[i][c]!=0.)
+                return NativeMaskedSwimReject::Accounting;
+        body=b;water=w;++ticks;lastWork=powered;totalWork+=powered;lastWetFraction=wetFraction;
+        dissipation+=lost;pressureLoss+=std::max(0.,fluid.pressureLoss);
+        peakDivergence=std::max(peakDivergence,std::max(fluid.before.after,fluid.after.after));
+        maxMomentumResidual=std::max(maxMomentumResidual,length(residual));
+        anchorReaction+=anchor;externalImpulse+=hydroImpulse;externalAngularImpulse+=hydroTorque;
+        lastReject=NativeMaskedSwimReject::None;
+        return NativeMaskedSwimReject::None;
+    }
+};
+
 struct TrackedSwimmer {
     Swim3D swimmer;
     LocalWater water{1.5,{-9,-15,-15}};
