@@ -148,6 +148,22 @@ int main(){
 
     assert(geometry.matches(world,wet,water,offset));
     assert(world.encode()==unchangedWorld);
+
+    // A relevant terrain-page edit invalidates the cached production domain.
+    // The native tick must reject before publishing any staged water update.
+    const auto actorPositionBeforeInvalidation=fullBody.body.position;
+    const auto actorVelocityBeforeInvalidation=fullBody.body.velocity;
+    const auto actorAngularMomentumBeforeInvalidation=fullBody.angularMomentum;
+    const auto waterBeforeInvalidation=fullField.velocity;
+    assert(world.edit({0,0,0},1,{10,0,10}));
+    assert(!geometry.matches(world,wet,water,offset));
+    const auto invalidated=domain.advance(world,fullField,.001,0.,192,192,1e-8);
+    assert(invalidated.status==CanonicalWetDomain::Status::GeometryChanged);
+    assert(fullBody.body.position==actorPositionBeforeInvalidation);
+    assert(fullBody.body.velocity==actorVelocityBeforeInvalidation);
+    assert(fullBody.angularMomentum==actorAngularMomentumBeforeInvalidation);
+    assert(fullField.velocity==waterBeforeInvalidation);
+
     std::cout<<"LEDGER_CUT_FACE_GATE partial_cells="<<partialCells
         <<" admitted_full_cells="<<admittedFullCells
         <<" reference_partial_samples="<<partialGeometrySamples
@@ -155,6 +171,7 @@ int main(){
         <<" partial_force_rejected=1 full_force_accepted=1"
         <<" momentum_residual="<<length(momentumAfter-momentumBefore)
         <<" energy_residual="<<(energyAfter-energyBefore-full.work+full.dissipated)
-        <<std::endl;
+        <<" relevant_page_invalidation=1 stale_advance_rejected=1"
+        <<" actor_unchanged=1 water_unchanged=1"<<std::endl;
     std::cout<<"PASS production mask keeps partial-cell forces gated until shared pressure/transport adoption"<<std::endl;
 }
