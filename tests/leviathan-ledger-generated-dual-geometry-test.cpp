@@ -69,8 +69,8 @@ static void thinDualVolumeCentroid(){
         <<" centroid="<<actual.x<<","<<actual.y<<","<<actual.z
         <<" face_open=1 positive_mass=1"<<std::endl;
 }
-static void roundoffGhostDiagnostic(){
-    std::cout<<"LEDGER_ROUNDOFF_GHOST"<<std::endl;
+static void alignedWaterlineNoGhost(){
+    std::cout<<"LEDGER_ALIGNED_WATERLINE"<<std::endl;
     LabWorld world(true);
     double surface=-1e30;
     for(int z=-10;z<=-2;++z)for(int x=-4;x<=4;++x)
@@ -79,47 +79,86 @@ static void roundoffGhostDiagnostic(){
     const WetFootprint wet{-4,4,-10,-2,surface};
     LocalWater water(1.5,{-9,-15,-15});
     const Vec offset{0,surface,0};
-    const Vec origin=water.origin+offset;
     constexpr int axis=2,id=411;
-    const int x=id%LocalWater::Side;
     const int y=(id/LocalWater::Side)%LocalWater::Side;
-    const int z=id/(LocalWater::Side*LocalWater::Side);
-    const double h=water.cellSize,h3=h*h*h;
-    const Vec half{h*.5,h*.5,h*.5};
-    Vec face=origin+Vec{double(x)+.5,double(y)+.5,double(z)+.5}*h;
-    face[axis]+=.5*h;
-    const Vec lo=face-half,hi=face+half;
-    Vec leftHi=hi,rightLo=lo;
-    leftHi[axis]=face[axis];rightLo[axis]=face[axis];
-    const auto left=measureWetBox(world,wet,{lo,leftHi},true,true,false,true);
-    const auto right=measureWetBox(world,wet,{rightLo,hi},true,true,false,true);
-    const auto whole=measureWetBox(world,wet,{lo,hi},true,true,false,true);
-    assert(left.valid&&right.valid&&whole.valid);
-    const double volume=left.volume+right.volume;
-    const Vec moment=left.volumeMoment+right.volumeMoment;
-    const double roundoffTolerance=64.*std::numeric_limits<double>::epsilon()*h3;
-    assert(volume>=0.&&whole.volume>=0.);
-    assert(volume<=roundoffTolerance&&whole.volume<=roundoffTolerance);
-    assert(std::abs(volume-whole.volume)<=roundoffTolerance);
-    const Vec centroid=volume>0.?moment*(1./volume):Vec{};
-    const bool rawGhost=volume>0.&&
-        (centroid.y<lo.y-1e-3||centroid.y>hi.y+1e-3||
-         centroid.x<lo.x-1e-3||centroid.x>hi.x+1e-3||
-         centroid.z<lo.z-1e-3||centroid.z>hi.z+1e-3);
+    assert(y==10);
+    const double h=water.cellSize;
+    // The mathematical y=10 lower plane is (-15 + 10*1.5) + surface,
+    // exactly the free surface. The old (origin+offset)+index*h ordering
+    // rounded the plane 8.3e-16 m below the surface and invented a ghost slab.
+    const double oldLower=(water.origin.y+offset.y)+double(y)*h;
+    const double canonicalLower=(water.origin.y+double(y)*h)+offset.y;
+    assert(canonicalLower==surface);
+    assert(oldLower<surface&&surface-oldLower<1e-15);
     const auto geometry=measureCutFaceGeometry(world,wet,water,offset);
     assert(geometry.valid&&geometry.matches(world,wet,water,offset));
     assert(geometry.dualVolume[axis][id]==0.);
     assert(geometry.dualMass[axis][id]==0.);
     assert(!geometry.faceOpen(axis,id));
     eqVec(geometry.dualVolumeCentroid[axis][id],{},0.);
-    std::cout<<"LEDGER_ROUNDOFF_GHOST axis="<<axis<<" id="<<id
-        <<" half_volume_left="<<left.volume<<" half_volume_right="<<right.volume
-        <<" whole_volume_m3="<<whole.volume
-        <<" roundoff_bound_m3="<<roundoffTolerance
-        <<" raw_centroid="<<centroid.x<<","<<centroid.y<<","<<centroid.z
-        <<" raw_ghost="<<(rawGhost?1:0)
-        <<" geometry_valid="<<(geometry.valid?1:0)
-        <<" normalized_inactive=1"<<std::endl;
+    // The zero-volume upper dual still owns a real reciprocal trace at the
+    // waterline. Geometry and momentum-DOF admission are separate contracts.
+    const double trace=geometry.dualBoundaryArea[axis][1][0][id];
+    assert(trace>0.);
+    const Vec traceCentroid=geometry.dualBoundaryCentroid[axis][1][0][id];
+    assert(std::isfinite(traceCentroid.x)&&std::isfinite(traceCentroid.y)&&
+           std::isfinite(traceCentroid.z));
+    std::cout<<"aligned_surface_m="<<surface
+        <<" old_lower_m="<<oldLower
+        <<" coordinate_gap_m="<<(surface-oldLower)
+        <<" dual_volume_m3=0"
+        <<" preserved_surface_trace_m2="<<trace
+        <<" fail_closed_zero_mass=1"<<std::endl;
+}
+static void positiveSubToleranceDualVolume(){
+    std::cout<<"LEDGER_POSITIVE_SUBTOLERANCE_SLAB"<<std::endl;
+    LabWorld world(true);world.base.fill(-1.);
+    constexpr double plane=1.0,delta=5e-15;
+    const double surface=plane+delta;
+    const WetFootprint wet{-4,4,-10,-2,surface};
+    // y=3 begins at the exactly representable plane:
+    // (-0.9 + 3*0.3) + 1.0 == 1.0.
+    LocalWater water(.3,{-3.,-.9,-9.});
+    const Vec offset{0.,1.,0.};
+    const double h=water.cellSize;
+    const double lower=(water.origin.y+3.*h)+offset.y;
+    const double thickness=surface-lower;
+    const double verticalTolerance=32.*std::numeric_limits<double>::epsilon()*
+        std::max({1.,std::abs(lower),std::abs(surface),std::abs(lower+h)});
+    assert(lower==plane&&thickness>0.&&thickness<verticalTolerance);
+    const int id=LocalWater::index(4,3,4);
+    const Vec cellLo{water.origin.x+4.*h+offset.x,lower,water.origin.z+4.*h+offset.z};
+    const Vec cellHi=cellLo+Vec{h,h,h};
+    const auto cell=measureWetBox(world,wet,{cellLo,cellHi},false,false,false,false);
+    assert(cell.valid);
+    const double expectedCellVolume=h*h*thickness;
+    const double machineVolumeBound=64.*std::numeric_limits<double>::epsilon()*h*h*h;
+    assert(expectedCellVolume>machineVolumeBound);
+    assert(cell.volume>0.);
+    assert(std::abs(cell.volume-expectedCellVolume)<expectedCellVolume*.1);
+
+    const auto geometry=measureCutFaceGeometry(world,wet,water,offset);
+    assert(geometry.valid&&geometry.matches(world,wet,water,offset));
+    assert(geometry.cellVolume[id]>0.);
+    assert(std::abs(geometry.cellVolume[id]-expectedCellVolume)<expectedCellVolume*.1);
+    assert(geometry.freeSurfaceArea[id]>0.);
+    eq(geometry.freeSurfaceArea[id],h*h,1e-10);
+    assert(geometry.dualVolume[0][id]>0.&&geometry.dualMass[0][id]>0.);
+    const double dualVolumeBound=64.*std::numeric_limits<double>::epsilon()*h*h*h;
+    assert(geometry.dualVolume[0][id]>dualVolumeBound);
+    const Vec centroid=geometry.dualVolumeCentroid[0][id];
+    const Vec expectedCentroid{water.origin.x+4.5*h+offset.x,
+        lower+thickness*.5,water.origin.z+4.5*h+offset.z};
+    assert(std::isfinite(centroid.x)&&std::isfinite(centroid.y)&&std::isfinite(centroid.z));
+    assert(length(centroid-expectedCentroid)<1e-15);
+    const double trace=geometry.dualBoundaryArea[0][1][0][id];
+    assert(trace>0.);
+    std::cout<<"positive_slab_m="<<thickness
+        <<" expected_dual_volume_m3="<<expectedCellVolume
+        <<" actual_dual_volume_m3="<<geometry.dualVolume[0][id]
+        <<" centroid_y_m="<<centroid.y
+        <<" face_open="<<(geometry.faceOpen(0,id)?1:0)
+        <<" positive_mass_retained=1"<<std::endl;
 }
 static void generatedWholeDualAudit(){
     std::cout<<"LEDGER_GENERATED_DUAL_GEOMETRY"<<std::endl;
@@ -408,6 +447,7 @@ int main(){
     std::cout<<std::setprecision(12)<<std::unitbuf;
     generatedWholeDualAudit();
     thinDualVolumeCentroid();
-    roundoffGhostDiagnostic();
-    std::cout<<"PASS independent generated LabWorld six-patch, first-moment, reciprocal, aperture, positive-sliver and roundoff-ghost audit"<<std::endl;
+    alignedWaterlineNoGhost();
+    positiveSubToleranceDualVolume();
+    std::cout<<"PASS independent generated LabWorld six-patch, first-moment, reciprocal, aperture, positive-sliver, aligned-waterline and sub-tolerance positive-mass audit"<<std::endl;
 }
