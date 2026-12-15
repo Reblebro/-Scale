@@ -41,16 +41,26 @@ static Vec totalMomentum(const DynamicTail& fish,const LocalWater& water,
                          const CutFaceGeometry& geometry){
     return fish.momentum()+cutMomentum(water,geometry);
 }
-// FaceCoupling's current geometry overload locates MAC momentum at the
-// primal face center. That is exact for a full symmetric dual volume, but not
-// for a cut dual volume whose first moment is displaced. Until Terrain
-// publishes dualVolumeCentroid, this is a diagnostic proxy for the near-surface
-// case; the interior control below is exact because all active DOFs are full.
-static Vec faceCenterAngularProxy(const DynamicTail& fish,const LocalWater& water,
-        const FaceMask& zeroVolume,const CutFaceGeometry& geometry){
-    const auto fluid=FaceCoupling::angularMomentum(water,{},zeroVolume,geometry);
-    assert(fluid);
-    return fish.angularMomentum()+*fluid;
+// Independent MAC angular-momentum witness. The stored velocity component
+// is carried by its staggered dual volume, so its momentum arm is the exact
+// world-space dualVolumeCentroid, converted back into the actor/water local
+// frame. It must not use apertureCentroid, dualBoundaryCentroid or the primal
+// face center: those are different geometric measures.
+static Vec cutAngularMomentum(const LocalWater& water,const CutFaceGeometry& geometry){
+    assert(geometry.matchesField(water));
+    Vec result{};
+    for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a){
+        if(!geometry.faceOpen(a,i))continue;
+        const Vec centroid=geometry.dualVolumeCentroid[a][i]-geometry.waterToWorld;
+        assert(finite(centroid));
+        Vec momentum{};momentum[a]=geometry.faceMass(a,i)*water.velocity[i][a];
+        result+=cross(centroid,momentum);
+    }
+    return result;
+}
+static Vec totalAngularMomentum(const DynamicTail& fish,const LocalWater& water,
+        const CutFaceGeometry& geometry){
+    return fish.angularMomentum()+cutAngularMomentum(water,geometry);
 }
 
 // Fault-injection wrapper only. All actual impulses still go through the
@@ -144,7 +154,7 @@ int main(){
     auto expectedFish=fish;
     auto expectedWater=water;
     const Vec p0=totalMomentum(expectedFish,expectedWater,geometry);
-    const Vec l0=faceCenterAngularProxy(expectedFish,expectedWater,zeroVolume,geometry);
+    const Vec l0=totalAngularMomentum(expectedFish,expectedWater,geometry);
     const double e0=expectedFish.energy()+cutEnergy(expectedWater,geometry);
     const auto expected=expectedFish.stepWithLoads(expectedWater,intent,loads,Step);
     assert(expected.accepted&&expected.sweeps>0&&expected.motorWork>0.);
@@ -153,7 +163,7 @@ int main(){
     assert(behavior::dynamicTailWetSupported(fish,expectedFish,expectedWater,zeroVolume,
         world,footprint,worldOffset,&geometry));
     const Vec p1=totalMomentum(expectedFish,expectedWater,geometry);
-    const Vec l1=faceCenterAngularProxy(expectedFish,expectedWater,zeroVolume,geometry);
+    const Vec l1=totalAngularMomentum(expectedFish,expectedWater,geometry);
     const double e1=expectedFish.energy()+cutEnergy(expectedWater,geometry);
     const double allowedWork=expected.motorWork+expected.thrustWork+
         expected.constraintGain+std::max(0.,expected.hydrostaticWork);
@@ -161,7 +171,7 @@ int main(){
     const double angularError=length(l1-l0);
     const double energyExcess=e1-e0-allowedWork;
     assert(momentumError<1e-8);
-    assert(std::isfinite(angularError)); // Face-center proxy only for partial dual volumes.
+    assert(std::isfinite(angularError)); // Exact dual-volume first moment.
     assert(energyExcess<=1e-8*std::max(1.,e0));
 
     // Reject after the fin exchange and first segment's passive drag have
@@ -360,7 +370,7 @@ int main(){
         <<" motor_work_J="<<expected.motorWork
         <<" thrust_work_J="<<expected.thrustWork
         <<" momentum_residual_Ns="<<momentumError
-        <<" face_center_angular_proxy_Nms="<<angularError
+        <<" cut_dual_angular_residual_Nms="<<angularError
         <<" energy_excess_J="<<energyExcess
         <<" variable_mass_stencil=1 late_reject_rollback=1 exact_retry=1"
         <<" joint_solver_reject_rollback=1 blocked_face_rollback=1"
