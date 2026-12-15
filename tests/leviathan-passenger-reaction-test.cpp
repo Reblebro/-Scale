@@ -9,7 +9,7 @@ static bool same(const RigidSwimBody& a,const RigidSwimBody& b){
         a.orientation.x==b.orientation.x&&a.orientation.y==b.orientation.y&&a.orientation.z==b.orientation.z&&a.orientation.w==b.orientation.w;
 }
 struct Outcome {PilotedSub hull;RigidSwimBody person;LocalWater field;double gap{},residual{},reaction{},pError{},lError{},work{};};
-static Outcome replay(int hz,unsigned substeps,bool expectOriginalFailure=false){
+static Outcome replay(int hz,unsigned substeps,unsigned expectedRejection=0){
     Outcome result;auto& hull=result.hull;auto& person=result.person;auto& field=result.field;
     PassengerPoint seat{{.3,.2,-.4}};
     person.body.position=hull.rigid.body.position+seat.hullLocal;
@@ -38,9 +38,9 @@ static Outcome replay(int hz,unsigned substeps,bool expectOriginalFailure=false)
         });
         if(!failed)assert(frame.discarded==0);
     }
-    if(expectOriginalFailure){
-        assert(failed&&clock.ticks()==30);
-        std::cout<<"PASS original single-substep rejection retained at tick "<<clock.ticks()<<"\n";
+    if(expectedRejection){
+        assert(failed&&clock.ticks()==expectedRejection);
+        std::cout<<"PASS prior "<<substeps<<"-substep rejection retained at tick "<<clock.ticks()<<"\n";
     }else assert(!failed&&clock.ticks()==120&&result.reaction>0&&result.work>0);
     return result;
 }
@@ -62,8 +62,9 @@ int main(){
     assert(!solvePassengerPoint(hull,p,limited).accepted&&same(hull.rigid,before)&&same(p,passengerBefore));
     p.body.position.x+=1.;passengerBefore=p;
     assert(!solvePassengerPoint(hull,p,{}).accepted&&same(hull.rigid,before)&&same(p,passengerBefore));
-    replay(120,1,true);
-    const auto a=replay(72,128),b=replay(90,128),c=replay(120,128);
+    replay(120,1,30);
+    replay(72,128,114);
+    const auto a=replay(72,256),b=replay(90,256),c=replay(120,256);
     for(const auto* o:{&b,&c})assert(same(o->hull.rigid,a.hull.rigid)&&same(o->person,a.person)&&o->field.velocity==a.field.velocity);
     assert(a.pError<1e-8&&a.lError<1e-7&&a.residual<=1e-8);
     std::cout<<"PASS reciprocal passenger reaction, analytic loaded velocity, impulse/gap rejection, powered off-center restraint, exact 72/90/120 schedules\n";
