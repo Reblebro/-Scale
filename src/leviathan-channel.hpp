@@ -150,7 +150,7 @@ struct WaterChannel {
             const auto advected=profile;
             for(int x=0;x<S-1;++x){
                 const Vec exchange=(advected[x+1]-advected[x])*beta;
-                profile[x]+=exchange;profile[x+1]-=exchange;
+                profile[x]+=exchange;profile[x+1]+=exchange*(-1.);
             }
             ++out.substeps;
         }
