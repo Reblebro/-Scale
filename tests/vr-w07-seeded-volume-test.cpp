@@ -30,9 +30,13 @@ int main(){
     assert(volume>0&&partial>0);
     std::cout<<"SEEDED_DOMAIN status="<<int(g.status)<<" actual_volume_m3="<<volume<<" admitted_m3="<<represented
         <<" partial_volume_m3="<<partial<<" shell_volume_m3="<<excludedWet<<" positive_cells="<<positive
-        <<" admitted_cells="<<g.admitted<<" admitted_fraction="<<represented/volume<<"\n";
+        <<" candidate_cells="<<g.admitted<<" candidate_volume_m3="<<g.admittedVolume
+        <<" free_faces_xyz="<<g.freeFaces[0]<<","<<g.freeFaces[1]<<","<<g.freeFaces[2]
+        <<" admitted_fraction="<<represented/volume<<"\n";
     if(g.status!=D::Status::Accepted){
-        assert(!domain.ready()&&water.momentum()==Vec{});return 0;
+        assert(g.status==D::Status::NoWetSupport&&!domain.ready()&&water.momentum()==Vec{}&&world.encode()==saved);
+        assert(std::any_of(g.freeFaces.begin(),g.freeFaces.end(),[](unsigned n){return n==0;}));
+        return 0;
     }
     assert(std::abs(represented-g.admittedVolume)<1e-10);
     assert(std::abs(volume-represented-partial-excludedWet)<1e-9);
