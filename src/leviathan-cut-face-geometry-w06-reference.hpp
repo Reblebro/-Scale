@@ -128,8 +128,8 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                 Vec face=cellCenter;face[a]+=.5*h;
                 const Vec lo=face-half,hi=face+half;
                 Vec leftHi=hi,rightLo=lo;leftHi[a]=face[a];rightLo[a]=face[a];
-                const auto left=scalevr::measureWetBoxVolume(world,wet,{lo,leftHi});
-                const auto right=scalevr::measureWetBoxVolume(world,wet,{rightLo,hi});
+                const auto left=scalevr::measureWetBox(world,wet,{lo,leftHi});
+                const auto right=scalevr::measureWetBox(world,wet,{rightLo,hi});
                 if(!left.valid||!right.valid)return {};
                 // The full-cell measurements already contain the exact shared
                 // face traces. Reuse them instead of recomputing six face areas
