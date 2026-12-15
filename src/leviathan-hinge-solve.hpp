@@ -49,9 +49,8 @@ inline bool hingeResidual(const RigidSwimBody& a,const RigidSwimBody& b,
     x=unit(x-n*dot(x,n));y=unit(y-n*dot(y,n));
     r.angle=std::atan2(dot(n,cross(x,y)),dot(x,y));
     const double rate=dot(b.omega()-a.omega(),n);
-    double lower=(h.stop.minimum-r.angle)/dt,upper=(h.stop.maximum-r.angle)/dt;
-    if(lower>0)lower=std::min(lower,h.stop.maxCorrectionRate);
-    if(upper<0)upper=std::max(upper,-h.stop.maxCorrectionRate);
+    double lower{},upper{};
+    if(!hingeStopInterval(h.stop,r.angle,dt,lower,upper))return false;
     r.stopResidual=std::max({0.,lower-rate,rate-upper});
     return std::isfinite(r.gap)&&std::isfinite(r.linearResidual)&&std::isfinite(r.tilt)&&
            std::isfinite(r.alignmentResidual)&&std::isfinite(r.angle)&&std::isfinite(r.stopResidual);
