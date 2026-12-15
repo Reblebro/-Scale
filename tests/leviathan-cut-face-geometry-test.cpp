@@ -40,6 +40,11 @@ static void flatAnalytic(){
     const WetFootprint wet{-3,3,-3,3,0};
     LocalWater water(1.,{-2,-2.5,-2});
     std::cout<<"FLAT_ANALYTIC"<<std::endl;
+    const Box probe{{-.5,-1.,-.5},{.5,0.,.5}};
+    const auto complete=measureWetBox(world,wet,probe);
+    const auto volumeOnly=measureWetBoxVolume(world,wet,probe);
+    assert(complete.valid&&volumeOnly.valid);eq(complete.volume,volumeOnly.volume);
+    for(double face:volumeOnly.face)eq(face,0.);
     const auto g=measureCutFaceGeometry(world,wet,water);
     assert(g.valid&&g.matches(world,wet,water,{}));
     const int full=LocalWater::index(1,1,1),surface=LocalWater::index(1,2,1);
