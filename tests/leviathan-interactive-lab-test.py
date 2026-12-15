@@ -58,3 +58,16 @@ assert passengers(release)[-1][0]==0 and snapshots(release)[-1][:3]==("63","0","
 assert float(re.findall(r"human=([\d.e+-]+)",snapshots(release)[-1][6])[0])>0,release
 print("PASS interactive attach, shared powered ride, release, and remote rejection")
 print(ride)
+
+# The canonical bed mode is user-visible in the executable, rather than
+# only in a standalone C++ witness. It must actually record an impulse.
+bed = run(["bed", "pilot 0.3 0 0 0 0 0", "fish 0.6 0", "run 1"])
+rows = re.findall(r"BED enabled=(\d+) impulses=(\d+) penetration_m=([\d.e+-]+) anchor_Ns=([\d.e+-]+)", bed)
+assert rows and rows[-1][0] == "1" and int(rows[-1][1]) > 0 and float(rows[-1][3]) > 0, bed
+assert int(snapshots(bed)[-1][0]) >= 1, bed
+assert float(rows[-1][2]) <= 1e-8, bed
+# Reset restores normal tank behavior and removes the terrain mode.
+after_bed = run(["bed", "run 1", "reset"] + active_commands)
+assert snapshots(after_bed)[-1] == b, after_bed
+print("PASS interactive canonical hull bed contact and reset isolation")
+print(bed)
