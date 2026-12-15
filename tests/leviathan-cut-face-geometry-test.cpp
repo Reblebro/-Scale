@@ -238,6 +238,10 @@ static void waterlineBlockEndpoints(){
     assert(built.build(id,1,{20,0,20}));
     const Box block=built.blockBox(x,z);
     assert(block.hi.y>block.lo.y);
+    assert(wetmeasure::waterlineOccludesBlock(
+        std::nextafter(block.lo.y,std::numeric_limits<double>::infinity()),block.lo.y,block.hi.y));
+    assert(!wetmeasure::waterlineOccludesBlock(
+        std::nextafter(block.hi.y,std::numeric_limits<double>::infinity()),block.lo.y,block.hi.y));
     // The free surface is always the top of the sampled vertical cell.
     // Area and first moments are summed across the four half-metre cells.
     const auto measure=[&](const LabWorld& candidate,double surface){
