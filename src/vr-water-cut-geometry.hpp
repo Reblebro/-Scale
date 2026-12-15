@@ -22,7 +22,7 @@ inline Polygon clip(Polygon in,Distance distance){
     Vec a=in.p[in.n-1];double da=distance(a);
     for(unsigned i=0;i<in.n;++i){
         const Vec b=in.p[i];const double db=distance(b);
-        if((da>=0)!=(db>=0)){
+        if((da<0&&db>0)||(da>0&&db<0)){
             const double t=da/(da-db);
             out.p[out.n++]=a+(b-a)*t;
         }
@@ -128,14 +128,16 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
     const double lx=std::max(cell.lo.x,wet.minX),hx=std::min(cell.hi.x,wet.maxX);
     const double lz=std::max(cell.lo.z,wet.minZ),hz=std::min(cell.hi.z,wet.maxZ);
     const double ly=cell.lo.y,hy=std::min(cell.hi.y,wet.surface);
-    if(hx<=lx||hz<=lz||hy<=ly){out.valid=true;return out;}
+    // Even a zero-volume neighbor has the same geometric trace on a
+    // shared footprint/surface boundary. BC ownership is separate.
+    if(hx>lx&&hz>lz){
     const int x0=int(std::floor(lx))+TerrainRadius,x1=int(std::ceil(hx))+TerrainRadius-1;
     const int z0=int(std::floor(lz))+TerrainRadius,z1=int(std::ceil(hz))+TerrainRadius-1;
     for(int z=z0;z<=z1;++z)for(int x=x0;x<=x1;++x){
         const auto roof=world.roof(x,z);if(!roofValid(roof))return {};
         const double a=std::max(lx,roof.x0),b=std::min(hx,roof.x0+1);
         const double c=std::max(lz,roof.z0),d=std::min(hz,roof.z0+1);
-        out.volume+=roofVolume(roof,a,b,c,d,ly,hy);
+        if(hy>ly)out.volume+=roofVolume(roof,a,b,c,d,ly,hy);
         for(int side=0;side<2;++side){
             const double y=side?cell.hi.y:cell.lo.y;
             if(y<=wet.surface)out.face[2+side]+=roofArea(roof,a,b,c,d,y);
@@ -147,9 +149,12 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
             out.volume-=area*overlap(ly,hy,box.lo.y,box.hi.y);
             for(int side=0;side<2;++side){
                 const double y=side?cell.hi.y:cell.lo.y;
-                if(y<=wet.surface&&within(y,box.lo.y,box.hi.y))out.face[2+side]-=area;
+                if(y<=wet.surface&&within(y,box.lo.y,box.hi.y)&&area>0)
+                    out.face[2+side]-=roofArea(roof,std::max(a,box.lo.x),std::min(b,box.hi.x),
+                        std::max(c,box.lo.z),std::min(d,box.hi.z),y);
             }
         }
+    }
     }
     for(int axis:{0,2})for(int side=0;side<2;++side){
         const double at=side?cell.hi[axis]:cell.lo[axis];
