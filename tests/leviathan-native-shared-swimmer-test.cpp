@@ -6,8 +6,8 @@
 using namespace leviathan;
 using namespace scalevr;
 static TrackedPalms palms(double z){
-    return {TrackedPalm{{-.30,.10,z},{0,0,1},{-.30,.10,z}},
-            TrackedPalm{{.30,.10,z},{0,0,1},{.30,.10,z}}};
+    return {TrackedPalm{{-.30,.05,z},{0,0,1},{-.30,.05,z}},
+            TrackedPalm{{.30,.05,z},{0,0,1},{.30,.05,z}}};
 }
 static std::optional<double> noFloor(Vec){return {};}
 int main(){
@@ -21,7 +21,7 @@ int main(){
     Vec center{};bool found=false;double best=std::numeric_limits<double>::infinity();
     for(double z=-9.5;z<=-2.5;z+=.25)for(double x=-3.5;x<=3.5;x+=.25){
         const auto bed=world.height({x,0,z});if(!bed)continue;
-        Vec candidate{x,*bed+.80,z};
+        Vec candidate{x,*bed+.82,z};
         if(!area.immersed(candidate,false)||!canonicalWaterColumn(world,candidate,area.surface)||contact(candidate))continue;
         const double score=x*x+(z+6.)*(z+6.);
         if(score<best){best=score;center=candidate;found=true;}
