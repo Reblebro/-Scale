@@ -165,40 +165,59 @@ int main(){
         std::cout<<"SEEDED_HULL fit=0 wet_cells="<<seededGeometry.count(Kind::Wet)
             <<" reason=no full-size OBB placement with eight free motor stencils"<<std::endl;
     }
-    // Try a denser .5 m field in the same canonical pool. This preserves
-    // the full hull dimensions; only the field origin/resolution changes.
+    // Try several .5 m field placements over the same unmodified seeded
+    // pool. A candidate must have a closed stationary mask, a full-size OBB
+    // placement band, and eight individually sampleable motor stencils.
     LocalWater denser(.5,{-3.,-4.5,-9.});
-    const auto denserGeometry=classifyWaterCells(seeded,pool,denser,worldOffset);
-    assert(denserGeometry.valid);
-    const auto denserMask=maskOf(denserGeometry);
-    SolidWater denserDomain;
-    bool denserDomainReady=denserDomain.setStationaryMask(denserMask);
-    bool denserFit=false;Vec denserPosition{};
-    if(denserDomainReady){
-        for(double z=pool.minZ+1.8;z<=pool.maxZ-1.8&&!denserFit;z+=.25)
-            for(double x=pool.minX+1.25;x<=pool.maxX-1.25&&!denserFit;x+=.25){
-                const auto band=wetPlacementBand(seeded,pool,{x,0,z},hullOffsets,.02);
-                if(!band.available)continue;
-                PilotedSub candidate;
-                candidate.rigid.body.position=seededArea.local({x,(band.minY+band.maxY)*.5,z});
-                bool allMotors=true;
-                for(Vec offset:motorOffsets)allMotors=allMotors&&
-                    bool(FaceCoupling::sample(denser,candidate.rigid.body.position+offset,denserMask));
-                if(allMotors){denserFit=true;denserPosition=candidate.rigid.body.position;}
+    FaceMask denserMask{};SolidWater denserDomain;
+    bool denserFit=false,denserDomainReady=false;Vec denserPosition{};
+    unsigned denserWet=0,domainsTested=0;
+    for(double z0:{-10.5,-10.,-9.5,-9.,-8.5,-8.}){
+        for(double x0:{-4.5,-4.,-3.5}){
+            for(double y0:{-5.5,-5.,-4.5,-4.}){
+                if(denserFit)break;
+                ++domainsTested;
+                LocalWater candidateField(.5,{x0,y0,z0});
+                const auto geometry=classifyWaterCells(seeded,pool,candidateField,worldOffset);
+                if(!geometry.valid)continue;
+                denserWet=std::max(denserWet,geometry.count(Kind::Wet));
+                const auto candidateMask=maskOf(geometry);
+                SolidWater candidateDomain;
+                if(!candidateDomain.setStationaryMask(candidateMask))continue;
+                const double xLo=std::max(pool.minX+hullHalf.x,x0+hullHalf.x+.5);
+                const double xHi=std::min(pool.maxX-hullHalf.x,x0+6.-hullHalf.x-.5);
+                const double zLo=std::max(pool.minZ+hullHalf.z,z0+hullHalf.z+.5);
+                const double zHi=std::min(pool.maxZ-hullHalf.z,z0+6.-hullHalf.z-.5);
+                for(double z=zLo;z<=zHi&&!denserFit;z+=.5)
+                    for(double x=xLo;x<=xHi&&!denserFit;x+=.5){
+                        const auto band=wetPlacementBand(seeded,pool,{x,0,z},hullOffsets,.02);
+                        if(!band.available)continue;
+                        PilotedSub candidate;
+                        candidate.rigid.body.position=seededArea.local({x,(band.minY+band.maxY)*.5,z});
+                        bool allMotors=true;
+                        for(Vec offset:motorOffsets)allMotors=allMotors&&
+                            bool(FaceCoupling::sample(candidateField,candidate.rigid.body.position+offset,candidateMask));
+                        if(allMotors){
+                            denserFit=true;denserPosition=candidate.rigid.body.position;
+                            denser=candidateField;denserMask=candidateMask;
+                            denserDomain=candidateDomain;denserDomainReady=true;
+                        }
+                    }
             }
+        }
     }
     if(denserFit){
         PilotedSub denserHull;denserHull.rigid.body.position=denserPosition;
-        auto denserField=denser;FaceHullLoadsReport denserLoads;
-        assert(applyFaceHullLoads(denserHull,denserField,denserMask,command,denserLoads));
-        const auto pressure=advanceStationaryWater(denserDomain,denserField,Step,.04,256,192,16,1e-8);
+        FaceHullLoadsReport denserLoads;
+        assert(applyFaceHullLoads(denserHull,denser,denserMask,command,denserLoads));
+        const auto pressure=advanceStationaryWater(denserDomain,denser,Step,.04,256,192,16,1e-8);
         assert(pressure.accepted&&pressure.final.projection.after<=1e-8);
         std::cout<<"SEEDED_HULL_HALF fit=1 motors="<<denserLoads.actuator.wetThrusters
-            <<" wet_cells="<<denserGeometry.count(Kind::Wet)
+            <<" wet_cells="<<denserWet<<" domains="<<domainsTested
             <<" divergence="<<pressure.final.projection.after<<std::endl;
     }else{
-        std::cout<<"SEEDED_HULL_HALF fit=0 wet_cells="<<denserGeometry.count(Kind::Wet)
-            <<" domain_ready="<<denserDomainReady<<std::endl;
+        std::cout<<"SEEDED_HULL_HALF fit=0 max_wet_cells="<<denserWet
+            <<" domains="<<domainsTested<<" domain_ready="<<denserDomainReady<<std::endl;
     }
     std::cout<<"PASS W05 hull thrusters/passive drag on W10 face coupling, W10 pressure/transport, external-load ledger and fail-closed masked stencil\n";
 }
