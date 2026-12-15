@@ -80,6 +80,7 @@ static void nativeFrame(){
                 const Vec palmLocal=swimmer.water.origin+Vec{x+.5,y+.5,z+.5}*swimmer.water.cellSize;
                 if(!FaceCoupling::sample(swimmer.water,palmLocal,swimmer.nativeWetPalm.mask()))continue;
                 const Vec centerLocal=palmLocal-control[0]->offset;
+                if(!FaceCoupling::sample(swimmer.water,centerLocal,swimmer.nativeWetPalm.mask()))continue;
                 const Vec candidate=area.world(centerLocal);
                 if(!area.inside(candidate)||!area.immersed(candidate,false)||contact(candidate))continue;
                 if(!swimmer.nativeWetPalm.admitSweep(world,candidate+control[0]->offset,
