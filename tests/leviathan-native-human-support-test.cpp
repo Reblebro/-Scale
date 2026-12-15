@@ -3,10 +3,6 @@
 #include <iomanip>
 #include <iostream>
 using namespace leviathan;
-static TrackedPalms hands(){
-    return {TrackedPalm{{-.30,.25,-.25},{0,0,1},{-.30,.25,-.25}},
-            TrackedPalm{{.30,.25,-.25},{0,0,1},{.30,.25,-.25}}};
-}
 int main(){
     std::cout<<std::setprecision(12)<<std::unitbuf;
     scalevr::LabWorld world(true);WaterArea area(world);TrackedSwimmer swimmer;
