@@ -1,0 +1,45 @@
+# W05 masked staggered-face hull loads
+
+## Contract
+
+`applyFaceHullLoads` is a force-stage adapter for the existing `PilotedSub`.
+It preserves the eight motor locations, six-axis control mixing, per-motor
+power allocation, six passive-drag stations, buoyancy and hydrostatics. The
+only changed interface is fluid exchange: every thrust and drag impulse uses
+W10's `FaceCoupling::point` over W10's outgoing-face `FaceMask`.
+
+Inputs and outputs use SI units. The hull and water field are staged together;
+a missing submerged motor/drag stencil or any invalid exchange rejects the
+whole force phase without publishing earlier motor changes. No body pose,
+clock, pressure, transport, occupancy mask, remap, rendering or scheduler is
+owned here.
+
+## Accounting
+
+- `actuator`: impulse, torque impulse and positive work from the eight
+  commanded motors.
+- `passiveImpulse`, `passiveTorqueImpulse`, `passiveDissipation`: six
+  distributed passive-drag stations. They use zero positive-work budget.
+- `externalImpulse`, `externalAngularImpulse`: gravity/buoyancy contribution
+  from the inherited hydrostatic model, explicitly separated from fluid
+  exchange so the caller can close the body + free-face momentum ledger.
+- `accepted`: both the hull and every touched outgoing-face component were
+  committed. The caller still owns the outer force + pressure + transport +
+  body-advance transaction.
+
+The test composes the adapter with W10's `SolidWater::setStationaryMask` and
+`advanceStationaryWater`, which themselves reuse W07's masked transport.
+Constrained face slots remain exactly zero. The synthetic 400-cell flat
+canonical-water fixture verifies a full eight-motor force stage, measured
+energy exchange, linear/angular momentum balance, pressure/transport
+acceptance, passive drag dissipation and all-or-nothing masked-stencil refusal.
+
+## Explicit limitations
+
+This is a bounded sealed reference domain, not an open ocean, cut-cell or
+free-surface solver. It does not claim the current seeded pool contains a
+large enough admitted region for the full hull proxy. It does not certify
+dynamic terrain remapping, physical hull displacement, native Quest adoption,
+passenger/joint contact or measured vessel hydrodynamics. Never combine this
+adapter with the legacy collocated `PilotedSub::applyForces` on the same field;
+select one fluid representation per tick.
