@@ -1,5 +1,4 @@
 #include "../src/leviathan-quest-swim.hpp"
-#include "../src/leviathan-cut-face-geometry.hpp"
 #include "../src/leviathan-swim-terrain.hpp"
 #include <cassert>
 #include <iomanip>
@@ -141,16 +140,13 @@ static void seededPool(){
         <<" free_faces="<<g.freeFacesX<<","<<g.freeFacesY<<","<<g.freeFacesZ
         <<" samples="<<g.samplePoints<<" volume_m3="<<g.admittedVolume<<"\n";
     assert(g.status==NativeWetPalmField::Status::MaskMismatch&&!wholeCell.ready());
-    const auto cut=measureCutFaceGeometry(world,footprint(area),refined,offset);
-    assert(cut.valid);
-    unsigned cutSamples=0;
-    for(double y=-4.5;y<0.;y+=.125)for(double z=-9.75;z<-2.;z+=.25)for(double x=-4.25;x<4.;x+=.25){
-        const auto sample=FaceCoupling::sample(refined,{x,y,z},FaceMask{});
-        if(sample&&cut.inverseMass(*sample))++cutSamples;
-    }
-    assert(cutSamples>0);
-    std::cout<<"SEEDED_CUT_FACE stencils="<<cutSamples
-             <<" whole_cell_open_faces=0 native_admission=FAIL_CLOSED\\n";
+    // W02's independent cut-face witness has valid partial-cell stencils,
+    // but this W08 whole-cell pressure domain cannot consume those faces.
+    // Keep native palm admission closed until W07/W10 partial-cell coupling
+    // is integrated; do not substitute an unmasked or collocated impulse.
+    assert(g.partial>0&&g.samplePoints==0&&g.freeFacesX==0&&
+           g.freeFacesY==0&&g.freeFacesZ==0);
+    std::cout<<"SEEDED_CUT_FACE whole_cell_open_faces=0 native_admission=FAIL_CLOSED\\n";
     assert(!wholeCell.admitSweep(world,{0,area.surface-.5,-6},{0,area.surface-.5,-6},refined));
 }
 int main(){
