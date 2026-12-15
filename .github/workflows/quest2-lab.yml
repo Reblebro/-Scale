@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water, leviathan/w04-native-quest-autonomy, physics/nexus-native-human-fish-convergence]
+    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water, leviathan/w04-native-quest-autonomy, physics/nexus-native-human-fish-convergence, clock/native-frame-cadence-rollback]
   workflow_dispatch:
 permissions:
   contents: read
@@ -199,6 +199,13 @@ jobs:
           /tmp/native-autonomy-rollback
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-autonomy-rollback-test.cpp -o /tmp/native-autonomy-rollback-san
           /tmp/native-autonomy-rollback-san
+      - name: Native Quest clock cadence and partial-batch rollback
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-clock-transaction-test.cpp -o /tmp/native-clock-transaction
+          /tmp/native-clock-transaction
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-clock-transaction-test.cpp -o /tmp/native-clock-transaction-san
+          /tmp/native-clock-transaction-san
       - name: Shared human, animal and hull transaction plus solid pressure and water interest
         run: |
           set -euo pipefail
