@@ -1,4 +1,5 @@
 #include "../src/leviathan-native-section-stencil-audit.hpp"
+#include "../src/leviathan-cut-face-geometry-w06-reference.hpp"
 #include <cassert>
 #include <iomanip>
 #include <iostream>
@@ -7,6 +8,23 @@ using namespace scalevr;
 static TrackedPalms swimPalms(){
     return {TrackedPalm{{-.35,0,0},{0,0,1},{-.35,0,0}},
             TrackedPalm{{.35,0,0},{0,0,1},{.35,0,0}}};
+}
+static unsigned cutUnsupportedSections(const RigidSwimBody& body,const LocalWater& water,
+    const WaterArea& area,const scalevr::LabWorld& world,const CutFaceGeometry& cut,
+    const FaceMask& mask,unsigned& wet,unsigned& supported){
+    wet=0;supported=0;unsigned unsupported=0;
+    for(const auto section:HumanVolume){
+        const Vec p=body.body.position+scalevr::rotate(body.orientation,{0,section.y,0});
+        if(!area.inside(p))continue;
+        const double displaced=section.fraction*
+            canonicalSectionWet(world,area.world(p),section.radius,area.surface);
+        if(displaced<=1e-8)continue;
+        ++wet;
+        const auto sample=sampleFaces(water,mask,p);
+        if(sample&&cut.inverseMass(*sample))++supported;
+        else ++unsupported;
+    }
+    return unsupported;
 }
 static Orientation horizontalOrientation(){
     const double q=std::sqrt(.5);
@@ -29,10 +47,15 @@ int main(){
     const std::array<Vec,2> rest{};
     const auto support=inspectNativeHumanSectionStencils(
         actual.swimmer.rigid,actual.water,area,world,actual.sharedDomain.excluded());
+    const WetFootprint footprint{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
+    const auto cut=measureCutFaceGeometry(world,footprint,actual.water,{0,area.surface,0});
+    assert(cut.valid&&cut.matches(world,footprint,actual.water,{0,area.surface,0}));
+    const auto cutMask=cut.zeroVolumeCells();
     assert(support.wetSections==5&&support.supportedSections==5&&support.unsupportedSections==0);
     for(size_t i=0;i<2;++i)
         assert(FaceCoupling::sample(actual.water,start+hands[i]->offset,actual.sharedDomain.excluded()));
     unsigned ticks=0,firstUnsupportedTick=0,firstControlUnsupportedTick=0;
+    unsigned cutUnsupportedSamples=0,cutFirstUnsupportedTick=0;
     double supportedTravelAt60=0.,controlTravelAt60=0.;
     for(int i=0;i<120;++i){
         const auto unsupportedBefore=actual.sharedUnsupportedBodySamples;
@@ -44,6 +67,11 @@ int main(){
             firstUnsupportedTick=ticks;
         if(!firstControlUnsupportedTick&&control.sharedUnsupportedBodySamples>controlUnsupportedBefore)
             firstControlUnsupportedTick=ticks;
+        unsigned wetSections=0,supportedSections=0;
+        const unsigned cutMissing=cutUnsupportedSections(actual.swimmer.rigid,actual.water,area,world,
+                                                          cut,cutMask,wetSections,supportedSections);
+        cutUnsupportedSamples+=cutMissing;
+        if(!cutFirstUnsupportedTick&&cutMissing)cutFirstUnsupportedTick=ticks;
         if(ticks==60){
             supportedTravelAt60=actual.swimmer.rigid.body.position.z-start.z;
             controlTravelAt60=control.swimmer.rigid.body.position.z-start.z;
@@ -65,6 +93,8 @@ int main(){
         <<" palm_unsupported_samples="<<actual.sharedUnsupportedPalmSamples
         <<" control_first_unsupported_tick="<<firstControlUnsupportedTick
         <<" control_unsupported_samples="<<control.sharedUnsupportedBodySamples
+        <<" cut_first_unsupported_tick="<<cutFirstUnsupportedTick
+        <<" cut_unsupported_section_samples="<<cutUnsupportedSamples
         <<" actual_orientation="<<actual.swimmer.rigid.orientation.x<<","
         <<actual.swimmer.rigid.orientation.y<<","<<actual.swimmer.rigid.orientation.z
         <<","<<actual.swimmer.rigid.orientation.w
