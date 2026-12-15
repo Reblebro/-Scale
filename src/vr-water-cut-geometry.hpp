@@ -345,6 +345,7 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
                block.lo.z<=cell.lo.z&&block.hi.z>=cell.hi.z)fullyOccluded=true;
         }
     }
+    if(fullyOccluded){out.valid=true;return out;}
     for(int z=z0;z<=z1;++z)for(int x=x0;x<=x1;++x){
         const auto roof=world.roof(x,z);if(!roofValid(roof))return {};
         const double a=std::max(lx,roof.x0),b=std::min(hx,roof.x0+1);
