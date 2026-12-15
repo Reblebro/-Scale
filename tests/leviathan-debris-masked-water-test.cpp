@@ -50,7 +50,7 @@ int main(){
 
     // The COM is centered in a fully admitted water cell, while the rotated
     // one-metre fragment crosses the horizontal free surface.
-    LocalWater water(.4,{-1.4,-2.05,-1.9});
+    LocalWater water(.2,{-1.7,-2.01,-2.2});
     CanonicalWetDomain domain;
     const auto initialized=domain.initialize(world,wet,water);
     require(initialized.status==CanonicalWetDomain::Status::Accepted,
@@ -58,7 +58,7 @@ int main(){
     const auto& solid=domain.excluded();
 
     Fragment fragment=makeFragment(Stone);
-    fragment.rigid.body.position={0.,-.65,-.5};
+    fragment.rigid.body.position={0.,-.31,-.5};
     fragment.rigid.orientation={0.,0.,std::sin(Pi/8.),std::cos(Pi/8.)};
     const auto support=FaceCoupling::sample(water,fragment.rigid.body.position,solid);
     require(support.has_value(),"partial-wet fragment COM has a complete admitted face stencil");
@@ -81,7 +81,7 @@ int main(){
 
     const auto report=applyMaskedDebrisWaterLoads(fragment,water,domain,world,wet);
     require(report.accepted,"partial-wet terrain-masked debris load accepted");
-    require(report.wetVolume>0.&&report.wetVolume<1.,"fragment is genuinely partially immersed");
+    require(report.wetVolume>0.&&report.wetVolume<.9,"fragment is genuinely partially immersed");
     require(report.projectedArea>0.&&report.wettedSolidArea>0.&&report.waterplaneArea>0.,
             "exact clipped wet geometry reports projection, solid area and free-surface cap");
     require(report.dragImpulse.x>0.,"passive current accelerates the fragment downstream");
