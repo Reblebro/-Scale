@@ -69,6 +69,57 @@ static void thinDualVolumeCentroid(){
         <<" centroid="<<actual.x<<","<<actual.y<<","<<actual.z
         <<" face_open=1 positive_mass=1"<<std::endl;
 }
+static void roundoffGhostDiagnostic(){
+    std::cout<<"LEDGER_ROUNDOFF_GHOST"<<std::endl;
+    LabWorld world(true);
+    double surface=-1e30;
+    for(int z=-10;z<=-2;++z)for(int x=-4;x<=4;++x)
+        surface=std::max(surface,world.base[(z+TerrainRadius)*GridStride+x+TerrainRadius]);
+    surface+=1.35;
+    const WetFootprint wet{-4,4,-10,-2,surface};
+    LocalWater water(1.5,{-9,-15,-15});
+    const Vec offset{0,surface,0};
+    const Vec origin=water.origin+offset;
+    constexpr int axis=2,id=411;
+    const int x=id%LocalWater::Side;
+    const int y=(id/LocalWater::Side)%LocalWater::Side;
+    const int z=id/(LocalWater::Side*LocalWater::Side);
+    const double h=water.cellSize,h3=h*h*h;
+    const Vec half{h*.5,h*.5,h*.5};
+    Vec face=origin+Vec{double(x)+.5,double(y)+.5,double(z)+.5}*h;
+    face[axis]+=.5*h;
+    const Vec lo=face-half,hi=face+half;
+    Vec leftHi=hi,rightLo=lo;
+    leftHi[axis]=face[axis];rightLo[axis]=face[axis];
+    const auto left=measureWetBox(world,wet,{lo,leftHi},true,true,false,true);
+    const auto right=measureWetBox(world,wet,{rightLo,hi},true,true,false,true);
+    const auto whole=measureWetBox(world,wet,{lo,hi},true,true,false,true);
+    assert(left.valid&&right.valid&&whole.valid);
+    const double volume=left.volume+right.volume;
+    const Vec moment=left.volumeMoment+right.volumeMoment;
+    assert(volume>0.&&std::abs(volume-whole.volume)<1e-14);
+    const Vec centroid=moment*(1./volume);
+    const double roundoffTolerance=64.*std::numeric_limits<double>::epsilon()*h3;
+    assert(volume<roundoffTolerance);
+    assert(centroid.y<lo.y-1e-3||centroid.y>hi.y+1e-3||
+           centroid.x<lo.x-1e-3||centroid.x>hi.x+1e-3||
+           centroid.z<lo.z-1e-3||centroid.z>hi.z+1e-3);
+    const auto geometry=measureCutFaceGeometry(world,wet,water,offset);
+    if(geometry.valid){
+        assert(geometry.dualVolume[axis][id]==0.);
+        assert(geometry.dualMass[axis][id]==0.);
+        assert(!geometry.faceOpen(axis,id));
+        eqVec(geometry.dualVolumeCentroid[axis][id],{},0.);
+    }
+    std::cout<<"LEDGER_ROUNDOFF_GHOST axis="<<axis<<" id="<<id
+        <<" half_volume_left="<<left.volume<<" half_volume_right="<<right.volume
+        <<" whole_volume_m3="<<whole.volume
+        <<" roundoff_bound_m3="<<roundoffTolerance
+        <<" raw_centroid="<<centroid.x<<","<<centroid.y<<","<<centroid.z
+        <<" box_y="<<lo.y<<","<<hi.y
+        <<" geometry_valid="<<(geometry.valid?1:0)
+        <<" normalized_inactive="<<(geometry.valid?1:0)<<std::endl;
+}
 static void generatedWholeDualAudit(){
     std::cout<<"LEDGER_GENERATED_DUAL_GEOMETRY"<<std::endl;
     LabWorld world(true);
@@ -356,5 +407,6 @@ int main(){
     std::cout<<std::setprecision(12)<<std::unitbuf;
     generatedWholeDualAudit();
     thinDualVolumeCentroid();
-    std::cout<<"PASS independent generated LabWorld six-patch, first-moment, reciprocal, aperture and positive-sliver audit"<<std::endl;
+    roundoffGhostDiagnostic();
+    std::cout<<"PASS independent generated LabWorld six-patch, first-moment, reciprocal, aperture, positive-sliver and roundoff-ghost audit"<<std::endl;
 }
