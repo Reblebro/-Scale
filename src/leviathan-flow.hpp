@@ -86,6 +86,7 @@ struct WaterFlow {
                 outgoing+=std::max(0.,old[i][a])+std::max(0.,-old[neighbor(i,a,-1)][a]);
             if(outgoing*ratio>.8)return false;
         }
+        if(std::all_of(old.begin(),old.end(),[&](Vec v){return v==old[0];}))return true;
         auto next=old;
         for(int i=0;i<N;++i)for(int a=0;a<3;++a){
             int j=neighbor(i,a,1);
@@ -101,10 +102,13 @@ struct WaterFlow {
         if(!valid(water)||!std::isfinite(dt)||dt<=0||dt>Step||
            !std::isfinite(viscosity)||viscosity<0||viscosity>1./6.)return false;
         auto candidate=water;
-        if(!project(candidate).accepted||!transport(candidate,dt))return false;
-        candidate.diffuse(viscosity);
-        if(!project(candidate).accepted)return false;
-        water.velocity=candidate.velocity;return true;
+        WaterFlow trial;
+        if(!trial.project(candidate).accepted||!trial.transport(candidate,dt))return false;
+        // Periodic diffusion uses the same boundary topology as projection.
+        const auto old=candidate.velocity;
+        for(int i=0;i<N;++i)for(int a=0;a<3;++a){int j=neighbor(i,a,1);Vec delta=(old[j]-old[i])*viscosity;candidate.velocity[i]+=delta;candidate.velocity[j]+=delta*(-1.);}
+        if(!trial.project(candidate).accepted)return false;
+        water.velocity=candidate.velocity;pressureImpulse=trial.pressureImpulse;return true;
     }
 };
 }
