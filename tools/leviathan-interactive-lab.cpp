@@ -17,9 +17,21 @@ static void show(const LivingWaterScene& s){
     };
     std::cout<<std::setprecision(12)<<"STATE ticks="<<s.clock.ticks()
              <<" discarded="<<s.clock.discardedTicks()<<" rejected="<<s.rejected<<"\n";
-    actor("human",s.human.rigid);actor("fish",s.animal.rigid);actor("hull",s.hull.rigid);
+    actor("human",s.human.rigid);
+    if(s.dynamicAnimal){
+        const auto& d=*s.dynamicAnimal;auto center=d.torso;
+        center.body.position=d.center();center.body.velocity=d.momentum()/d.species.mass;
+        actor("fish",center);
+    }else actor("fish",s.animal.rigid);
+    actor("hull",s.hull.rigid);
     std::cout<<"LAST work_J human="<<s.last.humanWork<<" fish="<<s.last.animalWork
              <<" hull="<<s.last.pilotWork<<" divergence="<<s.last.divergence<<"\n";
+    if(s.dynamicAnimal){
+        const auto& d=*s.dynamicAnimal;
+        actor("torso",d.torso);actor("tail",d.tail);
+        std::cout<<"ARTICULATION angle_rad="<<d.jointAngle()<<" rate_rad_s="<<d.jointRate()
+                 <<" gap_m="<<d.anchorGap()<<" correction_J="<<s.last.articulatedAnimal.constraintGain<<"\n";
+    }
 }
 static bool end(std::istringstream& in){in>>std::ws;return in.eof();}
 static bool bounded(double x,double lo,double hi){return std::isfinite(x)&&x>=lo&&x<=hi;}
@@ -27,6 +39,7 @@ static void help(){
     std::cout<<"Commands: swim <signed m/s -3.5..3.5>, fish <effort 0..1> <bend -1..1>,\n"
              <<"pilot <surge> <sway> <heave> <pitch> <yaw> <roll> (each -1..1),\n"
              <<"run <1..80> (each interval 25ms), status, coast, reset, help, quit.\n"
+             <<"animal dynamic|point (before the first tick; reset to switch later).\n"
              <<"Controls latch until changed. Simulation advances only with run.\n"
              <<"Human strokes are synthetic inputs, not VR tracking.\n";
 }
@@ -50,7 +63,12 @@ int main(){
         if(cmd=="status"&&end(in)){show(s);continue;}
         if(cmd=="reset"&&end(in)){initialize();show(s);continue;}
         if(cmd=="coast"&&end(in)){input.sweep={};input.animal={};input.pilot={};std::cout<<"OK coast\n";continue;}
-        if(cmd=="swim"){
+        if(cmd=="animal"){
+            std::string mode;
+            if(in>>mode&&end(in)&&(mode=="dynamic"||mode=="point")&&s.selectDynamicAnimal(mode=="dynamic")){
+                std::cout<<"OK animal "<<mode<<"\n";show(s);continue;
+            }
+        }else if(cmd=="swim"){
             double x;
             if(in>>x&&end(in)&&bounded(x,-3.5,3.5)){
                 input.sweep={Vec{0,0,x},Vec{0,0,x}};std::cout<<"OK swim\n";continue;

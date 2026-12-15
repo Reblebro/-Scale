@@ -1,6 +1,7 @@
 #pragma once
 #include "leviathan-quest-swim.hpp"
 #include "leviathan-point-tail.hpp"
+#include "leviathan-dynamic-tail.hpp"
 #include "leviathan-piloted-sub.hpp"
 #include "leviathan-flow.hpp"
 #include "leviathan-rotating-plane.hpp"
@@ -24,6 +25,7 @@ struct LivingWaterHullContact {
 struct LivingWaterReport {
     double humanWork{},animalWork{},pilotWork{},divergence{};
     RotatingPlaneReport hullContact{};
+    DynamicTailReport articulatedAnimal{};
 };
 // Integrated actuator work is counted once per accepted physics tick, not
 // once per presentation frame. It is not a closed-system energy ledger.
@@ -42,6 +44,8 @@ public:
     WaterFlow flow;
     Swim3D human;
     PointTail animal{ReefFish,{0,-1.3,-6.6}};
+    // Explicit reference-tank mode, never switch a moving actor by teleport.
+    std::optional<DynamicTail> dynamicAnimal;
     PilotedSub hull;
     OceanClock clock;
     LivingWaterReport last{};
@@ -54,8 +58,15 @@ public:
         // Receiver behind the tail, not ahead of the direction of deposited momentum.
         hull.rigid.body.position={0,-1.4,-4};
     }
+    bool selectDynamicAnimal(bool enabled){
+        if(clock.ticks()!=0||ledger.committed!=0)return false;
+        if(enabled)dynamicAnimal.emplace(animal.species,animal.rigid.body.position);
+        else dynamicAnimal.reset();
+        return true;
+    }
     Vec momentum()const{
-        return water.momentum()+human.rigid.body.momentum()+animal.rigid.body.momentum()+hull.rigid.body.momentum();
+        return water.momentum()+human.rigid.body.momentum()+
+            (dynamicAnimal?dynamicAnimal->momentum():animal.rigid.body.momentum())+hull.rigid.body.momentum();
     }
 private:
     // All trial states, including pressure and actuator state, publish
@@ -68,13 +79,39 @@ private:
             return LivingWaterReject::State;
         if(!std::isfinite(input.animal.effort)||!std::isfinite(input.animal.bend)||
            !PilotedSub::validInput(input.pilot))return LivingWaterReject::Input;
-        auto w=water;auto f=flow;auto h=human;auto a=animal;auto s=hull;
+        auto w=water;auto f=flow;auto h=human;auto a=animal;auto s=hull;auto articulated=dynamicAnimal;
         LivingWaterReport report;
         double wet{};
         if(!trackedPhysicalTick(h,w,area,input.hands,input.sweep,report.humanWork,wet))return LivingWaterReject::Human;
-        const auto tail=a.step(w,input.animal,Step);
+        if(articulated){
+            // Same collocated field exchange as the other reference actors.
+            // Validate both segments' conservative ellipsoid envelopes,
+            // including the distal fin, before and after the trial tick.
+            auto supported=[&](){
+                auto check=[&](const RigidSwimBody& b,double len){
+                    const double major=len*.5;
+                    const double radius=std::max(major,std::sqrt(3*b.body.volume/(4*Pi*major)));
+                    if(!std::isfinite(radius)||radius<=0)return false;
+                    for(unsigned corner=0;corner<8;++corner){
+                        const Vec q=b.body.position+Vec{(corner&1)?radius:-radius,(corner&2)?radius:-radius,(corner&4)?radius:-radius};
+                        if(!area.inside(q)||!w.sample(q))return false;
+                    }
+                    return true;
+                };
+                return check(articulated->torso,articulated->species.length-articulated->tailLength)&&
+                    check(articulated->tail,articulated->tailLength);
+            };
+            if(!supported())return LivingWaterReject::Domain;
+            report.articulatedAnimal=articulated->step(w,input.animal,Step);
+            if(!report.articulatedAnimal.accepted)return LivingWaterReject::Animal;
+            if(!supported())return LivingWaterReject::Domain;
+            report.animalWork=report.articulatedAnimal.motorWork+report.articulatedAnimal.thrustWork;
+        }else{
+            const auto tail=a.step(w,input.animal,Step);
+            if(!tail.advanced)return LivingWaterReject::Animal;
+            report.animalWork=tail.positiveWork;
+        }
         PilotReport pilot;
-        if(!tail.advanced)return LivingWaterReject::Animal;
         if(!s.applyForces(w,input.pilot,pilot,Step))return LivingWaterReject::Hull;
         if(hullContact){
             report.hullContact=advanceRotatingBoxPlane(s.rigid,s.halfExtent,hullContact->plane,
@@ -83,13 +120,13 @@ private:
                report.hullContact.advanced!=Step)return LivingWaterReject::HullContact;
         }else if(!s.rigid.advance(Step))return LivingWaterReject::Hull;
         if(!s.valid())return LivingWaterReject::Hull;
-        report.animalWork=tail.positiveWork;report.pilotWork=pilot.positiveWork;
+        report.pilotWork=pilot.positiveWork;
         const auto field=f.advance(w,Step,.04,16,pressureLimit);
         if(!field.accepted||field.advancedSeconds!=Step||!h.rigid.valid()||
            !a.rigid.valid()||!s.valid())return LivingWaterReject::Field;
         // This small reference domain has no cross-boundary handoff. Refuse
         // unsupported positions rather than silently sampling absent water.
-        for(Vec p:{h.rigid.body.position,a.rigid.body.position,s.rigid.body.position})
+        for(Vec p:{h.rigid.body.position,articulated?articulated->center():a.rigid.body.position,s.rigid.body.position})
             if(!area.inside(p)||!w.sample(p))return LivingWaterReject::Domain;
         report.divergence=field.after;
         auto total=ledger;
@@ -111,7 +148,7 @@ private:
            !std::isfinite(total.contactEnergyChange)||!std::isfinite(total.rotationEnergyChange)||
            !std::isfinite(total.peakHullPenetration))
             return LivingWaterReject::Telemetry;
-        water=w;flow=f;human=h;animal=a;hull=s;last=report;ledger=total;
+        water=w;flow=f;human=h;animal=a;hull=s;dynamicAnimal=articulated;last=report;ledger=total;
         return LivingWaterReject::None;
     }
 public:
