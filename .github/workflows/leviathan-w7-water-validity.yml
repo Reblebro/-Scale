@@ -1,0 +1,35 @@
+name: Leviathan W7 shared water validity and molecular profile
+on:
+  push:
+    branches: [leviathan/w7-water-validity]
+permissions:
+  contents: read
+jobs:
+  field:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Recover Dipper's exact verified profile dependency
+        run: |
+          mkdir -p /tmp/profile
+          for name in leviathan-water-properties leviathan-surface-shear; do
+            git show 3ea71cdb3da5f7dcf05a53bdccc294c32231be25:src/$name.hpp > /tmp/profile/$name.hpp
+          done
+      - name: Native validity, physical viscosity and inherited regressions
+        run: |
+          set -euo pipefail
+          for test in leviathan-water-validity leviathan-profiled-flow leviathan-bounded-water leviathan-physics leviathan-swim3d leviathan-quest-swim; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -I/tmp/profile "tests/$test-test.cpp" -o "/tmp/$test"
+            "/tmp/$test"
+          done
+      - name: Sanitizers including float conversion
+        run: |
+          set -euo pipefail
+          for test in leviathan-water-validity leviathan-profiled-flow; do
+            c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer -Isrc -I/tmp/profile "tests/$test-test.cpp" -o "/tmp/$test-san"
+            "/tmp/$test-san"
+          done

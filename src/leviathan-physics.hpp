@@ -25,10 +25,21 @@ struct LocalWater {
         if(!std::isfinite(cell)||cell<=0||!finite(min)||!std::isfinite(rho)||rho<=0||!std::isfinite(cellMass)||cellMass<=0)
             throw std::invalid_argument("water patch");
     }
+    // Metadata is public for existing serialization and relocation consumers.
+    // Revalidate at field boundaries instead of assuming the constructor is
+    // the only writer. Constant-density cell mass is part of the contract.
+    bool validGeometry()const{
+        if(!finite(origin)||!std::isfinite(cellSize)||cellSize<=0||
+           !std::isfinite(density)||density<=0||!std::isfinite(cellMass)||cellMass<=0)return false;
+        const double expected=density*cellSize*cellSize*cellSize;
+        return std::isfinite(expected)&&expected>0&&
+               std::abs(cellMass-expected)/expected<=1e-12;
+    }
     static int index(int x,int y,int z){return (z*Side+y)*Side+x;}
     std::optional<Sample> sample(Vec p)const{
-        if(!finite(p))return {};
+        if(!finite(p)||!validGeometry())return {};
         Vec q=(p-origin)/cellSize-Vec{.5,.5,.5};
+        if(!finite(q))return {}; // reject before floor and integer conversion
         int lo[3];double f[3];
         for(int i=0;i<3;++i){
             if(q[i]<0||q[i]>Side-1)return {};
@@ -39,8 +50,10 @@ struct LocalWater {
             const int x=i&1,y=(i>>1)&1,z=(i>>2)&1;
             s.id[i]=index(lo[0]+x,lo[1]+y,lo[2]+z);
             double w=(x?f[0]:1-f[0])*(y?f[1]:1-f[1])*(z?f[2]:1-f[2]);
+            if(!finite(velocity[s.id[i]]))return {};
             s.weight[i]=w;s.velocity+=velocity[s.id[i]]*w;s.inverseMass+=w*w/cellMass;
         }
+        if(!finite(s.velocity)||!std::isfinite(s.inverseMass)||s.inverseMass<=0)return {};
         return s;
     }
     void impulse(const Sample& s,Vec impulse){
