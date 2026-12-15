@@ -165,5 +165,40 @@ int main(){
         std::cout<<"SEEDED_HULL fit=0 wet_cells="<<seededGeometry.count(Kind::Wet)
             <<" reason=no full-size OBB placement with eight free motor stencils"<<std::endl;
     }
+    // Try a denser .5 m field in the same canonical pool. This preserves
+    // the full hull dimensions; only the field origin/resolution changes.
+    LocalWater denser(.5,{-3.,-4.5,-9.});
+    const auto denserGeometry=classifyWaterCells(seeded,pool,denser,worldOffset);
+    assert(denserGeometry.valid);
+    const auto denserMask=maskOf(denserGeometry);
+    SolidWater denserDomain;
+    bool denserDomainReady=denserDomain.setStationaryMask(denserMask);
+    bool denserFit=false;Vec denserPosition{};
+    if(denserDomainReady){
+        for(double z=pool.minZ+1.8;z<=pool.maxZ-1.8&&!denserFit;z+=.25)
+            for(double x=pool.minX+1.25;x<=pool.maxX-1.25&&!denserFit;x+=.25){
+                const auto band=wetPlacementBand(seeded,pool,{x,0,z},hullOffsets,.02);
+                if(!band.available)continue;
+                PilotedSub candidate;
+                candidate.rigid.body.position=seededArea.local({x,(band.minY+band.maxY)*.5,z});
+                bool allMotors=true;
+                for(Vec offset:motorOffsets)allMotors=allMotors&&
+                    bool(FaceCoupling::sample(denser,candidate.rigid.body.position+offset,denserMask));
+                if(allMotors){denserFit=true;denserPosition=candidate.rigid.body.position;}
+            }
+    }
+    if(denserFit){
+        PilotedSub denserHull;denserHull.rigid.body.position=denserPosition;
+        auto denserField=denser;FaceHullLoadsReport denserLoads;
+        assert(applyFaceHullLoads(denserHull,denserField,denserMask,command,denserLoads));
+        const auto pressure=advanceStationaryWater(denserDomain,denserField,Step,.04,256,192,16,1e-8);
+        assert(pressure.accepted&&pressure.final.projection.after<=1e-8);
+        std::cout<<"SEEDED_HULL_HALF fit=1 motors="<<denserLoads.actuator.wetThrusters
+            <<" wet_cells="<<denserGeometry.count(Kind::Wet)
+            <<" divergence="<<pressure.final.projection.after<<std::endl;
+    }else{
+        std::cout<<"SEEDED_HULL_HALF fit=0 wet_cells="<<denserGeometry.count(Kind::Wet)
+            <<" domain_ready="<<denserDomainReady<<std::endl;
+    }
     std::cout<<"PASS W05 hull thrusters/passive drag on W10 face coupling, W10 pressure/transport, external-load ledger and fail-closed masked stencil\n";
 }
