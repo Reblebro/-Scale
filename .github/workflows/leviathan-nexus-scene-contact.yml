@@ -1,0 +1,25 @@
+name: Nexus shared scene hull contact
+on:
+  push:
+    branches: [physics/nexus-scene-hull-contact]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Actual shared scene and existing regression
+        run: |
+          set -euo pipefail
+          for t in leviathan-living-water-contact-test leviathan-living-water-test leviathan-sentinel-scene-transaction leviathan-rotating-plane-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc "tests/$t.cpp" -o "/tmp/$t"
+            "/tmp/$t"
+          done
+      - name: Shared contact sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer tests/leviathan-living-water-contact-test.cpp -o /tmp/living-contact-san
+          /tmp/living-contact-san
