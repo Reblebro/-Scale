@@ -1,0 +1,26 @@
+name: Leviathan Sentinel profiled water oracle
+on:
+  push:
+    branches: [leviathan/w12-profile-oracle]
+    paths:
+      - 'tests/leviathan-sentinel-profile.cpp'
+      - '.github/workflows/leviathan-sentinel-profile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Independent material and fixed-surface shear reference
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-sentinel-profile.cpp -o /tmp/profile
+          /tmp/profile
+      - name: Address and undefined behavior
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-sentinel-profile.cpp -o /tmp/profile-san
+          /tmp/profile-san
