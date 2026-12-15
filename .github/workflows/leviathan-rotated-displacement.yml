@@ -1,0 +1,29 @@
+name: Leviathan W03 rotated displacement
+on:
+  push:
+    branches: [leviathan/w03-rotated-displacement]
+    paths:
+      - src/leviathan-rotated-displacement.hpp
+      - tests/leviathan-rotated-displacement-test.cpp
+      - .github/workflows/leviathan-rotated-displacement.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Analytic and randomized clipping verification
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/leviathan-rotated-displacement-test.cpp src/world.cpp -o /tmp/leviathan-rotated-displacement
+          /tmp/leviathan-rotated-displacement
+      - name: Address and undefined behavior checks
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -g -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc tests/leviathan-rotated-displacement-test.cpp src/world.cpp -o /tmp/leviathan-rotated-displacement-sanitize
+          /tmp/leviathan-rotated-displacement-sanitize
