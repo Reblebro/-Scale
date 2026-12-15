@@ -167,6 +167,7 @@ jobs:
             /tmp/$t-san
           done
       - name: W02 cut-face dual-mass geometry and impulse coupling
+        # Separate geometry/mass invariants from the pressure-operator oracle.
         run: |
           set -euo pipefail
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-cut-face-geometry-test.cpp -o /tmp/cut-face-geometry
