@@ -1,0 +1,122 @@
+#include "../src/leviathan-cut-face-geometry.hpp"
+#include <cassert>
+#include <iomanip>
+#include <iostream>
+using namespace scalevr;
+using namespace leviathan;
+static void eq(double a,double b,double tol=1e-10){assert(std::abs(a-b)<=tol);}
+static void flatAnalytic(){
+    LabWorld world(true);world.base.fill(-2.);
+    const WetFootprint wet{-3,3,-3,3,0};
+    LocalWater water(1.,{-2,-2.5,-2});
+    const auto g=measureCutFaceGeometry(world,wet,water);
+    assert(g.valid&&g.matches(world,wet,water,{}));
+    const int full=LocalWater::index(1,1,1),surface=LocalWater::index(1,2,1);
+    eq(g.dualVolume[0][full],1.);eq(g.dualMass[0][full],water.density);
+    eq(g.apertureArea[0][full],1.);eq(g.apertureFraction[0][full],1.);
+    eq(g.dualVolume[0][surface],.5);eq(g.dualMass[0][surface],water.density*.5);
+    eq(g.apertureArea[0][surface],.5);eq(g.apertureFraction[0][surface],.5);
+    const int freeSurface=LocalWater::index(1,2,1);
+    eq(g.dualVolume[1][freeSurface],.5);
+    eq(g.apertureArea[1][freeSurface],1.);
+    assert(g.faceOpen(1,freeSurface)); // atmospheric boundary, not a wall
+    LocalWater bedWater(1.,{-2,-3,-2});
+    const auto bed=measureCutFaceGeometry(world,wet,bedWater);assert(bed.valid);
+    const int bedFace=LocalWater::index(1,0,1);
+    eq(bed.dualVolume[1][bedFace],.5);eq(bed.apertureArea[1][bedFace],0.);
+    assert(!bed.faceOpen(1,bedFace));
+    const int airFace=LocalWater::index(1,3,1);
+    eq(bed.dualMass[1][airFace],0.);eq(bed.apertureArea[1][airFace],0.);
+    assert(!bed.faceOpen(1,airFace));
+    const int edge=LocalWater::index(4,1,1); // x-positive face lies on x=3
+    assert(g.lateralBoundary[0][edge]&&g.apertureArea[0][edge]>0.);
+    assert(!g.faceOpen(0,edge));
+    // W10 owns interpolation weights. W02 replaces only the geometric
+    // diagonal inverse mass using those exact ids/weights.
+    const auto sample=FaceCoupling::sample(water,FaceMask{},Vec{0,-.5,-.5});
+    assert(sample);
+    const auto inverse=g.inverseMass(*sample);assert(inverse);
+    eq(inverse->y,sample->inverseMass.y);
+    assert(inverse->x>sample->inverseMass.x&&inverse->z>sample->inverseMass.z);
+    for(int a=0;a<3;++a){
+        double expected=0.;for(int k=0;k<8;++k){
+            const int i=sample->id[a][k];const double w=sample->weight[a][k];
+            if(w==0.)continue;assert(g.faceOpen(a,i));expected+=w*w/g.dualMass[a][i];
+        }eq((*inverse)[a],expected);
+    }
+    // A fully submerged, uniform patch reduces exactly to W10's original
+    // rho*h^3 face mass and inverse-mass result.
+    LocalWater fullWater(1.,{-2,-3,-2});
+    const auto fullGeometry=measureCutFaceGeometry(world,wet,fullWater);assert(fullGeometry.valid);
+    const auto fullSample=FaceCoupling::sample(fullWater,FaceMask{},Vec{0,-1,-.5});
+    assert(fullSample);const auto fullInverse=fullGeometry.inverseMass(*fullSample);assert(fullInverse);
+    eq(fullInverse->x,fullSample->inverseMass.x);eq(fullInverse->y,fullSample->inverseMass.y);
+    eq(fullInverse->z,fullSample->inverseMass.z);
+}
+static void construction(){
+    LabWorld world(true);world.base.fill(-2.);
+    for(int i=0;i<4;++i)assert(world.edit({-18,0,-18},-1,{}));
+    const int id=(TerrainRadius+1)*GridSide+TerrainRadius+1;
+    assert(world.build(id,1,{20,0,20}));
+    const WetFootprint wet{-3,3,-3,3,0};
+    LocalWater water(.5,{.75,-2,1});
+    const auto g=measureCutFaceGeometry(world,wet,water);assert(g.valid);
+    const int face=LocalWater::index(0,0,0); // x=1.25, through the authored block
+    eq(g.dualVolume[0][face],.045);
+    eq(g.dualMass[0][face],water.density*.045);
+    eq(g.apertureArea[0][face],.05);
+    assert(g.faceOpen(0,face));
+    const auto saved=world.encode();
+    assert(world.build(id,-1,{20,0,20}));
+    assert(!g.matches(world,wet,water,{}));
+    assert(world.decode(saved)&&g.matches(world,wet,water,{}));
+}
+static void seededQuestPool(){
+    LabWorld world(true);
+    const double surface=[&]{
+        double high=-1e30;
+        for(int z=-10;z<=-2;++z)for(int x=-4;x<=4;++x)
+            high=std::max(high,world.base[(z+TerrainRadius)*GridStride+x+TerrainRadius]);
+        return high+1.35;
+    }();
+    const WetFootprint wet{-4,4,-10,-2,surface};
+    LocalWater water(1.5,{-9,-15,-15});
+    const Vec offset{0,surface,0};
+    const auto g=measureCutFaceGeometry(world,wet,water);assert(g.valid);
+    assert(g.matches(world,wet,water,offset)==false); // offset is part of the cache key
+    const auto gw=measureCutFaceGeometry(world,wet,water,offset);assert(gw.valid&&gw.matches(world,wet,water,offset));
+    double volume=0;unsigned positiveCells=0,partialCells=0;
+    std::array<unsigned,3> open{},partialArea{},partialMass{};
+    for(int i=0;i<LocalWater::Count;++i){
+        const double v=gw.cellVolume[i];volume+=v;
+        if(v>1e-10)++positiveCells;
+        if(v>1e-10&&v<water.cellSize*water.cellSize*water.cellSize-1e-10)++partialCells;
+        for(int a=0;a<3;++a){
+            const double m=gw.dualMass[a][i],area=gw.apertureArea[a][i];
+            assert(std::isfinite(m)&&m>=0&&m<=water.density*std::pow(water.cellSize,3)*(1+1e-10));
+            assert(std::isfinite(area)&&area>=0&&area<=water.cellSize*water.cellSize*(1+1e-10));
+            if(gw.faceOpen(a,i))++open[a];
+            if(area>1e-10&&area<water.cellSize*water.cellSize-1e-10)++partialArea[a];
+            if(m>1e-10&&m<water.density*std::pow(water.cellSize,3)-1e-10)++partialMass[a];
+        }
+    }
+    assert(volume>0&&positiveCells>0&&partialCells>0);
+    for(int a=0;a<3;++a)assert(open[a]>0&&partialArea[a]>0&&partialMass[a]>0);
+    const FaceMask noCellMask{};
+    unsigned supported=0;
+    for(double y=-3.;y<0.;y+=.25)for(double z=-9.;z<-2.;z+=.5)for(double x=-3.5;x<4.;x+=.5){
+        const auto s=FaceCoupling::sample(water,noCellMask,{x,y,z});
+        if(s&&gw.inverseMass(*s))++supported;
+    }
+    std::cout<<"SEEDED_QUEST_CUT volume_m3="<<volume<<" positive_cells="<<positiveCells
+        <<" partial_cells="<<partialCells<<"\n";
+    for(int a=0;a<3;++a)std::cout<<"component="<<a<<" open_faces="<<open[a]
+        <<" partial_area="<<partialArea[a]<<" partial_dual_mass="<<partialMass[a]<<"\n";
+    std::cout<<"W10_staggered_supported_samples="<<supported<<"\n";
+    assert(world.encode()==world.encode());
+}
+int main(){
+    std::cout<<std::setprecision(12)<<std::unitbuf;
+    flatAnalytic();construction();seededQuestPool();
+    std::cout<<"PASS cut-face dual volumes, aperture continuity, W10 stencil inverse mass, terrain construction, actual Quest pool\n";
+}

@@ -1,0 +1,16 @@
+name: Leviathan W02 cut-face dual geometry
+on:
+  push:
+    branches: [continuum/w2-cut-face-dual-mass]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-cut-face-geometry-test.cpp -o /tmp/cut-face && /tmp/cut-face
+      - run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fsanitize=float-cast-overflow tests/leviathan-cut-face-geometry-test.cpp -o /tmp/cut-face-san && /tmp/cut-face-san
