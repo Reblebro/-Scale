@@ -1,7 +1,7 @@
-name: Leviathan physics lab
+name: Leviathan surface coupling
 on:
   push:
-    branches: [john/leviathan-physics]
+    branches: [john/leviathan-surface-coupling]
   workflow_dispatch:
 permissions:
   contents: read
