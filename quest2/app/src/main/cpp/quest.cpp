@@ -20,6 +20,7 @@
 #include "vr-chunk-worker.hpp"
 #include "vr-visibility.hpp"
 #include "leviathan-quest-swim.hpp"
+#include "leviathan-swim-terrain.hpp"
 #include "vr-save-worker.hpp"
 #include "vr-save-schedule.hpp"
 #include "vr-swapchain.hpp"
@@ -153,7 +154,7 @@ struct Lab {
                 scalevr::rotate(rig.orientation(),raw[i]->position)};
         }
         const Vec delta=swim.frame(pool,center,rig.orientation(),palms,time,focused&&!arenaMode&&rig.scale==1.,
-            [this](Vec p){return world.height(p);},leviathan::SwimConstructionContact{world});
+            [](Vec)->std::optional<double>{return {};},leviathan::SwimTerrainContact{world});
         rig.origin+=delta; // translation only, both eye orientations remain tracked
         for(auto& h:controllers)if(h)h->position+=delta;
         if(wasWet!=swim.wet)__android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM wet=%d ticks=%u",int(swim.wet),swim.ticks);
