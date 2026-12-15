@@ -121,8 +121,12 @@ static void flatAnalytic(){
     eq(surfaceGeometry.dualVolume[1][freeSurface],.5);
     eq(surfaceGeometry.apertureArea[1][freeSurface],1.);
     eq(surfaceGeometry.freeSurfaceArea[freeSurface],1.);
-    eq(surfaceGeometry.dualBoundaryArea[1][1][1][freeSurface],1.);
-    assert(length(surfaceGeometry.dualBoundaryCentroid[1][1][1][freeSurface]-Vec{-.5,0.,-.5})<1e-10);
+    // The free surface at y=0 is internal to this y-staggered dual
+    // volume, not one of its two outer boundary patches.
+    eq(surfaceGeometry.dualBoundaryArea[1][1][0][freeSurface],1.);
+    assert(length(surfaceGeometry.dualBoundaryCentroid[1][1][0][freeSurface]-Vec{-.5,-.5,-.5})<1e-10);
+    eq(surfaceGeometry.dualBoundaryArea[1][1][1][freeSurface],0.);
+    assert(length(surfaceGeometry.dualBoundaryCentroid[1][1][1][freeSurface])==0.);
     assert(surfaceGeometry.faceOpen(1,freeSurface)); // atmospheric boundary, not a wall
     LocalWater bedWater(1.,{-2,-3,-2});
     const auto bed=measureCutFaceGeometry(world,wet,bedWater);assert(bed.valid);
