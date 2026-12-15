@@ -42,10 +42,24 @@ int main(){
     assert(clear.accepted()&&clear.geometryClear&&clear.maskCurrent&&clear.stencilSupported);
     assert(clear.wetFraction>.999999&&clear.possibleStencilNodes>0);
 
-    // Existing W10/W07 face impulse is the only force path used here.
-    Swim3D swimmer;swimmer.rigid.body.position=aboveLeft;
-    const auto impulse=FaceCoupling::point(swimmer.rigid,water,{},Vec{0,0,1},.01,.001,domain.excluded());
-    assert(impulse.accepted&&impulse.work>0&&std::isfinite(impulse.energyResidual));
+    // Reference the exact W06 palm request law through the existing W10
+    // masked point impulse. No collocated sample/deposition enters this test.
+    const Vec aboveMid{.5,-.7,.5},normal{0,0,1},sweep{0,0,1.2};
+    const auto atMid=admission.inspect(aboveMid,aboveMid);
+    assert(atMid.accepted()&&FaceCoupling::sample(water,aboveMid,domain.excluded()));
+    Swim3D swimmer;swimmer.rigid.body.position=aboveMid;
+    const auto before=MaskedTransport::account(water,domain.excluded(),{});
+    const Vec momentumBefore=before.momentum+swimmer.rigid.body.momentum();
+    const auto sample=FaceCoupling::sample(water,aboveMid,domain.excluded());assert(sample);
+    const double speed=dot(swimmer.rigid.pointVelocity({})+sweep-sample->velocity,normal);
+    const double requested=.5*water.density*1.1*.018*speed*speed*atMid.wetFraction*Step;
+    double budget=Swim3D::Power*Step/2.;
+    const auto impulse=FaceCoupling::point(swimmer.rigid,water,{},normal*(speed>0?-1.:1.),
+        requested,budget,domain.excluded());
+    assert(impulse.accepted&&impulse.work>0&&impulse.work<=budget&&std::isfinite(impulse.energyResidual));
+    const auto after=MaskedTransport::account(water,domain.excluded(),{});
+    const Vec momentumResidual=after.momentum+swimmer.rigid.body.momentum()-momentumBefore;
+    assert(length(momentumResidual)<1e-10);
     for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
         if(!MaskedTransport::freeFace(domain.excluded(),i,a))
             assert(water.velocity[i][a]==0.);
@@ -84,5 +98,5 @@ int main(){
              <<" crossed_wet_fraction="<<crossed.wetFraction
              <<" construction_edge_fraction="<<edge.wetFraction
              <<" surface_fraction="<<partial.wetFraction
-             <<" impulse_J="<<impulse.work<<" rollback=1 stale_mask=1\n";
+             <<" impulse_J="<<impulse.work<<" P_residual_Ns="<<length(momentumResidual)<<" rollback=1 stale_mask=1\n";
 }
