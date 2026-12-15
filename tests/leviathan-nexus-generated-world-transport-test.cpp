@@ -17,7 +17,7 @@ struct Target {
 static bool supported(const CutFaceGeometry& geometry,const LocalWater& water,
                       int component,int axis,int side,int face,Vec& localPoint){
     const Vec worldPoint=geometry.dualBoundaryCentroid[component][axis][side][face];
-    if(!finite(worldPoint)||!finite(geometry.waterToWorld))return false;
+    if(!leviathan::finite(worldPoint)||!leviathan::finite(geometry.waterToWorld))return false;
     localPoint=worldPoint-geometry.waterToWorld;
     const Vec q=(localPoint-water.origin)/water.cellSize;
     int lo[3];double fraction[3];
