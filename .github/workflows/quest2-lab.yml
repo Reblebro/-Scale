@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-lab10-build-fix]
+    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence]
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,6 +26,8 @@ jobs:
       - run: c++ -std=c++20 -pthread -O2 -Wall -Wextra -Werror tests/vr-save-worker-test.cpp -o /tmp/scale-vr-save && /tmp/scale-vr-save
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-terrain-upload-test.cpp -o /tmp/scale-vr-terrain-upload && /tmp/scale-vr-terrain-upload
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-save-schedule-test.cpp -o /tmp/scale-vr-save-schedule && /tmp/scale-vr-save-schedule
+      - name: Shared integer physics clock reference
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-clock-test.cpp -o /tmp/leviathan-clock && /tmp/leviathan-clock
       - name: Tracked swimming regression
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-quest-swim-test.cpp -o /tmp/leviathan-quest-swim && /tmp/leviathan-quest-swim
       - name: Tracked swimming sanitizer

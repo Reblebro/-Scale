@@ -13,7 +13,7 @@ static Vec replay(int hz){
         double t=double(i)/hz;
         p+=s.frame(area,p,{},hands(-.35+.60*t),std::int64_t(i)*1000000000/hz,true,noFloor);
     }
-    assert(s.wet&&s.ticks==120&&s.swimmer.rigid.body.velocity.z<0);
+    assert(s.wet&&s.ticks==120&&s.clock.ticks()==120&&s.clock.discardedTicks()==0&&s.clock.fractionUnits()==0&&s.swimmer.rigid.body.velocity.z<0);
     return p;
 }
 int main(){
@@ -31,7 +31,9 @@ int main(){
     time+=8333334;assert(length(s.frame(area,p,{},hands(-.4),time,true,noFloor))<1e-5);
     auto ticks=s.ticks;s.suspend();time+=500000000;
     assert(length(s.frame(area,p,{},hands(.3),time,true,noFloor))==0&&s.ticks==ticks);
+    const auto rejectedBefore=s.clock.discardedTicks();
     time+=500000000;assert(length(s.frame(area,p,{},hands(-.3),time,true,noFloor))==0&&s.ticks==ticks&&s.dropped>0);
+    assert(s.clock.discardedTicks()==rejectedBefore+60&&s.clock.fractionUnits()==0);
     auto dry=p;dry.y=area.surface+.2;time+=8333334;
     assert(length(s.frame(area,dry,{},hands(.1),time,true,noFloor))==0&&!s.wet&&!s.lastTime);
     time+=8333334;assert(length(s.frame(area,p,{},hands(.1),time,true,noFloor))==0&&s.wet);

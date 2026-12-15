@@ -4,6 +4,7 @@
 #include "vr-rig.hpp"
 #include "vr-world.hpp"
 #include "leviathan-swim-contact.hpp"
+#include "leviathan-clock.hpp"
 
 namespace leviathan {
 // One bounded sandbox water volume, independent of saves and arena mode.
@@ -51,10 +52,11 @@ struct TrackedSwimmer {
     bool wet=false;
     std::optional<std::int64_t> lastTime;
     TrackedPalms previous{};
-    double accumulator{};
+    OceanClock clock;
+    static_assert(Step==OceanClock::Dt);
     unsigned ticks{},dropped{},contacts{};
     double work{},wetFraction{};
-    void clearSamples(){lastTime.reset();previous={};accumulator=0;work=0;}
+    void clearSamples(){lastTime.reset();previous={};clock.discardFraction();work=0;}
     // Tracking interruptions freeze inertial movement deliberately. Never
     // interpret a reappearing hand or a skipped frame as a stroke.
     void suspend(){clearSamples();swimmer.rigid.body.velocity={};swimmer.rigid.angularMomentum={};}
@@ -107,7 +109,7 @@ struct TrackedSwimmer {
         b.body.velocity.y+=Gravity*(water.density*b.body.volume*wet.fraction/b.body.mass-1.)*Step;
         b.angularMomentum+=wet.torque*Step;
         b.advance(Step);
-        ++ticks;
+        ticks=static_cast<unsigned>(clock.ticks()+1);
         if(ticks%4==0)water.diffuse(.035);
         fit(hands);
     }
@@ -120,23 +122,38 @@ struct TrackedSwimmer {
         auto& b=swimmer.rigid;
         b.body.position=area.local(center); // include real room-scale translation
         for(size_t i=0;i<2;++i){
-            if(!hands[i]||!validPalm(*hands[i])){suspend();return {};}
+            if(!hands[i]||!validPalm(*hands[i])){
+                if(lastTime && time>*lastTime)
+                    clock.discardElapsed(std::uint64_t(time)-std::uint64_t(*lastTime));
+                suspend();return {};
+            }
             hands[i]=boundedPalm(*hands[i],yaw,i);
         }
         if(!lastTime){previous=hands;lastTime=time;fit(hands);return {};}
-        double dt=double(static_cast<long double>(time)-static_cast<long double>(*lastTime))*1e-9;
-        if(dt<=0||dt>.05){++dropped;suspend();previous=hands;lastTime=time;fit(hands);return {};}
+        // Unsigned subtraction after monotonic validation avoids signed
+        // overflow even if the tracking time origin changes dramatically.
+        const auto elapsed=time>*lastTime?std::uint64_t(time)-std::uint64_t(*lastTime):0;
+        if(!elapsed||elapsed>50'000'000){
+            clock.discardElapsed(elapsed);
+            ++dropped;suspend();previous=hands;lastTime=time;fit(hands);return {};
+        }
+        const double dt=double(elapsed)*1e-9;
         std::array<Vec,2> speed{};
         for(size_t i=0;i<2;++i){
             // Real controller translation in tracking space; head motion and
             // virtual origin changes must not manufacture a stroke.
             speed[i]=(hands[i]->trackingPosition-previous[i]->trackingPosition)/dt;
-            if(!finite(speed[i])||length(speed[i])>6.){++dropped;suspend();previous=hands;lastTime=time;fit(hands);return {};}
+            if(!finite(speed[i])||length(speed[i])>6.){
+                clock.discardElapsed(elapsed);
+                ++dropped;suspend();previous=hands;lastTime=time;fit(hands);return {};
+            }
             speed[i]=capped(speed[i],3.5);
         }
-        double next=Step-accumulator;unsigned count=0;
-        while(next<=dt+1e-10&&count<6){
-            const double f=std::clamp(next/dt,0.,1.);
+        const auto first=OceanClock::UnitsPerTick-clock.fractionUnits();
+        std::uint64_t count=0;
+        clock.advance(std::chrono::nanoseconds(elapsed),[&](std::uint64_t,double){
+            const double f=std::clamp(double(first+count*OceanClock::UnitsPerTick)/
+                double(elapsed*OceanClock::Rate),0.,1.);
             TrackedPalms sample;
             for(size_t i=0;i<2;++i){
                 auto a=*previous[i],c=*hands[i];Vec normal=unit(a.normal*(1-f)+c.normal*f);
@@ -163,10 +180,9 @@ struct TrackedSwimmer {
                     if(b.body.position.y<=before.y)b.body.velocity.y=std::max(0.,b.body.velocity.y);
                 }
             }
-            next+=Step;++count;
-            if(!area.immersed(area.world(b.body.position),true))break;
-        }
-        accumulator=std::clamp(accumulator+dt-count*Step,0.,Step);
+            ++count;
+            return area.immersed(area.world(b.body.position),true);
+        });
         previous=hands;lastTime=time;
         Vec delta=area.world(b.body.position)-center;
         if(!finite(delta)){suspend();return {};}

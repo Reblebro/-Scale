@@ -1,0 +1,50 @@
+# Leviathan / Continuum convergence ledger (Nexus W01)
+Owner-dispatched physics only; issue #67. No stable publication or graphics expansion.
+Base: 8641c5ce919920fab8f29ab4a3a8210f2ef746ae; exact native Lab10 run 49448516179 (physics, stereo, APK success).
+Main b29c2cb0c0464c457bea64551a5c72c1e2833e7c remains separate. Local John/MainJohn work and physical devices unavailable.
+## Ancestry inventory vs Lab10
+| Branch | Merge base | Ahead/behind | Decision |
+|---|---|---:|---|
+| john/leviathan-physics | 65d34d6 | 0/6 | inherited |
+| john/leviathan-quest-swimming | 6b99302 | 0/2 | inherited plus verified build fix |
+| john/leviathan-solid-water | 65d34d6 | 2/6 | W07/W10 reconcile boundary; not merged |
+| john/leviathan-distributed-wake | 7dda960 | 4/8 | clock extracted from d9991cbe2081af28eed69d460dc773bb205f359a; hull/flow/drag pending W07/W08/W11 |
+| john/leviathan-sub-roll-verified | 7dda960 | 3/8 | roll fixture, pending W11 |
+| john/leviathan-surface-coupling | f121d26 | 2/9 | pressure/force overlap pending W10 |
+| john/leviathan-coupled-wake | 7dda960 | 2/8 | shared encounter pending W07/W11 |
+| john/leviathan-wake-replay | 7dda960 | 2/8 | failed historic CI, compare verified successor |
+| john/leviathan-sub-roll | 7dda960 | 3/8 | failed historic CI, verified sibling preferred |
+| john/quest2-chunk-local-lab8 | c634cec | 2/10 | W02 adapt quest.cpp, vr-world/chunk worker; no overwrite |
+| john/quest2-terrain-streaming | 217b067 | 1/14 | W02 compare unique terrain-streaming changes |
+| john/quest2-world-streaming | c634cec | 0/10 | inherited |
+| john/quest2-chunk-local-snapshots | c634cec | 2/10 | failed historic CI, compare Lab8 |
+| john/quest2-background-save | 3e11195 | 0/23 | inherited |
+| john/quest2-frame-reliability | d0e964a | 0/28 | inherited |
+
+Compare metadata inspected for all; detailed file-level reconciliation still pending outside W01 timing. No sibling branch wholesale merged.
+## Interface registry and work queue
+| Owner | Existing implementation / current contract | Work status |
+|---|---|---|
+| W01 | leviathan-clock.hpp: integer 120 Hz, callback once per tick, six cap, explicit discard; leviathan-swim3d.hpp RigidSwimBody (SI, world angular momentum, XYZW body-to-world, +Y up/-Z forward) | N1 partial; N2 clock implemented pending CI, body/constraint registry incomplete |
+| W02 | vr-stream.hpp, vr-world.hpp, vr-chunk-worker.hpp | H1 reconcile Lab8, collision independent of mesh |
+| W03 | world/material/edit representation | T1 material ownership and support fixture |
+| W04 | creature intent separate from body commit | C1 behavior/capability |
+| W05 | leviathan-swim-contact.hpp and contact-rig | R1 contact convention and consumer |
+| W06 | leviathan-quest-swim.hpp and quest.cpp | I1 tracking/propulsion, W01 owns timing only |
+| W07 | leviathan-flow.hpp periodic projection/transport | F1 reconcile flow and boundary |
+| W08 | leviathan-physics.hpp species and bounded tail actuator | A1 anatomy assumptions/limits |
+| W09 | contact-rig and existing Swim3D limbs | V1 reusable physical constraints |
+| W10 | leviathan-swim-contact.hpp distributed immersion, pointImpulse | G1 ownership and reaction |
+| W11 | verified roll sibling, Quest native | P1 hull adapter, native build |
+| W12 | existing host/Quest tests | S1 independent reference and exact candidate |
+
+Assignments recorded, not evidence of workers executing. Review W01 clock by W06/W12, native caller by W11. Callback receives committed tick index and fixed seconds. Tracked sample interpolation uses physical nanoseconds; tracking invalid/gap or exit discards elapsed/fraction rather than integrating stale motion. Existing suspension resets momentum (comfort exception, not closed-system conservation). Clock telemetry counts whole discarded ticks and fractional units separately; no hidden catch-up. No rendering changes. One shared clock implementation available to future encounter adapter, not yet a shared water scene.
+
+## Gate record
+LEVIATHAN-A partial: existing point impulse regression and new clock contract pending exact candidate CI; joint/contact integration open.
+LEVIATHAN-B open: multiple models, no common accepted coupled water domain.
+LEVIATHAN-C partial: Lab10 native APK verified; new clock actual tracked caller pending exact build; physical headset untested.
+LEVIATHAN-D open: no integrated swimmer/creature/hull scene.
+CONTINUUM-A/B open: Lab8 not yet adapted, offscreen physical residency and dynamic save migrations unverified.
+CONVERGENCE open: no independent W12/Dipper final acceptance.
+Next: collect exact CI, integrate compatible body/contact/constraint and shared water sibling with owning workers, independently reproduce. No graphics, stable release, or paid expenditure.
