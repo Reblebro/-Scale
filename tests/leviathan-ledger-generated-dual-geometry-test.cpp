@@ -110,6 +110,48 @@ static void alignedWaterlineNoGhost(){
         <<" preserved_surface_trace_m2="<<trace
         <<" fail_closed_zero_mass=1"<<std::endl;
 }
+static void diagnoseFirstDualHalf(const LabWorld& world,const WetFootprint& wet,
+        const LocalWater& water,Vec offset){
+    const auto cells=scalevr::measureWetGrid(world,wet,water,offset);
+    std::cout<<"LEDGER_SLAB_GRID_VALID valid="<<(cells.valid?1:0)<<std::endl;
+    if(!cells.valid)return;
+    const double h=water.cellSize;
+    for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)
+        for(int x=0;x<LocalWater::Side;++x){
+            const int p[3]={x,y,z},id=LocalWater::index(x,y,z);
+            for(int a=0;a<3;++a){
+                if(p[a]==LocalWater::Side-1)continue;
+                Vec faceIndex{x+.5,y+.5,z+.5};faceIndex[a]+=.5;
+                Vec loIndex{x*1.,y*1.,z*1.},hiIndex{x+1.,y+1.,z+1.};
+                loIndex[a]+=.5;hiIndex[a]+=.5;
+                const Vec face=scalevr::waterLatticePoint(water.origin,offset,
+                    faceIndex.x,faceIndex.y,faceIndex.z,h);
+                const Vec lo=scalevr::waterLatticePoint(water.origin,offset,
+                    loIndex.x,loIndex.y,loIndex.z,h);
+                const Vec hi=scalevr::waterLatticePoint(water.origin,offset,
+                    hiIndex.x,hiIndex.y,hiIndex.z,h);
+                Vec leftHi=hi,rightLo=lo;leftHi[a]=face[a];rightLo[a]=face[a];
+                const auto left=scalevr::measureWetBox(world,wet,{lo,leftHi},true,true,false,true);
+                const auto right=scalevr::measureWetBox(world,wet,{rightLo,hi},true,true,false,true);
+                if(!left.valid||!right.valid){
+                    const auto leftLite=scalevr::measureWetBox(world,wet,{lo,leftHi},true,false,false,false);
+                    const auto rightLite=scalevr::measureWetBox(world,wet,{rightLo,hi},true,false,false,false);
+                    const auto leftVolume=scalevr::measureWetBox(world,wet,{lo,leftHi},false,false,false,false);
+                    const auto rightVolume=scalevr::measureWetBox(world,wet,{rightLo,hi},false,false,false,false);
+                    std::cout<<"LEDGER_FIRST_INVALID_DUAL_HALF axis="<<a<<" id="<<id
+                        <<" left_valid="<<(left.valid?1:0)<<" right_valid="<<(right.valid?1:0)
+                        <<" left_lite_valid="<<(leftLite.valid?1:0)<<" right_lite_valid="<<(rightLite.valid?1:0)
+                        <<" left_volume_valid="<<(leftVolume.valid?1:0)
+                        <<" right_volume_valid="<<(rightVolume.valid?1:0)
+                        <<" left_volume="<<leftVolume.volume<<" right_volume="<<rightVolume.volume
+                        <<" lo="<<lo.x<<","<<lo.y<<","<<lo.z
+                        <<" hi="<<hi.x<<","<<hi.y<<","<<hi.z<<std::endl;
+                    return;
+                }
+            }
+        }
+    std::cout<<"LEDGER_FIRST_INVALID_DUAL_HALF none=1"<<std::endl;
+}
 static void positiveSubToleranceDualVolume(){
     std::cout<<"LEDGER_POSITIVE_SUBTOLERANCE_SLAB"<<std::endl;
     LabWorld world(true);world.base.fill(-1.);
@@ -146,6 +188,7 @@ static void positiveSubToleranceDualVolume(){
     assert(cell.volume>0.);
     assert(std::abs(cell.volume-expectedCellVolume)<expectedCellVolume*.1);
 
+    diagnoseFirstDualHalf(world,wet,water,offset);
     const auto geometry=measureCutFaceGeometry(world,wet,water,offset);
     assert(geometry.valid&&geometry.matches(world,wet,water,offset));
     assert(geometry.cellVolume[id]>0.);
