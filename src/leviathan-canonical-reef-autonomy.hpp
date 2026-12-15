@@ -12,6 +12,7 @@ struct CanonicalReefRouteSensor {
     scalevr::WetFootprint footprint;
     const LocalWater& water;
     const FaceMask& solid;
+    const DynamicTail& animal;
     Vec worldOffset{};
     unsigned queries{},inspectedCells{};
     static constexpr unsigned Refinements=8;
@@ -34,13 +35,12 @@ struct CanonicalReefRouteSensor {
             if(!q.clear())return false;
             const double spacing=std::max(water.cellSize*.5,.025);
             const unsigned steps=std::max(1u,static_cast<unsigned>(std::ceil(distance/spacing)));
+            const Vec origin=animal.center();
+            const std::array<Vec,2> offsets{{animal.torso.body.position-origin,
+                                             animal.tail.body.position-origin}};
             for(unsigned n=0;n<=steps;++n){
                 const Vec center=at+direction*(distance*double(n)/steps);
-                for(unsigned corner=0;corner<8;++corner){
-                    const Vec p=center+Vec{corner&1?radius:-radius,corner&2?radius:-radius,
-                                           corner&4?radius:-radius};
-                    if(!FaceCoupling::sample(water,p,solid))return false;
-                }
+                for(Vec offset:offsets)if(!FaceCoupling::sample(water,center+offset,solid))return false;
             }
             return true;
         };
@@ -74,7 +74,7 @@ inline OceanClock::Result advanceCanonicalReefAutonomy(
        straightHeadingTolerance<0.||straightHeadingTolerance>Pi||
        !std::isfinite(state.memory.remainingJoules)||state.memory.remainingJoules<0.)
         return {0,0,double(scene.clock.fractionUnits())/OceanClock::UnitsPerTick,true};
-    CanonicalReefRouteSensor clearance{world,scene.footprint,scene.water,scene.domain.excluded(),scene.worldOffset()};
+    CanonicalReefRouteSensor clearance{world,scene.footprint,scene.water,scene.domain.excluded(),scene.animal,scene.worldOffset()};
     std::optional<Memory> pending;
     std::uint64_t pendingTick{};
     auto publish=[&](){
