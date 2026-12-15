@@ -51,11 +51,20 @@ int main(){
     const auto cut=measureCutFaceGeometry(world,footprint,actual.water,{0,area.surface,0});
     assert(cut.valid&&cut.matches(world,footprint,actual.water,{0,area.surface,0}));
     const auto cutMask=cut.zeroVolumeCells();
+    LocalWater shiftedWater(actual.water.cellSize,actual.water.origin+Vec{0,.3,0},actual.water.density);
+    CanonicalWetDomain shiftedDomain;
+    const auto shiftedAdmission=shiftedDomain.initialize(world,footprint,shiftedWater,{0,area.surface,0});
+    assert(shiftedAdmission.status==CanonicalWetDomain::Status::Accepted);
+    const auto shiftedCut=measureCutFaceGeometry(world,footprint,shiftedWater,{0,area.surface,0});
+    assert(shiftedCut.valid&&shiftedCut.matches(world,footprint,shiftedWater,{0,area.surface,0}));
+    const auto shiftedCutMask=shiftedCut.zeroVolumeCells();
     assert(support.wetSections==5&&support.supportedSections==5&&support.unsupportedSections==0);
     for(size_t i=0;i<2;++i)
         assert(FaceCoupling::sample(actual.water,start+hands[i]->offset,actual.sharedDomain.excluded()));
     unsigned ticks=0,firstUnsupportedTick=0,firstControlUnsupportedTick=0;
     unsigned cutUnsupportedSamples=0,cutFirstUnsupportedTick=0;
+    unsigned shiftedFullUnsupportedSamples=0,shiftedFullFirstUnsupportedTick=0;
+    unsigned shiftedCutUnsupportedSamples=0,shiftedCutFirstUnsupportedTick=0;
     double supportedTravelAt60=0.,controlTravelAt60=0.;
     for(int i=0;i<120;++i){
         const auto unsupportedBefore=actual.sharedUnsupportedBodySamples;
@@ -72,6 +81,17 @@ int main(){
                                                           cut,cutMask,wetSections,supportedSections);
         cutUnsupportedSamples+=cutMissing;
         if(!cutFirstUnsupportedTick&&cutMissing)cutFirstUnsupportedTick=ticks;
+        const auto shiftedFull=inspectNativeHumanSectionStencils(
+            actual.swimmer.rigid,shiftedWater,area,world,shiftedDomain.excluded());
+        shiftedFullUnsupportedSamples+=shiftedFull.unsupportedSections;
+        if(!shiftedFullFirstUnsupportedTick&&shiftedFull.unsupportedSections)
+            shiftedFullFirstUnsupportedTick=ticks;
+        unsigned shiftedWet=0,shiftedSupported=0;
+        const unsigned shiftedCutMissing=cutUnsupportedSections(actual.swimmer.rigid,shiftedWater,
+            area,world,shiftedCut,shiftedCutMask,shiftedWet,shiftedSupported);
+        shiftedCutUnsupportedSamples+=shiftedCutMissing;
+        if(!shiftedCutFirstUnsupportedTick&&shiftedCutMissing)
+            shiftedCutFirstUnsupportedTick=ticks;
         if(ticks==60){
             supportedTravelAt60=actual.swimmer.rigid.body.position.z-start.z;
             controlTravelAt60=control.swimmer.rigid.body.position.z-start.z;
@@ -95,6 +115,11 @@ int main(){
         <<" control_unsupported_samples="<<control.sharedUnsupportedBodySamples
         <<" cut_first_unsupported_tick="<<cutFirstUnsupportedTick
         <<" cut_unsupported_section_samples="<<cutUnsupportedSamples
+        <<" shifted_admitted_cells="<<shiftedAdmission.admitted
+        <<" shifted_full_first_unsupported_tick="<<shiftedFullFirstUnsupportedTick
+        <<" shifted_full_unsupported_samples="<<shiftedFullUnsupportedSamples
+        <<" shifted_cut_first_unsupported_tick="<<shiftedCutFirstUnsupportedTick
+        <<" shifted_cut_unsupported_samples="<<shiftedCutUnsupportedSamples
         <<" actual_orientation="<<actual.swimmer.rigid.orientation.x<<","
         <<actual.swimmer.rigid.orientation.y<<","<<actual.swimmer.rigid.orientation.z
         <<","<<actual.swimmer.rigid.orientation.w
