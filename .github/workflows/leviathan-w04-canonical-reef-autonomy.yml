@@ -16,6 +16,7 @@ jobs:
       - name: Canonical autonomous reef transaction
         run: |
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-canonical-reef-autonomy-test.cpp -o /tmp/reef-autonomy
+          set -o pipefail
           /usr/bin/time -v /tmp/reef-autonomy 2>&1 | tee autonomy.txt
       - name: Sanitized autonomous reef transaction
         run: |
