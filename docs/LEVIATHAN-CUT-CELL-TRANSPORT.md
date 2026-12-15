@@ -13,7 +13,7 @@ The new header, src/leviathan-cut-cell-transport.hpp, implements first-order con
 
 The three indices identify the velocity component whose dual volume is being transported, the normal axis of one of its six boundary patches, and the negative/positive side. Each active internal patch must have matching area on the two adjacent dual volumes.
 
-A caller-supplied sampler returns an optional global positive-axis advecting velocity for that shared patch. Both sides of an internal patch must agree. The sampler can use an area centroid from Terrain geometry for MAC interpolation.
+A caller-supplied sampler returns an optional global positive-axis advecting velocity for that shared patch. Both sides of an internal patch must agree. The new MacDualBoundarySampler uses a world-space dual-boundary area centroid, subtracts the geometry waterToWorld translation, and trilinearly interpolates the matching MAC velocity component. Inactive or out-of-range stencil DOFs contribute zero. Specialized callers can still supply their own sampler.
 
 For an internal dual edge, the mass and momentum fluxes are:
 
