@@ -135,7 +135,7 @@ struct TrackedSwimmer {
     // Measured capped palm displacement awaiting the next complete tick.
     std::array<Vec,2> pendingSweep{};
     static_assert(Step==OceanClock::Dt);
-    unsigned ticks{},dropped{},contacts{},terrainTicks{};
+    unsigned ticks{},dropped{},contacts{},terrainTicks{},palmAdmitted{},palmRejected{};
     double work{},wetFraction{};
     void clearSamples(){lastTime.reset();previous={};clock.discardFraction();pendingSweep={};work=0;}
     // Tracking interruptions freeze inertial movement deliberately. Never
@@ -166,6 +166,9 @@ struct TrackedSwimmer {
         for(size_t i=0;i<2;++i)if(!admitted[i])loadHands[i].reset();
         if(!trackedPhysicalTick(trial,field,area,loadHands,sweep,nextWork,nextWet,terrain))return false;
         swimmer=trial;water=field;work=nextWork;wetFraction=nextWet;
+        for(size_t i=0;i<2;++i)if(hands[i]){
+            if(admitted[i])++palmAdmitted;else ++palmRejected;
+        }
         ticks=static_cast<unsigned>(clock.ticks()+1);
         if(terrain)++terrainTicks;
         if(ticks%4==0)water.diffuse(.035);
