@@ -4,6 +4,7 @@ on:
     branches: [leviathan/dipper-interactive-lab]
     paths:
       - 'tools/leviathan-interactive-lab.cpp'
+      - 'src/vr-world.hpp'
       - 'tests/leviathan-interactive-lab-test.py'
       - '.github/workflows/leviathan-interactive-lab.yml'
   workflow_dispatch:
@@ -23,11 +24,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Compile native reference tank
-        run: g++ -std=c++20 -O2 -Wall -Wextra tools/leviathan-interactive-lab.cpp -o Scale-Leviathan-Lab.exe
+        run: g++ -std=c++20 -O2 -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Wall -Wextra tools/leviathan-interactive-lab.cpp -o Scale-Leviathan-Lab.exe
       - name: Exercise interactive commands
         run: python tests/leviathan-interactive-lab-test.py ./Scale-Leviathan-Lab.exe
       - name: Preserve original three-actor reference
-        run: g++ -std=c++20 -O2 tests/leviathan-living-water-test.cpp -o living-water.exe && ./living-water.exe
+        run: g++ -std=c++20 -O2 -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE tests/leviathan-living-water-test.cpp -o living-water.exe && ./living-water.exe
       - uses: actions/upload-artifact@v4
         with:
           name: Scale-Leviathan-Lab-${{ matrix.os }}
