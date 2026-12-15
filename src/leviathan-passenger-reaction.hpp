@@ -59,7 +59,7 @@ struct PassengerAdvanceReport {
 inline PassengerAdvanceReport advancePassengerReference(PilotedSub& hull,RigidSwimBody& passenger,
     const PassengerPoint& seat,unsigned substeps,double dt=Step){
     PassengerAdvanceReport out;
-    if(&hull.rigid==&passenger||!substeps||substeps>128||!std::isfinite(dt)||dt<=0||dt>Step)return out;
+    if(&hull.rigid==&passenger||!substeps||substeps>256||!std::isfinite(dt)||dt<=0||dt>Step)return out;
     auto h=hull;auto p=passenger;
     const double subdt=dt/double(substeps);
     for(unsigned i=0;i<substeps;++i){
