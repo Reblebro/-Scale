@@ -141,16 +141,26 @@ static void diagnoseFirstDualHalf(const LabWorld& world,const WetFootprint& wet,
                     const auto rightNoVolumeMoment=scalevr::measureWetBox(world,wet,{rightLo,hi},true,false,false,true);
                     const auto rightNoFaceMoment=scalevr::measureWetBox(world,wet,{rightLo,hi},true,true,false,false);
                     const auto rightNoFaces=scalevr::measureWetBox(world,wet,{rightLo,hi},false,true,false,false);
-                    const int tileX=int(std::floor(std::max(rightLo.x,wet.minX)))+TerrainRadius;
-                    const int tileZ=int(std::floor(std::max(rightLo.z,wet.minZ)))+TerrainRadius;
-                    const auto roof=world.roof(tileX,tileZ);
-                    const double rx0=std::max(rightLo.x,roof.x0),rx1=std::min(hi.x,roof.x0+1.);
-                    const double rz0=std::max(rightLo.z,roof.z0),rz1=std::min(hi.z,roof.z0+1.);
-                    const auto roofMeasure=scalevr::wetmeasure::roofVolume(
-                        roof,rx0,rx1,rz0,rz1,rightLo.y,std::min(hi.y,wet.surface),true);
+                    const double rlx=std::max(rightLo.x,wet.minX),rhx=std::min(hi.x,wet.maxX);
+                    const double rlz=std::max(rightLo.z,wet.minZ),rhz=std::min(hi.z,wet.maxZ);
+                    const int tileX0=int(std::floor(rlx))+TerrainRadius;
+                    const int tileX1=int(std::ceil(rhx))+TerrainRadius-1;
+                    const int tileZ0=int(std::floor(rlz))+TerrainRadius;
+                    const int tileZ1=int(std::ceil(rhz))+TerrainRadius-1;
+                    scalevr::wetmeasure::VolumeMoment roofMeasure{};
+                    int blockCount=0;
+                    for(int tz=tileZ0;tz<=tileZ1;++tz)for(int tx=tileX0;tx<=tileX1;++tx){
+                        const auto roof=world.roof(tx,tz);
+                        const double rx0=std::max(rlx,roof.x0),rx1=std::min(rhx,roof.x0+1.);
+                        const double rz0=std::max(rlz,roof.z0),rz1=std::min(rhz,roof.z0+1.);
+                        const auto part=scalevr::wetmeasure::roofVolume(
+                            roof,rx0,rx1,rz0,rz1,rightLo.y,std::min(hi.y,wet.surface),true);
+                        roofMeasure.volume+=part.volume;
+                        roofMeasure.firstMoment+=part.firstMoment;
+                        blockCount+=world.blocks[tz*GridSide+tx];
+                    }
                     const Vec roofCentroid=roofMeasure.volume>0.?
                         roofMeasure.firstMoment*(1./roofMeasure.volume):Vec{};
-                    const int blockCount=world.blocks[tileZ*GridSide+tileX];
                     std::cout<<"LEDGER_FIRST_INVALID_DUAL_HALF axis="<<a<<" id="<<id
                         <<" left_valid="<<(left.valid?1:0)<<" right_valid="<<(right.valid?1:0)
                         <<" left_lite_valid="<<(leftLite.valid?1:0)<<" right_lite_valid="<<(rightLite.valid?1:0)
