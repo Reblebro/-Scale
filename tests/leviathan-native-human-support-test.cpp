@@ -13,7 +13,7 @@ int main(){
     assert(swimmer.enableSharedTerrainWater(world,area));
     std::optional<RigidSwimBody> supportedBody,unsupportedBody;
     unsigned waterColumns=0,wetCandidates=0,supportedCandidates=0,unsupportedCandidates=0;
-    unsigned comSupportedCandidates=0,sectionSupportedCandidates=0;
+    unsigned comSupportedCandidates=0;
     double bestMissing=std::numeric_limits<double>::infinity();Vec bestPosition{};
     for(double z=-9.5;z<=-2.5;z+=.15)
         for(double x=-3.5;x<=3.5;x+=.15)
@@ -26,8 +26,7 @@ int main(){
                 if(!q.wetSections)continue;
                 ++wetCandidates;
                 if(q.missingCenters==0)++comSupportedCandidates;
-                if(q.missingSections==0)++sectionSupportedCandidates;
-                const double missing=double(q.missingCenters+q.missingSections);
+                const double missing=double(q.missingCenters);
                 if(missing<bestMissing){bestMissing=missing;bestPosition=local;}
                 if(q.supported){++supportedCandidates;if(!supportedBody)supportedBody=body;}
                 else{++unsupportedCandidates;if(!unsupportedBody)unsupportedBody=body;}
@@ -40,8 +39,7 @@ int main(){
     }
     const auto bad=nativeHumanFaceSupport(*unsupportedBody,*unsupportedBody,swimmer.water,area,world,
                                            swimmer.sharedDomain.excluded());
-    assert(!bad.supported&&bad.wetSections>0&&
-           (bad.missingSections>0||bad.missingCenters>0));
+    assert(!bad.supported&&bad.wetSections>0&&bad.missingCenters>0);
     // Demonstrate the existing runtime gap without altering its source:
     // an unsupported wet body currently advances because absent COM/palm
     // stencils are treated as omitted loads rather than a failed tick.
@@ -67,11 +65,9 @@ int main(){
         <<" wet_body_candidates="<<wetCandidates
         <<" fully_supported_candidates="<<supportedCandidates
         <<" COM_supported_candidates="<<comSupportedCandidates
-        <<" sections_supported_candidates="<<sectionSupportedCandidates
         <<" unsupported_candidates="<<unsupportedCandidates
         <<" best_missing_count="<<bestMissing
         <<" best_local="<<bestPosition.x<<","<<bestPosition.y<<","<<bestPosition.z
-        <<" unsupported_sections="<<bad.missingSections
         <<" unsupported_COM_samples="<<bad.missingCenters
         <<" existing_tick_accepted_without_stencil="<<currentlyAccepted
         <<" ticks="<<swimmer.sharedDomainTicks<<'\n';
