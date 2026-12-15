@@ -13,7 +13,7 @@ static bool near(double a,double b,double tolerance=1e-8){
     return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=tolerance;
 }
 static bool nearVec(Vec a,Vec b,double tolerance=1e-8){
-    return finite(a)&&finite(b)&&length(a-b)<=tolerance;
+    return leviathan::finite(a)&&leviathan::finite(b)&&length(a-b)<=tolerance;
 }
 static bool nearQuat(Quaternion a,Quaternion b,double tolerance=1e-8){
     return near(a.x,b.x,tolerance)&&near(a.y,b.y,tolerance)&&
@@ -64,7 +64,7 @@ struct Scenario {
             const auto time=std::int64_t(i)*1'000'000'000/hz;
             const auto delta=scene.frame(*area,center,{},palmsAt(time),time,true,
                 noFloor,*contact,&world);
-            assert(finite(delta));
+            assert(leviathan::finite(delta));
             center+=delta;
             assert(!(*contact)(center));
         }
@@ -170,7 +170,7 @@ static void partialBatchRollback(){
     InjectGoalAfterFirstCommit inject{rejected.scene,*rejected.contact};
     const auto delta=rejected.scene.frame(*rejected.area,rejected.center,{},palmsAt(25'000'000),
         25'000'000,true,noFloor,inject,&rejected.world);
-    assert(finite(delta));rejected.center+=delta;
+    assert(leviathan::finite(delta));rejected.center+=delta;
     assert(inject.calls==1);
     assert(rejected.scene.clock.ticks()==1&&rejected.scene.sharedDomainTicks==1&&
            rejected.scene.autonomyTicks==1&&rejected.scene.ticks==1);
@@ -181,7 +181,7 @@ static void partialBatchRollback(){
     // must match the accepted prefix of the rejected three-tick frame.
     const auto referenceDelta=reference.scene.frame(*reference.area,reference.center,{},palmsAt(8'333'334),
         8'333'334,true,noFloor,*reference.contact,&reference.world);
-    assert(finite(referenceDelta));reference.center+=referenceDelta;
+    assert(leviathan::finite(referenceDelta));reference.center+=referenceDelta;
     reference.scene.clock.discardElapsed(16'666'666);
     reference.scene.pendingSweep={};
     reference.scene.previous=palmsAt(25'000'000);
@@ -195,7 +195,7 @@ static void partialBatchRollback(){
         recoveryTime,true,noFloor,*rejected.contact,&rejected.world);
     const auto expected=reference.scene.frame(*reference.area,reference.center,{},palmsAt(recoveryTime),
         recoveryTime,true,noFloor,*reference.contact,&reference.world);
-    assert(finite(recovered)&&finite(expected));
+    assert(leviathan::finite(recovered)&&leviathan::finite(expected));
     rejected.center+=recovered;reference.center+=expected;
     sameScenario(rejected,reference);
     assert(rejected.scene.clock.ticks()==2&&rejected.scene.clock.discardedTicks()==2);
