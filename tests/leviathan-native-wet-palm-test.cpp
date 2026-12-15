@@ -98,7 +98,11 @@ static void nativeFrame(){
         if(!MaskedTransport::freeFace(mask,i,a))assert(swimmer.water.velocity[i][a]==0.);
     // A hand trajectory that crosses the waterline is rejected; neither
     // hand force nor its water-face stencil receives a delayed impulse.
-    const auto blocked=swimmer.frame(area,center,{},hands(.02,1.0),16'666'668,true,
+    auto dryHands=hands(.02,1.0);
+    // Keep tracking-space motion continuous while the fitted palm pose rises
+    // through the waterline; this tests wet admission, not tracking-loss reset.
+    for(auto& h:dryHands)if(h)h->trackingPosition.y=.1;
+    const auto blocked=swimmer.frame(area,center,{},dryHands,16'666'668,true,
         [](Vec)->std::optional<double>{return {};},contact);
     std::cerr<<std::setprecision(12)<<"BLOCKED_FRAME ticks="<<swimmer.ticks<<" work_J="<<swimmer.work<<" delta_m="<<length(blocked)<<" field_reject="<<swimmer.nativeWetPalm.invalidated()<<"\\n";
     assert(swimmer.ticks==2&&swimmer.work==0);
