@@ -30,6 +30,45 @@ static void eqVec(Vec actual,Vec expected,double tolerance=1e-8,
         std::abort();
     }
 }
+static void thinDualVolumeCentroid(){
+    std::cout<<"LEDGER_THIN_SLIVER"<<std::endl;
+    constexpr double epsilon=5e-6;
+    LabWorld world(true);
+    for(int z=0;z<GridStride;++z)for(int x=0;x<GridStride;++x)
+        world.base[z*GridStride+x]=std::abs(double(x-TerrainRadius))-epsilon;
+    const WetFootprint wet{-2,2,-2,2,0.};
+    LocalWater water(1.,{-1.25,-.625,-.75});
+    const Vec offset{.25,.125,-.25};
+    const auto geometry=measureCutFaceGeometry(world,wet,water,offset);
+    assert(geometry.valid&&geometry.matches(world,wet,water,offset));
+    const int id=LocalWater::index(0,0,0);
+    const double volumeTolerance=1e-10*std::pow(water.cellSize,3);
+    const double areaTolerance=1e-10*water.cellSize*water.cellSize;
+    const double volume=geometry.dualVolume[0][id];
+    const double aperture=geometry.apertureArea[0][id];
+    assert(volume>0.&&volume<=volumeTolerance);
+    assert(aperture>areaTolerance&&geometry.dualMass[0][id]>0.);
+    assert(geometry.faceOpen(0,id));
+
+    // Independent whole-box first moment, not the production half-cell sum.
+    const Vec fieldOrigin=water.origin+offset;
+    Vec center=fieldOrigin+Vec{.5,.5,.5}*water.cellSize;
+    center.x+=.5*water.cellSize;
+    const Vec half{.5*water.cellSize,.5*water.cellSize,.5*water.cellSize};
+    const auto whole=measureWetBox(world,wet,{center-half,center+half});
+    assert(whole.valid&&whole.volume>0.);
+    eq(whole.volume,epsilon*epsilon,1e-16);
+    eq(volume,whole.volume,1e-16);
+    const Vec expected=whole.volumeMoment*(1./whole.volume);
+    const Vec actual=geometry.dualVolumeCentroid[0][id];
+    eqVec(actual,expected,1e-9);
+    eqVec(expected,{0.,-epsilon/3.,-.5},1e-9);
+    std::cout<<"LEDGER_THIN_SLIVER volume_m3="<<volume
+        <<" threshold_m3="<<volumeTolerance
+        <<" aperture_m2="<<aperture
+        <<" centroid="<<actual.x<<","<<actual.y<<","<<actual.z
+        <<" face_open=1 positive_mass=1"<<std::endl;
+}
 static void generatedWholeDualAudit(){
     std::cout<<"LEDGER_GENERATED_DUAL_GEOMETRY"<<std::endl;
     LabWorld world(true);
@@ -316,5 +355,6 @@ static void generatedWholeDualAudit(){
 int main(){
     std::cout<<std::setprecision(12)<<std::unitbuf;
     generatedWholeDualAudit();
-    std::cout<<"PASS independent generated LabWorld six-patch, first-moment, reciprocal and aperture audit"<<std::endl;
+    thinDualVolumeCentroid();
+    std::cout<<"PASS independent generated LabWorld six-patch, first-moment, reciprocal, aperture and positive-sliver audit"<<std::endl;
 }
