@@ -42,7 +42,8 @@ int main(){
         <<" passive="<<loads.passiveStations<<std::endl;
     assert(loaded);
     assert(loads.accepted&&loads.actuator.wetThrusters==8&&loads.actuator.positiveWork>0.);
-    assert(loads.passiveDissipation>=0.&&loads.passiveStations<=6&&loads.skippedPassiveStations<=6&&\n           loads.passiveStations+loads.skippedPassiveStations==6);
+    assert(loads.passiveDissipation>=0.&&loads.passiveStations<=6&&loads.skippedPassiveStations<=6&&
+           loads.passiveStations+loads.skippedPassiveStations==6);
     const auto p1=totalP(hull,water,mask),l1=totalL(hull,water,mask);
     const Vec pResidual=p1-p0-loads.externalImpulse;
     const Vec lResidual=l1-l0-loads.externalAngularImpulse;
