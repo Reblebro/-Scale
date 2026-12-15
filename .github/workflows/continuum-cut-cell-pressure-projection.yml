@@ -1,0 +1,55 @@
+name: Continuum Cut-Cell Pressure Projection
+
+on:
+  push:
+    branches:
+      - continuum/cut-cell-pressure-projection
+    paths:
+      - "src/leviathan-cut-cell-pressure.hpp"
+      - "tests/leviathan-cut-cell-pressure-test.cpp"
+      - "tests/leviathan-cut-cell-pressure-geometry-contract-test.cpp"
+      - ".github/workflows/continuum-cut-cell-pressure-projection.yml"
+  pull_request:
+    branches:
+      - physics/nexus-native-human-fish-convergence
+    paths:
+      - "src/leviathan-cut-cell-pressure.hpp"
+      - "tests/leviathan-cut-cell-pressure-test.cpp"
+      - "tests/leviathan-cut-cell-pressure-geometry-contract-test.cpp"
+      - ".github/workflows/continuum-cut-cell-pressure-projection.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compile and run deterministic pressure projection suite
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror \
+            tests/leviathan-cut-cell-pressure-test.cpp \
+            -o /tmp/leviathan-cut-cell-pressure-test
+          /tmp/leviathan-cut-cell-pressure-test
+
+      - name: Compile and run real CutFaceGeometry API contract
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror \
+            tests/leviathan-cut-cell-pressure-geometry-contract-test.cpp \
+            -o /tmp/leviathan-cut-cell-pressure-geometry-contract-test
+          /tmp/leviathan-cut-cell-pressure-geometry-contract-test
+
+      - name: Compile and run ASan, UBSan and float-cast-overflow suite
+        run: |
+          c++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
+            -fsanitize=address,undefined,float-cast-overflow \
+            -fno-sanitize-recover=all -fno-omit-frame-pointer \
+            tests/leviathan-cut-cell-pressure-test.cpp \
+            -o /tmp/leviathan-cut-cell-pressure-test-sanitized
+          /tmp/leviathan-cut-cell-pressure-test-sanitized
