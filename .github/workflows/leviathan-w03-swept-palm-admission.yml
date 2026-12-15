@@ -1,0 +1,29 @@
+name: Leviathan W03 swept palm wet-stencil admission
+on:
+  push:
+    branches: [leviathan/w03-swept-palm-stencil]
+    paths:
+      - src/leviathan-swept-palm-admission.hpp
+      - tests/leviathan-swept-palm-admission-test.cpp
+      - .github/workflows/leviathan-w03-swept-palm-admission.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and run swept palm admission
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/leviathan-swept-palm-admission-test.cpp -o /tmp/swept-palm
+          /usr/bin/time -v /tmp/swept-palm
+      - name: Address, undefined behavior and float conversion sanitizers
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer -Isrc tests/leviathan-swept-palm-admission-test.cpp -o /tmp/swept-palm-sanitize
+          /tmp/swept-palm-sanitize
