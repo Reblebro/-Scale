@@ -16,12 +16,20 @@ jobs:
           fetch-depth: 0
       - name: Recover exact reviewed W10 sibling header without replacing cumulative files
         run: |
-          mkdir -p /tmp/w10
+          mkdir -p /tmp/w10 /tmp/previous
           git show 96c36fa636f067065b22382d958f22981890a744:src/leviathan-solid-water.hpp > /tmp/w10/leviathan-solid-water.hpp
+          git show 667fa2ca5d34464a1056f0aa1320e3a57c3fe2f5:src/leviathan-masked-transport.hpp > /tmp/previous/leviathan-masked-transport.hpp
       - name: Native masked transport and coupled transaction
         run: |
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -I/tmp/w10 tests/leviathan-masked-transport-test.cpp -o /tmp/masked
           /usr/bin/time -f 'whole_process_peak_rss_kib=%M' /tmp/masked
+      - name: Matched same-runner topology reuse comparison
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -I/tmp/previous -Isrc -I/tmp/w10 tests/leviathan-masked-transport-test.cpp -o /tmp/previous-masked
+          for trial in 1 2 3; do
+            echo "BASE trial=$trial"; /tmp/previous-masked
+            echo "CANDIDATE trial=$trial"; /tmp/masked
+          done
       - name: Sanitizers
         run: |
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc -I/tmp/w10 tests/leviathan-masked-transport-test.cpp -o /tmp/masked-san

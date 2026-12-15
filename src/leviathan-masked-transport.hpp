@@ -1,5 +1,6 @@
 #pragma once
 #include "leviathan-flow.hpp"
+#include <cstdint>
 
 namespace leviathan {
 // Fixed periodic occupancy, free face velocity DOFs only, as in Aegis's
@@ -42,31 +43,56 @@ struct MaskedTransport {
         }
         return out;
     }
+    // The mask is fixed for the entire accepted interval. Build its
+    // component graphs once, not inside every conjugate-gradient iteration.
+    static_assert(N<65536);
+    struct Edge {std::uint16_t i,j;std::uint8_t axis;};
+    struct Graph {
+        std::array<Edge,3*N> links{};
+        int count{},freeCount{};
+    };
+    static Graph graph(const Mask& m,int c){
+        Graph g;
+        for(int i=0;i<N;++i)if(freeFace(m,i,c)){
+            ++g.freeCount;
+            for(int a=0;a<3;++a)if(edge(m,i,a,c))
+                g.links[g.count++]={std::uint16_t(i),std::uint16_t(neighbor(i,a)),std::uint8_t(a)};
+        }
+        return g;
+    }
+    static Scalar graphDivergence(const Field& q,const Graph& g){
+        Scalar result{};
+        for(int k=0;k<g.count;++k){
+            const auto e=g.links[k];const double v=q[e.i][e.axis];
+            result[e.i]+=v;result[e.j]-=v;
+        }
+        return result;
+    }
     // On the component's dual grid, average adjoining primal face velocities.
     // Near a mask, removing dual edges can break discrete continuity even if
     // primal divergence is zero. Balance these transport fluxes on the actual
     // free-face graph; this graph potential is NOT physical pressure.
     // Each connected graph component has zero-sum RHS by edge construction.
-    static bool balance(const LocalWater& w,const Mask& m,Vec frame,int c,
+    static bool balance(const LocalWater& w,const Graph& g,Vec frame,int c,
                         Field& q,int limit,double tolerance,Report& report){
         q={};
-        for(int i=0;i<N;++i)for(int a=0;a<3;++a)if(edge(m,i,a,c)){
+        for(int k=0;k<g.count;++k){
+            const auto e=g.links[k];const int i=e.i,a=e.axis;
             q[i][a]=.5*(w.velocity[i][a]+w.velocity[neighbor(i,c)][a])-frame[a];
         }
-        auto rhs=WaterFlow::divergence(q);
+        auto rhs=graphDivergence(q,g);
         for(double& v:rhs)v=-v;
         auto apply=[&](const Scalar& p){
             Scalar ap{};
-            for(int i=0;i<N;++i)for(int a=0;a<3;++a)if(edge(m,i,a,c)){
-                const int j=neighbor(i,a);const double d=p[i]-p[j];
-                ap[i]+=d;ap[j]-=d;
+            for(int k=0;k<g.count;++k){
+                const auto e=g.links[k];const double d=p[e.i]-p[e.j];
+                ap[e.i]+=d;ap[e.j]-=d;
             }
             return ap;
         };
         auto norm=[&](const Scalar& p){
-            double sum=0;int count=0;
-            for(int i=0;i<N;++i)if(freeFace(m,i,c)){sum+=p[i]*p[i];++count;}
-            return count?std::sqrt(sum/count):0.;
+            // Non-free nodes have no incident links and remain exactly zero.
+            return g.freeCount?std::sqrt(WaterFlow::inner(p,p)/g.freeCount):0.;
         };
         Scalar p{},r=rhs,d=r;
         double rr=WaterFlow::inner(r,r);
@@ -80,23 +106,22 @@ struct MaskedTransport {
             const double beta=next/rr;rr=next;
             for(int i=0;i<N;++i)d[i]=r[i]+beta*d[i];
         }
-        for(int i=0;i<N;++i)for(int a=0;a<3;++a)if(edge(m,i,a,c))
-            q[i][a]-=p[neighbor(i,a)]-p[i];
-        const double residual=norm(WaterFlow::divergence(q))/w.cellSize;
+        for(int k=0;k<g.count;++k){
+            const auto e=g.links[k];q[e.i][e.axis]-=p[e.j]-p[e.i];
+        }
+        const double residual=norm(graphDivergence(q,g))/w.cellSize;
         report.graphDivergence=std::max(report.graphDivergence,residual);
         if(!std::isfinite(residual)||residual>tolerance)return false;
         for(Vec v:q)if(!finite(v))return false;
         return true;
     }
-    static double outgoingRate(const Field& q,double dx){
-        double largest=0;
-        for(int i=0;i<N;++i){
-            double sum=0;
-            for(int a=0;a<3;++a)
-                sum+=std::max(0.,q[i][a])+std::max(0.,-q[neighbor(i,a,-1)][a]);
-            largest=std::max(largest,sum/dx);
+    static double outgoingRate(const Field& q,const Graph& g,double dx){
+        Scalar out{};
+        for(int k=0;k<g.count;++k){
+            const auto e=g.links[k];const double v=q[e.i][e.axis];
+            if(v>=0)out[e.i]+=v;else out[e.j]-=v;
         }
-        return largest;
+        return *std::max_element(out.begin(),out.end())/dx;
     }
     // Transport relative velocity in a fixed translating coordinate frame.
     // Each edge transfers an equal and opposite scalar momentum contribution.
@@ -122,16 +147,17 @@ struct MaskedTransport {
         if(!finite(before.momentum)||!std::isfinite(before.energy)||!std::isfinite(before.mass)){
             out.failure=Failure::InvalidState;return out;
         }
+        const std::array<Graph,3> graphs{graph(mask,0),graph(mask,1),graph(mask,2)};
         double elapsed=0;
         while(elapsed<dt){
             if(out.substeps>=maxSubsteps){out.failure=Failure::Budget;return out;}
             std::array<Field,3> flux{};
             double rate=0;
             for(int c=0;c<3;++c){
-                if(!balance(candidate,mask,frame,c,flux[c],graphLimit,tolerance,out)){
+                if(!balance(candidate,graphs[c],frame,c,flux[c],graphLimit,tolerance,out)){
                     out.failure=Failure::GraphResidual;return out;
                 }
-                rate=std::max(rate,outgoingRate(flux[c],candidate.cellSize));
+                rate=std::max(rate,outgoingRate(flux[c],graphs[c],candidate.cellSize));
             }
             const double remaining=dt-elapsed;
             const double h=std::min({remaining,rate>0?.79/rate:remaining,diffRate>0?.16/diffRate:remaining});
@@ -140,17 +166,17 @@ struct MaskedTransport {
             out.maxCfl=std::max(out.maxCfl,rate*h);
             out.maxDiffusion=std::max(out.maxDiffusion,diffRate*h);
             const auto old=candidate.velocity;
-            for(int c=0;c<3;++c)for(int i=0;i<N;++i)for(int a=0;a<3;++a)if(edge(mask,i,a,c)){
-                const int j=neighbor(i,a);
-                const double f=flux[c][i][a]*h/candidate.cellSize;
+            for(int c=0;c<3;++c)for(int k=0;k<graphs[c].count;++k){
+                const auto e=graphs[c].links[k];const int i=e.i,j=e.j;
+                const double f=flux[c][i][e.axis]*h/candidate.cellSize;
                 const double transfer=f*(old[f>=0?i:j][c]-frame[c]);
                 candidate.velocity[i][c]-=transfer;
                 candidate.velocity[j][c]+=transfer;
             }
             if(diffRate>0){
                 const auto advected=candidate.velocity;
-                for(int c=0;c<3;++c)for(int i=0;i<N;++i)for(int a=0;a<3;++a)if(edge(mask,i,a,c)){
-                    const int j=neighbor(i,a);
+                for(int c=0;c<3;++c)for(int k=0;k<graphs[c].count;++k){
+                    const auto e=graphs[c].links[k];const int i=e.i,j=e.j;
                     const double transfer=(advected[j][c]-advected[i][c])*diffRate*h;
                     candidate.velocity[i][c]+=transfer;
                     candidate.velocity[j][c]-=transfer;
