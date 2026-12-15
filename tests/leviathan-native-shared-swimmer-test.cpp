@@ -53,8 +53,18 @@ int main(){
     const WetFootprint footprint{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
     const auto maskBefore=terrainWaterMask(world,footprint,swimmer.water,{0,area.surface,0});
     assert(maskBefore);
+    Vec editPosition{};bool editFound=false;
+    for(int z=-9;z<=-3&&!editFound;++z)for(int x=-3;x<=3&&!editFound;++x){
+        if(std::hypot(double(x)-center.x,double(z)-center.z)<1.5)continue;
+        LabWorld probe=world;probe.resources=100;bool applied=true;
+        for(int i=0;i<4;++i)applied=probe.edit({double(x),0,double(z)},1,{18,0,18})&&applied;
+        if(!applied)continue;
+        const auto changed=terrainWaterMask(probe,footprint,swimmer.water,{0,area.surface,0});
+        if(changed&&changed->solid!=maskBefore->solid){editPosition={double(x),0,double(z)};editFound=true;}
+    }
+    assert(editFound);
     world.resources=100;
-    for(int i=0;i<4;++i)assert(world.edit({3,0,-9},1,{18,0,18}));
+    for(int i=0;i<4;++i)assert(world.edit(editPosition,1,{18,0,18}));
     const auto maskAfter=terrainWaterMask(world,footprint,swimmer.water,{0,area.surface,0});
     assert(maskAfter&&maskAfter->solid!=maskBefore->solid);
     const auto fieldBeforeEdit=swimmer.water.velocity;
