@@ -107,12 +107,11 @@ static void roundoffGhostDiagnostic(){
          centroid.x<lo.x-1e-3||centroid.x>hi.x+1e-3||
          centroid.z<lo.z-1e-3||centroid.z>hi.z+1e-3);
     const auto geometry=measureCutFaceGeometry(world,wet,water,offset);
-    if(geometry.valid){
-        assert(geometry.dualVolume[axis][id]==0.);
-        assert(geometry.dualMass[axis][id]==0.);
-        assert(!geometry.faceOpen(axis,id));
-        eqVec(geometry.dualVolumeCentroid[axis][id],{},0.);
-    }
+    assert(geometry.valid&&geometry.matches(world,wet,water,offset));
+    assert(geometry.dualVolume[axis][id]==0.);
+    assert(geometry.dualMass[axis][id]==0.);
+    assert(!geometry.faceOpen(axis,id));
+    eqVec(geometry.dualVolumeCentroid[axis][id],{},0.);
     std::cout<<"LEDGER_ROUNDOFF_GHOST axis="<<axis<<" id="<<id
         <<" half_volume_left="<<left.volume<<" half_volume_right="<<right.volume
         <<" whole_volume_m3="<<whole.volume
@@ -120,7 +119,7 @@ static void roundoffGhostDiagnostic(){
         <<" raw_centroid="<<centroid.x<<","<<centroid.y<<","<<centroid.z
         <<" raw_ghost="<<(rawGhost?1:0)
         <<" geometry_valid="<<(geometry.valid?1:0)
-        <<" normalized_inactive="<<(geometry.valid?1:0)<<std::endl;
+        <<" normalized_inactive=1"<<std::endl;
 }
 static void generatedWholeDualAudit(){
     std::cout<<"LEDGER_GENERATED_DUAL_GEOMETRY"<<std::endl;
