@@ -127,11 +127,16 @@ int main(){
         <<" best_body="<<cut.best->body.position.x<<","<<cut.best->body.position.y
         <<","<<cut.best->body.position.z
         <<" best_supported="<<cut.bestSupportedSamples
-        <<" best_wet="<<cut.bestWetSamples<<'\n';
+        <<" best_wet="<<cut.bestWetSamples
+        <<" complete_wet_1="<<cut.completeByWetCount[1]
+        <<" complete_wet_2="<<cut.completeByWetCount[2]
+        <<" complete_wet_3="<<cut.completeByWetCount[3]
+        <<" complete_wet_4="<<cut.completeByWetCount[4]
+        <<" complete_wet_5="<<cut.completeByWetCount[5]<<'\n';
     if(cut.bestComplete){
         std::cout<<"BEST_COMPLETE_BODY local="<<cut.bestComplete->body.position.x<<","
             <<cut.bestComplete->body.position.y<<","<<cut.bestComplete->body.position.z
-            <<" wet_sections="<<cut.bestCompleteWet<<'\\n';
+            <<" wet_sections="<<cut.bestCompleteWet<<'\n';
         for(size_t k=0;k<HumanVolume.size();++k){
             const auto& s=cut.bestCompleteSections[k];
             if(s.wet)std::cout<<"  COMPLETE_SECTION "<<k<<" y="<<s.point.y
