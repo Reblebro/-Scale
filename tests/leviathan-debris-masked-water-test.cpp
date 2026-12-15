@@ -1,4 +1,5 @@
 #include "../src/leviathan-debris-masked-water.hpp"
+#include "../src/leviathan-swim-terrain.hpp"
 #include <iostream>
 #include <iomanip>
 
@@ -137,10 +138,28 @@ int main(){
             "stage debris before terrain invalidation");
     const auto acceptedFragment=fragment;
     const auto acceptedWater=water;
-    ++world.loadGeneration;
+    const auto beforeMask=terrainWaterMask(world,wet,water,Vec{});
+    require(beforeMask.has_value(),"capture the accepted terrain-water mask");
+    bool editFound=false;
+    for(int z=-3;z<=3&&!editFound;++z)
+        for(int x=-3;x<=3&&!editFound;++x){
+            if(std::hypot(double(x)-fragment.rigid.body.position.x,
+                          double(z)-fragment.rigid.body.position.z)<1.5)continue;
+            LabWorld probe=world;
+            probe.resources=100;
+            bool applied=true;
+            for(int i=0;i<4;++i)
+                applied=probe.edit({double(x),0.,double(z)},1,{18,0,18})&&applied;
+            if(!applied)continue;
+            const auto changed=terrainWaterMask(probe,wet,water,Vec{});
+            if(!changed || terrainMaskUnchanged(*beforeMask,*changed))continue;
+            world=std::move(probe);
+            editFound=true;
+        }
+    require(editFound,"find a terrain edit that changes this water footprint");
     const auto staleTick=domain.advance(world,stagedWater,Step,0.,192,192,1e-8);
     require(staleTick.status==CanonicalWetDomain::Status::GeometryChanged,
-            "stale terrain generation rejects the outer water transaction");
+            "stale terrain geometry rejects the outer water transaction");
     require(fragment.rigid.body.position==acceptedFragment.rigid.body.position&&
             fragment.rigid.body.velocity==acceptedFragment.rigid.body.velocity&&
             water.velocity==acceptedWater.velocity,
