@@ -104,6 +104,7 @@ The native clock witness exercises the real `TrackedSwimmer::frame` path and ver
 
 - 120 accepted physics ticks at 72, 90, and 120 presentation Hz, with accepted state equivalent within a `1e-7` numeric tolerance for nanosecond timestamp quantization;
 - a three-tick frame in which the first tick commits and the next rejects, preserving the accepted prefix while discarding the rejected tick and remaining due tick;
+- an explicit `CommitStop` decision that counts the current tick as accepted, discards remaining due ticks, and leaves the fractional remainder for the region-transition owner to discard;
 - a valid recovery frame that matches a clean reference with the same discarded-time history;
 - a 60 ms tracking gap and a 60 ms focus-loss interval that both account seven whole ticks plus 200,000,000 fractional units as discarded, clear stale palm motion, and match a clean reacquisition reference.
 
