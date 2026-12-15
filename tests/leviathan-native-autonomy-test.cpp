@@ -57,7 +57,7 @@ int main(){
     const auto firstHands=palms(-.35);
     assert(scene.frame(area,center,{},firstHands,0,true,noFloor,contact,&world)==Vec{});
     PalmWetAdmission palmProbe(world,scene.sharedFootprint,scene.water,scene.sharedDomain,
-                                scene.sharedMaskCache,scene.sharedWorldOffset);
+                                scene.sharedDomain.maskCache(),scene.sharedWorldOffset);
     for(size_t i=0;i<2;++i){
         const Vec p=scene.swimmer.rigid.body.position+scene.previous[i]->offset;
         const Vec end=area.world(p);
