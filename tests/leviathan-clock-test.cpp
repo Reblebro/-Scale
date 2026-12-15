@@ -30,6 +30,23 @@ int main(){
     c.discardElapsed(500000000);assert(c.discardedTicks()==294&&c.fractionUnits()==0);
     r=c.advance(50ms,[](auto,double){return false;});
     assert(r.stepped==1&&r.discarded==5&&c.ticks()==8&&c.discardedTicks()==299);
+    // CommitStop accepts the current physical tick, discards the rest
+    // of this frame's due ticks, and leaves the sub-tick remainder to the
+    // outer region-transition owner.
+    OceanClock stop;
+    unsigned stopCalls=0;
+    r=stop.advance(25'123'456ns,[&](auto id,double dt){
+        assert(id==0&&dt==OceanClock::Dt);
+        ++stopCalls;
+        return OceanClock::TickDecision::CommitStop;
+    });
+    assert(stopCalls==1&&r.stepped==1&&r.discarded==2&&!r.rejected);
+    assert(stop.ticks()==1&&stop.discardedTicks()==2);
+    assert(stop.fractionUnits()==14'814'720&&
+           std::abs(r.alpha-double(14'814'720)/OceanClock::UnitsPerTick)<1e-15);
+    stop.discardFraction();
+    assert(stop.fractionUnits()==0&&stop.discardedFractionUnits()==14'814'720);
+
     OceanClock large;
     r=large.advance(std::chrono::nanoseconds::max(),[](auto,double){});
     assert(r.stepped==6&&r.discarded>1000000&&r.alpha>=0&&r.alpha<1);
