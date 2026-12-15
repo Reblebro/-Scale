@@ -16,6 +16,9 @@ inline double chunkDistance(int id,Vec head){
     double dz=std::max({double(b.z0-TerrainRadius)-head.z,head.z-double(b.z1-TerrainRadius),0.});
     return std::hypot(dx,dz);
 }
+inline double streamRadius(double scale,bool arena){
+    return std::clamp(std::max(arena?24.:16.,12*scale+4),16.,56.);
+}
 struct StreamPlan {
     std::array<bool,ChunkCount> resident{};
     double radius=16;
@@ -23,13 +26,35 @@ struct StreamPlan {
     template<class Load,class Evict>
     void update(Vec head,double scale,bool arena,Load&& load,Evict&& evict){
         if(!finite(head)||!std::isfinite(scale)||scale<=0)return;
-        radius=std::clamp(std::max(arena?24.:16.,12*scale+4),16.,56.);
+        radius=streamRadius(scale,arena);
         for(int id=0;id<ChunkCount;++id)
             if(resident[id]&&chunkDistance(id,head)>radius+ChunkSide){evict(id);resident[id]=false;}
         for(int id=0;id<ChunkCount;++id)
             if(!resident[id]&&chunkDistance(id,head)<=radius){load(id);resident[id]=true;}
     }
     unsigned count()const{return static_cast<unsigned>(std::count(resident.begin(),resident.end(),true));}
+    // Conservative readiness test also works at chunk corners.
+    bool readyAround(Vec p,double margin)const{
+        if(!LabWorld::interior(p)||!std::isfinite(margin)||margin<0)return false;
+        for(int id=0;id<ChunkCount;++id)
+            if(!resident[id]&&chunkDistance(id,p)<=margin)return false;
+        return true;
+    }
+    int nearestMissing(Vec p)const{
+        if(!finite(p))return -1;
+        int best=-1;double distance=radius;
+        for(int id=0;id<ChunkCount;++id)if(!resident[id]){
+            double next=chunkDistance(id,p);
+            if(next<=radius&&(best<0||next<distance)){best=id;distance=next;}
+        }
+        return best;
+    }
+    double drawableRadius(Vec p)const{
+        double result=radius;
+        for(int id=0;id<ChunkCount;++id)
+            if(!resident[id])result=std::min(result,chunkDistance(id,p));
+        return result;
+    }
 };
 inline std::vector<TerrainVertex> chunkTerrain(const LabWorld& world,int id){
     auto b=chunkBounds(id);std::vector<TerrainVertex> v;v.reserve(ChunkSide*ChunkSide*6);

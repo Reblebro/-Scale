@@ -16,6 +16,7 @@
 #include "vr-arena.hpp"
 #include "vr-terrain-upload.hpp"
 #include "vr-stream.hpp"
+#include "vr-chunk-worker.hpp"
 #include "vr-save-worker.hpp"
 #include "vr-save-schedule.hpp"
 #include "vr-swapchain.hpp"
@@ -79,11 +80,13 @@ struct Lab {
     GLuint handVao{},handVbo{},selectionVao{},selectionVbo{};
     scalevr::LabWorld world{true};
     scalevr::StreamPlan stream;
+    scalevr::ChunkWorker chunkWorker;
     struct Mesh {GLuint vao{},vbo{};GLsizei count{};};
     struct Chunk {Mesh terrain,blocks;};
     std::array<Chunk,scalevr::ChunkCount> chunks{};
     Vec streamCenter{};
-    unsigned streamLoads{},streamEvictions{};
+    unsigned streamLoads{},streamEvictions{},streamAsync{},streamStale{},streamUrgent{};
+    double visibleRadius{};
     static void freeMesh(Mesh& m){if(m.vbo)glDeleteBuffers(1,&m.vbo);if(m.vao)glDeleteVertexArrays(1,&m.vao);m={};}
     static void uploadMesh(Mesh& m,const std::vector<scalevr::TerrainVertex>& vertices){
         if(vertices.empty()){freeMesh(m);return;}
@@ -104,14 +107,35 @@ struct Lab {
     void streamWorld(Vec head){
         if(!scalevr::finite(head))return;
         streamCenter=head;
-        stream.update(head,rig.scale,arenaMode,[this](int id){loadChunk(id);},[this](int id){evictChunk(id);});
+        stream.radius=scalevr::streamRadius(rig.scale,arenaMode);
+        for(int id=0;id<scalevr::ChunkCount;++id)
+            if(stream.resident[id]&&scalevr::chunkDistance(id,head)>stream.radius+scalevr::ChunkSide){
+                evictChunk(id);stream.resident[id]=false;
+            }
         uploadChanges();
+        // Emergency near-field only (startup or unexpected physical movement).
+        // Normally the preloaded landing gate and warm ring avoid this path.
+        for(int id=0;id<scalevr::ChunkCount;++id)
+            if(!stream.resident[id]&&scalevr::chunkDistance(id,head)<=2.0){
+                loadChunk(id);stream.resident[id]=true;++streamUrgent;
+            }
+        // At most one background result upload per rendered stereo frame.
+        if(auto result=chunkWorker.poll()){
+            if(result->current(world,stream,head)){
+                uploadMesh(chunks[result->id].terrain,result->terrain);
+                uploadMesh(chunks[result->id].blocks,result->blocks);
+                stream.resident[result->id]=true;++streamLoads;++streamAsync;
+            }else ++streamStale;
+        }
+        int next=stream.nearestMissing(head);
+        if(next>=0)chunkWorker.request(next,world);
+        visibleRadius=stream.drawableRadius(head);
     }
     void drawWorld(){
         glUniform2f(fogCenter,float(streamCenter.x),float(streamCenter.z));
-        glUniform1f(fogRadius,float(stream.radius));
+        glUniform1f(fogRadius,float(visibleRadius));
         glUniform3f(fogTint,arenaMode?.085f:.035f,arenaMode?.040f:.055f,arenaMode?.12f:.075f);
-        for(int id=0;id<scalevr::ChunkCount;++id)if(stream.resident[id]&&scalevr::chunkDistance(id,streamCenter)<=stream.radius){
+        for(int id=0;id<scalevr::ChunkCount;++id)if(stream.resident[id]&&scalevr::chunkDistance(id,streamCenter)<=visibleRadius){
             for(const auto* mesh:{&chunks[id].terrain,&chunks[id].blocks})if(mesh->count){
                 glBindVertexArray(mesh->vao);glDrawArrays(GL_TRIANGLES,0,mesh->count);
             }
@@ -161,15 +185,17 @@ struct Lab {
     }
     unsigned terrainDirtyEntries=0,terrainUploadCalls=0;
     void uploadChanges(){
-        std::array<bool,scalevr::ChunkCount> dirty{};
+        std::array<bool,scalevr::ChunkCount> dirty{},blocksDirty{};
         terrainDirtyEntries+=static_cast<unsigned>(world.dirtyCells.size());
         for(int id:world.dirtyCells)if(id>=0&&id<scalevr::GridSide*scalevr::GridSide)
             dirty[scalevr::chunkForCell(id)]=true;
+        for(int id:world.dirtyBlocks)if(id>=0&&id<scalevr::GridSide*scalevr::GridSide)
+            blocksDirty[scalevr::chunkForCell(id)]=true;
         for(int id=0;id<scalevr::ChunkCount;++id)if(stream.resident[id]){
             if(dirty[id]){uploadMesh(chunks[id].terrain,scalevr::chunkTerrain(world,id));++terrainUploadCalls;}
-            if(world.structuresDirty)uploadMesh(chunks[id].blocks,scalevr::chunkStructures(world,id));
+            if(blocksDirty[id])uploadMesh(chunks[id].blocks,scalevr::chunkStructures(world,id));
         }
-        world.dirtyCells.clear();world.structuresDirty=false;
+        world.dirtyCells.clear();world.dirtyBlocks.clear();world.structuresDirty=false;
     }
     scalevr::QuestGpuTimer gpuTimer;
     scalevr::FrameTiming frameTiming;
@@ -186,9 +212,9 @@ struct Lab {
             frameTiming.imageWaits,cpu.meanMs(),cpu.peakMs,frameTiming.submitOverBudget,
             double(frameTiming.lastPeriodNs)/1e6,gpuTimer.supported()?"available":"unavailable",
             gpu.count,gpu.meanMs(),gpu.peakMs,terrainDirtyEntries,terrainUploadCalls);
-        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_STREAM resident=%u total=%d loads=%u evictions=%u radius=%.1f",
-            stream.count(),scalevr::ChunkCount,streamLoads,streamEvictions,stream.radius);
-        streamLoads=streamEvictions=0;
+        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_STREAM resident=%u total=%d loads=%u evictions=%u radius=%.1f visible=%.1f async=%u stale=%u urgent=%u",
+            stream.count(),scalevr::ChunkCount,streamLoads,streamEvictions,stream.radius,visibleRadius,streamAsync,streamStale,streamUrgent);
+        streamLoads=streamEvictions=streamAsync=streamStale=streamUrgent=0;
         terrainDirtyEntries=terrainUploadCalls=0;
         frameTiming={};
     }
@@ -241,7 +267,7 @@ struct Lab {
         glDeleteShader(vs);glDeleteShader(fs);GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);require(ok,"shader link");matrix=glGetUniformLocation(program,"m");
         fogCenter=glGetUniformLocation(program,"fogCenter");fogRadius=glGetUniformLocation(program,"fogRadius");fogTint=glGetUniformLocation(program,"fogTint");
         // No full-world mesh: allocate resident chunks on the first valid stereo frame.
-        world.dirtyCells.clear();world.structuresDirty=false;
+        world.dirtyCells.clear();world.dirtyBlocks.clear();world.structuresDirty=false;
         auto meshBuffer=[](GLuint& vao,GLuint& vbo){
             glGenVertexArrays(1,&vao);glBindVertexArray(vao);
             glGenBuffers(1,&vbo);glBindBuffer(GL_ARRAY_BUFFER,vbo);
@@ -381,7 +407,9 @@ struct Lab {
             const auto& hand=*out[0];
             const auto dir=scalevr::rotate(hand.orientation,{0,0,-1});
             landingPreview=world.teleportTarget(hand.position,dir,arenaMode?std::max(4.,12*rig.scale):12*rig.scale);
-            if(arenaMode&&landingPreview&&!arena.room(landingPreview->point,rig.scale))landingPreview.reset();
+            if(landingPreview&&(!stream.readyAround(landingPreview->point,2.0)||
+                std::hypot(landingPreview->point.x-worldHead.x,landingPreview->point.z-worldHead.z)>visibleRadius*.9||
+                (arenaMode&&!arena.room(landingPreview->point,rig.scale))))landingPreview.reset();
         }
         bool changed=false,moved=false;
         if(floor&&(shrink!=grow)){
@@ -440,7 +468,7 @@ struct Lab {
         XrInstanceCreateInfoAndroidKHR ai{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};ai.applicationVM=app->activity->vm;ai.applicationActivity=app->activity->clazz;
         XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};ci.next=&ai;
         std::strncpy(ci.applicationInfo.applicationName,"!Scale Quest Lab",XR_MAX_APPLICATION_NAME_SIZE-1);
-        ci.applicationInfo.applicationVersion=5;ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,0);
+        ci.applicationInfo.applicationVersion=7;ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,0);
         ci.enabledExtensionCount=2;ci.enabledExtensionNames=extensions;XR(xrCreateInstance(&ci,&instance));
         XrSystemGetInfo si{XR_TYPE_SYSTEM_GET_INFO};si.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;XR(xrGetSystem(instance,&si,&system));
         PFN_xrGetOpenGLESGraphicsRequirementsKHR requirements{};

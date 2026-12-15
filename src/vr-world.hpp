@@ -15,7 +15,7 @@ struct LabWorld {
     std::array<int,GridStride*GridStride> edits{};
     std::array<int,GridSide*GridSide> blocks{};
     std::vector<TerrainVertex> terrain,structures;
-    std::vector<int> dirtyCells;
+    std::vector<int> dirtyCells,dirtyBlocks;
     int resources=0;
     bool structuresDirty=true,saveDirty=false;
     std::uint64_t saveGeneration=0;
@@ -88,7 +88,7 @@ struct LabWorld {
         if(std::hypot(x-TerrainRadius+.5-head.x,z-TerrainRadius+.5-head.z)<2.5)return false;
         auto r=roof(x,z);
         if(r.high()-r.low()>.5||blocks[i]+delta<0||blocks[i]+delta>MaxStack||resources-BlockCost*delta<0)return false;
-        blocks[i]+=delta;resources-=BlockCost*delta;structuresDirty=saveDirty=true;++saveGeneration;return true;
+        blocks[i]+=delta;resources-=BlockCost*delta;dirtyBlocks.push_back(i);structuresDirty=saveDirty=true;++saveGeneration;return true;
     }
     bool landing(Vec p)const{
         if(!interior(p))return false;
@@ -204,7 +204,7 @@ struct LabWorld {
         }
         edits=e;blocks=b;resources=inventory;
         for(int z=0;z<GridSide;++z)for(int x=0;x<GridSide;++x)refresh(x,z);
-        structuresDirty=true;saveDirty=false;return true;
+        structuresDirty=true;dirtyBlocks.clear();saveDirty=false;return true;
     }
     bool load(const std::filesystem::path& file){
         std::error_code ec;auto size=std::filesystem::file_size(file,ec);
