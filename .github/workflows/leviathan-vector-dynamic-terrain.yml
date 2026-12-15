@@ -1,0 +1,21 @@
+name: Leviathan VECTOR Lab11 articulated terrain admission
+on:
+  push:
+    branches: ['leviathan/w9-lab11-dynamic-terrain']
+permissions:
+  contents: read
+jobs:
+  combined:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Combined dynamic terrain and original Dipper guard
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-dynamic-terrain-test.cpp -o /tmp/combined && /tmp/combined
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-terrain-scene-guard-test.cpp -o /tmp/guard && /tmp/guard
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tools/leviathan-interactive-lab.cpp -o /tmp/lab && python3 tests/leviathan-interactive-lab-test.py /tmp/lab
+      - name: Sanitized combined scene
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-dynamic-terrain-test.cpp -o /tmp/combined-san && /tmp/combined-san
