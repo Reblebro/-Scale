@@ -6,6 +6,7 @@
 #include "leviathan-swim-contact.hpp"
 #include "leviathan-native-wet.hpp"
 #include "leviathan-canonical-wet-domain.hpp"
+#include "leviathan-palm-wet-admission.hpp"
 #include "leviathan-clock.hpp"
 #include "leviathan-dynamic-autonomy-stage.hpp"
 
@@ -120,15 +121,18 @@ inline TrackedWaterLoads applyTrackedWaterLoads(RigidSwimBody& b,LocalWater& wat
 // receives no impulse; no blocked face is renormalized or treated as water.
 inline TrackedWaterLoads applyTrackedSharedWaterLoads(RigidSwimBody& b,LocalWater& water,
     const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep,
-    const scalevr::LabWorld& terrain,const FaceMask& solid){
+    const scalevr::LabWorld& terrain,const FaceMask& solid,
+    const std::array<double,2>* exactPalmWet=nullptr){
     TrackedWaterLoads report;
     for(size_t i=0;i<2;++i)if(hands[i]){
         const Vec offset=hands[i]->offset;
         const Vec p=b.body.position+offset;
         const double edge=std::min({p.x-area.MinX,area.MaxX-p.x,p.z-area.MinZ,area.MaxZ-p.z});
-        const double fraction=std::clamp(edge/.05,0.,1.)*
+        double fraction=std::clamp(edge/.05,0.,1.)*
             canonicalSectionWet(terrain,area.world(p),.05,area.surface);
-        if(fraction<=0||!FaceCoupling::sample(water,p,solid))continue;
+        if(exactPalmWet)fraction=std::clamp((*exactPalmWet)[i],0.,1.);
+        if(fraction<=0)continue;
+        if(!FaceCoupling::sample(water,p,solid)){report.accepted=false;return report;}
         double budget=length(sweep[i])>1e-7?Swim3D::Power*Step/2.:0.;
         auto component=[&](Vec axis,double projectedArea){
             const auto sample=FaceCoupling::sample(water,p,solid);
@@ -196,22 +200,79 @@ inline bool trackedPhysicalTick(Swim3D& swimmer,LocalWater& water,const WaterAre
        !finite(loads.hydrostaticImpulse)||!finite(loads.hydrostaticTorqueImpulse))return false;
     return std::all_of(water.velocity.begin(),water.velocity.end(),[](Vec v){return finite(v);});
 }
+// Read-only support certificate for the reduced-order human fluid loads.
+// Every wet COM sample along the accepted trajectory must have the complete
+// masked three-axis face stencil consumed by the passive torso drag kernel.
+struct NativeHumanFaceSupport {
+    bool supported{};
+    double wetFraction{};
+    unsigned sampledPoses{},wetSections{},missingCenters{};
+    Vec firstUnsupported{};
+};
+inline Orientation supportNlerp(Orientation a,Orientation b,double t){
+    const double d=a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w;
+    if(d<0.)b={-b.x,-b.y,-b.z,-b.w};
+    Orientation q{a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,
+                  a.z+(b.z-a.z)*t,a.w+(b.w-a.w)*t};
+    const double n=std::hypot(std::hypot(q.x,q.y),std::hypot(q.z,q.w));
+    return n>1e-12&&std::isfinite(n)?Orientation{q.x/n,q.y/n,q.z/n,q.w/n}:a;
+}
+inline NativeHumanFaceSupport nativeHumanFaceSupport(
+    const RigidSwimBody& before,const RigidSwimBody& after,
+    const LocalWater& water,const WaterArea& area,const scalevr::LabWorld& world,
+    const FaceMask& solid){
+    NativeHumanFaceSupport out;
+    if(!before.valid()||!after.valid()||!WaterFlow::valid(water)||
+       !std::isfinite(area.surface))return out;
+    for(double t:{0.,.5,1.}){
+        RigidSwimBody pose=before;
+        pose.body.position=before.body.position*(1.-t)+after.body.position*t;
+        pose.orientation=supportNlerp(before.orientation,after.orientation,t);
+        if(!pose.valid()||!finite(pose.body.position))return out;
+        ++out.sampledPoses;
+        double wet{};
+        for(const auto section:HumanVolume){
+            const Vec offset=scalevr::rotate(pose.orientation,{0,section.y,0});
+            const Vec p=pose.body.position+offset;
+            if(!area.inside(p))continue;
+            const double displaced=section.fraction*
+                canonicalSectionWet(world,area.world(p),section.radius,area.surface);
+            wet+=displaced;if(displaced>1e-8)++out.wetSections;
+        }
+        out.wetFraction=std::max(out.wetFraction,wet);
+        if(wet>1e-6&&!FaceCoupling::sample(water,pose.body.position,solid)){
+            ++out.missingCenters;
+            if(out.firstUnsupported==Vec{})out.firstUnsupported=pose.body.position;
+        }
+    }
+    out.supported=out.missingCenters==0;
+    return out;
+}
 struct TrackedSwimmer {
     Swim3D swimmer;
     LocalWater water{1.5,{-9,-15,-15}};
     // Optional native Quest path: same tracked human, but a fine fixed field
     // whose free face DOFs are admitted by actual canonical terrain.
     CanonicalWetDomain sharedDomain;
+    scalevr::WetFootprint sharedFootprint{};
+    Vec sharedWorldOffset{};
     std::optional<DynamicTail> autonomousAnimal;
     behavior::Memory autonomyMemory{96.};
     Vec autonomyGoal{0.,-1.,-7.5},autonomySpawn{};
     bool autonomyEnabled{};
     unsigned autonomyTicks{},autonomyRejected{},autonomyDeferredTurns{},autonomyRouteQueries{},autonomyRouteCells{};
     double autonomyLastBend{};
+    unsigned autonomyInitialSupportRejects{},autonomyDecisionRejects{},autonomyActuatorRejects{};
+    unsigned autonomyPostSupportRejects{},autonomySettlementRejects{};
     double autonomyReservedWork{},autonomyRefundedWork{},autonomyActualWork{},
         autonomyMotorWork{},autonomyThrustWork{};
     bool sharedTerrainRequired{},sharedTerrainReady{},sharedTerrainInvalid{};
     unsigned sharedAdmittedCells{},sharedDomainTicks{};
+    unsigned sharedSupportRejects{},sharedSupportMissingCenters{};
+    Vec sharedSupportFirstUnsupported{};
+    unsigned sharedPalmAdmitted{},sharedPalmGeometryBlocked{},sharedPalmNoImmersion{};
+    unsigned sharedPalmStencilRejects{},sharedPalmGeometryChanged{},sharedPalmInvalidRejects{};
+    Vec sharedPalmFirstUnsupported{};
     double sharedDomainMilliseconds{};
     bool wet=false;
     std::optional<std::int64_t> lastTime;
@@ -231,45 +292,64 @@ struct TrackedSwimmer {
                                 (area.MinZ+area.MaxZ-width)*.5});
         CanonicalWetDomain domain;
         const scalevr::WetFootprint footprint{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
-        const auto admission=domain.initialize(world,footprint,candidate,{0,area.surface,0});
+        const Vec worldOffset{0.,area.surface,0.};
+        const auto admission=domain.initialize(world,footprint,candidate,worldOffset);
         if(admission.status!=CanonicalWetDomain::Status::Accepted||admission.admitted<300||
            std::any_of(admission.freeFaces.begin(),admission.freeFaces.end(),[](unsigned n){return n==0;})){
             sharedTerrainInvalid=true;return false;
         }
+        if(!domain.maskCache().ready()||domain.watchedPageCount()==0){sharedTerrainInvalid=true;return false;}
         std::optional<DynamicTail> creature;
-        const Vec worldOffset{0.,area.surface,0.};
         Vec selectedGoal{};
         if(enableAutonomy){
             try{
                 bool found=false;
                 const double width=LocalWater::Side*candidate.cellSize;
-                const double cx=candidate.origin.x+width*.5,cz=candidate.origin.z+width*.5;
-                const std::array<double,5> ys{{-.70,-.85,-.55,-1.00,-1.15}};
-                const std::array<double,7> xs{{cx,cx-.30,cx+.30,cx-.60,cx+.60,cx-.90,cx+.90}};
-                const std::array<double,7> zs{{cz,cz-.30,cz+.30,cz-.60,cz+.60,cz-.90,cz+.90}};
-                for(double y:ys)for(double z:zs)for(double x:xs){
-                    if(found)break;
-                    DynamicTail candidateAnimal(ReefFish,{x,y,z});
-                    if(!behavior::orientDynamicTail(candidateAnimal,{0,0,-1})||
-                       !behavior::dynamicTailWetSupported(candidateAnimal,candidateAnimal,candidate,
-                           domain.excluded(),world,footprint,worldOffset))continue;
-                    behavior::DynamicWetRouteSensor route{world,footprint,candidate,
-                        domain.excluded(),candidateAnimal,worldOffset};
-                    const auto clear=route(candidateAnimal.center(),{0,0,-1},1.25,behavior::Reef.envelopeRadius);
-                    if(!clear||*clear<1.0)continue;
-                    selectedGoal=candidateAnimal.center()+Vec{0,0,-.8};
-                    creature=std::move(candidateAnimal);found=true;
-                }
+                // Search from the center outward. A spawn that only fits its
+                // initial heading can become permanently unsteerable when the
+                // articulated tail sweeps beyond the local face-sample stencil.
+                const std::array<double,7> offsets{{
+                    width*.5,width*.5-.30,width*.5+.30,width*.5-.60,
+                    width*.5+.60,width*.5-.90,width*.5+.90}};
+                for(double y=candidate.origin.y+1.15;y<=-.40&&!found;y+=.15)
+                    for(double zOffset:offsets)for(double xOffset:offsets){
+                        if(found)break;
+                        const double x=candidate.origin.x+xOffset;
+                        const double z=candidate.origin.z+zOffset;
+                        DynamicTail candidateAnimal(ReefFish,{x,y,z});
+                        if(!behavior::orientDynamicTail(candidateAnimal,{0,0,-1})||
+                           !behavior::dynamicTailWetSupported(candidateAnimal,candidateAnimal,candidate,
+                               domain.excluded(),world,footprint,worldOffset))continue;
+                        bool lateralSupport=true;
+                        for(const Vec heading:std::array<Vec,2>{{{1,0,0},{-1,0,0}}}){
+                            auto rotated=candidateAnimal;
+                            if(!behavior::orientDynamicTail(rotated,heading)||
+                               !behavior::dynamicTailWetSupported(rotated,rotated,candidate,
+                                   domain.excluded(),world,footprint,worldOffset)){
+                                lateralSupport=false;break;
+                            }
+                        }
+                        if(!lateralSupport)continue;
+                        behavior::DynamicWetRouteSensor route{world,footprint,candidate,
+                            domain.excluded(),candidateAnimal,worldOffset};
+                        const auto clear=route(candidateAnimal.center(),{0,0,-1},1.25,behavior::Reef.envelopeRadius);
+                        if(!clear||*clear<1.0)continue;
+                        selectedGoal=candidateAnimal.center()+Vec{0,0,-.8};
+                        creature=std::move(candidateAnimal);found=true;
+                    }
                 if(!found){sharedTerrainInvalid=true;return false;}
             }catch(...){sharedTerrainInvalid=true;return false;}
         }
         water=std::move(candidate);sharedDomain=std::move(domain);
+        sharedFootprint=footprint;sharedWorldOffset=worldOffset;
         autonomousAnimal=std::move(creature);autonomyEnabled=enableAutonomy;
         autonomyMemory=behavior::Memory{96.};autonomyGoal=enableAutonomy?selectedGoal:Vec{};
         autonomySpawn=autonomousAnimal?autonomousAnimal->center():Vec{};
         autonomyTicks=autonomyRejected=autonomyDeferredTurns=autonomyRouteQueries=autonomyRouteCells=0;
         autonomyReservedWork=autonomyRefundedWork=autonomyActualWork=0.;
         autonomyMotorWork=autonomyThrustWork=autonomyLastBend=0.;
+        autonomyInitialSupportRejects=autonomyDecisionRejects=autonomyActuatorRejects=0;
+        autonomyPostSupportRejects=autonomySettlementRejects=0;
         sharedAdmittedCells=admission.admitted;sharedTerrainReady=true;return true;
     }
     void clearSamples(){lastTime.reset();previous={};clock.discardFraction();pendingSweep={};work=0;}
@@ -306,15 +386,42 @@ struct TrackedSwimmer {
             const scalevr::WetFootprint footprint{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
             const Vec worldOffset{0.,area.surface,0.};
             const auto before=sharedDomain.account(field);
+            const auto bodyBefore=trial.rigid;
             Vec p0=before.momentum+trial.rigid.body.momentum();
             double e0=before.energy+trial.rigid.energy();
             double totalMass=before.mass+trial.rigid.body.mass;
             if(autonomyEnabled){
                 if(!fishTrial||!behavior::dynamicTailWetSupported(*fishTrial,*fishTrial,field,
-                    sharedDomain.excluded(),*terrain,footprint,worldOffset)){++autonomyRejected;return false;}
+                    sharedDomain.excluded(),*terrain,footprint,worldOffset)){
+                    ++autonomyRejected;++autonomyInitialSupportRejects;return false;
+                }
                 p0+=fishTrial->momentum();e0+=fishTrial->energy();totalMass+=fishTrial->species.mass;
             }
-            auto loads=applyTrackedSharedWaterLoads(trial.rigid,field,area,hands,sweep,*terrain,sharedDomain.excluded());
+            PalmWetAdmission palmAdmission(*terrain,sharedFootprint,field,sharedDomain,
+                                            sharedDomain.maskCache(),sharedWorldOffset);
+            TrackedPalms forceHands=hands;
+            std::array<double,2> palmWet{};
+            for(size_t i=0;i<2;++i)if(hands[i]){
+                const Vec end=area.world(trial.rigid.body.position+hands[i]->offset);
+                const Vec start=end-sweep[i]*Step;
+                const auto admitted=palmAdmission.inspect(start,end);
+                switch(admitted.status){
+                case PalmWetAdmission::Status::Accepted:
+                    palmWet[i]=admitted.wetFraction;++sharedPalmAdmitted;break;
+                case PalmWetAdmission::Status::Geometry:
+                    forceHands[i].reset();++sharedPalmGeometryBlocked;break;
+                case PalmWetAdmission::Status::NoImmersion:
+                    forceHands[i].reset();++sharedPalmNoImmersion;break;
+                case PalmWetAdmission::Status::GeometryChanged:
+                    ++sharedPalmGeometryChanged;sharedTerrainInvalid=true;return false;
+                case PalmWetAdmission::Status::Stencil:
+                    ++sharedPalmStencilRejects;sharedPalmFirstUnsupported=end;return false;
+                case PalmWetAdmission::Status::Invalid:
+                    ++sharedPalmInvalidRejects;sharedPalmFirstUnsupported=end;return false;
+                }
+            }
+            auto loads=applyTrackedSharedWaterLoads(trial.rigid,field,area,forceHands,sweep,*terrain,
+                sharedDomain.excluded(),&palmWet);
             if(!loads.accepted||!trial.rigid.advance(Step))return false;
             if(autonomyEnabled){
                 behavior::DynamicWetRouteSensor clearance{*terrain,footprint,field,
@@ -322,14 +429,23 @@ struct TrackedSwimmer {
                 autonomyTrial=behavior::stageDynamicAutonomy(*fishTrial,field,sharedDomain.excluded(),
                     autonomyMemory,sharedDomainTicks+1,autonomyGoal,clearance,behavior::Reef,.5);
                 routeQueries=clearance.queries;routeCells=clearance.inspectedCells;
-                if(!autonomyTrial.valid){++autonomyRejected;return false;}
+                if(!autonomyTrial.valid){++autonomyRejected;++autonomyDecisionRejects;return false;}
                 behavior::SharedFaceTailLoads fishLoads{sharedDomain.excluded()};
                 fishReport=fishTrial->stepWithLoads(field,autonomyTrial.actuator,fishLoads,Step);
-                if(!fishReport.accepted||!behavior::dynamicTailWetSupported(*autonomousAnimal,*fishTrial,
-                    field,sharedDomain.excluded(),*terrain,footprint,worldOffset)||
-                    !behavior::settleDynamicAutonomy(autonomyTrial,fishReport.motorWork+fishReport.thrustWork)){
-                    ++autonomyRejected;return false;
+                if(!fishReport.accepted){++autonomyRejected;++autonomyActuatorRejects;return false;}
+                if(!behavior::dynamicTailWetSupported(*autonomousAnimal,*fishTrial,
+                    field,sharedDomain.excluded(),*terrain,footprint,worldOffset)){
+                    ++autonomyRejected;++autonomyPostSupportRejects;return false;
                 }
+                if(!behavior::settleDynamicAutonomy(autonomyTrial,fishReport.motorWork+fishReport.thrustWork)){
+                    ++autonomyRejected;++autonomySettlementRejects;return false;
+                }
+            }
+            const auto humanSupport=nativeHumanFaceSupport(bodyBefore,trial.rigid,field,area,*terrain,
+                                                            sharedDomain.excluded());
+            if(!humanSupport.supported){
+                ++sharedSupportRejects;sharedSupportMissingCenters=humanSupport.missingCenters;
+                sharedSupportFirstUnsupported=humanSupport.firstUnsupported;return false;
             }
             const auto start=std::chrono::steady_clock::now();
             const auto q=sharedDomain.advance(*terrain,field,Step,1e-6,256,192,1e-8);

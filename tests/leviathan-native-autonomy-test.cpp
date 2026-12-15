@@ -6,8 +6,8 @@
 using namespace leviathan;
 using namespace scalevr;
 static TrackedPalms palms(double z){
-    return {TrackedPalm{{-.30,.10,z},{0,0,1},{-.30,.10,z}},
-            TrackedPalm{{.30,.10,z},{0,0,1},{.30,.10,z}}};
+    return {TrackedPalm{{-.30,-.10,z},{0,0,1},{-.30,-.10,z}},
+            TrackedPalm{{.30,-.10,z},{0,0,1},{.30,-.10,z}}};
 }
 static std::optional<double> noFloor(Vec){return {};}
 static bool sameMemory(const behavior::Memory& a,const behavior::Memory& b){
@@ -31,8 +31,12 @@ static bool sameAnimal(const DynamicTail& a,const DynamicTail& b){
         sameQuat(a.tail.orientation,b.tail.orientation)&&a.phase==b.phase;
 }
 int main(){
-    std::cout<<std::setprecision(12)<<std::unitbuf;
-    LabWorld world(true);WaterArea area(world);TrackedSwimmer scene;
+    std::cout<<std::setprecision(12);
+    LabWorld world(true);
+    // Controlled flat-bottom basin gives both actors a complete full-cell
+    // face stencil; seeded irregular-terrain support is covered separately.
+    world.base.fill(-2.);
+    WaterArea area(world);TrackedSwimmer scene;
     assert(scene.enableSharedTerrainWater(world,area,true));
     assert(scene.autonomyEnabled&&scene.autonomousAnimal&&scene.sharedTerrainReady);
     const WetFootprint footprint{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
@@ -43,7 +47,7 @@ int main(){
     Vec center{};bool found=false;double best=std::numeric_limits<double>::infinity();
     for(double z=-9.5;z<=-2.5;z+=.25)for(double x=-3.5;x<=3.5;x+=.25){
         const auto bed=world.height({x,0,z});if(!bed)continue;
-        Vec candidate{x,*bed+.90,z};
+        Vec candidate{x,*bed+.82,z};
         if(!area.immersed(candidate,false)||!canonicalWaterColumn(world,candidate,area.surface)||contact(candidate))continue;
         const double score=x*x+(z+6.)*(z+6.);
         if(score<best){best=score;center=candidate;found=true;}
@@ -51,6 +55,17 @@ int main(){
     assert(found);
     const auto firstHands=palms(-.35);
     assert(scene.frame(area,center,{},firstHands,0,true,noFloor,contact,&world)==Vec{});
+    PalmWetAdmission palmProbe(world,scene.sharedFootprint,scene.water,scene.sharedDomain,
+                                scene.sharedDomain.maskCache(),scene.sharedWorldOffset);
+    const auto bodySupport=nativeHumanFaceSupport(scene.swimmer.rigid,scene.swimmer.rigid,scene.water,area,world,scene.sharedDomain.excluded());
+    assert(bodySupport.supported);
+    for(size_t i=0;i<2;++i){
+        const Vec p=scene.swimmer.rigid.body.position+scene.previous[i]->offset;
+        const Vec end=area.world(p);
+        const auto q=palmProbe.inspect(end-Vec{0,0,.001},end);
+        const auto direct=FaceCoupling::sample(scene.water,p,scene.sharedDomain.excluded());
+        assert(q.status==PalmWetAdmission::Status::Accepted&&direct);
+    }
     for(int i=1;i<=240;++i){
         const auto delta=scene.frame(area,center,{},palms(-.35+.001*i),
             std::int64_t(i)*1000000000/120,true,noFloor,contact,&world);
@@ -58,6 +73,10 @@ int main(){
         center+=delta;
     }
     assert(scene.sharedDomainTicks==240&&scene.clock.ticks()==240&&scene.autonomyTicks==240);
+    assert(scene.sharedPalmAdmitted==480&&scene.sharedPalmGeometryBlocked==0&&
+           scene.sharedPalmNoImmersion==0&&scene.sharedPalmStencilRejects==0&&
+           scene.sharedPalmInvalidRejects==0&&scene.sharedPalmGeometryChanged==0);
+    assert(scene.sharedSupportRejects==0&&scene.work>0.);
     assert(scene.autonomyRejected==0&&scene.autonomyMemory.decisions>0);
     assert(scene.autonomousAnimal->center().z<scene.autonomySpawn.z-1e-5);
     assert(scene.autonomyActualWork>0.&&scene.autonomyReservedWork>=scene.autonomyActualWork);
@@ -97,6 +116,7 @@ int main(){
     const auto humanBeforeEdit=scene.swimmer.rigid.body;
     assert(scene.frame(area,center,{},palms(-.35+.001*240),2025000000,true,noFloor,contact,&world)==Vec{});
     assert(scene.sharedTerrainInvalid&&scene.autonomyTicks==lostTickCount);
+    assert(scene.sharedPalmGeometryChanged>0);
     assert(scene.autonomousAnimal->center()==fishBeforeEdit&&
            sameAnimal(*scene.autonomousAnimal,animalBeforeEdit)&&
            sameMemory(scene.autonomyMemory,memoryBeforeEdit)&&scene.water.velocity==fieldBeforeEdit&&
@@ -105,8 +125,17 @@ int main(){
     // Separate native scene: request a lateral waypoint and verify the
     // DynamicTail hinge, not a pose correction, rotates the actual torso.
     {
-        LabWorld turnWorld(true);WaterArea turnArea(turnWorld);TrackedSwimmer turning;
+        LabWorld turnWorld(true);turnWorld.base.fill(-2.);
+        WaterArea turnArea(turnWorld);turnArea.surface=0.;TrackedSwimmer turning;
         assert(turning.enableSharedTerrainWater(turnWorld,turnArea,true));
+        const WetFootprint turnFootprint{turnArea.MinX,turnArea.MaxX,turnArea.MinZ,turnArea.MaxZ,turnArea.surface};
+        const Vec turnOffset{0.,turnArea.surface,0.};
+        for(const Vec heading:std::array<Vec,2>{{{1,0,0},{-1,0,0}}}){
+            auto probe=*turning.autonomousAnimal;
+            assert(behavior::orientDynamicTail(probe,heading));
+            assert(behavior::dynamicTailWetSupported(probe,probe,turning.water,
+                turning.sharedDomain.excluded(),turnWorld,turnFootprint,turnOffset));
+        }
         const Vec turnSpawn=turning.autonomousAnimal->center();
         turning.autonomyGoal=turnSpawn+Vec{.6,0,0};
         SwimTerrainContact turnContact{turnWorld};
@@ -120,7 +149,7 @@ int main(){
         assert(turnFound);
         assert(turning.frame(turnArea,turnCenter,{},palms(-.35),0,true,noFloor,turnContact,&turnWorld)==Vec{});
         for(int i=1;i<=1200;++i){
-            const auto delta=turning.frame(turnArea,turnCenter,{},palms(-.35+.001*i),
+            const auto delta=turning.frame(turnArea,turnCenter,{},palms(-.35),
                 std::int64_t(i)*1000000000/120,true,noFloor,turnContact,&turnWorld);
             assert(leviathan::finite(delta)&&!turnContact(turnCenter+delta));turnCenter+=delta;
         }
@@ -132,6 +161,16 @@ int main(){
             <<" effort="<<turning.autonomyMemory.effort<<" mode="<<int(turning.autonomyMemory.mode)
             <<" dx="<<turning.autonomousAnimal->center().x-turnSpawn.x
             <<" work_J="<<turning.autonomyActualWork<<" rejected="<<turning.autonomyRejected<<"\n";
+        std::cout<<"QUEST_TURN_ACCEPTANCE ticks="<<turning.autonomyTicks
+            <<" rejected="<<turning.autonomyRejected
+            <<" deferred="<<turning.autonomyDeferredTurns
+            <<" shared_ticks="<<turning.sharedDomainTicks
+            <<" initial_support="<<turning.autonomyInitialSupportRejects
+            <<" decision="<<turning.autonomyDecisionRejects
+            <<" actuator="<<turning.autonomyActuatorRejects
+            <<" post_support="<<turning.autonomyPostSupportRejects
+            <<" settlement="<<turning.autonomySettlementRejects
+            <<" invalid="<<turning.sharedTerrainInvalid<<std::endl;
         assert(turning.autonomyTicks==1200&&turning.autonomyRejected==0&&turning.autonomyDeferredTurns==0);
         assert((yaw>.3&&turning.autonomousAnimal->center().x>turnSpawn.x+.01)&&
             "native dynamic-tail hinge did not steer toward the lateral waypoint");
@@ -139,8 +178,17 @@ int main(){
     // Mirror the maneuver in the opposite direction to catch sign errors
     // in the hinge-to-game-yaw mapping.
     {
-        LabWorld turnWorld(true);WaterArea turnArea(turnWorld);TrackedSwimmer turning;
+        LabWorld turnWorld(true);turnWorld.base.fill(-2.);
+        WaterArea turnArea(turnWorld);turnArea.surface=0.;TrackedSwimmer turning;
         assert(turning.enableSharedTerrainWater(turnWorld,turnArea,true));
+        const WetFootprint turnFootprint{turnArea.MinX,turnArea.MaxX,turnArea.MinZ,turnArea.MaxZ,turnArea.surface};
+        const Vec turnOffset{0.,turnArea.surface,0.};
+        for(const Vec heading:std::array<Vec,2>{{{1,0,0},{-1,0,0}}}){
+            auto probe=*turning.autonomousAnimal;
+            assert(behavior::orientDynamicTail(probe,heading));
+            assert(behavior::dynamicTailWetSupported(probe,probe,turning.water,
+                turning.sharedDomain.excluded(),turnWorld,turnFootprint,turnOffset));
+        }
         const Vec turnSpawn=turning.autonomousAnimal->center();
         turning.autonomyGoal=turnSpawn+Vec{-.6,0,0};
         SwimTerrainContact turnContact{turnWorld};
@@ -154,7 +202,7 @@ int main(){
         assert(turnFound);
         assert(turning.frame(turnArea,turnCenter,{},palms(-.35),0,true,noFloor,turnContact,&turnWorld)==Vec{});
         for(int i=1;i<=1200;++i){
-            const auto delta=turning.frame(turnArea,turnCenter,{},palms(-.35+.001*i),
+            const auto delta=turning.frame(turnArea,turnCenter,{},palms(-.35),
                 std::int64_t(i)*1000000000/120,true,noFloor,turnContact,&turnWorld);
             assert(leviathan::finite(delta)&&!turnContact(turnCenter+delta));turnCenter+=delta;
         }
