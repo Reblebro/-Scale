@@ -292,7 +292,10 @@ int main(){
     // compatibility from the partial-terrain boundary gate above.
     bool flatVortexCandidate=false,flatVortexAccepted=false,flatVortexRollback=false;
     int flatVortexFailure=-1,flatVortexX=-1,flatVortexY=-1,flatVortexZ=-1;
+    int pointVortexFailure=-1;
     double flatVortexDivergence=0.,flatVortexCourant=0.,flatPrimalDivergence=0.;
+    double pointVortexDivergence=0.,pointVortexCourant=0.;
+    bool pointVortexRollback=false;
     int flatActiveDofs=0,flatInternalEdges=0;
     {
         LabWorld flatWorld(true);flatWorld.base.fill(-100.);flatWorld.resources=1000000;
@@ -344,10 +347,9 @@ int main(){
         const auto beforeFlatVortex=flatWater.velocity;
         const auto flatReport=CutCellTransport{}.advance(
             flatWater,flatGeometry,flatSampler,flatWorld,flatWet,flatOffset,Step,.45,1e-8);
-        flatVortexAccepted=flatReport.accepted;
-        flatVortexFailure=static_cast<int>(flatReport.failure);
-        flatVortexDivergence=flatReport.maxMassDivergence;
-        flatVortexCourant=flatReport.maxCourant;
+        pointVortexFailure=static_cast<int>(flatReport.failure);
+        pointVortexDivergence=flatReport.maxMassDivergence;
+        pointVortexCourant=flatReport.maxCourant;
         flatActiveDofs=flatReport.activeDofs;flatInternalEdges=flatReport.internalEdges;
         if(flatReport.accepted){
             for(int axis=0;axis<3;++axis)
@@ -358,8 +360,8 @@ int main(){
                    1e-10*std::max(1.,flatReport.energyBefore));
         }else{
             assert(flatReport.failure==CutCellTransport::Failure::AdvectingFieldDivergence);
-            flatVortexRollback=flatWater.velocity==beforeFlatVortex;
-            assert(flatVortexRollback);
+            pointVortexRollback=flatWater.velocity==beforeFlatVortex;
+            assert(pointVortexRollback);
         }
 
         // Compare an area-integrated RT0 reference on the exact same field.
@@ -415,11 +417,15 @@ int main(){
         <<" vortex_rollback="<<(vortexRollback?1:0)
         <<" flat_vortex_candidate="<<(flatVortexCandidate?1:0)
         <<" flat_vortex_xyz="<<flatVortexX<<","<<flatVortexY<<","<<flatVortexZ
-        <<" flat_vortex_accepted="<<(flatVortexAccepted?1:0)<<" flat_vortex_failure="<<flatVortexFailure
-        <<" flat_primal_divergence="<<flatPrimalDivergence
-        <<" flat_vortex_max_mass_divergence="<<flatVortexDivergence<<" flat_vortex_cfl="<<flatVortexCourant
+        <<" point_vortex_failure="<<pointVortexFailure
+        <<" point_vortex_primal_divergence="<<flatPrimalDivergence
+        <<" point_vortex_dual_divergence="<<pointVortexDivergence
+        <<" point_vortex_cfl="<<pointVortexCourant
+        <<" point_vortex_rollback="<<(pointVortexRollback?1:0)
+        <<" rt0_vortex_accepted="<<(flatVortexAccepted?1:0)<<" rt0_vortex_failure="<<flatVortexFailure
+        <<" rt0_vortex_dual_divergence="<<flatVortexDivergence<<" rt0_vortex_cfl="<<flatVortexCourant
         <<" flat_active_dofs="<<flatActiveDofs<<" flat_internal_edges="<<flatInternalEdges
-        <<" flat_vortex_rollback="<<(flatVortexRollback?1:0)
+        <<" rt0_vortex_rollback="<<(flatVortexRollback?1:0)
         <<" stale_rejected=1 stale_rollback=1"<<std::endl;
     std::cout<<"PASS generated LabWorld geometry -> production MAC sampler -> production transport acceptance/rejection boundary"<<std::endl;
 }
