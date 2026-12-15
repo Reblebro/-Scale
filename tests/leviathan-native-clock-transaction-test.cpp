@@ -98,9 +98,13 @@ static bool sameAnimal(const DynamicTail& a,const DynamicTail& b){
         nearVec(a.tail.angularMomentum,b.tail.angularMomentum)&&
         nearQuat(a.tail.orientation,b.tail.orientation)&&near(a.phase,b.phase);
 }
-static void samePhysical(const TrackedSwimmer& a,const TrackedSwimmer& b){
+static void samePhysical(const TrackedSwimmer& a,const TrackedSwimmer& b,const char* label){
     assert(nearVec(a.swimmer.rigid.body.position,b.swimmer.rigid.body.position));
     assert(nearVec(a.swimmer.rigid.body.velocity,b.swimmer.rigid.body.velocity));
+    if(!nearVec(a.swimmer.rigid.angularMomentum,b.swimmer.rigid.angularMomentum))
+        std::cerr<<"CLOCK_MISMATCH "<<label<<" human_L_a="<<a.swimmer.rigid.angularMomentum.x<<","<<a.swimmer.rigid.angularMomentum.y<<","<<a.swimmer.rigid.angularMomentum.z
+                 <<" human_L_b="<<b.swimmer.rigid.angularMomentum.x<<","<<b.swimmer.rigid.angularMomentum.y<<","<<b.swimmer.rigid.angularMomentum.z
+                 <<" delta="<<length(a.swimmer.rigid.angularMomentum-b.swimmer.rigid.angularMomentum)<<"\\n";
     assert(nearVec(a.swimmer.rigid.angularMomentum,b.swimmer.rigid.angularMomentum));
     assert(nearQuat(a.swimmer.rigid.orientation,b.swimmer.rigid.orientation));
     assert(a.autonomousAnimal&&b.autonomousAnimal&&sameAnimal(*a.autonomousAnimal,*b.autonomousAnimal));
@@ -135,9 +139,9 @@ static void samePhysical(const TrackedSwimmer& a,const TrackedSwimmer& b){
     }
     assert(a.lastTime==b.lastTime);
 }
-static void sameScenario(const Scenario& a,const Scenario& b){
+static void sameScenario(const Scenario& a,const Scenario& b,const char* label){
     assert(nearVec(a.center,b.center));
-    samePhysical(a.scene,b.scene);
+    samePhysical(a.scene,b.scene,label);
 }
 
 // The first post-tick collision query injects a bad goal. It runs only after
@@ -159,7 +163,7 @@ struct InjectGoalAfterFirstCommit {
 static void cadenceReplay(){
     Scenario at72,at90,at120;
     at72.runRate(72);at90.runRate(90);at120.runRate(120);
-    sameScenario(at72,at90);sameScenario(at72,at120);
+    sameScenario(at72,at90,"72/90 cadence");sameScenario(at72,at120,"72/120 cadence");
     std::cout<<"NATIVE_CADENCE ticks=120 rates=72,90,120 exact_physics_state=1\n";
 }
 
@@ -188,7 +192,7 @@ static void partialBatchRollback(){
     reference.scene.lastTime=25'000'000;
     reference.scene.dropped=1;
     rejected.scene.autonomyGoal=reference.scene.autonomyGoal;
-    sameScenario(rejected,reference);
+    sameScenario(rejected,reference,"rejected prefix");
 
     const auto recoveryTime=33'333'334;
     const auto recovered=rejected.scene.frame(*rejected.area,rejected.center,{},palmsAt(recoveryTime),
@@ -197,7 +201,7 @@ static void partialBatchRollback(){
         recoveryTime,true,noFloor,*reference.contact,&reference.world);
     assert(leviathan::finite(recovered)&&leviathan::finite(expected));
     rejected.center+=recovered;reference.center+=expected;
-    sameScenario(rejected,reference);
+    sameScenario(rejected,reference,"recovery");
     assert(rejected.scene.clock.ticks()==2&&rejected.scene.clock.discardedTicks()==2);
     assert(rejected.scene.sharedDomainTicks==2&&rejected.scene.autonomyTicks==2);
     assert(rejected.scene.dropped==1);
