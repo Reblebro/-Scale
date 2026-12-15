@@ -24,10 +24,12 @@ static void flatAnalytic(){
     eq(g.apertureArea[0][full],1.);eq(g.apertureFraction[0][full],1.);
     eq(g.dualVolume[0][surface],.5);eq(g.dualMass[0][surface],water.density*.5);
     eq(g.apertureArea[0][surface],.5);eq(g.apertureFraction[0][surface],.5);
-    const int freeSurface=LocalWater::index(1,2,1);
-    eq(g.dualVolume[1][freeSurface],.5);
-    eq(g.apertureArea[1][freeSurface],1.);
-    assert(g.faceOpen(1,freeSurface)); // atmospheric boundary, not a wall
+    LocalWater surfaceWater(1.,{-2,-2,-2});
+    const auto surfaceGeometry=measureCutFaceGeometry(world,wet,surfaceWater);assert(surfaceGeometry.valid);
+    const int freeSurface=LocalWater::index(1,1,1); // y=0 face
+    eq(surfaceGeometry.dualVolume[1][freeSurface],.5);
+    eq(surfaceGeometry.apertureArea[1][freeSurface],1.);
+    assert(surfaceGeometry.faceOpen(1,freeSurface)); // atmospheric boundary, not a wall
     LocalWater bedWater(1.,{-2,-3,-2});
     const auto bed=measureCutFaceGeometry(world,wet,bedWater);assert(bed.valid);
     const int bedFace=LocalWater::index(1,0,1);
