@@ -158,12 +158,16 @@ static void seededQuestPool(){
     const auto gw=measureCutFaceGeometry(world,wet,water,offset);assert(gw.valid&&gw.matches(world,wet,water,offset));
     double volume=0;unsigned positiveCells=0,partialCells=0;
     std::array<unsigned,3> open{},partialArea{},partialMass{};
+    std::array<double,3> dualVolumeSum{};
+    const auto zeroVolume=gw.zeroVolumeCells();
     for(int i=0;i<LocalWater::Count;++i){
         const double v=gw.cellVolume[i];volume+=v;
+        assert(zeroVolume[i]==!(v>0.));
         if(v>1e-10)++positiveCells;
         if(v>1e-10&&v<water.cellSize*water.cellSize*water.cellSize-1e-10)++partialCells;
         for(int a=0;a<3;++a){
             const double m=gw.dualMass[a][i],area=gw.apertureArea[a][i];
+            dualVolumeSum[a]+=gw.dualVolume[a][i];
             assert(std::isfinite(m)&&m>=0&&m<=water.density*std::pow(water.cellSize,3)*(1+1e-10));
             assert(std::isfinite(area)&&area>=0&&area<=water.cellSize*water.cellSize*(1+1e-10));
             if(gw.faceOpen(a,i))++open[a];
@@ -172,7 +176,10 @@ static void seededQuestPool(){
         }
     }
     assert(volume>0&&positiveCells>0&&partialCells>0);
-    for(int a=0;a<3;++a)assert(open[a]>0&&partialArea[a]>0&&partialMass[a]>0);
+    for(int a=0;a<3;++a){
+        assert(open[a]>0&&partialArea[a]>0&&partialMass[a]>0);
+        eq(dualVolumeSum[a],volume,1e-8); // each axis partitions the same water volume
+    }
     const FaceMask noCellMask{};
     unsigned supported=0;
     for(double y=-3.;y<0.;y+=.25)for(double z=-9.;z<-2.;z+=.5)for(double x=-3.5;x<4.;x+=.5){
@@ -192,12 +199,14 @@ static void seededQuestPool(){
     const double geometryMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-geometryStart).count();
     double fineVolume=0.;unsigned finePositive=0,finePartial=0;
     std::array<unsigned,3> fineOpen{},finePartialArea{},finePartialMass{};
+    std::array<double,3> fineDualVolumeSum{};
     for(int i=0;i<LocalWater::Count;++i){
         const double v=fine.cellVolume[i];fineVolume+=v;
         if(v>1e-10)++finePositive;
         if(v>1e-10&&v<refined.cellSize*refined.cellSize*refined.cellSize-1e-10)++finePartial;
         for(int a=0;a<3;++a){
             const double m=fine.dualMass[a][i],area=fine.apertureArea[a][i];
+            fineDualVolumeSum[a]+=fine.dualVolume[a][i];
             if(fine.faceOpen(a,i))++fineOpen[a];
             if(area>1e-10&&area<refined.cellSize*refined.cellSize-1e-10)++finePartialArea[a];
             if(m>1e-10&&m<refined.density*std::pow(refined.cellSize,3)-1e-10)++finePartialMass[a];
@@ -248,6 +257,7 @@ static void seededQuestPool(){
         <<" first_dual_pose="<<(firstDualHandPose?firstDualHandPose->x:999.)<<","<<(firstDualHandPose?firstDualHandPose->y:999.)<<","<<(firstDualHandPose?firstDualHandPose->z:999.)
         <<std::endl;
     assert(std::abs(fineVolume-volume)<1e-8&&finePositive>0&&finePartial>0&&fineSupported>0&&clearPalmStencils>0&&dualHandPoses>0);
+    for(int a=0;a<3;++a)eq(fineDualVolumeSum[a],fineVolume,1e-8);
     // Two real palm offsets from one admitted body pose exchange momentum
     // with the same seeded cut-face field in one shared trial.
     assert(firstDualHandPose&&fine.matches(world,wet,refined,offset));
