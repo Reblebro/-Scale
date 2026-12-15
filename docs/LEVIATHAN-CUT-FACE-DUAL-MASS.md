@@ -35,7 +35,7 @@ matches(world, footprint, water, offset) binds the geometry to:
 - Exact water footprint and free-surface height.
 - LabWorld object identity, `LabWorld::loadGeneration`, and only terrain pages intersecting the water grid. A different world object is rejected even if its epoch arrays happen to match; distant edits outside the local grid remain cache hits.
 
-Any terrain edit or world reload invalidates the cached geometry, even if the saved bytes are restored. Rebuild before the next accepted tick. No silent remap or use of stale face masses.
+Any in-domain terrain edit or world reload invalidates the cached geometry, even if the saved bytes are restored. Edits confined to unwatched distant pages do not invalidate this local geometry. Rebuild before the next accepted tick. No silent remap or use of stale face masses.
 
 ## Verified limits
 
