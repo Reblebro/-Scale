@@ -373,6 +373,13 @@ int main(){
     assert(jointRejected.sweeps>1||jointRejected.anchorImpulse>0.);
     assert(sameAnimal(jointRejectedFish,originalFish));
     assert(sameWater(violentWater,violentBefore));
+    // Remove only the injected extreme current, then retry from the exact
+    // rolled-back actor state. The accepted result must match the clean run.
+    violentWater=originalWater;
+    const auto hingeRetry=jointRejectedFish.stepWithLoads(
+        violentWater,intent,baseLoads,Step);
+    assert(hingeRetry.accepted&&sameAnimal(jointRejectedFish,expectedFish)&&
+        sameWater(violentWater,expectedWater));
 
     // Interior control fixture: same articulated solver and same generated
     // geometry, but every positive-weight face in the actor's stencils must
@@ -445,6 +452,50 @@ int main(){
         interiorRejectedWater,intent,baseLoads,Step);
     assert(interiorRetry.accepted&&sameAnimal(interiorRejectedFish,interiorExpectedFish)&&
         sameWater(interiorRejectedWater,interiorExpectedWater));
+
+    // Repeat the real bounded second-HingeSolve failure in the interior
+    // full-mass control, using the same DynamicTail and the same production
+    // adapter. Only the tail's non-overlapping x-face stencil is fault-seeded.
+    auto interiorViolentWater=interiorOriginalWater;
+    const auto interiorTorsoSample=FaceCoupling::sample(
+        interiorViolentWater,interiorOriginalFish.torso.body.position,zeroVolume,geometry);
+    const auto interiorTailSample=FaceCoupling::sample(
+        interiorViolentWater,interiorOriginalFish.tail.body.position,zeroVolume,geometry);
+    assert(interiorTorsoSample&&interiorTailSample);
+    std::array<bool,LocalWater::Count> interiorTorsoXFaces{};
+    for(int k=0;k<8;++k)if(interiorTorsoSample->weight[0][k]>0.)
+        interiorTorsoXFaces[interiorTorsoSample->id[0][k]]=true;
+    unsigned interiorSeededTailFaces=0;
+    for(int k=0;k<8;++k)if(interiorTailSample->weight[0][k]>0.){
+        const int id=interiorTailSample->id[0][k];
+        if(interiorTorsoXFaces[id]||!geometry.faceOpen(0,id))continue;
+        interiorViolentWater.velocity[id].x=250.;
+        ++interiorSeededTailFaces;
+    }
+    assert(interiorSeededTailFaces>0);
+    const auto interiorHighTailSample=FaceCoupling::sample(
+        interiorViolentWater,interiorOriginalFish.tail.body.position,zeroVolume,geometry);
+    const auto interiorStillTorsoSample=FaceCoupling::sample(
+        interiorViolentWater,interiorOriginalFish.torso.body.position,zeroVolume,geometry);
+    assert(interiorHighTailSample&&interiorStillTorsoSample&&
+        interiorHighTailSample->velocity.x>100.);
+    assert(std::abs(interiorStillTorsoSample->velocity.x)<1e-12);
+    const auto interiorViolentBefore=interiorViolentWater;
+    auto interiorJointRejectedFish=interiorOriginalFish;
+    ObserveTailLoad interiorObserve{baseLoads};
+    const auto interiorJointRejected=interiorJointRejectedFish.stepWithLoads(
+        interiorViolentWater,{0.,0.},interiorObserve,Step);
+    assert(!interiorJointRejected.accepted&&interiorObserve.resistCalls==2&&
+        interiorObserve.tailLoadChanged);
+    assert(interiorJointRejected.sweeps>1||interiorJointRejected.anchorImpulse>0.);
+    assert(sameAnimal(interiorJointRejectedFish,interiorOriginalFish));
+    assert(sameWater(interiorViolentWater,interiorViolentBefore));
+    interiorViolentWater=interiorOriginalWater;
+    const auto interiorHingeRetry=interiorJointRejectedFish.stepWithLoads(
+        interiorViolentWater,intent,baseLoads,Step);
+    assert(interiorHingeRetry.accepted&&
+        sameAnimal(interiorJointRejectedFish,interiorExpectedFish)&&
+        sameWater(interiorViolentWater,interiorExpectedWater));
 
     // Long-run hinge stability at the real 120 Hz physics cadence. This
     // uses the same single DynamicTail solver and cut-face adapter; no pose
