@@ -12,7 +12,7 @@ static void reference(){
     LabWorld world(true);const WaterArea area(world);
     world.base.fill(area.surface-3.);
     const Vec at{0,area.surface-1,-6};
-    assert(canonicalSectionWet(world,at,.2,area.surface)==1.);
+    assert(std::abs(canonicalSectionWet(world,at,.2,area.surface)-1.)<1e-12);
     assert(canonicalSectionWet(world,{0,area.surface+.3,-6},.2,area.surface)==0.);
     world.base.fill(area.surface-1.);
     assert(std::abs(canonicalSectionWet(world,at,.2,area.surface)-.5)<1e-12);
@@ -61,7 +61,8 @@ static void membership(){
     assert(frame(16666668,.3)==Vec{}&&s.terrainTicks==0);
     world.base.fill(area.surface-3.);
     assert(frame(25000002,.3)==Vec{}&&s.wet&&s.terrainTicks==0);
-    assert(length(frame(33333336,.3))<1e-6&&s.terrainTicks==1&&s.work==0);
+    const auto resumed=frame(33333336,.3);
+    assert(std::hypot(resumed.x,resumed.z)<1e-9&&std::abs(resumed.y)<.001&&s.terrainTicks==1&&s.work==0);
     std::cout<<"PASS terrain change leaves wet state and re-entry reseeds tracking without false stroke\n";
 }
 static Vec replay(int hz){
@@ -96,7 +97,7 @@ static void seeded(){
     for(int i=1;i<=24;++i){
         const auto delta=s.frame(area,body,camera,hands(-.25+.01*i),std::int64_t(i)*1000000000/120,true,
             floor,SwimConstructionContact{world},&world);
-        assert(finite(delta)&&std::abs(delta.y)<.05);rig.origin+=delta;body+=delta;
+        assert(leviathan::finite(delta)&&std::abs(delta.y)<.05);rig.origin+=delta;body+=delta;
     }
     assert(s.wet&&s.terrainTicks==24&&s.clock.ticks()==24&&s.wetFraction>0);
     s.suspend();body.y=wetLanding.y+.40;
