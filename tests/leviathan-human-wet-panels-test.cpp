@@ -8,16 +8,17 @@ static double nearArea(const HumanWetPanels& p){
     double area=0;
     for(size_t i=0;i<p.count;++i){
         assert(std::abs(length(p.panels[i].localNormal)-1)<1e-12);
+        assert(p.panels[i].normalArea>0&&p.panels[i].normalArea<=p.panels[i].area+1e-12);
         area+=p.panels[i].area;
     }
     assert(std::abs(area-p.wetArea)<1e-10);
     return area;
 }
-static Vec approximateProjection(const HumanWetPanels& p){
+static Vec approximateProjection(const HumanWetPanels& p,bool vectorArea=false){
     Vec v{};
     for(size_t i=0;i<p.count;++i){
         const auto& a=p.panels[i];const auto n=a.localNormal;
-        v+=Vec{std::max(0.,n.x),std::max(0.,n.y),std::max(0.,n.z)}*a.area;
+        v+=Vec{std::max(0.,n.x),std::max(0.,n.y),std::max(0.,n.z)}*(vectorArea?a.normalArea:a.area);
     }
     return v;
 }
@@ -49,6 +50,9 @@ int main(){
     const auto exact=full->projectedAxisArea;
     const double error=std::max({std::abs(approx.x/exact.x-1),std::abs(approx.y/exact.y-1),std::abs(approx.z/exact.z-1)});
     assert(exact.y<exact.z&&std::isfinite(error));
+    const auto corrected=approximateProjection(*full,true);
+    const double correctedError=length(corrected-exact);
+    assert(correctedError<1e-10);
     h.rigid.body.position.y=2;
     const auto dry=humanWetPanels(mesh,h,area);assert(dry&&dry->count==0&&dry->wetArea==0);
     double prior=0;
@@ -56,7 +60,9 @@ int main(){
         h.rigid.body.position.y=1.2-.12*i;
         auto part=humanWetPanels(mesh,h,area);assert(part);
         assert(part->wetArea>=prior-1e-10&&part->wetArea<=full->wetArea+1e-10);
-        nearArea(*part);prior=part->wetArea;
+        nearArea(*part);
+        assert(length(approximateProjection(*part,true)-part->projectedAxisArea)<1e-10);
+        prior=part->wetArea;
     }
     h.rigid.body.position={0,0,-6};
     const auto partial=humanWetPanels(mesh,h,area);assert(partial&&partial->wetArea>0&&partial->wetArea<full->wetArea);
@@ -71,7 +77,7 @@ int main(){
     // Unit coefficient is an analytic adapter fixture, not calibrated Cn.
     std::array<NormalPanel,128> loads{};
     for(size_t i=0;i<bent->count;++i){
-        const auto& p=bent->panels[i];loads[i]={p.localOffset,p.localNormal,p.area,1.};
+        const auto& p=bent->panels[i];loads[i]={p.localOffset,p.localNormal,p.normalArea,1.};
     }
     auto b=h.rigid;b.body.velocity={0,0,1};
     auto water=makeNearSurfaceWater(1.5,{-9,-15,-15},20,0);assert(water);
@@ -85,6 +91,7 @@ int main(){
              <<" exact_projection="<<exact.x<<","<<exact.y<<","<<exact.z
              <<" binned_projection="<<approx.x<<","<<approx.y<<","<<approx.z
              <<" max_projection_relative_error="<<error
+             <<" corrected_projection_abs_error_m2="<<correctedError
              <<" normal_impulse_Ns="<<length(result.bodyImpulse)
              <<" momentum_residual_Ns="<<length(totalP(b,*water)-p)<<std::endl;
     std::cout<<"PASS clipped triangle/centroid, footprint, full/dry/partial, articulation, bounded panels and passive SOQA adapter\n";
