@@ -21,7 +21,13 @@ namespace leviathan {
 struct CutFaceGeometry {
     static constexpr int N=LocalWater::Count;
     using Component=std::array<double,N>;
+    using BoundaryArea=std::array<std::array<std::array<Component,2>,3>,3>;
+    using BoundaryCentroid=std::array<std::array<std::array<std::array<Vec,N>,2>,3>,3>;
     std::array<Component,3> dualVolume{},dualMass{},apertureArea{},apertureFraction{};
+    // Distinct MAC locations: stored momentum, transport patch, pressure aperture.
+    std::array<std::array<Vec,N>,3> dualVolumeCentroid{},apertureCentroid{};
+    BoundaryArea dualBoundaryArea{}; // [velocity axis][normal axis][side][face index]
+    BoundaryCentroid dualBoundaryCentroid{}; // world-space area centroids; zero when area is zero
     std::array<std::array<bool,N>,3> lateralBoundary{};
     std::array<double,N> cellVolume{},freeSurfaceArea{};
     std::array<Vec,N> freeSurfaceCentroid{};
@@ -117,8 +123,11 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
         const auto& cell=cells.cells[i];
         const double v=cell.volume;
         if(!std::isfinite(v)||v<0.||v>h3*(1.+1e-10)||
-           !std::isfinite(cell.freeSurfaceArea)||cell.freeSurfaceArea<0.||
+           !finite(cell.volumeMoment)||!std::isfinite(cell.freeSurfaceArea)||cell.freeSurfaceArea<0.||
            cell.freeSurfaceArea>h2*(1.+1e-10))return {};
+        // Full-cell face moments are intentionally omitted from the grid
+        // snapshot; the exact primal aperture moment comes from the shared
+        // internal face of the two half-cell measures below.
         out.cellVolume[i]=std::clamp(v,0.,h3);
         out.freeSurfaceArea[i]=cell.freeSurfaceArea;
         out.freeSurfaceCentroid[i]=cell.freeSurfaceCentroid;
@@ -153,18 +162,28 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                 Vec face=cellCenter;face[a]+=.5*h;
                 const Vec lo=face-half,hi=face+half;
                 Vec leftHi=hi,rightLo=lo;leftHi[a]=face[a];rightLo[a]=face[a];
-                const auto left=scalevr::measureWetBoxVolume(world,wet,{lo,leftHi});
-                const auto right=scalevr::measureWetBoxVolume(world,wet,{rightLo,hi});
+                const auto left=scalevr::measureWetBox(world,wet,{lo,leftHi},true,true,false,true);
+                const auto right=scalevr::measureWetBox(world,wet,{rightLo,hi},true,true,false,true);
                 if(!left.valid||!right.valid)return {};
-                // The full-cell measurements already contain the exact shared
-                // face traces. Reuse them instead of recomputing six face areas
-                // for every half-cell volume query.
+                // Full-cell measurements retain the pressure-aperture areas.
+                // The half-cell internal traces are checked against those areas
+                // and supply the exact aperture moments; outer half-cell faces
+                // supply the six dual-boundary patches.
                 int neighborCell[3]={x,y,z};++neighborCell[a];
                 const int neighbor=LocalWater::index(neighborCell[0],neighborCell[1],neighborCell[2]);
                 const double leftArea=cells.cells[id].face[2*a+1];
                 const double rightArea=cells.cells[neighbor].face[2*a];
+                const double leftHalfArea=left.face[2*a+1],rightHalfArea=right.face[2*a];
                 if(!std::isfinite(leftArea)||!std::isfinite(rightArea)||
-                   std::abs(leftArea-rightArea)>areaTolerance)return {};
+                   std::abs(leftArea-rightArea)>areaTolerance||
+                   std::abs(leftHalfArea-leftArea)>areaTolerance||
+                   std::abs(rightHalfArea-rightArea)>areaTolerance)return {};
+                const Vec leftMoment=left.faceMoment[2*a+1];
+                const Vec rightMoment=right.faceMoment[2*a];
+                const double coordinateScale=std::max({1.,std::abs(origin.x),std::abs(origin.y),std::abs(origin.z),
+                    std::abs(end.x),std::abs(end.y),std::abs(end.z)});
+                const double momentTolerance=1e-10*h2*coordinateScale;
+                if(!finite(leftMoment)||!finite(rightMoment)||length(leftMoment-rightMoment)>momentTolerance)return {};
                 double volume=left.volume+right.volume;
                 double area=.5*(leftArea+rightArea);
                 if(!std::isfinite(volume)||!std::isfinite(area)||
@@ -175,6 +194,56 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                 out.dualMass[a][id]=rho*volume;
                 out.apertureArea[a][id]=area;
                 out.apertureFraction[a][id]=area/h2;
+                if(area<=areaTolerance)out.apertureCentroid[a][id]={};
+                else{
+                    const Vec centroid=(leftMoment+rightMoment)*(.5/area);
+                    const double centroidTolerance=1e-9*coordinateScale;
+                    if(!finite(centroid)||std::abs(centroid[a]-face[a])>centroidTolerance)return {};
+                    for(int b=0;b<3;++b)if(b!=a&&
+                        (centroid[b]<lo[b]-centroidTolerance||centroid[b]>hi[b]+centroidTolerance))return {};
+                    out.apertureCentroid[a][id]=centroid;
+                }
+                const Vec dualVolumeMoment=left.volumeMoment+right.volumeMoment;
+                if(volume<=volumeTolerance)out.dualVolumeCentroid[a][id]={};
+                else{
+                    if(!finite(dualVolumeMoment))return {};
+                    const Vec centroid=dualVolumeMoment*(1./volume);
+                    const double centroidTolerance=1e-9*coordinateScale;
+                    if(!finite(centroid)||centroid.x<lo.x-centroidTolerance||centroid.x>hi.x+centroidTolerance||
+                       centroid.y<lo.y-centroidTolerance||centroid.y>hi.y+centroidTolerance||
+                       centroid.z<lo.z-centroidTolerance||centroid.z>hi.z+centroidTolerance)return {};
+                    out.dualVolumeCentroid[a][id]=centroid;
+                }
+                // The staggered dual volume is the union of the two exact
+                // half-cell measurements. Component-normal ends use one outer
+                // half-cell face; transverse sides combine both half-cell patches.
+                for(int b=0;b<3;++b)for(int side=0;side<2;++side){
+                    const int k=2*b+side;
+                    double patchArea=0.;Vec patchMoment{};
+                    if(b==a){
+                        const auto& source=side==0?left:right;
+                        patchArea=source.face[k];patchMoment=source.faceMoment[k];
+                    }else{
+                        patchArea=left.face[k]+right.face[k];
+                        patchMoment=left.faceMoment[k]+right.faceMoment[k];
+                    }
+                    if(!std::isfinite(patchArea)||patchArea< -areaTolerance||
+                       patchArea>h2+areaTolerance||!finite(patchMoment))return {};
+                    patchArea=std::clamp(patchArea,0.,h2);
+                    out.dualBoundaryArea[a][b][side][id]=patchArea;
+                    if(patchArea<=areaTolerance){
+                        out.dualBoundaryArea[a][b][side][id]=0.;
+                        out.dualBoundaryCentroid[a][b][side][id]={};
+                    }else{
+                        const Vec centroid=patchMoment*(1./patchArea);
+                        const double plane=side?hi[b]:lo[b];
+                        const double centroidTolerance=1e-9*coordinateScale;
+                        if(!finite(centroid)||std::abs(centroid[b]-plane)>centroidTolerance)return {};
+                        for(int q=0;q<3;++q)if(q!=b&&
+                            (centroid[q]<lo[q]-centroidTolerance||centroid[q]>hi[q]+centroidTolerance))return {};
+                        out.dualBoundaryCentroid[a][b][side][id]=centroid;
+                    }
+                }
                 if(area>areaTolerance&&area<h2-areaTolerance)++out.partialFaces;
                 // Retain the raw geometric trace, but do not admit normal
                 // exchange through the finite pool's vertical side boundary.
