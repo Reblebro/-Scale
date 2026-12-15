@@ -1,0 +1,29 @@
+name: Leviathan W03 structural residency guard
+on:
+  push:
+    branches: [leviathan/w03-structural-residency-guard]
+    paths:
+      - src/leviathan-structure.hpp
+      - tests/leviathan-structure-test.cpp
+      - .github/workflows/leviathan-structural-residency.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native structural and residency reference
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/leviathan-structure-test.cpp src/world.cpp -o /tmp/leviathan-structure
+          /tmp/leviathan-structure
+      - name: Address and undefined behavior checks
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -g -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc tests/leviathan-structure-test.cpp src/world.cpp -o /tmp/leviathan-structure-sanitize
+          /tmp/leviathan-structure-sanitize
