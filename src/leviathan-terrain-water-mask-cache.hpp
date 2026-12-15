@@ -11,8 +11,9 @@ public:
     struct Counters {std::uint64_t hits{},rebuilds{},rejections{};};
 private:
     const scalevr::LabWorld* world_{};
-    std::uint64_t saveGeneration_{},loadGeneration_{};
+    std::uint64_t loadGeneration_{};
     std::array<std::uint64_t,scalevr::WorldPageCount> pageGeneration_{};
+    std::array<bool,scalevr::WorldPageCount> watchedPages_{};
     scalevr::WetFootprint footprint_{};
     Vec fieldOrigin_{},waterToWorld_{};
     double cellSize_{},density_{},cellMass_{};
@@ -24,16 +25,29 @@ private:
     }
     bool matches(const scalevr::LabWorld& world,const scalevr::WetFootprint& footprint,
                  const LocalWater& water,Vec waterToWorld)const{
-        return value_&&world_==&world&&saveGeneration_==world.saveGeneration&&
-            loadGeneration_==world.loadGeneration&&pageGeneration_==world.pageGeneration&&
-            same(footprint_,footprint)&&fieldOrigin_==water.origin&&
-            waterToWorld_==waterToWorld&&cellSize_==water.cellSize&&
-            density_==water.density&&cellMass_==water.cellMass;
+        if(!value_||world_!=&world||loadGeneration_!=world.loadGeneration||
+           !same(footprint_,footprint)||fieldOrigin_!=water.origin||
+           waterToWorld_!=waterToWorld||cellSize_!=water.cellSize||
+           density_!=water.density||cellMass_!=water.cellMass)return false;
+        for(std::size_t i=0;i<watchedPages_.size();++i)
+            if(watchedPages_[i]&&pageGeneration_[i]!=world.pageGeneration[i])return false;
+        return true;
     }
     void remember(const scalevr::LabWorld& world,const scalevr::WetFootprint& footprint,
                   const LocalWater& water,Vec waterToWorld){
-        world_=&world;saveGeneration_=world.saveGeneration;loadGeneration_=world.loadGeneration;
-        pageGeneration_=world.pageGeneration;footprint_=footprint;fieldOrigin_=water.origin;
+        world_=&world;loadGeneration_=world.loadGeneration;
+        pageGeneration_=world.pageGeneration;watchedPages_.fill(false);
+        const Vec origin=water.origin+waterToWorld;
+        const Vec end=origin+Vec{LocalWater::Side*water.cellSize,
+                                 LocalWater::Side*water.cellSize,
+                                 LocalWater::Side*water.cellSize};
+        const int x0=int(std::floor(origin.x))+scalevr::TerrainRadius;
+        const int x1=int(std::floor(end.x))+scalevr::TerrainRadius;
+        const int z0=int(std::floor(origin.z))+scalevr::TerrainRadius;
+        const int z1=int(std::floor(end.z))+scalevr::TerrainRadius;
+        for(int z=z0;z<=z1;++z)for(int x=x0;x<=x1;++x)
+            watchedPages_[scalevr::worldPageForCell(z*scalevr::GridSide+x)]=true;
+        footprint_=footprint;fieldOrigin_=water.origin;
         waterToWorld_=waterToWorld;cellSize_=water.cellSize;density_=water.density;
         cellMass_=water.cellMass;
     }
