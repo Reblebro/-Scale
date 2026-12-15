@@ -5,7 +5,9 @@
 #include <filesystem>
 #include <cstdio>
 #include <cstdint>
+#ifndef SCALE_LEVIATHAN_REFERENCE_NO_SAVE
 #include <unistd.h>
+#endif
 
 namespace scalevr {
 inline constexpr int GridSide=2*TerrainRadius, GridStride=GridSide+1;
@@ -189,6 +191,10 @@ struct LabWorld {
             s<<'\n';return s.str();
         }
         bool save(const std::filesystem::path& file)const{
+#ifdef SCALE_LEVIATHAN_REFERENCE_NO_SAVE
+            // Reference tank has no persistence. Fail closed, never touch disk.
+            (void)file;return false;
+#else
             if(!valid())return false;
             auto tmp=file;tmp+=".tmp";auto data=encode();
             FILE* f=std::fopen(tmp.c_str(),"wb");if(!f)return false;
@@ -196,6 +202,7 @@ struct LabWorld {
             ok=std::fflush(f)==0&&ok;ok=fsync(fileno(f))==0&&ok;ok=std::fclose(f)==0&&ok;
             if(ok)ok=std::rename(tmp.c_str(),file.c_str())==0;
             if(!ok){std::remove(tmp.c_str());return false;}return true;
+#endif
         }
     };
     SaveSnapshot snapshot()const{return {edits,blocks,resources};}
