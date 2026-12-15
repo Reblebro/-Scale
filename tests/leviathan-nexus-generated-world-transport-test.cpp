@@ -79,6 +79,85 @@ static void near(double a,double b,double tolerance,const char* label){
         std::abort();
     }
 }
+
+// Test-only H(div)-compatible RT0 reference sampler. Each canonical primal
+// half-cell contributes its exact clipped boundary area and its RT0 normal
+// velocity. This is a diagnostic candidate, not production Flow code.
+struct Rt0HalfPatchSampler {
+    using FaceArray=std::array<double,LocalWater::Count>;
+    using SideArray=std::array<FaceArray,2>;
+    using AxisArray=std::array<SideArray,3>;
+    using HalfArray=std::array<AxisArray,2>;
+    std::array<HalfArray,3> area{};
+    const LocalWater& water;
+    const CutFaceGeometry& geometry;
+    bool valid=true;
+
+    Rt0HalfPatchSampler(const LabWorld& world,const WetFootprint& wet,const LocalWater& w,
+                        Vec offset,const CutFaceGeometry& g):water(w),geometry(g){
+        for(int component=0;component<3;++component)
+            for(int z=0;z<LocalWater::Side;++z)
+                for(int y=0;y<LocalWater::Side;++y)
+                    for(int x=0;x<LocalWater::Side;++x){
+                        const int p[3]={x,y,z};
+                        const int face=LocalWater::index(x,y,z);
+                        if(p[component]==LocalWater::Side-1)continue;
+                        Vec loIndex{x*1.,y*1.,z*1.},hiIndex{x+1.,y+1.,z+1.};
+                        loIndex[component]+=.5;hiIndex[component]+=.5;
+                        Vec leftHi=hiIndex,rightLo=loIndex;
+                        leftHi[component]-=.5;rightLo[component]+=.5;
+                        const Box leftBox{
+                            waterLatticePoint(w.origin,offset,loIndex.x,loIndex.y,loIndex.z,w.cellSize),
+                            waterLatticePoint(w.origin,offset,leftHi.x,leftHi.y,leftHi.z,w.cellSize)};
+                        const Box rightBox{
+                            waterLatticePoint(w.origin,offset,rightLo.x,rightLo.y,rightLo.z,w.cellSize),
+                            waterLatticePoint(w.origin,offset,hiIndex.x,hiIndex.y,hiIndex.z,w.cellSize)};
+                        const auto left=measureWetBox(world,wet,leftBox,true,false,false,false);
+                        const auto right=measureWetBox(world,wet,rightBox,true,false,false,false);
+                        if(!left.valid||!right.valid){valid=false;return;}
+                        for(int axis=0;axis<3;++axis)for(int side=0;side<2;++side){
+                            area[component][0][axis][side][face]=left.face[2*axis+side];
+                            area[component][1][axis][side][face]=right.face[2*axis+side];
+                            const double expected=axis==component?
+                                (side==0?left.face[2*axis+side]:right.face[2*axis+side]):
+                                left.face[2*axis+side]+right.face[2*axis+side];
+                            if(std::abs(expected-g.dualBoundaryArea[component][axis][side][face])>
+                               1e-9*std::max(1.,w.cellSize*w.cellSize)){valid=false;return;}
+                        }
+                    }
+    }
+    std::optional<double> operator()(int component,int axis,int side,int face)const{
+        if(!valid||component<0||component>=3||axis<0||axis>=3||side<0||side>=2||
+           face<0||face>=LocalWater::Count)return {};
+        const int p[3]={face%LocalWater::Side,face/LocalWater::Side%LocalWater::Side,
+                        face/(LocalWater::Side*LocalWater::Side)};
+        auto velocity=[&](int q[3]){
+            if(q[0]<0||q[0]>=LocalWater::Side||q[1]<0||q[1]>=LocalWater::Side||
+               q[2]<0||q[2]>=LocalWater::Side)return 0.;
+            const int id=LocalWater::index(q[0],q[1],q[2]);
+            return geometry.faceOpen(axis,id)?water.velocity[id][axis]:0.;
+        };
+        if(axis==component){
+            int q[3]={p[0],p[1],p[2]};
+            if(side==1)++q[component];
+            int lower[3]={q[0],q[1],q[2]},upper[3]={q[0],q[1],q[2]};
+            --lower[component];
+            return .5*(velocity(lower)+velocity(upper));
+        }
+        const double leftArea=area[component][0][axis][side][face];
+        const double rightArea=area[component][1][axis][side][face];
+        const double total=leftArea+rightArea;
+        if(!std::isfinite(total)||total<0.)return {};
+        if(total==0.)return 0.;
+        int left[3]={p[0],p[1],p[2]},right[3]={p[0],p[1],p[2]};
+        ++right[component];
+        if(side==0){--left[axis];--right[axis];}
+        const double leftVelocity=velocity(left),rightVelocity=velocity(right);
+        const double value=(leftArea*leftVelocity+rightArea*rightVelocity)/total;
+        if(!std::isfinite(value))return {};
+        return value;
+    }
+};
 int main(){
     LabWorld world(true);
     double surface=-1e30;
@@ -282,6 +361,32 @@ int main(){
             flatVortexRollback=flatWater.velocity==beforeFlatVortex;
             assert(flatVortexRollback);
         }
+
+        // Compare an area-integrated RT0 reference on the exact same field.
+        // A zero-divergence primal MAC field is pointwise solenoidal under this
+        // reconstruction, so every clipped dual half-volume should also close.
+        Rt0HalfPatchSampler rt0{flatWorld,flatWet,flatWater,flatOffset,flatGeometry};
+        assert(rt0.valid);
+        const auto rt0Before=flatWater.velocity;
+        const auto rt0Report=CutCellTransport{}.advance(
+            flatWater,flatGeometry,rt0,flatWorld,flatWet,flatOffset,Step,.45,1e-8);
+        if(rt0Report.accepted){
+            for(int axis=0;axis<3;++axis)
+                near(rt0Report.momentumAfter[axis],rt0Report.momentumBefore[axis],
+                     1e-10*std::max(1.,std::abs(rt0Report.momentumBefore[axis])),
+                     "RT0 generated-world vortex momentum conservation");
+            assert(rt0Report.energyAfter<=rt0Report.energyBefore+
+                   1e-10*std::max(1.,rt0Report.energyBefore));
+        }else{
+            assert(rt0Report.failure==CutCellTransport::Failure::BoundaryFlux||
+                   rt0Report.failure==CutCellTransport::Failure::AdvectingFieldDivergence);
+            assert(flatWater.velocity==rt0Before);
+        }
+        flatVortexFailure=static_cast<int>(rt0Report.failure);
+        flatVortexDivergence=rt0Report.maxMassDivergence;
+        flatVortexCourant=rt0Report.maxCourant;
+        flatVortexAccepted=rt0Report.accepted;
+        flatVortexRollback=!rt0Report.accepted&&flatWater.velocity==rt0Before;
     }
 
     // A terrain edit on a watched page must reject before publishing any
