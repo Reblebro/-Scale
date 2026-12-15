@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview]
+    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/nexus-quest-terrain-water]
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,6 +34,10 @@ jobs:
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-quest-swim-test.cpp -o /tmp/leviathan-quest-swim && /tmp/leviathan-quest-swim
       - name: Tracked swimming sanitizer
         run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-quest-swim-test.cpp -o /tmp/leviathan-quest-swim-san && /tmp/leviathan-quest-swim-san
+      - name: Native canonical terrain and water gameplay witness
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-wet-test.cpp -o /tmp/native-wet && /tmp/native-wet
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-wet-test.cpp -o /tmp/native-wet-san && /tmp/native-wet-san
   apk:
     needs: [stereo, physics, fleet, desktop]
     runs-on: ubuntu-24.04
@@ -87,6 +91,7 @@ jobs:
               assert b'VR_VISIBILITY occluded=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'visibility policy was not packaged'
               assert b'VR_SWIM wet=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'tracked swim was not packaged'
               assert b'immersion=%.3f contacts=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'swim contact metrics not packaged'
+              assert b'VR_SWIM canonical_terrain_ticks=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'native canonical terrain admission was not packaged'
               assert b'VR_SWIM pool and John proxy ready' in z.read('lib/arm64-v8a/libscale_quest.so'), 'water and player mesh were not packaged'
               assert b'VR_ARENA wave=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'arena was not packaged'
               assert b'VR_TIMING frames=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'timing logger was not packaged'
