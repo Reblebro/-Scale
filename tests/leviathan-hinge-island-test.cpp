@@ -1,4 +1,6 @@
 #include "../src/leviathan-hinge-island.hpp"
+#include "../src/leviathan-clock.hpp"
+#include <chrono>
 #include <cassert>
 #include <iomanip>
 #include <iostream>
@@ -69,7 +71,55 @@ static void branched(){
     const auto r=solveHingeIsland(b,links,Step,0.);
     assert(r.status==HingeStatus::EnergyBudget&&r.positiveRowEnergy>0&&same(b,original));
 }
+struct WetResult{std::array<RigidSwimBody,4> bodies;LocalWater water;double maxGap{},pError{},lError{},gain{},impulse{},energyUpper{};unsigned ticks{},sweeps{};};
+static WetResult wet(unsigned hz,double current){
+    WetResult o{{body({-1.5,-12,0}),body({-.5,-12,0}),body({.5,-12,0}),body({1.5,-12,0})},LocalWater{}};
+    o.water.velocity.fill({0,0,current});
+    std::array<IslandHinge,3> links{{{0,1,hinge({.5,0,0},{-.5,0,0})},{1,2,hinge({.5,0,0},{-.5,0,0})},{2,3,hinge({.5,0,0},{-.5,0,0})}}};
+    const auto p0=momentum(o.bodies)+o.water.momentum(),l0=angular(o.bodies)+angularMomentumWater(o.water);
+    auto energy=[&](){double e=o.water.kineticEnergy();for(const auto& x:o.bodies)e+=x.energy();return e;};
+    const double e0=energy();
+    OceanClock clock;
+    for(unsigned f=1;f<=hz*2;++f){
+        auto ns=std::int64_t(f)*1000000000/hz-std::int64_t(f-1)*1000000000/hz;
+        clock.advance(std::chrono::nanoseconds(ns),[&](std::uint64_t,double dt){
+            auto& fin=o.bodies.back();
+            const Vec offset=scalevr::rotate(fin.orientation,{.3,0,0});
+            const auto sample=o.water.sample(fin.body.position+offset);assert(sample);
+            const Vec rel=sample->velocity-fin.pointVelocity(offset);
+            const double speed=length(rel);
+            const auto load=pointImpulse(fin,o.water,offset,unit(rel),.5*o.water.density*.025*speed*speed*dt,0.);
+            o.impulse+=load.impulse;
+            const auto solved=solveHingeIsland(o.bodies,links,dt);
+            if(!solved.accepted()){
+                std::cerr<<"WET_REJECT tick="<<o.ticks<<" sweeps="<<solved.sweeps<<std::endl;
+                std::abort();
+            }
+            o.gain+=solved.positiveRowEnergy;o.sweeps+=solved.sweeps;
+            for(const auto& link:solved.links)o.maxGap=std::max(o.maxGap,link.gap);
+            for(auto& x:o.bodies)assert(x.advance(dt));
+            ++o.ticks;
+            o.pError=std::max(o.pError,length(momentum(o.bodies)+o.water.momentum()-p0));
+            o.lError=std::max(o.lError,length(angular(o.bodies)+angularMomentumWater(o.water)-l0));
+        });
+    }
+    o.energyUpper=energy()-e0-o.gain;
+    const double parentTravel=o.bodies.front().body.position.z;
+    std::cout<<"wet hz="<<hz<<" current="<<current<<" ticks="<<o.ticks<<" parent_travel_m="<<parentTravel
+             <<" impulse_Ns="<<o.impulse<<" max_gap_m="<<o.maxGap<<" P_error="<<o.pError
+             <<" L_error="<<o.lError<<" energy_upper_J="<<o.energyUpper<<" sweeps="<<o.sweeps<<'\n';
+    assert(o.ticks==240&&clock.discardedTicks()==0&&clock.fractionUnits()==0);
+    assert(o.maxGap<.005&&o.pError<1e-5&&o.lError<1e-4&&o.energyUpper<1e-5);
+    if(current==0)assert(parentTravel==0&&o.impulse==0);
+    else assert(parentTravel>.1&&o.impulse>0);
+    return o;
+}
 int main(){
     std::cout<<std::setprecision(12);chain();branched();
+    const auto off=wet(72,0),a=wet(72,1.5),b=wet(90,1.5),c=wet(120,1.5);
+    (void)off;
+    assert(same(a.bodies,b.bodies)&&same(b.bodies,c.bodies));
+    assert(a.water.velocity==b.water.velocity&&b.water.velocity==c.water.velocity);
+    assert(a.sweeps==b.sweeps&&b.sweeps==c.sweeps);
     std::cout<<"PASS chain and branched island, all-link residual, aggregate budgets, rollback\n";
 }
