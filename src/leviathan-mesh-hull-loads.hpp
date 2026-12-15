@@ -62,6 +62,8 @@ inline bool applyMeshHullLoads(PilotedSub& hull,LocalWater& water,
             const Vec p=hull.rigid.body.position+scalevr::rotate(hull.rigid.orientation,v);
             if(!finite(p)||!water.sample(p))return false;
         }
+    }
+    if(powered){
         if(hull.rigid.body.submerged()<1.-1e-12)return false;
         for(int side:{-1,1})for(int end:{-1,1}){
             Vec p=hull.rigid.body.position+scalevr::rotate(hull.rigid.orientation,
