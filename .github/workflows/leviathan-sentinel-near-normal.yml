@@ -1,0 +1,41 @@
+name: Leviathan Sentinel near-normal shear regression
+on:
+  push:
+    branches: [leviathan/w12-near-normal-shear]
+    paths:
+      - 'tests/leviathan-sentinel-near-normal.cpp'
+      - '.github/workflows/leviathan-sentinel-near-normal.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 59d0e46d30f61674ad02ccbfbead2a24b9ff077a
+          path: historical
+          persist-credentials: false
+      - name: Strict corrected shear reference
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-sentinel-near-normal.cpp -o /tmp/near
+          /tmp/near --strict
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-sentinel-near-normal.cpp -o /tmp/near-san
+          /tmp/near-san --strict
+      - name: Historical comparison using exact earlier shear source
+        if: always()
+        run: |
+          set -euo pipefail
+          for f in leviathan-physics.hpp leviathan-swim3d.hpp; do
+            cmp "src/$f" "historical/src/$f"
+          done
+          cp historical/src/leviathan-surface-shear.hpp src/
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-sentinel-near-normal.cpp -o /tmp/near-old
+          /tmp/near-old
