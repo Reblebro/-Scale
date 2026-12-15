@@ -6,6 +6,7 @@ on:
       - 'src/leviathan-terrain-probe.hpp'
       - 'tests/leviathan-terrain-probe-test.cpp'
       - 'tools/leviathan-terrain-probe.cpp'
+      - 'tests/leviathan-terrain-probe-cli-test.py'
       - '.github/workflows/leviathan-sentinel-shared-probe.yml'
   workflow_dispatch:
 permissions:
@@ -18,6 +19,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Exact latest shared W03 W07 W10 dependency overlay
+        run: |
+          set -euo pipefail
+          git show 584619b6ebc279c26d98efab403c2086f048ffad:src/leviathan-canonical-wet-domain.hpp > src/leviathan-canonical-wet-domain.hpp
+          git show 2df9fa50c01646d40330eff5a812e38096d79a0c:src/leviathan-terrain-water-mask.hpp > src/leviathan-terrain-water-mask.hpp
+          git show ee8f43e46a0caae57238b4d3161e9c716f992cca:src/leviathan-solid-water.hpp > src/leviathan-solid-water.hpp
+          git show ee8f43e46a0caae57238b4d3161e9c716f992cca:src/leviathan-stationary-water.hpp > src/leviathan-stationary-water.hpp
       - name: Shared canonical domain probe
         run: |
           set -euo pipefail
@@ -33,11 +42,12 @@ jobs:
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tools/leviathan-terrain-probe.cpp -o /tmp/leviathan-terrain-probe
           printf 'thrust 1 0 0\nrun 8\nquit\n' | /tmp/leviathan-terrain-probe | tee /tmp/probe-output
           grep -q 'RUN accepted=24 stopped=0' /tmp/probe-output
+          python3 tests/leviathan-terrain-probe-cli-test.py /tmp/leviathan-terrain-probe
       - name: Original mask and pressure regression
         run: |
-          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Itests tests/leviathan-masked-transport-test.cpp -o /tmp/masked
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Itests/fixtures tests/leviathan-masked-transport-test.cpp -o /tmp/masked
           /tmp/masked
-          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Itests tests/leviathan-solid-water-test.cpp -o /tmp/solid
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Itests/fixtures tests/leviathan-solid-water-test.cpp -o /tmp/solid
           /tmp/solid
       - uses: actions/upload-artifact@v4
         with:
