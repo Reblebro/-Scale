@@ -89,9 +89,61 @@ static Outcome replay(unsigned hz){
              <<" host_us_tick="<<elapsed/o.ticks<<"\n";
     return o;
 }
+static void stopAndEnergy(){
+    auto a=segment(1,{0,0,0},{1,1,1}),b=a;
+    b.orientation={0,0,std::sin(.34/2),std::cos(.34/2)};
+    b.angularMomentum={0,0,4};
+    const auto x=a,y=b;
+    auto h=configuration();h.anchor.localA={};h.anchor.localB={};
+    h.stop.maxImpulse=.01;
+    auto r=solveBoundedHinge(a,b,h);
+    assert(r.status==HingeStatus::Unconverged&&same(a,x)&&same(b,y));
+    assert(r.stopImpulse<=.01+1e-14&&r.stopImpulse>=.01-1e-14&&r.stopResidual>1);
+    std::cout<<"stop_capped_Nms="<<r.stopImpulse<<" stop_residual_rad_s="<<r.stopResidual<<" rollback=1\n";
+    h.stop.maxImpulse=100;r=solveBoundedHinge(a,b,h);
+    assert(r.accepted()&&r.stopResidual<=h.angularTolerance&&r.kineticChange<0);
+    assert(a.advance(Step)&&b.advance(Step));
+    const auto z=solveHingeStop(a,b,h.stop);
+    assert(z.accepted&&z.angle<=h.stop.maximum+1e-12);
+    // Separation correction can inject energy even with no motor. Explicit
+    // zero numerical-energy allowance must refuse a biased rest correction.
+    a=segment(1,{-.5,0,0},{1,1,1});b=segment(1,{.51,0,0},{1,1,1});
+    const auto p=a,q=b;
+    h=configuration();h.maxPositiveRowEnergy=0;
+    r=solveBoundedHinge(a,b,h);
+    assert(r.status==HingeStatus::EnergyBudget&&r.positiveCorrectionWork>0&&same(a,p)&&same(b,q));
+    std::cout<<"energy_cap_J=0 proposed_positive_row_J="<<r.positiveCorrectionWork<<" rollback=1\n";
+    h.maxPositiveRowEnergy=1.;
+    r=solveBoundedHinge(a,b,h);
+    assert(r.accepted()&&r.positiveCorrectionWork<=1.);
+}
+static void scaled(){
+    // Geometric similarity: mass s^3, inertia s^5, linear speeds s,
+    // angular speeds invariant; impulse caps scale s^4/s^5 accordingly.
+    for(double f:{.001,.01,1.,40.,100.}){
+        const double m=f*f*f,j=m*f*f;
+        auto a=segment(2*m,{-.5*f,0,0},{j,j,j});
+        auto b=segment(m,{.5*f,0,0},{.25*j,.25*j,.25*j});
+        a.body.velocity={0,4*f,f};b.angularMomentum=Vec{.1,.2,1}*j;
+        const auto p=jointMomentum(a,b),l=jointAngularMomentum(a,b);
+        auto h=configuration();
+        h.anchor.localA=h.anchor.localA*f;h.anchor.localB=h.anchor.localB*f;
+        h.anchor.maxCorrectionSpeed*=f;h.anchor.maxImpulse*=m*f;
+        h.alignment.maxImpulse*=j;h.stop.maxImpulse*=j;
+        h.linearTolerance*=f;
+        auto r=solveBoundedHinge(a,b,h);
+        assert(r.accepted()&&r.linearResidual<=h.linearTolerance&&r.alignmentResidual<=h.angularTolerance);
+        const double pe=length(jointMomentum(a,b)-p)/(m*f);
+        const double le=length(jointAngularMomentum(a,b)-l)/j;
+        assert(pe<1e-10&&le<1e-10);
+        std::cout<<"scale="<<f<<" sweeps="<<r.sweeps<<" normalized_linear_m_s="<<r.linearResidual/f
+                 <<" normalized_P_error="<<pe<<" normalized_L_error="<<le<<"\n";
+    }
+}
+
 int main(){
     std::cout<<std::setprecision(12);
-    rejection();
+    rejection();stopAndEnergy();scaled();
     auto a=replay(72),b=replay(90),c=replay(120);
     assert(same(a.a,b.a)&&same(b.a,c.a)&&same(a.b,b.b)&&same(b.b,c.b));
     assert(a.rows==b.rows&&b.rows==c.rows);
