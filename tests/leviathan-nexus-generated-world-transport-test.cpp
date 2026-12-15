@@ -299,6 +299,8 @@ int main(){
                 }
     int vortexFailure=-1;double vortexDivergence=0.,vortexCourant=0.;
     bool vortexAccepted=false,vortexRollback=false;
+    int partialRt0Failure=-1;double partialRt0Divergence=0.,partialRt0Courant=0.;
+    bool partialRt0Accepted=false,partialRt0Rollback=false;
     if(vortex){
         constexpr double speed=.05;
         water.velocity[vortex->a].x=speed;
@@ -322,6 +324,26 @@ int main(){
                    report.failure==CutCellTransport::Failure::AdvectingFieldDivergence);
             vortexRollback=water.velocity==beforeVortex;
             assert(vortexRollback);
+        }
+        const auto beforePartialRt0=water.velocity;
+        const auto partialRt0Report=CutCellTransport{}.advance(
+            water,geometry,partialRt0,world,wet,offset,Step,.45,1e-8);
+        partialRt0Accepted=partialRt0Report.accepted;
+        partialRt0Failure=static_cast<int>(partialRt0Report.failure);
+        partialRt0Divergence=partialRt0Report.maxMassDivergence;
+        partialRt0Courant=partialRt0Report.maxCourant;
+        if(partialRt0Report.accepted){
+            for(int axis=0;axis<3;++axis)
+                near(partialRt0Report.momentumAfter[axis],partialRt0Report.momentumBefore[axis],
+                     1e-10*std::max(1.,std::abs(partialRt0Report.momentumBefore[axis])),
+                     "partial RT0 vortex momentum conservation");
+            assert(partialRt0Report.energyAfter<=partialRt0Report.energyBefore+
+                   1e-10*std::max(1.,partialRt0Report.energyBefore));
+        }else{
+            assert(partialRt0Report.failure==CutCellTransport::Failure::BoundaryFlux||
+                   partialRt0Report.failure==CutCellTransport::Failure::AdvectingFieldDivergence);
+            partialRt0Rollback=water.velocity==beforePartialRt0;
+            assert(partialRt0Rollback);
         }
     }
 
@@ -456,6 +478,11 @@ int main(){
         <<" vortex_accepted="<<(vortexAccepted?1:0)<<" vortex_failure="<<vortexFailure
         <<" vortex_max_mass_divergence="<<vortexDivergence<<" vortex_cfl="<<vortexCourant
         <<" vortex_rollback="<<(vortexRollback?1:0)
+        <<" partial_rt0_vortex_accepted="<<(partialRt0Accepted?1:0)
+        <<" partial_rt0_vortex_failure="<<partialRt0Failure
+        <<" partial_rt0_vortex_dual_divergence="<<partialRt0Divergence
+        <<" partial_rt0_vortex_cfl="<<partialRt0Courant
+        <<" partial_rt0_vortex_rollback="<<(partialRt0Rollback?1:0)
         <<" flat_vortex_candidate="<<(flatVortexCandidate?1:0)
         <<" flat_vortex_xyz="<<flatVortexX<<","<<flatVortexY<<","<<flatVortexZ
         <<" point_vortex_failure="<<pointVortexFailure
