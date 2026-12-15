@@ -69,7 +69,7 @@ inline OceanClock::Result advanceCanonicalReefAutonomy(
     CanonicalReef& scene,const scalevr::LabWorld& world,
     CanonicalReefAutonomyState& state,Vec goal,
     std::chrono::nanoseconds elapsed,Profile profile=Reef,
-    int pressureLimit=256,double straightHeadingTolerance=.05){
+    int pressureLimit=256,double straightHeadingTolerance=.25){
     if(!finite(goal)||!std::isfinite(straightHeadingTolerance)||
        straightHeadingTolerance<0.||straightHeadingTolerance>Pi||
        !std::isfinite(state.memory.remainingJoules)||state.memory.remainingJoules<0.)
