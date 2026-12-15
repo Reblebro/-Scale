@@ -33,7 +33,7 @@ matches(world, footprint, water, offset) binds the geometry to:
 
 - Exact field origin, cell size, density and world offset.
 - Exact water footprint and free-surface height.
-- LabWorld::loadGeneration and all terrain page generations.
+- LabWorld object identity, `LabWorld::loadGeneration`, and all terrain page generations. A different world object is rejected even if its epoch arrays happen to match.
 
 Any terrain edit or world reload invalidates the cached geometry, even if the saved bytes are restored. Rebuild before the next accepted tick. No silent remap or use of stale face masses.
 
@@ -43,7 +43,7 @@ The test fixture confirms:
 
 - Analytical flat bed, sloped bed, free-surface and bed-face cases.
 - Construction subtraction and shared-face trace continuity.
-- Stale geometry rejection after edits and reload.
+- Stale geometry rejection after edits and reload, plus cross-world cache rejection when two worlds have identical epoch counters but different bed heights.
 - W10 sample weights paired with exact variable dual masses.
 - One-point and two-palm momentum and kinetic-energy accounting.
 - The actual seeded Quest pool contains 89.6459027327 m^3 of water.
