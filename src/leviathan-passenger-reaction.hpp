@@ -47,4 +47,38 @@ inline PassengerReaction solvePassengerPoint(PilotedSub& hull,RigidSwimBody& pas
     hull.rigid=a;passenger=b;
     return {true,report,ja,jb};
 }
+struct PassengerAdvanceReport {
+    bool accepted{};
+    unsigned completedSubsteps{};
+    double maxGap{},maxVelocityResidual{},passengerImpulse{},kineticLoss{},maxPError{},maxLError{};
+};
+// Laboratory accuracy reference: partition one already force-staged tick
+// into bounded restraint/pose substeps. No repeated thrust, gravity, water
+// update or separate clock. No positional correction or loosened tolerance.
+// Computationally expensive; not the default/native passenger model.
+inline PassengerAdvanceReport advancePassengerReference(PilotedSub& hull,RigidSwimBody& passenger,
+    const PassengerPoint& seat,unsigned substeps,double dt=Step){
+    PassengerAdvanceReport out;
+    if(&hull.rigid==&passenger||!substeps||substeps>128||!std::isfinite(dt)||dt<=0||dt>Step)return out;
+    auto h=hull;auto p=passenger;
+    const double subdt=dt/double(substeps);
+    for(unsigned i=0;i<substeps;++i){
+        const auto P=jointMomentum(h.rigid,p),L=jointAngularMomentum(h.rigid,p);
+        const auto r=solvePassengerPoint(h,p,seat,subdt);
+        if(!r.accepted)return out;
+        out.maxPError=std::max(out.maxPError,length(jointMomentum(h.rigid,p)-P));
+        out.maxLError=std::max(out.maxLError,length(jointAngularMomentum(h.rigid,p)-L));
+        out.maxVelocityResidual=std::max(out.maxVelocityResidual,r.joint.velocityResidual);
+        out.passengerImpulse+=length(r.passengerImpulse);
+        out.kineticLoss-=r.joint.kineticChange;
+        if(!h.rigid.advance(subdt)||!p.advance(subdt))return out;
+        const double gap=length(p.body.position-h.rigid.body.position-scalevr::rotate(h.rigid.orientation,seat.hullLocal));
+        if(!std::isfinite(gap)||gap>seat.maxGap)return out;
+        out.maxGap=std::max(out.maxGap,gap);
+        ++out.completedSubsteps;
+    }
+    if(!std::isfinite(out.passengerImpulse)||!std::isfinite(out.kineticLoss))return out;
+    hull=h;passenger=p;out.accepted=true;return out;
+}
+
 }
