@@ -7,8 +7,8 @@ Canonical role: **Debris** (merged PR #217, `docs/LEVIATHAN-SWARM-ROLES.md`). Im
 Branch: `leviathan/w03-cut-face-debris-loads`  
 PR: #232, open, not merged.  
 PR base: `physics/nexus-native-human-fish-convergence` at `6bb2d920a074d3e1f16125c71a961d61950dbb1f`.  
-Current head: `508e1c200c7eec891db3f820bebbf8ee630b2d64`.  
-Exact-head CI: run `49595816981`, SUCCESS (optimized + ASan/UBSan/float-cast-overflow).
+Current head: `cf80556129b9978ba0b9942e4a139cb8e8a4537f`.  
+Exact-head CI: run `49596655825`, SUCCESS (optimized + ASan/UBSan/float-cast-overflow).
 
 ## What changed
 
@@ -22,7 +22,7 @@ Extended `tests/leviathan-debris-masked-water-test.cpp` to verify:
 
 ## Exact-head measurements
 
-Run `49595213055` on code/test head `cdebd1a`; exact current PR head including docs is reverified by `49595816981`:
+Run `49595213055` on code/test head `cdebd1a`; exact current PR head including refreshed dependency status is reverified by `49596655825`:
 
 | Quantity | Result |
 |---|---:|
@@ -50,7 +50,7 @@ The branch retains intermediate test failures and fixes in history:
 - Commit `26714c6`: a literal escaped newline in the quaternion initializer caused a compile error. Fixed in `8297d80`.
 - Exact command exposing the compile failure:
   `c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/leviathan-debris-masked-water-test.cpp src/world.cpp -o /tmp/leviathan-debris-masked-water-test`
-- The corrected fixture passed optimized and sanitizer runs `49594704743`, `49595213055`, and exact PR-head run `49595816981`.
+- The corrected fixture passed optimized and sanitizer runs `49594704743`, `49595213055`, and exact PR-head runs `49595816981` and `49596655825`.
 
 ## Dependency state (refreshed 2026-12-15)
 
