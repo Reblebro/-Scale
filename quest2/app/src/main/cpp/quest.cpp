@@ -312,6 +312,10 @@ struct Lab {
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM wet=%d ticks=%u dropped=%u speed=%.3f immersion=%.3f contacts=%u",
             int(swim.wet),swim.ticks,swim.dropped,length(swim.swimmer.rigid.body.velocity),swim.wetFraction,swim.contacts);
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM canonical_terrain_ticks=%u",swim.terrainTicks);
+        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM masked=%d field_ticks=%u wet_cells=%u cell_m=%.3f work_J=%.6f divergence=%.3g P_residual=%.3g handoffs=%u unresolved_palms=%u",
+            int(swim.maskedField.active),swim.maskedField.ticks,swim.maskedField.admittedCells,
+            swim.maskedField.cellSize,swim.maskedField.totalWork,swim.maskedField.peakDivergence,
+            swim.maskedField.maxMomentumResidual,swim.maskedField.handoffs,swim.maskedField.unsupportedPalmSamples);
         streamLoads=streamEvictions=streamAsync=streamStale=streamUrgent=0;
         terrainDirtyEntries=terrainUploadCalls=0;
         frameTiming={};
