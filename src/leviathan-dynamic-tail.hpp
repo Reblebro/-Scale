@@ -13,6 +13,18 @@ struct DynamicTailReport {
     double angle{},rate{},gap{},tilt{},thrustImpulse{},motorWork{},thrustWork{},
         constraintGain{},constraintChange{};
 };
+// The existing load path remains the default. An alternate policy must
+// consume the same staged water for ALL its impulses and return failure
+// rather than silently omit a missing or invalid required sample.
+// Policies are immutable; no external state may be committed by callbacks.
+struct LegacyTailLoads {
+    std::optional<ImpulseReport> thrust(RigidSwimBody& b,LocalWater& w,Vec at,Vec direction,double j,double budget)const{
+        return pointImpulse(b,w,at,direction,j,budget);
+    }
+    bool resist(RigidSwimBody& b,LocalWater& w,double,double dt)const{
+        dragImpulse(b.body,w,dt);return true;
+    }
+};
 struct DynamicTail {
     Species species;
     RigidSwimBody torso,tail;
@@ -39,6 +51,8 @@ struct DynamicTail {
         const double cap=s.mass*s.length*s.length*s.maxJointRate;
         alignment={{0,1,0},{0,1,0},.2,.5,cap};
         stop={{0,1,0},{0,1,0},{0,0,1},{0,0,1},-s.amplitude,s.amplitude,.5,cap};
+        // Passive loads must respect the same physical hinge speed limit.
+        stop.maxRelativeRate=s.maxJointRate;
         // Nominal torque cap, an engineering assumption derived from the
         // available power and joint speed, not measured muscle strength.
         maxTorque=2*s.power/s.maxJointRate;
@@ -62,6 +76,10 @@ struct DynamicTail {
     Vec angularMomentum()const{return jointAngularMomentum(torso,tail);}
     double energy()const{return torso.energy()+tail.energy();}
     DynamicTailReport step(LocalWater& water,TailIntent intent,double dt=Step){
+        return stepWithLoads(water,intent,LegacyTailLoads{},dt);
+    }
+    template<class Loads>
+    DynamicTailReport stepWithLoads(LocalWater& water,TailIntent intent,const Loads& loads,double dt=Step){
         DynamicTailReport r;
         if(!jointBodyValid(torso)||!jointBodyValid(tail)||!std::isfinite(phase)||
            !std::isfinite(intent.effort)||!std::isfinite(intent.bend)||
@@ -128,12 +146,16 @@ struct DynamicTail {
         if(effort>0 && a.tail.body.position.y+fin.y<0){
             const double requested=.5*w.density*species.tailArea*species.thrustCoefficient*
                 speed*speed*a.tail.body.submerged()*dt;
-            const auto thrust=pointImpulse(a.tail,w,fin,direction,requested,std::max(0.,budget-r.motorWork));
-            r.thrustImpulse=thrust.impulse;r.thrustWork=thrust.work;
+            const auto thrust=loads.thrust(a.tail,w,fin,direction,requested,std::max(0.,budget-r.motorWork));
+            if(!thrust||!std::isfinite(thrust->impulse)||thrust->impulse<0||
+               !std::isfinite(thrust->work)||thrust->work<0||
+               thrust->work>std::max(0.,budget-r.motorWork)+1e-10*std::max(1.,budget))return r;
+            r.thrustImpulse=thrust->impulse;r.thrustWork=thrust->work;
         }
         // The original form drag area is partitioned exactly once. No
         // whole-body center drag, no duplicated hydrostatic displacement.
-        dragImpulse(a.torso.body,w,dt);dragImpulse(a.tail.body,w,dt);
+        if(!loads.resist(a.torso,w,species.length-tailLength,dt)||
+           !loads.resist(a.tail,w,tailLength,dt))return r;
         hydrostatics(a.torso.body,w,dt);hydrostatics(a.tail.body,w,dt);
         // W09 owns all constraint impulses. Motor and fluid impulses are
         // applied once; only the constraint rows repeat. Positive numerical
@@ -145,6 +167,11 @@ struct DynamicTail {
             scalevr::rotate(a.tail.orientation,{0,1,0})),-1.,1.));
         if(!std::isfinite(r.angle)||!std::isfinite(r.rate)||!std::isfinite(r.gap)||
            !std::isfinite(r.tilt)||!std::isfinite(r.constraintGain))return r;
+        // W04's established acceptance envelope applies to the actual
+        // post-integration pose, not only the pre-advance velocity rows.
+        // Reject the entire staged step rather than clamp or teleport.
+        if(r.gap>=.01*species.length||std::abs(r.angle)>species.amplitude+.005||
+           std::abs(r.rate)>species.maxJointRate*1.05+1e-8||r.tilt>=.05)return r;
         for(Vec v:w.velocity)if(!finite(v))return r;
         *this=a;water=w;r.accepted=true;return r;
     }
