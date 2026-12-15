@@ -40,8 +40,14 @@ acceptance, passive drag dissipation and all-or-nothing masked-stencil refusal.
 ## Explicit limitations
 
 This is a bounded sealed reference domain, not an open ocean, cut-cell or
-free-surface solver. It does not claim the current seeded pool contains a
-large enough admitted region for the full hull proxy. It does not certify
+free-surface solver. A bounded placement search on the unmodified seeded pool found no full-size
+OBB plus eight-free-motor placement at the .75 m W10 field resolution (100
+wet cells). A second search tested 72 candidate .5 m field origins; the
+largest contained 288 wet cells, but none produced a valid closed stationary
+mask. This is evidence that the present seeded wet-domain representation is
+not yet ready for this full hull proxy, not proof that no possible field
+placement/resolution can fit. It does not authorize enlarging the water
+footprint or shrinking the hull to force a fit. It does not certify
 dynamic terrain remapping, physical hull displacement, native Quest adoption,
 passenger/joint contact or measured vessel hydrodynamics. Never combine this
 adapter with the legacy collocated `PilotedSub::applyForces` on the same field;
