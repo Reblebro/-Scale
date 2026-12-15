@@ -1,0 +1,16 @@
+name: Leviathan W05 W03 debris finite witness
+on:
+  push:
+    branches: [leviathan/w5-debris-finite-witness]
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/leviathan-debris-finite-witness.cpp src/world.cpp -o /tmp/w5-debris && /tmp/w5-debris
+      - run: c++ -std=c++20 -O1 -g -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc tests/leviathan-debris-finite-witness.cpp src/world.cpp -o /tmp/w5-debris-san && /tmp/w5-debris-san
