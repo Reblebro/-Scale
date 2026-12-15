@@ -34,16 +34,17 @@ static void help(){
 static int reefLab(){
     scalevr::LabWorld world(true);
     auto scene=CanonicalReef::create(world);
-    if(!scene){std::cerr<<"REEF unavailable: no fully wet supported canonical patch\n";return 2;}
+    if(!scene){std::cerr<<"REEF unavailable: no supported canonical sealed wet patch\n";return 2;}
     TailIntent input{};
     auto status=[&]{
         const auto p=scene->worldCenter(),v=scene->animal.momentum()/ReefFish.mass;
         std::cout<<std::setprecision(12)<<"REEF ticks="<<scene->clock.ticks()<<" cell_m="<<scene->water.cellSize
           <<" pos "<<p.x<<' '<<p.y<<' '<<p.z<<" vel "<<v.x<<' '<<v.y<<' '<<v.z
-          <<" work_J="<<scene->totalWork<<" divergence="<<scene->last.divergence
+          <<" wet_cells="<<scene->mask.fluid<<" geometry_blocked="<<scene->mask.geometryBlocked
+          <<" anchor_Ns="<<length(scene->anchorReaction)<<" work_J="<<scene->totalWork<<" divergence="<<scene->last.divergence
           <<" rejection="<<int(scene->rejection)<<"\n";
     };
-    std::cout<<"!Scale canonical reef prototype (actual seeded terrain admission; bounded periodic interior water; no bed pressure)\n"
+    std::cout<<"!Scale canonical reef prototype (actual seeded terrain mask; sealed stationary pressure; no cut cells or free-surface dynamics)\n"
       <<"Commands: fish <effort 0..1> <bend -1..1>, coast, run <1..80> (25ms each), status, reset, quit.\n";
     status();std::string line;
     while(std::getline(std::cin,line)){
