@@ -10,6 +10,7 @@ on:
       - 'src/leviathan-hydrostatic-mesh.hpp'
       - 'tests/leviathan-surface-shear-test.cpp'
       - 'tests/leviathan-mesh-hull-loads-test.cpp'
+      - 'tests/leviathan-mesh-waterline-test.cpp'
       - '.github/workflows/leviathan-dipper-mesh-hull.yml'
   workflow_dispatch:
 permissions:
@@ -32,3 +33,7 @@ jobs:
         run: c++ -std=c++20 -O2 tests/leviathan-living-water-test.cpp -o /tmp/living-water && /tmp/living-water
       - name: Preserve original shear regression
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-surface-shear-test.cpp -o /tmp/shear && /tmp/shear
+      - name: Passive waterline crossings
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-mesh-waterline-test.cpp -o /tmp/mesh-waterline && /tmp/mesh-waterline
+      - name: Passive waterline sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-mesh-waterline-test.cpp -o /tmp/mesh-waterline-san && /tmp/mesh-waterline-san
