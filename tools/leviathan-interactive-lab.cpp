@@ -59,7 +59,7 @@ int main(){
             input.passenger=cmd=="attach"?PassengerAction::Attach:PassengerAction::Detach;
             input.sweep={};std::cout<<"OK "<<cmd<<" queued\n";continue;
         }
-        if(cmd=="coast"&&end(in)){input.sweep={};input.animal={};input.pilot={};input.passenger=PassengerAction::None;std::cout<<"OK coast\n";continue;}
+        if(cmd=="coast"&&end(in)){input.sweep={};input.animal={};input.pilot={};std::cout<<"OK coast\n";continue;}
         if(cmd=="swim"){
             double x;
             if(in>>x&&end(in)&&bounded(x,-3.5,3.5)){
