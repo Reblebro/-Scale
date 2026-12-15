@@ -1,7 +1,7 @@
-name: Leviathan physics lab
+name: Leviathan shared wake and fixed ticks
 on:
   push:
-    branches: [john/leviathan-physics]
+    branches: [john/leviathan-wake-replay]
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,3 +20,7 @@ jobs:
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-flow-test.cpp -o /tmp/leviathan-flow && /tmp/leviathan-flow
       - name: Fluid solver sanitizer
         run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-flow-test.cpp -o /tmp/leviathan-flow-sanitize && /tmp/leviathan-flow-sanitize
+      - name: Fixed-tick replays and coupled wake
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-world-step-test.cpp -o /tmp/leviathan-world && /tmp/leviathan-world
+      - name: Encounter sanitizers
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-world-step-test.cpp -o /tmp/leviathan-world-san && /tmp/leviathan-world-san
