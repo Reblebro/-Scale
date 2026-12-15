@@ -37,7 +37,7 @@ jobs:
       - name: Combined native terrain and water admission
         run: |
           set -euo pipefail
-          for t in leviathan-native-wet-test leviathan-native-swim-bed-test leviathan-native-combined-test leviathan-native-shared-drag-test; do
+          for t in leviathan-native-wet-test leviathan-native-swim-bed-test leviathan-native-combined-test leviathan-native-shared-drag-test leviathan-terrain-water-mask-cache-test leviathan-canonical-wet-domain-cache-test; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t
             /tmp/$t
           done
@@ -45,6 +45,10 @@ jobs:
           /tmp/native-combined-san
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-shared-drag-test.cpp -o /tmp/native-shared-drag-san
           /tmp/native-shared-drag-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-terrain-water-mask-cache-test.cpp -o /tmp/native-mask-cache-san
+          /tmp/native-mask-cache-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-canonical-wet-domain-cache-test.cpp -o /tmp/native-domain-cache-san
+          /tmp/native-domain-cache-san
   apk:
     needs: [stereo, physics, fleet, desktop]
     runs-on: ubuntu-24.04
