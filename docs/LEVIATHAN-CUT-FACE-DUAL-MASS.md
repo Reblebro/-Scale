@@ -50,7 +50,11 @@ The test fixture confirms:
 
 At the native 1.5 m patch spacing, the sampled region has 36 positive-volume partial cells and no complete eight-face W10 point stencil. A 0.75 m patch covering the same pool retains the same total water volume, has 288 positive-volume cells (188 partial), 3,844 supported W10 stencils, and 700 tested two-palm terrain-clear poses.
 
+The 0.75 m geometry build measured 14.77 ms in one optimized host trial (66.75 ms under ASan). This is a one-time/cacheable setup cost, not a per-tick measurement. The geometry cache is valid only while the field metadata, water footprint, world offset, load generation and all terrain page generations remain unchanged. Rebuild off the critical tick path after entry or edits.
+
 This resolution comparison is a host-side compatibility experiment, not authorization to change the Quest runtime grid. W06 must select the runtime resolution and W01/Dipper must integrate the accepted tick transaction.
+
+The seeded dual-palm exchange test applies 0.01 N·s at each hand. Combined body-plus-fluid momentum residual was 3.47e-18 N·s and the measured energy residual was 0 J. This validates the W10 point-impulse kernel with variable dual masses; it does not validate transport or the complete tracked-swimmer tick.
 
 ## Not yet implemented
 
