@@ -207,6 +207,67 @@ int main(){
         }
     }
 
+    // Full-cell control: the same production sampler and transport
+    // operator must also carry a nonzero closed MAC circulation in a flat,
+    // fully submerged interior patch. This separates generic dual-grid
+    // compatibility from the partial-terrain boundary gate above.
+    bool flatVortexCandidate=false,flatVortexAccepted=false,flatVortexRollback=false;
+    int flatVortexFailure=-1,flatVortexX=-1,flatVortexY=-1,flatVortexZ=-1;
+    double flatVortexDivergence=0.,flatVortexCourant=0.;
+    int flatActiveDofs=0,flatInternalEdges=0;
+    {
+        LabWorld flatWorld(true);flatWorld.base.fill(-100.);flatWorld.resources=1000000;
+        const WetFootprint flatWet{-4,4,-10,-2,100.};
+        LocalWater flatWater(.75,{-4.5,-5.25,-10.5});
+        const Vec flatOffset{.25,100.,-.25};
+        const auto flatGeometry=measureCutFaceGeometry(flatWorld,flatWet,flatWater,flatOffset);
+        assert(flatGeometry.valid&&flatGeometry.matches(flatWorld,flatWet,flatWater,flatOffset));
+        MacDualBoundarySampler<CutFaceGeometry> flatSampler{flatWater,flatGeometry};
+        const double fullVolume=flatWater.cellSize*flatWater.cellSize*flatWater.cellSize;
+        for(int z=2;z<LocalWater::Side-2&&!flatVortexCandidate;++z)
+            for(int y=2;y<LocalWater::Side-2&&!flatVortexCandidate;++y)
+                for(int x=2;x<LocalWater::Side-2&&!flatVortexCandidate;++x){
+                    const int a=LocalWater::index(x-1,y-1,z);
+                    const int b=LocalWater::index(x,y-1,z);
+                    const int d=LocalWater::index(x-1,y,z);
+                    if(!flatGeometry.faceOpen(0,a)||!flatGeometry.faceOpen(0,d)||
+                       !flatGeometry.faceOpen(1,a)||!flatGeometry.faceOpen(1,b))continue;
+                    const bool full=flatGeometry.dualVolume[0][a]>=fullVolume*(1.-1e-9)&&
+                        flatGeometry.dualVolume[0][d]>=fullVolume*(1.-1e-9)&&
+                        flatGeometry.dualVolume[1][a]>=fullVolume*(1.-1e-9)&&
+                        flatGeometry.dualVolume[1][b]>=fullVolume*(1.-1e-9);
+                    if(!full)continue;
+                    flatVortexCandidate=true;flatVortexX=x;flatVortexY=y;flatVortexZ=z;
+                    constexpr double speed=.05;
+                    flatWater.velocity[a].x=speed;
+                    flatWater.velocity[d].x=-speed;
+                    flatWater.velocity[a].y=-speed;
+                    flatWater.velocity[b].y=speed;
+                }
+        assert(flatVortexCandidate);
+        const auto beforeFlatVortex=flatWater.velocity;
+        const auto flatReport=CutCellTransport{}.advance(
+            flatWater,flatGeometry,flatSampler,flatWorld,flatWet,flatOffset,Step,.45,1e-8);
+        flatVortexAccepted=flatReport.accepted;
+        flatVortexFailure=static_cast<int>(flatReport.failure);
+        flatVortexDivergence=flatReport.maxMassDivergence;
+        flatVortexCourant=flatReport.maxCourant;
+        flatActiveDofs=flatReport.activeDofs;flatInternalEdges=flatReport.internalEdges;
+        if(flatReport.accepted){
+            for(int axis=0;axis<3;++axis)
+                near(flatReport.momentumAfter[axis],flatReport.momentumBefore[axis],
+                     1e-10*std::max(1.,std::abs(flatReport.momentumBefore[axis])),
+                     "flat generated-world vortex momentum conservation");
+            assert(flatReport.energyAfter<=flatReport.energyBefore+
+                   1e-10*std::max(1.,flatReport.energyBefore));
+        }else{
+            assert(flatReport.failure==CutCellTransport::Failure::BoundaryFlux||
+                   flatReport.failure==CutCellTransport::Failure::AdvectingFieldDivergence);
+            flatVortexRollback=flatWater.velocity==beforeFlatVortex;
+            assert(flatVortexRollback);
+        }
+    }
+
     // A terrain edit on a watched page must reject before publishing any
     // transport candidate, even when the velocity field is otherwise valid.
     bool edited=false;
@@ -231,6 +292,12 @@ int main(){
         <<" vortex_accepted="<<(vortexAccepted?1:0)<<" vortex_failure="<<vortexFailure
         <<" vortex_max_mass_divergence="<<vortexDivergence<<" vortex_cfl="<<vortexCourant
         <<" vortex_rollback="<<(vortexRollback?1:0)
+        <<" flat_vortex_candidate="<<(flatVortexCandidate?1:0)
+        <<" flat_vortex_xyz="<<flatVortexX<<","<<flatVortexY<<","<<flatVortexZ
+        <<" flat_vortex_accepted="<<(flatVortexAccepted?1:0)<<" flat_vortex_failure="<<flatVortexFailure
+        <<" flat_vortex_max_mass_divergence="<<flatVortexDivergence<<" flat_vortex_cfl="<<flatVortexCourant
+        <<" flat_active_dofs="<<flatActiveDofs<<" flat_internal_edges="<<flatInternalEdges
+        <<" flat_vortex_rollback="<<(flatVortexRollback?1:0)
         <<" stale_rejected=1 stale_rollback=1"<<std::endl;
     std::cout<<"PASS generated LabWorld geometry -> production MAC sampler -> production transport acceptance/rejection boundary"<<std::endl;
 }
