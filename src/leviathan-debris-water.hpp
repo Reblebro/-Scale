@@ -46,8 +46,14 @@ struct DebrisWaterReport {
 // this together with other actor loads and commit only after field acceptance.
 // This adapter is for the *unmasked* LocalWater mode, not SolidWater.
 inline DebrisWaterReport applyDebrisWaterLoads(Fragment& fragment,LocalWater& water,double surfaceY,double dt=Step){
-    if(!WaterFlow::valid(water)||!std::isfinite(water.density)||water.density<=0||
+    if(!WaterFlow::valid(water)||!finite(water.origin)||!std::isfinite(water.density)||water.density<=0||
        !std::isfinite(dt)||dt<=0||dt>Step)return {};
+    // LocalWater exposes geometry publicly. Fail before sampling an invalid
+    // grid origin (NaN could otherwise reach the floor-to-int conversion).
+    // Preserve its uniform-density cell mass contract for the paired impulse.
+    const double expected=water.density*water.cellSize*water.cellSize*water.cellSize;
+    if(!std::isfinite(expected)||expected<=0||
+       std::abs(water.cellMass/expected-1.)>1e-12)return {};
     const auto law=materialLaw(fragment.material);
     if(!law||!movableMaterial(fragment.material)||fragment.rigid.body.mass!=law->density)return {};
     const auto hydro=cubeHydrostatic(fragment,surfaceY,water.density,dt);

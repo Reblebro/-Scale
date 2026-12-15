@@ -87,6 +87,18 @@ int main(){
     const auto beforeField=water.velocity;
     const auto rejected=applyDebrisWaterLoads(partial,water,0);
     require(!rejected.accepted&&water.velocity==beforeField&&partial.rigid.body.velocity==Vec{},"partial force stage rejects without mutation");
+    {
+        auto invalid=water;
+        invalid.origin.x=std::numeric_limits<double>::quiet_NaN();
+        const auto v=wood.rigid.body.velocity,p=wood.rigid.body.position;
+        require(!applyDebrisWaterLoads(wood,invalid,0).accepted&&
+            invalid.velocity==beforeField&&wood.rigid.body.position==p&&wood.rigid.body.velocity==v,
+            "nonfinite water origin rejected before sampling");
+        invalid=water;invalid.cellMass*=2.;
+        require(!applyDebrisWaterLoads(wood,invalid,0).accepted&&
+            invalid.velocity==beforeField&&wood.rigid.body.position==p&&wood.rigid.body.velocity==v,
+            "inconsistent uniform-density cell mass rejected");
+    }
     const auto initialP=water.momentum()+wood.rigid.body.momentum();
     const auto initialE=water.kineticEnergy()+wood.rigid.energy();
     const auto load=applyDebrisWaterLoads(wood,water,0);
