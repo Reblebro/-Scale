@@ -108,6 +108,30 @@ int main(){
             acceptedTick.advancedSeconds==Step,
             "same canonical field accepts the staged debris exchange");
 
+    // Translating the local water frame must not change world-space terrain
+    // clearance, immersion, or the paired exchange.
+    const Vec translatedOffset{0.,5.,0.};
+    LocalWater translatedWater(.2,{-1.7,-7.01,-2.2});
+    CanonicalWetDomain translatedDomain;
+    const auto translatedInit=translatedDomain.initialize(world,wet,translatedWater,translatedOffset);
+    require(translatedInit.status==CanonicalWetDomain::Status::Accepted,
+            "initialize translated local water frame");
+    Fragment translated=makeFragment(Stone);
+    translated.rigid.body.position={0.,-5.31,-.5};
+    translated.rigid.orientation=bodyOrientation;
+    const auto& translatedMask=translatedDomain.excluded();
+    for(int i=0;i<LocalWater::Count;++i)
+        for(int axis=0;axis<3;++axis)
+            if(MaskedTransport::freeFace(translatedMask,i,axis))
+                translatedWater.velocity[i][axis]=(axis==0?.1:0.);
+    const auto translatedReport=applyMaskedDebrisWaterLoads(
+        translated,translatedWater,translatedDomain,world,wet,translatedOffset);
+    require(translatedReport.accepted,"translated water frame accepts the same debris load");
+    near(translatedReport.wetVolume,report.wetVolume,1e-12,
+         "partial-wet volume is invariant under local-to-world translation");
+    near(length(translatedReport.dragImpulse-report.dragImpulse),0.,1e-12,
+         "paired drag impulse is invariant under local-to-world translation");
+
     // Bed penetration is conservatively refused without changing either input.
     auto buried=fragment;
     buried.rigid.body.position.y=-1.8;
