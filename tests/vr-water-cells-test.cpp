@@ -13,6 +13,7 @@ static void counts(const char* label,const WaterCellGeometry& g){
         <<" mixed="<<g.count(K::Mixed)<<" unavailable="<<g.count(K::Unavailable)<<"\n";
 }
 int main(){
+    std::cout<<std::unitbuf;
     LabWorld world(true);world.base.fill(-2.);
     const WetFootprint wet{-3,3,-3,3,0};
     LocalWater grid(.5,{-3,-3,-3});
@@ -48,7 +49,14 @@ int main(){
     const auto original=actual.encode();const auto field=scene.water.velocity;
     const WetFootprint pool{WaterArea::MinX,WaterArea::MaxX,WaterArea::MinZ,WaterArea::MaxZ,area.surface};
     const auto canonical=classifyWaterCells(actual,pool,scene.water,{0,area.surface,0});
-    counts("SEEDED_SCENE",canonical);assert(canonical.count(K::Wet)>0&&canonical.count(K::Mixed)>0);
+    counts("SEEDED_SCENE",canonical);
+    // The production 1.5 m lattice can be coarser than pool depth.
+    // Do not require a wholly wet cell if the canonical geometry has none.
+    assert(canonical.count(K::Mixed)>0);
+    LocalWater fine(.75,{-4.5,-5.25,-10.5});
+    const auto refined=classifyWaterCells(actual,pool,fine,{0,area.surface,0});
+    counts("SEEDED_REFINED",refined);
+    assert(refined.count(K::Wet)>0&&refined.count(K::Mixed)>0);
     assert(actual.encode()==original&&scene.water.velocity==field);
     auto invalid=scene.water;invalid.origin.x=std::numeric_limits<double>::infinity();
     assert(!classifyWaterCells(actual,pool,invalid,{0,area.surface,0}).valid);
