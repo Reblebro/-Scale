@@ -1,0 +1,28 @@
+name: Leviathan W08 bounded hinge consumer
+on:
+  push:
+    branches: [leviathan/w8-bounded-tail]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Dynamic tail aggregate impulse and residual limits
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-dynamic-tail-test.cpp -o /tmp/w8-bounded
+          /usr/bin/time -v /tmp/w8-bounded 2>&1 | tee bounded.txt
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-dynamic-tail-test.cpp -o /tmp/san
+          /tmp/san
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bounded-tail-results
+          path: bounded.txt

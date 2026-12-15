@@ -4,7 +4,7 @@
 #include <iostream>
 using namespace leviathan;
 static LocalWater pool(){return LocalWater(10.,{-60,-110,-60});}
-struct Summary {double speed{},travel{},yaw{},thrust{},work{},correction{},gap{},angle{},rate{},p{},l{},energyError{};};
+struct Summary {double sweeps{},linearResidual{},angularResidual{},speed{},travel{},yaw{},thrust{},work{},correction{},gap{},angle{},rate{},p{},l{},energyError{};};
 static Summary replay(Species s,double effort,double bend,double dt){
     auto water=pool();DynamicTail a(s,{0,-40,0});
     // Reflection reverses the entire gait, including its oscillatory phase.
@@ -19,7 +19,17 @@ static Summary replay(Species s,double effort,double bend,double dt){
     Summary out;
     for(int i=0;i<int(std::round(2/dt));++i){
         const auto r=a.step(water,{effort,bend},dt);
-        if(!r.accepted){std::cerr<<"W8_REJECT length="<<s.length<<" tick="<<i<<std::endl;std::abort();}
+        if(!r.accepted){std::cerr<<"W8_REJECT length="<<s.length<<" tick="<<i<<" sweeps="<<r.sweeps<<" linear="<<r.linearResidual<<" angular="<<r.angularResidual<<std::endl;std::abort();}
+        out.sweeps=std::max(out.sweeps,double(r.sweeps));
+        out.linearResidual=std::max(out.linearResidual,r.linearResidual);
+        out.angularResidual=std::max(out.angularResidual,r.angularResidual);
+        assert(r.sweeps<=64);
+        assert(r.constraintGain<=.01*s.power*dt+1e-12);
+        assert(r.anchorImpulse<=a.pin.maxImpulse+1e-8*std::max(1.,a.pin.maxImpulse));
+        assert(r.alignmentImpulse<=a.alignment.maxImpulse+1e-8*std::max(1.,a.alignment.maxImpulse));
+        assert(r.stopImpulse<=a.stop.maxImpulse+1e-8*std::max(1.,a.stop.maxImpulse));
+        assert(r.linearResidual<=1e-5*s.length*s.maxJointRate);
+        assert(r.angularResidual<=1e-5*s.maxJointRate);
         out.thrust+=r.thrustImpulse;out.work+=r.motorWork+r.thrustWork;out.correction+=r.constraintGain;
         out.gap=std::max(out.gap,r.gap);out.angle=std::max(out.angle,std::abs(r.angle));
         out.rate=std::max(out.rate,std::abs(r.rate));
@@ -37,6 +47,7 @@ static Summary replay(Species s,double effort,double bend,double dt){
         <<" bend="<<bend<<" travel_m="<<out.travel<<" speed_mps="<<out.speed<<" yaw_rad="<<out.yaw
         <<" thrust_Ns="<<out.thrust<<" work_J="<<out.work<<" correction_gain_J="<<out.correction
         <<" gap_m="<<out.gap<<" angle_rad="<<out.angle<<" rate_radps="<<out.rate
+        <<" max_sweeps="<<out.sweeps<<" linear_residual_mps="<<out.linearResidual<<" angular_residual_radps="<<out.angularResidual
         <<" P_residual_Ns="<<out.p<<" L_residual_Nms="<<out.l<<" energy_upper_error_J="<<out.energyError<<std::endl;
     // Predetermined scaled limits for this planar, fully submerged fixture.
     assert(out.gap<.01*s.length && out.angle<=s.amplitude+.005);
@@ -48,7 +59,33 @@ static Summary replay(Species s,double effort,double bend,double dt){
     else assert(out.thrust>0 && out.travel>0 && out.speed>0);
     return out;
 }
+static bool same(const RigidSwimBody& a,const RigidSwimBody& b){
+    return a.body.position==b.body.position&&a.body.velocity==b.body.velocity&&
+        a.angularMomentum==b.angularMomentum&&a.orientation.x==b.orientation.x&&
+        a.orientation.y==b.orientation.y&&a.orientation.z==b.orientation.z&&a.orientation.w==b.orientation.w;
+}
+static void rollback(){
+    auto w=pool();
+    for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)for(int x=0;x<LocalWater::Side;++x)
+        w.velocity[LocalWater::index(x,y,z)]={z<6?0.:1.,0,0};
+    DynamicTail animal(Leviathan,{0,-40,0});
+    auto control=animal;auto wet=w;
+    const auto pass=control.step(wet,{0,0});
+    assert(pass.accepted&&wet.velocity!=w.velocity);
+    animal.pin.maxImpulse=0;
+    const auto before=animal;const auto field=w.velocity;
+    const auto reject=animal.step(w,{0,0});
+    assert(!reject.accepted&&reject.sweeps>1&&reject.linearResidual>1e-5*Leviathan.length*Leviathan.maxJointRate);
+    assert(same(animal.torso,before.torso)&&same(animal.tail,before.tail)&&animal.phase==before.phase&&w.velocity==field);
+    // Invalid density must not commit gravity/drag or phase advancement.
+    w.density=-1;
+    assert(!animal.step(w,{1,1}).accepted);
+    assert(same(animal.torso,before.torso)&&same(animal.tail,before.tail)&&animal.phase==before.phase&&w.velocity==field);
+    std::cout<<"W8_ROLLBACK post_load_anchor_cap=0 residual_mps="<<reject.linearResidual
+             <<" sweeps="<<reject.sweeps<<" field_and_bodies_unchanged=1 invalid_density_rejected=1"<<std::endl;
+}
 int main(){
+    rollback();
     for(auto s:{ReefFish,Leviathan}){
         const auto idle=replay(s,0,0,Step);
         (void)idle;
