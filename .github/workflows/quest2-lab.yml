@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water, physics/nexus-native-human-support-gate]
+    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water, physics/nexus-native-human-support-gate, physics/nexus-native-palm-swept-admission]
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,6 +41,17 @@ jobs:
           /tmp/native-human-support
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-human-support-test.cpp -o /tmp/native-human-support-san
           /tmp/native-human-support-san
+      - name: Exact swept palm geometry and production native admission
+        run: |
+          set -euo pipefail
+          for t in leviathan-palm-wet-admission-test leviathan-native-palm-integration-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t
+            /tmp/$t
+          done
+          for t in leviathan-palm-wet-admission-test leviathan-native-palm-integration-test; do
+            c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/$t.cpp -o /tmp/$t-san
+            /tmp/$t-san
+          done
       - name: Combined native terrain and water admission
         run: |
           set -euo pipefail
@@ -102,6 +113,8 @@ jobs:
               assert b'async=%u stale=%u urgent=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'async stream metrics were not packaged'
               assert b'VR_VISIBILITY occluded=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'visibility policy was not packaged'
               assert b'VR_SWIM wet=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'tracked swim was not packaged'
+              assert b'VR_SWIM face_support rejects=%u missing_com=%u first=(%.3f,%.3f,%.3f)' in z.read('lib/arm64-v8a/libscale_quest.so'), 'native human support gate diagnostics missing'
+              assert b'VR_SWIM palm_wet admitted=%u geometry_blocked=%u dry=%u stencil_rejected=%u stale_mask=%u invalid=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'native swept palm admission diagnostics missing'
               assert b'immersion=%.3f contacts=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'swim contact metrics not packaged'
               assert b'VR_SWIM pool and John proxy ready' in z.read('lib/arm64-v8a/libscale_quest.so'), 'water and player mesh were not packaged'
               assert b'VR_ARENA wave=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'arena was not packaged'
