@@ -24,6 +24,7 @@ struct CutFaceGeometry {
     std::array<Component,3> dualVolume{},dualMass{},apertureArea{},apertureFraction{};
     std::array<std::array<bool,N>,3> lateralBoundary{};
     std::array<double,N> cellVolume{};
+    unsigned wetCells{},partialCells{},partialFaces{};
     Vec fieldOrigin{},waterToWorld{};
     double cellSize{},density{};
     scalevr::WetFootprint footprint{};
@@ -117,6 +118,10 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
     }
     const Vec half{h*.5,h*.5,h*.5};
     const double areaTolerance=1e-10*h2,volumeTolerance=1e-10*h3;
+    for(double v:out.cellVolume){
+        if(v>volumeTolerance)++out.wetCells;
+        if(v>volumeTolerance&&v<h3-volumeTolerance)++out.partialCells;
+    }
     for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)
         for(int x=0;x<LocalWater::Side;++x){
             const int p[3]={x,y,z};const int id=LocalWater::index(x,y,z);
@@ -146,6 +151,7 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                    volume< -volumeTolerance||volume>h3+volumeTolerance||
                    area< -areaTolerance||area>h2+areaTolerance)return {};
                 volume=std::clamp(volume,0.,h3);area=std::clamp(area,0.,h2);
+                if(area>areaTolerance&&area<h2-areaTolerance)++out.partialFaces;
                 out.dualVolume[a][id]=volume;
                 out.dualMass[a][id]=rho*volume;
                 out.apertureArea[a][id]=area;
