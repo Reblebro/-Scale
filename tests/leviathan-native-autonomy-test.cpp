@@ -57,6 +57,13 @@ int main(){
         assert(leviathan::finite(delta)&&!contact(center+delta));
         center+=delta;
     }
+    std::cout<<"FISH_DIAG shared="<<scene.sharedDomainTicks<<" clock="<<scene.clock.ticks()
+        <<" autonomy="<<scene.autonomyTicks<<" rejected="<<scene.autonomyRejected
+        <<" palm_admitted="<<scene.sharedPalmAdmitted<<" palm_blocked="<<scene.sharedPalmGeometryBlocked
+        <<" palm_dry="<<scene.sharedPalmNoImmersion<<" palm_stencil="<<scene.sharedPalmStencilRejects
+        <<" palm_stale="<<scene.sharedPalmGeometryChanged<<" palm_invalid="<<scene.sharedPalmInvalidRejects
+        <<" com_rejected="<<scene.sharedSupportRejects<<" com_missing="<<scene.sharedSupportMissingCenters
+        <<" human_work_J="<<scene.work<<" fish_work_J="<<scene.autonomyActualWork<<"\\n";
     assert(scene.sharedDomainTicks==240&&scene.clock.ticks()==240&&scene.autonomyTicks==240);
     assert(scene.sharedPalmAdmitted>0&&scene.sharedPalmStencilRejects==0);
     assert(scene.sharedSupportRejects==0&&scene.work>0.);
