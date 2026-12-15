@@ -21,6 +21,10 @@ struct DynamicWetRouteSensor {
     const DynamicTail& animal;
     Vec worldOffset{};
     unsigned queries{},inspectedCells{};
+    bool cacheValid{};
+    Vec cacheAt{},cacheDirection{};
+    double cacheRange{},cacheRadius{};
+    std::optional<double> cacheResult;
     static constexpr unsigned Refinements=8;
     std::optional<double> operator()(Vec at,Vec direction,double range,double radius){
         if(!finite(at)||!finite(direction)||!finite(worldOffset)||
@@ -28,6 +32,12 @@ struct DynamicWetRouteSensor {
            !std::isfinite(radius)||radius<=0.||radius>64.)return {};
         const double magnitude=length(direction);
         if(!std::isfinite(magnitude)||std::abs(magnitude-1.)>1e-8)return {};
+        if(cacheValid&&at==cacheAt&&direction==cacheDirection&&range==cacheRange&&radius==cacheRadius)
+            return cacheResult;
+        auto remember=[&](std::optional<double> result){
+            cacheValid=true;cacheAt=at;cacheDirection=direction;
+            cacheRange=range;cacheRadius=radius;cacheResult=result;return result;
+        };
         const Vec start=at+worldOffset,pad{radius,radius,radius};
         auto clear=[&](double distance){
             const Vec end=start+direction*distance;
@@ -50,14 +60,14 @@ struct DynamicWetRouteSensor {
             }
             return true;
         };
-        if(!clear(0.))return {};
-        if(clear(range))return range;
+        if(!clear(0.))return remember({});
+        if(clear(range))return remember(range);
         double lo=0.,hi=range;
         for(unsigned i=0;i<Refinements;++i){
             const double mid=lo+(hi-lo)*.5;
             if(clear(mid))lo=mid;else hi=mid;
         }
-        return lo;
+        return remember(lo);
     }
 };
 inline Box dynamicSegmentSweep(const RigidSwimBody& before,const RigidSwimBody& after,double lengthMetres){

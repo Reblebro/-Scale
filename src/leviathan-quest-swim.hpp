@@ -206,8 +206,9 @@ struct TrackedSwimmer {
     behavior::Memory autonomyMemory{96.};
     Vec autonomyGoal{0.,-1.,-7.5},autonomySpawn{};
     bool autonomyEnabled{};
-    unsigned autonomyTicks{},autonomyRejected{},autonomyDeferredTurns{};
-    double autonomyReservedWork{},autonomyRefundedWork{},autonomyActualWork{};
+    unsigned autonomyTicks{},autonomyRejected{},autonomyDeferredTurns{},autonomyRouteQueries{},autonomyRouteCells{};
+    double autonomyReservedWork{},autonomyRefundedWork{},autonomyActualWork{},
+        autonomyMotorWork{},autonomyThrustWork{};
     bool sharedTerrainRequired{},sharedTerrainReady{},sharedTerrainInvalid{};
     unsigned sharedAdmittedCells{},sharedDomainTicks{};
     double sharedDomainMilliseconds{};
@@ -262,8 +263,9 @@ struct TrackedSwimmer {
         autonomousAnimal=std::move(creature);autonomyEnabled=enableAutonomy;
         autonomyMemory=behavior::Memory{96.};autonomyGoal=enableAutonomy?selectedGoal:Vec{};
         autonomySpawn=autonomousAnimal?autonomousAnimal->center():Vec{};
-        autonomyTicks=autonomyRejected=autonomyDeferredTurns=0;
+        autonomyTicks=autonomyRejected=autonomyDeferredTurns=autonomyRouteQueries=autonomyRouteCells=0;
         autonomyReservedWork=autonomyRefundedWork=autonomyActualWork=0.;
+        autonomyMotorWork=autonomyThrustWork=0.;
         sharedAdmittedCells=admission.admitted;sharedTerrainReady=true;return true;
     }
     void clearSamples(){lastTime.reset();previous={};clock.discardFraction();pendingSweep={};work=0;}
@@ -296,6 +298,7 @@ struct TrackedSwimmer {
             auto fishTrial=autonomousAnimal;
             behavior::DynamicAutonomyTrial autonomyTrial;
             DynamicTailReport fishReport;
+            unsigned routeQueries{},routeCells{};
             const scalevr::WetFootprint footprint{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
             const Vec worldOffset{0.,area.surface,0.};
             const auto before=sharedDomain.account(field);
@@ -314,6 +317,7 @@ struct TrackedSwimmer {
                     sharedDomain.excluded(),*fishTrial,worldOffset};
                 autonomyTrial=behavior::stageDynamicAutonomy(*fishTrial,field,sharedDomain.excluded(),
                     autonomyMemory,sharedDomainTicks+1,autonomyGoal,clearance,behavior::Reef,.25);
+                routeQueries=clearance.queries;routeCells=clearance.inspectedCells;
                 if(!autonomyTrial.valid){++autonomyRejected;return false;}
                 behavior::SharedFaceTailLoads fishLoads{sharedDomain.excluded()};
                 fishReport=fishTrial->stepWithLoads(field,autonomyTrial.actuator,fishLoads,Step);
@@ -352,6 +356,8 @@ struct TrackedSwimmer {
                 autonomyReservedWork+=autonomyTrial.reservedWork;
                 autonomyRefundedWork+=autonomyTrial.refundedWork;
                 autonomyActualWork+=autonomyTrial.actualWork;
+                autonomyMotorWork+=fishReport.motorWork;autonomyThrustWork+=fishReport.thrustWork;
+                autonomyRouteQueries+=routeQueries;autonomyRouteCells+=routeCells;
             }
             ticks=static_cast<unsigned>(clock.ticks()+1);++terrainTicks;++sharedDomainTicks;
             fit(hands);return true;

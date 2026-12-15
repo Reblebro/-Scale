@@ -368,11 +368,12 @@ struct Lab {
             int(swim.wet),swim.ticks,swim.dropped,length(swim.swimmer.rigid.body.velocity),swim.wetFraction,swim.contacts);
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM canonical_terrain_ticks=%u",swim.terrainTicks);
         if(swim.autonomyEnabled&&swim.autonomousAnimal)
-            __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_AUTONOMY ticks=%u rejected=%u deferred=%u mode=%d x=%.3f y=%.3f z=%.3f work_J=%.6f refund_J=%.6f",
+            __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_AUTONOMY ticks=%u rejected=%u deferred=%u mode=%d x=%.3f y=%.3f z=%.3f motor_J=%.6f thrust_J=%.6f refund_J=%.6f route_q=%u route_cells=%u",
                 swim.autonomyTicks,swim.autonomyRejected,swim.autonomyDeferredTurns,
                 int(swim.autonomyMemory.mode),swim.autonomousAnimal->center().x,
                 swim.autonomousAnimal->center().y,swim.autonomousAnimal->center().z,
-                swim.autonomyActualWork,swim.autonomyRefundedWork);
+                swim.autonomyMotorWork,swim.autonomyThrustWork,swim.autonomyRefundedWork,
+                swim.autonomyRouteQueries,swim.autonomyRouteCells);
         streamLoads=streamEvictions=streamAsync=streamStale=streamUrgent=0;
         terrainDirtyEntries=terrainUploadCalls=0;
         frameTiming={};
