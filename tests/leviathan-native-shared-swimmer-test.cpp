@@ -39,6 +39,7 @@ int main(){
            swimmer.sharedDomainTicks==120&&swimmer.work>0&&swimmer.wetFraction>0);
     assert(center.z<initial.z&&swimmer.sharedDomainMilliseconds>0);
     assert(swimmer.sharedMomentumResidual<1e-8&&swimmer.sharedLedgerResidual<1e-8&&swimmer.sharedTotalWork>0);
+    assert(swimmer.sharedDomain.cacheCounters().hits==120&&swimmer.sharedDomain.cacheCounters().rebuilds==1);
     const double meanMs=swimmer.sharedDomainMilliseconds/swimmer.sharedDomainTicks;
     assert(meanMs<10.);
     const auto fieldBeforeLoss=swimmer.water.velocity;
@@ -87,6 +88,10 @@ int main(){
         <<" P_ledger_Ns="<<swimmer.sharedLedgerResidual
         <<" contact_impulse_Ns="<<length(swimmer.sharedContactImpulse)
         <<" tracking_impulse_Ns="<<length(swimmer.sharedTrackingImpulse)
-        <<" drag_loss_J="<<swimmer.sharedDissipation<<" tracking_loss_reset=1 terrain_edit_rollback=1\n"
+        <<" drag_loss_J="<<swimmer.sharedDissipation
+        <<" mask_cache_hits="<<swimmer.sharedDomain.cacheCounters().hits
+        <<" mask_cache_rebuilds="<<swimmer.sharedDomain.cacheCounters().rebuilds
+        <<" mask_cache_rejections="<<swimmer.sharedDomain.cacheCounters().rejections
+        <<" tracking_loss_reset=1 terrain_edit_rollback=1\n"
         <<"PASS actual TrackedSwimmer uses canonical terrain mask, W07 face impulses and W10 pressure/transport on every accepted tick\n";
 }
