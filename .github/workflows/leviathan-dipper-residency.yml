@@ -11,6 +11,8 @@ on:
       - 'tests/leviathan-water-seam-test.cpp'
       - 'src/leviathan-surface-shear.hpp'
       - 'tests/leviathan-surface-shear-test.cpp'
+      - 'src/leviathan-water-properties.hpp'
+      - 'tests/leviathan-water-properties-test.cpp'
       - '.github/workflows/leviathan-dipper-residency.yml'
   workflow_dispatch:
 permissions:
@@ -39,3 +41,7 @@ jobs:
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-surface-shear-test.cpp -o /tmp/leviathan-surface-shear && /tmp/leviathan-surface-shear
       - name: Surface shear sanitizer
         run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-surface-shear-test.cpp -o /tmp/leviathan-surface-shear-san && /tmp/leviathan-surface-shear-san
+      - name: Published water property regression
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-water-properties-test.cpp -o /tmp/leviathan-water-properties && /tmp/leviathan-water-properties
+      - name: Published water property sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-water-properties-test.cpp -o /tmp/leviathan-water-properties-san && /tmp/leviathan-water-properties-san
