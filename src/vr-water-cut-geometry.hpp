@@ -253,33 +253,38 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
     if(!std::isfinite(capacity)||capacity<=0)return out;
     const double lx=std::max(cell.lo.x,wet.minX),hx=std::min(cell.hi.x,wet.maxX);
     const double lz=std::max(cell.lo.z,wet.minZ),hz=std::min(cell.hi.z,wet.maxZ);
-    const double ly=cell.lo.y;
-    double hy=std::min(cell.hi.y,wet.surface);
-    // A surface that differs from a dual/cell lower plane by only a few ULPs
-    // is the same geometric plane, not a positive water slab. This is an
-    // coordinate-precision rule, not a minimum cut-cell volume threshold.
-    const double verticalTolerance=32.*std::numeric_limits<double>::epsilon()*
-        std::max({1.,std::abs(ly),std::abs(hy),std::abs(cell.hi.y),std::abs(wet.surface)});
-    if(hy>ly&&hy-ly<=verticalTolerance)hy=ly;
-    // Half-open vertical ownership with the same ULP-scale plane identity:
-    // the lower fluid cell owns a grid-aligned free surface exactly once.
+    const double ly=cell.lo.y,hy=std::min(cell.hi.y,wet.surface);
+    // Canonical water-lattice coordinates make an aligned surface exactly
+    // equal to the owning grid plane. Preserve every representable positive
+    // layer; no geometric epsilon is allowed to erase it.
     const bool ownsFreeSurface=includeFaces&&includeFreeSurface&&
-        wet.surface>ly+verticalTolerance&&wet.surface<=cell.hi.y+verticalTolerance;
+        wet.surface>ly&&wet.surface<=cell.hi.y;
     double freeSurfaceXMoment=0.,freeSurfaceZMoment=0.;
-    double unoccludedVolume=0.,removedVolume=0.;
     // Even a zero-volume neighbor has the same geometric trace on a
     // shared footprint/surface boundary. BC ownership is separate.
     if(hx>lx&&hz>lz){
     const int x0=int(std::floor(lx))+TerrainRadius,x1=int(std::ceil(hx))+TerrainRadius-1;
     const int z0=int(std::floor(lz))+TerrainRadius,z1=int(std::ceil(hz))+TerrainRadius-1;
+    // A box fully contained in one construction block has exactly zero fluid
+    // volume. Detect that geometric case before integrating, avoiding a
+    // positive roundoff residue from subtracting identical full-box volumes.
+    bool fullyOccluded=false;
+    for(int z=z0;z<=z1;++z)for(int x=x0;x<=x1;++x){
+        const int n=world.blocks[z*GridSide+x];if(n<0||n>MaxStack)return {};
+        if(n){
+            const auto block=world.blockBox(x,z);
+            if(block.lo.x<=cell.lo.x&&block.hi.x>=cell.hi.x&&
+               block.lo.y<=cell.lo.y&&block.hi.y>=cell.hi.y&&
+               block.lo.z<=cell.lo.z&&block.hi.z>=cell.hi.z)fullyOccluded=true;
+        }
+    }
     for(int z=z0;z<=z1;++z)for(int x=x0;x<=x1;++x){
         const auto roof=world.roof(x,z);if(!roofValid(roof))return {};
         const double a=std::max(lx,roof.x0),b=std::min(hx,roof.x0+1);
         const double c=std::max(lz,roof.z0),d=std::min(hz,roof.z0+1);
-        if(hy>ly){
+        if(hy>ly&&!fullyOccluded){
             const auto wetVolume=roofVolume(roof,a,b,c,d,ly,hy,includeVolumeMoment);
             out.volume+=wetVolume.volume;
-            unoccludedVolume+=wetVolume.volume;
             if(includeVolumeMoment)out.volumeMoment+=wetVolume.firstMoment;
         }
         if(ownsFreeSurface){
@@ -302,14 +307,16 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         if(n){
             const auto box=world.blockBox(x,z);
             const double area=overlap(a,b,box.lo.x,box.hi.x)*overlap(c,d,box.lo.z,box.hi.z);
-            const double bx0=std::max(a,box.lo.x),bx1=std::min(b,box.hi.x);
-            const double bz0=std::max(c,box.lo.z),bz1=std::min(d,box.hi.z);
-            const double by0=std::max(ly,box.lo.y),by1=std::min(hy,box.hi.y);
-            const double removed=area*overlap(ly,hy,box.lo.y,box.hi.y);
-            out.volume-=removed;
-            removedVolume+=removed;
-            if(includeVolumeMoment&&removed>0.)
-                out.volumeMoment+=Vec{(bx0+bx1)*.5,(by0+by1)*.5,(bz0+bz1)*.5}*(-removed);
+            if(!fullyOccluded){
+                const double removed=area*overlap(ly,hy,box.lo.y,box.hi.y);
+                out.volume-=removed;
+                if(includeVolumeMoment&&removed>0.){
+                    const double bx0=std::max(a,box.lo.x),bx1=std::min(b,box.hi.x);
+                    const double bz0=std::max(c,box.lo.z),bz1=std::min(d,box.hi.z);
+                    const double by0=std::max(ly,box.lo.y),by1=std::min(hy,box.hi.y);
+                    out.volumeMoment+=Vec{(bx0+bx1)*.5,(by0+by1)*.5,(bz0+bz1)*.5}*(-removed);
+                }
+            }
             if(ownsFreeSurface&&area>0.&&waterlineOccludesBlock(wet.surface,box.lo.y,box.hi.y)){
                 const auto blocked=roofSurface(roof,std::max(a,box.lo.x),std::min(b,box.hi.x),
                     std::max(c,box.lo.z),std::min(d,box.hi.z),wet.surface);
@@ -340,18 +347,6 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         out.face[axis*2+side]=patch->area;
         out.faceMoment[axis*2+side]=patch->firstMoment;
     }
-    // A fully construction-occluded box can leave a tiny positive residual
-    // after subtracting two nearly equal volumes. Snap only residuals below
-    // the subtraction's own floating-point error bound; do not impose a
-    // minimum volume on unoccluded cut cells.
-    if(removedVolume>0.&&std::isfinite(unoccludedVolume)&&std::isfinite(removedVolume)){
-        const double cancellationTolerance=32.*std::numeric_limits<double>::epsilon()*
-            std::max(unoccludedVolume,removedVolume);
-        if(std::abs(out.volume)<=cancellationTolerance){
-            out.volume=0.;
-            if(includeVolumeMoment)out.volumeMoment={};
-        }
-    }
     const auto bounded=[](double& value,double max){
         if(!std::isfinite(value)||!std::isfinite(max)||value < -1e-10*max||value>max*(1+1e-10))return false;
         value=std::clamp(value,0.,max);return true;
@@ -361,7 +356,7 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         if(out.volume<=0.)out.volumeMoment={};
         else{
             if(!finite(out.volumeMoment))return {};
-            if(out.volume>64.*std::numeric_limits<double>::epsilon()*capacity){
+            if(out.volume>0.){
                 const Vec centroid=out.volumeMoment*(1./out.volume);
                 const double centroidTolerance=1e-9*std::max({1.,std::abs(cell.lo.x),std::abs(cell.hi.x),
                     std::abs(cell.lo.y),std::abs(cell.hi.y),std::abs(cell.lo.z),std::abs(cell.hi.z)});
@@ -425,10 +420,15 @@ inline WetGridGeometry measureWetGrid(const LabWorld& world,const WetFootprint& 
         const leviathan::LocalWater& water,Vec worldOffset){
     using W=leviathan::LocalWater;
     WetGridGeometry out;
-    const double h=water.cellSize;const Vec origin=water.origin+worldOffset;
-    if(!finite(origin)||!std::isfinite(h)||h<=0)return out;
+    const double h=water.cellSize;
+    if(!finite(water.origin)||!finite(worldOffset)||!std::isfinite(h)||h<=0)return out;
+    const Vec origin=waterLatticePoint(water.origin,worldOffset,0.,0.,0.,h);
+    const Vec end=waterLatticePoint(water.origin,worldOffset,W::Side,W::Side,W::Side,h);
+    if(!finite(origin)||!finite(end))return out;
+    for(int a=0;a<3;++a)if(end[a]<=origin[a])return out;
     for(int z=0;z<W::Side;++z)for(int y=0;y<W::Side;++y)for(int x=0;x<W::Side;++x){
-        const Box b{origin+Vec{x*h,y*h,z*h},origin+Vec{(x+1)*h,(y+1)*h,(z+1)*h}};
+        const Box b{waterLatticePoint(water.origin,worldOffset,x,y,z,h),
+                    waterLatticePoint(water.origin,worldOffset,x+1.,y+1.,z+1.,h)};
         auto& m=out.cells[W::index(x,y,z)];m=measureWetBox(world,wet,b,true,false,true,false);
         if(!m.valid)return {};
     }

@@ -102,14 +102,15 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
     CutFaceGeometry out;
     if(!water.validMetadata()||!finite(worldOffset))return out;
     const double h=water.cellSize,rho=water.density,h2=h*h,h3=h2*h;
-    const Vec origin=water.origin+worldOffset;
+    const Vec origin=scalevr::waterLatticePoint(water.origin,worldOffset,0.,0.,0.,h);
     if(!finite(origin)||!std::isfinite(h2)||!std::isfinite(h3)||h2<=0.||h3<=0.)return out;
     const auto cells=scalevr::measureWetGrid(world,wet,water,worldOffset);
     if(!cells.valid)return out;
     out.fieldOrigin=water.origin;out.waterToWorld=worldOffset;out.cellSize=h;out.density=rho;
     out.footprint=wet;out.pageGeneration=world.pageGeneration;out.loadGeneration=world.loadGeneration;
     out.worldIdentity=&world;
-    const Vec end=origin+Vec{LocalWater::Side*h,LocalWater::Side*h,LocalWater::Side*h};
+    const Vec end=scalevr::waterLatticePoint(water.origin,worldOffset,
+        LocalWater::Side,LocalWater::Side,LocalWater::Side,h);
     if(!finite(end)||!scalevr::LabWorld::interior(origin)||!scalevr::LabWorld::interior(end))return {};
     const int x0=int(std::floor(origin.x))+scalevr::TerrainRadius;
     const int x1=int(std::floor(end.x))+scalevr::TerrainRadius;
@@ -134,8 +135,8 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
         if(out.freeSurfaceArea[i]>areaTolerance){
             const int x=i%LocalWater::Side,y=i/LocalWater::Side%LocalWater::Side,
                       z=i/(LocalWater::Side*LocalWater::Side);
-            const Vec cellLo=origin+Vec{x*h,y*h,z*h};
-            const Vec cellHi=cellLo+Vec{h,h,h};
+            const Vec cellLo=scalevr::waterLatticePoint(water.origin,worldOffset,x,y,z,h);
+            const Vec cellHi=scalevr::waterLatticePoint(water.origin,worldOffset,x+1.,y+1.,z+1.,h);
             const double centroidTolerance=1e-9*std::max({1.,std::abs(cellLo.x),std::abs(cellLo.z),h});
             if(!finite(out.freeSurfaceCentroid[i])||
                std::abs(out.freeSurfaceCentroid[i].y-wet.surface)>centroidTolerance||
@@ -150,17 +151,23 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
             if(out.cellVolume[i]<h3-volumeTolerance)++out.partialCells;
         }
     }
-    const Vec half{h*.5,h*.5,h*.5};
     for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)
         for(int x=0;x<LocalWater::Side;++x){
             const int p[3]={x,y,z};const int id=LocalWater::index(x,y,z);
-            const Vec cellCenter=origin+Vec{x+.5,y+.5,z+.5}*h;
             for(int a=0;a<3;++a){
                 // Positive faces on the outer patch edge have no in-patch
                 // dual volume. Never wrap them to the opposite side.
                 if(p[a]==LocalWater::Side-1)continue;
-                Vec face=cellCenter;face[a]+=.5*h;
-                const Vec lo=face-half,hi=face+half;
+                Vec faceIndex{x+.5,y+.5,z+.5};
+                faceIndex[a]+=.5;
+                Vec loIndex{x*1.,y*1.,z*1.},hiIndex{x+1.,y+1.,z+1.};
+                loIndex[a]+=.5;hiIndex[a]+=.5;
+                const Vec face=scalevr::waterLatticePoint(water.origin,worldOffset,
+                    faceIndex.x,faceIndex.y,faceIndex.z,h);
+                const Vec lo=scalevr::waterLatticePoint(water.origin,worldOffset,
+                    loIndex.x,loIndex.y,loIndex.z,h);
+                const Vec hi=scalevr::waterLatticePoint(water.origin,worldOffset,
+                    hiIndex.x,hiIndex.y,hiIndex.z,h);
                 Vec leftHi=hi,rightLo=lo;leftHi[a]=face[a];rightLo[a]=face[a];
                 const auto left=scalevr::measureWetBox(world,wet,{lo,leftHi},true,true,false,true);
                 const auto right=scalevr::measureWetBox(world,wet,{rightLo,hi},true,true,false,true);
