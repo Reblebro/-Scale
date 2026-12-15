@@ -18,8 +18,11 @@ owned here.
 
 - `actuator`: impulse, torque impulse and positive work from the eight
   commanded motors.
-- `passiveImpulse`, `passiveTorqueImpulse`, `passiveDissipation`: six
+- `passiveImpulse`, `passiveTorqueImpulse`, `passiveDissipation`: accepted
   distributed passive-drag stations. They use zero positive-work budget.
+- `skippedPassiveStations`: stations whose full staggered interpolation
+  stencil is blocked or outside the admitted field. They apply no impulse;
+  no artificial drag is applied across a solid or sealed boundary.
 - `externalImpulse`, `externalAngularImpulse`: gravity/buoyancy contribution
   from the inherited hydrostatic model, explicitly separated from fluid
   exchange so the caller can close the body + free-face momentum ledger.
