@@ -1,7 +1,6 @@
 #include "../src/leviathan-solid-water.hpp"
 #include "../src/leviathan-terrain-water-mask.hpp"
 #include "../src/leviathan-quest-swim.hpp"
-#include "../src/leviathan-quest-swim.hpp"
 #define SolidWater BaselineSolidWater
 #include "baseline-solid-water.hpp"
 #undef SolidWater
@@ -80,9 +79,14 @@ int main(){
             x=previous.projectStationary(a);y=next.projectStationary(b);
             assert(x.accepted&&y.accepted&&a.velocity==b.velocity&&x.anchorImpulse==y.anchorImpulse);
         }
-        // Alternating same-runner trials; count and workload are unchanged.
-        std::array<double,3> old{},now{};
-        for(int trial=0;trial<3;++trial){
+        // Warm both implementations, then alternate seven same-runner trials
+        // to reduce scheduler/frequency noise without changing the workload.
+        double warmOld=0,warmNow=0;
+        const auto warmBase=timed(previous,f,12,warmOld);
+        const auto warmCandidate=timed(next,f,12,warmNow);
+        assert(warmOld==warmNow&&warmBase>=0&&warmCandidate>=0);
+        std::array<double,7> old{},now{};
+        for(int trial=0;trial<7;++trial){
             double c0=0,c1=0;
             if(trial%2==0){old[trial]=timed(previous,f,48,c0);now[trial]=timed(next,f,48,c1);}
             else{now[trial]=timed(next,f,48,c1);old[trial]=timed(previous,f,48,c0);}
@@ -90,8 +94,8 @@ int main(){
             std::cout<<"STATIC_TRIAL seeded="<<seeded<<" trial="<<trial<<" base_ms="<<old[trial]<<" candidate_ms="<<now[trial]<<"\n";
         }
         std::sort(old.begin(),old.end());std::sort(now.begin(),now.end());
-        std::cout<<"STATIC_MEDIAN seeded="<<seeded<<" base_ms="<<old[1]<<" candidate_ms="<<now[1]
-            <<" reduction_percent="<<100*(1-now[1]/old[1])<<"\n";
+        std::cout<<"STATIC_MEDIAN seeded="<<seeded<<" trials=7 base_ms="<<old[3]<<" candidate_ms="<<now[3]
+            <<" reduction_percent="<<100*(1-now[3]/old[3])<<"\n";
     }
     std::cout<<"PASS stationary pressure exact state and report equivalence cases="<<exact<<" rejected="<<rejected
         <<" max_divergence_per_s="<<maxDiv<<" transport_ticks=48\n";
