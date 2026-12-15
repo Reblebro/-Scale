@@ -4,6 +4,11 @@ on:
     branches: [leviathan/dipper-calibrated-hull]
     paths:
       - 'src/leviathan-mesh-hull-loads.hpp'
+      - 'src/leviathan-surface-shear.hpp'
+      - 'src/leviathan-water-properties.hpp'
+      - 'src/leviathan-normal-panels.hpp'
+      - 'src/leviathan-hydrostatic-mesh.hpp'
+      - 'tests/leviathan-surface-shear-test.cpp'
       - 'tests/leviathan-mesh-hull-loads-test.cpp'
       - '.github/workflows/leviathan-dipper-mesh-hull.yml'
   workflow_dispatch:
@@ -25,3 +30,5 @@ jobs:
         run: c++ -std=c++20 -O2 tests/leviathan-piloted-sub-test.cpp -o /tmp/legacy-hull && /tmp/legacy-hull
       - name: Preserve existing living water integration
         run: c++ -std=c++20 -O2 tests/leviathan-living-water-test.cpp -o /tmp/living-water && /tmp/living-water
+      - name: Preserve original shear regression
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-surface-shear-test.cpp -o /tmp/shear && /tmp/shear
