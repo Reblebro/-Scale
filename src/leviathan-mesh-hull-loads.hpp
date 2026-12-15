@@ -17,6 +17,8 @@ struct MeshHullProfile {
     double surfaceY{};
 };
 struct MeshHullLoadReport {
+    // Diagnostic stage only on rejection; committed load fields stay zero.
+    unsigned rejectedStage{};
     PilotReport pilot{};
     HydroMeshReport hydro{};
     NormalPanelReport normal{};
@@ -25,7 +27,7 @@ struct MeshHullLoadReport {
 };
 inline bool applyMeshHullLoads(PilotedSub& hull,LocalWater& water,
     PilotCommand command,const MeshHullProfile& profile,MeshHullLoadReport& report,double dt=Step){
-    report={};
+    report={};report.rejectedStage=1;
     const auto props=nearSurfaceWater(profile.temperature,profile.salinity);
     if(!props||!hull.valid()||!PilotedSub::validInput(command)||!PilotedSub::validWater(water)||
        !std::isfinite(dt)||dt<=0||dt>Step||profile.faces.size()>128||
@@ -34,10 +36,12 @@ inline bool applyMeshHullLoads(PilotedSub& hull,LocalWater& water,
        water.density!=props->density||
        water.cellMass!=props->density*water.cellSize*water.cellSize*water.cellSize||
        profile.surfaceY!=0.)return false; // inherited actuator uses y=0
+    report.rejectedStage=2;
     const auto hydro=hydrostaticMesh(profile.vertices,profile.faces,hull.rigid.body.position,
                                     hull.rigid.orientation,profile.surfaceY,props->density);
     if(!hydro||std::abs(hydro->displacedVolume-hull.rigid.body.volume)>
        1e-8*hull.rigid.body.volume)return false;
+    report.rejectedStage=3;
     // Ensure all vertices and legacy actuator stations are below water.
     for(Vec v:profile.vertices){
         const Vec p=hull.rigid.body.position+scalevr::rotate(hull.rigid.orientation,v);
@@ -56,6 +60,7 @@ inline bool applyMeshHullLoads(PilotedSub& hull,LocalWater& water,
         const Vec p=hull.rigid.body.position+scalevr::rotate(hull.rigid.orientation,local);
         if(!finite(p)||p.y>=profile.surfaceY||!water.sample(p))return false;
     }
+    report.rejectedStage=4;
     std::array<NormalPanel,128> panels{};
     std::array<ShearSurface,128> shear{};
     for(std::size_t i=0;i<profile.faces.size();++i){
@@ -70,17 +75,21 @@ inline bool applyMeshHullLoads(PilotedSub& hull,LocalWater& water,
                   scalevr::rotate(hull.rigid.orientation,normal),
                   area,1.,props->dynamicViscosity,profile.shearLayer};
     }
+    report.rejectedStage=5;
     auto trial=hull;auto w=water;MeshHullLoadReport out;
     out.hydro=*hydro;
     out.pilot=trial.actuate(w,command,dt);
     if(!trial.valid()||!PilotedSub::validWater(w)||!finite(out.pilot.impulse)||
        !finite(out.pilot.torqueImpulse)||!std::isfinite(out.pilot.positiveWork))return false;
+    report.rejectedStage=6;
     out.normal=applyNormalPanels(trial.rigid,w,profile.temperature,profile.salinity,
                                  std::span<const NormalPanel>(panels.data(),profile.faces.size()),dt);
     if(!out.normal.accepted)return false;
+    report.rejectedStage=7;
     out.shear=applyProfiledSurfaceShear(trial.rigid,w,profile.temperature,profile.salinity,
                                  std::span<const ShearSurface>(shear.data(),profile.faces.size()),dt);
     if(!out.shear.accepted)return false;
+    report.rejectedStage=8;
     out.externalImpulse=(hydro->force+Vec{0,-trial.rigid.body.mass*Gravity,0})*dt;
     out.externalAngularImpulse=hydro->torque*dt;
     trial.rigid.body.velocity+=out.externalImpulse/trial.rigid.body.mass;
