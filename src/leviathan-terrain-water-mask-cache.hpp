@@ -1,0 +1,66 @@
+#pragma once
+#include "leviathan-terrain-water-mask.hpp"
+
+namespace leviathan {
+// Cache only canonical occupancy, never velocity or pressure state.
+// LabWorld::base is immutable after construction; all runtime terrain,
+// construction and reload changes flow through edit/build/decode, whose
+// save/load/page generations form an exact invalidation contract.
+class TerrainWaterMaskCache {
+public:
+    struct Counters {std::uint64_t hits{},rebuilds{},rejections{};};
+private:
+    const scalevr::LabWorld* world_{};
+    std::uint64_t saveGeneration_{},loadGeneration_{};
+    std::array<std::uint64_t,scalevr::WorldPageCount> pageGeneration_{};
+    scalevr::WetFootprint footprint_{};
+    Vec fieldOrigin_{},waterToWorld_{};
+    double cellSize_{},density_{},cellMass_{};
+    std::optional<TerrainWaterMask> value_;
+    Counters counters_{};
+    static bool same(const scalevr::WetFootprint& a,const scalevr::WetFootprint& b){
+        return a.minX==b.minX&&a.maxX==b.maxX&&a.minZ==b.minZ&&
+               a.maxZ==b.maxZ&&a.surface==b.surface;
+    }
+    bool matches(const scalevr::LabWorld& world,const scalevr::WetFootprint& footprint,
+                 const LocalWater& water,Vec waterToWorld)const{
+        return value_&&world_==&world&&saveGeneration_==world.saveGeneration&&
+            loadGeneration_==world.loadGeneration&&pageGeneration_==world.pageGeneration&&
+            same(footprint_,footprint)&&fieldOrigin_==water.origin&&
+            waterToWorld_==waterToWorld&&cellSize_==water.cellSize&&
+            density_==water.density&&cellMass_==water.cellMass;
+    }
+    void remember(const scalevr::LabWorld& world,const scalevr::WetFootprint& footprint,
+                  const LocalWater& water,Vec waterToWorld){
+        world_=&world;saveGeneration_=world.saveGeneration;loadGeneration_=world.loadGeneration;
+        pageGeneration_=world.pageGeneration;footprint_=footprint;fieldOrigin_=water.origin;
+        waterToWorld_=waterToWorld;cellSize_=water.cellSize;density_=water.density;
+        cellMass_=water.cellMass;
+    }
+public:
+    const TerrainWaterMask* get(const scalevr::LabWorld& world,
+        const scalevr::WetFootprint& footprint,const LocalWater& water,Vec waterToWorld){
+        if(!finite(water.origin)||!finite(waterToWorld)||
+           !std::isfinite(water.cellSize)||water.cellSize<=0||
+           !std::isfinite(water.density)||water.density<=0||
+           !std::isfinite(water.cellMass)||water.cellMass<=0||
+           !std::isfinite(footprint.minX)||!std::isfinite(footprint.maxX)||
+           !std::isfinite(footprint.minZ)||!std::isfinite(footprint.maxZ)||
+           !std::isfinite(footprint.surface)||footprint.minX>=footprint.maxX||
+           footprint.minZ>=footprint.maxZ){
+            invalidate();++counters_.rejections;return nullptr;
+        }
+        if(matches(world,footprint,water,waterToWorld)){
+            ++counters_.hits;return &*value_;
+        }
+        auto next=terrainWaterMask(world,footprint,water,waterToWorld);
+        ++counters_.rebuilds;
+        if(!next){invalidate();++counters_.rejections;return nullptr;}
+        value_=std::move(*next);remember(world,footprint,water,waterToWorld);
+        return &*value_;
+    }
+    void invalidate(){value_.reset();world_=nullptr;}
+    const Counters& counters()const{return counters_;}
+    bool ready()const{return value_.has_value();}
+};
+}
