@@ -23,14 +23,15 @@ public:
     LocalWater water{1.5,{-9,-15,-15}};
     WaterFlow flow;
     Swim3D human;
-    PointTail animal{ReefFish,{0,-1.3,-6}};
+    PointTail animal{ReefFish,{0,-1.3,-6.6}};
     PilotedSub hull;
     OceanClock clock;
     LivingWaterReport last{};
     unsigned rejected{};
     explicit LivingWaterScene(const WaterArea& a):area(a){
         human.rigid.body.position={-2.5,-1.1,-5};
-        hull.rigid.body.position={2,-2,-8};
+        // Receiver behind the tail, not ahead of the direction of deposited momentum.
+        hull.rigid.body.position={0,-1.4,-4};
     }
     Vec momentum()const{
         return water.momentum()+human.rigid.body.momentum()+animal.rigid.body.momentum()+hull.rigid.body.momentum();

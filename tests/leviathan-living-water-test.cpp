@@ -27,7 +27,7 @@ static void same(const LivingWaterScene& a,const LivingWaterScene& b){
 static LivingWaterScene replay(const WaterArea& area,int hz,bool powered,bool pilot=false){
     LivingWaterScene s(area);
     const auto initial=s.momentum();double humanWork=0,animalWork=0,pilotWork=0,peak=0,div=0;
-    for(int i=0;i<hz;++i){
+    for(int i=0;i<2*hz;++i){
         auto ns=std::int64_t(i+1)*1000000000/hz-std::int64_t(i)*1000000000/hz;
         auto r=s.advance(std::chrono::nanoseconds(ns),[&](auto){return command(powered,pilot);});
         assert(!r.rejected&&!r.discarded);
@@ -36,7 +36,7 @@ static LivingWaterScene replay(const WaterArea& area,int hz,bool powered,bool pi
         pilotWork=std::max(pilotWork,s.last.pilotWork);div=std::max(div,s.last.divergence);
         auto p=s.momentum()-initial;peak=std::max(peak,std::hypot(p.x,p.z));
     }
-    assert(s.clock.ticks()==120&&s.clock.fractionUnits()==0&&s.rejected==0);
+    assert(s.clock.ticks()==240&&s.clock.fractionUnits()==0&&s.rejected==0);
     assert(div<=1e-8&&peak<1e-6);
     if(powered)assert(humanWork>0&&animalWork>0);
     if(pilot)assert(pilotWork>0);
@@ -48,10 +48,12 @@ static LivingWaterScene replay(const WaterArea& area,int hz,bool powered,bool pi
     return s;
 }
 int main(){
+    std::cout<<std::unitbuf;
     scalevr::LabWorld world(true);WaterArea area(world);
     const auto idle=replay(area,72,false),active=replay(area,72,true);
     const auto b=replay(area,90,true),c=replay(area,120,true);
     same(active,b);same(active,c);
+    std::cout<<"PASSIVE_DELTA m/s="<<length(active.hull.rigid.body.velocity-idle.hull.rigid.body.velocity)<<"\n";
     assert(length(active.hull.rigid.body.velocity-idle.hull.rigid.body.velocity)>1e-9);
     assert(length(active.human.rigid.body.velocity-idle.human.rigid.body.velocity)>1e-4);
     const auto piloted=replay(area,72,true,true);
