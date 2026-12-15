@@ -97,8 +97,26 @@ int main(){
     const auto ticks=a.scene.clock.ticks();
     const auto saved=a.scene.water.velocity;
     world.resources=100;
-    bool edited=false;for(int i=0;i<4;++i)edited=world.edit({0,0,-6},1,{18,0,18})||edited;
+    const Vec fieldCenter{a.scene.water.origin.x+LocalWater::Side*a.scene.water.cellSize*.5,
+        0.,a.scene.water.origin.z+LocalWater::Side*a.scene.water.cellSize*.5};
+    const int cx=int(std::lround(fieldCenter.x))+TerrainRadius;
+    const int cz=int(std::lround(fieldCenter.z))+TerrainRadius;
+    bool edited=false;
+    for(int dz=-2;dz<=2&&!edited;++dz)for(int dx=-2;dx<=2&&!edited;++dx){
+        const int x=cx+dx,z=cz+dz;
+        if(x<=1||z<=1||x>=GridSide-1||z>=GridSide-1)continue;
+        bool open=true;
+        for(int by=-1;by<=0;++by)for(int bx=-1;bx<=0;++bx)
+            if(world.blocks[(z+by)*GridStride+x+bx])open=false;
+        if(!open)continue;
+        const Vec p{double(x-TerrainRadius),0.,double(z-TerrainRadius)};
+        bool all=true;
+        for(int n=0;n<8;++n)all=world.edit(p,1,{18,0,18})&&all;
+        edited=all;
+    }
     check(edited,"geometry invalidation fixture edit");
+    const auto changed=terrainWaterMask(world,a.scene.footprint,a.scene.water,a.scene.worldOffset());
+    check(changed&&changed->solid!=a.scene.domain.excluded(),"fixture did not change admitted water mask");
     const auto reject=advanceCanonicalReefAutonomy(a.scene,world,a.autonomy,a.goal,
         std::chrono::nanoseconds(8333334),Reef,256,.05);
     check(reject.rejected&&reject.stepped==0&&a.scene.clock.ticks()==ticks&&
