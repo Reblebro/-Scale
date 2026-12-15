@@ -2,6 +2,7 @@
 #include "vr-water-cells.hpp"
 #include "leviathan-terrain-water-mask.hpp"
 #include "leviathan-stationary-water.hpp"
+#include "leviathan-terrain-water-mask-cache.hpp"
 
 namespace leviathan {
 // Transaction adapter over W03 geometry and W10 stationary field advance.
@@ -31,10 +32,10 @@ private:
     bool ready_{};
     TerrainWaterMask admitted_{};
     scalevr::WetFootprint footprint_{};
-    // World mutation epochs let a fixed domain avoid rebuilding its full
-    // terrain mask every 120Hz tick. Any authoritative edit/load forces a
-    // fresh mask comparison before the next field commit.
-    mutable std::uint64_t saveGeneration_{},loadGeneration_{};
+    // W03 caches geometry only. Every call validates world identity,
+    // save/load/page epochs, footprint and the complete water lattice key.
+    // Velocity and pressure state remain owned by the existing field.
+    mutable TerrainWaterMaskCache maskCache_;
     SolidWater pressure_;
     static bool shell(int i){
         const int x=i%S,y=i/S%S,z=i/(S*S);
@@ -48,6 +49,12 @@ private:
 public:
     bool ready()const{return ready_;}
     const Mask& excluded()const{return admitted_.solid;}
+    const TerrainWaterMaskCache::Counters& maskCacheCounters()const{return maskCache_.counters();}
+    bool geometryCurrent(const scalevr::LabWorld& world,const LocalWater& water)const{
+        if(!ready_||!WaterFlow::valid(water))return false;
+        const auto* mask=maskCache_.get(world,footprint_,water,admitted_.waterToWorld);
+        return mask&&terrainMaskUnchanged(admitted_,*mask);
+    }
     MaskedTransport::Account account(const LocalWater& w)const{
         return MaskedTransport::account(w,admitted_.solid,{});
     }
