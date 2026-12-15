@@ -38,7 +38,15 @@ static void analytic(){
     assert(!wetClearance(fixture,region,{{0,0,0},{1,std::numeric_limits<double>::infinity(),1}}).valid);
     const auto surface=wetClearance(fixture,region,{{0,1,0},{1,2,1}});
     assert(surface.valid&&!surface.belowSurface);
-    std::cout<<"PASS analytic diagonal maximum, bed/surface/footprint distinction, actual block edit and reload\n";
+    const Box offsets{{-.2,-.2,-.2},{.2,.2,.2}};
+    const auto band=wetPlacementBand(fixture,region,{5.5,0,.5},offsets,.05);
+    assert(band.valid&&band.available&&std::abs(band.minY+1.1)<1e-12&&std::abs(band.maxY-1.75)<1e-12);
+    const double mid=(band.minY+band.maxY)*.5;
+    assert(wetClearance(fixture,region,{offsets.lo+Vec{5.5,mid,.5},offsets.hi+Vec{5.5,mid,.5}}).clear());
+    assert(!wetPlacementBand(fixture,region,{9.9,0,.5},offsets,.05).valid);
+    const auto impossible=wetPlacementBand(fixture,region,{0,0,0},{{-.2,-3,-.2},{.2,3,.2}});
+    assert(impossible.valid&&!impossible.available);
+    std::cout<<"PASS analytic diagonal maximum, bed/surface/footprint distinction, actual block edit and reload, placement interval\n";
 }
 static LivingWaterInputs commands(){
     LivingWaterInputs c;
@@ -63,6 +71,30 @@ static void boundary(){
         for(int i=0;i<3;++i){box.lo[i]=std::min(a[i],b[i])-r;box.hi[i]=std::max(a[i],b[i])+r;}
         return box;
     };
+    // Initial candidate poses: use the existing human contact proxy,
+    // the conservative fish sphere, and the upright hull box. No pose edits.
+    const auto placement=[&](const char* name,Vec local,Box offsets){
+        const Vec center=area.world(local);
+        const auto ground=world.height(center);assert(ground);
+        const auto q=wetClearance(world,authorized,{center+offsets.lo,center+offsets.hi});
+        const auto band=wetPlacementBand(world,authorized,center,offsets);
+        if(band.available){
+            const Vec mid{center.x,(band.minY+band.maxY)*.5,center.z};
+            assert(wetClearance(world,authorized,{mid+offsets.lo,mid+offsets.hi}).clear());
+        }
+        std::cout<<std::setprecision(12)<<"PLACEMENT "<<name<<" center_bed_clearance_m="<<center.y-*ground
+            <<" envelope_bed_clearance_m="<<q.bedClearance<<" inside_footprint="<<q.insideFootprint
+            <<" band_valid="<<band.valid<<" band_available="<<band.available
+            <<" min_center_world_y="<<band.minY<<" max_center_world_y="<<band.maxY<<" current_world_y="<<center.y<<"\n";
+    };
+    const auto reportScene=[&](const char* human,const char* fish,const char* hull,const LivingWaterScene& candidate){
+        const double r=envelope(candidate.animal);
+        placement(human,candidate.human.rigid.body.position,{SwimLower,SwimUpper});
+        placement(fish,candidate.animal.rigid.body.position,{{-r,-r,-r},{r,r,r}});
+        placement(hull,candidate.hull.rigid.body.position,{candidate.hull.halfExtent*(-1.),candidate.hull.halfExtent});
+    };
+    reportScene("legacy_human","legacy_fish","legacy_hull",scene);
+    reportScene("current_human","current_fish","current_hull",LivingWaterScene(area));
     unsigned firstBed=960,firstFootprint=960,firstSurface=960;
     const auto saved=world.encode();
     for(unsigned tick=0;tick<960;++tick){
@@ -95,6 +127,8 @@ static void boundary(){
             const WaterInterestBounds interest{box.lo-offset,box.hi-offset};
             const auto plan=planWaterInterest(scene.water,std::span<const WaterInterestBounds>(&interest,1));
             assert(world.encode()==saved);
+            const auto center=area.world(proposed);const auto ground=world.height(center);assert(ground);
+            std::cout<<std::setprecision(12)<<"BOUNDARY_CENTER bed_clearance_m="<<center.y-*ground<<"\n";
             std::cout<<std::setprecision(12)<<"PASS exact existing boundary refusal tick="<<tick<<" proposed_x="<<proposed.x
                 <<" proposed_z="<<proposed.z<<" proposed_local_y="<<proposed.y<<" surface_world_m="<<area.surface
                 <<" conservative_radius_m="<<envelope(before.animal)<<" bed_clearance_m="<<q.bedClearance

@@ -8,7 +8,7 @@ namespace scalevr {
 struct WetFootprint {double minX,maxX,minZ,maxZ,surface;};
 struct WetClearance {
     bool valid{},insideFootprint{},belowSurface{},aboveBed{},clearConstruction{};
-    double bedClearance{},surfaceClearance{};
+    double bedClearance{},surfaceClearance{},highestSolid{};
     unsigned cells{},constructionCandidates{};
     bool clear()const{return valid&&insideFootprint&&belowSurface&&aboveBed&&clearConstruction;}
 };
@@ -32,6 +32,7 @@ inline WetClearance wetClearance(const LabWorld& world,const WetFootprint& wet,c
     out.belowSurface=out.surfaceClearance>0.;
     out.clearConstruction=true;
     double high=-std::numeric_limits<double>::infinity();
+    double constructionHigh=high;
     const int x0=int(std::floor(swept.lo.x))+TerrainRadius,x1=int(std::floor(swept.hi.x))+TerrainRadius;
     const int z0=int(std::floor(swept.lo.z))+TerrainRadius,z1=int(std::floor(swept.hi.z))+TerrainRadius;
     for(int z=z0;z<=z1;++z)for(int x=x0;x<=x1;++x){
@@ -46,14 +47,37 @@ inline WetClearance wetClearance(const LabWorld& world,const WetFootprint& wet,c
         if(!n)continue;
         ++out.constructionCandidates;
         const auto b=world.blockBox(x,z);
-        bool overlap=true;
-        for(int a=0;a<3;++a)overlap=overlap&&swept.lo[a]<=b.hi[a]&&swept.hi[a]>=b.lo[a];
-        if(overlap)out.clearConstruction=false;
+        const bool horizontal=swept.lo.x<=b.hi.x&&swept.hi.x>=b.lo.x&&
+            swept.lo.z<=b.hi.z&&swept.hi.z>=b.lo.z;
+        if(horizontal){
+            constructionHigh=std::max(constructionHigh,b.hi.y);
+            if(swept.lo.y<=b.hi.y&&swept.hi.y>=b.lo.y)out.clearConstruction=false;
+        }
     }
     out.bedClearance=swept.lo.y-high;
+    out.highestSolid=std::max(high,constructionHigh);
     if(!std::isfinite(out.bedClearance)||!std::isfinite(out.surfaceClearance))return {};
     out.aboveBed=out.bedClearance>0.;
     out.valid=true;
     return out;
+}
+// Conservative open interval for the center of a specified local AABB,
+// at fixed horizontal position. All overlapping construction is treated
+// as extending down to the bed. This may reject free space beneath an
+// overhang; it cannot authorize such space or perform a pose correction.
+// margin is a caller-selected clearance requirement in metres, not physics tuning.
+struct WetPlacementBand {bool valid{},available{};double minY{},maxY{};};
+inline WetPlacementBand wetPlacementBand(const LabWorld& world,const WetFootprint& wet,
+        Vec horizontal,Box offsets,double margin=0.){
+    if(!finite(horizontal)||!finite(offsets.lo)||!finite(offsets.hi)||
+       !std::isfinite(margin)||margin<0)return {};
+    for(int i=0;i<3;++i)if(offsets.lo[i]>0||offsets.hi[i]<0)return {};
+    const Box probe{{horizontal.x+offsets.lo.x-margin,0,horizontal.z+offsets.lo.z-margin},
+                    {horizontal.x+offsets.hi.x+margin,0,horizontal.z+offsets.hi.z+margin}};
+    const auto q=wetClearance(world,wet,probe);
+    if(!q.valid||!q.insideFootprint)return {};
+    const double lo=q.highestSolid-offsets.lo.y+margin,hi=wet.surface-offsets.hi.y-margin;
+    if(!std::isfinite(lo)||!std::isfinite(hi))return {};
+    return {true,lo<hi,lo,hi};
 }
 }
