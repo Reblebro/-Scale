@@ -1,7 +1,7 @@
 name: Leviathan W08 native wet-palm coupling
 on:
   push:
-    branches: [leviathan/w8-native-wet-palm]
+    branches: [leviathan/w8-native-wet-palm, leviathan/w9-w8-palm-identity]
 permissions:
   contents: read
 jobs:
