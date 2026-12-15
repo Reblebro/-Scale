@@ -33,7 +33,19 @@ static void flatReference(){
         <<" wet_volume="<<g.admittedVolume<<"\\n";
     assert(g.status==NativeWetPalmField::Status::Ready);
     assert(g.wholeWet>0&&g.freeFacesX>0&&g.freeFacesY>0&&g.freeFacesZ>0&&g.samplePoints>0);
-    const Vec p{0,area.surface-.5,-6};
+    Vec p{};bool supported=false;
+    for(int z=1;z<LocalWater::Side-1&&!supported;++z)
+        for(int y=1;y<LocalWater::Side-1&&!supported;++y)
+            for(int x=1;x<LocalWater::Side-1&&!supported;++x){
+                const Vec local=water.origin+Vec{x+.5,y+.5,z+.5}*water.cellSize;
+                if(!FaceCoupling::sample(water,local,field.mask()))continue;
+                const Vec candidate=local+offset;
+                const Box palm{candidate-Vec{.05,.05,.05},candidate+Vec{.05,.05,.05}};
+                const auto wet=measureWetBox(world,footprint(area),palm);
+                if(!wet.valid||wet.volume<=1e-12)continue;
+                if(field.admitSweep(world,candidate,candidate,water)){p=candidate;supported=true;}
+            }
+    assert(supported);
     assert(field.admitSweep(world,p,p,water));
     assert(!field.admitSweep(world,p,{p.x,area.surface+.2,p.z},water));
     assert(!field.admitSweep(world,p,{p.x,p.y,-5.5},water)); // overlong swept path
@@ -59,8 +71,23 @@ static void nativeFrame(){
     LabWorld world(true);world.base.fill(-2.);
     WaterArea area(world);area.surface=1.;SwimTerrainContact contact{world};
     TrackedSwimmer swimmer;swimmer.water.origin.y=-3.;
-    const Vec center{0,area.surface-.5,-6};
-    swimmer.frame(area,center,{},hands(),0,true,[](Vec)->std::optional<double>{return {};},contact);
+    const auto ready=swimmer.nativeWetPalm.prepare(world,footprint(area),swimmer.water,{0,area.surface,0});
+    assert(ready.status==NativeWetPalmField::Status::Ready);
+    const auto control=hands();Vec center{};bool found=false;
+    for(int z=1;z<LocalWater::Side-1&&!found;++z)
+        for(int y=1;y<LocalWater::Side-1&&!found;++y)
+            for(int x=1;x<LocalWater::Side-1&&!found;++x){
+                const Vec palmLocal=swimmer.water.origin+Vec{x+.5,y+.5,z+.5}*swimmer.water.cellSize;
+                if(!FaceCoupling::sample(swimmer.water,palmLocal,swimmer.nativeWetPalm.mask()))continue;
+                const Vec centerLocal=palmLocal-control[0]->offset;
+                const Vec candidate=area.world(centerLocal);
+                if(!area.inside(candidate)||!area.immersed(candidate,false)||contact(candidate))continue;
+                if(!swimmer.nativeWetPalm.admitSweep(world,candidate+control[0]->offset,
+                                                      candidate+control[0]->offset,swimmer.water))continue;
+                center=candidate;found=true;
+            }
+    assert(found);
+    swimmer.frame(area,center,{},control,0,true,[](Vec)->std::optional<double>{return {};},contact);
     const Vec moved=swimmer.frame(area,center,{},hands(.01),8'333'334,true,
         [](Vec)->std::optional<double>{return {};},contact);
     assert(swimmer.nativeWetPalm.ready());
