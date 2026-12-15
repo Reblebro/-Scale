@@ -89,7 +89,7 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
     if(!cells.valid)return out;
     out.fieldOrigin=water.origin;out.waterToWorld=worldOffset;out.cellSize=h;out.density=rho;
     out.footprint=wet;out.pageGeneration=world.pageGeneration;out.loadGeneration=world.loadGeneration;
-    for(int i=0;i<N;++i){
+    for(int i=0;i<CutFaceGeometry::N;++i){
         const double v=cells.cells[i].volume;
         if(!std::isfinite(v)||v<0.||v>h3*(1.+1e-10))return {};
         out.cellVolume[i]=std::clamp(v,0.,h3);
