@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water, leviathan/w04-native-quest-autonomy]
+    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water, leviathan/w04-native-quest-autonomy, physics/nexus-native-human-fish-convergence]
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,6 +34,31 @@ jobs:
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-quest-swim-test.cpp -o /tmp/leviathan-quest-swim && /tmp/leviathan-quest-swim
       - name: Tracked swimming sanitizer
         run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-quest-swim-test.cpp -o /tmp/leviathan-quest-swim-san && /tmp/leviathan-quest-swim-san
+      - name: Fail-closed native human COM face-support transaction
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-human-support-test.cpp -o /tmp/native-human-support
+          /tmp/native-human-support
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-human-support-test.cpp -o /tmp/native-human-support-san
+          /tmp/native-human-support-san
+      - name: Exact swept palm geometry and production native admission
+        run: |
+          set -euo pipefail
+          for t in leviathan-palm-wet-admission-test leviathan-native-palm-integration-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t
+            /tmp/$t
+          done
+          for t in leviathan-palm-wet-admission-test leviathan-native-palm-integration-test; do
+            c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/$t.cpp -o /tmp/$t-san
+            /tmp/$t-san
+          done
+      - name: Exact cut-cell volume inventory on native Quest lattice
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-cut-cell-volume-test.cpp -o /tmp/native-cut-volume
+          /usr/bin/time -f 'native_cut_volume_peak_rss_kib=%M elapsed_s=%e' /tmp/native-cut-volume
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-cut-cell-volume-test.cpp -o /tmp/native-cut-volume-san
+          /tmp/native-cut-volume-san
       - name: Combined native terrain and water admission
         run: |
           set -euo pipefail
@@ -95,6 +120,8 @@ jobs:
               assert b'async=%u stale=%u urgent=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'async stream metrics were not packaged'
               assert b'VR_VISIBILITY occluded=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'visibility policy was not packaged'
               assert b'VR_SWIM wet=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'tracked swim was not packaged'
+              assert b'VR_SWIM face_support rejects=%u missing_com=%u first=(%.3f,%.3f,%.3f)' in z.read('lib/arm64-v8a/libscale_quest.so'), 'native human support gate diagnostics missing'
+              assert b'VR_SWIM palm_wet admitted=%u geometry_blocked=%u dry=%u stencil_rejected=%u stale_mask=%u invalid=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'native swept palm admission diagnostics missing'
               assert b'immersion=%.3f contacts=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'swim contact metrics not packaged'
               assert b'VR_SWIM pool, John proxy and autonomous reef creature meshes ready' in z.read('lib/arm64-v8a/libscale_quest.so'), 'water and player mesh were not packaged'
               assert b'VR_AUTONOMY ticks=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'autonomous reef creature was not packaged'
@@ -127,6 +154,13 @@ jobs:
             /tmp/$t
           done
           /tmp/leviathan-sentinel-oracle --strict-pressure-cap
+      - name: Exact stationary pressure topology and native-mask performance
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Itests/fixtures tests/leviathan-stationary-pressure-performance-test.cpp -o /tmp/stationary-pressure-performance
+          /usr/bin/time -f 'stationary_pressure_peak_rss_kib=%M elapsed_s=%e' /tmp/stationary-pressure-performance
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc -Itests/fixtures tests/leviathan-stationary-pressure-performance-test.cpp -o /tmp/stationary-pressure-performance-san
+          /tmp/stationary-pressure-performance-san
       - name: Structural, autonomous creature, collision and patch transfer
         run: |
           set -euo pipefail
