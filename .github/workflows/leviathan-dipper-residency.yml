@@ -5,6 +5,20 @@ on:
     paths:
       - 'src/leviathan-water-residency.hpp'
       - 'tests/leviathan-water-residency-test.cpp'
+      - 'src/leviathan-water-history.hpp'
+      - 'tests/leviathan-water-history-test.cpp'
+      - 'src/leviathan-water-seam.hpp'
+      - 'tests/leviathan-water-seam-test.cpp'
+      - 'src/leviathan-surface-shear.hpp'
+      - 'tests/leviathan-surface-shear-test.cpp'
+      - 'src/leviathan-water-properties.hpp'
+      - 'tests/leviathan-water-properties-test.cpp'
+      - 'src/leviathan-skin-friction.hpp'
+      - 'tests/leviathan-skin-friction-test.cpp'
+      - 'src/leviathan-normal-panels.hpp'
+      - 'tests/leviathan-normal-panels-test.cpp'
+      - 'src/leviathan-hydrostatic-mesh.hpp'
+      - 'tests/leviathan-hydrostatic-mesh-test.cpp'
       - '.github/workflows/leviathan-dipper-residency.yml'
   workflow_dispatch:
 permissions:
@@ -21,3 +35,31 @@ jobs:
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-water-residency-test.cpp -o /tmp/leviathan-water-residency && /tmp/leviathan-water-residency
       - name: Actual LocalWater sanitizer
         run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-water-residency-test.cpp -o /tmp/leviathan-water-residency-san && /tmp/leviathan-water-residency-san
+      - name: Dormant water ownership regression
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-water-history-test.cpp -o /tmp/leviathan-water-history && /tmp/leviathan-water-history
+      - name: Dormant water ownership sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-water-history-test.cpp -o /tmp/leviathan-water-history-san && /tmp/leviathan-water-history-san
+      - name: Adjacent water seam regression
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-water-seam-test.cpp -o /tmp/leviathan-water-seam && /tmp/leviathan-water-seam
+      - name: Adjacent water seam sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-water-seam-test.cpp -o /tmp/leviathan-water-seam-san && /tmp/leviathan-water-seam-san
+      - name: Surface shear regression
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-surface-shear-test.cpp -o /tmp/leviathan-surface-shear && /tmp/leviathan-surface-shear
+      - name: Surface shear sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-surface-shear-test.cpp -o /tmp/leviathan-surface-shear-san && /tmp/leviathan-surface-shear-san
+      - name: Published water property regression
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-water-properties-test.cpp -o /tmp/leviathan-water-properties && /tmp/leviathan-water-properties
+      - name: Published water property sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-water-properties-test.cpp -o /tmp/leviathan-water-properties-san && /tmp/leviathan-water-properties-san
+      - name: Reynolds skin friction regression
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-skin-friction-test.cpp -o /tmp/leviathan-skin-friction && /tmp/leviathan-skin-friction
+      - name: Reynolds skin friction sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-skin-friction-test.cpp -o /tmp/leviathan-skin-friction-san && /tmp/leviathan-skin-friction-san
+      - name: Directional normal panel regression
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-normal-panels-test.cpp -o /tmp/leviathan-normal-panels && /tmp/leviathan-normal-panels
+      - name: Directional normal panel sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-normal-panels-test.cpp -o /tmp/leviathan-normal-panels-san && /tmp/leviathan-normal-panels-san
+      - name: Hydrostatic mesh regression
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-hydrostatic-mesh-test.cpp -o /tmp/leviathan-hydrostatic-mesh && /tmp/leviathan-hydrostatic-mesh
+      - name: Hydrostatic mesh sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-hydrostatic-mesh-test.cpp -o /tmp/leviathan-hydrostatic-mesh-san && /tmp/leviathan-hydrostatic-mesh-san
