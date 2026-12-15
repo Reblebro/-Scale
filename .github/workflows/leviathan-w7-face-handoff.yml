@@ -1,0 +1,24 @@
+name: Leviathan W7 face-field residency handoff
+on:
+  push:
+    branches: [leviathan/w7-face-handoff]
+permissions:
+  contents: read
+jobs:
+  handoff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native face-field transfer and inherited periodic
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-face-handoff-test.cpp -o /tmp/handoff
+          /usr/bin/time -f 'whole_process_peak_rss_kib=%M' /tmp/handoff
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-bounded-water-test.cpp -o /tmp/periodic
+          /tmp/periodic
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-face-handoff-test.cpp -o /tmp/handoff-san
+          /tmp/handoff-san
