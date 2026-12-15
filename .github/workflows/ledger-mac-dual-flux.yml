@@ -1,0 +1,25 @@
+name: Ledger MAC dual-flux compatibility
+on:
+  push:
+    branches: [ledger/mac-dual-divergence-witness]
+  pull_request:
+    branches: [continuum/cut-cell-dual-transport]
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Optimized MAC-to-dual-flux conservation witness
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-ledger-mac-dual-flux-test.cpp -o /tmp/ledger-mac-dual-flux
+          /tmp/ledger-mac-dual-flux
+      - name: Address, undefined behavior and float conversion sanitizers
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-ledger-mac-dual-flux-test.cpp -o /tmp/ledger-mac-dual-flux-san
+          /tmp/ledger-mac-dual-flux-san
