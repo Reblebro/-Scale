@@ -215,8 +215,10 @@ struct TrackedSwimmer {
     // whose free face DOFs are admitted by actual canonical terrain.
     CanonicalWetDomain sharedDomain;
     bool sharedTerrainRequired{},sharedTerrainReady{},sharedTerrainInvalid{};
-    unsigned sharedAdmittedCells{},sharedDomainTicks{};
-    double sharedDomainMilliseconds{};
+    unsigned sharedAdmittedCells{},sharedDomainTicks{},sharedUnsupportedPalmSamples{},sharedUnsupportedBodySamples{};
+    double sharedDomainMilliseconds{},sharedTotalWork{},sharedDissipation{},sharedMomentumResidual{},sharedLedgerResidual{};
+    Vec sharedInitialMomentum{},sharedAnchorReaction{},sharedHydrostaticImpulse{},sharedContactImpulse{},
+        sharedTrackingImpulse{},sharedExternalAngularImpulse{};
     bool wet=false;
     std::optional<std::int64_t> lastTime;
     TrackedPalms previous{};
@@ -241,12 +243,31 @@ struct TrackedSwimmer {
             sharedTerrainInvalid=true;return false;
         }
         water=std::move(candidate);sharedDomain=std::move(domain);
+        sharedInitialMomentum=sharedDomain.account(water).momentum+swimmer.rigid.body.momentum();
+        sharedAnchorReaction=sharedHydrostaticImpulse=sharedContactImpulse=sharedTrackingImpulse=sharedExternalAngularImpulse={};
+        sharedTotalWork=sharedDissipation=sharedMomentumResidual=sharedLedgerResidual=0.;
+        sharedUnsupportedPalmSamples=sharedUnsupportedBodySamples=0;
         sharedAdmittedCells=admission.admitted;sharedTerrainReady=true;return true;
     }
+    void updateSharedLedger(){
+        if(!sharedTerrainReady)return;
+        const auto account=sharedDomain.account(water);
+        const Vec actual=account.momentum+swimmer.rigid.body.momentum()+sharedAnchorReaction;
+        const Vec expected=sharedInitialMomentum+sharedHydrostaticImpulse+sharedContactImpulse+sharedTrackingImpulse;
+        sharedLedgerResidual=length(actual-expected);
+    }
     void clearSamples(){lastTime.reset();previous={};clock.discardFraction();pendingSweep={};work=0;}
-    // Tracking interruptions freeze inertial movement deliberately. Never
-    // interpret a reappearing hand or a skipped frame as a stroke.
-    void suspend(){clearSamples();swimmer.rigid.body.velocity={};swimmer.rigid.angularMomentum={};}
+    // Tracking interruptions freeze inertial movement deliberately. Record
+    // the exact external impulse instead of silently deleting body momentum.
+    void suspend(){
+        clearSamples();
+        if(sharedTerrainReady){
+            sharedTrackingImpulse+=swimmer.rigid.body.momentum()*-1.;
+            sharedExternalAngularImpulse+=swimmer.rigid.angularMomentum*-1.;
+        }
+        swimmer.rigid.body.velocity={};swimmer.rigid.angularMomentum={};
+        updateSharedLedger();
+    }
     void leave(){suspend();wet=false;}
     bool syncRegion(const WaterArea& area,Vec center,Orientation yaw,bool enabled,const scalevr::LabWorld* terrain=nullptr){
         bool next=enabled&&area.immersed(center,wet)&&(!terrain||canonicalWaterColumn(*terrain,center,area.surface));
@@ -282,8 +303,8 @@ struct TrackedSwimmer {
             if(q.status==CanonicalWetDomain::Status::GeometryChanged){sharedTerrainInvalid=true;return false;}
             if(q.status!=CanonicalWetDomain::Status::Accepted||q.advancedSeconds!=Step)return false;
             const auto after=sharedDomain.account(field);
-            const Vec residual=after.momentum+trial.rigid.body.momentum()-p0-
-                               q.wallImpulse-loads.hydrostaticImpulse;
+            const Vec anchor=q.wallImpulse*(-1.);
+            const Vec residual=after.momentum+trial.rigid.body.momentum()+anchor-p0-loads.hydrostaticImpulse;
             const double momentumScale=std::sqrt(2.*std::max(0.,e0))*
                                        std::sqrt(before.mass+trial.rigid.body.mass);
             const double e1=after.energy+trial.rigid.energy();
@@ -292,8 +313,14 @@ struct TrackedSwimmer {
                length(residual)>1e-9*std::max(1.,momentumScale)||
                !std::isfinite(e1)||e1>energyLimit)return false;
             swimmer=trial;water=field;work=loads.work;wetFraction=loads.wetFraction;
+            sharedAnchorReaction+=anchor;sharedHydrostaticImpulse+=loads.hydrostaticImpulse;
+            sharedExternalAngularImpulse+=loads.hydrostaticTorqueImpulse;
+            sharedTotalWork+=loads.work;sharedDissipation+=loads.dissipated;
+            sharedUnsupportedPalmSamples+=loads.unsupportedPalm;
+            sharedUnsupportedBodySamples+=loads.unsupportedBody;
+            sharedMomentumResidual=std::max(sharedMomentumResidual,length(residual));
             ticks=static_cast<unsigned>(clock.ticks()+1);++terrainTicks;++sharedDomainTicks;
-            fit(hands);return true;
+            updateSharedLedger();fit(hands);return true;
         }
         // Original reduced-order sandbox path remains available to non-Quest
         // callers; the native app explicitly requires the shared terrain field.
@@ -367,6 +394,7 @@ struct TrackedSwimmer {
             const Vec before=b.body.position;
             if(!tick(area,sample,sweep,terrain))return OceanClock::TickDecision::Reject;
             const Vec desired=b.body.position;
+            const Vec velocityBeforeContact=b.body.velocity;
             b.body.position=area.local(clipSwimMotion(area.world(before),area.world(desired),b.body.velocity,blocked));
             if(length(b.body.position-desired)>1e-7)++contacts;
             // Physical crouching is not an artificial downward movement. If
@@ -395,11 +423,21 @@ struct TrackedSwimmer {
                 }
             }
             }
+            if(sharedTerrainReady){
+                sharedContactImpulse+=(b.body.velocity-velocityBeforeContact)*b.body.mass;
+                updateSharedLedger();
+            }
             ++count;
             const Vec endpointWorld=area.world(b.body.position);
             return area.immersed(endpointWorld,true)&&(!terrain||canonicalWaterColumn(*terrain,endpointWorld,area.surface))?
                 OceanClock::TickDecision::Commit:OceanClock::TickDecision::CommitStop;
         });
+        // Geometry invalidation happens inside the accepted-tick callback.
+        // Fail closed immediately, clearing the time sample so a stale
+        // controller interval cannot be replayed after the mask is rebuilt.
+        if(sharedTerrainRequired&&sharedTerrainInvalid){
+            ++dropped;suspend();return {};
+        }
         // The accepted interval is at most 50ms, hence at most six ticks.
         // A callback may stop at water exit; never retain dropped whole ticks.
         if(timing.rejected){++dropped;clock.discardFraction();pendingSweep={};}
