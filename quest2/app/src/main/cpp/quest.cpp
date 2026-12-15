@@ -120,10 +120,6 @@ struct Lab {
             log("VR_SWIM shared canonical terrain-water field ready");
         else
             log("VR_SWIM shared terrain-water admission failed; swimming remains fail-closed");
-        if(swim.enableSharedTerrainWater(world,pool))
-            log("VR_SWIM shared canonical terrain-water field ready");
-        else
-            log("VR_SWIM shared terrain-water admission failed; swimming remains fail-closed");
         auto source=leviathan::johnProxy();
         std::array<std::vector<scalevr::TerrainVertex>,16> parts;
         for(auto index:source.indices){auto p=source.vertices[index];float shade=float(.60+.40*std::max(0.,p.normal.y));
