@@ -328,7 +328,7 @@ static void seededDualBoundaryPatches(){
     const Box block=world.blockBox(blockX+TerrainRadius,blockZ+TerrainRadius);
     assert(block.hi.y<surface); // submerged construction occluder
     LocalWater water(.75,{-4.5,-5.25,-10.5});
-    const Vec offset{0.,surface,0.};
+    const Vec offset{.25,surface,-.25}; // all three world axes are transformed
     const auto geometry=measureCutFaceGeometry(world,wet,water,offset);
     assert(geometry.valid&&geometry.matches(world,wet,water,offset));
     assert(geometry.partialCells>0&&geometry.freeSurfaceCells>0);
