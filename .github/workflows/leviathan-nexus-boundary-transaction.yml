@@ -1,0 +1,29 @@
+name: Nexus atomic boundary preparation
+on:
+  push:
+    branches: [physics/nexus-boundary-transaction]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Joint boundary trial under original clock
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-boundary-transaction-test.cpp -o /tmp/boundary
+          /tmp/boundary
+      - name: ASan UBSan and float conversion
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-boundary-transaction-test.cpp -o /tmp/boundary-san
+          /tmp/boundary-san
+      - name: Preserve separate transfer and entity references
+        run: |
+          set -euo pipefail
+          for t in leviathan-face-handoff-test vr-entity-residency-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror "tests/$t.cpp" -o "/tmp/$t"
+            "/tmp/$t"
+          done
