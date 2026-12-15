@@ -52,9 +52,11 @@ struct TrackedSwimmer {
     std::optional<std::int64_t> lastTime;
     TrackedPalms previous{};
     double accumulator{};
+    // Capped measured displacement not yet consumed by a fixed tick.
+    std::array<Vec,2> pendingSweep{};
     unsigned ticks{},dropped{},contacts{};
     double work{},wetFraction{};
-    void clearSamples(){lastTime.reset();previous={};accumulator=0;work=0;}
+    void clearSamples(){lastTime.reset();previous={};accumulator=0;pendingSweep={};work=0;}
     // Tracking interruptions freeze inertial movement deliberately. Never
     // interpret a reappearing hand or a skipped frame as a stroke.
     void suspend(){clearSamples();swimmer.rigid.body.velocity={};swimmer.rigid.angularMomentum={};}
@@ -134,7 +136,7 @@ struct TrackedSwimmer {
             if(!finite(speed[i])||length(speed[i])>6.){++dropped;suspend();previous=hands;lastTime=time;fit(hands);return {};}
             speed[i]=capped(speed[i],3.5);
         }
-        double next=Step-accumulator;unsigned count=0;
+        double next=Step-accumulator,elapsed=0;unsigned count=0;
         while(next<=dt+1e-10&&count<6){
             const double f=std::clamp(next/dt,0.,1.);
             TrackedPalms sample;
@@ -143,8 +145,19 @@ struct TrackedSwimmer {
                 if(length(normal)<.5)normal=c.normal;
                 sample[i]=TrackedPalm{a.offset*(1-f)+c.offset*f,normal,a.trackingPosition*(1-f)+c.trackingPosition*f};
             }
+            // A tick may span several presentation samples. Consume the
+            // measured displacement over its whole interval, not just the
+            // velocity of the frame in which its endpoint occurs. This is a
+            // tick-mean kinematic approximation, not sub-tick fluid solving.
+            const double part=std::clamp(next-elapsed,0.,dt-elapsed);
+            std::array<Vec,2> sweep{};
+            for(size_t i=0;i<2;++i){
+                pendingSweep[i]+=speed[i]*part;
+                sweep[i]=pendingSweep[i]/Step;
+            }
+            elapsed+=part;pendingSweep={};
             const Vec before=b.body.position;
-            tick(area,sample,speed);
+            tick(area,sample,sweep);
             const Vec desired=b.body.position;
             b.body.position=area.local(clipSwimMotion(area.world(before),area.world(desired),b.body.velocity,blocked));
             if(length(b.body.position-desired)>1e-7)++contacts;
@@ -166,6 +179,9 @@ struct TrackedSwimmer {
             next+=Step;++count;
             if(!area.immersed(area.world(b.body.position),true))break;
         }
+        // Retain the unconsumed fraction across display frames. leave(),
+        // suspend() and every invalid-sample path clear it with the clock.
+        for(size_t i=0;i<2;++i)pendingSweep[i]+=speed[i]*(dt-elapsed);
         accumulator=std::clamp(accumulator+dt-count*Step,0.,Step);
         previous=hands;lastTime=time;
         Vec delta=area.world(b.body.position)-center;
