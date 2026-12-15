@@ -56,11 +56,30 @@ int main(){
     const auto acceptedBody=actual.swimmer.rigid;
     const auto acceptedField=actual.water;
     const auto acceptedTicks=actual.sharedDomainTicks;
-    const int remote=(TerrainRadius-6)*GridSide+(TerrainRadius+2);
+    // Pick a distant, currently admitted water cell whose 0.3m volume
+    // actually intersects a future 1m construction block. A remote terrain
+    // edit outside the active fluid mask would not be a valid stale-mask test.
+    int remote=-1;double farthest=-1.;
+    const auto& solid=actual.sharedDomain.excluded();
+    for(int i=0;i<LocalWater::Count;++i)if(!solid[i]){
+        const int x=i%LocalWater::Side,y=i/LocalWater::Side%LocalWater::Side,z=i/(LocalWater::Side*LocalWater::Side);
+        const Vec lo=actual.water.origin+actual.sharedWorldOffset+Vec{x*h,y*h,z*h};
+        const Vec hi=lo+Vec{h,h,h};
+        const Vec c=(lo+hi)*.5;
+        const int tx=int(std::floor(c.x))+TerrainRadius,tz=int(std::floor(c.z))+TerrainRadius;
+        if(tx<1||tz<1||tx>=GridSide-1||tz>=GridSide-1)continue;
+        const double tileX=tx-TerrainRadius,tileZ=tz-TerrainRadius;
+        if(c.x<tileX+.1||c.x>tileX+.9||c.z<tileZ+.1||c.z>tileZ+.9)continue;
+        const double bed=world.roof(tx,tz).high();
+        if(hi.y<=bed||lo.y>=bed+.65)continue;
+        const double distance=length(c-area.world(center));
+        if(distance>farthest){farthest=distance;remote=tz*GridSide+tx;}
+    }
+    assert(remote>=0&&farthest>2.);
     assert(world.build(remote,1,{10,0,10}));
     const bool staleAccepted=actual.tick(area,hands,sweep,&world);
     std::cout<<"STALE_DIAG accepted="<<staleAccepted<<" invalid="<<actual.sharedTerrainInvalid<<" stale="<<actual.sharedPalmGeometryChanged<<" stencil="<<actual.sharedPalmStencilRejects<<" geometry="<<actual.sharedPalmGeometryBlocked<<" invalid_palm="<<actual.sharedPalmInvalidRejects<<" cache_rebuilds="<<actual.sharedMaskCache.counters().rebuilds<<" cache_rejects="<<actual.sharedMaskCache.counters().rejections<<"\\n";
-    assert(!staleAccepted&&actual.sharedTerrainInvalid);
+    assert(!staleAccepted&&actual.sharedTerrainInvalid&&actual.sharedPalmGeometryChanged==1);
     assert(actual.sharedDomainTicks==acceptedTicks&&sameBody(actual.swimmer.rigid,acceptedBody));
     assert(actual.water.velocity==acceptedField.velocity);
     std::cout<<"PASS production swept palm admission: clear hand propels, solid-occluded hand contributes zero, tracked pose retained, stale terrain mask rejects atomically\n";
