@@ -365,6 +365,36 @@ static void positiveSubToleranceDualVolume(){
         <<geometry.dualVolume[0][id]<<" machine_bound_m3="<<machineVolumeBound
         <<" face_open="<<(geometry.faceOpen(0,id)?1:0)<<" retained=1"<<std::endl;
 }
+static void machineScaleSliverNormalizes(){
+    std::cout<<"MACHINE_SCALE_SLAB"<<std::endl;
+    LabWorld world(true);world.base.fill(-1.);
+    constexpr double plane=1.0;
+    const double surface=std::nextafter(plane,2.0);
+    const WetFootprint wet{-4,4,-10,-2,surface};
+    LocalWater water(.25,{-3.,-1.,-9.});
+    const Vec offset{0.,1.,0.};
+    const double h=water.cellSize;
+    const double lower=waterLatticeCoordinate(water.origin.y,offset.y,4.,h);
+    const double thickness=surface-lower;
+    const double machineVolumeBound=64.*std::numeric_limits<double>::epsilon()*h*h*h;
+    assert(lower==plane&&thickness>0.);
+    const int id=LocalWater::index(4,4,4);
+    const Vec cellLo=waterLatticePoint(water.origin,offset,4.,4.,4.,h);
+    const Vec cellHi=waterLatticePoint(water.origin,offset,5.,5.,5.,h);
+    const auto cell=measureWetBox(world,wet,{cellLo,cellHi},false,true,false,false);
+    assert(cell.valid&&cell.volume>0.&&cell.volume<machineVolumeBound);
+    const auto geometry=measureCutFaceGeometry(world,wet,water,offset);
+    assert(geometry.valid&&geometry.matches(world,wet,water,offset));
+    assert(geometry.dualVolume[0][id]==0.&&geometry.dualMass[0][id]==0.);
+    assert(length(geometry.dualVolumeCentroid[0][id])==0.);
+    assert(geometry.apertureArea[0][id]==0.&&!geometry.faceOpen(0,id));
+    assert(geometry.dualBoundaryArea[0][1][0][id]>0.);
+    eq(geometry.dualBoundaryArea[0][1][0][id],h*h,1e-10);
+    std::cout<<"machine_slab_m="<<thickness<<" raw_volume_m3="<<cell.volume
+        <<" machine_bound_m3="<<machineVolumeBound
+        <<" normalized_volume_m3="<<geometry.dualVolume[0][id]
+        <<" retained_boundary_m2="<<geometry.dualBoundaryArea[0][1][0][id]<<std::endl;
+}
 static void partialBlockSubToleranceSliver(){
     std::cout<<"PARTIAL_BLOCK_SUBTOLERANCE_SLIVER"<<std::endl;
     LabWorld world(true);world.base.fill(-3.);world.resources=100;
@@ -804,7 +834,8 @@ static void seededQuestPool(){
 int main(){
     std::cout<<std::setprecision(12)<<std::unitbuf;
     worldIdentity();watchedPages();flatAnalytic();construction();waterlineBlockEndpoints();
-    positiveSubToleranceDualVolume();blockCoveredDualVolume();partialBlockSubToleranceSliver();
+    positiveSubToleranceDualVolume();machineScaleSliverNormalizes();
+    blockCoveredDualVolume();partialBlockSubToleranceSliver();
     surfacePlaneNoSliver();thinDualVolumeCentroid();seededDualBoundaryPatches();seededQuestPool();
     std::cout<<"PASS cut-face dual volumes, aperture continuity, W10 stencil inverse mass, terrain construction, actual Quest pool"<<std::endl;
 }
