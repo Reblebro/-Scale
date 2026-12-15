@@ -1,0 +1,39 @@
+name: Leviathan VECTOR true anchor passive restraint
+on:
+  push:
+    branches: ['leviathan/w9-true-anchor']
+permissions:
+  contents: read
+jobs:
+  anchor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: True anchor and inherited joint
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-true-anchor-test.cpp -o /tmp/true && /tmp/true
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-joint-test.cpp -o /tmp/joint && /tmp/joint
+      - name: Sanitized anchor
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-true-anchor-test.cpp -o /tmp/true-san && /tmp/true-san
+      - uses: actions/checkout@v4
+        with:
+          ref: 6e226f7558beb4fb162d1699d0351a516f96eda7
+          path: passenger-reference
+          persist-credentials: false
+      - name: Exact W11 fixture with explicit candidate substitution
+        run: |
+          cp passenger-reference/src/leviathan-passenger-reaction.hpp src/
+          cp passenger-reference/tests/leviathan-passenger-reaction-test.cpp tests/
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('src/leviathan-passenger-reaction.hpp')
+          s=p.read_text().replace('#include "leviathan-joint.hpp"','#include "leviathan-true-anchor.hpp"')
+          old='solveAnchor(a,b,{seat.hullLocal,{},0.,0.,seat.maxImpulse},dt,32)'
+          assert old in s
+          p.write_text(s.replace(old,'solveTrueAnchor(a,b,{seat.hullLocal,{},0.,0.,seat.maxImpulse},seat.maxGap,seat.maxVelocityResidual,dt,32)'))
+          PY
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-passenger-reaction-test.cpp -o /tmp/passenger && /tmp/passenger
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-passenger-reaction-test.cpp -o /tmp/passenger-san && /tmp/passenger-san
