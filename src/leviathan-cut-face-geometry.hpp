@@ -119,7 +119,8 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
     if(x0<0||z0<0||x1>=scalevr::GridSide||z1>=scalevr::GridSide)return {};
     for(int z=z0;z<=z1;++z)for(int x=x0;x<=x1;++x)
         out.watchedPages[scalevr::worldPageForCell(z*scalevr::GridSide+x)]=true;
-    const double areaTolerance=1e-10*h2,volumeTolerance=1e-10*h3;
+    const double areaTolerance=64.*std::numeric_limits<double>::epsilon()*h2;
+    const double areaComparisonTolerance=1e-10*h2,volumeTolerance=1e-10*h3;
     for(int i=0;i<CutFaceGeometry::N;++i){
         const auto& cell=cells.cells[i];
         const double v=cell.volume;
@@ -182,9 +183,9 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                 const double rightArea=cells.cells[neighbor].face[2*a];
                 const double leftHalfArea=left.face[2*a+1],rightHalfArea=right.face[2*a];
                 if(!std::isfinite(leftArea)||!std::isfinite(rightArea)||
-                   std::abs(leftArea-rightArea)>areaTolerance||
-                   std::abs(leftHalfArea-leftArea)>areaTolerance||
-                   std::abs(rightHalfArea-rightArea)>areaTolerance)return {};
+                   std::abs(leftArea-rightArea)>areaComparisonTolerance||
+                   std::abs(leftHalfArea-leftArea)>areaComparisonTolerance||
+                   std::abs(rightHalfArea-rightArea)>areaComparisonTolerance)return {};
                 const Vec leftMoment=left.faceMoment[2*a+1];
                 const Vec rightMoment=right.faceMoment[2*a];
                 const double coordinateScale=std::max({1.,std::abs(origin.x),std::abs(origin.y),std::abs(origin.z),
@@ -195,7 +196,7 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                 double area=.5*(leftArea+rightArea);
                 if(!std::isfinite(volume)||!std::isfinite(area)||
                    volume< -volumeTolerance||volume>h3+volumeTolerance||
-                   area< -areaTolerance||area>h2+areaTolerance)return {};
+                   area< -areaComparisonTolerance||area>h2+areaComparisonTolerance)return {};
                 volume=std::clamp(volume,0.,h3);area=std::clamp(area,0.,h2);
                 out.dualVolume[a][id]=volume;
                 out.dualMass[a][id]=rho*volume;
@@ -242,8 +243,8 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                         patchArea=left.face[k]+right.face[k];
                         patchMoment=left.faceMoment[k]+right.faceMoment[k];
                     }
-                    if(!std::isfinite(patchArea)||patchArea< -areaTolerance||
-                       patchArea>h2+areaTolerance||!finite(patchMoment))return {};
+                    if(!std::isfinite(patchArea)||patchArea< -areaComparisonTolerance||
+                       patchArea>h2+areaComparisonTolerance||!finite(patchMoment))return {};
                     patchArea=std::clamp(patchArea,0.,h2);
                     out.dualBoundaryArea[a][b][side][id]=patchArea;
                     if(patchArea<=areaTolerance){
