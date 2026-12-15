@@ -73,6 +73,7 @@ struct DynamicTail {
         const double targetRate=std::clamp(4*Pi*species.frequency*(target-a.jointAngle()),
             -species.maxJointRate,species.maxJointRate);
         const double budget=species.power*effort*dt;
+        const double initialRate=a.jointRate();
         // At zero effort the muscle is disengaged: do not actively drive
         // the hinge back to neutral with a nominal zero-work motor. The
         // joint, water forces and passive angular stops remain active.
@@ -102,10 +103,15 @@ struct DynamicTail {
         // coupled work shares the same budget as the internal motor.
         const Vec fin=scalevr::rotate(a.tail.orientation,{0,0,tailLength*.5});
         const Vec direction=scalevr::rotate(a.torso.orientation,{0,0,-1});
-        const double speed=tailLength*std::abs(a.jointRate());
+        // For a linearly changing feasible hinge rate, integrate rate squared
+        // over the interval instead of holding the end value for the entire tick.
+        // This is a time quadrature approximation, not resolved unsteady lift.
+        const double finalRate=a.jointRate();
+        const double speedSquared=tailLength*tailLength*(initialRate*initialRate+
+            initialRate*finalRate+finalRate*finalRate)/3.;
         if(effort>0 && a.tail.body.position.y+fin.y<0){
             const double requested=.5*w.density*species.tailArea*species.thrustCoefficient*
-                speed*speed*a.tail.body.submerged()*dt;
+                speedSquared*a.tail.body.submerged()*dt;
             const auto thrust=pointImpulse(a.tail,w,fin,direction,requested,std::max(0.,budget-r.motorWork));
             r.thrustImpulse=thrust.impulse;r.thrustWork=thrust.work;
         }
