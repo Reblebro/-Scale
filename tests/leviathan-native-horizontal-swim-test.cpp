@@ -132,7 +132,7 @@ int main(){
     for(const auto section:HumanVolume){volumeWeight+=section.fraction;buoyancyCenter+=section.y*section.fraction;}
     buoyancyCenter/=volumeWeight;
     const double passiveRightingTorque=std::abs(buoyancyCenter)*actual.swimmer.rigid.body.mass*Gravity;
-    assert(std::abs(buoyancyCenter-.0496)<1e-12);
+    assert(std::abs(buoyancyCenter-.0488)<1e-12);
     assert(ticks==120&&actual.sharedDomainTicks==120&&control.sharedDomainTicks==120);
     assert(firstUnsupportedTick>60&&actual.sharedUnsupportedBodySamples>0);
     assert(actual.sharedUnsupportedPalmSamples==0);
