@@ -104,4 +104,48 @@ inline AngularActuation actuateAxis(RigidSwimBody& a,RigidSwimBody& b,Vec axis,
     a=x;b=y;
     return {true,j,std::max(0.,work),work};
 }
+// Unilateral predictive angular stop for an already-aligned hinge.
+// Both local axes and reference vectors are unit and orthogonal. The signed
+// angle is limited to the principal branch (-pi,pi); reject misaligned axes
+// rather than misrepresent this as a complete arbitrary 3D hinge solver.
+struct HingeStop {
+    Vec axisA{0,0,1},axisB{0,0,1},refA{1,0,0},refB{1,0,0};
+    double minimum=-.5,maximum=.5;
+    double maxCorrectionRate=.5,maxImpulse=10.;
+};
+struct StopResult {
+    bool accepted{};
+    double angle{},rateBefore{},rateAfter{},angularImpulse{},kineticChange{};
+};
+inline StopResult solveHingeStop(RigidSwimBody& a,RigidSwimBody& b,const HingeStop& s,double dt=Step){
+    auto unitPair=[](Vec axis,Vec ref){
+        return finite(axis)&&finite(ref)&&std::abs(length(axis)-1.)<1e-6&&
+            std::abs(length(ref)-1.)<1e-6&&std::abs(dot(axis,ref))<1e-6;
+    };
+    if(&a==&b||!jointBodyValid(a)||!jointBodyValid(b)||!unitPair(s.axisA,s.refA)||
+       !unitPair(s.axisB,s.refB)||!std::isfinite(s.minimum)||!std::isfinite(s.maximum)||
+       s.minimum<=-Pi+.01||s.maximum>=Pi-.01||s.minimum>s.maximum||
+       !std::isfinite(s.maxCorrectionRate)||s.maxCorrectionRate<0||
+       !std::isfinite(s.maxImpulse)||s.maxImpulse<0||!std::isfinite(dt)||dt<=0||dt>Step)return {};
+    Vec na=scalevr::rotate(a.orientation,s.axisA),nb=scalevr::rotate(b.orientation,s.axisB);
+    if(dot(na,nb)<1.-1e-6)return {};
+    Vec n=unit(na+nb);
+    Vec x=scalevr::rotate(a.orientation,s.refA),y=scalevr::rotate(b.orientation,s.refB);
+    x=unit(x-n*dot(x,n));y=unit(y-n*dot(y,n));
+    double theta=std::atan2(dot(n,cross(x,y)),dot(x,y));
+    if(!std::isfinite(theta)||std::abs(theta)>=Pi-.001)return {};
+    double v=dot(b.omega()-a.omega(),n);
+    double k=dot(n,a.inverseInertia(n)+b.inverseInertia(n));
+    if(!std::isfinite(v)||!std::isfinite(k)||k<=0)return {};
+    // Limit predicted one-step angle. If already outside, correct toward the
+    // bound gradually; that numerical correction can add kinetic energy.
+    double lower=(s.minimum-theta)/dt,upper=(s.maximum-theta)/dt;
+    if(lower>0)lower=std::min(lower,s.maxCorrectionRate);
+    if(upper<0)upper=std::max(upper,-s.maxCorrectionRate);
+    double j=std::clamp((std::clamp(v,lower,upper)-v)/k,-s.maxImpulse,s.maxImpulse);
+    auto p=a,q=b;p.angularMomentum+=n*(-j);q.angularMomentum+=n*j;
+    double after=dot(q.omega()-p.omega(),n),work=j*v+.5*j*j*k;
+    if(!jointBodyValid(p)||!jointBodyValid(q)||!std::isfinite(after)||!std::isfinite(work))return {};
+    a=p;b=q;return {true,theta,v,after,j,work};
+}
 }

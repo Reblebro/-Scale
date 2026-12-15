@@ -76,4 +76,58 @@ int main(){
     assert(r.accepted&&r.impulseUsed<=2&&length(jointMomentum(a,b)-p)<1e-10);
     assert(r.velocityResidual<1e-8);
     std::cout<<"mass_ratio=100000 residual_m_s="<<r.velocityResidual<<" PASS\n";
+    // Predictive stop: prevent crossing the upper limit in one step, preserve
+    // the pair's angular momentum, and dissipate rather than inject energy.
+    a=segment(1,{0,0,0},{1,1,1});b=a;
+    b.orientation={0,0,std::sin(.49/2),std::cos(.49/2)};
+    b.angularMomentum={0,0,4};l=jointAngularMomentum(a,b);
+    auto stop=solveHingeStop(a,b,HingeStop{});
+    assert(stop.accepted&&std::abs(stop.angle-.49)<1e-12&&stop.rateAfter<=1.2+1e-12);
+    assert(stop.kineticChange<0&&length(jointAngularMomentum(a,b)-l)<1e-12);
+    a.advance(Step);b.advance(Step);
+    stop=solveHingeStop(a,b,HingeStop{});
+    assert(stop.accepted&&stop.angle<=.5+1e-12);
+    a=segment(1,{0,0,0},{1,1,1});b=a;
+    b.orientation={0,0,std::sin(-.49/2),std::cos(-.49/2)};
+    b.angularMomentum={0,0,-4};stop=solveHingeStop(a,b,HingeStop{});
+    assert(stop.accepted&&stop.rateAfter>=-1.2-1e-12&&stop.kineticChange<0);
+    b.orientation={std::sin(.2),0,0,std::cos(.2)};
+    assert(!solveHingeStop(a,b,HingeStop{}).accepted);
+    a=segment(1,{0,0,0},{1,1,1});b=a;
+    stop=solveHingeStop(a,b,HingeStop{});
+    assert(stop.accepted&&stop.angularImpulse==0);
+    std::cout<<"aligned_hinge_stops PASS\n";
+    // Cross-system reference: passive water resistance applied to a tail
+    // segment drives its connected torso through a real joint. Closed patch,
+    // no gravity, no artificial target force, no fluid diffusion/transport.
+    auto coupled=[](double current){
+        LocalWater water;
+        water.velocity.fill({0,0,current});
+        auto torso=segment(8,{-.5,-12,0},{1,1,1});
+        auto tail=segment(2,{.5,-12,0},{.2,.2,.2});
+        JointAnchor link{{.5,0,0},{-.5,0,0},.2,.25,100};
+        const Vec initialP=jointMomentum(torso,tail)+water.momentum();
+        const Vec initialL=jointAngularMomentum(torso,tail)+angularMomentumWater(water);
+        double maxGap=0.,impulses=0.;
+        for(int i=0;i<240;++i){
+            Vec offset=scalevr::rotate(tail.orientation,{.3,0,0});
+            auto sample=water.sample(tail.body.position+offset);
+            assert(sample);
+            Vec relative=sample->velocity-tail.pointVelocity(offset);
+            double speed=length(relative);
+            auto load=pointImpulse(tail,water,offset,unit(relative),.5*water.density*.025*speed*speed*Step,0.);
+            impulses+=load.impulse;
+            auto joint=solveAnchor(torso,tail,link);
+            assert(joint.accepted);
+            maxGap=std::max(maxGap,joint.separation);
+            torso.advance(Step);tail.advance(Step);
+        }
+        double pe=length(jointMomentum(torso,tail)+water.momentum()-initialP);
+        double le=length(jointAngularMomentum(torso,tail)+angularMomentumWater(water)-initialL);
+        std::cout<<"coupled_current_m_s="<<current<<" torso_travel_m="<<torso.body.position.z
+                 <<" impulse_N_s="<<impulses<<" max_gap_m="<<maxGap<<" linear_residual="<<pe<<" angular_residual="<<le<<'\n';
+        assert(maxGap<.005&&pe<1e-5&&le<1e-4);
+        return torso.body.position.z;
+    };
+    assert(std::abs(coupled(0))<1e-12&&coupled(1.5)>.1);
 }
