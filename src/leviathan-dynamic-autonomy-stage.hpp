@@ -25,7 +25,7 @@ struct DynamicWetRouteSensor {
     Vec cacheAt{},cacheDirection{};
     double cacheRange{},cacheRadius{};
     std::optional<double> cacheResult{};
-    static constexpr unsigned Refinements=8;
+    static constexpr unsigned Refinements=6;
     std::optional<double> operator()(Vec at,Vec direction,double range,double radius){
         if(!finite(at)||!finite(direction)||!finite(worldOffset)||
            !std::isfinite(range)||range<=0.||range>128.||

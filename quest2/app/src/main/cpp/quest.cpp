@@ -366,7 +366,7 @@ struct Lab {
             visibility.hiddenCount,visibility.offscreenCount,visibility.entityCount);
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM wet=%d ticks=%u dropped=%u speed=%.3f immersion=%.3f contacts=%u",
             int(swim.wet),swim.ticks,swim.dropped,length(swim.swimmer.rigid.body.velocity),swim.wetFraction,swim.contacts);
-        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM canonical_terrain_ticks=%u",swim.terrainTicks);
+        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM canonical_terrain_ticks=%u domain_advance_ms=%.3f",swim.terrainTicks,swim.sharedDomainMilliseconds);
         if(swim.autonomyEnabled&&swim.autonomousAnimal)
             __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_AUTONOMY ticks=%u rejected=%u deferred=%u mode=%d x=%.3f y=%.3f z=%.3f motor_J=%.6f thrust_J=%.6f refund_J=%.6f route_q=%u route_cells=%u",
                 swim.autonomyTicks,swim.autonomyRejected,swim.autonomyDeferredTurns,
