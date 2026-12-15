@@ -48,11 +48,16 @@ int main(){
     // physical segments valid. Actual active body geometry controls admission.
     s.animal.rigid.body.position.y=-8.;
     assert(s.advanceGuarded(8333334ns,[](auto){return input();},guard).stepped==1);
-    // Raise a canonical bed point under the real animal only.
+    // Raise the four canonical roof vertices under the real animal only.
+    // A single corner at -2 m in the initial test did not intersect the
+    // interpolated swept proxy; use a known intersecting flat roof cell.
     s=fixture(area);const auto before=s;
     const int x=scalevr::TerrainRadius+2,z=scalevr::TerrainRadius-8;
-    flat.base[z*scalevr::GridStride+x]=-2.;
+    for(int dz=0;dz<=1;++dz)for(int dx=0;dx<=1;++dx)
+        flat.base[(z+dz)*scalevr::GridStride+x+dx]=-1.;
     auto r=s.advanceGuarded(8333334ns,[](auto){return input();},guard);
+    if(!(r.rejected&&s.lastReject==LivingWaterReject::Geometry&&guard.rejectedActor==2&&!guard.last.aboveBed))
+        std::cerr<<"EDIT_GATE rejected="<<r.rejected<<" actor="<<guard.rejectedActor<<" bed="<<guard.last.bedClearance<<" reason="<<int(s.lastReject)<<std::endl;
     assert(r.rejected&&s.lastReject==LivingWaterReject::Geometry&&guard.rejectedActor==2&&!guard.last.aboveBed);
     same(s,before);
     flat.base.fill(-7.);
