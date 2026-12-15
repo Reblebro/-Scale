@@ -21,9 +21,9 @@ struct WaterArea {
     Vec local(Vec p)const{p.y-=surface;return p;}
     Vec world(Vec p)const{p.y+=surface;return p;}
 };
-struct TrackedPalm {Vec offset,normal;};
+struct TrackedPalm {Vec offset,normal,trackingPosition;};
 using TrackedPalms=std::array<std::optional<TrackedPalm>,2>;
-inline bool validPalm(const TrackedPalm& h){return finite(h.offset)&&finite(h.normal)&&length(h.normal)>.5&&length(h.offset)<=1.4;}
+inline bool validPalm(const TrackedPalm& h){return finite(h.offset)&&finite(h.normal)&&finite(h.trackingPosition)&&length(h.normal)>.5&&length(h.offset)<=1.4;}
 inline Vec capped(Vec v,double limit){double n=length(v);return n>limit?v*(limit/n):v;}
 inline TrackedPalm boundedPalm(TrackedPalm h,Orientation yaw,size_t i){
     Vec root=scalevr::rotate(yaw,{i?.21:-.21,.42,0});
@@ -110,11 +110,13 @@ struct TrackedSwimmer {
             hands[i]=boundedPalm(*hands[i],yaw,i);
         }
         if(!lastTime){previous=hands;lastTime=time;fit(hands);return {};}
-        double dt=double(time-*lastTime)*1e-9;
+        double dt=double(static_cast<long double>(time)-static_cast<long double>(*lastTime))*1e-9;
         if(dt<=0||dt>.05){++dropped;suspend();previous=hands;lastTime=time;fit(hands);return {};}
         std::array<Vec,2> speed{};
         for(size_t i=0;i<2;++i){
-            speed[i]=(hands[i]->offset-previous[i]->offset)/dt;
+            // Real controller translation in tracking space; head motion and
+            // virtual origin changes must not manufacture a stroke.
+            speed[i]=(hands[i]->trackingPosition-previous[i]->trackingPosition)/dt;
             if(!finite(speed[i])||length(speed[i])>6.){++dropped;suspend();previous=hands;lastTime=time;fit(hands);return {};}
             speed[i]=capped(speed[i],3.5);
         }
@@ -125,13 +127,24 @@ struct TrackedSwimmer {
             for(size_t i=0;i<2;++i){
                 auto a=*previous[i],c=*hands[i];Vec normal=unit(a.normal*(1-f)+c.normal*f);
                 if(length(normal)<.5)normal=c.normal;
-                sample[i]=TrackedPalm{a.offset*(1-f)+c.offset*f,normal};
+                sample[i]=TrackedPalm{a.offset*(1-f)+c.offset*f,normal,a.trackingPosition*(1-f)+c.trackingPosition*f};
             }
+            const Vec before=b.body.position;
             tick(sample,speed);
-            // Conservative bed clearance; this is not full articulated collision.
+            // Physical crouching is not an artificial downward movement. If
+            // already below our coarse clearance proxy, stop further simulated
+            // descent instead of popping the camera upward. Reject a rising bed
+            // that would require an abrupt artificial step.
             if(auto y=floor(area.world(b.body.position));y){
                 const double minimum=*y-area.surface+.92;
-                if(b.body.position.y<minimum){b.body.position.y=minimum;b.body.velocity.y=std::max(0.,b.body.velocity.y);}
+                if(b.body.position.y<minimum){
+                    if(minimum>before.y+.04){
+                        b.body.position.x=before.x;b.body.position.z=before.z;
+                        b.body.velocity.x=b.body.velocity.z=0;
+                    }
+                    b.body.position.y=std::max(b.body.position.y,std::min(before.y,minimum));
+                    if(b.body.position.y<=before.y)b.body.velocity.y=std::max(0.,b.body.velocity.y);
+                }
             }
             next+=Step;++count;
         }

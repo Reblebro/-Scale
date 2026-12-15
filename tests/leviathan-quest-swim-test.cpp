@@ -3,7 +3,7 @@
 #include <iostream>
 using namespace leviathan;
 static TrackedPalms hands(double z){
-    return {TrackedPalm{{-.30,.25,z},{0,0,1}},TrackedPalm{{.30,.25,z},{0,0,1}}};
+    return {TrackedPalm{{-.30,.25,z},{0,0,1},{-.30,.25,z}},TrackedPalm{{.30,.25,z},{0,0,1},{.30,.25,z}}};
 }
 static std::optional<double> noFloor(Vec){return {};}
 static Vec replay(int hz){
@@ -38,6 +38,40 @@ int main(){
     assert(!s.syncRegion(area,p,{},false)&&!s.wet);
     auto a=replay(60),b=replay(72),c=replay(90),d=replay(120);
     assert(length(a-d)<.015&&length(b-d)<.015&&length(c-d)<.015);
+    // Stationary physical hands with moving head/body: no false powered stroke.
+    TrackedSwimmer stationary;Vec center{0,area.surface-.65,-6};auto fixed=hands(-.25);
+    stationary.frame(area,center,{},fixed,0,true,noFloor);
+    for(int i=1;i<=60;++i){
+        Vec shift{.001*i,0,0};auto movedHead=fixed;
+        for(auto& hand:movedHead)hand->offset=hand->offset-shift;
+        Vec delta=stationary.frame(area,center+shift,{},movedHead,std::int64_t(i)*1000000000/120,true,noFloor);
+        assert(length(delta)<1e-9&&stationary.work==0);
+    }
+    // Use the actual teleport rig/terrain for same-world entry and exit.
+    scalevr::TrackingRig rig;Vec trackedHead{};
+    Vec wetLanding{0,0,-6};wetLanding.y=world.height(wetLanding).value();
+    assert(rig.teleport(wetLanding,trackedHead,-1.65));
+    Vec body=rig.toWorld({trackedHead,{}}).position-Vec{0,WaterArea::EyeOffset,0};
+    assert(area.immersed(body,false));
+    TrackedSwimmer crossing;
+    auto floor=[&](Vec point){return world.height(point);};
+    const auto camera=rig.orientation();
+    crossing.frame(area,body,camera,hands(-.25),0,true,floor);
+    for(int i=1;i<=24;++i){
+        Vec delta=crossing.frame(area,body,camera,hands(-.25+.01*i),std::int64_t(i)*1000000000/120,true,floor);
+        rig.origin+=delta;body+=delta;
+        assert(rig.orientation().x==camera.x&&rig.orientation().z==camera.z&&rig.orientation().y==camera.y);
+    }
+    assert(crossing.wet);
+    // A physical crouch below the coarse bed proxy may not launch the head.
+    crossing.suspend();body.y=wetLanding.y+.40;
+    crossing.frame(area,body,camera,hands(-.25),1000000000,true,floor);
+    Vec correction=crossing.frame(area,body,camera,hands(-.25),1008333334,true,floor);
+    assert(std::abs(correction.y)<.01);
+    Vec dryLanding{0,0,0};dryLanding.y=world.height(dryLanding).value();
+    assert(rig.teleport(dryLanding,trackedHead,rig.toWorld({trackedHead,{}}).position.y-1.65));
+    body=rig.toWorld({trackedHead,{}}).position-Vec{0,WaterArea::EyeOffset,0};
+    assert(length(crossing.frame(area,body,camera,hands(-.25),1016666667,true,floor))==0&&!crossing.wet);
     auto mesh=johnProxy();assert(mesh.indices.size()/3==11520);
     Swim3D swimmer;swimmer.joints[0]={1,.5,.6,0};
     auto rest=limb(swimmer.dimensions,0,{});auto posed=paddle(swimmer.dimensions,0,swimmer.joints[0]).limb;

@@ -140,13 +140,14 @@ struct Lab {
         glDepthMask(GL_FALSE);glBindVertexArray(waterMesh.vao);glDrawArrays(GL_TRIANGLES,0,waterMesh.count);
         glDepthMask(GL_TRUE);glDisable(GL_BLEND);
     }
-    void updateSwimming(XrTime time,Vec head,std::array<std::optional<scalevr::Pose>,2>& controllers){
+    void updateSwimming(XrTime time,Vec head,const scalevr::TrackingRig::Hands& raw,std::array<std::optional<scalevr::Pose>,2>& controllers){
         Vec worldHead=rig.toWorld({head,{}}).position;
         Vec center=worldHead-Vec{0,leviathan::WaterArea::EyeOffset,0};
         const bool wasWet=swim.wet;
         leviathan::TrackedPalms palms;
-        for(size_t i=0;i<2;++i)if(controllers[i]){
-            palms[i]=leviathan::TrackedPalm{controllers[i]->position-center,scalevr::rotate(controllers[i]->orientation,{0,0,-1})};
+        for(size_t i=0;i<2;++i)if(controllers[i]&&raw[i]){
+            palms[i]=leviathan::TrackedPalm{controllers[i]->position-center,scalevr::rotate(controllers[i]->orientation,{0,0,-1}),
+                scalevr::rotate(rig.orientation(),raw[i]->position)};
         }
         const Vec delta=swim.frame(pool,center,rig.orientation(),palms,time,focused&&!arenaMode&&rig.scale==1.,
             [this](Vec p){return world.height(p);});
@@ -443,6 +444,7 @@ struct Lab {
                 XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
             if((location.locationFlags&required)==required)out[i]=pose(location.pose);
         }
+        const auto rawHands=out;
         const double oldYaw=rig.yaw;
         out=rig.turnAndLocateHands(stick.currentState.x,stick.currentState.y,head,stick.isActive,out,
             scalevr::SnapTurnInput::Clock::now());
@@ -530,7 +532,7 @@ struct Lab {
             __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","World edit resources=%d",world.resources);
             vibrate(.25f);
         }
-        updateSwimming(time,head,out);
+        updateSwimming(time,head,rawHands,out);
         return out;
     }
     void init(android_app* app){
