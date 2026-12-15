@@ -39,10 +39,12 @@ int main(){
     WaterArea area(world);TrackedSwimmer scene;
     assert(scene.enableSharedTerrainWater(world,area,true));
     assert(scene.autonomyEnabled&&scene.autonomousAnimal&&scene.sharedTerrainReady);
+    assert(scene.sharedCutGeometry.valid&&scene.sharedCutGeometry.matches(world,scene.sharedFootprint,
+        scene.water,scene.sharedWorldOffset));
     const WetFootprint footprint{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
     const Vec offset{0.,area.surface,0.};
     assert(behavior::dynamicTailWetSupported(*scene.autonomousAnimal,*scene.autonomousAnimal,
-        scene.water,scene.sharedDomain.excluded(),world,footprint,offset));
+        scene.water,scene.sharedDomain.excluded(),world,footprint,offset,&scene.sharedCutGeometry));
     SwimTerrainContact contact{world};
     Vec center{};bool found=false;double best=std::numeric_limits<double>::infinity();
     for(double z=-9.5;z<=-2.5;z+=.25)for(double x=-3.5;x<=3.5;x+=.25){
@@ -57,13 +59,14 @@ int main(){
     assert(scene.frame(area,center,{},firstHands,0,true,noFloor,contact,&world)==Vec{});
     PalmWetAdmission palmProbe(world,scene.sharedFootprint,scene.water,scene.sharedDomain,
                                 scene.sharedDomain.maskCache(),scene.sharedWorldOffset);
-    const auto bodySupport=nativeHumanFaceSupport(scene.swimmer.rigid,scene.swimmer.rigid,scene.water,area,world,scene.sharedDomain.excluded());
+    const auto bodySupport=nativeHumanFaceSupport(scene.swimmer.rigid,scene.swimmer.rigid,scene.water,area,world,
+        scene.sharedDomain.excluded(),&scene.sharedCutGeometry);
     assert(bodySupport.supported);
     for(size_t i=0;i<2;++i){
         const Vec p=scene.swimmer.rigid.body.position+scene.previous[i]->offset;
         const Vec end=area.world(p);
         const auto q=palmProbe.inspect(end-Vec{0,0,.001},end);
-        const auto direct=FaceCoupling::sample(scene.water,p,scene.sharedDomain.excluded());
+        const auto direct=FaceCoupling::sample(scene.water,p,scene.sharedDomain.excluded(),scene.sharedCutGeometry);
         assert(q.status==PalmWetAdmission::Status::Accepted&&direct);
     }
     for(int i=1;i<=240;++i){
