@@ -20,12 +20,13 @@ jobs:
           git fetch --no-tags --depth=1 origin refs/pull/182/head:refs/remotes/origin/pr-182
           git fetch --no-tags --depth=1 origin refs/pull/188/head:refs/remotes/origin/pr-188
           test "$(git rev-parse refs/remotes/origin/pr-183)" = ec0c2cc1c38aa04c2cfb0e480b367eace3855ac9
-          test "$(git rev-parse refs/remotes/origin/pr-186)" = 402cef2d546fa738c024842ba4d52aa0df178929
+          test "$(git rev-parse refs/remotes/origin/pr-186)" = fb2ac8790aab18ac21281678c34585a5fcc86a59
           test "$(git rev-parse refs/remotes/origin/pr-182)" = 584619b6ebc279c26d98efab403c2086f048ffad
           test "$(git rev-parse refs/remotes/origin/pr-188)" = ee8f43e46a0caae57238b4d3161e9c716f992cca
           git show refs/remotes/origin/pr-183:src/vr-water-cut-geometry.hpp > src/vr-water-cut-geometry.hpp
           git show refs/remotes/origin/pr-186:src/vr-water-cells.hpp > src/vr-water-cells.hpp
           git show refs/remotes/origin/pr-186:src/leviathan-terrain-water-mask.hpp > src/leviathan-terrain-water-mask.hpp
+          git show refs/remotes/origin/pr-186:src/leviathan-terrain-water-mask-cache.hpp > src/leviathan-terrain-water-mask-cache.hpp
           git show refs/remotes/origin/pr-182:src/leviathan-canonical-wet-domain.hpp > src/leviathan-canonical-wet-domain.hpp
           for f in leviathan-face-coupling.hpp leviathan-face-exchange.hpp leviathan-face-handoff.hpp leviathan-masked-transport.hpp leviathan-solid-water.hpp leviathan-stationary-water.hpp; do
             git show refs/remotes/origin/pr-188:src/$f > src/$f
