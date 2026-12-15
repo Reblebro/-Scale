@@ -258,8 +258,7 @@ int main(){
     auto interiorExpectedFish=interiorFish;
     auto interiorExpectedWater=water;
     const Vec interiorP0=totalMomentum(interiorExpectedFish,interiorExpectedWater,geometry);
-    const Vec interiorL0=faceCenterAngularProxy(
-        interiorExpectedFish,interiorExpectedWater,zeroVolume,geometry);
+    const Vec interiorL0=totalAngularMomentum(interiorExpectedFish,interiorExpectedWater,geometry);
     const double interiorE0=interiorExpectedFish.energy()+cutEnergy(interiorExpectedWater,geometry);
     const auto interiorExpected=interiorExpectedFish.stepWithLoads(
         interiorExpectedWater,intent,loads,Step);
