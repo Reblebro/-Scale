@@ -1,9 +1,26 @@
 #include "../src/leviathan-hull-seat.hpp"
+#include "../src/leviathan-clock.hpp"
+#ifndef _WIN32
+#include "../src/leviathan-quest-swim.hpp"
+#endif
 #include <cassert>
 #include <iostream>
 #include <limits>
 
 using namespace leviathan;
+#ifdef _WIN32
+// Portable seat-contract fixture: real rigid body, not a Windows Quest world.
+struct TransitionHuman {
+    Swim3D swimmer;
+    bool wet{};
+    std::optional<std::int64_t> lastTime;
+    std::array<std::optional<int>,2> previous{};
+    std::array<Vec,2> pendingSweep{};
+    void clearSamples(){lastTime.reset();previous={};pendingSweep={};}
+};
+#else
+using TransitionHuman=TrackedSwimmer;
+#endif
 static double quaternionDifference(Orientation a,Orientation b){
     return std::abs(a.x-b.x)+std::abs(a.y-b.y)+std::abs(a.z-b.z)+std::abs(a.w-b.w);
 }
@@ -17,7 +34,7 @@ static Outcome replay(int hz){
     hull.rigid.orientation={0,0,std::sin(.2),std::cos(.2)};
     hull.rigid.body.velocity={.1,0,-.2};
     hull.rigid.angularMomentum={40,50,60};
-    TrackedSwimmer human; human.wet=true;
+    TransitionHuman human; human.wet=true;
     scalevr::TrackingRig rig;rig.yaw=.7;rig.origin={2,3,4};
     HullSeat seat; SeatTransitionReport transition;
     const Vec port{0,0,2.0};
@@ -66,7 +83,11 @@ static Outcome replay(int hz){
     assert(!seat.leave(hull,human,rig,true,true,[](Vec){return false;},transition));
     assert(seat.seated&&b.body.position==beforeExit&&rig.origin==origin);
     human.lastTime=123;human.pendingSweep[1]={.1,0,0};
+#ifdef _WIN32
+    human.previous[0]=1;
+#else
     human.previous[0]=TrackedPalm{{0,0,0},{0,1,0},{0,0,0}};
+#endif
     assert(seat.leave(hull,human,rig,true,true,[](Vec){return true;},transition));
     assert(!seat.seated&&!seat.input.armed&&!human.lastTime&&!human.previous[0]&&human.pendingSweep[1]==Vec{});
     assert(b.body.position==beforeExit&&b.body.velocity==velocity&&rig.origin==origin);
@@ -92,6 +113,11 @@ int main(){
     assert(gate.update({-.6},true,true,true).surge==-.6);
     PilotCommand invalid;invalid.yaw=std::numeric_limits<double>::quiet_NaN();
     assert(zero(gate.update(invalid,true,true,true))&&!gate.armed);
+#ifdef _WIN32
+    std::cout<<"Portable seat-contract fixture (not actual Quest tracking runtime)\n";
+#else
+    std::cout<<"Actual TrackedSwimmer sample reset fixture\n";
+#endif
     std::cout<<"PASS moving hull seat, exact 72/90/120 replay, inherited point velocity, no camera roll, clearance refusal, tracking reset, neutral interlock\n";
     std::cout<<"120 ticks per replay, point velocity residual m/s="<<a.maxError
              <<" head displacement residual m="<<a.maxHeadError
