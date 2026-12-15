@@ -132,7 +132,7 @@ struct Lab {
         auto fishSegment=[](double length,double volume,bool tail,float r,float g,float b){
             std::vector<scalevr::TerrainVertex> vertices;
             const double axial=length*.5;
-            const double minor=std::sqrt(3.*volume/(4.*leviathan::Pi*axial));
+            const double minor=std::sqrt(3.*volume/(4.*Pi*axial));
             const std::array<std::pair<double,double>,5> rings{{
                 {-.5,.04},{-.34,.78},{0.,1.},{.34,.78},{.5,.05}}};
             constexpr int sides=12;
@@ -141,8 +141,8 @@ struct Lab {
                     float(std::sin(angle)*minor*radius),float(z*length),r,g,b};
             };
             for(size_t ring=0;ring+1<rings.size();++ring)for(int side=0;side<sides;++side){
-                const double a0=2.*leviathan::Pi*side/sides;
-                const double a1=2.*leviathan::Pi*(side+1)/sides;
+                const double a0=2.*Pi*side/sides;
+                const double a1=2.*Pi*(side+1)/sides;
                 const auto p0=vertex(rings[ring].first,a0,rings[ring].second);
                 const auto p1=vertex(rings[ring].first,a1,rings[ring].second);
                 const auto p2=vertex(rings[ring+1].first,a1,rings[ring+1].second);
