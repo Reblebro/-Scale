@@ -7,7 +7,7 @@ static void check(bool ok,const char* why){if(!ok)throw std::runtime_error(why);
 static void faceDirection(DynamicTail& actor,Vec direction){
     direction.y=0.;direction=unit(direction);
     const double yaw=std::atan2(direction.x,-direction.z);
-    const scalevr::Quaternion q{0,std::sin(yaw*.5),0,std::cos(yaw*.5)};
+    const scalevr::Quaternion q{0,-std::sin(yaw*.5),0,std::cos(yaw*.5)};
     const Vec center=actor.center();
     for(RigidSwimBody* body:{&actor.torso,&actor.tail}){
         body->body.position=center+scalevr::rotate(q,body->body.position-center);
