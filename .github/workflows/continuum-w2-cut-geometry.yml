@@ -1,0 +1,16 @@
+name: Continuum W2 static cut geometry
+on:
+  push:
+    branches: [continuum/w2-cut-geometry]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-water-cut-geometry-test.cpp -o /tmp/cut && /tmp/cut
+      - run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/vr-water-cut-geometry-test.cpp -o /tmp/cut-san && /tmp/cut-san
