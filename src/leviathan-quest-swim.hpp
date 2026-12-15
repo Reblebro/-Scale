@@ -53,11 +53,13 @@ inline Joint3 fitArm(const HumanDimensions& h,size_t i,Vec target,Vec normal){
 // already converted to world axes by the tracked input path. Fixed Step SI.
 // Hydrostatic loads are external in the reduced-order impulse ledger.
 struct TrackedWaterLoads {
+    bool accepted=true;
     double work{},wetFraction{};
     Vec hydrostaticImpulse{},hydrostaticTorqueImpulse{};
 };
 inline TrackedWaterLoads applyTrackedWaterLoads(RigidSwimBody& b,LocalWater& water,
-    const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep,\n    const FaceMask* solid=nullptr){
+    const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep,
+    const FaceMask* solid=nullptr){
     TrackedWaterLoads report;
     for(size_t i=0;i<2;++i)if(hands[i]){
         const auto& h=*hands[i];Vec offset=h.offset;
@@ -100,12 +102,12 @@ inline TrackedWaterLoads applyTrackedWaterLoads(RigidSwimBody& b,LocalWater& wat
     if(spherical>1e-6){
         b.body.area=originalArea*wet.fraction/spherical;
         if(solid){
-            const s=FaceCoupling::sample(water,b.body.position,*solid);
+            const auto s=FaceCoupling::sample(water,b.body.position,*solid);
             if(s){
-                const relative=b.body.velocity-s->velocity;
-                const speed=length(relative);
+                const Vec relative=b.body.velocity-s->velocity;
+                const double speed=length(relative);
                 if(speed>1e-12){
-                    const requested=.5*water.density*b.body.drag*b.body.area*speed*speed*Step;
+                    const double requested=.5*water.density*b.body.drag*b.body.area*speed*speed*Step;
                     const r=FaceCoupling::point(b,water,{},relative*(-1./speed),requested,0.,*solid);
                     if(!r.accepted){report.accepted=false;b.body.area=originalArea;return report;}
                 }
@@ -124,12 +126,13 @@ inline TrackedWaterLoads applyTrackedWaterLoads(RigidSwimBody& b,LocalWater& wat
 // retains validation and pose advancement. No additional field transport.
 inline bool trackedPhysicalTick(Swim3D& swimmer,LocalWater& water,const WaterArea& area,
                                 const TrackedPalms& hands,const std::array<Vec,2>& sweep,
-                                double& work,double& wetFraction){
+                                double& work,double& wetFraction,const FaceMask* solid=nullptr){
     auto& b=swimmer.rigid;
     if(!b.valid())return false;
     for(size_t i=0;i<2;++i)
         if(!finite(sweep[i])||length(sweep[i])>3.500000001||(hands[i]&&!validPalm(*hands[i])))return false;
-    const auto loads=applyTrackedWaterLoads(b,water,area,hands,sweep);
+    const auto loads=applyTrackedWaterLoads(b,water,area,hands,sweep,solid);
+    if(!loads.accepted)return false;
     work=loads.work;wetFraction=loads.wetFraction;
     if(!b.advance(Step)||!std::isfinite(work)||!std::isfinite(wetFraction)||
        !finite(loads.hydrostaticImpulse)||!finite(loads.hydrostaticTorqueImpulse))return false;
@@ -137,7 +140,8 @@ inline bool trackedPhysicalTick(Swim3D& swimmer,LocalWater& water,const WaterAre
 }
 struct TrackedSwimmer {
     Swim3D swimmer;
-    LocalWater water{2./3.,{-4.,-2.01,-10.}};\n    NativeWetPalmField nativeWetPalm;\n    std::array<Vec,2> previousWorldPalm{};\n    std::array<bool,2> hasPreviousWorldPalm{};
+    LocalWater water{2./3.,{-4.,-2.01,-10.}};
+    NativeWetPalmField nativeWetPalm;\n    std::array<Vec,2> previousWorldPalm{};\n    std::array<bool,2> hasPreviousWorldPalm{};
     bool wet=false;
     std::optional<std::int64_t> lastTime;
     TrackedPalms previous{};
@@ -169,16 +173,22 @@ struct TrackedSwimmer {
     // Use Lab 4's directional paddle and rotational point-impulse kernel,
     // with measured palm sweep in world axes rather than scripted joint deltas.
     bool tick(const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep,
-              const std::array<bool,2>& admitted={true,true}){
+              const std::array<bool,2>& admitted={true,true},
+              const NativeWetPalmField* wetField=nullptr,const scalevr::LabWorld* world=nullptr){
         // Trial state keeps a rejected impulse/pose from reaching the live pool.
         auto trial=swimmer;auto field=water;
         double nextWork{},nextWet{};
         auto loadHands=hands;
         for(size_t i=0;i<2;++i)if(!admitted[i])loadHands[i].reset();
-        if(!trackedPhysicalTick(trial,field,area,loadHands,sweep,nextWork,nextWet))return false;
+        const FaceMask* solid=wetField?&wetField->mask():nullptr;
+        if(!trackedPhysicalTick(trial,field,area,loadHands,sweep,nextWork,nextWet,solid))return false;
+        if(wetField&&wetField->ready()){
+            if(!world)return false;
+            const auto fieldStep=wetField->advance(*world,field);
+            if(fieldStep.status!=CanonicalWetDomain::Status::Accepted||fieldStep.advancedSeconds!=Step)return false;
+        }else if(!wetField&&((clock.ticks()+1)%4==0))field.diffuse(.035);
         swimmer=trial;water=field;work=nextWork;wetFraction=nextWet;
         ticks=static_cast<unsigned>(clock.ticks()+1);
-        if(ticks%4==0)water.diffuse(.035);
         fit(hands);return true;
     }
     // Pose samples are time-stamped once per stereo frame. Integrate only

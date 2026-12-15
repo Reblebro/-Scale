@@ -15,7 +15,7 @@ int main(){
     const int x=TerrainRadius,z=TerrainRadius-6;
     world.blocks[z*GridSide+x]=2;
     const WaterArea area(world);const SwimTerrainContact contact{world};
-    const Vec center{-.45,-.95,-6};
+    const Vec center{-.45,area.surface-.5,-6};
     assert(area.immersed(center,false)&&!contact(center));
     const auto initial=hands();
     const Vec left=center+boundedPalm(*initial[0],{},0).offset;

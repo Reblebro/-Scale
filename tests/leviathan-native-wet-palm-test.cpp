@@ -6,9 +6,9 @@
 using namespace leviathan;
 using namespace scalevr;
 static WetFootprint footprint(const WaterArea& a){return {WaterArea::MinX,WaterArea::MaxX,WaterArea::MinZ,WaterArea::MaxZ,a.surface};}
-static TrackedPalms hands(double dz=0){
-    return {TrackedPalm{{-.30,.10,.30},{0,0,1},{-.30,.10,.30+dz}},
-            TrackedPalm{{.30,.10,.30},{0,0,1},{.30,.10,.30+dz}}};
+static TrackedPalms hands(double dz=0,double y=.10){
+    return {TrackedPalm{{-.30,y,.30},{0,0,1},{-.30,y,.30+dz}},
+            TrackedPalm{{.30,y,.30},{0,0,1},{.30,y,.30+dz}}};
 }
 static void flatReference(){
     LabWorld world(true);world.base.fill(-2.);
@@ -55,10 +55,9 @@ static void nativeFrame(){
         if(!MaskedTransport::freeFace(mask,i,a))assert(swimmer.water.velocity[i][a]==0.);
     // A hand trajectory that crosses the waterline is rejected; neither
     // hand force nor its water-face stencil receives a delayed impulse.
-    const auto work=swimmer.work;const auto velocity=swimmer.water.velocity;
-    const Vec above{center.x,area.surface+.2,center.z};
-    (void)above;
-    assert(swimmer.work==work&&swimmer.water.velocity==velocity);
+    const auto blocked=swimmer.frame(area,center,{},hands(.02,1.0),16'666'668,true,
+        [](Vec)->std::optional<double>{return {};},contact);
+    assert(swimmer.ticks==2&&swimmer.work==0&&length(blocked)<1e-12);
     std::cout<<"NATIVE_FRAME ticks="<<swimmer.ticks<<" work_J="<<swimmer.work
         <<" displacement_m="<<length(moved)<<"\n";
 }
@@ -75,7 +74,7 @@ static void seededPool(){
     const auto saved=world.encode();
     // Legal inventory-funded terrain edit changes the mask. No silent remap.
     assert(world.edit({-18,0,-18},-1,{20,0,20}));
-    const int cell=(TerrainRadius+6)*GridSide+TerrainRadius;
+    const int cell=(TerrainRadius-6)*GridSide+TerrainRadius;
     assert(world.build(cell,1,{20,0,20}));
     const auto before=swimmer.water.velocity;
     const auto rejected=swimmer.nativeWetPalm.prepare(world,footprint(area),swimmer.water,{0,area.surface,0});

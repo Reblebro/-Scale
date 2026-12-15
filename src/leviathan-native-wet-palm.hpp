@@ -133,6 +133,7 @@ public:
         }
         return true;
     }
+    MaskedTransport::Account domainAccount(const LocalWater& water)const{return domain_.account(water);}
     CanonicalWetDomain::Report advance(const scalevr::LabWorld& world,LocalWater& water)const{
         if(!ready())return {};
         return domain_.advance(world,water,Step,1.05e-6);
