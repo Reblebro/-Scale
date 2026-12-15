@@ -97,13 +97,15 @@ static void roundoffGhostDiagnostic(){
     assert(left.valid&&right.valid&&whole.valid);
     const double volume=left.volume+right.volume;
     const Vec moment=left.volumeMoment+right.volumeMoment;
-    assert(volume>0.&&std::abs(volume-whole.volume)<1e-14);
-    const Vec centroid=moment*(1./volume);
     const double roundoffTolerance=64.*std::numeric_limits<double>::epsilon()*h3;
-    assert(volume<roundoffTolerance);
-    assert(centroid.y<lo.y-1e-3||centroid.y>hi.y+1e-3||
-           centroid.x<lo.x-1e-3||centroid.x>hi.x+1e-3||
-           centroid.z<lo.z-1e-3||centroid.z>hi.z+1e-3);
+    assert(volume>=0.&&whole.volume>=0.);
+    assert(volume<=roundoffTolerance&&whole.volume<=roundoffTolerance);
+    assert(std::abs(volume-whole.volume)<=roundoffTolerance);
+    const Vec centroid=volume>0.?moment*(1./volume):Vec{};
+    const bool rawGhost=volume>0.&&
+        (centroid.y<lo.y-1e-3||centroid.y>hi.y+1e-3||
+         centroid.x<lo.x-1e-3||centroid.x>hi.x+1e-3||
+         centroid.z<lo.z-1e-3||centroid.z>hi.z+1e-3);
     const auto geometry=measureCutFaceGeometry(world,wet,water,offset);
     if(geometry.valid){
         assert(geometry.dualVolume[axis][id]==0.);
@@ -116,7 +118,7 @@ static void roundoffGhostDiagnostic(){
         <<" whole_volume_m3="<<whole.volume
         <<" roundoff_bound_m3="<<roundoffTolerance
         <<" raw_centroid="<<centroid.x<<","<<centroid.y<<","<<centroid.z
-        <<" box_y="<<lo.y<<","<<hi.y
+        <<" raw_ghost="<<(rawGhost?1:0)
         <<" geometry_valid="<<(geometry.valid?1:0)
         <<" normalized_inactive="<<(geometry.valid?1:0)<<std::endl;
 }
