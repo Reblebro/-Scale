@@ -16,6 +16,8 @@ The colored markers show the accepted physical state from overhead.
 The reference tank has no actual terrain or free-surface dynamics. The
 seeded reef and probe use separate bounded, fully wet domains. These are
 desktop previews of integrated physics, not a replacement for campaign
-physics or Quest controller tracking. This build includes verified shared\nphysics source from Lab 12 and its direct NEXUS continuation; later cut-cell\nand full campaign integration are not part of these desktop modes.
+physics or Quest controller tracking. This build includes verified shared
+physics source from Lab 12 and its direct NEXUS continuation; later cut-cell
+and full campaign integration are not part of these desktop modes.
 
 Install this preview in its own folder, not over an existing release.

@@ -6,7 +6,7 @@ permissions:
   contents: read
 concurrency:
   group: leviathan-desktop-preview-release
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   linux:
     runs-on: ubuntu-24.04
@@ -80,6 +80,12 @@ jobs:
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           if errorlevel 1 exit /b 1
           powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "verified\desktop-worlds.zip" -OutputDirectory release -Channel preview -RunDirectXValidation
+      - name: Record the exact compiled Windows ZIP before smoke tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: leviathan-windows-compiled-unpromoted
+          path: release/Scale-v0.8.26-Windows-x64.zip
+          if-no-files-found: error
       - name: Exact archived Windows game and optional lab
         shell: pwsh
         run: |
@@ -103,6 +109,23 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or @($out | Select-String '15 accepted physical ticks, frame drawn').Count -ne 3) { throw 'Lab smoke failed' }
             $out
             Remove-Item Env:SDL_VIDEODRIVER
+            # Test-only OpenGL 3.3 software driver for the runner. Never present in the packaged ZIP.
+            $mesaArchive=Join-Path $root 'mesa.7z'
+            $mesaFiles=Join-Path $root 'mesa'
+            Invoke-WebRequest -UseBasicParsing 'https://github.com/pal1000/mesa-dist-win/releases/download/25.3.6/mesa3d-25.3.6-release-msvc.7z' -OutFile $mesaArchive
+            if ((Get-FileHash $mesaArchive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'ca56d92bb2254a9a25557c95cfe27f02071a77b26daff4cbf9bc125ed3347fb5') { throw 'Test-only OpenGL archive digest mismatch' }
+            & 7z.exe x "-o$mesaFiles" -y $mesaArchive | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'OpenGL test files could not be extracted' }
+            $gl=Get-ChildItem -Path $mesaFiles -Recurse -Filter opengl32.dll | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+            if (!$gl) { throw 'Windows x64 OpenGL test driver missing' }
+            $drivers=@('opengl32.dll','libgallium_wgl.dll','libglapi.dll','libgallium.dll','LLVM.dll','zlib1.dll')
+            foreach ($driver in $drivers) {
+              $dll=Join-Path $gl.Directory.FullName $driver
+              if (Test-Path $dll) { Copy-Item -LiteralPath $dll -Destination "." }
+            }
+            $env:SDL_OPENGL_LIBRARY=(Resolve-Path 'opengl32.dll').Path
+            $env:GALLIUM_DRIVER='llvmpipe'
+            $env:LIBGL_ALWAYS_SOFTWARE='1'
             $exe=(Resolve-Path -LiteralPath '!Scale.exe').Path
             $proc=Start-Process -FilePath $exe -ArgumentList '--play-test' -PassThru -RedirectStandardOutput "$root/stdout.txt" -RedirectStandardError "$root/stderr.txt"
             if (!$proc.WaitForExit(600000)) { $proc.Kill(); throw 'Native Windows gameplay timed out' }
