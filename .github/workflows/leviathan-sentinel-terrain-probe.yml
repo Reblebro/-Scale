@@ -1,0 +1,41 @@
+name: Leviathan Sentinel terrain-coupled interactive probe
+on:
+  push:
+    branches: [leviathan/w12-canonical-masked-probe]
+    paths:
+      - 'src/leviathan-terrain-probe.hpp'
+      - 'src/leviathan-solid-water.hpp'
+      - 'tests/leviathan-terrain-probe-test.cpp'
+      - 'tools/leviathan-interactive-lab.cpp'
+      - '.github/workflows/leviathan-sentinel-terrain-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Canonical terrain probe
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-terrain-probe-test.cpp -o /tmp/probe
+          /usr/bin/time -v /tmp/probe
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-terrain-probe-test.cpp -o /tmp/probe-san
+          /tmp/probe-san
+      - name: Interactive executable and original regression
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tools/leviathan-interactive-lab.cpp -o /tmp/leviathan-lab
+          python3 tests/leviathan-interactive-lab-test.py /tmp/leviathan-lab
+          printf 'thrust 1 0 0\nrun 8\nquit\n' | /tmp/leviathan-lab --terrain-probe | tee /tmp/probe-output
+          grep -q 'RUN accepted=24 stopped=0' /tmp/probe-output
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-terrain-probe-linux
+          path: /tmp/leviathan-lab
