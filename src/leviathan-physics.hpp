@@ -130,6 +130,10 @@ struct Swimmer {
     }
     Vec forward()const{return {std::sin(yaw),0,-std::cos(yaw)};}
     double step(LocalWater& water,SwimCommand command,double dt=Step){
+        return stepWithBodyDrag(water,command,dt,[](const Swimmer&,Body& b,LocalWater& w,double t){dragImpulse(b,w,t);});
+    }
+    template<class Drag>
+    double stepWithBodyDrag(LocalWater& water,SwimCommand command,double dt,Drag&& drag){
         if(!body.valid()||!std::isfinite(command.effort)||!std::isfinite(command.desiredYaw)||!std::isfinite(dt)||dt<=0||dt>Step)return 0.;
         const double effort=std::clamp(command.effort,0.,1.);
         // Bounded heading actuator, not a torque-resolved multi-body skeleton.
@@ -146,7 +150,7 @@ struct Swimmer {
         double speed=species.tailLever*lastTailRate;
         double force=.5*water.density*species.tailArea*species.thrustCoefficient*speed*speed*body.submerged();
         double impulse=poweredImpulse(body,water,tail,f,force*dt,species.power*effort*dt);
-        dragImpulse(body,water,dt);hydrostatics(body,water,dt);
+        drag(*this,body,water,dt);hydrostatics(body,water,dt);
         body.position+=body.velocity*dt;
         return impulse;
     }
