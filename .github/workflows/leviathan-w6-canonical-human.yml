@@ -1,0 +1,35 @@
+name: Leviathan W06 canonical tracked human
+on:
+  push:
+    branches: [leviathan/w6-canonical-human-coupling]
+permissions:
+  contents: read
+jobs:
+  shared-human:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Shared tracked human, DynamicTail and canonical terrain field
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-canonical-human-test.cpp -o /tmp/w6-human
+          /usr/bin/time -v /tmp/w6-human 2>&1 | tee w6-human.txt
+      - name: Existing canonical reef and tracked swimming regressions
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-canonical-reef-test.cpp -o /tmp/w8-reef
+          /tmp/w8-reef
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-quest-swim-test.cpp -o /tmp/w6-swim
+          /tmp/w6-swim
+      - name: Address, undefined behavior and float-cast sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer tests/leviathan-canonical-human-test.cpp -o /tmp/w6-human-san
+          /tmp/w6-human-san
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: W06-canonical-human-evidence
+          path: w6-human.txt
