@@ -43,8 +43,8 @@ For every field generation, W02 `CutFaceGeometry` is the sole geometry authority
 - Primal pressure-aperture location: `apertureCentroid[axis][faceIndex]`. This is deliberately distinct from both the dual-volume state centroid and the dual-boundary transport centroids.
 - Zero-area patch contract: area is exactly zero and its centroid is exactly `Vec{}`; consumers must not substitute a cell centre, face centre, or another centroid. Positive-area centroids must lie within their clipped patch.
 - Dual-volume centroid contract: every strictly positive, numerically resolved dual volume, however small, has a finite world-space centroid derived from its first moment and validated inside the dual box. Only exact zero volume uses `Vec{}`; `volumeTolerance` is not a minimum-mass discard threshold.
-- Plane identity: a clipped vertical layer no thicker than 32 machine epsilons at its world-coordinate scale is the same geometric plane, not a resolvable water volume. The same tolerance assigns a grid-aligned free surface to exactly one lower cell.
-- Occlusion cancellation: after construction subtraction, a residual within 32 machine epsilons of the actual unoccluded/removed volume terms is normalized to zero with its moment. This is a floating-point cancellation bound, not a global minimum-volume cutoff; positive unoccluded slivers remain fluid.
+- Canonical water lattice: every full- or half-cell world coordinate is computed as `fma(latticeIndex, cellSize, water.origin) + worldOffset`. Adjacent cells share bit-identical planes across translated world offsets; no ULP-scale snap is applied to positive water thickness. The 5e-15 m positive-slab regression must retain its mass and centroid.
+- Construction occlusion: volume integration is skipped only when one construction block geometrically contains the entire queried box. Partial intersections subtract their clipped volume and first moment without a minimum-volume or post-subtraction epsilon cutoff.
 - Geometry identity: world identity, relevant terrain page generations, load generation, water footprint, transform, lattice origin, cell size, density and cell mass.
 
 A partial cell with positive volume is fluid. It must not be coerced to a fully solid cell merely because the legacy pressure/transport path cannot yet represent it.
@@ -119,6 +119,7 @@ Geometry edits must either be conservatively remapped or invalidate and reject t
 - Zero aperture implies zero normal exchange.
 - Positive free-surface area and its area centroid remain separately classified from lateral wall apertures; the sum of per-cell area and first moments matches a whole-grid measurement without grid-plane double counting.
 - Cache invalidation covers local terrain page changes, load/decode, field transform, footprint, lattice, density and mass.
+- Precision regressions cover a representable 5e-15 m free-surface slab, an exactly block-covered dual volume, and a partially occluded dual volume below the former `1e-10*h^3` cutoff with positive mass, in-box centroid and open aperture.
 
 ### B. Operator
 
