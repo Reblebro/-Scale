@@ -59,7 +59,9 @@ int main(){
 
     Fragment fragment=makeFragment(Stone);
     fragment.rigid.body.position={0.,-.31,-.5};
-    fragment.rigid.orientation={std::sin(Pi/8.)/std::sqrt(14.),\n        2.*std::sin(Pi/8.)/std::sqrt(14.),\n        3.*std::sin(Pi/8.)/std::sqrt(14.),std::cos(Pi/8.)};
+    fragment.rigid.orientation={std::sin(Pi/8.)/std::sqrt(14.),
+        2.*std::sin(Pi/8.)/std::sqrt(14.),
+        3.*std::sin(Pi/8.)/std::sqrt(14.),std::cos(Pi/8.)};
     const auto support=FaceCoupling::sample(water,fragment.rigid.body.position,solid);
     require(support.has_value(),"partial-wet fragment COM has a complete admitted face stencil");
 
