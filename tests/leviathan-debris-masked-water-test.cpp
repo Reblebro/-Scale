@@ -263,6 +263,10 @@ int main(){
         <<" drag_impulse_Ns=("<<report.dragImpulse.x<<","<<report.dragImpulse.y<<","<<report.dragImpulse.z<<")"
         <<" passive_delta_J="<<report.passiveKineticChange
         <<" hydro_work_J="<<report.hydroKickWork
+        <<" hydro_torque_impulse_Nms=("<<report.hydro.angularImpulse.x<<","<<report.hydro.angularImpulse.y<<","<<report.hydro.angularImpulse.z<<")"
         <<" energy_residual_J="<<report.energyResidual
+        <<" rotated_bed_clearance_m="<<rotatedClearance.bedClearance
+        <<" aligned_bed_clearance_m="<<alignedClearance.bedClearance
+        <<" unsupported_stencil_com_y_m="<<unsupported.rigid.body.position.y
         <<" admitted_faces="<<freeFaces<<"\n";
 }
