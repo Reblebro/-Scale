@@ -1,0 +1,37 @@
+name: Leviathan W08 passive rate envelope consumer
+on:
+  push:
+    branches: [leviathan/w8-passive-rate]
+permissions:
+  contents: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Existing bounded tail
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-dynamic-tail-test.cpp -o /tmp/tail
+          /tmp/tail
+      - name: Independent W04 exact steering oracle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/tests/leviathan-w04-dynamic-steering-test.cpp?ref=12e80d01fc3e84fc1502698b9bcb381d3aa8e04c" --jq .content | base64 -d > tests/w04-exact.cpp
+          test -s tests/w04-exact.cpp
+          sha256sum tests/w04-exact.cpp
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/w04-exact.cpp -o /tmp/steering
+          /usr/bin/time -v /tmp/steering 2>&1 | tee steering.txt
+      - name: Sanitized exact oracle
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/w04-exact.cpp -o /tmp/san
+          /tmp/san
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: w8-passive-rate-steering
+          path: steering.txt
