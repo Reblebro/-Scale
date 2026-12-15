@@ -28,6 +28,7 @@ struct CutFaceGeometry {
     double cellSize{},density{};
     scalevr::WetFootprint footprint{};
     std::array<std::uint64_t,scalevr::WorldPageCount> pageGeneration{};
+    std::array<bool,scalevr::WorldPageCount> watchedPages{};
     std::uint64_t loadGeneration{};
     const scalevr::LabWorld* worldIdentity{};
     bool valid{};
@@ -38,7 +39,7 @@ struct CutFaceGeometry {
             water.cellSize==cellSize&&water.density==density&&offset==waterToWorld&&
             wet.minX==footprint.minX&&wet.maxX==footprint.maxX&&
             wet.minZ==footprint.minZ&&wet.maxZ==footprint.maxZ&&wet.surface==footprint.surface&&
-            world.loadGeneration==loadGeneration&&world.pageGeneration==pageGeneration;
+            world.loadGeneration==loadGeneration&&[&]{\n                for(std::size_t i=0;i<watchedPages.size();++i)\n                    if(watchedPages[i]&&world.pageGeneration[i]!=pageGeneration[i])return false;\n                return true;\n            }();
     }
     bool matchesField(const LocalWater& water)const{
         return valid&&water.validMetadata()&&water.origin==fieldOrigin&&
@@ -97,6 +98,15 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
     out.fieldOrigin=water.origin;out.waterToWorld=worldOffset;out.cellSize=h;out.density=rho;
     out.footprint=wet;out.pageGeneration=world.pageGeneration;out.loadGeneration=world.loadGeneration;
     out.worldIdentity=&world;
+    const Vec end=origin+Vec{LocalWater::Side*h,LocalWater::Side*h,LocalWater::Side*h};
+    if(!finite(end)||!scalevr::LabWorld::interior(origin)||!scalevr::LabWorld::interior(end))return {};
+    const int x0=int(std::floor(origin.x))+scalevr::TerrainRadius;
+    const int x1=int(std::floor(end.x))+scalevr::TerrainRadius;
+    const int z0=int(std::floor(origin.z))+scalevr::TerrainRadius;
+    const int z1=int(std::floor(end.z))+scalevr::TerrainRadius;
+    if(x0<0||z0<0||x1>=scalevr::GridSide||z1>=scalevr::GridSide)return {};
+    for(int z=z0;z<=z1;++z)for(int x=x0;x<=x1;++x)
+        out.watchedPages[scalevr::worldPageForCell(z*scalevr::GridSide+x)]=true;
     for(int i=0;i<CutFaceGeometry::N;++i){
         const double v=cells.cells[i].volume;
         if(!std::isfinite(v)||v<0.||v>h3*(1.+1e-10))return {};
