@@ -113,6 +113,12 @@ static void samePhysical(const TrackedSwimmer& a,const TrackedSwimmer& b,const c
         const auto& x=a.swimmer.joints[i];const auto& y=b.swimmer.joints[i];
         maxJointError=std::max({maxJointError,std::abs(x.swing-y.swing),
             std::abs(x.spread-y.spread),std::abs(x.bend-y.bend),std::abs(x.feather-y.feather)});
+        if(!near(x.swing,y.swing,1e-5)||!near(x.spread,y.spread,1e-5)||
+           !near(x.bend,y.bend,1e-5)||!near(x.feather,y.feather,1e-5))
+            std::cerr<<"CLOCK_JOINT_MISMATCH "<<label<<" limb="<<i
+                <<" delta="<<std::abs(x.swing-y.swing)<<","<<std::abs(x.spread-y.spread)<<","
+                <<std::abs(x.bend-y.bend)<<","<<std::abs(x.feather-y.feather)
+                <<" max="<<maxJointError<<"\\n";
         assert(near(x.swing,y.swing,1e-5)&&near(x.spread,y.spread,1e-5)&&
                near(x.bend,y.bend,1e-5)&&near(x.feather,y.feather,1e-5));
     }
