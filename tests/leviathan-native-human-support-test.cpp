@@ -12,7 +12,7 @@ int main(){
     scalevr::LabWorld world(true);WaterArea area(world);TrackedSwimmer swimmer;
     assert(swimmer.enableSharedTerrainWater(world,area));
     std::optional<RigidSwimBody> supportedBody,unsupportedBody;
-    unsigned waterColumns=0,wetCandidates=0,supportedCandidates=0,unsupportedCandidates=0;
+    unsigned waterColumns=0,wetCandidates=0,supportedCandidates=0,unsupportedCandidates=0;\n    unsigned comSupportedCandidates=0,sectionSupportedCandidates=0;\n    double bestMissing=std::numeric_limits<double>::infinity();Vec bestPosition{};
     for(double z=-9.5;z<=-2.5;z+=.15)
         for(double x=-3.5;x<=3.5;x+=.15)
             for(double y=-1.8;y<=-.2;y+=.15){
@@ -47,7 +47,7 @@ int main(){
     assert(currentlyAccepted&&swimmer.sharedDomainTicks==1);
     assert(!nativeHumanFaceSupport(before,swimmer.swimmer.rigid,swimmer.water,area,world,
                                    swimmer.sharedDomain.excluded()).supported);
-    std::cout<<"BODY_FACE_SUPPORT water_columns="<<waterColumns
+    const Vec fieldSample{-.05,-.775,-6.05};\n    const Vec sampleWorld=area.world(fieldSample);\n    const auto sampleBed=world.height(sampleWorld);\n    const bool sampleColumn=canonicalWaterColumn(world,sampleWorld,area.surface);\n    const bool sampleFace=bool(FaceCoupling::sample(swimmer.water,fieldSample,swimmer.sharedDomain.excluded()));\n    const bool sampleBlocked=swimSectionBlocked(world,sampleWorld,.01);\n    std::cout<<"W07_REFERENCE_SAMPLE local_y="<<fieldSample.y<<" world_y="<<sampleWorld.y\n        <<" bed_y="<<(sampleBed?*sampleBed:std::numeric_limits<double>::quiet_NaN())\n        <<" canonical_column="<<sampleColumn<<" center_blocked="<<sampleBlocked\n        <<" face_supported="<<sampleFace<<'\\n';\n    std::cout<<"BODY_FACE_SUPPORT water_columns="<<waterColumns
         <<" wet_body_candidates="<<wetCandidates
         <<" fully_supported_candidates="<<supportedCandidates
         <<" unsupported_candidates="<<unsupportedCandidates
