@@ -16,7 +16,7 @@ struct CutScan {
     std::optional<RigidSwimBody> best;
     std::array<CutSection,HumanVolume.size()> sections{};
     unsigned bodyCandidates{},wetBodies{},completeBodies{},partialBodies{};
-    unsigned wetSamples{},supportedSamples{},unsupportedSamples{},closedFaceSamples{};
+    unsigned wetSamples{},supportedSamples{},unsupportedSamples{},closedFaceSamples{};\n    unsigned bestSupportedSamples{},bestWetSamples{};
 };
 static CutScan scanCut(const LabWorld& world,const WaterArea& area,const LocalWater& water,
                        const CutFaceGeometry& cut,double spacing){
@@ -59,18 +59,15 @@ static CutScan scanCut(const LabWorld& world,const WaterArea& area,const LocalWa
                 out.unsupportedSamples+=candidate.unsupportedSamples;
                 out.closedFaceSamples+=candidate.closedFaceSamples;
                 const bool better=!out.best||
-                    candidate.supportedSamples>out.sections[0].stencil.axis[0].positiveNodes||
-                    (candidate.supportedSamples==out.sections[0].stencil.axis[0].positiveNodes&&
-                     candidate.wetSamples>0);
-                // Keep the first best complete pose, otherwise maximize the
-                // number of section stencils supported at a wet pose.
-                if(!out.best||candidate.supportedSamples>out.sections[0].stencil.axis[0].positiveNodes||
-                   (candidate.supportedSamples==out.sections[0].stencil.axis[0].positiveNodes&&
-                    candidate.wetSamples>out.sections[0].stencil.axis[0].maskedNodes)){
+                    candidate.supportedSamples>out.bestSupportedSamples||
+                    (candidate.supportedSamples==out.bestSupportedSamples&&
+                     candidate.wetSamples>out.bestWetSamples);
+                if(better){
                     out.best=candidate.best;out.sections=candidate.sections;
-                    out.sections[0].stencil.axis[0].positiveNodes=candidate.supportedSamples;
-                    out.sections[0].stencil.axis[0].maskedNodes=candidate.wetSamples;
+                    out.bestSupportedSamples=candidate.supportedSamples;
+                    out.bestWetSamples=candidate.wetSamples;
                 }
+            }
             }
     return out;
 }
