@@ -12,7 +12,8 @@ class OceanClock {
 public:
     static constexpr std::uint64_t Rate=120, UnitsPerTick=1'000'000'000, MaxTicksPerAdvance=6;
     static constexpr double Dt=1./Rate;
-    struct Result{std::uint64_t stepped{},discarded{};double alpha{};};
+    enum class TickDecision {Commit,CommitStop,Reject};
+    struct Result{std::uint64_t stepped{},discarded{};double alpha{};bool rejected{};};
     std::uint64_t ticks()const{return tick_;}
     std::uint64_t fractionUnits()const{return fraction_;}
     std::uint64_t discardedTicks()const{return discarded_;}
@@ -35,19 +36,24 @@ public:
         const auto run=std::min(due,MaxTicksPerAdvance);
         // Drop whole missed ticks rather than sprinting through a long pause
         // or leaving a backlog for the next frame. Retain only the fraction.
-        std::uint64_t executed=0;
+        std::uint64_t executed=0;bool rejected=false;
         for(;executed<run;){
             // bool callbacks may stop after an accepted tick (water exit).
             // A false result does not reject the already executed tick.
             bool proceed=true;
-            if constexpr(std::is_same_v<std::invoke_result_t<Tick&,std::uint64_t,double>,bool>)
+            using Return=std::invoke_result_t<Tick&,std::uint64_t,double>;
+            if constexpr(std::is_same_v<Return,TickDecision>){
+                const auto result=step(tick_,Dt);
+                if(result==TickDecision::Reject){rejected=true;break;}
+                proceed=result==TickDecision::Commit;
+            }else if constexpr(std::is_same_v<Return,bool>)
                 proceed=step(tick_,Dt);
             else step(tick_,Dt);
             ++tick_;++executed;
             if(!proceed)break;
         }
         discarded_+=due-executed;
-        return {executed,due-executed,double(fraction_)/UnitsPerTick};
+        return {executed,due-executed,double(fraction_)/UnitsPerTick,rejected};
     }
 private:
     std::uint64_t tick_{},fraction_{},discarded_{},discardedFraction_{};

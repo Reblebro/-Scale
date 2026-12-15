@@ -9,7 +9,7 @@ struct TailIntent {double effort{},bend{};}; // bend in [-1,1], positive -> +Y t
 struct TailTick {
     double angle{},rate{},requested{},impulse{},positiveWork{};
     Vec offset{},reactionTorque{};
-    bool sampled{};
+    bool sampled{},advanced{};
 };
 struct PointTail {
     Species species;
@@ -66,7 +66,7 @@ struct PointTail {
         // Gravity/buoyancy remain the existing spherical proxy.
         dragImpulse(rigid.body,water,dt);
         hydrostatics(rigid.body,water,dt);
-        rigid.advance(dt);
+        report.advanced=rigid.advance(dt);
         return report;
     }
 };
