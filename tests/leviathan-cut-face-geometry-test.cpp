@@ -846,10 +846,15 @@ static void seededQuestPool(){
                         plus[b]=refined.origin[b]+(boundary+crossingDelta)*refined.cellSize;
                         const auto sm=FaceCoupling::sample(affineField,minus,FaceMask{},fine);
                         const auto sp=FaceCoupling::sample(affineField,plus,FaceMask{},fine);
-                        if(!sm||!sp)continue;
-                        bool changed=false,clipped=false;
+                        const auto legacyMinus=sampleFaces(affineField,FaceMask{},minus);
+                        const auto legacyPlus=sampleFaces(affineField,FaceMask{},plus);
+                        if(!sm||!sp||!legacyMinus||!legacyPlus)continue;
+                        bool changed=false,clipped=false,corrected=false;
                         for(int k=0;k<8;++k){
                             changed=changed||sm->id[a][k]!=sp->id[a][k];
+                            corrected=corrected||
+                                std::abs(sm->weight[a][k]-legacyMinus->weight[a][k])>1e-12||
+                                std::abs(sp->weight[a][k]-legacyPlus->weight[a][k])>1e-12;
                             if(sm->weight[a][k]==0.&&sp->weight[a][k]==0.)continue;
                             const int id=sm->id[a][k];
                             const int x=id%LocalWater::Side,y=id/LocalWater::Side%LocalWater::Side,
@@ -858,7 +863,7 @@ static void seededQuestPool(){
                             const Vec actual=fine.dualVolumeCentroid[a][id]-fine.waterToWorld;
                             clipped=clipped||length(actual-nominal)>1e-7;
                         }
-                        if(changed&&clipped){cutBoundaryPair=std::array<Vec,2>{minus,plus};cutBoundaryComponent=a;}
+                        if(changed&&clipped&&corrected){cutBoundaryPair=std::array<Vec,2>{minus,plus};cutBoundaryComponent=a;}
                     }
     assert(cutBoundaryPair&&cutBoundaryComponent>=0);
     const auto cutMinus=FaceCoupling::sample(affineField,(*cutBoundaryPair)[0],FaceMask{},fine);
@@ -873,6 +878,41 @@ static void seededQuestPool(){
         <<" affine_jump_error="<<std::abs((cutPlus->velocity[cutBoundaryComponent]-
         cutMinus->velocity[cutBoundaryComponent])-(affineValue((*cutBoundaryPair)[1])-
         affineValue((*cutBoundaryPair)[0])))<<std::endl;
+    const auto legacyCutMinus=sampleFaces(affineField,FaceMask{},(*cutBoundaryPair)[0]);
+    const auto legacyCutPlus=sampleFaces(affineField,FaceMask{},(*cutBoundaryPair)[1]);
+    assert(legacyCutMinus&&legacyCutPlus);
+    bool momentCorrected=false;
+    for(int a=0;a<3;++a)for(int k=0;k<8;++k)
+        momentCorrected=momentCorrected||
+            std::abs(cutMinus->weight[a][k]-legacyCutMinus->weight[a][k])>1e-12||
+            std::abs(cutPlus->weight[a][k]-legacyCutPlus->weight[a][k])>1e-12;
+    assert(momentCorrected);
+
+    // Host-side microbenchmark of the actual clipped contact. This measures
+    // sample preparation, not a Quest frame or a full physics tick.
+    for(int i=0;i<8;++i){
+        assert(sampleFaces(affineField,FaceMask{},(*cutBoundaryPair)[0]));
+        assert(FaceCoupling::sample(affineField,(*cutBoundaryPair)[0],FaceMask{},fine));
+    }
+    std::array<double,64> legacyMicros{},preparedMicros{};
+    for(int i=0;i<64;++i){
+        auto start=std::chrono::steady_clock::now();
+        const auto legacy=sampleFaces(affineField,FaceMask{},(*cutBoundaryPair)[0]);
+        const auto legacyEnd=std::chrono::steady_clock::now();
+        const auto prepared=FaceCoupling::sample(affineField,(*cutBoundaryPair)[0],FaceMask{},fine);
+        const auto preparedEnd=std::chrono::steady_clock::now();
+        assert(legacy&&prepared);
+        legacyMicros[i]=std::chrono::duration<double,std::micro>(legacyEnd-start).count();
+        preparedMicros[i]=std::chrono::duration<double,std::micro>(preparedEnd-legacyEnd).count();
+    }
+    std::sort(legacyMicros.begin(),legacyMicros.end());
+    std::sort(preparedMicros.begin(),preparedMicros.end());
+    std::cout<<"CUT_MOMENT_SAMPLE_BENCH legacy_p50_us="<<legacyMicros[32]
+        <<" legacy_p95_us="<<legacyMicros[60]
+        <<" prepared_p50_us="<<preparedMicros[32]
+        <<" prepared_p95_us="<<preparedMicros[60]
+        <<" p50_ratio="<<(preparedMicros[32]/std::max(1e-12,legacyMicros[32]))
+        <<" actual_weights_corrected=1 samples=64"<<std::endl;
 
     // Two real palm offsets from one admitted body pose exchange momentum
     // with the same seeded cut-face field in one shared trial.
