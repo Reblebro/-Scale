@@ -370,6 +370,6 @@ int main(){
         <<" long_run_max_rate_rad_s="<<longRunMaxRate
         <<" long_run_max_angle_rad="<<longRunMaxAngle
         <<" long_run_max_energy_excess_J="<<longRunMaxEnergyExcess
-        <<" long_run_max_sweeps="<<longRunMaxSweeps\n"
+        <<" long_run_max_sweeps="<<longRunMaxSweeps<<"\n"
         <<"PASS production SharedFaceTailLoads with terrain-derived cut-face mass and rollback\n";
 }
