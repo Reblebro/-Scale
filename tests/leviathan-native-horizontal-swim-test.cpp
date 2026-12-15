@@ -37,10 +37,19 @@ int main(){
         assert(actual.tick(area,hands,stroke,&world));
         assert(control.tick(area,hands,rest,&world));
         ++ticks;
+        if(ticks%10==0)std::cout<<"HORIZONTAL_PROGRESS tick="<<ticks
+            <<" pos="<<actual.swimmer.rigid.body.position.x<<","<<actual.swimmer.rigid.body.position.y
+            <<","<<actual.swimmer.rigid.body.position.z
+            <<" unsupported_body="<<actual.sharedUnsupportedBodySamples
+            <<" unsupported_palms="<<actual.sharedUnsupportedPalmSamples
+            <<" orientation="<<actual.swimmer.rigid.orientation.x<<","<<actual.swimmer.rigid.orientation.y
+            <<","<<actual.swimmer.rigid.orientation.z<<","<<actual.swimmer.rigid.orientation.w<<'\\n';
     }
     const Vec actualTravel=actual.swimmer.rigid.body.position-start;
     const Vec controlTravel=control.swimmer.rigid.body.position-start;
     assert(ticks==120&&actual.sharedDomainTicks==120&&control.sharedDomainTicks==120);
+    std::cout<<"HORIZONTAL_COUNTS unsupported_body="<<actual.sharedUnsupportedBodySamples
+        <<" unsupported_palms="<<actual.sharedUnsupportedPalmSamples<<'\\n';
     assert(actual.sharedUnsupportedBodySamples==0&&actual.sharedUnsupportedPalmSamples==0);
     assert(actual.sharedTotalWork>0&&actual.sharedDissipation>0);
     assert(actual.sharedMomentumResidual<1e-8&&actual.sharedLedgerResidual<1e-8);
