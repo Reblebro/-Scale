@@ -1,19 +1,23 @@
 #include "../src/leviathan-cut-face-geometry.hpp"
 #include <cassert>
+#include <cstdlib>
 #include <iomanip>
-#include <source_location>
 #include <iostream>
+#include <source_location>
 using namespace scalevr;
 using namespace leviathan;
 static void eq(double a,double b,double tol=1e-10,std::source_location where=std::source_location::current()){
-    if(!(std::abs(a-b)<=tol)){std::cerr<<\"EQ_FAIL line=\"<<where.line()<<\" actual=\"<<a<<\" expected=\"<<b<<\" tol=\"<<tol<<\"\
-\";std::abort();}
+    if(!(std::abs(a-b)<=tol)){
+        std::cerr<<"EQ_FAIL line="<<where.line()<<" actual="<<a<<" expected="<<b<<" tol="<<tol<<std::endl;
+        std::abort();
+    }
 }
 static void flatAnalytic(){
     LabWorld world(true);world.base.fill(-2.);
     const WetFootprint wet{-3,3,-3,3,0};
     LocalWater water(1.,{-2,-2.5,-2});
-    std::cout<<\"FLAT_ANALYTIC\\n\";\n    const auto g=measureCutFaceGeometry(world,wet,water);
+    std::cout<<"FLAT_ANALYTIC"<<std::endl;
+    const auto g=measureCutFaceGeometry(world,wet,water);
     assert(g.valid&&g.matches(world,wet,water,{}));
     const int full=LocalWater::index(1,1,1),surface=LocalWater::index(1,2,1);
     eq(g.dualVolume[0][full],1.);eq(g.dualMass[0][full],water.density);
@@ -37,17 +41,20 @@ static void flatAnalytic(){
     assert(!g.faceOpen(0,edge));
     // W10 owns interpolation weights. W02 replaces only the geometric
     // diagonal inverse mass using those exact ids/weights.
-    std::cout<<\"FACE_SAMPLE\\n\";\n    const auto sample=FaceCoupling::sample(water,Vec{0,-.5,-.5},FaceMask{});
+    std::cout<<"FACE_SAMPLE"<<std::endl;
+    const auto sample=FaceCoupling::sample(water,Vec{0,-.5,-.5},FaceMask{});
     assert(sample);
     const auto inverse=g.inverseMass(*sample);assert(inverse);
     eq(inverse->y,sample->inverseMass.y);
     assert(inverse->x>sample->inverseMass.x&&inverse->z>sample->inverseMass.z);
     for(int a=0;a<3;++a){
-        double expected=0.;for(int k=0;k<8;++k){
+        double expected=0.;
+        for(int k=0;k<8;++k){
             const int i=sample->id[a][k];const double w=sample->weight[a][k];
             if(w==0.)continue;
             assert(g.faceOpen(a,i));expected+=w*w/g.dualMass[a][i];
-        }eq((*inverse)[a],expected);
+        }
+        eq((*inverse)[a],expected);
     }
     // A fully submerged, uniform patch reduces exactly to W10's original
     // rho*h^3 face mass and inverse-mass result.
@@ -59,6 +66,7 @@ static void flatAnalytic(){
     eq(fullInverse->z,fullSample->inverseMass.z);
 }
 static void construction(){
+    std::cout<<"CONSTRUCTION"<<std::endl;
     LabWorld world(true);world.base.fill(-2.);
     for(int i=0;i<4;++i)assert(world.edit({-18,0,-18},-1,{}));
     const int id=(TerrainRadius+1)*GridSide+TerrainRadius+1;
@@ -77,6 +85,7 @@ static void construction(){
     assert(world.decode(saved)&&g.matches(world,wet,water,{}));
 }
 static void seededQuestPool(){
+    std::cout<<"SEEDED_POOL"<<std::endl;
     LabWorld world(true);
     const double surface=[&]{
         double high=-1e30;
@@ -89,7 +98,7 @@ static void seededQuestPool(){
     const Vec offset{0,surface,0};
     const auto unchanged=world.encode();
     const auto g=measureCutFaceGeometry(world,wet,water);assert(g.valid);
-    assert(g.matches(world,wet,water,offset)==false); // offset is part of the cache key
+    assert(!g.matches(world,wet,water,offset)); // offset is part of the cache key
     const auto gw=measureCutFaceGeometry(world,wet,water,offset);assert(gw.valid&&gw.matches(world,wet,water,offset));
     double volume=0;unsigned positiveCells=0,partialCells=0;
     std::array<unsigned,3> open{},partialArea{},partialMass{};
@@ -115,14 +124,14 @@ static void seededQuestPool(){
         if(s&&gw.inverseMass(*s))++supported;
     }
     std::cout<<"SEEDED_QUEST_CUT volume_m3="<<volume<<" positive_cells="<<positiveCells
-        <<" partial_cells="<<partialCells<<"\n";
+        <<" partial_cells="<<partialCells<<std::endl;
     for(int a=0;a<3;++a)std::cout<<"component="<<a<<" open_faces="<<open[a]
-        <<" partial_area="<<partialArea[a]<<" partial_dual_mass="<<partialMass[a]<<"\n";
-    std::cout<<"W10_staggered_supported_samples="<<supported<<"\n";
+        <<" partial_area="<<partialArea[a]<<" partial_dual_mass="<<partialMass[a]<<std::endl;
+    std::cout<<"W10_staggered_supported_samples="<<supported<<std::endl;
     assert(world.encode()==unchanged);
 }
 int main(){
     std::cout<<std::setprecision(12)<<std::unitbuf;
     flatAnalytic();construction();seededQuestPool();
-    std::cout<<"PASS cut-face dual volumes, aperture continuity, W10 stencil inverse mass, terrain construction, actual Quest pool\n";
+    std::cout<<"PASS cut-face dual volumes, aperture continuity, W10 stencil inverse mass, terrain construction, actual Quest pool"<<std::endl;
 }
