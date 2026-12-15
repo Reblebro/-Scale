@@ -108,7 +108,7 @@ inline TrackedWaterLoads applyTrackedWaterLoads(RigidSwimBody& b,LocalWater& wat
                 const double speed=length(relative);
                 if(speed>1e-12){
                     const double requested=.5*water.density*b.body.drag*b.body.area*speed*speed*Step;
-                    const r=FaceCoupling::point(b,water,{},relative*(-1./speed),requested,0.,*solid);
+                    const auto r=FaceCoupling::point(b,water,{},relative*(-1./speed),requested,0.,*solid);
                     if(!r.accepted){report.accepted=false;b.body.area=originalArea;return report;}
                 }
             }
@@ -141,7 +141,9 @@ inline bool trackedPhysicalTick(Swim3D& swimmer,LocalWater& water,const WaterAre
 struct TrackedSwimmer {
     Swim3D swimmer;
     LocalWater water{2./3.,{-4.,-2.01,-10.}};
-    NativeWetPalmField nativeWetPalm;\n    std::array<Vec,2> previousWorldPalm{};\n    std::array<bool,2> hasPreviousWorldPalm{};
+    NativeWetPalmField nativeWetPalm;
+    std::array<Vec,2> previousWorldPalm{};
+    std::array<bool,2> hasPreviousWorldPalm{};
     bool wet=false;
     std::optional<std::int64_t> lastTime;
     TrackedPalms previous{};
