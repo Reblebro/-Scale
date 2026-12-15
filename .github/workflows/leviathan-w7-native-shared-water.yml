@@ -1,7 +1,7 @@
 name: Leviathan W07 native shared terrain-water swimmer
 on:
   push:
-    branches: [leviathan/w7-native-shared-water, physics/w12-native-swim-ledger]
+    branches: [leviathan/w7-native-shared-water, physics/w12-native-swim-ledger, leviathan/w9-w12-page-cache]
 permissions:
   contents: read
 jobs:
@@ -22,9 +22,9 @@ jobs:
           /usr/bin/time -f 'tracked_swimmer_peak_rss_kib=%M elapsed_s=%e' /tmp/shared-swimmer
       - name: Exact W03 mask cache and canonical-domain integration
         run: |
-          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-terrain-water-mask-cache-test.cpp -o /tmp/mask-cache
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/leviathan-terrain-water-mask-cache-test.cpp -o /tmp/mask-cache
           /tmp/mask-cache
-          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-canonical-wet-domain-cache-test.cpp -o /tmp/domain-cache
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/leviathan-canonical-wet-domain-cache-test.cpp -o /tmp/domain-cache
           /tmp/domain-cache
       - name: Wetted-section drag scaling and momentum exchange
         run: |
@@ -45,7 +45,7 @@ jobs:
           /tmp/shared-swimmer-san
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-shared-drag-test.cpp -o /tmp/shared-drag-san
           /tmp/shared-drag-san
-          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-terrain-water-mask-cache-test.cpp -o /tmp/mask-cache-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer -Isrc tests/leviathan-terrain-water-mask-cache-test.cpp -o /tmp/mask-cache-san
           /tmp/mask-cache-san
-          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-canonical-wet-domain-cache-test.cpp -o /tmp/domain-cache-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer -Isrc tests/leviathan-canonical-wet-domain-cache-test.cpp -o /tmp/domain-cache-san
           /tmp/domain-cache-san

@@ -14,6 +14,7 @@ int main(){
     const auto init=domain.initialize(world,footprint,water,{0,area.surface,0});
     assert(init.status==CanonicalWetDomain::Status::Accepted&&init.admitted==400);
     assert(domain.cacheCounters().rebuilds==1&&domain.cacheCounters().hits==0);
+    assert(domain.watchedPageCount()>0&&domain.watchedPageCount()<=4);
     for(int i=0;i<8;++i){
         const auto q=domain.advance(world,water,Step,1e-6,256,192,1e-8);
         assert(q.status==CanonicalWetDomain::Status::Accepted&&q.advancedSeconds==Step);
@@ -62,6 +63,7 @@ int main(){
     std::cout<<"CANONICAL_DOMAIN_CACHE hits="<<domain.cacheCounters().hits
         <<" rebuilds="<<domain.cacheCounters().rebuilds
         <<" rejections="<<domain.cacheCounters().rejections
+        <<" watched_pages="<<domain.watchedPageCount()
         <<" admitted_cells="<<init.admitted
         <<" distant_edit_hit=1 shifted_origin_reject=1 spacing_reject=1 density_reject=1 world_identity_reject=1 local_edit_reject=1\\n"
         <<"PASS canonical wet domain validates exact cached terrain/world/water lattice before every field transaction\\n";
