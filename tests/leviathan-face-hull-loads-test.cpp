@@ -35,7 +35,7 @@ int main(){
     auto water=initial;PilotedSub hull;hull.rigid.body.position={0,-1,0};
     const auto p0=totalP(hull,water,mask),l0=totalL(hull,water,mask);
     FaceHullLoadsReport loads;
-    const PilotCommand command{.7,.2,.1,.15,.2,-.1};
+    const PilotCommand command{.7,.3,.1,.15,.2,-.1};
     const bool loaded=applyFaceHullLoads(hull,water,mask,command,loads);
     if(!loaded)std::cerr<<"HULL_LOAD_FAILURE="<<int(loads.failure)
         <<" attempted="<<loads.attemptedThrusters<<" motors="<<loads.actuator.wetThrusters
