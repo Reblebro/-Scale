@@ -60,13 +60,13 @@ int main(){
 
     // Use the real LabWorld-derived canonical mask and the native Quest field.
     // The test actor is deliberately separate from the scene's optional fish.
-    LabWorld world(true);
+    scalevr::LabWorld world(true);
     world.base.fill(-2.);
     WaterArea area(world);
     TrackedSwimmer owner;
     assert(owner.enableSharedTerrainWater(world,area,false));
     const auto& solid=owner.sharedDomain.excluded();
-    const WetFootprint footprint{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
+    const scalevr::WetFootprint footprint{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
     const Vec worldOffset{0.,area.surface,0.};
 
     DynamicTail fish(ReefFish,{0.,-.8,-6.});
