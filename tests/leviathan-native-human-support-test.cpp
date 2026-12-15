@@ -43,17 +43,32 @@ int main(){
                                             swimmer.sharedDomain.excluded());
     assert(!bad.supported&&bad.wetSections>0&&bad.missingCenters>0);
     assert(!path.supported&&path.missingCenters>0);
-    // Demonstrate the existing runtime gap without altering its source:
-    // an unsupported wet body currently advances because absent COM/palm
-    // stencils are treated as omitted loads rather than a failed tick.
+    // Unsupported wet COM is now a rejected transaction. The staged actor
+    // and every fluid cell remain exactly at their accepted pre-tick state.
     swimmer.swimmer.rigid=*unsupportedBody;
     swimmer.swimmer.rigid.body.velocity={0,0,-.1};
     const auto before=swimmer.swimmer.rigid;
+    const auto fieldBefore=swimmer.water;
     const auto c=hands();const std::array<Vec,2> sweep{};
-    const bool currentlyAccepted=swimmer.tick(area,c,sweep,&world);
-    assert(currentlyAccepted&&swimmer.sharedDomainTicks==1);
+    const bool unsupportedAccepted=swimmer.tick(area,c,sweep,&world);
+    assert(!unsupportedAccepted&&swimmer.sharedDomainTicks==0&&swimmer.sharedSupportRejects==1);
+    assert(swimmer.sharedSupportMissingCenters>0);
+    assert(swimmer.swimmer.rigid.body.position==before.body.position);
+    assert(swimmer.swimmer.rigid.body.velocity==before.body.velocity);
+    assert(swimmer.swimmer.rigid.angularMomentum==before.angularMomentum);
+    assert(swimmer.water.velocity==fieldBefore.velocity);
     assert(!nativeHumanFaceSupport(before,swimmer.swimmer.rigid,swimmer.water,area,world,
                                    swimmer.sharedDomain.excluded()).supported);
+    // A separately certified pose still completes the same production tick.
+    TrackedSwimmer acceptedSwimmer;
+    assert(acceptedSwimmer.enableSharedTerrainWater(world,area));
+    acceptedSwimmer.swimmer.rigid=*supportedBody;
+    acceptedSwimmer.swimmer.rigid.body.velocity={0,0,-.01};
+    const auto supportedBefore=acceptedSwimmer.swimmer.rigid;
+    const bool supportedAccepted=acceptedSwimmer.tick(area,c,sweep,&world);
+    assert(supportedAccepted&&acceptedSwimmer.sharedDomainTicks==1&&acceptedSwimmer.sharedSupportRejects==0);
+    assert(nativeHumanFaceSupport(supportedBefore,acceptedSwimmer.swimmer.rigid,acceptedSwimmer.water,area,world,
+                                  acceptedSwimmer.sharedDomain.excluded()).supported);
     const Vec fieldSample{-.05,-.775,-6.05};
     const Vec sampleWorld=area.world(fieldSample);
     const auto sampleBed=world.height(sampleWorld);
@@ -75,5 +90,5 @@ int main(){
         <<" crossing_path_missing_COM_samples="<<path.missingCenters
         <<" existing_tick_accepted_without_stencil="<<currentlyAccepted
         <<" ticks="<<swimmer.sharedDomainTicks<<'\n';
-    std::cout<<"PASS read-only human COM face-support witness; confirms fail-open runtime case for W07 integration\n";
+    std::cout<<"PASS production COM support gate rejects unsupported tick atomically and accepts supported wet pose\n";
 }
