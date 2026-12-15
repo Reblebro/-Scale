@@ -13,10 +13,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Existing dynamic-tail baseline
+      - name: Existing W04 behavior and ownership regressions
         run: |
-          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-dynamic-tail-test.cpp -o /tmp/tail
-          /tmp/tail
+          set -euo pipefail
+          for name in leviathan-behavior-test leviathan-behavior-ownership-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$name.cpp -o /tmp/$name
+            /tmp/$name
+          done
       - name: Inertia-aware course controller experiment
         run: |
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-dynamic-course-control-test.cpp -o /tmp/course
