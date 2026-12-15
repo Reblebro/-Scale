@@ -1,0 +1,22 @@
+name: Leviathan VECTOR mixed contact and joint
+on:
+  push:
+    branches: ['leviathan/w9-mixed-contact']
+permissions:
+  contents: read
+jobs:
+  mixed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Actual cumulative contact joint and water reference
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-mixed-joint-contact-test.cpp -o /tmp/mixed
+          /usr/bin/time -f 'peak_rss_KiB=%M wall_s=%e' /tmp/mixed
+      - name: ASan and UBSan
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-mixed-joint-contact-test.cpp -o /tmp/mixed-san
+          /tmp/mixed-san
