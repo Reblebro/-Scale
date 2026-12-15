@@ -58,3 +58,23 @@ assert passengers(release)[-1][0]==0 and snapshots(release)[-1][:3]==("63","0","
 assert float(re.findall(r"human=([\d.e+-]+)",snapshots(release)[-1][6])[0])>0,release
 print("PASS interactive attach, shared powered ride, release, and remote rejection")
 print(ride)
+
+# Matched two-second actual-executable comparison: the only control
+# difference is attaching the passenger. Both share the same active fish,
+# initial geometry, motor command and physical water field.
+controls=["fish 0.6 0","pilot 0.1 0 0 0 0 0","run 80"]
+unloaded=run(["dock"]+controls)
+loaded=run(["dock","attach"]+controls)
+u,l=snapshots(unloaded)[-1],snapshots(loaded)[-1]
+assert u[:3]==l[:3]==("240","0","0"),(unloaded,loaded)
+assert passengers(loaded)[-1][0]==1 and passengers(unloaded)[-1][0]==0
+def forward_speed(snapshot,actor_index):
+    return -float(snapshot[actor_index].split()[-2])
+loaded_speed=forward_speed(l,5)
+unloaded_speed=forward_speed(u,5)
+assert 0 < loaded_speed < unloaded_speed, (loaded,unloaded)
+assert float(re.findall(r"fish=([\d.e+-]+)",l[6])[0])>0
+assert snapshots(run(["dock","attach"]+controls))[-1]==l
+assert passengers(loaded)[-1][1]<=.002
+print("PASS 240-tick loaded/unloaded hull comparison with actual active fish, exact repeat")
+print(f"LOADING loaded_m_s={loaded_speed:.12g} unloaded_m_s={unloaded_speed:.12g} gap_m={passengers(loaded)[-1][1]:.12g}")
