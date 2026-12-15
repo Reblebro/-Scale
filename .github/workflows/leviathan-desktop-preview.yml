@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: leviathan-desktop-preview-release
+  group: leviathan-desktop-verified-platform-pair
   cancel-in-progress: true
 jobs:
   linux:
@@ -17,7 +17,7 @@ jobs:
           fetch-depth: 8
           persist-credentials: false
       - name: Bind the preview to the verified physics baseline
-        run: git fetch --depth=2 origin "$GITHUB_SHA" && git merge-base --is-ancestor 5d23e81f13930b5412dd9f86f151b1c4c24f02ce HEAD
+        run: git merge-base --is-ancestor 5d23e81f13930b5412dd9f86f151b1c4c24f02ce HEAD
       - name: Native build and verified world bundle
         env:
           GH_TOKEN: ${{ github.token }}
