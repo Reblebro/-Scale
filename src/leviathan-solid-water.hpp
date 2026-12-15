@@ -1,10 +1,12 @@
 #pragma once
 #include "leviathan-flow.hpp"
+#include <utility>
 
 namespace leviathan {
 // Single prescribed, rigid translating obstacle in the Lab 2 periodic patch.
 // A blocked face uses the obstacle's normal speed, and pressure modifies only
-// fluid-to-fluid faces. No free surface, moving-mask remap, or force feedback.
+// fluid-to-fluid faces. Optional fixed-mask dynamic projection below.
+// No free surface or moving-mask remap.
 class SolidWater {
     static constexpr int S=LocalWater::Side,N=LocalWater::Count;
     using Scalar=std::array<double,N>;
@@ -81,6 +83,94 @@ public:
         water.velocity=next;
         out.accepted=true;
         return out;
+    }
+    // Dynamic translation on a FIXED mask: free face DOFs carry rho*h^3
+    // mass; boundary faces are constraints, not additional water mass.
+    // Solve D M^-1 D^T jointly with the three body velocity DOFs.
+    // No position advancement, remap, rotation, hydrostatics or drag here.
+    struct CoupledReport {
+        double before{},after{},energyBefore{},energyAfter{},momentumResidual{};
+        Vec bodyImpulse{}; int iterations{}; bool accepted{};
+    };
+    CoupledReport projectCoupled(LocalWater& water, Body& body, int limit=256,
+                                 double tolerance=1e-8) {
+        CoupledReport out;
+        if(!body.valid() || !WaterFlow::valid(water) || length(body.velocity)>1000. ||
+           limit<1 || !std::isfinite(tolerance) || tolerance<=0. ||
+           !std::any_of(solid_.begin(),solid_.end(),[](bool v){return v;}))return out;
+        const double ratio=water.cellMass/body.mass;
+        if(!std::isfinite(ratio)||ratio<=0.)return out;
+        limit=std::min(limit,256);
+        auto reaction=[&](const Scalar& p){
+            Vec v{};
+            for(int i=0;i<N;++i)for(int a=0;a<3;++a){
+                const int j=WaterFlow::neighbor(i,a,1);
+                if(solid_[i]!=solid_[j])v[a]+=solid_[i]?-p[j]:p[i];
+            }
+            return v;
+        };
+        auto apply=[&](const Scalar& p){
+            auto v=laplace(p); const Vec q=reaction(p)*ratio;
+            for(int i=0;i<N;++i)for(int a=0;a<3;++a){
+                const int j=WaterFlow::neighbor(i,a,1);
+                if(solid_[i]!=solid_[j]){
+                    if(solid_[i])v[j]-=q[a]; else v[i]+=q[a];
+                }
+            }
+            return v;
+        };
+        auto account=[&](const Field& u,Vec speed){
+            Vec p=speed*body.mass; double e=.5*body.mass*dot(speed,speed);
+            for(int i=0;i<N;++i)for(int a=0;a<3;++a){
+                const int j=WaterFlow::neighbor(i,a,1);
+                if(!solid_[i]&&!solid_[j]){
+                    p[a]+=water.cellMass*u[i][a];
+                    e+=.5*water.cellMass*u[i][a]*u[i][a];
+                }
+            }
+            return std::pair{p,e};
+        };
+        auto next=water.velocity;
+        const auto [p0,e0]=account(next,body.velocity); out.energyBefore=e0;
+        if(!finite(p0)||!std::isfinite(e0))return out;
+        for(int i=0;i<N;++i)for(int a=0;a<3;++a){
+            const int j=WaterFlow::neighbor(i,a,1);
+            if(solid_[i]||solid_[j])next[i][a]=solid_[i]!=solid_[j]?body.velocity[a]:0.;
+        }
+        auto rhs=fluidDivergence(next); out.before=fluidRms(rhs)/water.cellSize;
+        for(double& v:rhs)v=-v;
+        Scalar p{},r=rhs,d=r; double rr=WaterFlow::inner(r,r);
+        for(int k=0;k<limit&&fluidRms(r)>tolerance*water.cellSize;++k){
+            const auto ad=apply(d); const double denom=WaterFlow::inner(d,ad);
+            if(!std::isfinite(denom)||denom<=0.||!std::isfinite(rr))break;
+            const double alpha=rr/denom;
+            for(int i=0;i<N;++i){p[i]+=alpha*d[i];r[i]-=alpha*ad[i];}
+            const double n=WaterFlow::inner(r,r); ++out.iterations;
+            if(n<=0.)break;
+            const double beta=n/rr;rr=n;
+            for(int i=0;i<N;++i)d[i]=r[i]+beta*d[i];
+        }
+        const Vec impulse=reaction(p)*water.cellMass;
+        const Vec speed=body.velocity+impulse/body.mass;
+        if(!finite(impulse)||!finite(speed)||length(speed)>1000.)return out;
+        for(int i=0;i<N;++i){
+            for(int a=0;a<3;++a){
+                const int j=WaterFlow::neighbor(i,a,1);
+                if(!solid_[i]&&!solid_[j])next[i][a]+=p[i]-p[j];
+                else if(solid_[i]!=solid_[j])next[i][a]=speed[a];
+            }
+            if(!finite(next[i])||length(next[i])>1000.)return out;
+        }
+        out.after=fluidRms(fluidDivergence(next))/water.cellSize;
+        const auto [p1,e1]=account(next,speed); out.energyAfter=e1;
+        out.momentumResidual=length(p1-p0);
+        // Momentum tolerance scales with total available momentum (Cauchy).
+        const double scale=std::sqrt(2.*e0)*std::sqrt(body.mass+3.*N*water.cellMass);
+        if(!std::isfinite(out.after)||out.after>3.*tolerance||!std::isfinite(e1)||
+           !std::isfinite(scale)||!std::isfinite(out.momentumResidual)||
+           e1>e0+1e-10*std::max(1.,e0)||out.momentumResidual>1e-10*std::max(1.,scale))return out;
+        water.velocity=next;body.velocity=speed;speed_=speed;
+        out.bodyImpulse=impulse;out.accepted=true;return out;
     }
 };
 }
