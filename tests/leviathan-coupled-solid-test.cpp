@@ -26,4 +26,22 @@ int main(){
     LocalWater current;current.velocity.fill({.75,0,0});Body passive;passive.mass=20000.;
     report=wall.projectCoupled(current,passive);assert(report.accepted&&passive.velocity.x>0.&&passive.velocity.x<.75);
     std::cout<<"passive current speed="<<passive.velocity.x<<" residual="<<report.momentumResidual<<"\n";
+    // Galilean shift: same relative state must produce the same impulse.
+    SolidWater a,bound;assert(a.setBox({4,4,4},{8,8,8},{}));assert(bound.setBox({4,4,4},{8,8,8},{}));
+    LocalWater x,y;Body bx,by;bx.mass=by.mass=20000.;bx.velocity={.75,-.2,.1};
+    const Vec shift={.4,.3,-.5};by.velocity=bx.velocity+shift;y.velocity.fill(shift);
+    const auto ax=a.projectCoupled(x,bx),ay=bound.projectCoupled(y,by);
+    std::cerr<<"shift accepted="<<ax.accepted<<","<<ay.accepted<<" error="<<length(ax.bodyImpulse-ay.bodyImpulse)<<" residual="<<ax.after<<","<<ay.after<<"\n";
+    assert(ax.accepted&&ay.accepted&&length(ax.bodyImpulse-ay.bodyImpulse)<1e-5);
+    assert(length(by.velocity-bx.velocity-shift)<1e-8);
+    double maxShiftError=0.;
+    for(int i=0;i<LocalWater::Count;++i)for(int k=0;k<3;++k)
+        if(!inside(i)&&!inside(WaterFlow::neighbor(i,k,1)))
+            maxShiftError=std::max(maxShiftError,std::abs(y.velocity[i][k]-x.velocity[i][k]-shift[k]));
+    assert(maxShiftError<1e-8);
+    // Already compatible velocities must not accumulate extra pressure kicks.
+    const Vec settled=bx.velocity;double maxKick=0.;
+    for(int i=0;i<120;++i){const auto again=a.projectCoupled(x,bx);assert(again.accepted);maxKick=std::max(maxKick,length(again.bodyImpulse));}
+    assert(length(bx.velocity-settled)<1e-8);
+    std::cout<<"translation field error="<<maxShiftError<<" m/s; 120 re-projections max kick="<<maxKick<<" N*s\n";
 }
