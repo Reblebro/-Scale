@@ -1,0 +1,38 @@
+name: Leviathan W03 cut-face angular-momentum audit
+on:
+  push:
+    branches: [leviathan/w03-lab11-terrain-water-mask]
+    paths:
+      - src/leviathan-terrain-page-watch.hpp
+      - src/leviathan-terrain-water-mask-cache.hpp
+      - tests/leviathan-cut-face-angular-momentum-audit.cpp
+      - .github/workflows/leviathan-w03-cut-face-angular-momentum-audit.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Materialize exact W02 cut-face geometry and W10 mass provider
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin f3320ffab6e732aac7971b71dc2539492570a9b3
+          git show f3320ffab6e732aac7971b71dc2539492570a9b3:src/vr-water-cut-geometry.hpp > src/vr-water-cut-geometry.hpp
+          git show f3320ffab6e732aac7971b71dc2539492570a9b3:src/leviathan-cut-face-geometry.hpp > src/leviathan-cut-face-geometry.hpp
+          git show f3320ffab6e732aac7971b71dc2539492570a9b3:src/leviathan-face-exchange.hpp > src/leviathan-face-exchange.hpp
+          git show f3320ffab6e732aac7971b71dc2539492570a9b3:src/leviathan-face-coupling.hpp > src/leviathan-face-coupling.hpp
+      - name: Optimized cut-face angular momentum audit
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-cut-face-angular-momentum-audit.cpp -o /tmp/cut-face-angular
+          /usr/bin/time -v /tmp/cut-face-angular
+      - name: Address, undefined behavior and float conversion sanitizers
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-cut-face-angular-momentum-audit.cpp -o /tmp/cut-face-angular-sanitize
+          /tmp/cut-face-angular-sanitize

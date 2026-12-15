@@ -1,0 +1,29 @@
+name: Leviathan W03 Lab11 terrain water mask
+on:
+  push:
+    branches: [leviathan/w03-lab11-terrain-water-mask]
+    paths:
+      - src/leviathan-terrain-water-mask.hpp
+      - tests/leviathan-terrain-water-mask-test.cpp
+      - .github/workflows/leviathan-terrain-water-mask.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Canonical terrain occupancy and masked field transport
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/leviathan-terrain-water-mask-test.cpp -o /tmp/terrain-water-mask
+          /usr/bin/time -v /tmp/terrain-water-mask
+      - name: Address and undefined behavior checks
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc tests/leviathan-terrain-water-mask-test.cpp -o /tmp/terrain-water-mask-sanitize
+          /tmp/terrain-water-mask-sanitize

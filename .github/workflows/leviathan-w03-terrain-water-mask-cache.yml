@@ -1,0 +1,29 @@
+name: Leviathan W03 terrain-water mask cache
+on:
+  push:
+    branches: [leviathan/w03-lab11-terrain-water-mask]
+    paths:
+      - src/leviathan-terrain-water-mask-cache.hpp
+      - tests/leviathan-terrain-water-mask-cache-test.cpp
+      - .github/workflows/leviathan-w03-terrain-water-mask-cache.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and measure exact mask cache
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/leviathan-terrain-water-mask-cache-test.cpp -o /tmp/mask-cache
+          /usr/bin/time -v /tmp/mask-cache
+      - name: Address and undefined behavior sanitizers
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer -Isrc tests/leviathan-terrain-water-mask-cache-test.cpp -o /tmp/mask-cache-sanitize
+          /tmp/mask-cache-sanitize
