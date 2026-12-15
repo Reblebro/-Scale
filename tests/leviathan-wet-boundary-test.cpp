@@ -69,7 +69,7 @@ int main(){
         const auto sample=FaceCoupling::sample(w,aa.rigid.body.position);assert(sample&&length(sample->velocity-current)<1e-13);
         load=FaceCoupling::point(aa.rigid,w,{},Vec{-1,0,0},.1,0.);
         assert(load.accepted&&length(load.impulse)>0&&load.work==0);
-        aa.rigid.body.position-=shift;
+        aa.rigid.body.position=aa.rigid.body.position-shift;
         const auto projected=f.project(w);assert(projected.accepted);divergence=projected.after;
         a=aa;b=bb;water=w;flow=f;regions=rr;
         return OceanClock::TickDecision::Commit;
