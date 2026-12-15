@@ -2,6 +2,7 @@
 #include "leviathan-behavior.hpp"
 #include "leviathan-dynamic-tail.hpp"
 #include "leviathan-face-coupling.hpp"
+#include "leviathan-cut-face-geometry.hpp"
 #include "vr-wet-clearance.hpp"
 
 namespace leviathan::behavior {
@@ -20,6 +21,7 @@ struct DynamicWetRouteSensor {
     const FaceMask& solid;
     const DynamicTail& animal;
     Vec worldOffset{};
+    const CutFaceGeometry* cutGeometry{};
     unsigned queries{},inspectedCells{};
     bool cacheValid{};
     Vec cacheAt{},cacheDirection{};
@@ -28,6 +30,7 @@ struct DynamicWetRouteSensor {
     static constexpr unsigned Refinements=6;
     std::optional<double> operator()(Vec at,Vec direction,double range,double radius){
         if(!finite(at)||!finite(direction)||!finite(worldOffset)||
+           (cutGeometry&&!cutGeometry->matchesField(water))||
            !std::isfinite(range)||range<=0.||range>128.||
            !std::isfinite(radius)||radius<=0.||radius>64.)return {};
         const double magnitude=length(direction);
@@ -54,9 +57,13 @@ struct DynamicWetRouteSensor {
             const Vec origin=animal.center();
             const std::array<Vec,2> offsets{{animal.torso.body.position-origin,
                                              animal.tail.body.position-origin}};
+            const auto supported=[&](Vec point){
+                return cutGeometry?FaceCoupling::sample(water,point,solid,*cutGeometry):
+                                    FaceCoupling::sample(water,point,solid);
+            };
             for(unsigned n=0;n<=steps;++n){
                 const Vec center=at+direction*(distance*double(n)/steps);
-                for(Vec offset:offsets)if(!FaceCoupling::sample(water,center+offset,solid))return false;
+                for(Vec offset:offsets)if(!supported(center+offset))return false;
             }
             return true;
         };
@@ -87,10 +94,11 @@ inline Box dynamicSegmentSweep(const RigidSwimBody& before,const RigidSwimBody& 
 // orientation-independent swept envelope and all eight staggered corners.
 inline bool dynamicTailWetSupported(const DynamicTail& before,const DynamicTail& after,
     const LocalWater& water,const FaceMask& solid,const scalevr::LabWorld& world,
-    const scalevr::WetFootprint& footprint,Vec worldOffset){
+    const scalevr::WetFootprint& footprint,Vec worldOffset,
+    const CutFaceGeometry* cutGeometry=nullptr){
     if(!jointBodyValid(before.torso)||!jointBodyValid(before.tail)||
        !jointBodyValid(after.torso)||!jointBodyValid(after.tail)||
-       !finite(worldOffset)||before.tailLength<=0.||before.tailLength>=before.species.length||
+       !finite(worldOffset)||(cutGeometry&&!cutGeometry->matchesField(water))||before.tailLength<=0.||before.tailLength>=before.species.length||
        std::abs(before.species.length-after.species.length)>1e-10)return false;
     const std::array<Box,2> bounds{{
         dynamicSegmentSweep(before.torso,after.torso,before.species.length-before.tailLength),
@@ -105,9 +113,11 @@ inline bool dynamicTailWetSupported(const DynamicTail& before,const DynamicTail&
     const auto supportedAt=[&](const DynamicTail& actor){
         const Vec fin=actor.tail.body.position+
             scalevr::rotate(actor.tail.orientation,{0,0,actor.tailLength*.5});
-        return FaceCoupling::sample(water,actor.torso.body.position,solid)&&
-               FaceCoupling::sample(water,actor.tail.body.position,solid)&&
-               FaceCoupling::sample(water,fin,solid);
+        const auto supported=[&](Vec point){
+            return cutGeometry?FaceCoupling::sample(water,point,solid,*cutGeometry):
+                                FaceCoupling::sample(water,point,solid);
+        };
+        return supported(actor.torso.body.position)&&supported(actor.tail.body.position)&&supported(fin);
     };
     return supportedAt(before)&&supportedAt(after);
 }
@@ -134,16 +144,19 @@ inline bool orientDynamicTail(DynamicTail& actor,Vec direction){
 // as the tracked human. Missing face support rejects the entire outer tick.
 struct SharedFaceTailLoads {
     const FaceMask& solid;
+    const CutFaceGeometry* cutGeometry{};
     std::optional<ImpulseReport> thrust(RigidSwimBody& body,LocalWater& water,
         Vec at,Vec direction,double requested,double budget)const{
-        const auto q=FaceCoupling::point(body,water,at,direction,requested,budget,solid);
+        const auto q=cutGeometry?FaceCoupling::point(body,water,at,direction,requested,budget,solid,*cutGeometry):
+                                  FaceCoupling::point(body,water,at,direction,requested,budget,solid);
         if(!q.accepted)return {};
         return ImpulseReport{length(q.impulse),q.work};
     }
     bool resist(RigidSwimBody& body,LocalWater& water,double segmentLength,double dt)const{
         (void)segmentLength;
         if(!std::isfinite(dt)||dt<=0.||dt>Step)return false;
-        const auto sample=FaceCoupling::sample(water,body.body.position,solid);
+        const auto sample=cutGeometry?FaceCoupling::sample(water,body.body.position,solid,*cutGeometry):
+                                       FaceCoupling::sample(water,body.body.position,solid);
         if(!sample)return false;
         const Vec relative=body.body.velocity-sample->velocity;
         const double speed=length(relative);
@@ -152,7 +165,8 @@ struct SharedFaceTailLoads {
         const double requested=.5*water.density*body.body.drag*body.body.area*
             body.body.submerged()*speed*speed*dt;
         if(!std::isfinite(requested)||requested<0.)return false;
-        const auto q=FaceCoupling::point(body,water,{},relative*(-1./speed),requested,0.,solid);
+        const auto q=cutGeometry?FaceCoupling::point(body,water,{},relative*(-1./speed),requested,0.,solid,*cutGeometry):
+                                  FaceCoupling::point(body,water,{},relative*(-1./speed),requested,0.,solid);
         return q.accepted;
     }
 };
@@ -167,16 +181,19 @@ template<class Clearance>
 DynamicAutonomyTrial stageDynamicAutonomy(
     const DynamicTail& actor,const LocalWater& water,const FaceMask& solid,
     const Memory& acceptedMemory,std::uint64_t tick,Vec goal,Clearance&& clearance,
-    Profile profile=Reef,double straightHeadingTolerance=.25){
+    Profile profile=Reef,double straightHeadingTolerance=.25,
+    const CutFaceGeometry* cutGeometry=nullptr){
     DynamicAutonomyTrial out;
     if(!jointBodyValid(actor.torso)||!jointBodyValid(actor.tail)||
        !std::isfinite(actor.species.mass)||actor.species.mass<=0.||
        !finite(goal)||!std::isfinite(acceptedMemory.remainingJoules)||
        acceptedMemory.remainingJoules<0.||
        !std::isfinite(straightHeadingTolerance)||straightHeadingTolerance<0.||
-       straightHeadingTolerance>Pi)return out;
-    const auto torsoFlow=FaceCoupling::sample(water,actor.torso.body.position,solid);
-    const auto tailFlow=FaceCoupling::sample(water,actor.tail.body.position,solid);
+       straightHeadingTolerance>Pi||(cutGeometry&&!cutGeometry->matchesField(water)))return out;
+    const auto torsoFlow=cutGeometry?FaceCoupling::sample(water,actor.torso.body.position,solid,*cutGeometry):
+                                      FaceCoupling::sample(water,actor.torso.body.position,solid);
+    const auto tailFlow=cutGeometry?FaceCoupling::sample(water,actor.tail.body.position,solid,*cutGeometry):
+                                     FaceCoupling::sample(water,actor.tail.body.position,solid);
     const Vec forward=scalevr::rotate(actor.torso.orientation,{0,0,-1});
     const double forwardLength=length(Vec{forward.x,0.,forward.z});
     const double yaw=std::atan2(forward.x,-forward.z);
