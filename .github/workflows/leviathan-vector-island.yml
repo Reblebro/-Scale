@@ -1,0 +1,21 @@
+name: Leviathan VECTOR multi-link hinge island
+on:
+  push:
+    branches: ['leviathan/w9-hinge-island']
+permissions:
+  contents: read
+jobs:
+  island:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Multi-link native reference and inherited rate fixture
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-hinge-island-test.cpp -o /tmp/island
+          /usr/bin/time -f 'peak_rss_KiB=%M wall_s=%e' /tmp/island
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-hinge-rate-test.cpp -o /tmp/rate && /tmp/rate
+      - name: Sanitized island reference
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-hinge-island-test.cpp -o /tmp/island-san && /tmp/island-san
