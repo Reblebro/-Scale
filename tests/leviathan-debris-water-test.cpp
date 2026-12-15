@@ -101,9 +101,16 @@ int main(){
     require(applyDebrisWaterLoads(trial,staged,0).accepted&&trial.rigid.advance(Step),"trial changes");
     require(!flow.advance(staged,Step,.04,16,1).accepted,"forced projection rejection");
     require(wood.rigid.body.position==old.position&&wood.rigid.body.velocity==old.velocity&&water.velocity==oldField,"original state unchanged");
-    const auto off=run(72,false,false),disconnected=run(72,true,true),on=run(72,true,false);
+    const auto off=run(72,false,false),on=run(72,true,false);
+    const auto isolatedOff=run(72,false,true),disconnected=run(72,true,true);
     const auto b=run(90,true,false),c=run(120,true,false);
-    near(disconnected.velocity.z,off.velocity.z,1e-12,"disconnected control");
+    // An unpowered fish can still passively react to the debris's field.
+    // Hold the connectivity topology fixed when changing source effort.
+    std::cout<<std::setprecision(12)<<"controls shared_off="<<off.velocity.z
+        <<" shared_on="<<on.velocity.z<<" isolated_off="<<isolatedOff.velocity.z
+        <<" isolated_on="<<disconnected.velocity.z<<std::endl;
+    require(disconnected.position==isolatedOff.position&&
+        disconnected.velocity==isolatedOff.velocity,"disconnected source has exactly no effect");
     const double effect=std::abs(on.velocity.z-off.velocity.z);
     require(effect>1e-12,"actual fish influences debris through shared field");
     for(const auto* other:{&b,&c})
