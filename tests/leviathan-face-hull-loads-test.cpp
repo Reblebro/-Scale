@@ -1,4 +1,5 @@
 #include "../src/vr-water-cells.hpp"
+#include "../src/leviathan-quest-swim.hpp"
 #include "../src/leviathan-stationary-water.hpp"
 #include "../src/leviathan-face-hull-loads.hpp"
 #include <cassert>
@@ -133,7 +134,8 @@ int main(){
     assert(seededGeometry.valid&&seededGeometry.count(Kind::Wet)>0);
     const auto seededMask=maskOf(seededGeometry);
     SolidWater seededDomain;assert(seededDomain.setStationaryMask(seededMask));
-    const Box hullOffsets{-PilotedSub{}.halfExtent,PilotedSub{}.halfExtent};
+    const Vec hullHalf=PilotedSub{}.halfExtent;
+    const Box hullOffsets{Vec{-hullHalf.x,-hullHalf.y,-hullHalf.z},hullHalf};
     bool seededFit=false;Vec seededPosition{};
     for(double z=pool.minZ+1.8;z<=pool.maxZ-1.8&&!seededFit;z+=.25)
         for(double x=pool.minX+1.25;x<=pool.maxX-1.25&&!seededFit;x+=.25){
