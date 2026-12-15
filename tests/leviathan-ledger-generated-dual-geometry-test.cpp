@@ -159,6 +159,26 @@ static void diagnoseFirstDualHalf(const LabWorld& world,const WetFootprint& wet,
                         roofMeasure.firstMoment+=part.firstMoment;
                         blockCount+=world.blocks[tz*GridSide+tx];
                     }
+                    for(int faceAxis:{0,2})for(int side=0;side<2;++side){
+                        const double at=side?hi[faceAxis]:rightLo[faceAxis];
+                        const double q0=faceAxis==0?rightLo.z:rightLo.x;
+                        const double q1=faceAxis==0?hi.z:hi.x;
+                        const auto faceFull=scalevr::wetmeasure::vertical(world,faceAxis,at,q0,q1,
+                            rightLo.y,std::min(hi.y,wet.surface),true);
+                        const auto faceLite=scalevr::wetmeasure::vertical(world,faceAxis,at,q0,q1,
+                            rightLo.y,std::min(hi.y,wet.surface),false);
+                        if(!faceFull){
+                            std::cout<<"LEDGER_INVALID_VERTICAL_FACE axis="<<faceAxis
+                                <<" side="<<side<<" area_lite="<<(faceLite?faceLite->area:-1.)
+                                <<" at="<<at<<" q0="<<q0<<" q1="<<q1
+                                <<" ly="<<rightLo.y<<" hy="<<std::min(hi.y,wet.surface)<<std::endl;
+                        }else if(faceFull->area>0.){
+                            const Vec c=faceFull->firstMoment*(1./faceFull->area);
+                            std::cout<<"LEDGER_VERTICAL_FACE axis="<<faceAxis<<" side="<<side
+                                <<" area="<<faceFull->area<<" centroid="
+                                <<c.x<<","<<c.y<<","<<c.z<<std::endl;
+                        }
+                    }
                     const Vec roofCentroid=roofMeasure.volume>0.?
                         roofMeasure.firstMoment*(1./roofMeasure.volume):Vec{};
                     std::cout<<"LEDGER_FIRST_INVALID_DUAL_HALF axis="<<a<<" id="<<id
@@ -166,8 +186,8 @@ static void diagnoseFirstDualHalf(const LabWorld& world,const WetFootprint& wet,
                         <<" left_lite_valid="<<(leftLite.valid?1:0)<<" right_lite_valid="<<(rightLite.valid?1:0)
                         <<" left_volume_valid="<<(leftVolume.valid?1:0)
                         <<" right_volume_valid="<<(rightVolume.valid?1:0)
-                        <<" right_no_volume_moment_valid="<<(rightNoVolumeMoment.valid?1:0)
-                        <<" right_no_face_moment_valid="<<(rightNoFaceMoment.valid?1:0)
+                        <<" right_face_moments_valid="<<(rightNoVolumeMoment.valid?1:0)
+                        <<" right_volume_moment_valid="<<(rightNoFaceMoment.valid?1:0)
                         <<" right_no_faces_valid="<<(rightNoFaces.valid?1:0)
                         <<" left_volume="<<leftVolume.volume<<" right_volume="<<rightVolume.volume
                         <<" roof_volume="<<roofMeasure.volume
