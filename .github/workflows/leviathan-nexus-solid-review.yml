@@ -1,0 +1,22 @@
+name: Nexus independent fixed-mask pressure candidate
+on:
+  push:
+    branches: [physics/nexus-solid-pressure-review]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact W10 and original solid boundary witnesses on cumulative field
+        run: |
+          set -euo pipefail
+          for t in leviathan-solid-water-test leviathan-coupled-solid-test leviathan-bounded-water-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t
+            /tmp/$t
+          done
+      - name: Fixed mask coupled pressure sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-coupled-solid-test.cpp -o /tmp/coupled-san && /tmp/coupled-san
