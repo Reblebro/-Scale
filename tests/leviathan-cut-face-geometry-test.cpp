@@ -1,5 +1,6 @@
 #include "../src/leviathan-cut-face-geometry.hpp"
 #include "../src/leviathan-swim-terrain.hpp"
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cstdlib>
