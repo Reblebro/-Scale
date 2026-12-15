@@ -51,8 +51,8 @@ struct Replay{
     unsigned dry{},partial{},full{};
     double maxResidual{};
 };
-static Replay crossing(int hz){
-    Replay s;s.body.rigid.body.velocity.y=-.8;
+static Replay crossing(int hz,double entrySpeed,bool expectFull){
+    Replay s;s.body.rigid.body.velocity.y=-entrySpeed;
     const MeshHullProfile p{vertices,faces,20,35,.8,.001,0.};
     for(int f=0;f<2*hz;++f){
         const auto ns=std::chrono::nanoseconds((f+1)*1'000'000'000LL/hz-f*1'000'000'000LL/hz);
@@ -76,12 +76,15 @@ static Replay crossing(int hz){
         assert(!result.rejected&&result.discarded==0);
     }
     std::cerr<<"coverage hz "<<hz<<" ticks "<<s.clock.ticks()<<" dry "<<s.dry<<" partial "<<s.partial<<" full "<<s.full<<" residual "<<s.maxResidual<<" final y "<<s.body.rigid.body.position.y<<"\n";
-    assert(s.clock.ticks()==240&&s.dry&&s.partial&&s.full&&s.maxResidual<1e-8);
+    assert(s.clock.ticks()==240&&s.dry&&s.partial&&s.maxResidual<1e-8);
+    assert(expectFull?s.full>0:s.full==0);
     return s;
 }
 int main(){
     staticSweep(0);staticSweep(35);
-    const auto a=crossing(72),b=crossing(90),c=crossing(120);
+    // Keep the original low-energy trajectory as a no-full-immersion control.
+    const auto gentle=crossing(72,.8,false);
+    const auto a=crossing(72,4.,true),b=crossing(90,4.,true),c=crossing(120,4.,true);
     for(const auto* s:{&b,&c}){
         assert(s->body.rigid.body.position==a.body.rigid.body.position);
         assert(s->body.rigid.body.velocity==a.body.rigid.body.velocity);
@@ -89,5 +92,5 @@ int main(){
         assert(s->water.velocity==a.water.velocity&&s->dry==a.dry&&s->partial==a.partial&&s->full==a.full);
     }
     std::cout<<"PASS 402 freshwater/seawater waterline loads; 240 ticks each at 72/90/120 Hz; dry "<<a.dry
-        <<", partial "<<a.partial<<", full "<<a.full<<"; max external-accounted P residual "<<a.maxResidual<<" Ns\n";
+        <<", partial "<<a.partial<<", full "<<a.full<<"; max external-accounted P residual "<<a.maxResidual<<" Ns; gentle entry partial ticks "<<gentle.partial<<"\n";
 }
