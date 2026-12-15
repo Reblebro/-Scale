@@ -1,0 +1,26 @@
+name: Leviathan W7 bounded periodic water
+on:
+  push:
+    branches: [leviathan/w7-bounded-water]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  flow:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Existing and new physical witnesses
+        run: |
+          set -euo pipefail
+          for test in leviathan-flow leviathan-bounded-water leviathan-physics leviathan-swim3d leviathan-quest-swim; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror "tests/$test-test.cpp" -o "/tmp/$test"
+            "/tmp/$test"
+          done
+      - name: Bounded solver sanitizer
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-bounded-water-test.cpp -o /tmp/flow-sanitize
+          /tmp/flow-sanitize
