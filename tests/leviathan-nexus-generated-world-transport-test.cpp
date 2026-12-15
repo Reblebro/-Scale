@@ -183,6 +183,8 @@ int main(){
     assert(geometry.valid&&geometry.matches(world,wet,water,offset));
     assert(geometry.partialCells>0&&geometry.freeSurfaceCells>0&&length(geometry.waterToWorld)>0.);
     MacDualBoundarySampler<CutFaceGeometry> sampler{water,geometry};
+    Rt0HalfPatchSampler partialRt0{world,wet,water,offset,geometry};
+    assert(partialRt0.valid);
 
     // Exercise the actual production MAC sampler at real generated dual-patch
     // centroids. A linear field in the sampled normal coordinate must reproduce
@@ -220,6 +222,11 @@ int main(){
     near(zero.maxCourant,0.,0.,"zero-flow CFL");
     near(zero.energyBefore,0.,0.,"zero-flow initial energy");
     near(zero.energyAfter,0.,0.,"zero-flow final energy");
+    const auto rt0Zero=CutCellTransport{}.advance(
+        water,geometry,partialRt0,world,wet,offset,Step,.45,1e-8);
+    assert(rt0Zero.accepted&&rt0Zero.activeDofs==zero.activeDofs&&
+           rt0Zero.internalEdges==zero.internalEdges);
+    near(rt0Zero.maxMassDivergence,0.,0.,"RT0 zero-flow mass divergence");
 
     // A constant nonzero normal field must not leak through a positive
     // boundary patch whose neighboring dual DOF is inactive.
@@ -233,6 +240,38 @@ int main(){
     const auto blocked=CutCellTransport{}.advance(water,geometry,sampler,world,wet,offset,Step,.45,1e-8);
     assert(!blocked.accepted&&blocked.failure==CutCellTransport::Failure::BoundaryFlux);
     assert(water.velocity==beforeBoundary);
+
+    // Locate a positive RT0 boundary flux using the same constant field and
+    // verify the half-patch sampler also rejects it without mutation.
+    std::optional<Target> rt0Boundary;
+    double rt0BoundarySample=0.;
+    const double areaTolerance=1e-10*water.cellSize*water.cellSize;
+    const int stride[3]={1,LocalWater::Side,LocalWater::Side*LocalWater::Side};
+    for(int component=0;component<3&&!rt0Boundary;++component)
+        for(int face=0;face<LocalWater::Count&&!rt0Boundary;++face){
+            if(!geometry.faceOpen(component,face))continue;
+            const int p[3]={face%LocalWater::Side,face/LocalWater::Side%LocalWater::Side,
+                            face/(LocalWater::Side*LocalWater::Side)};
+            for(int side=0;side<2&&!rt0Boundary;++side){
+                if(geometry.dualBoundaryArea[component][0][side][face]<=areaTolerance)continue;
+                const int n=p[0]+(side?1:-1);
+                if(n>=0&&n<LocalWater::Side){
+                    const int neighbor=face+(side?stride[0]:-stride[0]);
+                    if(geometry.faceOpen(component,neighbor))continue;
+                }
+                const auto sampled=partialRt0(component,0,side,face);
+                if(sampled&&*sampled>1e-12){
+                    rt0Boundary=Target{component,0,side,face,{}};
+                    rt0BoundarySample=*sampled;
+                }
+            }
+        }
+    assert(rt0Boundary);
+    const auto beforeRt0Boundary=water.velocity;
+    const auto rt0Blocked=CutCellTransport{}.advance(
+        water,geometry,partialRt0,world,wet,offset,Step,.45,1e-8);
+    assert(!rt0Blocked.accepted&&rt0Blocked.failure==CutCellTransport::Failure::BoundaryFlux);
+    assert(water.velocity==beforeRt0Boundary);
     water.velocity.fill(Vec{});
 
     // Probe a nonzero discrete streamfunction loop using the real MAC field.
@@ -409,6 +448,8 @@ int main(){
         <<" zero_active_dofs="<<zero.activeDofs<<" zero_internal_edges="<<zero.internalEdges
         <<" zero_max_mass_divergence="<<zero.maxMassDivergence<<" zero_cfl="<<zero.maxCourant
         <<" boundary_sample_mps="<<*boundarySample<<" boundary_rejected=1 boundary_rollback=1"
+        <<" rt0_boundary_sample_mps="<<rt0BoundarySample<<" rt0_boundary_rejected=1 rt0_boundary_rollback=1"
+        <<" rt0_zero_active_dofs="<<rt0Zero.activeDofs<<" rt0_zero_internal_edges="<<rt0Zero.internalEdges
         <<" vortex_candidate="<<(vortex?1:0)
         <<" vortex_region="<<(vortex?(vortex->full?"full":"partial"):"none")
         <<" vortex_xyz="<<(vortex?vortex->x:-1)<<","<<(vortex?vortex->y:-1)<<","<<(vortex?vortex->z:-1)
