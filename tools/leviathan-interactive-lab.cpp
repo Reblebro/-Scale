@@ -38,11 +38,14 @@ static int reefLab(){
     TailIntent input{};
     auto status=[&]{
         const auto p=scene->worldCenter(),v=scene->animal.momentum()/ReefFish.mass;
+        const auto cache=scene->domain.cacheCounters();
         std::cout<<std::setprecision(12)<<"REEF ticks="<<scene->clock.ticks()<<" cell_m="<<scene->water.cellSize
           <<" pos "<<p.x<<' '<<p.y<<' '<<p.z<<" vel "<<v.x<<' '<<v.y<<' '<<v.z
           <<" wet_cells="<<scene->admission.admitted<<" actual_solid="<<scene->admission.solid
           <<" anchor_Ns="<<length(scene->anchorReaction)<<" work_J="<<scene->totalWork<<" divergence="<<scene->last.divergence
-          <<" rejection="<<int(scene->rejection)<<"\n";
+          <<" rejection="<<int(scene->rejection)
+          <<" mask_cache_hits="<<cache.hits<<" mask_cache_rebuilds="<<cache.rebuilds
+          <<" mask_cache_rejections="<<cache.rejections<<" watched_pages="<<scene->domain.watchedPageCount()<<"\n";
     };
     std::cout<<"!Scale canonical reef prototype (actual seeded terrain mask; sealed stationary pressure; no cut cells or free-surface dynamics)\n"
       <<"Commands: fish <effort 0..1> <bend -1..1>, coast, run <1..80> (25ms each), status, reset, quit.\n";

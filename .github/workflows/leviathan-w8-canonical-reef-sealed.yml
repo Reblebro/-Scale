@@ -1,7 +1,7 @@
 name: Leviathan W08 canonical sealed reef prototype
 on:
   push:
-    branches: [leviathan/w8-canonical-reef-sealed]
+    branches: [leviathan/w8-canonical-reef-sealed, leviathan/w9-w08-mask-cache]
 permissions:
   contents: read
 jobs:
@@ -17,12 +17,24 @@ jobs:
           set -euo pipefail
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-canonical-reef-test.cpp -o /tmp/reef
           /usr/bin/time -v /tmp/reef 2>&1 | tee reef.txt
+      - name: Exact local terrain-water mask cache
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/leviathan-terrain-water-mask-cache-test.cpp -o /tmp/mask-cache
+          /tmp/mask-cache
+      - name: Sanitized terrain-water mask cache
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer -Isrc tests/leviathan-terrain-water-mask-cache-test.cpp -o /tmp/mask-cache-san
+          /tmp/mask-cache-san
       - name: Existing interactive executable and reef mode
         run: |
           set -euo pipefail
           c++ -std=c++20 -O2 tools/leviathan-interactive-lab.cpp -o /tmp/leviathan-interactive-lab
           printf 'fish .8 .5\nrun 20\nstatus\nquit\n' | /tmp/leviathan-interactive-lab --reef | tee reef-cli.txt
           grep -q 'RUN accepted=60 stopped=0' reef-cli.txt
+          grep -q 'mask_cache_hits=' reef-cli.txt
+          grep -q 'mask_cache_rebuilds=' reef-cli.txt
           printf 'status\nquit\n' | /tmp/leviathan-interactive-lab | grep 'STATE ticks=0'
       - name: Sanitizers
         run: |

@@ -57,8 +57,7 @@ struct CanonicalReef {
         return true;
     }
     bool geometryCurrent(const scalevr::LabWorld& world)const{
-        auto current=terrainWaterMask(world,footprint,water,worldOffset());
-        return current&&current->solid==domain.excluded();
+        return domain.geometryUnchanged(world,water);
     }
     static std::optional<CanonicalReef> create(const scalevr::LabWorld& world){
         const WaterArea area(world);
@@ -115,8 +114,9 @@ struct CanonicalReef {
            !std::isfinite(input.bend)||input.bend<-1||input.bend>1)return ReefReject::Input;
         // Canonical edits and reloads invalidate prior admission. A changed
         // but still wholly wet patch may continue; no field reset.
-        if((world.saveGeneration!=geometryGeneration||world.loadGeneration!=loadGeneration)&&!geometryCurrent(world))
-            return ReefReject::Geometry;
+        // Check exact local terrain pages and field identity before staging
+        // any force. An unrelated distant edit is a cache hit, not a reset.
+        if(!geometryCurrent(world))return ReefReject::Geometry;
         if(!supported(animal,animal,water,world))return ReefReject::Support;
         auto a=animal;auto w=water;
         const auto before=domain.account(w);
