@@ -81,6 +81,22 @@ struct DynamicTail {
             if(!drive.accepted)return r;
             r.motorWork=drive.positiveWork;
         }
+        // A motor-only velocity is not a feasible hinge velocity: the
+        // anchor also imposes translation and the angular stop can brake.
+        // Split the original six sweeps around the external loads. Measure
+        // propulsion after projection onto the physical hinge, not before.
+        auto account=[&](double d){r.constraintChange+=d;r.constraintGain+=std::max(0.,d);};
+        auto constrain=[&](){
+            for(int i=0;i<3;++i){
+                const auto p=solveAnchor(a.torso,a.tail,a.pin,dt);
+                const auto h=solveHingeAlignment(a.torso,a.tail,a.alignment,dt);
+                const auto s=solveHingeStop(a.torso,a.tail,a.stop,dt);
+                if(!p.accepted||!h.accepted||!s.accepted)return false;
+                account(p.kineticChange);account(h.kineticChange);account(s.kineticChange);
+            }
+            return true;
+        };
+        if(!constrain())return r;
         // Actual relative angular velocity, not a commanded pose difference.
         // Axial thrust acts at the distal fin on the dynamic tail. Its positive
         // coupled work shares the same budget as the internal motor.
@@ -100,14 +116,7 @@ struct DynamicTail {
         // W09 owns all constraint impulses. Motor and fluid impulses are
         // applied once; only the constraint rows repeat. Positive numerical
         // correction work is reported separately, never counted as muscle.
-        auto account=[&](double d){r.constraintChange+=d;r.constraintGain+=std::max(0.,d);};
-        for(int i=0;i<6;++i){
-            const auto p=solveAnchor(a.torso,a.tail,a.pin,dt);
-            const auto h=solveHingeAlignment(a.torso,a.tail,a.alignment,dt);
-            const auto s=solveHingeStop(a.torso,a.tail,a.stop,dt);
-            if(!p.accepted||!h.accepted||!s.accepted)return r;
-            account(p.kineticChange);account(h.kineticChange);account(s.kineticChange);
-        }
+        if(!constrain())return r;
         if(!a.torso.advance(dt)||!a.tail.advance(dt))return r;
         r.angle=a.jointAngle();r.rate=a.jointRate();r.gap=a.anchorGap();
         r.tilt=std::acos(std::clamp(dot(scalevr::rotate(a.torso.orientation,{0,1,0}),

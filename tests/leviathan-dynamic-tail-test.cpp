@@ -57,9 +57,12 @@ int main(){
         assert(std::abs(a.travel-b.travel)<1e-6*s.length);
         assert(std::abs(a.yaw+b.yaw)<1e-6);
         const auto finer=replay(s,1,.8,Step/2);
+        const auto finest=replay(s,1,.8,Step/4);
         // Report the timestep sensitivity, not an unsupported convergence claim.
         std::cout<<"W8_RESOLUTION length="<<s.length<<" travel_delta_m="<<std::abs(a.travel-finer.travel)
-                 <<" yaw_delta_rad="<<std::abs(a.yaw-finer.yaw)<<std::endl;
+                 <<" yaw_delta_rad="<<std::abs(a.yaw-finer.yaw)
+                 <<" fine_travel_delta_m="<<std::abs(finer.travel-finest.travel)
+                 <<" fine_yaw_delta_rad="<<std::abs(finer.yaw-finest.yaw)<<std::endl;
         auto water=pool();water.velocity.fill({.5,0,0});
         DynamicTail drift(s,{0,-40,0});
         const auto p0=drift.momentum()+water.momentum();
