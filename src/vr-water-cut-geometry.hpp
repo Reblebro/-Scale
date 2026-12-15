@@ -1,6 +1,5 @@
 #pragma once
 #include "vr-water-cells.hpp"
-#include <cstdio>
 namespace scalevr {
 // Static geometric intersection, in SI metres. The canonical bed is a
 // piecewise-linear height field and construction is the existing blockBox.
@@ -368,11 +367,7 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
                     std::abs(cell.lo.y),std::abs(cell.hi.y),std::abs(cell.lo.z),std::abs(cell.hi.z)});
                 if(!finite(centroid)||centroid.x<cell.lo.x-centroidTolerance||centroid.x>cell.hi.x+centroidTolerance||
                    centroid.y<cell.lo.y-centroidTolerance||centroid.y>cell.hi.y+centroidTolerance||
-                   centroid.z<cell.lo.z-centroidTolerance||centroid.z>cell.hi.z+centroidTolerance){
-                    std::fprintf(stderr,"WET_BOX_CENTROID_FAIL v=%.17g c=(%.17g,%.17g,%.17g) box=(%.17g,%.17g,%.17g)-(%.17g,%.17g,%.17g)\n",
-                        out.volume,centroid.x,centroid.y,centroid.z,cell.lo.x,cell.lo.y,cell.lo.z,cell.hi.x,cell.hi.y,cell.hi.z);
-                    return {};
-                }
+                   centroid.z<cell.lo.z-centroidTolerance||centroid.z>cell.hi.z+centroidTolerance)return {};
             }
         }
     }
