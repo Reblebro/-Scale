@@ -17,6 +17,8 @@ on:
       - 'tests/leviathan-skin-friction-test.cpp'
       - 'src/leviathan-normal-panels.hpp'
       - 'tests/leviathan-normal-panels-test.cpp'
+      - 'src/leviathan-hydrostatic-mesh.hpp'
+      - 'tests/leviathan-hydrostatic-mesh-test.cpp'
       - '.github/workflows/leviathan-dipper-residency.yml'
   workflow_dispatch:
 permissions:
@@ -57,3 +59,7 @@ jobs:
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-normal-panels-test.cpp -o /tmp/leviathan-normal-panels && /tmp/leviathan-normal-panels
       - name: Directional normal panel sanitizer
         run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-normal-panels-test.cpp -o /tmp/leviathan-normal-panels-san && /tmp/leviathan-normal-panels-san
+      - name: Hydrostatic mesh regression
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-hydrostatic-mesh-test.cpp -o /tmp/leviathan-hydrostatic-mesh && /tmp/leviathan-hydrostatic-mesh
+      - name: Hydrostatic mesh sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-hydrostatic-mesh-test.cpp -o /tmp/leviathan-hydrostatic-mesh-san && /tmp/leviathan-hydrostatic-mesh-san
