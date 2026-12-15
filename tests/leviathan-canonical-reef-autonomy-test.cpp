@@ -105,8 +105,37 @@ static Replay run(unsigned hz){
         <<" cpu_ms="<<ms<<"\n";
     return Replay{std::move(scene),std::move(state),goal,unit(chosen),best,hz};
 }
+static void stageSettlementTest(){
+    LabWorld world(true);auto created=CanonicalReef::create(world);check(bool(created),"stage fixture reef");
+    auto scene=std::move(*created);Memory accepted{96.};
+    const Vec center=scene.animal.center();
+    auto clear=[](Vec,Vec,double range,double)->std::optional<double>{return range;};
+    auto straight=stageDynamicAutonomy(scene.animal,scene.water,scene.domain.excluded(),
+        accepted,0,center+Vec{0,0,-.5},clear,Reef,.25);
+    check(straight.valid&&straight.actuator.effort>0.&&straight.reservedWork>0.&&
+          accepted.remainingJoules==96.,"staging mutated accepted memory or failed straight cruise");
+    const double actual=straight.reservedWork*.25;
+    check(settleDynamicAutonomy(straight,actual)&&straight.settled&&
+          std::abs(straight.memory.remainingJoules-(96.-actual))<1e-10&&
+          std::abs(straight.refundedWork-(straight.reservedWork-actual))<1e-10,
+          "measured-work settlement/refund");
+    check(!settleDynamicAutonomy(straight,actual),"double settlement accepted");
+    auto turn=stageDynamicAutonomy(scene.animal,scene.water,scene.domain.excluded(),
+        accepted,0,center+Vec{.5,0,0},clear,Reef,.25);
+    check(turn.valid&&turn.deferredTurn&&turn.actuator.effort==0.&&
+          turn.reservedWork==0.&&turn.memory.remainingJoules==96.,
+          "unverified turn was not deferred/refunded");
+    check(settleDynamicAutonomy(turn,0.)&&turn.memory.remainingJoules==96.,
+          "deferred turn charged energy");
+    auto overspend=stageDynamicAutonomy(scene.animal,scene.water,scene.domain.excluded(),
+        accepted,0,center+Vec{0,0,-.5},clear,Reef,.25);
+    check(overspend.valid&&!settleDynamicAutonomy(overspend,overspend.reservedWork+1.),
+          "overspend settlement accepted");
+    std::cout<<"PASS caller-owned autonomy staging, deferred turn refund, measured-work settlement and one-shot commit\n";
+}
 int main(){
     std::cout<<std::unitbuf;
+    stageSettlementTest();
     auto a=run(72);auto b=run(90);auto c=run(120);
     check(a.scene.animal.torso.body.position==b.scene.animal.torso.body.position&&
           a.scene.animal.torso.body.position==c.scene.animal.torso.body.position&&
