@@ -59,7 +59,7 @@ struct Analysis {
 };
 inline bool bounded(Bounds r,const World& w){
     const auto x=std::int64_t(r.hi.x)-r.lo.x,y=std::int64_t(r.hi.y)-r.lo.y,z=std::int64_t(r.hi.z)-r.lo.z;
-    return x>0 && y>0 && z>0 && x<=64 && y<=64 && z<=64 && x*y*z<=MaxCells &&
+    return x>0 && y>0 && z>0 && x<=64 && y<=64 && z<=64 && x*y*z<=std::int64_t(MaxCells) &&
         r.lo.x>=-2048 && r.hi.x<=2048 && r.lo.z>=-2048 && r.hi.z<=2048 &&
         r.lo.y>=1 && r.hi.y<=w.heightLimit();
 }
@@ -101,8 +101,7 @@ Analysis inspect(const World& w,Bounds r,const std::set<Cell>& anchors,Ready&& r
                 const auto s=w.sample(0,n);
                 if(anchors.contains(n) && s.solid() && fullCube(w,n,s.id)){
                     anchored=true;++anchorFaces;anchorCell=n;
-                }else if(s.amount && s.id!=Water)uncertain=true;
-                else if(s.amount && w.partition(0,n).divided)uncertain=true;
+                }else if(s.amount && (s.id!=Water || w.partition(0,n).divided))uncertain=true;
             }
         }
         c.weightN=c.massKg*Gravity;
