@@ -14,7 +14,6 @@ int main(){
     const auto init=domain.initialize(world,footprint,water,{0,area.surface,0});
     assert(init.status==CanonicalWetDomain::Status::Accepted&&init.admitted==400);
     assert(domain.cacheCounters().rebuilds==1&&domain.cacheCounters().hits==0);
-    const auto baseline=water.velocity;
     for(int i=0;i<8;++i){
         const auto q=domain.advance(world,water,Step,1e-6,256,192,1e-8);
         assert(q.status==CanonicalWetDomain::Status::Accepted&&q.advancedSeconds==Step);
