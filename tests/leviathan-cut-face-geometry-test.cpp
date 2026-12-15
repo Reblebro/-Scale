@@ -308,6 +308,82 @@ static void construction(){
     assert(!g.matches(world,wet,water,{}));
     assert(world.decode(saved)&&!g.matches(world,wet,water,{})); // reload invalidates cached geometry even when bytes match
 }
+static void positiveSubToleranceDualVolume(){
+    std::cout<<"POSITIVE_SUBTOLERANCE_SLAB"<<std::endl;
+    LabWorld world(true);world.base.fill(-1.);
+    constexpr double plane=1.0,delta=5e-15;
+    const double surface=plane+delta;
+    const WetFootprint wet{-4,4,-10,-2,surface};
+    LocalWater water(.25,{-3.,-1.,-9.});
+    const Vec offset{0.,1.,0.};
+    const double h=water.cellSize;
+    const double lower=waterLatticeCoordinate(water.origin.y,offset.y,4.,h);
+    const double thickness=surface-lower;
+    const double oldPlaneTolerance=32.*std::numeric_limits<double>::epsilon()*
+        std::max({1.,std::abs(lower),std::abs(surface),std::abs(lower+h)});
+    assert(lower==plane&&thickness>0.&&thickness<oldPlaneTolerance);
+    const int id=LocalWater::index(4,4,4);
+    const Vec cellLo=waterLatticePoint(water.origin,offset,4.,4.,4.,h);
+    const Vec cellHi=waterLatticePoint(water.origin,offset,5.,5.,5.,h);
+    const auto cell=measureWetBox(world,wet,{cellLo,cellHi},false,true,false,false);
+    const double expectedVolume=h*h*thickness;
+    const double machineVolumeBound=64.*std::numeric_limits<double>::epsilon()*h*h*h;
+    assert(cell.valid&&cell.volume>machineVolumeBound);
+    assert(std::abs(cell.volume-expectedVolume)<expectedVolume*.1);
+    const auto geometry=measureCutFaceGeometry(world,wet,water,offset);
+    assert(geometry.valid&&geometry.matches(world,wet,water,offset));
+    assert(geometry.cellVolume[id]>0.);
+    assert(std::abs(geometry.cellVolume[id]-expectedVolume)<expectedVolume*.1);
+    assert(geometry.freeSurfaceArea[id]>0.);
+    eq(geometry.freeSurfaceArea[id],h*h,1e-10);
+    assert(geometry.dualVolume[0][id]>machineVolumeBound);
+    assert(geometry.dualMass[0][id]>0.);
+    const Vec dualLo=waterLatticePoint(water.origin,offset,4.5,4.,4.,h);
+    const Vec dualHi=waterLatticePoint(water.origin,offset,5.5,5.,5.,h);
+    const auto wholeDual=measureWetBox(world,wet,{dualLo,dualHi},false,true,false,false);
+    assert(wholeDual.valid&&wholeDual.volume>0.);
+    const Vec expectedCentroid=wholeDual.volumeMoment*(1./wholeDual.volume);
+    const Vec actualCentroid=geometry.dualVolumeCentroid[0][id];
+    assert(std::isfinite(actualCentroid.x)&&std::isfinite(actualCentroid.y)&&
+           std::isfinite(actualCentroid.z));
+    assert(length(actualCentroid-expectedCentroid)<1e-15);
+    assert(geometry.dualBoundaryArea[0][1][0][id]>0.);
+    std::cout<<"positive_slab_m="<<thickness<<" dual_volume_m3="
+        <<geometry.dualVolume[0][id]<<" machine_bound_m3="<<machineVolumeBound
+        <<" face_open="<<(geometry.faceOpen(0,id)?1:0)<<" retained=1"<<std::endl;
+}
+static void partialBlockSubToleranceSliver(){
+    std::cout<<"PARTIAL_BLOCK_SUBTOLERANCE_SLIVER"<<std::endl;
+    LabWorld world(true);world.base.fill(-3.);world.resources=100;
+    const int block=(TerrainRadius-6)*GridSide+TerrainRadius;
+    assert(world.build(block,1,{10,0,10}));
+    const WetFootprint wet{.09999999995,.10000000005,-5.8,-5.2,0.};
+    LocalWater water(1.,{-.90000000003,-3.,-6.});
+    const Vec offset{};
+    const auto geometry=measureCutFaceGeometry(world,wet,water,offset);
+    assert(geometry.valid&&geometry.matches(world,wet,water,offset));
+    const int face=LocalWater::index(0,0,0);
+    const Vec dualLo=waterLatticePoint(water.origin,offset,.5,0.,0.,1.);
+    const Vec dualHi=waterLatticePoint(water.origin,offset,1.5,1.,1.,1.);
+    const auto whole=measureWetBox(world,wet,{dualLo,dualHi},false,true,false,false);
+    const double oldVolumeTolerance=1e-10;
+    assert(whole.valid&&whole.volume>0.&&whole.volume<oldVolumeTolerance);
+    assert(geometry.dualVolume[0][face]>0.&&geometry.dualVolume[0][face]<oldVolumeTolerance);
+    assert(std::abs(geometry.dualVolume[0][face]-whole.volume)<1e-18);
+    assert(geometry.dualMass[0][face]>0.);
+    assert(geometry.apertureArea[0][face]>.5);
+    assert(geometry.faceOpen(0,face));
+    const Vec expectedCentroid=whole.volumeMoment*(1./whole.volume);
+    const Vec actualCentroid=geometry.dualVolumeCentroid[0][face];
+    assert(std::isfinite(actualCentroid.x)&&std::isfinite(actualCentroid.y)&&
+           std::isfinite(actualCentroid.z));
+    assert(length(actualCentroid-expectedCentroid)<1e-8);
+    const double faceX=waterLatticeCoordinate(water.origin.x,offset.x,1.,1.);
+    assert(length(geometry.apertureCentroid[0][face]-Vec{faceX,-2.5,-5.5})<1e-8);
+    std::cout<<"partial_block_volume_m3="<<geometry.dualVolume[0][face]
+        <<" old_volume_tolerance_m3="<<oldVolumeTolerance
+        <<" aperture_m2="<<geometry.apertureArea[0][face]<<" face_open=1"<<std::endl;
+}
 static void blockCoveredDualVolume(){
     std::cout<<"BLOCK_COVERED_DUAL_VOLUME"<<std::endl;
     LabWorld world(true);world.base.fill(-2.);world.resources=100;
@@ -337,8 +413,8 @@ static void surfacePlaneNoSliver(){
     const Vec offset{0.,.1,0.};
     const auto geometry=measureCutFaceGeometry(world,wet,water,offset);
     assert(geometry.valid&&geometry.matches(world,wet,water,offset));
-    // This z-staggered dual box begins at the free-surface plane. Floating
-    // origin/half-cell arithmetic must not invent a sub-ULP water volume.
+    // Canonical fma lattice coordinates make this lower face bit-identical
+    // to the free surface without deleting any representable positive slab.
     const int face=LocalWater::index(3,10,2);
     assert(geometry.dualVolume[2][face]==0.);
     assert(geometry.dualMass[2][face]==0.);
@@ -379,11 +455,9 @@ static void thinDualVolumeCentroid(){
 
     // Independently measure the complete staggered dual box rather than
     // deriving the expected centroid from the same two half-cell outputs.
-    const Vec fieldOrigin=water.origin+offset;
-    const Vec center=fieldOrigin+Vec{.5,.5,.5}*water.cellSize;
-    Vec facePoint=center;facePoint.x+=.5*water.cellSize;
-    const Vec half{.5*water.cellSize,.5*water.cellSize,.5*water.cellSize};
-    const Box dualBox{facePoint-half,facePoint+half};
+    const Box dualBox{
+        waterLatticePoint(water.origin,offset,.5,0.,0.,water.cellSize),
+        waterLatticePoint(water.origin,offset,1.5,1.,1.,water.cellSize)};
     const auto whole=measureWetBox(world,wet,dualBox);
     assert(whole.valid&&whole.volume>0.);
     const double expectedVolume=epsilon*epsilon;
@@ -430,7 +504,7 @@ static void seededDualBoundaryPatches(){
 
     const double areaTolerance=1e-10*water.cellSize*water.cellSize;
     const double volumeTolerance=1e-10*std::pow(water.cellSize,3);
-    const Vec origin=water.origin+offset,half{water.cellSize*.5,water.cellSize*.5,water.cellSize*.5};
+
     unsigned reciprocalPatches=0,zeroPatches=0;
     for(int a=0;a<3;++a)for(int z=0;z<LocalWater::Side;++z)
         for(int y=0;y<LocalWater::Side;++y)for(int x=0;x<LocalWater::Side;++x){
@@ -442,9 +516,13 @@ static void seededDualBoundaryPatches(){
             else{
                 assert(std::isfinite(dualCentroid.x)&&std::isfinite(dualCentroid.y)&&
                        std::isfinite(dualCentroid.z));
-                Vec faceCenter=origin+Vec{x+.5,y+.5,z+.5}*water.cellSize;
-                faceCenter[a]+=.5*water.cellSize;
-                const Vec dualLo=faceCenter-half,dualHi=faceCenter+half;
+                Vec faceIndex{x+.5,y+.5,z+.5};faceIndex[a]+=.5;
+                Vec loIndex{x*1.,y*1.,z*1.},hiIndex{x+1.,y+1.,z+1.};
+                loIndex[a]+=.5;hiIndex[a]+=.5;
+                const Vec dualLo=waterLatticePoint(water.origin,offset,
+                    loIndex.x,loIndex.y,loIndex.z,water.cellSize);
+                const Vec dualHi=waterLatticePoint(water.origin,offset,
+                    hiIndex.x,hiIndex.y,hiIndex.z,water.cellSize);
                 const double centroidTolerance=1e-9*std::max({1.,std::abs(dualLo.x),std::abs(dualHi.x),
                     std::abs(dualLo.y),std::abs(dualHi.y),std::abs(dualLo.z),std::abs(dualHi.z)});
                 for(int b=0;b<3;++b)
@@ -487,9 +565,13 @@ static void seededDualBoundaryPatches(){
         for(int y=0;y<LocalWater::Side&&selectedAxis<0;++y)for(int x=0;x<LocalWater::Side&&selectedAxis<0;++x){
             const int p[3]={x,y,z},id=LocalWater::index(x,y,z);
             if(p[a]>=LocalWater::Side-1||geometry.dualVolume[a][id]<=volumeTolerance)continue;
-            const Vec center=origin+Vec{x+.5,y+.5,z+.5}*water.cellSize;
-            Vec face=center;face[a]+=.5*water.cellSize;
-            const Vec lo=face-half,hi=face+half;
+            Vec faceIndex{x+.5,y+.5,z+.5};faceIndex[a]+=.5;
+            Vec loIndex{x*1.,y*1.,z*1.},hiIndex{x+1.,y+1.,z+1.};
+            loIndex[a]+=.5;hiIndex[a]+=.5;
+            const Vec lo=waterLatticePoint(water.origin,offset,
+                loIndex.x,loIndex.y,loIndex.z,water.cellSize);
+            const Vec hi=waterLatticePoint(water.origin,offset,
+                hiIndex.x,hiIndex.y,hiIndex.z,water.cellSize);
             bool overlapsBlock=true;
             for(int b=0;b<3;++b)overlapsBlock=overlapsBlock&&
                 std::min(hi[b],block.hi[b])>std::max(lo[b],block.lo[b]);
@@ -584,10 +666,9 @@ static void seededQuestPool(){
         }
     }
     assert(volume>0&&positiveCells>0&&partialCells>0);
-    const Vec fieldOrigin=water.origin+offset;
-    const Vec fieldEnd=fieldOrigin+Vec{LocalWater::Side*water.cellSize,
-                                       LocalWater::Side*water.cellSize,
-                                       LocalWater::Side*water.cellSize};
+    const Vec fieldOrigin=waterLatticePoint(water.origin,offset,0.,0.,0.,water.cellSize);
+    const Vec fieldEnd=waterLatticePoint(water.origin,offset,
+        LocalWater::Side,LocalWater::Side,LocalWater::Side,water.cellSize);
     const auto wholeField=measureWetBox(world,wet,{fieldOrigin,fieldEnd});
     assert(wholeField.valid&&freeSurfaceArea>0.);
     eq(freeSurfaceArea,wholeField.freeSurfaceArea,1e-8);
@@ -711,6 +792,7 @@ static void seededQuestPool(){
 int main(){
     std::cout<<std::setprecision(12)<<std::unitbuf;
     worldIdentity();watchedPages();flatAnalytic();construction();waterlineBlockEndpoints();
-    blockCoveredDualVolume();surfacePlaneNoSliver();thinDualVolumeCentroid();seededDualBoundaryPatches();seededQuestPool();
+    positiveSubToleranceDualVolume();blockCoveredDualVolume();partialBlockSubToleranceSliver();
+    surfacePlaneNoSliver();thinDualVolumeCentroid();seededDualBoundaryPatches();seededQuestPool();
     std::cout<<"PASS cut-face dual volumes, aperture continuity, W10 stencil inverse mass, terrain construction, actual Quest pool"<<std::endl;
 }
