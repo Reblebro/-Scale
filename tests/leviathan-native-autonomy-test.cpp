@@ -48,7 +48,7 @@ int main(){
     Vec center{};bool found=false;double best=std::numeric_limits<double>::infinity();
     for(double z=-9.5;z<=-2.5;z+=.25)for(double x=-3.5;x<=3.5;x+=.25){
         const auto bed=world.height({x,0,z});if(!bed)continue;
-        Vec candidate{x,*bed+.90,z};
+        Vec candidate{x,*bed+.82,z};
         if(!area.immersed(candidate,false)||!canonicalWaterColumn(world,candidate,area.surface)||contact(candidate))continue;
         const double score=x*x+(z+6.)*(z+6.);
         if(score<best){best=score;center=candidate;found=true;}
@@ -58,11 +58,14 @@ int main(){
     assert(scene.frame(area,center,{},firstHands,0,true,noFloor,contact,&world)==Vec{});
     PalmWetAdmission palmProbe(world,scene.sharedFootprint,scene.water,scene.sharedDomain,
                                 scene.sharedDomain.maskCache(),scene.sharedWorldOffset);
+    const auto bodySupport=nativeHumanFaceSupport(scene.swimmer.rigid,scene.swimmer.rigid,scene.water,area,world,scene.sharedDomain.excluded());
+    assert(bodySupport.supported);
     for(size_t i=0;i<2;++i){
         const Vec p=scene.swimmer.rigid.body.position+scene.previous[i]->offset;
         const Vec end=area.world(p);
         const auto q=palmProbe.inspect(end-Vec{0,0,.001},end);
         const auto direct=FaceCoupling::sample(scene.water,p,scene.sharedDomain.excluded());
+        assert(q.status==PalmWetAdmission::Status::Accepted&&direct);
         std::cout<<"PALM_START i="<<i<<" status="<<int(q.status)<<" wet="<<q.wetFraction
             <<" geometry="<<q.geometryClear<<" mask="<<q.maskCurrent<<" stencil="<<q.stencilSupported
             <<" nodes="<<q.possibleStencilNodes<<" direct="<<bool(direct)
