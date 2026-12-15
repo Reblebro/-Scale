@@ -84,14 +84,18 @@ inline OceanClock::Result advanceCanonicalReefAutonomy(
     };
     const auto result=scene.clock.advance(elapsed,[&](std::uint64_t tick,double){
         publish();
-        const auto sample=FaceCoupling::sample(scene.water,scene.animal.center(),scene.domain.excluded());
+        const auto torsoFlow=FaceCoupling::sample(scene.water,scene.animal.torso.body.position,scene.domain.excluded());
+        const auto tailFlow=FaceCoupling::sample(scene.water,scene.animal.tail.body.position,scene.domain.excluded());
         const Vec forward=scalevr::rotate(scene.animal.torso.orientation,{0,0,-1});
         const double forwardLength=length(Vec{forward.x,0.,forward.z});
         const double yaw=std::atan2(forward.x,-forward.z);
         const Vec velocity=scene.animal.momentum()/scene.animal.species.mass;
-        const Observation observation{tick,scene.animal.center(),velocity,
-            sample?sample->velocity:Vec{},yaw,bool(sample)&&jointBodyValid(scene.animal.torso)&&
-            jointBodyValid(scene.animal.tail)&&forwardLength>.5&&finite(velocity)};
+        const Vec current=torsoFlow&&tailFlow?
+            (torsoFlow->velocity*scene.animal.torso.body.mass+
+             tailFlow->velocity*scene.animal.tail.body.mass)/scene.animal.species.mass:Vec{};
+        const Observation observation{tick,scene.animal.center(),velocity,current,yaw,
+            bool(torsoFlow)&&bool(tailFlow)&&jointBodyValid(scene.animal.torso)&&
+            jointBodyValid(scene.animal.tail)&&forwardLength>.5&&finite(velocity)&&finite(current)};
         auto trial=state.memory;
         auto request=decide(trial,profile,scene.animal.species,observation,goal,clearance);
         if(!request.accepted){scene.rejection=ReefReject::Input;++state.rejectedTicks;return OceanClock::TickDecision::Reject;}
