@@ -208,11 +208,88 @@ int main(){
     assert(sameAnimal(jointRejectedFish,originalFish));
     assert(sameWater(violentWater,violentBefore));
 
+    // Interior control fixture: same articulated solver and same generated
+    // geometry, but every positive-weight face in the actor's stencils must
+    // retain the full dual mass. This protects the full-cell fallback while
+    // the near-surface fixture above exercises partial dual masses.
+    DynamicTail interiorFish(ReefFish,{0.,-.75,-6.});
+    assert(behavior::orientDynamicTail(interiorFish,{0,0,-1}));
+    assert(behavior::dynamicTailWetSupported(interiorFish,interiorFish,water,zeroVolume,
+        world,footprint,worldOffset,&geometry));
+    const Vec interiorFin=interiorFish.tail.body.position+
+        scalevr::rotate(interiorFish.tail.orientation,{0,0,interiorFish.tailLength*.5});
+    const auto interiorTorsoSample=FaceCoupling::sample(
+        water,interiorFish.torso.body.position,zeroVolume,geometry);
+    const auto interiorTailSample=FaceCoupling::sample(
+        water,interiorFish.tail.body.position,zeroVolume,geometry);
+    const auto interiorFinSample=FaceCoupling::sample(
+        water,interiorFin,zeroVolume,geometry);
+    assert(interiorTorsoSample&&interiorTailSample&&interiorFinSample);
+    unsigned interiorFullMassDofs=0;
+    for(const auto* sample:{&*interiorTorsoSample,&*interiorTailSample,&*interiorFinSample})
+        for(int a=0;a<3;++a)for(int k=0;k<8;++k)if(sample->weight[a][k]>0.){
+            const int id=sample->id[a][k];
+            assert(geometry.faceOpen(a,id));
+            assert(geometry.faceMass(a,id)>=water.cellMass*(1.-1e-10));
+            ++interiorFullMassDofs;
+        }
+    assert(interiorFullMassDofs>0);
+
+    interiorFish.torso.body.velocity={.05,0,0};
+    interiorFish.tail.body.velocity={.05,0,0};
+    const auto interiorOriginalFish=interiorFish;
+    const auto interiorOriginalWater=water;
+    auto interiorExpectedFish=interiorFish;
+    auto interiorExpectedWater=water;
+    const Vec interiorP0=totalMomentum(interiorExpectedFish,interiorExpectedWater,geometry);
+    const Vec interiorL0=totalAngularMomentum(
+        interiorExpectedFish,interiorExpectedWater,zeroVolume,geometry);
+    const double interiorE0=interiorExpectedFish.energy()+cutEnergy(interiorExpectedWater,geometry);
+    const auto interiorExpected=interiorExpectedFish.stepWithLoads(
+        interiorExpectedWater,intent,loads,Step);
+    assert(interiorExpected.accepted&&interiorExpected.sweeps>0&&interiorExpected.motorWork>0.);
+    assert(interiorExpectedWater.velocity!=water.velocity);
+    assert(geometry.matches(world,footprint,interiorExpectedWater,worldOffset));
+    assert(behavior::dynamicTailWetSupported(interiorOriginalFish,interiorExpectedFish,
+        interiorExpectedWater,zeroVolume,world,footprint,worldOffset,&geometry));
+    const Vec interiorP1=totalMomentum(interiorExpectedFish,interiorExpectedWater,geometry);
+    const Vec interiorL1=totalAngularMomentum(
+        interiorExpectedFish,interiorExpectedWater,zeroVolume,geometry);
+    const double interiorE1=interiorExpectedFish.energy()+cutEnergy(interiorExpectedWater,geometry);
+    const double interiorAllowedWork=interiorExpected.motorWork+interiorExpected.thrustWork+
+        interiorExpected.constraintGain+std::max(0.,interiorExpected.hydrostaticWork);
+    const double interiorMomentumError=length(interiorP1-interiorP0);
+    const double interiorAngularError=length(interiorL1-interiorL0);
+    const double interiorEnergyExcess=interiorE1-interiorE0-interiorAllowedWork;
+    assert(interiorMomentumError<1e-8);
+    assert(interiorAngularError<1e-7);
+    assert(interiorEnergyExcess<=1e-8*std::max(1.,interiorE0));
+
+    // The interior actor also has to recover exactly after a late second-
+    // segment load rejection, not merely pass the near-surface stress case.
+    auto interiorRejectedFish=interiorOriginalFish;
+    auto interiorRejectedWater=interiorOriginalWater;
+    LateRejectCutFaceLoads interiorFail{loads,interiorOriginalWater.velocity};
+    const auto interiorRejected=interiorRejectedFish.stepWithLoads(
+        interiorRejectedWater,intent,interiorFail,Step);
+    assert(!interiorRejected.accepted&&interiorFail.thrustCalls==1&&
+        interiorFail.resistCalls==2&&interiorFail.firstResistChanged&&
+        interiorFail.sawPartialMutation);
+    assert(sameAnimal(interiorRejectedFish,interiorOriginalFish));
+    assert(sameWater(interiorRejectedWater,interiorOriginalWater));
+    const auto interiorRetry=interiorRejectedFish.stepWithLoads(
+        interiorRejectedWater,intent,loads,Step);
+    assert(interiorRetry.accepted&&sameAnimal(interiorRejectedFish,interiorExpectedFish)&&
+        sameWater(interiorRejectedWater,interiorExpectedWater));
+
     // A blocked positive-weight face is never renormalized into a false sample.
     auto blocked=zeroVolume;
     int blockedCell=-1;
     for(int k=0;k<8;++k)if(torsoStencil->weight[0][k]>0.){
-        blockedCell=torsoStencil->id[0][k];break;
+        const int id=torsoStencil->id[0][k];
+        if(geometry.faceMass(0,id)<water.cellMass*(1.-1e-10)){
+            blockedCell=id;break;
+        }
     }
     assert(blockedCell>=0);
     blocked[blockedCell]=true;
@@ -233,6 +310,11 @@ int main(){
         <<" angular_residual_Nms="<<angularError
         <<" energy_excess_J="<<energyExcess
         <<" variable_mass_stencil=1 late_reject_rollback=1 exact_retry=1"
-        <<" joint_solver_reject_rollback=1 blocked_face_rollback=1\n"
+        <<" joint_solver_reject_rollback=1 blocked_face_rollback=1"
+        <<" interior_full_mass_dofs="<<interiorFullMassDofs
+        <<" interior_momentum_residual_Ns="<<interiorMomentumError
+        <<" interior_angular_residual_Nms="<<interiorAngularError
+        <<" interior_energy_excess_J="<<interiorEnergyExcess
+        <<" interior_late_reject_rollback=1 interior_exact_retry=1\\n"
         <<"PASS production SharedFaceTailLoads with terrain-derived cut-face mass and rollback\n";
 }
