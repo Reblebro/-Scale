@@ -59,7 +59,7 @@ int main(){
 
     Fragment fragment=makeFragment(Stone);
     fragment.rigid.body.position={0.,-.31,-.5};
-    fragment.rigid.orientation={0.,0.,std::sin(Pi/8.),std::cos(Pi/8.)};
+    fragment.rigid.orientation={std::sin(Pi/8.),0.,0.,std::cos(Pi/8.)};
     const auto support=FaceCoupling::sample(water,fragment.rigid.body.position,solid);
     require(support.has_value(),"partial-wet fragment COM has a complete admitted face stencil");
 
@@ -77,6 +77,7 @@ int main(){
     const Vec bodyPosition=fragment.rigid.body.position;
     const Orientation bodyOrientation=fragment.rigid.orientation;
     const Vec momentumBefore=fragment.rigid.body.momentum()+maskedMomentum(water,solid);
+    const Vec angularMomentumBefore=fragment.rigid.angularMomentum;
     const double energyBefore=fragment.rigid.energy()+maskedEnergy(water,solid);
 
     const auto report=applyMaskedDebrisWaterLoads(fragment,water,domain,world,wet);
@@ -85,6 +86,10 @@ int main(){
     require(report.projectedArea>0.&&report.wettedSolidArea>0.&&report.waterplaneArea>0.,
             "exact clipped wet geometry reports projection, solid area and free-surface cap");
     require(report.dragImpulse.x>0.,"passive current accelerates the fragment downstream");
+    require(length(report.hydro.angularImpulse)>1e-8,
+            "tilted partial-wet fragment receives a nonzero hydrostatic torque impulse");
+    near(length(fragment.rigid.angularMomentum-angularMomentumBefore-report.hydro.angularImpulse),
+         0.,1e-10,"body angular momentum changes by the measured external hydrostatic torque");
     require(report.passiveKineticChange<=1e-10,"passive exchange does not create kinetic energy");
     require(fragment.rigid.body.position==bodyPosition&&
             fragment.rigid.orientation.x==bodyOrientation.x&&
@@ -131,6 +136,64 @@ int main(){
          "partial-wet volume is invariant under local-to-world translation");
     near(length(translatedReport.dragImpulse-report.dragImpulse),0.,1e-12,
          "paired drag impulse is invariant under local-to-world translation");
+
+    // A rotated fragment's full world-space AABB, not its unrotated
+    // half-metre vertical extent, controls terrain clearance.
+    Fragment rotatedBed=makeFragment(Stone);
+    rotatedBed.rigid.body.position={0.,-1.4,-.5};
+    rotatedBed.rigid.orientation=bodyOrientation;
+    const auto rotatedLocalBounds=fragmentBounds(rotatedBed);
+    require(rotatedLocalBounds.has_value(),"compute rotated fragment bounds");
+    const Box rotatedWorldBounds{rotatedLocalBounds->lo,rotatedLocalBounds->hi};
+    const auto rotatedClearance=wetClearance(world,wet,rotatedWorldBounds);
+    Fragment alignedBed=rotatedBed;
+    alignedBed.rigid.orientation={0.,0.,0.,1.};
+    const auto alignedLocalBounds=fragmentBounds(alignedBed);
+    require(alignedLocalBounds.has_value(),"compute unrotated control bounds");
+    const auto alignedClearance=wetClearance(
+        world,wet,Box{alignedLocalBounds->lo,alignedLocalBounds->hi});
+    require(rotatedClearance.valid&&!rotatedClearance.aboveBed&&
+            alignedClearance.valid&&alignedClearance.aboveBed,
+            "45-degree tilt crosses the bed while the unrotated control clears it");
+    auto rotatedWater=water;
+    const auto rotatedWaterBefore=rotatedWater.velocity;
+    const auto rotatedPositionBefore=rotatedBed.rigid.body.position;
+    const auto rotatedReject=applyMaskedDebrisWaterLoads(
+        rotatedBed,rotatedWater,domain,world,wet);
+    require(!rotatedReject.accepted&&rotatedWater.velocity==rotatedWaterBefore&&
+            rotatedBed.rigid.body.position==rotatedPositionBefore,
+            "rotated bed intersection rejects the complete debris stage without mutation");
+
+    // A partially supported COM stencil is not admitted by the conservative
+    // full-cell mask, even though the body itself is allowed to cross the
+    // free surface. Search the actual canonical mask rather than hard-coding
+    // a particular interpolation cell.
+    Fragment unsupported=fragment;
+    bool foundUnsupported=false;
+    for(int step=-30;step<=30&&!foundUnsupported;++step){
+        unsupported.rigid.body.position.y=double(step)*.01;
+        const auto candidateBounds=fragmentBounds(unsupported);
+        if(!candidateBounds)continue;
+        const auto candidateClearance=wetClearance(
+            world,wet,Box{candidateBounds->lo,candidateBounds->hi});
+        if(!candidateClearance.valid||!candidateClearance.insideFootprint||
+           !candidateClearance.aboveBed||!candidateClearance.clearConstruction)continue;
+        if(FaceCoupling::sample(water,unsupported.rigid.body.position,solid))continue;
+        foundUnsupported=true;
+    }
+    require(foundUnsupported,"find a clear partial-wet fragment with a rejected full-cell COM stencil");
+    auto unsupportedWater=water;
+    const auto unsupportedFieldBefore=unsupportedWater.velocity;
+    const auto unsupportedPositionBefore=unsupported.rigid.body.position;
+    const auto unsupportedVelocityBefore=unsupported.rigid.body.velocity;
+    const auto unsupportedAngularBefore=unsupported.rigid.angularMomentum;
+    const auto unsupportedReject=applyMaskedDebrisWaterLoads(
+        unsupported,unsupportedWater,domain,world,wet);
+    require(!unsupportedReject.accepted&&unsupportedWater.velocity==unsupportedFieldBefore&&
+            unsupported.rigid.body.position==unsupportedPositionBefore&&
+            unsupported.rigid.body.velocity==unsupportedVelocityBefore&&
+            unsupported.rigid.angularMomentum==unsupportedAngularBefore,
+            "unsupported partial-cell stencil rejects without mutating body or water");
 
     // Bed penetration is conservatively refused without changing either input.
     auto buried=fragment;
