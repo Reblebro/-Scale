@@ -8,7 +8,9 @@ namespace scalevr {
 struct WetMeasure {
     bool valid{};
     double volume{};
+    Vec volumeMoment{}; // world-space integral of position over the wet volume
     std::array<double,6> face{}; // -x,+x,-y,+y,-z,+z
+    std::array<Vec,6> faceMoment{}; // world-space first moments of the six clipped faces
     // Exact horizontal water/air interface owned by this cell. A surface
     // exactly on a grid plane belongs to the lower cell, avoiding duplicates.
     double freeSurfaceArea{};
@@ -41,34 +43,45 @@ inline Polygon rectangle(Polygon p,double lx,double hx,double lz,double hz){
     p=clip(p,[&](Vec a){return a.z-lz;});
     return clip(p,[&](Vec a){return hz-a.z;});
 }
-// Integrate positive affine water depth over a clipped triangle.
-// At equality a bed-coincident horizontal face has zero free area.
-inline std::pair<double,double> depth(Polygon p,double y){
-    bool positive=false;for(unsigned i=0;i<p.n;++i)positive|=p.p[i].y<y;
+// Integrate the exact first moments of the wet prism between a piecewise-
+// linear roof and horizontal plane y. The clipped polygon is triangulated;
+// barycentric polynomial integrals give exact volume and x/y/z moments.
+struct DepthIntegral {
+    double area{},volume{};
+    Vec volumeMoment{};
+};
+inline DepthIntegral depth(Polygon p,double y){
+    bool positive=false;
+    for(unsigned i=0;i<p.n;++i)positive|=p.p[i].y<y;
     if(!positive)return {};
     p=clip(p,[&](Vec a){return y-a.y;});
-    double area=0,volume=0;
+    DepthIntegral out;
     for(unsigned i=1;i+1<p.n;++i){
         const Vec a=p.p[0],b=p.p[i],c=p.p[i+1];
-        const double A=.5*std::abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x));
-        area+=A;volume+=A*((y-a.y)+(y-b.y)+(y-c.y))/3.;
+        const double area=.5*std::abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x));
+        const double da=y-a.y,db=y-b.y,dc=y-c.y,sum=da+db+dc;
+        out.area+=area;
+        out.volume+=area*sum/3.;
+        out.volumeMoment.x+=area/12.*((a.x+b.x+c.x)*sum+a.x*da+b.x*db+c.x*dc);
+        out.volumeMoment.z+=area/12.*((a.z+b.z+c.z)*sum+a.z*da+b.z*db+c.z*dc);
+        const double bedSquare=area/6.*(a.y*a.y+b.y*b.y+c.y*c.y+
+            a.y*b.y+b.y*c.y+c.y*a.y);
+        out.volumeMoment.y+=.5*(area*y*y-bedSquare);
     }
-    return {area,volume};
+    return out;
 }
-inline double roofVolume(const TerrainRoof& roof,double lx,double hx,double lz,double hz,double ly,double hy){
-    const auto v=roof.vertices();double result=0;
+struct VolumeMoment {
+    double volume{};
+    Vec firstMoment{};
+};
+inline VolumeMoment roofVolume(const TerrainRoof& roof,double lx,double hx,double lz,double hz,double ly,double hy){
+    const auto v=roof.vertices();VolumeMoment result;
     for(const auto& face:TerrainRoof::faces){
         Polygon p;p.n=3;for(int i=0;i<3;++i)p.p[i]=v[face[i]];
         p=rectangle(p,lx,hx,lz,hz);
-        result+=depth(p,hy).second-depth(p,ly).second;
-    }
-    return result;
-}
-inline double roofArea(const TerrainRoof& roof,double lx,double hx,double lz,double hz,double y){
-    const auto v=roof.vertices();double result=0;
-    for(const auto& face:TerrainRoof::faces){
-        Polygon p;p.n=3;for(int i=0;i<3;++i)p.p[i]=v[face[i]];
-        result+=depth(rectangle(p,lx,hx,lz,hz),y).first;
+        const auto top=depth(p,hy),bottom=depth(p,ly);
+        result.volume+=top.volume-bottom.volume;
+        result.firstMoment+=top.volumeMoment-bottom.volumeMoment;
     }
     return result;
 }
@@ -99,6 +112,9 @@ inline SurfaceMoment roofSurface(const TerrainRoof& roof,double lx,double hx,dou
     }
     return result;
 }
+inline double roofArea(const TerrainRoof& roof,double lx,double hx,double lz,double hz,double y){
+    return roofSurface(roof,lx,hx,lz,hz,y).area;
+}
 inline double overlap(double lo,double hi,double a,double b){
     return std::max(0.,std::min(hi,b)-std::max(lo,a));
 }
@@ -124,15 +140,44 @@ inline bool waterlineOccludesBlock(double surface,double bottom,double top){
         std::max({1.,std::abs(surface),std::abs(bottom),std::abs(top)});
     return surface>bottom+tolerance&&surface<=top+tolerance;
 }
+struct LinearBedMoment {
+    double area{},qMoment{},yMoment{};
+};
+// Exact area and first moments of the positive strip between a linear bed
+// b(q) and horizontal plane y over [q0,q1].
+inline LinearBedMoment positiveBedStrip(double q0,double q1,double b0,double b1,double y){
+    if(!(q1>q0))return {};
+    const bool first=b0<y,last=b1<y;
+    if(!first&&!last)return {};
+    const double bedDelta=b1-b0,width0=q1-q0;
+    double t0=0.,t1=1.;
+    if(first!=last){
+        if(bedDelta==0.)return {};
+        const double crossing=std::clamp((y-b0)/bedDelta,0.,1.);
+        if(first)t1=crossing;else t0=crossing;
+    }
+    const double a=q0+width0*t0,b=q0+width0*t1;
+    const double ba=b0+bedDelta*t0,bb=b0+bedDelta*t1,width=b-a;
+    if(!(width>0.))return {};
+    const double da=y-ba,db=y-bb,delta=db-da;
+    LinearBedMoment out;
+    out.area=width*(da+db)*.5;
+    out.qMoment=width*(a*da+(a*delta+width*da)*.5+width*delta/3.);
+    out.yMoment=.5*width*(y*y-(ba*ba+ba*bb+bb*bb)/3.);
+    return out;
+}
+struct FaceMeasure {
+    double area{};
+    Vec firstMoment{};
+};
 // Each vertical face crosses at most two linear roof segments in a tile.
-// Construction boxes start at roof.high(), are mutually disjoint, and
-// therefore subtract exactly without double-counting underlying terrain.
-inline std::optional<double> vertical(const LabWorld& world,int axis,double at,
+// Integrate the clipped face exactly, including its world-space first moment.
+inline std::optional<FaceMeasure> vertical(const LabWorld& world,int axis,double at,
         double lo,double hi,double ly,double hy){
-    if(hi<=lo||hy<=ly)return 0.;
+    if(hi<=lo||hy<=ly)return FaceMeasure{};
     const int fixed=int(std::floor(at))+TerrainRadius;
     const int begin=int(std::floor(lo))+TerrainRadius,end=int(std::ceil(hi))+TerrainRadius-1;
-    double result=0;
+    double area=0.,qMoment=0.,yMoment=0.;
     for(int i=begin;i<=end;++i){
         const int x=axis==0?fixed:i,z=axis==0?i:fixed;
         const auto roof=world.roof(x,z);
@@ -142,19 +187,32 @@ inline std::optional<double> vertical(const LabWorld& world,int axis,double at,
         const double mid=std::clamp(diagonal,start,stop);
         const auto elevation=[&](double q){return axis==0?roof.height(at,q):roof.height(q,at);};
         for(auto segment:std::array<std::pair<double,double>,2>{{{start,mid},{mid,stop}}}){
-            const double width=segment.second-segment.first;
-            if(width<=0)continue;
+            if(segment.second<=segment.first)continue;
             const double a=elevation(segment.first),b=elevation(segment.second);
-            result+=positiveLinear(hy-a,hy-b,width)-positiveLinear(ly-a,ly-b,width);
+            const auto top=positiveBedStrip(segment.first,segment.second,a,b,hy);
+            const auto bottom=positiveBedStrip(segment.first,segment.second,a,b,ly);
+            area+=top.area-bottom.area;
+            qMoment+=top.qMoment-bottom.qMoment;
+            yMoment+=top.yMoment-bottom.yMoment;
         }
         const int n=world.blocks[z*GridSide+x];if(n<0||n>MaxStack)return {};
         if(n){
             const auto box=world.blockBox(x,z);const int other=axis==0?2:0;
-            if(within(at,box.lo[axis],box.hi[axis]))
-                result-=overlap(start,stop,box.lo[other],box.hi[other])*overlap(ly,hy,box.lo.y,box.hi.y);
+            if(within(at,box.lo[axis],box.hi[axis])){
+                const double q0=std::max(start,box.lo[other]),q1=std::min(stop,box.hi[other]);
+                const double y0=std::max(ly,box.lo.y),y1=std::min(hy,box.hi.y);
+                const double removed=overlap(q0,q1,q0,q1)*overlap(y0,y1,y0,y1);
+                if(removed>0.){
+                    area-=removed;
+                    qMoment-=removed*(q0+q1)*.5;
+                    yMoment-=removed*(y0+y1)*.5;
+                }
+            }
         }
     }
-    return result;
+    FaceMeasure out;out.area=area;
+    out.firstMoment=axis==0?Vec{at*area,yMoment,qMoment}:Vec{qMoment,yMoment,at*area};
+    return out;
 }
 }
 inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,const Box& cell,bool includeFaces=true){
@@ -183,7 +241,11 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         const auto roof=world.roof(x,z);if(!roofValid(roof))return {};
         const double a=std::max(lx,roof.x0),b=std::min(hx,roof.x0+1);
         const double c=std::max(lz,roof.z0),d=std::min(hz,roof.z0+1);
-        if(hy>ly)out.volume+=roofVolume(roof,a,b,c,d,ly,hy);
+        if(hy>ly){
+            const auto wetVolume=roofVolume(roof,a,b,c,d,ly,hy);
+            out.volume+=wetVolume.volume;
+            out.volumeMoment+=wetVolume.firstMoment;
+        }
         if(ownsFreeSurface){
             const auto surface=roofSurface(roof,a,b,c,d,wet.surface);
             out.freeSurfaceArea+=surface.area;
@@ -192,13 +254,22 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         }
         if(includeFaces)for(int side=0;side<2;++side){
             const double y=side?cell.hi.y:cell.lo.y;
-            if(y<=wet.surface)out.face[2+side]+=roofArea(roof,a,b,c,d,y);
+            if(y<=wet.surface){
+                const auto patch=roofSurface(roof,a,b,c,d,y);
+                out.face[2+side]+=patch.area;
+                out.faceMoment[2+side]+=Vec{patch.xMoment,y*patch.area,patch.zMoment};
+            }
         }
         const int n=world.blocks[z*GridSide+x];if(n<0||n>MaxStack)return {};
         if(n){
             const auto box=world.blockBox(x,z);
             const double area=overlap(a,b,box.lo.x,box.hi.x)*overlap(c,d,box.lo.z,box.hi.z);
-            out.volume-=area*overlap(ly,hy,box.lo.y,box.hi.y);
+            const double bx0=std::max(a,box.lo.x),bx1=std::min(b,box.hi.x);
+            const double bz0=std::max(c,box.lo.z),bz1=std::min(d,box.hi.z);
+            const double by0=std::max(ly,box.lo.y),by1=std::min(hy,box.hi.y);
+            const double removed=area*overlap(ly,hy,box.lo.y,box.hi.y);
+            out.volume-=removed;
+            if(removed>0.)out.volumeMoment-=Vec{(bx0+bx1)*.5,(by0+by1)*.5,(bz0+bz1)*.5}*removed;
             if(ownsFreeSurface&&area>0.&&waterlineOccludesBlock(wet.surface,box.lo.y,box.hi.y)){
                 const auto blocked=roofSurface(roof,std::max(a,box.lo.x),std::min(b,box.hi.x),
                     std::max(c,box.lo.z),std::min(d,box.hi.z),wet.surface);
@@ -208,9 +279,12 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
             }
             if(includeFaces)for(int side=0;side<2;++side){
                 const double y=side?cell.hi.y:cell.lo.y;
-                if(y<=wet.surface&&within(y,box.lo.y,box.hi.y)&&area>0)
-                    out.face[2+side]-=roofArea(roof,std::max(a,box.lo.x),std::min(b,box.hi.x),
+                if(y<=wet.surface&&within(y,box.lo.y,box.hi.y)&&area>0){
+                    const auto blocked=roofSurface(roof,std::max(a,box.lo.x),std::min(b,box.hi.x),
                         std::max(c,box.lo.z),std::min(d,box.hi.z),y);
+                    out.face[2+side]-=blocked.area;
+                    out.faceMoment[2+side]-=Vec{blocked.xMoment,y*blocked.area,blocked.zMoment};
+                }
             }
         }
     }
@@ -218,18 +292,47 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
     if(includeFaces)for(int axis:{0,2})for(int side=0;side<2;++side){
         const double at=side?cell.hi[axis]:cell.lo[axis];
         if(!within(at,axis==0?wet.minX:wet.minZ,axis==0?wet.maxX:wet.maxZ))continue;
-        const auto area=vertical(world,axis,at,axis==0?lz:lx,axis==0?hz:hx,ly,hy);
-        if(!area)return {};
-        out.face[axis*2+side]=*area;
+        const auto patch=vertical(world,axis,at,axis==0?lz:lx,axis==0?hz:hx,ly,hy);
+        if(!patch)return {};
+        out.face[axis*2+side]=patch->area;
+        out.faceMoment[axis*2+side]=patch->firstMoment;
     }
     const auto bounded=[](double& value,double max){
         if(!std::isfinite(value)||!std::isfinite(max)||value < -1e-10*max||value>max*(1+1e-10))return false;
         value=std::clamp(value,0.,max);return true;
     };
     if(!bounded(out.volume,capacity))return {};
+    if(out.volume<=0.)out.volumeMoment={};
+    else{
+        if(!finite(out.volumeMoment))return {};
+        if(out.volume>64.*std::numeric_limits<double>::epsilon()*capacity){
+            const Vec centroid=out.volumeMoment*(1./out.volume);
+            const double centroidTolerance=1e-9*std::max({1.,std::abs(cell.lo.x),std::abs(cell.hi.x),
+                std::abs(cell.lo.y),std::abs(cell.hi.y),std::abs(cell.lo.z),std::abs(cell.hi.z)});
+            if(!finite(centroid)||centroid.x<cell.lo.x-centroidTolerance||centroid.x>cell.hi.x+centroidTolerance||
+               centroid.y<cell.lo.y-centroidTolerance||centroid.y>cell.hi.y+centroidTolerance||
+               centroid.z<cell.lo.z-centroidTolerance||centroid.z>cell.hi.z+centroidTolerance)return {};
+        }
+    }
     if(includeFaces){
-        for(int a=0;a<3;++a)for(int side=0;side<2;++side)
-            if(!bounded(out.face[a*2+side],size[(a+1)%3]*size[(a+2)%3]))return {};
+        for(int a=0;a<3;++a)for(int side=0;side<2;++side){
+            const int k=a*2+side;
+            const double maxArea=size[(a+1)%3]*size[(a+2)%3];
+            if(!bounded(out.face[k],maxArea))return {};
+            if(out.face[k]<=0.)out.faceMoment[k]={};
+            else{
+                if(!finite(out.faceMoment[k]))return {};
+                if(out.face[k]>64.*std::numeric_limits<double>::epsilon()*maxArea){
+                    const Vec centroid=out.faceMoment[k]*(1./out.face[k]);
+                    const double plane=side?cell.hi[a]:cell.lo[a];
+                    const double centroidTolerance=1e-9*std::max({1.,std::abs(cell.lo.x),std::abs(cell.hi.x),
+                        std::abs(cell.lo.y),std::abs(cell.hi.y),std::abs(cell.lo.z),std::abs(cell.hi.z)});
+                    if(!finite(centroid)||std::abs(centroid[a]-plane)>centroidTolerance)return {};
+                    for(int b=0;b<3;++b)if(b!=a&&
+                        (centroid[b]<cell.lo[b]-centroidTolerance||centroid[b]>cell.hi[b]+centroidTolerance))return {};
+                }
+            }
+        }
         const double surfaceLimit=std::max(0.,hx-lx)*std::max(0.,hz-lz);
         if(!bounded(out.freeSurfaceArea,surfaceLimit)||
            !std::isfinite(freeSurfaceXMoment)||!std::isfinite(freeSurfaceZMoment))return {};

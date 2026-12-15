@@ -38,6 +38,10 @@ For every field generation, W02 `CutFaceGeometry` is the sole geometry authority
 - Component face inertial mass: `m_{i,a} = dualMass[a][i] = rho * V^dual_{i,a}`.
 - Lateral pool-wall classification: `lateralBoundary[a][i]`.
 - Per-cell atmospheric interface area and world-space area centroid: `freeSurfaceArea[i]` and `freeSurfaceCentroid[i]`. The interface belongs to exactly one vertical cell, using `cell.lo.y < surface <= cell.hi.y`; a grid-aligned surface is owned by the lower fluid cell.
+- MAC stored-momentum location: `dualVolumeCentroid[velocityAxis][faceIndex]`, derived from the exact first moment of the two half-cell wet volumes.
+- MAC transport boundary patches: `dualBoundaryArea[velocityAxis][normalAxis][side][faceIndex]` and `dualBoundaryCentroid`, composed from the exact six face measures of those same two half-cells. The centroids are world-space area centroids.
+- Primal pressure-aperture location: `apertureCentroid[axis][faceIndex]`. This is deliberately distinct from both the dual-volume state centroid and the dual-boundary transport centroids.
+- Zero-area contract: area is exactly zero and its centroid is exactly `Vec{}`; consumers must not substitute a cell centre, face centre, or another centroid. Positive-area centroids must lie within their clipped patch.
 - Geometry identity: world identity, relevant terrain page generations, load generation, water footprint, transform, lattice origin, cell size, density and cell mass.
 
 A partial cell with positive volume is fluid. It must not be coerced to a fully solid cell merely because the legacy pressure/transport path cannot yet represent it.
@@ -105,6 +109,8 @@ Geometry edits must either be conservatively remapped or invalidate and reject t
 
 - Reproduce W02 exact cell volumes and six face apertures.
 - Shared-face traces from neighboring cells agree within geometric tolerance.
+- The six staggered dual-volume patches have reciprocal shared area and first moments; composing the two half-cell measures matches a whole-dual-box measurement.
+- Dual-volume, dual-boundary and primal-aperture centroids remain distinct, world-space first-moment products; zero-area patches use the zero-vector sentinel.
 - Construction occlusion uses half-open waterline ownership: a block bottom exactly at the free surface removes no interface area, while a block top exactly at the surface still occludes its horizontal footprint; the interior crossing case remains covered.
 - All dual masses are finite and nonnegative.
 - Zero aperture implies zero normal exchange.
