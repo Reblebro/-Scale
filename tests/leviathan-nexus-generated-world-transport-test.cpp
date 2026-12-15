@@ -363,7 +363,7 @@ int main(){
     int flatActiveDofs=0,flatInternalEdges=0;
     {
         LabWorld flatWorld(true);flatWorld.base.fill(-100.);flatWorld.resources=1000000;
-        const WetFootprint flatWet{-5,5,-11,-1,100.};
+        const WetFootprint flatWet{-5,5,-11,-1,110.};
         LocalWater flatWater(.75,{-4.5,-5.25,-10.5});
         const Vec flatOffset{.25,100.,-.25};
         const auto flatGeometry=measureCutFaceGeometry(flatWorld,flatWet,flatWater,flatOffset);
