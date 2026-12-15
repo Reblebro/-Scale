@@ -11,18 +11,35 @@ static TrackedPalms swimPalms(){
 }
 static unsigned cutUnsupportedSections(const RigidSwimBody& body,const LocalWater& water,
     const WaterArea& area,const scalevr::LabWorld& world,const CutFaceGeometry& cut,
-    const FaceMask& mask,unsigned& wet,unsigned& supported){
+    const FaceMask& mask,unsigned& wet,unsigned& supported,int* firstSection=nullptr,
+    Vec* firstPoint=nullptr,bool* sampleAvailable=nullptr,unsigned* closedFaceNodes=nullptr,
+    NativeFaceStencil* firstStencil=nullptr){
     wet=0;supported=0;unsigned unsupported=0;
-    for(const auto section:HumanVolume){
+    for(size_t k=0;k<HumanVolume.size();++k){
+        const auto section=HumanVolume[k];
         const Vec p=body.body.position+scalevr::rotate(body.orientation,{0,section.y,0});
         if(!area.inside(p))continue;
         const double displaced=section.fraction*
             canonicalSectionWet(world,area.world(p),section.radius,area.surface);
         if(displaced<=1e-8)continue;
         ++wet;
+        const auto stencil=inspectNativeFaceStencil(water,mask,p);
         const auto sample=sampleFaces(water,mask,p);
-        if(sample&&cut.inverseMass(*sample))++supported;
-        else ++unsupported;
+        const auto inverse=sample?cut.inverseMass(*sample):std::optional<Vec>{};
+        if(sample&&inverse){++supported;continue;}
+        ++unsupported;
+        if(firstSection&&*firstSection<0){
+            *firstSection=static_cast<int>(k);
+            if(firstPoint)*firstPoint=p;
+            if(sampleAvailable)*sampleAvailable=bool(sample);
+            if(firstStencil)*firstStencil=stencil;
+            if(closedFaceNodes&&sample){
+                unsigned closed=0;
+                for(int a=0;a<3;++a)for(int n=0;n<8;++n)
+                    if(sample->weight[a][n]!=0.&&!cut.faceOpen(a,sample->id[a][n]))++closed;
+                *closedFaceNodes=closed;
+            }
+        }
     }
     return unsupported;
 }
@@ -63,6 +80,9 @@ int main(){
         assert(FaceCoupling::sample(actual.water,start+hands[i]->offset,actual.sharedDomain.excluded()));
     unsigned ticks=0,firstUnsupportedTick=0,firstControlUnsupportedTick=0;
     unsigned cutUnsupportedSamples=0,cutFirstUnsupportedTick=0;
+    int cutFirstMissingSection=-1;Vec cutFirstMissingPoint{};
+    bool cutFirstSampleAvailable=false;unsigned cutFirstClosedFaces=0;
+    NativeFaceStencil cutFirstStencil{};
     unsigned shiftedFullUnsupportedSamples=0,shiftedFullFirstUnsupportedTick=0;
     unsigned shiftedCutUnsupportedSamples=0,shiftedCutFirstUnsupportedTick=0;
     double supportedTravelAt60=0.,controlTravelAt60=0.;
@@ -77,10 +97,17 @@ int main(){
         if(!firstControlUnsupportedTick&&control.sharedUnsupportedBodySamples>controlUnsupportedBefore)
             firstControlUnsupportedTick=ticks;
         unsigned wetSections=0,supportedSections=0;
+        int missingSection=-1;Vec missingPoint{};bool sampleAvailable=false;
+        unsigned closedFaces=0;NativeFaceStencil missingStencil{};
         const unsigned cutMissing=cutUnsupportedSections(actual.swimmer.rigid,actual.water,area,world,
-                                                          cut,cutMask,wetSections,supportedSections);
+            cut,cutMask,wetSections,supportedSections,&missingSection,&missingPoint,
+            &sampleAvailable,&closedFaces,&missingStencil);
         cutUnsupportedSamples+=cutMissing;
-        if(!cutFirstUnsupportedTick&&cutMissing)cutFirstUnsupportedTick=ticks;
+        if(!cutFirstUnsupportedTick&&cutMissing){
+            cutFirstUnsupportedTick=ticks;cutFirstMissingSection=missingSection;
+            cutFirstMissingPoint=missingPoint;cutFirstSampleAvailable=sampleAvailable;
+            cutFirstClosedFaces=closedFaces;cutFirstStencil=missingStencil;
+        }
         const auto shiftedFull=inspectNativeHumanSectionStencils(
             actual.swimmer.rigid,shiftedWater,area,world,shiftedDomain.excluded());
         shiftedFullUnsupportedSamples+=shiftedFull.unsupportedSections;
@@ -120,6 +147,11 @@ int main(){
         <<" control_unsupported_samples="<<control.sharedUnsupportedBodySamples
         <<" cut_first_unsupported_tick="<<cutFirstUnsupportedTick
         <<" cut_unsupported_section_samples="<<cutUnsupportedSamples
+        <<" cut_first_missing_section="<<cutFirstMissingSection
+        <<" cut_first_missing_point="<<cutFirstMissingPoint.x<<","<<cutFirstMissingPoint.y<<","<<cutFirstMissingPoint.z
+        <<" cut_first_sample_available="<<cutFirstSampleAvailable
+        <<" cut_first_closed_faces="<<cutFirstClosedFaces
+        <<" cut_first_axis_failures="<<int(cutFirstStencil.axis[0].failure)<<","<<int(cutFirstStencil.axis[1].failure)<<","<<int(cutFirstStencil.axis[2].failure)
         <<" shifted_admitted_cells="<<shiftedAdmission.admitted
         <<" shifted_full_first_unsupported_tick="<<shiftedFullFirstUnsupportedTick
         <<" shifted_full_unsupported_samples="<<shiftedFullUnsupportedSamples
