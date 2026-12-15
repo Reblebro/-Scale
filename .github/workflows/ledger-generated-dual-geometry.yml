@@ -1,7 +1,7 @@
 name: Ledger generated dual geometry audit
 on:
   push:
-    branches: [ledger/generated-dual-geometry-audit]
+    branches: [ledger/generated-dual-geometry-audit, review/ledger-audit-terrain-a023c4]
   workflow_dispatch:
 permissions:
   contents: read
