@@ -208,7 +208,11 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                     out.apertureCentroid[a][id]=centroid;
                 }
                 const Vec dualVolumeMoment=left.volumeMoment+right.volumeMoment;
-                if(volume<=volumeTolerance)out.dualVolumeCentroid[a][id]={};
+                // A positive sliver still owns positive inertial mass and
+                // therefore must have its real momentum-location centroid.
+                // The volume tolerance is a validation bound, not a discard
+                // threshold. Only exact zero volume uses the zero sentinel.
+                if(volume==0.)out.dualVolumeCentroid[a][id]={};
                 else{
                     if(!finite(dualVolumeMoment))return {};
                     const Vec centroid=dualVolumeMoment*(1./volume);

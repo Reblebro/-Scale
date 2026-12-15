@@ -41,7 +41,8 @@ For every field generation, W02 `CutFaceGeometry` is the sole geometry authority
 - MAC stored-momentum location: `dualVolumeCentroid[velocityAxis][faceIndex]`, derived from the exact first moment of the two half-cell wet volumes.
 - MAC transport boundary patches: `dualBoundaryArea[velocityAxis][normalAxis][side][faceIndex]` and `dualBoundaryCentroid`, composed from the exact six face measures of those same two half-cells. The centroids are world-space area centroids.
 - Primal pressure-aperture location: `apertureCentroid[axis][faceIndex]`. This is deliberately distinct from both the dual-volume state centroid and the dual-boundary transport centroids.
-- Zero-area contract: area is exactly zero and its centroid is exactly `Vec{}`; consumers must not substitute a cell centre, face centre, or another centroid. Positive-area centroids must lie within their clipped patch.
+- Zero-area patch contract: area is exactly zero and its centroid is exactly `Vec{}`; consumers must not substitute a cell centre, face centre, or another centroid. Positive-area centroids must lie within their clipped patch.
+- Dual-volume centroid contract: every strictly positive dual volume, however small, has a finite world-space centroid derived from its first moment and validated inside the dual box. Only exact zero volume uses `Vec{}`; `volumeTolerance` is not a minimum-mass discard threshold.
 - Geometry identity: world identity, relevant terrain page generations, load generation, water footprint, transform, lattice origin, cell size, density and cell mass.
 
 A partial cell with positive volume is fluid. It must not be coerced to a fully solid cell merely because the legacy pressure/transport path cannot yet represent it.
