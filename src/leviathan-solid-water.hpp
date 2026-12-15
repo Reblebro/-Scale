@@ -57,10 +57,31 @@ public:
         auto rhs=fluidDivergence(next);
         out.before=fluidRms(rhs)/water.cellSize;
         for(double& v:rhs)v=-v;
+        // Fixed stationary topology: preserve the original axis/direction
+        // accumulation order, but do not reconstruct periodic coordinates
+        // or test occupancy on each pressure iteration.
+        struct Neighbors {std::array<int,6> id{};unsigned count{};};
+        std::array<Neighbors,N> graph{};
+        if(stationary_)for(int i=0;i<N;++i)if(!solid_[i]){
+            auto& c=graph[i];
+            for(int axis=0;axis<3;++axis)for(int dir:{-1,1}){
+                const int j=WaterFlow::neighbor(i,axis,dir);
+                if(!solid_[j])c.id[c.count++]=j;
+            }
+        }
+        auto apply=[&](const Scalar& p){
+            if(!stationary_)return laplace(p);
+            Scalar result{};
+            for(int i=0;i<N;++i){
+                const auto& c=graph[i];
+                for(unsigned k=0;k<c.count;++k)result[i]+=p[i]-p[c.id[k]];
+            }
+            return result;
+        };
         Scalar p{},r=rhs,d=r;
         double rr=WaterFlow::inner(r,r);
         for(int k=0;k<limit&&fluidRms(r)>tolerance*water.cellSize;++k){
-            const auto ad=laplace(d);
+            const auto ad=apply(d);
             const double denom=WaterFlow::inner(d,ad);
             if(!std::isfinite(denom)||denom<=0.)break;
             const double alpha=rr/denom;
