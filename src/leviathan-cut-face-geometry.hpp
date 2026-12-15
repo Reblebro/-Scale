@@ -35,11 +35,14 @@ struct CutFaceGeometry {
 
     bool matches(const scalevr::LabWorld& world,const scalevr::WetFootprint& wet,
                  const LocalWater& water,Vec offset)const{
-        return valid&&worldIdentity==&world&&water.validMetadata()&&water.origin==fieldOrigin&&
-            water.cellSize==cellSize&&water.density==density&&offset==waterToWorld&&
-            wet.minX==footprint.minX&&wet.maxX==footprint.maxX&&
-            wet.minZ==footprint.minZ&&wet.maxZ==footprint.maxZ&&wet.surface==footprint.surface&&
-            world.loadGeneration==loadGeneration&&[&]{\n                for(std::size_t i=0;i<watchedPages.size();++i)\n                    if(watchedPages[i]&&world.pageGeneration[i]!=pageGeneration[i])return false;\n                return true;\n            }();
+        if(!valid||worldIdentity!=&world||!water.validMetadata()||
+           water.origin!=fieldOrigin||water.cellSize!=cellSize||water.density!=density||
+           offset!=waterToWorld||wet.minX!=footprint.minX||wet.maxX!=footprint.maxX||
+           wet.minZ!=footprint.minZ||wet.maxZ!=footprint.maxZ||wet.surface!=footprint.surface||
+           world.loadGeneration!=loadGeneration)return false;
+        for(std::size_t i=0;i<watchedPages.size();++i)
+            if(watchedPages[i]&&world.pageGeneration[i]!=pageGeneration[i])return false;
+        return true;
     }
     bool matchesField(const LocalWater& water)const{
         return valid&&water.validMetadata()&&water.origin==fieldOrigin&&
