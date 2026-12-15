@@ -1,0 +1,32 @@
+name: Leviathan W04 dynamic course control
+on:
+  push:
+    branches: [leviathan/w04-dynamic-course-control]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  course:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Existing dynamic-tail baseline
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-dynamic-tail-test.cpp -o /tmp/tail
+          /tmp/tail
+      - name: Inertia-aware course controller experiment
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-dynamic-course-control-test.cpp -o /tmp/course
+          /usr/bin/time -v /tmp/course 2>&1 | tee course.txt
+      - name: Sanitized course controller experiment
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-dynamic-course-control-test.cpp -o /tmp/course-san
+          /tmp/course-san
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dynamic-course-experiment
+          path: course.txt
