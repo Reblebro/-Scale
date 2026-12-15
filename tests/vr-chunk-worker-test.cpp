@@ -18,10 +18,14 @@ int main(){
     assert(!plan.readyAround(head,2)&&plan.drawableRadius(head)==0);
     ChunkWorker worker;
     assert(!worker.request(-1,world));
+    const auto timingStart=std::chrono::steady_clock::now();
     while(!worker.request(id,world))std::this_thread::yield();
     assert(!worker.request(id,world));
     assert(world.edit({20,0,-20},-1,head));
     auto unrelated=wait(worker);assert(unrelated.valid()&&unrelated.current(world,plan,head));
+    const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-timingStart).count();
+    assert(unrelated.queueNs+unrelated.generationNs<=static_cast<std::uint64_t>(elapsed));
+    std::cout<<"PASS worker timing queue_ns="<<unrelated.queueNs<<" generation_ns="<<unrelated.generationNs<<" caller_elapsed_ns="<<elapsed<<"\n";
     const auto bounds=chunkBounds(id);
     const Vec seam{double(bounds.x1-TerrainRadius),0.,double(bounds.z0+4-TerrainRadius)};
     const auto adjacentBefore=ChunkPage::capture(world,id+1);

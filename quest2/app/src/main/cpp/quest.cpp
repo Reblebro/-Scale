@@ -99,6 +99,8 @@ struct Lab {
     Vec streamCenter{};
     unsigned streamLoads{},streamEvictions{},streamAsync{},streamStale{},streamUrgent{};
     double visibleRadius{};
+    scalevr::TimingSamples streamQueueTime,streamWorkerGeneration,streamSyncGeneration,streamUploadSubmit;
+    std::size_t streamPeakPayload{};
     static void freeMesh(Mesh& m){if(m.vbo)glDeleteBuffers(1,&m.vbo);if(m.vao)glDeleteVertexArrays(1,&m.vao);m={};}
     static void uploadMesh(Mesh& m,const std::vector<scalevr::TerrainVertex>& vertices){
         if(vertices.empty()){freeMesh(m);return;}
@@ -158,9 +160,30 @@ struct Lab {
         for(auto& h:controllers)if(h)h->position+=delta;
         if(wasWet!=swim.wet)__android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM wet=%d ticks=%u",int(swim.wet),swim.ticks);
     }
+    using StreamClock=std::chrono::steady_clock;
+    static std::uint64_t streamElapsed(StreamClock::time_point start){
+        return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(StreamClock::now()-start).count());
+    }
+    void uploadStreamMesh(Mesh& mesh,const std::vector<scalevr::TerrainVertex>& data){
+        const auto start=StreamClock::now();
+        uploadMesh(mesh,data);
+        streamUploadSubmit.add(streamElapsed(start));
+    }
+    void regenerateStreamMesh(int id,bool blocks){
+        const auto start=StreamClock::now();
+        auto data=blocks?scalevr::chunkStructures(world,id):scalevr::chunkTerrain(world,id);
+        streamSyncGeneration.add(streamElapsed(start));
+        uploadStreamMesh(blocks?chunks[id].blocks:chunks[id].terrain,data);
+    }
+    std::size_t streamPayload()const{
+        std::size_t bytes=0;
+        for(const auto& chunk:chunks)
+            bytes+=(std::size_t(chunk.terrain.count)+std::size_t(chunk.blocks.count))*sizeof(scalevr::TerrainVertex);
+        return bytes;
+    }
     void loadChunk(int id){
-        uploadMesh(chunks[id].terrain,scalevr::chunkTerrain(world,id));
-        uploadMesh(chunks[id].blocks,scalevr::chunkStructures(world,id));++streamLoads;
+        regenerateStreamMesh(id,false);
+        regenerateStreamMesh(id,true);++streamLoads;
     }
     void evictChunk(int id){freeMesh(chunks[id].terrain);freeMesh(chunks[id].blocks);++streamEvictions;}
     void streamWorld(Vec head,const std::array<XrView,2>& views,double dt){
@@ -211,15 +234,17 @@ struct Lab {
             }
         // At most one background result upload per rendered stereo frame.
         if(auto result=chunkWorker.poll()){
+            streamQueueTime.add(result->queueNs);streamWorkerGeneration.add(result->generationNs);
             if(result->currentDemand(world,stream)){
-                uploadMesh(chunks[result->id].terrain,result->terrain);
-                uploadMesh(chunks[result->id].blocks,result->blocks);
+                uploadStreamMesh(chunks[result->id].terrain,result->terrain);
+                uploadStreamMesh(chunks[result->id].blocks,result->blocks);
                 stream.resident[result->id]=true;++streamLoads;++streamAsync;
             }else ++streamStale;
         }
         int next=visibility.next(stream,head);
         if(next>=0)chunkWorker.request(next,world,stream.requestEpoch[next]);
         visibleRadius=visibility.radius(stream,head);
+        streamPeakPayload=std::max(streamPeakPayload,streamPayload());
     }
     void drawWorld(){
         glUniform2f(fogCenter,float(streamCenter.x),float(streamCenter.z));
@@ -282,8 +307,8 @@ struct Lab {
         for(int id:world.dirtyBlocks)if(id>=0&&id<scalevr::GridSide*scalevr::GridSide)
             blocksDirty[scalevr::chunkForCell(id)]=true;
         for(int id=0;id<scalevr::ChunkCount;++id)if(stream.resident[id]){
-            if(dirty[id]){uploadMesh(chunks[id].terrain,scalevr::chunkTerrain(world,id));++terrainUploadCalls;}
-            if(blocksDirty[id])uploadMesh(chunks[id].blocks,scalevr::chunkStructures(world,id));
+            if(dirty[id]){regenerateStreamMesh(id,false);++terrainUploadCalls;}
+            if(blocksDirty[id])regenerateStreamMesh(id,true);
         }
         world.dirtyCells.clear();world.dirtyBlocks.clear();world.structuresDirty=false;
     }
@@ -304,6 +329,17 @@ struct Lab {
             gpu.count,gpu.meanMs(),gpu.peakMs,terrainDirtyEntries,terrainUploadCalls);
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_STREAM resident=%u total=%d loads=%u evictions=%u radius=%.1f visible=%.1f async=%u stale=%u urgent=%u",
             stream.count(),scalevr::ChunkCount,streamLoads,streamEvictions,stream.radius,visibleRadius,streamAsync,streamStale,streamUrgent);
+        // CPU wall durations, not GPU execution. Payload excludes driver
+        // allocation overhead, staging storage and non-chunk geometry.
+        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest",
+            "VR_STREAM_COST jobs=%u queue_mean_ms=%.4f queue_peak_ms=%.4f generation_mean_ms=%.4f generation_peak_ms=%.4f "
+            "sync_meshes=%u sync_mean_ms=%.4f sync_peak_ms=%.4f upload_calls=%u upload_submit_mean_ms=%.4f upload_submit_peak_ms=%.4f "
+            "vertex_payload_bytes=%llu peak_frame_payload_bytes=%llu",
+            streamWorkerGeneration.count,streamQueueTime.meanMs(),streamQueueTime.peakMs,
+            streamWorkerGeneration.meanMs(),streamWorkerGeneration.peakMs,
+            streamSyncGeneration.count,streamSyncGeneration.meanMs(),streamSyncGeneration.peakMs,
+            streamUploadSubmit.count,streamUploadSubmit.meanMs(),streamUploadSubmit.peakMs,
+            static_cast<unsigned long long>(streamPayload()),static_cast<unsigned long long>(streamPeakPayload));
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_RESIDENCY persistent=%u collision=%u render=%u physical_interest=%u",
             physicalResidency.persistentCount(),physicalResidency.collisionCount(),stream.count(),physicalResidency.requestCount());
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_VISIBILITY occluded=%u offscreen=%u entity_pinned=%u",
@@ -313,6 +349,8 @@ struct Lab {
         streamLoads=streamEvictions=streamAsync=streamStale=streamUrgent=0;
         terrainDirtyEntries=terrainUploadCalls=0;
         frameTiming={};
+        streamQueueTime={};streamWorkerGeneration={};streamSyncGeneration={};streamUploadSubmit={};
+        streamPeakPayload=streamPayload();
     }
     static scalevr::Pose pose(XrPosef p){
         return {{p.position.x,p.position.y,p.position.z},{p.orientation.x,p.orientation.y,p.orientation.z,p.orientation.w}};
