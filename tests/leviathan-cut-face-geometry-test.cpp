@@ -342,6 +342,15 @@ static void positiveSubToleranceDualVolume(){
     eq(geometry.freeSurfaceArea[id],h*h,1e-10);
     assert(geometry.dualVolume[0][id]>machineVolumeBound);
     assert(geometry.dualMass[0][id]>0.);
+    const double expectedAperture=h*thickness;
+    assert(geometry.apertureArea[0][id]>0.);
+    assert(std::abs(geometry.apertureArea[0][id]-expectedAperture)<expectedAperture*.1);
+    assert(geometry.faceOpen(0,id));
+    const Vec expectedApertureCentroid{
+        waterLatticeCoordinate(water.origin.x,offset.x,5.,h),
+        lower+thickness*.5,
+        waterLatticeCoordinate(water.origin.z,offset.z,4.5,h)};
+    assert(length(geometry.apertureCentroid[0][id]-expectedApertureCentroid)<1e-12);
     const Vec dualLo=waterLatticePoint(water.origin,offset,4.5,4.,4.,h);
     const Vec dualHi=waterLatticePoint(water.origin,offset,5.5,5.,5.,h);
     const auto wholeDual=measureWetBox(world,wet,{dualLo,dualHi},false,true,false,false);
