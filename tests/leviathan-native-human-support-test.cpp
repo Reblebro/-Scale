@@ -49,7 +49,7 @@ int main(){
     swimmer.swimmer.rigid.body.velocity={0,0,-.1};
     const auto before=swimmer.swimmer.rigid;
     const auto fieldBefore=swimmer.water;
-    const auto c=hands();const std::array<Vec,2> sweep{};
+    const TrackedPalms c{};const std::array<Vec,2> sweep{};
     const bool unsupportedAccepted=swimmer.tick(area,c,sweep,&world);
     assert(!unsupportedAccepted&&swimmer.sharedDomainTicks==0&&swimmer.sharedSupportRejects==1);
     assert(swimmer.sharedSupportMissingCenters>0);
