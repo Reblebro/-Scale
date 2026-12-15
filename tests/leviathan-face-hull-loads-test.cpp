@@ -90,5 +90,36 @@ int main(){
         rejectHull.rigid.angularMomentum==oldHull.rigid.angularMomentum&&
         rejectWater.velocity==oldWater.velocity&&!rejected.accepted);
     assert(domain.solidMask()==priorMask);
+    // Block only a face stencil unique to the final vertical motor. Earlier
+    // motors must stage successfully, then the entire hull+field trial must
+    // still roll back when that last commanded motor cannot couple.
+    const std::array<Vec,8> motorOffsets{{
+        {-hull.halfExtent.x,0,0},{hull.halfExtent.x,0,0},
+        {0,0,-hull.halfExtent.z},{0,0,hull.halfExtent.z},
+        {-hull.halfExtent.x,0,-hull.halfExtent.z},{-hull.halfExtent.x,0,hull.halfExtent.z},
+        {hull.halfExtent.x,0,-hull.halfExtent.z},{hull.halfExtent.x,0,hull.halfExtent.z}}};
+    FaceMask lateBlocked{};bool found=false;
+    for(int i=0;i<LocalWater::Count&&!found;++i){
+        auto candidate=mask;candidate[i]=true;
+        bool priorStillValid=true;
+        for(int k=0;k<7;++k)priorStillValid=priorStillValid&&
+            bool(FaceCoupling::sample(initial,hull.rigid.body.position+motorOffsets[k],candidate));
+        if(priorStillValid&&!FaceCoupling::sample(initial,
+            hull.rigid.body.position+motorOffsets[7],candidate)){
+            lateBlocked=candidate;found=true;
+        }
+    }
+    assert(found);
+    auto lateHull=PilotedSub{};lateHull.rigid.body.position={0,-1,0};
+    auto lateWater=initial;const auto oldLateHull=lateHull;const auto oldLateWater=lateWater;
+    FaceHullLoadsReport lateReport;
+    assert(!applyFaceHullLoads(lateHull,lateWater,lateBlocked,command,lateReport));
+    assert(lateReport.failure==FaceHullFailure::MotorStencil&&
+        lateReport.attemptedThrusters==8&&lateReport.actuator.wetThrusters==7);
+    assert(lateHull.rigid.body.position==oldLateHull.rigid.body.position&&
+        lateHull.rigid.body.velocity==oldLateHull.rigid.body.velocity&&
+        lateHull.rigid.angularMomentum==oldLateHull.rigid.angularMomentum&&
+        lateWater.velocity==oldLateWater.velocity);
+    assert(domain.solidMask()==priorMask);
     std::cout<<"PASS W05 hull thrusters/passive drag on W10 face coupling, W10 pressure/transport, external-load ledger and fail-closed masked stencil\n";
 }
