@@ -17,15 +17,18 @@ static bool sameMemory(const behavior::Memory& a,const behavior::Memory& b){
         a.decisions==b.decisions&&a.limitedTicks==b.limitedTicks&&
         a.missingSensors==b.missingSensors;
 }
+static bool sameQuat(scalevr::Quaternion a,scalevr::Quaternion b){
+    return a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w;
+}
 static bool sameAnimal(const DynamicTail& a,const DynamicTail& b){
     return a.torso.body.position==b.torso.body.position&&
         a.torso.body.velocity==b.torso.body.velocity&&
         a.torso.angularMomentum==b.torso.angularMomentum&&
-        a.torso.orientation==b.torso.orientation&&
+        sameQuat(a.torso.orientation,b.torso.orientation)&&
         a.tail.body.position==b.tail.body.position&&
         a.tail.body.velocity==b.tail.body.velocity&&
         a.tail.angularMomentum==b.tail.angularMomentum&&
-        a.tail.orientation==b.tail.orientation&&a.phase==b.phase;
+        sameQuat(a.tail.orientation,b.tail.orientation)&&a.phase==b.phase;
 }
 int main(){
     std::cout<<std::setprecision(12)<<std::unitbuf;
