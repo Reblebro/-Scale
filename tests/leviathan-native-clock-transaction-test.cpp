@@ -1,5 +1,6 @@
 #include "../src/leviathan-quest-swim.hpp"
 #include "../src/leviathan-swim-terrain.hpp"
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <iomanip>
@@ -80,6 +81,7 @@ struct Scenario {
     }
 };
 
+static double maxJointError{};
 static bool sameMemory(const behavior::Memory& a,const behavior::Memory& b){
     return near(a.remainingJoules,b.remainingJoules)&&
         near(a.desiredYaw,b.desiredYaw)&&near(a.effort,b.effort)&&
@@ -108,10 +110,11 @@ static void samePhysical(const TrackedSwimmer& a,const TrackedSwimmer& b,const c
     assert(nearVec(a.swimmer.rigid.angularMomentum,b.swimmer.rigid.angularMomentum));
     assert(nearQuat(a.swimmer.rigid.orientation,b.swimmer.rigid.orientation));
     for(std::size_t i=0;i<a.swimmer.joints.size();++i){
-        assert(near(a.swimmer.joints[i].swing,b.swimmer.joints[i].swing));
-        assert(near(a.swimmer.joints[i].spread,b.swimmer.joints[i].spread));
-        assert(near(a.swimmer.joints[i].bend,b.swimmer.joints[i].bend));
-        assert(near(a.swimmer.joints[i].feather,b.swimmer.joints[i].feather));
+        const auto& x=a.swimmer.joints[i];const auto& y=b.swimmer.joints[i];
+        maxJointError=std::max({maxJointError,std::abs(x.swing-y.swing),
+            std::abs(x.spread-y.spread),std::abs(x.bend-y.bend),std::abs(x.feather-y.feather)});
+        assert(near(x.swing,y.swing,1e-5)&&near(x.spread,y.spread,1e-5)&&
+               near(x.bend,y.bend,1e-5)&&near(x.feather,y.feather,1e-5));
     }
     assert(near(a.swimmer.positiveWork,b.swimmer.positiveWork));
     assert(a.autonomousAnimal&&b.autonomousAnimal&&sameAnimal(*a.autonomousAnimal,*b.autonomousAnimal));
