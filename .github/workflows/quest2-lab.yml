@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water]
+    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water, physics/nexus-native-human-support-gate]
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,6 +34,13 @@ jobs:
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-quest-swim-test.cpp -o /tmp/leviathan-quest-swim && /tmp/leviathan-quest-swim
       - name: Tracked swimming sanitizer
         run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-quest-swim-test.cpp -o /tmp/leviathan-quest-swim-san && /tmp/leviathan-quest-swim-san
+      - name: Fail-closed native human COM face-support transaction
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-human-support-test.cpp -o /tmp/native-human-support
+          /tmp/native-human-support
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-human-support-test.cpp -o /tmp/native-human-support-san
+          /tmp/native-human-support-san
       - name: Combined native terrain and water admission
         run: |
           set -euo pipefail

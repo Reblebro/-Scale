@@ -195,6 +195,58 @@ inline bool trackedPhysicalTick(Swim3D& swimmer,LocalWater& water,const WaterAre
        !finite(loads.hydrostaticImpulse)||!finite(loads.hydrostaticTorqueImpulse))return false;
     return std::all_of(water.velocity.begin(),water.velocity.end(),[](Vec v){return finite(v);});
 }
+// Read-only support certificate for the reduced-order human fluid loads.
+// Every wet body COM sample along the accepted trajectory must have the same
+// complete, unmasked three-axis face stencil that the drag kernel consumes.
+// HumanVolume section centers are terrain quadrature only, not face samples.
+struct NativeHumanFaceSupport {
+    bool supported{};
+    double wetFraction{};
+    unsigned sampledPoses{},wetSections{},missingCenters{};
+    Vec firstUnsupported{};
+};
+inline Orientation supportNlerp(Orientation a,Orientation b,double t){
+    const double d=a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w;
+    if(d<0.)b={-b.x,-b.y,-b.z,-b.w};
+    Orientation q{a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,
+                  a.z+(b.z-a.z)*t,a.w+(b.w-a.w)*t};
+    const double n=std::hypot(std::hypot(q.x,q.y),std::hypot(q.z,q.w));
+    return n>1e-12&&std::isfinite(n)?Orientation{q.x/n,q.y/n,q.z/n,q.w/n}:a;
+}
+inline NativeHumanFaceSupport nativeHumanFaceSupport(
+    const RigidSwimBody& before,const RigidSwimBody& after,
+    const LocalWater& water,const WaterArea& area,const scalevr::LabWorld& world,
+    const FaceMask& solid){
+    NativeHumanFaceSupport out;
+    if(!before.valid()||!after.valid()||!WaterFlow::valid(water)||
+       !std::isfinite(area.surface))return out;
+    for(double t:{0.,.5,1.}){
+        RigidSwimBody pose=before;
+        pose.body.position=before.body.position*(1.-t)+after.body.position*t;
+        pose.orientation=supportNlerp(before.orientation,after.orientation,t);
+        if(!pose.valid()||!finite(pose.body.position))return out;
+        ++out.sampledPoses;
+        double wet{};
+        for(const auto section:HumanVolume){
+            const Vec offset=scalevr::rotate(pose.orientation,{0,section.y,0});
+            const Vec p=pose.body.position+offset;
+            if(!area.inside(p))continue;
+            const double displaced=section.fraction*
+                canonicalSectionWet(world,area.world(p),section.radius,area.surface);
+            wet+=displaced;
+            if(displaced>1e-8)++out.wetSections;
+        }
+        out.wetFraction=std::max(out.wetFraction,wet);
+        // The existing passive torso drag samples at COM. If any body volume
+        // is wet, silently omitting that required sample is not a valid tick.
+        if(wet>1e-6&&!FaceCoupling::sample(water,pose.body.position,solid)){
+            ++out.missingCenters;
+            if(out.firstUnsupported==Vec{})out.firstUnsupported=pose.body.position;
+        }
+    }
+    out.supported=out.missingCenters==0;
+    return out;
+}
 struct TrackedSwimmer {
     Swim3D swimmer;
     LocalWater water{1.5,{-9,-15,-15}};
@@ -203,6 +255,8 @@ struct TrackedSwimmer {
     CanonicalWetDomain sharedDomain;
     bool sharedTerrainRequired{},sharedTerrainReady{},sharedTerrainInvalid{};
     unsigned sharedAdmittedCells{},sharedDomainTicks{};
+    unsigned sharedSupportRejects{},sharedSupportMissingCenters{};
+    Vec sharedSupportFirstUnsupported{};
     double sharedDomainMilliseconds{};
     bool wet=false;
     std::optional<std::int64_t> lastTime;
@@ -260,8 +314,17 @@ struct TrackedSwimmer {
             const auto before=sharedDomain.account(field);
             const Vec p0=before.momentum+trial.rigid.body.momentum();
             const double e0=before.energy+trial.rigid.energy();
+            const auto bodyBefore=trial.rigid;
             auto loads=applyTrackedSharedWaterLoads(trial.rigid,field,area,hands,sweep,*terrain,sharedDomain.excluded());
             if(!loads.accepted||!trial.rigid.advance(Step))return false;
+            const auto support=nativeHumanFaceSupport(bodyBefore,trial.rigid,field,area,*terrain,
+                                                       sharedDomain.excluded());
+            if(!support.supported){
+                ++sharedSupportRejects;
+                sharedSupportMissingCenters=support.missingCenters;
+                sharedSupportFirstUnsupported=support.firstUnsupported;
+                return false;
+            }
             const auto start=std::chrono::steady_clock::now();
             const auto q=sharedDomain.advance(*terrain,field,Step,1e-6,256,192,1e-8);
             sharedDomainMilliseconds+=std::chrono::duration<double,std::milli>(
