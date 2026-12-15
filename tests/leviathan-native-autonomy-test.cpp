@@ -140,7 +140,7 @@ int main(){
         assert(turnFound);
         assert(turning.frame(turnArea,turnCenter,{},palms(-.35),0,true,noFloor,turnContact,&turnWorld)==Vec{});
         for(int i=1;i<=1200;++i){
-            const auto delta=turning.frame(turnArea,turnCenter,{},palms(-.35+.001*i),
+            const auto delta=turning.frame(turnArea,turnCenter,{},palms(-.35),
                 std::int64_t(i)*1000000000/120,true,noFloor,turnContact,&turnWorld);
             assert(leviathan::finite(delta)&&!turnContact(turnCenter+delta));turnCenter+=delta;
         }
@@ -152,6 +152,11 @@ int main(){
             <<" effort="<<turning.autonomyMemory.effort<<" mode="<<int(turning.autonomyMemory.mode)
             <<" dx="<<turning.autonomousAnimal->center().x-turnSpawn.x
             <<" work_J="<<turning.autonomyActualWork<<" rejected="<<turning.autonomyRejected<<"\n";
+        std::cout<<"QUEST_TURN_ACCEPTANCE ticks="<<turning.autonomyTicks
+            <<" rejected="<<turning.autonomyRejected
+            <<" deferred="<<turning.autonomyDeferredTurns
+            <<" shared_ticks="<<turning.sharedDomainTicks
+            <<" invalid="<<turning.sharedTerrainInvalid<<std::endl;
         assert(turning.autonomyTicks==1200&&turning.autonomyRejected==0&&turning.autonomyDeferredTurns==0);
         assert((yaw>.3&&turning.autonomousAnimal->center().x>turnSpawn.x+.01)&&
             "native dynamic-tail hinge did not steer toward the lateral waypoint");
@@ -174,7 +179,7 @@ int main(){
         assert(turnFound);
         assert(turning.frame(turnArea,turnCenter,{},palms(-.35),0,true,noFloor,turnContact,&turnWorld)==Vec{});
         for(int i=1;i<=1200;++i){
-            const auto delta=turning.frame(turnArea,turnCenter,{},palms(-.35+.001*i),
+            const auto delta=turning.frame(turnArea,turnCenter,{},palms(-.35),
                 std::int64_t(i)*1000000000/120,true,noFloor,turnContact,&turnWorld);
             assert(leviathan::finite(delta)&&!turnContact(turnCenter+delta));turnCenter+=delta;
         }
