@@ -310,6 +310,15 @@ int main(){
         originalFish,originalWater,Step);
     const Vec couplingAngularResidual=angularResidual-hydrostaticExternalTorque;
     const double couplingAngularError=length(couplingAngularResidual);
+    const Vec measuredLoadAngularResidual=loads.thrustAngularDelta+loads.resistAngularDelta;
+    const Vec predictedLoadAngularResidual=loads.thrustCentroidPrediction+
+        loads.resistCentroidPrediction;
+    const double loadTickAccountingError=length(
+        measuredLoadAngularResidual-couplingAngularResidual);
+    const double centroidPredictionError=length(
+        measuredLoadAngularResidual-predictedLoadAngularResidual);
+    assert(loadTickAccountingError<1e-9);
+    assert(centroidPredictionError<1e-9);
     const double energyExcess=e1-e0-allowedWork;
     assert(momentumError<1e-8);
     assert(std::isfinite(angularError)); // Exact dual-volume first moment.
@@ -540,6 +549,8 @@ int main(){
         <<" thrust_prediction_error_Nms="<<length(loads.thrustAngularDelta-loads.thrustCentroidPrediction)
         <<" resist_centroid_prediction_Nms="<<length(loads.resistCentroidPrediction)
         <<" resist_prediction_error_Nms="<<length(loads.resistAngularDelta-loads.resistCentroidPrediction)
+        <<" load_tick_accounting_error_Nms="<<loadTickAccountingError
+        <<" centroid_prediction_error_Nms="<<centroidPredictionError
         <<" load_audit_calls="<<loads.thrustCalls<<"/"<<loads.resistCalls
         <<" min_open_dual_volume_m3="<<minOpenDualVolume
         <<" max_dual_centroid_offset_m="<<maxCentroidOffset
