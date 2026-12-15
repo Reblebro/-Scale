@@ -283,6 +283,51 @@ int main(){
     assert(interiorRetry.accepted&&sameAnimal(interiorRejectedFish,interiorExpectedFish)&&
         sameWater(interiorRejectedWater,interiorExpectedWater));
 
+    // Long-run hinge stability at the real 120 Hz physics cadence. This
+    // uses the same single DynamicTail solver and cut-face adapter; no pose
+    // animation or alternate articulation path is introduced.
+    auto longFish=interiorOriginalFish;
+    auto longWater=interiorOriginalWater;
+    unsigned longRunAccepted=0;
+    unsigned longRunFailureStage=0;
+    double longRunMaxGap=0.,longRunMaxRate=0.,longRunMaxAngle=0.;
+    double longRunMaxEnergyExcess=-std::numeric_limits<double>::infinity();
+    unsigned longRunMaxSweeps=0;
+    for(unsigned tick=0;tick<1200;++tick){
+        if(!geometry.matches(world,footprint,longWater,worldOffset)){
+            longRunFailureStage=1;break;
+        }
+        if(!behavior::dynamicTailWetSupported(longFish,longFish,longWater,zeroVolume,
+            world,footprint,worldOffset,&geometry)){
+            longRunFailureStage=2;break;
+        }
+        const double energyBefore=longFish.energy()+cutEnergy(longWater,geometry);
+        const auto step=longFish.stepWithLoads(longWater,intent,loads,Step);
+        if(!step.accepted){longRunFailureStage=3;break;}
+        const double energyAfter=longFish.energy()+cutEnergy(longWater,geometry);
+        const double allowed=step.motorWork+step.thrustWork+step.constraintGain+
+            std::max(0.,step.hydrostaticWork);
+        const double excess=energyAfter-energyBefore-allowed;
+        longRunMaxEnergyExcess=std::max(longRunMaxEnergyExcess,excess);
+        longRunMaxGap=std::max(longRunMaxGap,step.gap);
+        longRunMaxRate=std::max(longRunMaxRate,std::abs(step.rate));
+        longRunMaxAngle=std::max(longRunMaxAngle,std::abs(step.angle));
+        longRunMaxSweeps=std::max(longRunMaxSweeps,step.sweeps);
+        if(excess>1e-8*std::max(1.,energyBefore)){
+            longRunFailureStage=4;break;
+        }
+        if(!behavior::dynamicTailWetSupported(longFish,longFish,longWater,zeroVolume,
+            world,footprint,worldOffset,&geometry)){
+            longRunFailureStage=5;break;
+        }
+        ++longRunAccepted;
+    }
+    assert(longRunAccepted==1200&&longRunFailureStage==0);
+    assert(longRunMaxGap<.01*ReefFish.length);
+    assert(longRunMaxRate<=ReefFish.maxJointRate*1.05+1e-8);
+    assert(longRunMaxAngle<=ReefFish.amplitude+.005);
+    assert(longRunMaxSweeps>0);
+
     // A blocked positive-weight face is never renormalized into a false sample.
     auto blocked=zeroVolume;
     int blockedCell=-1;
@@ -318,6 +363,13 @@ int main(){
         <<" interior_momentum_residual_Ns="<<interiorMomentumError
         <<" interior_angular_residual_Nms="<<interiorAngularError
         <<" interior_energy_excess_J="<<interiorEnergyExcess
-        <<" interior_late_reject_rollback=1 interior_exact_retry=1\n"
+        <<" interior_late_reject_rollback=1 interior_exact_retry=1\\n"
+        <<" long_run_accepted_ticks="<<longRunAccepted
+        <<" long_run_failure_stage="<<longRunFailureStage
+        <<" long_run_max_gap_m="<<longRunMaxGap
+        <<" long_run_max_rate_rad_s="<<longRunMaxRate
+        <<" long_run_max_angle_rad="<<longRunMaxAngle
+        <<" long_run_max_energy_excess_J="<<longRunMaxEnergyExcess
+        <<" long_run_max_sweeps="<<longRunMaxSweeps
         <<"PASS production SharedFaceTailLoads with terrain-derived cut-face mass and rollback\n";
 }
