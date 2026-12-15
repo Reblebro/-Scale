@@ -30,6 +30,21 @@ static bool sameAnimal(const DynamicTail& a,const DynamicTail& b){
         a.tail.angularMomentum==b.tail.angularMomentum&&
         sameQuat(a.tail.orientation,b.tail.orientation)&&a.phase==b.phase;
 }
+static void assertHumanFixture(TrackedSwimmer& scene,const WaterArea& area,const LabWorld& world){
+    const auto support=nativeHumanFaceSupport(scene.swimmer.rigid,scene.swimmer.rigid,
+        scene.water,area,world,scene.sharedDomain.excluded());
+    assert(support.supported);
+    PalmWetAdmission probe(world,scene.sharedFootprint,scene.water,scene.sharedDomain,
+                           scene.sharedDomain.maskCache(),scene.sharedWorldOffset);
+    for(size_t i=0;i<2;++i){
+        assert(scene.previous[i]);
+        const Vec p=scene.swimmer.rigid.body.position+scene.previous[i]->offset;
+        const Vec end=area.world(p);
+        const auto admission=probe.inspect(end-Vec{0,0,.001},end);
+        const auto direct=FaceCoupling::sample(scene.water,p,scene.sharedDomain.excluded());
+        assert(admission.status==PalmWetAdmission::Status::Accepted&&direct);
+    }
+}
 int main(){
     std::cout<<std::setprecision(12);
     LabWorld world(true);
@@ -125,7 +140,7 @@ int main(){
     // Separate native scene: request a lateral waypoint and verify the
     // DynamicTail hinge, not a pose correction, rotates the actual torso.
     {
-        LabWorld turnWorld(true);WaterArea turnArea(turnWorld);TrackedSwimmer turning;
+        LabWorld turnWorld(true);turnWorld.base.fill(-2.);WaterArea turnArea(turnWorld);TrackedSwimmer turning;
         assert(turning.enableSharedTerrainWater(turnWorld,turnArea,true));
         const Vec turnSpawn=turning.autonomousAnimal->center();
         turning.autonomyGoal=turnSpawn+Vec{.6,0,0};
@@ -133,12 +148,13 @@ int main(){
         Vec turnCenter{};bool turnFound=false;double score=std::numeric_limits<double>::infinity();
         for(double z=-9.5;z<=-2.5;z+=.25)for(double x=-3.5;x<=3.5;x+=.25){
             const auto bed=turnWorld.height({x,0,z});if(!bed)continue;
-            Vec candidate{x,*bed+.90,z};
+            Vec candidate{x,*bed+.82,z};
             if(!turnArea.immersed(candidate,false)||!canonicalWaterColumn(turnWorld,candidate,turnArea.surface)||turnContact(candidate))continue;
             const double q=x*x+(z+6.)*(z+6.);if(q<score){score=q;turnCenter=candidate;turnFound=true;}
         }
         assert(turnFound);
         assert(turning.frame(turnArea,turnCenter,{},palms(-.35),0,true,noFloor,turnContact,&turnWorld)==Vec{});
+        assertHumanFixture(turning,turnArea,turnWorld);
         for(int i=1;i<=1200;++i){
             const auto delta=turning.frame(turnArea,turnCenter,{},palms(-.35),
                 std::int64_t(i)*1000000000/120,true,noFloor,turnContact,&turnWorld);
@@ -164,7 +180,7 @@ int main(){
     // Mirror the maneuver in the opposite direction to catch sign errors
     // in the hinge-to-game-yaw mapping.
     {
-        LabWorld turnWorld(true);WaterArea turnArea(turnWorld);TrackedSwimmer turning;
+        LabWorld turnWorld(true);turnWorld.base.fill(-2.);WaterArea turnArea(turnWorld);TrackedSwimmer turning;
         assert(turning.enableSharedTerrainWater(turnWorld,turnArea,true));
         const Vec turnSpawn=turning.autonomousAnimal->center();
         turning.autonomyGoal=turnSpawn+Vec{-.6,0,0};
@@ -172,12 +188,13 @@ int main(){
         Vec turnCenter{};bool turnFound=false;double score=std::numeric_limits<double>::infinity();
         for(double z=-9.5;z<=-2.5;z+=.25)for(double x=-3.5;x<=3.5;x+=.25){
             const auto bed=turnWorld.height({x,0,z});if(!bed)continue;
-            Vec candidate{x,*bed+.90,z};
+            Vec candidate{x,*bed+.82,z};
             if(!turnArea.immersed(candidate,false)||!canonicalWaterColumn(turnWorld,candidate,turnArea.surface)||turnContact(candidate))continue;
             const double q=x*x+(z+6.)*(z+6.);if(q<score){score=q;turnCenter=candidate;turnFound=true;}
         }
         assert(turnFound);
         assert(turning.frame(turnArea,turnCenter,{},palms(-.35),0,true,noFloor,turnContact,&turnWorld)==Vec{});
+        assertHumanFixture(turning,turnArea,turnWorld);
         for(int i=1;i<=1200;++i){
             const auto delta=turning.frame(turnArea,turnCenter,{},palms(-.35),
                 std::int64_t(i)*1000000000/120,true,noFloor,turnContact,&turnWorld);
