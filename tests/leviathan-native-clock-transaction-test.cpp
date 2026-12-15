@@ -324,49 +324,60 @@ static void focusLossDiscardsInterval(){
     std::cout<<"NATIVE_FOCUS_LOSS discarded_ticks=7 discarded_fraction_units=200000000 reacquire_baseline=reset recovery=matched\\n";
 }
 
-static void missingPalmDiscardsInterval(){
-    Scenario interrupted,reference;
-    interrupted.prime();reference.prime();
-    constexpr std::int64_t lostAt=8'333'333;
-    auto missing=palmsAt(lostAt);
-    missing[0].reset();
-    const auto lost=interrupted.scene.frame(*interrupted.area,interrupted.center,{},missing,
-        lostAt,true,noFloor,*interrupted.contact,&interrupted.world);
-    assert(lost==Vec{});
-    assert(interrupted.scene.clock.ticks()==0&&interrupted.scene.sharedDomainTicks==0&&
-           interrupted.scene.autonomyTicks==0&&interrupted.scene.ticks==0);
-    assert(interrupted.scene.clock.discardedTicks()==0);
-    assert(interrupted.scene.clock.discardedFractionUnits()==999'999'960);
-    assert(interrupted.scene.clock.fractionUnits()==0);
-    assert(interrupted.scene.dropped==1);
+static void invalidTrackingDiscardsInterval(){
+    auto verify=[&](TrackedPalms broken,const char* label){
+        Scenario interrupted,reference;
+        interrupted.prime();reference.prime();
+        constexpr std::int64_t lostAt=8'333'333;
+        const auto lost=interrupted.scene.frame(*interrupted.area,interrupted.center,{},broken,
+            lostAt,true,noFloor,*interrupted.contact,&interrupted.world);
+        assert(lost==Vec{});
+        assert(interrupted.scene.clock.ticks()==0&&interrupted.scene.sharedDomainTicks==0&&
+               interrupted.scene.autonomyTicks==0&&interrupted.scene.ticks==0);
+        assert(interrupted.scene.clock.discardedTicks()==0);
+        assert(interrupted.scene.clock.discardedFractionUnits()==999'999'960);
+        assert(interrupted.scene.clock.fractionUnits()==0);
+        assert(interrupted.scene.dropped==1);
 
-    reference.scene.clock.discardElapsed(std::uint64_t(lostAt));
-    reference.scene.suspend();
-    reference.scene.dropped=1;
-    sameScenario(interrupted,reference,"missing palm");
+        reference.scene.clock.discardElapsed(std::uint64_t(lostAt));
+        reference.scene.suspend();
+        reference.scene.dropped=1;
+        sameScenario(interrupted,reference,label);
 
-    constexpr std::int64_t reacquiredAt=16'666'667;
-    const auto a=interrupted.scene.frame(*interrupted.area,interrupted.center,{},palmsAt(reacquiredAt),
-        reacquiredAt,true,noFloor,*interrupted.contact,&interrupted.world);
-    const auto b=reference.scene.frame(*reference.area,reference.center,{},palmsAt(reacquiredAt),
-        reacquiredAt,true,noFloor,*reference.contact,&reference.world);
-    assert(a==Vec{}&&b==Vec{});
-    sameScenario(interrupted,reference,"missing palm reacquire baseline");
+        constexpr std::int64_t reacquiredAt=16'666'667;
+        const auto a=interrupted.scene.frame(*interrupted.area,interrupted.center,{},palmsAt(reacquiredAt),
+            reacquiredAt,true,noFloor,*interrupted.contact,&interrupted.world);
+        const auto b=reference.scene.frame(*reference.area,reference.center,{},palmsAt(reacquiredAt),
+            reacquiredAt,true,noFloor,*reference.contact,&reference.world);
+        assert(a==Vec{}&&b==Vec{});
+        sameScenario(interrupted,reference,"invalid tracking reacquire baseline");
 
-    constexpr std::int64_t resumedAt=25'000'001;
-    const auto resumedA=interrupted.scene.frame(*interrupted.area,interrupted.center,{},palmsAt(resumedAt),
-        resumedAt,true,noFloor,*interrupted.contact,&interrupted.world);
-    const auto resumedB=reference.scene.frame(*reference.area,reference.center,{},palmsAt(resumedAt),
-        resumedAt,true,noFloor,*reference.contact,&reference.world);
-    assert(leviathan::finite(resumedA)&&leviathan::finite(resumedB));
-    interrupted.center+=resumedA;reference.center+=resumedB;
-    sameScenario(interrupted,reference,"missing palm recovery");
-    assert(interrupted.scene.clock.ticks()==1&&interrupted.scene.clock.discardedTicks()==0);
-    assert(interrupted.scene.clock.discardedFractionUnits()==999'999'960);
-    assert(interrupted.scene.sharedDomainTicks==1&&interrupted.scene.autonomyTicks==1);
-    assert(interrupted.scene.dropped==1);
-    std::cout<<"NATIVE_MISSING_PALM discarded_ticks=0 discarded_fraction_units=999999960 reacquire_baseline=reset recovery=matched\\n";
+        constexpr std::int64_t resumedAt=25'000'001;
+        const auto resumedA=interrupted.scene.frame(*interrupted.area,interrupted.center,{},palmsAt(resumedAt),
+            resumedAt,true,noFloor,*interrupted.contact,&interrupted.world);
+        const auto resumedB=reference.scene.frame(*reference.area,reference.center,{},palmsAt(resumedAt),
+            resumedAt,true,noFloor,*reference.contact,&reference.world);
+        assert(leviathan::finite(resumedA)&&leviathan::finite(resumedB));
+        interrupted.center+=resumedA;reference.center+=resumedB;
+        sameScenario(interrupted,reference,"invalid tracking recovery");
+        assert(interrupted.scene.clock.ticks()==1&&interrupted.scene.clock.discardedTicks()==0);
+        assert(interrupted.scene.clock.discardedFractionUnits()==999'999'960);
+        assert(interrupted.scene.sharedDomainTicks==1&&interrupted.scene.autonomyTicks==1);
+        assert(interrupted.scene.dropped==1);
+        std::cout<<"NATIVE_INVALID_TRACKING kind="<<label
+                 <<" discarded_ticks=0 discarded_fraction_units=999999960"
+                 <<" reacquire_baseline=reset recovery=matched\\n";
+    };
+
+    auto missing=palmsAt(8'333'333);
+    missing[1].reset();
+    verify(missing,"missing_palm");
+
+    auto invalid=palmsAt(8'333'333);
+    invalid[1]->normal={};
+    verify(invalid,"invalid_palm");
 }
+
 
 int main(){
     try{
@@ -375,7 +386,7 @@ int main(){
         partialBatchRollback();
         trackingGapDiscardsInterval();
         focusLossDiscardsInterval();
-        missingPalmDiscardsInterval();
+        invalidTrackingDiscardsInterval();
         std::cout<<"PASS native Quest clock cadence, accepted-prefix rollback and recovery\n";
     }catch(const std::exception& e){
         std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;
