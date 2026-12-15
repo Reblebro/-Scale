@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water]
+    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water, leviathan/w04-native-quest-autonomy]
   workflow_dispatch:
 permissions:
   contents: read
@@ -96,7 +96,10 @@ jobs:
               assert b'VR_VISIBILITY occluded=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'visibility policy was not packaged'
               assert b'VR_SWIM wet=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'tracked swim was not packaged'
               assert b'immersion=%.3f contacts=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'swim contact metrics not packaged'
-              assert b'VR_SWIM pool and John proxy ready' in z.read('lib/arm64-v8a/libscale_quest.so'), 'water and player mesh were not packaged'
+              assert b'VR_SWIM pool, John proxy and autonomous reef creature meshes ready' in z.read('lib/arm64-v8a/libscale_quest.so'), 'water and player mesh were not packaged'
+              assert b'VR_AUTONOMY ticks=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'autonomous reef creature was not packaged'
+              assert b'route_q=%u route_cells=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'autonomy route diagnostics were not packaged'
+              assert b'bend=%.3f' in z.read('lib/arm64-v8a/libscale_quest.so'), 'physical yaw actuator diagnostics were not packaged'
               assert b'VR_ARENA wave=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'arena was not packaged'
               assert b'VR_TIMING frames=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'timing logger was not packaged'
               assert b'VR_SAVE background commit' in z.read('lib/arm64-v8a/libscale_quest.so'), 'background save was not packaged'

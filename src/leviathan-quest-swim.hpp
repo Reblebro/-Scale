@@ -7,6 +7,7 @@
 #include "leviathan-native-wet.hpp"
 #include "leviathan-canonical-wet-domain.hpp"
 #include "leviathan-clock.hpp"
+#include "leviathan-dynamic-autonomy-stage.hpp"
 
 namespace leviathan {
 // One bounded sandbox water volume, independent of saves and arena mode.
@@ -201,6 +202,14 @@ struct TrackedSwimmer {
     // Optional native Quest path: same tracked human, but a fine fixed field
     // whose free face DOFs are admitted by actual canonical terrain.
     CanonicalWetDomain sharedDomain;
+    std::optional<DynamicTail> autonomousAnimal;
+    behavior::Memory autonomyMemory{96.};
+    Vec autonomyGoal{0.,-1.,-7.5},autonomySpawn{};
+    bool autonomyEnabled{};
+    unsigned autonomyTicks{},autonomyRejected{},autonomyDeferredTurns{},autonomyRouteQueries{},autonomyRouteCells{};
+    double autonomyLastBend{};
+    double autonomyReservedWork{},autonomyRefundedWork{},autonomyActualWork{},
+        autonomyMotorWork{},autonomyThrustWork{};
     bool sharedTerrainRequired{},sharedTerrainReady{},sharedTerrainInvalid{};
     unsigned sharedAdmittedCells{},sharedDomainTicks{};
     double sharedDomainMilliseconds{};
@@ -213,7 +222,7 @@ struct TrackedSwimmer {
     static_assert(Step==OceanClock::Dt);
     unsigned ticks{},dropped{},contacts{},terrainTicks{};
     double work{},wetFraction{};
-    bool enableSharedTerrainWater(const scalevr::LabWorld& world,const WaterArea& area){
+    bool enableSharedTerrainWater(const scalevr::LabWorld& world,const WaterArea& area,bool enableAutonomy=false){
         sharedTerrainRequired=true;
         if(sharedTerrainReady||sharedTerrainInvalid||wet||ticks||clock.ticks())return false;
         constexpr double h=.30,phase=.15;
@@ -227,7 +236,40 @@ struct TrackedSwimmer {
            std::any_of(admission.freeFaces.begin(),admission.freeFaces.end(),[](unsigned n){return n==0;})){
             sharedTerrainInvalid=true;return false;
         }
+        std::optional<DynamicTail> creature;
+        const Vec worldOffset{0.,area.surface,0.};
+        Vec selectedGoal{};
+        if(enableAutonomy){
+            try{
+                bool found=false;
+                const double width=LocalWater::Side*candidate.cellSize;
+                const double cx=candidate.origin.x+width*.5,cz=candidate.origin.z+width*.5;
+                const std::array<double,5> ys{{-.70,-.85,-.55,-1.00,-1.15}};
+                const std::array<double,7> xs{{cx,cx-.30,cx+.30,cx-.60,cx+.60,cx-.90,cx+.90}};
+                const std::array<double,7> zs{{cz,cz-.30,cz+.30,cz-.60,cz+.60,cz-.90,cz+.90}};
+                for(double y:ys)for(double z:zs)for(double x:xs){
+                    if(found)break;
+                    DynamicTail candidateAnimal(ReefFish,{x,y,z});
+                    if(!behavior::orientDynamicTail(candidateAnimal,{0,0,-1})||
+                       !behavior::dynamicTailWetSupported(candidateAnimal,candidateAnimal,candidate,
+                           domain.excluded(),world,footprint,worldOffset))continue;
+                    behavior::DynamicWetRouteSensor route{world,footprint,candidate,
+                        domain.excluded(),candidateAnimal,worldOffset};
+                    const auto clear=route(candidateAnimal.center(),{0,0,-1},1.25,behavior::Reef.envelopeRadius);
+                    if(!clear||*clear<1.0)continue;
+                    selectedGoal=candidateAnimal.center()+Vec{0,0,-.8};
+                    creature=std::move(candidateAnimal);found=true;
+                }
+                if(!found){sharedTerrainInvalid=true;return false;}
+            }catch(...){sharedTerrainInvalid=true;return false;}
+        }
         water=std::move(candidate);sharedDomain=std::move(domain);
+        autonomousAnimal=std::move(creature);autonomyEnabled=enableAutonomy;
+        autonomyMemory=behavior::Memory{96.};autonomyGoal=enableAutonomy?selectedGoal:Vec{};
+        autonomySpawn=autonomousAnimal?autonomousAnimal->center():Vec{};
+        autonomyTicks=autonomyRejected=autonomyDeferredTurns=autonomyRouteQueries=autonomyRouteCells=0;
+        autonomyReservedWork=autonomyRefundedWork=autonomyActualWork=0.;
+        autonomyMotorWork=autonomyThrustWork=autonomyLastBend=0.;
         sharedAdmittedCells=admission.admitted;sharedTerrainReady=true;return true;
     }
     void clearSamples(){lastTime.reset();previous={};clock.discardFraction();pendingSweep={};work=0;}
@@ -257,11 +299,38 @@ struct TrackedSwimmer {
         if(sharedTerrainRequired){
             if(!sharedTerrainReady||sharedTerrainInvalid||!terrain)return false;
             auto trial=swimmer;auto field=water;
+            auto fishTrial=autonomousAnimal;
+            behavior::DynamicAutonomyTrial autonomyTrial;
+            DynamicTailReport fishReport;
+            unsigned routeQueries{},routeCells{};
+            const scalevr::WetFootprint footprint{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
+            const Vec worldOffset{0.,area.surface,0.};
             const auto before=sharedDomain.account(field);
-            const Vec p0=before.momentum+trial.rigid.body.momentum();
-            const double e0=before.energy+trial.rigid.energy();
+            Vec p0=before.momentum+trial.rigid.body.momentum();
+            double e0=before.energy+trial.rigid.energy();
+            double totalMass=before.mass+trial.rigid.body.mass;
+            if(autonomyEnabled){
+                if(!fishTrial||!behavior::dynamicTailWetSupported(*fishTrial,*fishTrial,field,
+                    sharedDomain.excluded(),*terrain,footprint,worldOffset)){++autonomyRejected;return false;}
+                p0+=fishTrial->momentum();e0+=fishTrial->energy();totalMass+=fishTrial->species.mass;
+            }
             auto loads=applyTrackedSharedWaterLoads(trial.rigid,field,area,hands,sweep,*terrain,sharedDomain.excluded());
             if(!loads.accepted||!trial.rigid.advance(Step))return false;
+            if(autonomyEnabled){
+                behavior::DynamicWetRouteSensor clearance{*terrain,footprint,field,
+                    sharedDomain.excluded(),*fishTrial,worldOffset};
+                autonomyTrial=behavior::stageDynamicAutonomy(*fishTrial,field,sharedDomain.excluded(),
+                    autonomyMemory,sharedDomainTicks+1,autonomyGoal,clearance,behavior::Reef,.5);
+                routeQueries=clearance.queries;routeCells=clearance.inspectedCells;
+                if(!autonomyTrial.valid){++autonomyRejected;return false;}
+                behavior::SharedFaceTailLoads fishLoads{sharedDomain.excluded()};
+                fishReport=fishTrial->stepWithLoads(field,autonomyTrial.actuator,fishLoads,Step);
+                if(!fishReport.accepted||!behavior::dynamicTailWetSupported(*autonomousAnimal,*fishTrial,
+                    field,sharedDomain.excluded(),*terrain,footprint,worldOffset)||
+                    !behavior::settleDynamicAutonomy(autonomyTrial,fishReport.motorWork+fishReport.thrustWork)){
+                    ++autonomyRejected;return false;
+                }
+            }
             const auto start=std::chrono::steady_clock::now();
             const auto q=sharedDomain.advance(*terrain,field,Step,1e-6,256,192,1e-8);
             sharedDomainMilliseconds+=std::chrono::duration<double,std::milli>(
@@ -269,16 +338,32 @@ struct TrackedSwimmer {
             if(q.status==CanonicalWetDomain::Status::GeometryChanged){sharedTerrainInvalid=true;return false;}
             if(q.status!=CanonicalWetDomain::Status::Accepted||q.advancedSeconds!=Step)return false;
             const auto after=sharedDomain.account(field);
-            const Vec residual=after.momentum+trial.rigid.body.momentum()-p0-
-                               q.wallImpulse-loads.hydrostaticImpulse;
-            const double momentumScale=std::sqrt(2.*std::max(0.,e0))*
-                                       std::sqrt(before.mass+trial.rigid.body.mass);
-            const double e1=after.energy+trial.rigid.energy();
-            const double energyLimit=e0+loads.work+std::max(0.,loads.hydrostaticWork)+1e-8*std::max(1.,e0);
+            const Vec fishMomentum=autonomyEnabled?fishTrial->momentum():Vec{};
+            const Vec fishHydrostatic=autonomyEnabled?fishReport.hydrostaticImpulse:Vec{};
+            const Vec residual=after.momentum+trial.rigid.body.momentum()+fishMomentum-p0-
+                q.wallImpulse-loads.hydrostaticImpulse-fishHydrostatic;
+            const double momentumScale=std::sqrt(2.*std::max(0.,e0))*std::sqrt(totalMass);
+            const double e1=after.energy+trial.rigid.energy()+
+                (autonomyEnabled?fishTrial->energy():0.);
+            const double fishEnergyAllowance=autonomyEnabled?
+                fishReport.motorWork+fishReport.thrustWork+fishReport.constraintGain+
+                std::max(0.,fishReport.hydrostaticWork):0.;
+            const double energyLimit=e0+loads.work+std::max(0.,loads.hydrostaticWork)+
+                fishEnergyAllowance+1e-8*std::max(1.,e0);
             if(!finite(residual)||!std::isfinite(momentumScale)||
                length(residual)>1e-9*std::max(1.,momentumScale)||
                !std::isfinite(e1)||e1>energyLimit)return false;
             swimmer=trial;water=field;work=loads.work;wetFraction=loads.wetFraction;
+            if(autonomyEnabled){
+                *autonomousAnimal=std::move(*fishTrial);autonomyMemory=autonomyTrial.memory;
+                ++autonomyTicks;if(autonomyTrial.deferredTurn)++autonomyDeferredTurns;
+                autonomyReservedWork+=autonomyTrial.reservedWork;
+                autonomyRefundedWork+=autonomyTrial.refundedWork;
+                autonomyActualWork+=autonomyTrial.actualWork;
+                autonomyMotorWork+=fishReport.motorWork;autonomyThrustWork+=fishReport.thrustWork;
+                autonomyLastBend=autonomyTrial.actuator.bend;
+                autonomyRouteQueries+=routeQueries;autonomyRouteCells+=routeCells;
+            }
             ticks=static_cast<unsigned>(clock.ticks()+1);++terrainTicks;++sharedDomainTicks;
             fit(hands);return true;
         }

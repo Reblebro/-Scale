@@ -11,7 +11,8 @@ struct DynamicTailReport {
     unsigned sweeps{};
     double anchorImpulse{},alignmentImpulse{},stopImpulse{},linearResidual{},angularResidual{};
     double angle{},rate{},gap{},tilt{},thrustImpulse{},motorWork{},thrustWork{},
-        constraintGain{},constraintChange{};
+        constraintGain{},constraintChange{},hydrostaticWork{};
+    Vec hydrostaticImpulse{};
 };
 // The existing load path remains the default. An alternate policy must
 // consume the same staged water for ALL its impulses and return failure
@@ -156,7 +157,11 @@ struct DynamicTail {
         // whole-body center drag, no duplicated hydrostatic displacement.
         if(!loads.resist(a.torso,w,species.length-tailLength,dt)||
            !loads.resist(a.tail,w,tailLength,dt))return r;
+        const double beforeHydrostatic=a.energy();
+        const Vec momentumBeforeHydrostatic=a.momentum();
         hydrostatics(a.torso.body,w,dt);hydrostatics(a.tail.body,w,dt);
+        r.hydrostaticImpulse=a.momentum()-momentumBeforeHydrostatic;
+        r.hydrostaticWork=a.energy()-beforeHydrostatic;
         // W09 owns all constraint impulses. Motor and fluid impulses are
         // applied once; only the constraint rows repeat. Positive numerical
         // correction work is reported separately, never counted as muscle.

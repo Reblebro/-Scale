@@ -96,6 +96,7 @@ struct Lab {
     leviathan::TrackedSwimmer swim;
     Mesh waterMesh;
     std::array<Mesh,16> johnParts{};
+    std::array<Mesh,2> reefFishParts{};
     std::array<Chunk,scalevr::ChunkCount> chunks{};
     Vec streamCenter{};
     unsigned streamLoads{},streamEvictions{},streamAsync{},streamStale{},streamUrgent{};
@@ -116,14 +117,10 @@ struct Lab {
         const float x0=leviathan::WaterArea::MinX,x1=leviathan::WaterArea::MaxX,z0=leviathan::WaterArea::MinZ,z1=leviathan::WaterArea::MaxZ,y=float(pool.surface);
         auto v=[&](float x,float z){return scalevr::TerrainVertex{x,y,z,.035f,.30f,.43f};};
         uploadMesh(waterMesh,{v(x0,z0),v(x0,z1),v(x1,z1),v(x0,z0),v(x1,z1),v(x1,z0)});
-        if(swim.enableSharedTerrainWater(world,pool))
-            log("VR_SWIM shared canonical terrain-water field ready");
+        if(swim.enableSharedTerrainWater(world,pool,true))
+            log("VR_SWIM shared canonical terrain-water field + autonomous reef creature ready");
         else
-            log("VR_SWIM shared terrain-water admission failed; swimming remains fail-closed");
-        if(swim.enableSharedTerrainWater(world,pool))
-            log("VR_SWIM shared canonical terrain-water field ready");
-        else
-            log("VR_SWIM shared terrain-water admission failed; swimming remains fail-closed");
+            log("VR_SWIM shared canonical terrain-water admission failed; swimming remains fail-closed");
         auto source=leviathan::johnProxy();
         std::array<std::vector<scalevr::TerrainVertex>,16> parts;
         for(auto index:source.indices){auto p=source.vertices[index];float shade=float(.60+.40*std::max(0.,p.normal.y));
@@ -132,7 +129,44 @@ struct Lab {
                 (skin?.72f:.13f)*shade,(skin?.52f:.15f)*shade,(skin?.39f:.18f)*shade});
         }
         for(size_t i=0;i<parts.size();++i)uploadMesh(johnParts[i],parts[i]);
-        log("VR_SWIM pool and John proxy ready");
+        auto fishSegment=[](double length,double volume,bool tail,float r,float g,float b){
+            std::vector<scalevr::TerrainVertex> vertices;
+            const double axial=length*.5;
+            const double minor=std::sqrt(3.*volume/(4.*Pi*axial));
+            const std::array<std::pair<double,double>,5> rings{{
+                {-.5,.04},{-.34,.78},{0.,1.},{.34,.78},{.5,.05}}};
+            constexpr int sides=12;
+            auto vertex=[&](double z,double angle,double radius){
+                return scalevr::TerrainVertex{float(std::cos(angle)*minor*radius),
+                    float(std::sin(angle)*minor*radius),float(z*length),r,g,b};
+            };
+            for(size_t ring=0;ring+1<rings.size();++ring)for(int side=0;side<sides;++side){
+                const double a0=2.*Pi*side/sides;
+                const double a1=2.*Pi*(side+1)/sides;
+                const auto p0=vertex(rings[ring].first,a0,rings[ring].second);
+                const auto p1=vertex(rings[ring].first,a1,rings[ring].second);
+                const auto p2=vertex(rings[ring+1].first,a1,rings[ring+1].second);
+                const auto p3=vertex(rings[ring+1].first,a0,rings[ring+1].second);
+                vertices.insert(vertices.end(),{p0,p1,p2,p0,p2,p3});
+            }
+            if(tail){
+                const double z=length*.43,fin=length*.20;
+                const auto root=scalevr::TerrainVertex{0,0,float(z),r,g,b};
+                for(double side:{-1.,1.}){
+                    const auto tip=scalevr::TerrainVertex{float(side*minor*1.9f),0.f,
+                        float(z+fin),r*.72f,g*.82f,b};
+                    const auto outer=scalevr::TerrainVertex{float(side*minor*1.2f),
+                        float(minor*.75),float(z+fin*.35),r*.72f,g*.82f,b};
+                    vertices.insert(vertices.end(),{root,outer,tip});
+                }
+            }
+            return vertices;
+        };
+        const double trunk=leviathan::ReefFish.length*(1.-leviathan::DynamicTail::TailLengthFraction);
+        const double tail=leviathan::ReefFish.length*leviathan::DynamicTail::TailLengthFraction;
+        uploadMesh(reefFishParts[0],fishSegment(trunk,leviathan::ReefFish.volume*(1.-leviathan::DynamicTail::TailFraction),false,.10f,.68f,.82f));
+        uploadMesh(reefFishParts[1],fishSegment(tail,leviathan::ReefFish.volume*leviathan::DynamicTail::TailFraction,true,.06f,.48f,.68f));
+        log("VR_SWIM pool, John proxy and autonomous reef creature meshes ready");
     }
     void drawWater(const scalevr::Matrix& m){
         if(arenaMode)return;
@@ -144,6 +178,19 @@ struct Lab {
                 const auto model=scalevr::model(leviathan::proxyPart(swim.swimmer,center,bone));
                 auto transform=scalevr::multiply(m,model);glUniformMatrix4fv(matrix,1,GL_FALSE,transform.data());
                 glBindVertexArray(johnParts[bone].vao);glDrawArrays(GL_TRIANGLES,0,johnParts[bone].count);
+            }
+            glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
+        }
+        if(swim.autonomyEnabled&&swim.autonomousAnimal){
+            const auto& fish=*swim.autonomousAnimal;
+            const std::array<const leviathan::RigidSwimBody*,2> segments{{&fish.torso,&fish.tail}};
+            for(size_t i=0;i<segments.size();++i){
+                const scalevr::Pose pose{pool.world(segments[i]->body.position),segments[i]->orientation};
+                const auto model=scalevr::model(pose);
+                const auto transform=scalevr::multiply(m,model);
+                glUniformMatrix4fv(matrix,1,GL_FALSE,transform.data());
+                glBindVertexArray(reefFishParts[i].vao);
+                glDrawArrays(GL_TRIANGLES,0,reefFishParts[i].count);
             }
             glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
         }
@@ -319,7 +366,14 @@ struct Lab {
             visibility.hiddenCount,visibility.offscreenCount,visibility.entityCount);
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM wet=%d ticks=%u dropped=%u speed=%.3f immersion=%.3f contacts=%u",
             int(swim.wet),swim.ticks,swim.dropped,length(swim.swimmer.rigid.body.velocity),swim.wetFraction,swim.contacts);
-        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM canonical_terrain_ticks=%u",swim.terrainTicks);
+        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM canonical_terrain_ticks=%u domain_advance_ms=%.3f",swim.terrainTicks,swim.sharedDomainMilliseconds);
+        if(swim.autonomyEnabled&&swim.autonomousAnimal)
+            __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_AUTONOMY ticks=%u rejected=%u deferred=%u mode=%d x=%.3f y=%.3f z=%.3f motor_J=%.6f thrust_J=%.6f refund_J=%.6f route_q=%u route_cells=%u bend=%.3f",
+                swim.autonomyTicks,swim.autonomyRejected,swim.autonomyDeferredTurns,
+                int(swim.autonomyMemory.mode),swim.autonomousAnimal->center().x,
+                swim.autonomousAnimal->center().y,swim.autonomousAnimal->center().z,
+                swim.autonomyMotorWork,swim.autonomyThrustWork,swim.autonomyRefundedWork,
+                swim.autonomyRouteQueries,swim.autonomyRouteCells,swim.autonomyLastBend);
         streamLoads=streamEvictions=streamAsync=streamStale=streamUrgent=0;
         terrainDirtyEntries=terrainUploadCalls=0;
         frameTiming={};
@@ -337,7 +391,7 @@ struct Lab {
             for(auto& e:eyes){glDeleteFramebuffers(1,&e.fbo);glDeleteRenderbuffers(1,&e.depth);}
             glDeleteBuffers(1,&arenaVbo);glDeleteVertexArrays(1,&arenaVao);
             glDeleteBuffers(1,&horizonVbo);glDeleteVertexArrays(1,&horizonVao);
-            freeMesh(waterMesh);for(auto& part:johnParts)freeMesh(part);
+            freeMesh(waterMesh);for(auto& part:johnParts)freeMesh(part);for(auto& part:reefFishParts)freeMesh(part);
             for(auto& chunk:chunks){freeMesh(chunk.terrain);freeMesh(chunk.blocks);}
             glDeleteBuffers(1,&selectionVbo);glDeleteVertexArrays(1,&selectionVao);
             glDeleteBuffers(1,&handVbo);glDeleteVertexArrays(1,&handVao);
