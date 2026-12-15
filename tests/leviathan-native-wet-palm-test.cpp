@@ -119,7 +119,7 @@ static void crossWorldIdentity(){
     // epochs but a different bed. Pointer identity must defeat the fast path.
     LabWorld other(true);other.base.fill(area.surface+1.);
     const auto rejected=swimmer.nativeWetPalm.prepare(other,footprint(area),swimmer.water,{0,area.surface,0});
-    assert(rejected.status==NativeWetPalmField::Status::GeometryChanged);
+    assert(rejected.status==NativeWetPalmField::Status::GridChanged);
     assert(!swimmer.nativeWetPalm.ready()&&swimmer.nativeWetPalm.invalidated());
     assert(!swimmer.nativeWetPalm.admitSweep(other,{0,area.surface-.5,-6},{0,area.surface-.5,-6},swimmer.water));
 }
