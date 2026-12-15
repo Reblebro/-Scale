@@ -1,0 +1,16 @@
+name: Continuum W2 W04 behavior ownership compatibility
+on:
+  push:
+    branches: [continuum/w2-w04-ownership-witness]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-behavior-ownership-test.cpp -o /tmp/ownership && /tmp/ownership
+      - run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-behavior-ownership-test.cpp -o /tmp/ownership-san && /tmp/ownership-san
