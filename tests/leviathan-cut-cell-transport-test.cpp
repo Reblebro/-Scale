@@ -78,25 +78,6 @@ static Fixture cycleFixture(double speed=1.){
 }
 static void macBoundarySampling(){
     LocalWater water(1.,{},1.);DualGeometry geometry;
-    const int a=id(3,4,4),b=id(4,4,4),transported=id(5,5,5);
-    geometry.open(0,a);geometry.open(0,b);
-    water.velocity[a].x=2.;water.velocity[b].x=4.;
-    geometry.dualBoundaryCentroid[2][0][1][transported]={4.5,4.5,4.5};
-    MacDualBoundarySampler<DualGeometry> sampler{water,geometry};
-    auto midpoint=sampler(2,0,1,transported);
-    assert(midpoint);near(*midpoint,3.,1e-12,"MAC midpoint interpolation failed");
-    geometry.dualBoundaryCentroid[2][0][1][transported]={4.,4.5,4.5};
-    auto exact=sampler(2,0,1,transported);
-    assert(exact);near(*exact,2.,1e-12,"MAC exact-face interpolation failed");
-    geometry.active[0][b]=false;
-    geometry.dualBoundaryCentroid[2][0][1][transported]={4.5,4.5,4.5};
-    auto wall=sampler(2,0,1,transported);
-    assert(wall);near(*wall,1.,1e-12,"inactive MAC face was not treated as closed");
-    std::cout<<"PASS MAC dual-boundary velocity sampling\n";
-}
-
-static void macBoundarySampling(){
-    LocalWater water(1.,{},1.);DualGeometry geometry;
     geometry.waterToWorld={10.,20.,30.};
     const int a=id(3,4,4),b=id(4,4,4),transported=id(5,5,5);
     geometry.open(0,a);geometry.open(0,b);
