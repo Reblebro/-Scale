@@ -6,6 +6,7 @@
 #include "leviathan-swim-contact.hpp"
 #include "leviathan-native-wet.hpp"
 #include "leviathan-canonical-wet-domain.hpp"
+#include "leviathan-palm-wet-admission.hpp"
 #include "leviathan-clock.hpp"
 
 namespace leviathan {
@@ -119,14 +120,16 @@ inline TrackedWaterLoads applyTrackedWaterLoads(RigidSwimBody& b,LocalWater& wat
 // receives no impulse; no blocked face is renormalized or treated as water.
 inline TrackedWaterLoads applyTrackedSharedWaterLoads(RigidSwimBody& b,LocalWater& water,
     const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep,
-    const scalevr::LabWorld& terrain,const FaceMask& solid){
+    const scalevr::LabWorld& terrain,const FaceMask& solid,
+    const std::array<double,2>* exactPalmWet=nullptr){
     TrackedWaterLoads report;
     for(size_t i=0;i<2;++i)if(hands[i]){
         const Vec offset=hands[i]->offset;
         const Vec p=b.body.position+offset;
         const double edge=std::min({p.x-area.MinX,area.MaxX-p.x,p.z-area.MinZ,area.MaxZ-p.z});
-        const double fraction=std::clamp(edge/.05,0.,1.)*
+        double fraction=std::clamp(edge/.05,0.,1.)*
             canonicalSectionWet(terrain,area.world(p),.05,area.surface);
+        if(exactPalmWet)fraction=std::clamp((*exactPalmWet)[i],0.,1.);
         if(fraction<=0||!FaceCoupling::sample(water,p,solid))continue;
         double budget=length(sweep[i])>1e-7?Swim3D::Power*Step/2.:0.;
         auto component=[&](Vec axis,double projectedArea){
@@ -253,10 +256,16 @@ struct TrackedSwimmer {
     // Optional native Quest path: same tracked human, but a fine fixed field
     // whose free face DOFs are admitted by actual canonical terrain.
     CanonicalWetDomain sharedDomain;
+    TerrainWaterMaskCache sharedMaskCache;
+    scalevr::WetFootprint sharedFootprint{};
+    Vec sharedWorldOffset{};
     bool sharedTerrainRequired{},sharedTerrainReady{},sharedTerrainInvalid{};
     unsigned sharedAdmittedCells{},sharedDomainTicks{};
     unsigned sharedSupportRejects{},sharedSupportMissingCenters{};
     Vec sharedSupportFirstUnsupported{};
+    unsigned sharedPalmAdmitted{},sharedPalmGeometryBlocked{},sharedPalmNoImmersion{};
+    unsigned sharedPalmStencilRejects{},sharedPalmGeometryChanged{},sharedPalmInvalidRejects{};
+    Vec sharedPalmFirstUnsupported{};
     double sharedDomainMilliseconds{};
     bool wet=false;
     std::optional<std::int64_t> lastTime;
@@ -276,12 +285,18 @@ struct TrackedSwimmer {
                                 (area.MinZ+area.MaxZ-width)*.5});
         CanonicalWetDomain domain;
         const scalevr::WetFootprint footprint{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
-        const auto admission=domain.initialize(world,footprint,candidate,{0,area.surface,0});
+        const Vec worldOffset{0,area.surface,0};
+        const auto admission=domain.initialize(world,footprint,candidate,worldOffset);
         if(admission.status!=CanonicalWetDomain::Status::Accepted||admission.admitted<300||
            std::any_of(admission.freeFaces.begin(),admission.freeFaces.end(),[](unsigned n){return n==0;})){
             sharedTerrainInvalid=true;return false;
         }
+        const auto* cached=sharedMaskCache.get(world,footprint,candidate,worldOffset);
+        if(!cached||cached->solid!=domain.excluded()){
+            sharedTerrainInvalid=true;return false;
+        }
         water=std::move(candidate);sharedDomain=std::move(domain);
+        sharedFootprint=footprint;sharedWorldOffset=worldOffset;
         sharedAdmittedCells=admission.admitted;sharedTerrainReady=true;return true;
     }
     void clearSamples(){lastTime.reset();previous={};clock.discardFraction();pendingSweep={};work=0;}
@@ -315,7 +330,31 @@ struct TrackedSwimmer {
             const Vec p0=before.momentum+trial.rigid.body.momentum();
             const double e0=before.energy+trial.rigid.energy();
             const auto bodyBefore=trial.rigid;
-            auto loads=applyTrackedSharedWaterLoads(trial.rigid,field,area,hands,sweep,*terrain,sharedDomain.excluded());
+            PalmWetAdmission palmAdmission(*terrain,sharedFootprint,field,sharedDomain,
+                                            sharedMaskCache,sharedWorldOffset);
+            TrackedPalms forceHands=hands;
+            std::array<double,2> palmWet{};
+            for(size_t i=0;i<2;++i)if(hands[i]){
+                const Vec end=area.world(trial.rigid.body.position+hands[i]->offset);
+                const Vec start=end-sweep[i]*Step;
+                const auto admitted=palmAdmission.inspect(start,end);
+                switch(admitted.status){
+                case PalmWetAdmission::Status::Accepted:
+                    palmWet[i]=admitted.wetFraction;++sharedPalmAdmitted;break;
+                case PalmWetAdmission::Status::Geometry:
+                    forceHands[i].reset();++sharedPalmGeometryBlocked;break;
+                case PalmWetAdmission::Status::NoImmersion:
+                    forceHands[i].reset();++sharedPalmNoImmersion;break;
+                case PalmWetAdmission::Status::GeometryChanged:
+                    ++sharedPalmGeometryChanged;sharedTerrainInvalid=true;return false;
+                case PalmWetAdmission::Status::Stencil:
+                    ++sharedPalmStencilRejects;sharedPalmFirstUnsupported=end;return false;
+                case PalmWetAdmission::Status::Invalid:
+                    ++sharedPalmInvalidRejects;sharedPalmFirstUnsupported=end;return false;
+                }
+            }
+            auto loads=applyTrackedSharedWaterLoads(trial.rigid,field,area,forceHands,sweep,*terrain,
+                sharedDomain.excluded(),&palmWet);
             if(!loads.accepted||!trial.rigid.advance(Step))return false;
             const auto support=nativeHumanFaceSupport(bodyBefore,trial.rigid,field,area,*terrain,
                                                        sharedDomain.excluded());
