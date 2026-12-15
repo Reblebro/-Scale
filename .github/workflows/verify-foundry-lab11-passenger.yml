@@ -18,7 +18,7 @@ jobs:
       - name: Shared scene regressions and true anchor
         run: |
           set -euo pipefail
-          for test in living-water living-water-contact true-anchor; do
+          for test in living-water living-water-contact living-water-passenger true-anchor; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-$test-test.cpp -o /tmp/$test
             /tmp/$test
           done
@@ -26,6 +26,8 @@ jobs:
         run: |
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tools/leviathan-interactive-lab.cpp -o /tmp/leviathan-lab-san
           python3 tests/leviathan-interactive-lab-test.py /tmp/leviathan-lab-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-living-water-passenger-test.cpp -o /tmp/passenger-san
+          /tmp/passenger-san
       - uses: actions/upload-artifact@v4
         with:
           name: Lab11-passenger-Linux-reference
