@@ -3,6 +3,7 @@
 // Idealized bounded reference tank: no physical terrain/cut-cell admission,
 // VR tracking, rendering, native world streaming or measured species data.
 #include "../src/leviathan-living-water.hpp"
+#include "../src/leviathan-terrain-probe.hpp"
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -30,7 +31,50 @@ static void help(){
              <<"Controls latch until changed. Simulation advances only with run.\n"
              <<"Human strokes are synthetic inputs, not VR tracking.\n";
 }
-int main(){
+static int terrainMode(){
+    scalevr::LabWorld world(true);
+    auto s=TerrainWaterProbe::seeded(world);
+    if(!s){std::cout<<"TERRAIN unavailable: no supported wholly-wet probe patch\n";return 2;}
+    Vec input{};
+    auto show=[&]{
+        const auto p=s->probe.body.position,v=s->probe.body.velocity;
+        std::cout<<std::setprecision(12)<<"TERRAIN ticks="<<s->clock.ticks()
+            <<" discarded="<<s->clock.discardedTicks()<<" wet_cells="<<s->wetCells
+            <<" position="<<p.x<<' '<<p.y<<' '<<p.z<<" velocity="<<v.x<<' '<<v.y<<' '<<v.z
+            <<" work_J="<<s->work<<" divergence="<<s->peakDivergence
+            <<" reject="<<static_cast<int>(s->lastReject)<<"\n";
+    };
+    std::cout<<"!Scale terrain-water probe: canonical seeded terrain, sealed wholly-wet voxel approximation.\n"
+             <<"Commands: thrust <x> <y> <z> (norm <= 1), run <1..80>, coast, status, reset, quit.\n";
+    show();std::string line;
+    while(std::getline(std::cin,line)){
+        std::istringstream in(line);std::string cmd;if(!(in>>cmd))continue;
+        if(cmd=="quit"&&end(in))return 0;
+        if(cmd=="status"&&end(in)){show();continue;}
+        if(cmd=="coast"&&end(in)){input={};std::cout<<"OK coast\n";continue;}
+        if(cmd=="reset"&&end(in)){s=TerrainWaterProbe::seeded(world);if(!s)return 2;input={};show();continue;}
+        if(cmd=="thrust"){
+            Vec v;if(in>>v.x>>v.y>>v.z&&end(in)&&finite(v)&&length(v)<=1.){
+                input=v;std::cout<<"OK thrust\n";continue;
+            }
+        }else if(cmd=="run"){
+            int n;if(in>>n&&end(in)&&n>=1&&n<=80){
+                unsigned accepted=0;bool stopped=false;
+                for(int i=0;i<n;++i){
+                    const auto r=s->advance(world,std::chrono::milliseconds(25),input);
+                    accepted+=unsigned(r.stepped);
+                    if(r.rejected||r.discarded){stopped=true;break;}
+                }
+                std::cout<<"RUN accepted="<<accepted<<" stopped="<<stopped<<"\n";show();continue;
+            }
+        }
+        std::cout<<"INVALID (state and controls unchanged)\n";
+    }
+    return 0;
+}
+int main(int argc,char** argv){
+    if(argc==2&&std::string(argv[1])=="--terrain-probe")return terrainMode();
+    if(argc!=1){std::cerr<<"Usage: leviathan-lab [--terrain-probe]\n";return 2;}
     scalevr::LabWorld world(true);WaterArea area(world);
     LivingWaterScene s(area);LivingWaterInputs input{};
     auto initialize=[&]{
