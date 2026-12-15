@@ -45,8 +45,7 @@ struct CanonicalReefRouteSensor {
             return true;
         };
         const auto initial=clear(0.);
-        if(!initial.valid)return {};
-        if(!initial.clear())return 0.;
+        if(!initial)return {};
         if(clear(range))return range;
         double lo=0.,hi=range;
         for(unsigned i=0;i<Refinements;++i){
