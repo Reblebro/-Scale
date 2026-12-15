@@ -13,7 +13,12 @@ static Result replay(Species species,double targetYaw,double phase,double curren
     constexpr unsigned Horizon=30;Result out;out.initialYawError=std::abs(targetYaw-dynamicCourseYaw(actor));double activeBend=0.;
     for(unsigned tick=0;tick<720;++tick){
         if(tick%Horizon==0){const auto plan=planDynamicCourse(actor,water,solid,target,.8,Horizon,DynamicCourseCandidates);
-            check(bool(plan)&&plan->valid&&plan->predictedTicks==Horizon,"no viable course plan");activeBend=plan->bend;++out.decisions;}
+            check(bool(plan)&&plan->valid&&plan->predictedTicks==Horizon,"no viable course plan");activeBend=plan->bend;++out.decisions;
+            if(species.length<1.&&targetYaw>0.&&phase==0.&&current==0.)
+                std::cout<<std::setprecision(10)<<"W04_MPC_PLAN tick="<<tick<<" bend="<<activeBend
+                    <<" predicted_course_error="<<plan->courseError<<" predicted_yaw_error="<<plan->yawError
+                    <<" predicted_speed="<<plan->throughWaterSpeed<<" observed="<<plan->courseObserved<<"\\n";
+        }
         const auto report=actor.stepWithLoads(water,{.8,activeBend},FaceTailLoads{solid},Step);check(report.accepted,"dynamic-tail execution rejected");
         ++out.ticks;out.work+=report.motorWork+report.thrustWork;out.gain+=report.constraintGain;
         out.maxRate=std::max(out.maxRate,std::abs(report.rate));
@@ -22,6 +27,11 @@ static Result replay(Species species,double targetYaw,double phase,double curren
         check(report.gap<.01*species.length&&std::abs(report.angle)<=species.amplitude+.005&&
             std::abs(report.rate)<=species.maxJointRate*1.05+1e-8&&report.tilt<.05,"existing anatomy envelope");
         check(report.motorWork+report.thrustWork<=species.power*.8*Step+1e-7,"actuator work budget");
+        if(tick%Horizon==Horizon-1&&species.length<1.&&targetYaw>0.&&phase==0.&&current==0.){
+            const auto sample=sampleFaces(water,solid,actor.center());const Vec v=actor.momentum()/species.mass-sample->velocity;
+            const double error=std::abs(std::remainder(targetYaw-std::atan2(v.x,-v.z),2*Pi));
+            std::cout<<std::setprecision(10)<<"W04_MPC_ACTUAL tick="<<tick<<" course_error="<<error<<" bend="<<activeBend<<"\\n";
+        }
     }
     out.displacement=actor.center()-origin;out.finalYawError=std::abs(std::remainder(targetYaw-dynamicCourseYaw(actor),2*Pi));
     const auto sample=sampleFaces(water,solid,actor.center());check(bool(sample),"course field sample missing");
