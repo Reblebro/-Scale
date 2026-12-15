@@ -1,0 +1,51 @@
+name: Leviathan Joints Cut-Face Tail Transaction
+on:
+  push:
+    branches:
+      - leviathan/joints-cutface-tail-transaction
+    paths:
+      - "src/leviathan-dynamic-tail.hpp"
+      - "src/leviathan-dynamic-autonomy-stage.hpp"
+      - "src/leviathan-cut-face-geometry.hpp"
+      - "src/leviathan-face-coupling.hpp"
+      - "tests/leviathan-dynamic-tail-cutface-transaction-test.cpp"
+      - ".github/workflows/leviathan-joints-cutface-tail-transaction.yml"
+  pull_request:
+    branches:
+      - nexus/fix-cut-cell-reference-api
+    paths:
+      - "src/leviathan-dynamic-tail.hpp"
+      - "src/leviathan-dynamic-autonomy-stage.hpp"
+      - "src/leviathan-cut-face-geometry.hpp"
+      - "src/leviathan-face-coupling.hpp"
+      - "tests/leviathan-dynamic-tail-cutface-transaction-test.cpp"
+      - ".github/workflows/leviathan-joints-cutface-tail-transaction.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-cutface-joints:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and run optimized cut-face articulated transaction
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror \
+            tests/leviathan-dynamic-tail-cutface-transaction-test.cpp \
+            -o /tmp/leviathan-dynamic-tail-cutface-transaction
+          /tmp/leviathan-dynamic-tail-cutface-transaction
+      - name: Compile and run AddressSanitizer, UBSan and float-cast-overflow
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
+            -fsanitize=address,undefined,float-cast-overflow \
+            -fno-sanitize-recover=all -fno-omit-frame-pointer \
+            tests/leviathan-dynamic-tail-cutface-transaction-test.cpp \
+            -o /tmp/leviathan-dynamic-tail-cutface-transaction-san
+          /tmp/leviathan-dynamic-tail-cutface-transaction-san
