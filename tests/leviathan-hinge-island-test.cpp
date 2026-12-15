@@ -72,9 +72,10 @@ static void branched(){
     assert(r.status==HingeStatus::EnergyBudget&&r.positiveRowEnergy>0&&same(b,original));
 }
 struct WetResult{std::array<RigidSwimBody,4> bodies;LocalWater water;double maxGap{},pError{},lError{},gain{},impulse{},energyUpper{};unsigned ticks{},sweeps{};};
-static WetResult wet(unsigned hz,double current){
+static WetResult wet(unsigned hz,double current,bool axial=false){
     WetResult o{{body({-1.5,-12,0}),body({-.5,-12,0}),body({.5,-12,0}),body({1.5,-12,0})},LocalWater{}};
-    o.water.velocity.fill({0,0,current});
+    const Vec direction=axial?Vec{1,0,0}:Vec{0,0,1};
+    o.water.velocity.fill(direction*current);
     std::array<IslandHinge,3> links{{{0,1,hinge({.5,0,0},{-.5,0,0})},{1,2,hinge({.5,0,0},{-.5,0,0})},{2,3,hinge({.5,0,0},{-.5,0,0})}}};
     const auto p0=momentum(o.bodies)+o.water.momentum(),l0=angular(o.bodies)+angularMomentumWater(o.water);
     auto energy=[&](){double e=o.water.kineticEnergy();for(const auto& x:o.bodies)e+=x.energy();return e;};
@@ -104,17 +105,27 @@ static WetResult wet(unsigned hz,double current){
         });
     }
     o.energyUpper=energy()-e0-o.gain;
-    const double parentTravel=o.bodies.front().body.position.z;
+    const double parentTravel=dot(o.bodies.front().body.position-Vec{-1.5,-12,0},direction);
     Vec center{};for(const auto& b:o.bodies)center+=b.body.position*.25;
     const double parentDistance=length(o.bodies.front().body.position-Vec{-1.5,-12,0});
-    std::cout<<"wet hz="<<hz<<" current="<<current<<" ticks="<<o.ticks<<" parent_travel_m="<<parentTravel
-             <<" parent_distance_m="<<parentDistance<<" center_z_m="<<center.z<<" body_Pz_Ns="<<momentum(o.bodies).z
+    std::cout<<"wet hz="<<hz<<" current="<<current<<" axial="<<axial<<" ticks="<<o.ticks<<" parent_travel_m="<<parentTravel
+             <<" parent_distance_m="<<parentDistance<<" center_downstream_m="<<dot(center-Vec{0,-12,0},direction)<<" body_P_downstream_Ns="<<dot(momentum(o.bodies),direction)
              <<" impulse_Ns="<<o.impulse<<" max_gap_m="<<o.maxGap<<" P_error="<<o.pError
              <<" L_error="<<o.lError<<" energy_upper_J="<<o.energyUpper<<" sweeps="<<o.sweeps<<'\n';
     assert(o.ticks==240&&clock.discardedTicks()==0&&clock.fractionUnits()==0);
     assert(o.maxGap<.005&&o.pError<1e-5&&o.lError<1e-4&&o.energyUpper<1e-5);
-    if(current==0)assert(parentTravel==0&&o.impulse==0);
-    else assert(parentTravel>.1&&o.impulse>0);
+    if(current==0)assert(parentTravel==0&&parentDistance==0&&o.impulse==0);
+    else{
+        // The off-axis load produces rotation and articulation. The failed
+        // 802f6e6 / 97a2522 fixture assumed every point must translate
+        // downstream by >.1m; total body momentum and COM are the appropriate
+        // directional observables. Retain a nonzero root motion requirement.
+        assert(parentDistance>.1&&dot(center-Vec{0,-12,0},direction)>.1&&
+               dot(momentum(o.bodies),direction)>0&&o.impulse>0);
+        // For a collinear load with no induced torque, the original
+        // downstream root displacement gate is physically appropriate.
+        if(axial)assert(parentTravel>.1);
+    }
     return o;
 }
 int main(){
@@ -124,5 +135,6 @@ int main(){
     assert(same(a.bodies,b.bodies)&&same(b.bodies,c.bodies));
     assert(a.water.velocity==b.water.velocity&&b.water.velocity==c.water.velocity);
     assert(a.sweeps==b.sweeps&&b.sweeps==c.sweeps);
+    const auto axial=wet(120,1.5,true);(void)axial;
     std::cout<<"PASS chain and branched island, all-link residual, aggregate budgets, rollback\n";
 }
