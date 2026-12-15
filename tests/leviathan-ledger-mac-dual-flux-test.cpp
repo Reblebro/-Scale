@@ -100,7 +100,7 @@ int main(){
     water.velocity[id(3,3,3)].z=1.;
     water.velocity[id(4,4,3)].z=-1.;
 
-    for(const auto [x,y]:{std::pair{3,3},std::pair{4,3},std::pair{4,4},std::pair{3,4}})
+    for(const auto& [x,y]:{std::pair{3,3},std::pair{4,3},std::pair{4,4},std::pair{3,4}})
         near(primalDivergence(water,x,y,4),0.,1e-12,"source MAC field is not primal-divergence-free");
 
     // Internal dual patches are located at shared world-space centroids.
