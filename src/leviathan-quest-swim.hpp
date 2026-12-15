@@ -235,7 +235,6 @@ struct TrackedSwimmer {
             sharedTerrainInvalid=true;return false;
         }
         std::optional<DynamicTail> creature;
-        const scalevr::WetFootprint footprint{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
         const Vec worldOffset{0.,area.surface,0.};
         if(enableAutonomy){
             try{

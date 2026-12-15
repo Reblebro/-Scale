@@ -11,7 +11,8 @@ struct DynamicTailReport {
     unsigned sweeps{};
     double anchorImpulse{},alignmentImpulse{},stopImpulse{},linearResidual{},angularResidual{};
     double angle{},rate{},gap{},tilt{},thrustImpulse{},motorWork{},thrustWork{},
-        constraintGain{},constraintChange{};
+        constraintGain{},constraintChange{},hydrostaticWork{};
+    Vec hydrostaticImpulse{};
 };
 // The existing load path remains the default. An alternate policy must
 // consume the same staged water for ALL its impulses and return failure

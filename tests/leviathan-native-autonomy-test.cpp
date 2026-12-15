@@ -34,7 +34,7 @@ int main(){
     for(int i=1;i<=240;++i){
         const auto delta=scene.frame(area,center,{},palms(-.35+.001*i),
             std::int64_t(i)*1000000000/120,true,noFloor,contact,&world);
-        assert(finite(delta)&&!contact(center+delta));
+        assert(leviathan::finite(delta)&&!contact(center+delta));
         center+=delta;
     }
     assert(scene.sharedDomainTicks==240&&scene.clock.ticks()==240&&scene.autonomyTicks==240);
