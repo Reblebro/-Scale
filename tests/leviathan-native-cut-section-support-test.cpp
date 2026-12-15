@@ -140,7 +140,7 @@ int main(){
         for(size_t k=0;k<HumanVolume.size();++k){
             const auto& s=cut.bestCompleteSections[k];
             if(s.wet)std::cout<<"  COMPLETE_SECTION "<<k<<" y="<<s.point.y
-                <<" displaced="<<s.displaced<<" cut_supported="<<s.supported<<'\\n';
+                <<" displaced="<<s.displaced<<" cut_supported="<<s.supported<<'\n';
         }
     }
     for(size_t k=0;k<HumanVolume.size();++k){
