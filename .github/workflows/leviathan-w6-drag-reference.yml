@@ -1,0 +1,31 @@
+name: Leviathan W06 empirical human drag reference
+on:
+  push:
+    branches: [leviathan/w6-human-drag-reference]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 3ea71cdb3da5f7dcf05a53bdccc294c32231be25
+          path: dipper-reference
+          persist-credentials: false
+      - name: Materialize exact SOQA water-property dependencies
+        run: |
+          cp dipper-reference/src/leviathan-water-properties.hpp src/
+          cp dipper-reference/src/leviathan-surface-shear.hpp src/
+      - name: Native measured-reference comparison
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-human-drag-reference-test.cpp -o /tmp/w6-ref
+          /tmp/w6-ref
+      - name: Sanitizer reference comparison
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-human-drag-reference-test.cpp -o /tmp/w6-ref-san
+          /tmp/w6-ref-san
