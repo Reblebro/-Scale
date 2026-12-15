@@ -368,7 +368,15 @@ std::filesystem::path defaultSave() {
 }
 
 int runLeviathanDesktop(bool smoke);
+int runScalePeerLab(const std::filesystem::path&,int smokeSide);
 int main(int argc,char* argv[]) {
+    if(argc>=2 && std::string_view(argv[1])=="--peer-lab"){
+        int smoke=0;
+        if(argc==4 && std::string_view(argv[3])=="--smoke-left")smoke=-1;
+        if(argc==4 && std::string_view(argv[3])=="--smoke-right")smoke=1;
+        if(argc!=3 && !(argc==4&&smoke)){std::cerr<<"Usage: Scale --peer-lab <session-dir>\n";return 2;}
+        return runScalePeerLab(std::filesystem::path(argv[2]),smoke);
+    }
     if(argc==2 && std::string_view(argv[1])=="--leviathan-lab")return runLeviathanDesktop(false);
     if(argc==2 && std::string_view(argv[1])=="--leviathan-lab-smoke")return runLeviathanDesktop(true);
     if(argc==1){
@@ -485,6 +493,7 @@ int main(int argc,char* argv[]) {
                     "  --self-test    Verify the game model and fortress geometry\n"
                     "  --verify-goblin-ai  Test goblin roaming and collision in the overworld\n"
                     "  --verify-goblin-animation  Test 20/30 Hz animation and indexed geometry\n"
+                    "  --peer-lab DIR   Open the two-player relay lab (no campaign save)\n"
                     "  --leviathan-lab  Open the experimental desktop physics lab (no save)\n"
                     "  --play-test    Exercise the tutorial, shrinking and expedition in a hidden context\n"
                     "  --benchmark    Report frame times in the surface, quarry and Elderbough\n"

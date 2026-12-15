@@ -39,7 +39,7 @@ try {
     Remove-Item -LiteralPath (Join-Path $package 'scale-frontier') -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath (Join-Path $package 'Play-!Scale.sh') -ErrorAction SilentlyContinue
     $units = @('dx-native','main','contact-rig','world-picker','world','shovel','render','game','micro',
-        'expedition','game-expedition','terrain-tests','atmosphere','settlement','game-settlement','leviathan-desktop')
+        'expedition','game-expedition','terrain-tests','atmosphere','settlement','game-settlement','leviathan-desktop','peer-lab')
     $sources = @($units | ForEach-Object { Join-Path $PSScriptRoot "src/$_.cpp" })
     $exe = Join-Path $package '!Scale.exe'
     & cl.exe /nologo /std:c++20 /permissive- /EHsc /O2 /MT /utf-8 @sources "/Fe:$exe" /link /MACHINE:X64 /STACK:16777216 (Join-Path $lib 'SDL2.lib') user32.lib d3d11.lib d3d12.lib dxgi.lib d3dcompiler.lib

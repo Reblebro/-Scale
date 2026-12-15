@@ -1,0 +1,48 @@
+name: Peer Lab desktop smoke
+on:
+  push:
+    branches: [john/scale-peer-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Validate model, build the real game, and play both peers
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -fsanitize=undefined tests/peer-lab-model.cpp -o /tmp/peer-model
+          /tmp/peer-model
+          bash build.sh
+          python3 tests/test_peer_lab.py ./scale-frontier --game
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned SDL2 import library and runtime
+        shell: pwsh
+        run: |
+          $version='2.32.10'
+          Invoke-WebRequest "https://github.com/libsdl-org/SDL/releases/download/release-$version/SDL2-devel-$version-VC.zip" -OutFile sdl.zip
+          $hash=(Get-FileHash -LiteralPath sdl.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne 'af347939395a58b365846aaea27391e69f9ec9d4dd650d6ac40802159b418a6e') { throw 'SDL2 hash mismatch' }
+          Expand-Archive -LiteralPath sdl.zip -DestinationPath sdk
+          Copy-Item -LiteralPath "sdk/SDL2-$version/lib/x64/SDL2.dll" -Destination .
+      - name: Validate model and play both Windows peers
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl.exe /nologo /std:c++20 /permissive- /EHsc tests\peer-lab-model.cpp /Fe:peer-model.exe
+          if errorlevel 1 exit /b 1
+          peer-model.exe
+          if errorlevel 1 exit /b 1
+          cl.exe /nologo /std:c++20 /permissive- /EHsc tests\peer-lab-runner.cpp src\peer-lab.cpp /Fe:peer-lab.exe sdk\SDL2-2.32.10\lib\x64\SDL2.lib
+          if errorlevel 1 exit /b 1
+          python tests/test_peer_lab.py peer-lab.exe
+          if errorlevel 1 exit /b 1
