@@ -139,9 +139,55 @@ static void stageSettlementTest(){
           "overspend settlement accepted");
     std::cout<<"PASS caller-owned autonomy staging, deferred turn refund, measured-work settlement and one-shot commit\n";
 }
+static void lateSettlementRollback(){
+    LabWorld world(true);
+    auto created=CanonicalReef::create(world);
+    check(bool(created),"late settlement fixture");
+    auto scene=std::move(*created);
+    const auto snapshot=scene;
+    Memory memory{96.};
+    auto clear=[](Vec,Vec,double range,double)->std::optional<double>{return range;};
+    auto trial=stageDynamicAutonomy(scene.animal,scene.water,scene.domain.excluded(),
+        memory,0,scene.animal.center()+Vec{0,0,-.5},clear,Reef,.25);
+    check(trial.valid&&trial.actuator.effort>0.,"late settlement powered input");
+    auto physical=scene;
+    check(physical.step(world,trial.actuator)==ReefReject::None&&physical.last.work>1e-10,
+        "fixture must reach successful positive-work physics before settlement rejection");
+    auto insufficient=trial;
+    insufficient.reservedWork=0.; // Inject inconsistent allowance, not a new physics input.
+    const auto result=scene.clock.advance(std::chrono::nanoseconds(8333334),[&](std::uint64_t,double){
+        return commitCanonicalAutonomyTrial(scene,world,insufficient,256)==ReefReject::None?
+            OceanClock::TickDecision::Commit:OceanClock::TickDecision::Reject;
+    });
+    check(result.rejected&&result.stepped==0&&scene.clock.ticks()==0&&!insufficient.settled&&
+        scene.animal.phase==snapshot.animal.phase&&
+        scene.animal.torso.body.position==snapshot.animal.torso.body.position&&
+        scene.animal.tail.body.position==snapshot.animal.tail.body.position&&
+        scene.animal.torso.body.velocity==snapshot.animal.torso.body.velocity&&
+        scene.animal.tail.body.velocity==snapshot.animal.tail.body.velocity&&
+        scene.animal.torso.angularMomentum==snapshot.animal.torso.angularMomentum&&
+        scene.animal.tail.angularMomentum==snapshot.animal.tail.angularMomentum&&
+        scene.water.velocity==snapshot.water.velocity&&
+        scene.domain.excluded()==snapshot.domain.excluded()&&
+        scene.last.work==snapshot.last.work&&scene.last.thrust==snapshot.last.thrust&&
+        scene.last.divergence==snapshot.last.divergence&&scene.totalWork==snapshot.totalWork&&
+        scene.anchorReaction==snapshot.anchorReaction&&
+        scene.maxMomentumResidual==snapshot.maxMomentumResidual&&scene.pressureLoss==snapshot.pressureLoss&&
+        scene.geometryGeneration==snapshot.geometryGeneration&&scene.loadGeneration==snapshot.loadGeneration&&
+        memory.remainingJoules==96.,"late settlement rejection leaked committed physics");
+    const auto recovery=scene.clock.advance(std::chrono::nanoseconds(8333334),[&](std::uint64_t,double){
+        return commitCanonicalAutonomyTrial(scene,world,trial,256)==ReefReject::None?
+            OceanClock::TickDecision::Commit:OceanClock::TickDecision::Reject;
+    });
+    check(!recovery.rejected&&recovery.stepped==1&&scene.clock.ticks()==1&&trial.settled&&
+        scene.water.velocity==physical.water.velocity&&scene.totalWork==physical.totalWork&&
+        scene.animal.center()==physical.animal.center(),"late rejection recovery diverged from clean physics");
+    std::cout<<"PASS late measured-work rejection rolls back actor, field, clock and ledger; clean retry exact\n";
+}
 int main(){
     std::cout<<std::unitbuf;
     stageSettlementTest();
+    lateSettlementRollback();
     auto a=run(72);auto b=run(90);auto c=run(120);
     check(a.scene.animal.torso.body.position==b.scene.animal.torso.body.position&&
           a.scene.animal.torso.body.position==c.scene.animal.torso.body.position&&

@@ -11,6 +11,31 @@ struct CanonicalReefAutonomyState {
     unsigned deferredTurns{};
     double reservedWork{},refundedWork{},actualWork{};
 };
+// Physics success is not yet an outer AI transaction commit: settlement may
+// still reject the measured work. Keep the scene's accepted state and live
+// clock untouched until both checks succeed. CanonicalReef::step owns the
+// physical solve; no alternative load or pressure implementation is needed.
+inline ReefReject commitCanonicalAutonomyTrial(CanonicalReef& scene,
+    const scalevr::LabWorld& world,DynamicAutonomyTrial& trial,int pressureLimit){
+    if(!trial.valid||trial.settled)return ReefReject::Input;
+    auto candidate=scene;
+    const auto result=candidate.step(world,trial.actuator,pressureLimit);
+    if(result!=ReefReject::None)return result;
+    if(!settleDynamicAutonomy(trial,candidate.last.work))return ReefReject::Animal;
+    // Publish only the fields owned by the existing physical step. Never
+    // overwrite the live OceanClock from inside its callback.
+    scene.animal=std::move(candidate.animal);
+    scene.water=std::move(candidate.water);
+    scene.domain=std::move(candidate.domain);
+    scene.last=candidate.last;
+    scene.totalWork=candidate.totalWork;
+    scene.anchorReaction=candidate.anchorReaction;
+    scene.maxMomentumResidual=candidate.maxMomentumResidual;
+    scene.pressureLoss=candidate.pressureLoss;
+    scene.geometryGeneration=candidate.geometryGeneration;
+    scene.loadGeneration=candidate.loadGeneration;
+    return ReefReject::None;
+}
 // The dynamic-tail turning actuator is deliberately not guessed here.
 // Straight courses use the existing gait; a requested turn is safely deferred
 // with its energy reservation refunded until W08 course control is qualified.
@@ -36,11 +61,8 @@ inline OceanClock::Result advanceCanonicalReefAutonomy(
         auto trial=stageDynamicAutonomy(scene.animal,scene.water,scene.domain.excluded(),
             state.memory,tick,goal,clearance,profile,straightHeadingTolerance);
         if(!trial.valid){scene.rejection=ReefReject::Input;++state.rejectedTicks;return OceanClock::TickDecision::Reject;}
-        scene.rejection=scene.step(world,trial.actuator,pressureLimit);
+        scene.rejection=commitCanonicalAutonomyTrial(scene,world,trial,pressureLimit);
         if(scene.rejection!=ReefReject::None){++state.rejectedTicks;return OceanClock::TickDecision::Reject;}
-        if(!settleDynamicAutonomy(trial,scene.last.work)){
-            scene.rejection=ReefReject::Animal;++state.rejectedTicks;return OceanClock::TickDecision::Reject;
-        }
         pending=trial.memory;pendingTick=tick;
         state.lastRequest=trial.request;++state.acceptedTicks;
         state.reservedWork+=trial.reservedWork;state.refundedWork+=trial.refundedWork;

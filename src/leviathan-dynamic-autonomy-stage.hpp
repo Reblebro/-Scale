@@ -165,8 +165,8 @@ DynamicAutonomyTrial stageDynamicAutonomy(
     out.valid=true;
     return out;
 }
-// Settle only after the outer physics transaction accepts. A rejected
-// scene discards this entire trial, including its memory and reservation.
+// Settle after successful trial physics, BEFORE publishing the outer scene.
+// A rejected settlement discards actor, field and memory together.
 inline bool settleDynamicAutonomy(DynamicAutonomyTrial& trial,double actualWork){
     if(!trial.valid||trial.settled||!std::isfinite(actualWork)||actualWork<0.||
        actualWork>trial.reservedWork+1e-10*std::max(1.,trial.reservedWork))return false;
