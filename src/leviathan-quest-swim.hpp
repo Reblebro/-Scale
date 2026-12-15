@@ -254,7 +254,6 @@ struct TrackedSwimmer {
     // Optional native Quest path: same tracked human, but a fine fixed field
     // whose free face DOFs are admitted by actual canonical terrain.
     CanonicalWetDomain sharedDomain;
-    TerrainWaterMaskCache sharedMaskCache;
     scalevr::WetFootprint sharedFootprint{};
     Vec sharedWorldOffset{};
     std::optional<DynamicTail> autonomousAnimal;
@@ -296,8 +295,7 @@ struct TrackedSwimmer {
            std::any_of(admission.freeFaces.begin(),admission.freeFaces.end(),[](unsigned n){return n==0;})){
             sharedTerrainInvalid=true;return false;
         }
-        const auto* cached=sharedMaskCache.get(world,footprint,candidate,worldOffset);
-        if(!cached||cached->solid!=domain.excluded()){sharedTerrainInvalid=true;return false;}
+        if(!domain.maskCache().ready()||domain.watchedPageCount()==0){sharedTerrainInvalid=true;return false;}
         std::optional<DynamicTail> creature;
         Vec selectedGoal{};
         if(enableAutonomy){
@@ -375,7 +373,7 @@ struct TrackedSwimmer {
                 p0+=fishTrial->momentum();e0+=fishTrial->energy();totalMass+=fishTrial->species.mass;
             }
             PalmWetAdmission palmAdmission(*terrain,sharedFootprint,field,sharedDomain,
-                                            sharedMaskCache,sharedWorldOffset);
+                                            sharedDomain.maskCache(),sharedWorldOffset);
             TrackedPalms forceHands=hands;
             std::array<double,2> palmWet{};
             for(size_t i=0;i<2;++i)if(hands[i]){
