@@ -114,6 +114,11 @@ int main(){
     Vec startContact{box.lo.x-.27-.333,blockCenter.y,blockCenter.z};
     assert(!construction(startContact));
     velocity={6,0,.25};
+    const auto sampled=clipSwimMotion(startContact,startContact+Vec{.6,0,.03},velocity,
+        [&](Vec p){return construction(p);});
+    const double sampledGap=box.lo.x-(sampled.x+.27);
+    assert(sampledGap>.001&&sampledGap<.04);
+    velocity={6,0,.25};
     auto hit=clipSwimMotion(startContact,startContact+Vec{.6,0,.03},velocity,construction);
     const double gap=box.lo.x-(hit.x+.27);
     assert(gap>=-1e-12&&gap<1e-10&&!construction(hit));
@@ -130,7 +135,17 @@ int main(){
     assert(length(velocity)==0);
     // Render geometry can be absent: occupancy is still authoritative.
     assert(built.terrain.empty()&&construction(blockCenter));
-    std::cout<<"PASS swept construction contact; face gap "<<gap<<" m; 1000 repeated resting contacts\n";
+    // The actual TrackedSwimmer::frame consumer, not only the direct query.
+    WaterArea builtWater(built);TrackedSwimmer actual;
+    Vec actualPos{box.lo.x-.27-.02,blockCenter.y,blockCenter.z};
+    assert(builtWater.immersed(actualPos,false)&&!construction(actualPos));
+    actual.frame(builtWater,actualPos,{},hands(-.25),0,true,noFloor,construction);
+    actual.swimmer.rigid.body.velocity={1,0,0};
+    for(int i=1;i<=12;++i)
+        actualPos+=actual.frame(builtWater,actualPos,{},hands(-.25),std::int64_t(i)*1000000000/120,true,noFloor,construction);
+    assert(actual.contacts>0&&!construction(actualPos));
+    assert(std::abs(actualPos.x-(box.lo.x-.27))<1e-10);
+    std::cout<<"PASS swept construction contact; sampled gap "<<sampledGap<<" m; exact gap "<<gap<<" m; 1000 repeated resting contacts; actual tracked frame contact\n";
     // Actual frame path with an obstacle: constrain artificial movement
     // without affecting tracking origin or rotating the headset.
     TrackedSwimmer contact;Vec pos{0,area.surface-1.1,-6};
