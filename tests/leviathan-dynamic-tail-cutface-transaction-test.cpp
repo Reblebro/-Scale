@@ -100,6 +100,7 @@ int main(){
     const scalevr::WetFootprint footprint{
         area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
     const Vec worldOffset{0.,area.surface,0.};
+    assert(std::abs(worldOffset.y)>1e-9);
     constexpr double h=.30,phase=.15;
     const double width=LocalWater::Side*h;
     LocalWater water(h,{(area.MinX+area.MaxX-width)*.5,phase-width,
@@ -292,6 +293,7 @@ int main(){
         }
     }
     assert(blockedCell>=0);
+    assert(geometry.faceMass(0,blockedCell)<water.cellMass*(1.-1e-10));
     blocked[blockedCell]=true;
     const behavior::SharedFaceTailLoads blockedLoads{blocked,&geometry};
     auto blockedFish=originalFish;
@@ -303,6 +305,7 @@ int main(){
     std::cout<<"JOINTS_CUTFACE_TRANSACTION wet_cells="<<geometry.wetCells
         <<" partial_cells="<<geometry.partialCells
         <<" partial_faces="<<geometry.partialFaces
+        <<" world_offset_y_m="<<worldOffset.y
         <<" hinge_sweeps="<<expected.sweeps
         <<" motor_work_J="<<expected.motorWork
         <<" thrust_work_J="<<expected.thrustWork
