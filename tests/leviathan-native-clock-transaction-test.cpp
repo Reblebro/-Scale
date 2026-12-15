@@ -1,0 +1,216 @@
+#include "../src/leviathan-quest-swim.hpp"
+#include "../src/leviathan-swim-terrain.hpp"
+#include <cassert>
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <memory>
+using namespace leviathan;
+using namespace scalevr;
+
+static bool near(double a,double b,double tolerance=1e-8){
+    return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=tolerance;
+}
+static bool nearVec(Vec a,Vec b,double tolerance=1e-8){
+    return finite(a)&&finite(b)&&length(a-b)<=tolerance;
+}
+static bool nearQuat(Quaternion a,Quaternion b,double tolerance=1e-8){
+    return near(a.x,b.x,tolerance)&&near(a.y,b.y,tolerance)&&
+        near(a.z,b.z,tolerance)&&near(a.w,b.w,tolerance);
+}
+static TrackedPalms palmsAt(std::int64_t timeNs){
+    const double z=-.35+.12*double(timeNs)*1e-9;
+    return {TrackedPalm{{-.30,-.10,z},{0,0,1},{-.30,-.10,z}},
+            TrackedPalm{{ .30,-.10,z},{0,0,1},{ .30,-.10,z}}};
+}
+static std::optional<double> noFloor(Vec){return {};}
+
+struct Scenario {
+    LabWorld world{true};
+    std::unique_ptr<WaterArea> area;
+    TrackedSwimmer scene;
+    std::unique_ptr<SwimTerrainContact> contact;
+    Vec center{};
+
+    Scenario(){
+        world.base.fill(-2.);
+        area=std::make_unique<WaterArea>(world);
+        contact=std::make_unique<SwimTerrainContact>(SwimTerrainContact{world});
+        assert(scene.enableSharedTerrainWater(world,*area,true));
+        double best=std::numeric_limits<double>::infinity();
+        bool found=false;
+        for(double z=-9.5;z<=-2.5;z+=.25)for(double x=-3.5;x<=3.5;x+=.25){
+            const auto bed=world.height({x,0,z});
+            if(!bed)continue;
+            const Vec candidate{x,*bed+.82,z};
+            if(!area->immersed(candidate,false)||
+               !canonicalWaterColumn(world,candidate,area->surface)||(*contact)(candidate))continue;
+            const double score=x*x+(z+6.)*(z+6.);
+            if(score<best){best=score;center=candidate;found=true;}
+        }
+        assert(found);
+    }
+
+    void prime(){
+        const auto delta=scene.frame(*area,center,{},palmsAt(0),0,true,
+            noFloor,*contact,&world);
+        assert(delta==Vec{});
+    }
+
+    void runRate(int hz){
+        prime();
+        for(int i=1;i<=hz;++i){
+            const auto time=std::int64_t(i)*1'000'000'000/hz;
+            const auto delta=scene.frame(*area,center,{},palmsAt(time),time,true,
+                noFloor,*contact,&world);
+            assert(finite(delta));
+            center+=delta;
+            assert(!(*contact)(center));
+        }
+        assert(scene.clock.ticks()==120);
+        assert(scene.clock.fractionUnits()==0);
+        assert(scene.sharedDomainTicks==120&&scene.autonomyTicks==120&&scene.ticks==120);
+        assert(scene.dropped==0&&scene.autonomyRejected==0);
+        assert(scene.sharedPalmAdmitted==240);
+        assert(scene.sharedPalmGeometryBlocked==0&&scene.sharedPalmNoImmersion==0&&
+               scene.sharedPalmStencilRejects==0&&scene.sharedPalmInvalidRejects==0&&
+               scene.sharedPalmGeometryChanged==0);
+        assert(scene.sharedSupportRejects==0);
+    }
+};
+
+static bool sameMemory(const behavior::Memory& a,const behavior::Memory& b){
+    return near(a.remainingJoules,b.remainingJoules)&&
+        near(a.desiredYaw,b.desiredYaw)&&near(a.effort,b.effort)&&
+        a.lastTick==b.lastTick&&a.nextDecision==b.nextDecision&&
+        a.turnSide==b.turnSide&&a.mode==b.mode&&a.initialized==b.initialized&&
+        a.decisions==b.decisions&&a.limitedTicks==b.limitedTicks&&
+        a.missingSensors==b.missingSensors;
+}
+static bool sameAnimal(const DynamicTail& a,const DynamicTail& b){
+    return nearVec(a.torso.body.position,b.torso.body.position)&&
+        nearVec(a.torso.body.velocity,b.torso.body.velocity)&&
+        nearVec(a.torso.angularMomentum,b.torso.angularMomentum)&&
+        nearQuat(a.torso.orientation,b.torso.orientation)&&
+        nearVec(a.tail.body.position,b.tail.body.position)&&
+        nearVec(a.tail.body.velocity,b.tail.body.velocity)&&
+        nearVec(a.tail.angularMomentum,b.tail.angularMomentum)&&
+        nearQuat(a.tail.orientation,b.tail.orientation)&&near(a.phase,b.phase);
+}
+static void samePhysical(const TrackedSwimmer& a,const TrackedSwimmer& b){
+    assert(nearVec(a.swimmer.rigid.body.position,b.swimmer.rigid.body.position));
+    assert(nearVec(a.swimmer.rigid.body.velocity,b.swimmer.rigid.body.velocity));
+    assert(nearVec(a.swimmer.rigid.angularMomentum,b.swimmer.rigid.angularMomentum));
+    assert(nearQuat(a.swimmer.rigid.orientation,b.swimmer.rigid.orientation));
+    assert(a.autonomousAnimal&&b.autonomousAnimal&&sameAnimal(*a.autonomousAnimal,*b.autonomousAnimal));
+    assert(sameMemory(a.autonomyMemory,b.autonomyMemory));
+    assert(a.water.velocity.size()==b.water.velocity.size());
+    for(std::size_t i=0;i<a.water.velocity.size();++i)
+        assert(nearVec(a.water.velocity[i],b.water.velocity[i]));
+    assert(a.sharedDomain.excluded()==b.sharedDomain.excluded());
+    assert(a.clock.ticks()==b.clock.ticks());
+    assert(a.clock.discardedTicks()==b.clock.discardedTicks());
+    assert(a.clock.fractionUnits()==b.clock.fractionUnits());
+    assert(a.clock.discardedFractionUnits()==b.clock.discardedFractionUnits());
+    assert(a.sharedDomainTicks==b.sharedDomainTicks&&a.autonomyTicks==b.autonomyTicks&&
+           a.terrainTicks==b.terrainTicks&&a.ticks==b.ticks&&a.dropped==b.dropped);
+    assert(near(a.work,b.work)&&near(a.wetFraction,b.wetFraction));
+    assert(near(a.autonomyActualWork,b.autonomyActualWork));
+    assert(near(a.autonomyReservedWork,b.autonomyReservedWork));
+    assert(near(a.autonomyRefundedWork,b.autonomyRefundedWork));
+    assert(near(a.autonomyMotorWork,b.autonomyMotorWork));
+    assert(near(a.autonomyThrustWork,b.autonomyThrustWork));
+    assert(near(a.autonomyLastBend,b.autonomyLastBend));
+    assert(a.autonomyRouteQueries==b.autonomyRouteQueries&&
+           a.autonomyRouteCells==b.autonomyRouteCells);
+    for(std::size_t i=0;i<2;++i){
+        assert(a.previous[i].has_value()==b.previous[i].has_value());
+        if(a.previous[i]){
+            assert(nearVec(a.previous[i]->offset,b.previous[i]->offset));
+            assert(nearVec(a.previous[i]->normal,b.previous[i]->normal));
+            assert(nearVec(a.previous[i]->trackingPosition,b.previous[i]->trackingPosition));
+        }
+        assert(nearVec(a.pendingSweep[i],b.pendingSweep[i]));
+    }
+    assert(a.lastTime==b.lastTime);
+}
+static void sameScenario(const Scenario& a,const Scenario& b){
+    assert(nearVec(a.center,b.center));
+    samePhysical(a.scene,b.scene);
+}
+
+// The first post-tick collision query injects a bad goal. It runs only after
+// the first tick has committed, so the following tick must reject atomically.
+struct InjectGoalAfterFirstCommit {
+    TrackedSwimmer& scene;
+    SwimTerrainContact& contact;
+    unsigned calls{};
+    bool operator()(Vec center){
+        if(calls++==0)scene.autonomyGoal.x=std::numeric_limits<double>::quiet_NaN();
+        return contact(center);
+    }
+    bool bedClear(const Box& box)const{return contact.bedClear(box);}
+    double sweepAxis(Vec center,int axis,double distance)const{
+        return contact.sweepAxis(center,axis,distance);
+    }
+};
+
+static void cadenceReplay(){
+    Scenario at72,at90,at120;
+    at72.runRate(72);at90.runRate(90);at120.runRate(120);
+    sameScenario(at72,at90);sameScenario(at72,at120);
+    std::cout<<"NATIVE_CADENCE ticks=120 rates=72,90,120 exact_physics_state=1\n";
+}
+
+static void partialBatchRollback(){
+    Scenario rejected,reference;
+    rejected.prime();reference.prime();
+
+    InjectGoalAfterFirstCommit inject{rejected.scene,*rejected.contact};
+    const auto delta=rejected.scene.frame(*rejected.area,rejected.center,{},palmsAt(25'000'000),
+        25'000'000,true,noFloor,inject,&rejected.world);
+    assert(finite(delta));rejected.center+=delta;
+    assert(inject.calls==1);
+    assert(rejected.scene.clock.ticks()==1&&rejected.scene.sharedDomainTicks==1&&
+           rejected.scene.autonomyTicks==1&&rejected.scene.ticks==1);
+    assert(rejected.scene.clock.discardedTicks()==2&&rejected.scene.clock.fractionUnits()==0);
+    assert(rejected.scene.dropped==1&&rejected.scene.autonomyRejected==1);
+
+    // A clean one-tick reference plus the same discarded two-tick interval
+    // must match the accepted prefix of the rejected three-tick frame.
+    const auto referenceDelta=reference.scene.frame(*reference.area,reference.center,{},palmsAt(8'333'334),
+        8'333'334,true,noFloor,*reference.contact,&reference.world);
+    assert(finite(referenceDelta));reference.center+=referenceDelta;
+    reference.scene.clock.discardElapsed(16'666'666);
+    reference.scene.pendingSweep={};
+    reference.scene.previous=palmsAt(25'000'000);
+    reference.scene.lastTime=25'000'000;
+    reference.scene.dropped=1;
+    rejected.scene.autonomyGoal=reference.scene.autonomyGoal;
+    sameScenario(rejected,reference);
+
+    const auto recoveryTime=33'333'334;
+    const auto recovered=rejected.scene.frame(*rejected.area,rejected.center,{},palmsAt(recoveryTime),
+        recoveryTime,true,noFloor,*rejected.contact,&rejected.world);
+    const auto expected=reference.scene.frame(*reference.area,reference.center,{},palmsAt(recoveryTime),
+        recoveryTime,true,noFloor,*reference.contact,&reference.world);
+    assert(finite(recovered)&&finite(expected));
+    rejected.center+=recovered;reference.center+=expected;
+    sameScenario(rejected,reference);
+    assert(rejected.scene.clock.ticks()==2&&rejected.scene.clock.discardedTicks()==2);
+    assert(rejected.scene.sharedDomainTicks==2&&rejected.scene.autonomyTicks==2);
+    assert(rejected.scene.dropped==1);
+    std::cout<<"NATIVE_PARTIAL_BATCH accepted=2 rejected=1 discarded=2 recovery=exact\n";
+}
+
+int main(){
+    try{
+        std::cout<<std::setprecision(12);
+        cadenceReplay();
+        partialBatchRollback();
+        std::cout<<"PASS native Quest clock cadence, accepted-prefix rollback and recovery\n";
+    }catch(const std::exception& e){
+        std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;
+    }
+}
