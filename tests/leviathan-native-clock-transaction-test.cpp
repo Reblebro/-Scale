@@ -310,7 +310,7 @@ static void focusLossDiscardsInterval(){
     assert(a==Vec{}&&b==Vec{});
     sameScenario(interrupted,reference,"focus reacquire baseline");
 
-    const auto resumedAt=76'666'667;
+    const auto resumedAt=76'666'668;
     const auto resumedA=interrupted.scene.frame(*interrupted.area,interrupted.center,{},palmsAt(resumedAt),
         resumedAt,true,noFloor,*interrupted.contact,&interrupted.world);
     const auto resumedB=reference.scene.frame(*reference.area,reference.center,{},palmsAt(resumedAt),
