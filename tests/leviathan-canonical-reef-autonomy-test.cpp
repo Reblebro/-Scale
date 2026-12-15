@@ -53,6 +53,11 @@ static Replay run(unsigned hz){
     const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
     check(scene.clock.ticks()==120&&state.acceptedTicks==120&&state.rejectedTicks==0,"wrong accepted tick count");
     check(state.memory.initialized&&state.memory.lastTick==119&&state.memory.decisions>0,"behavior memory not committed");
+    std::cout<<"W04_AUTONOMY_DIAG hz="<<hz<<" mode="<<int(state.lastRequest.mode)
+        <<" effort="<<state.lastRequest.command.effort<<" reserved="<<state.lastRequest.reservedWork
+        <<" missing_sensors="<<state.memory.missingSensors<<" deferred="<<state.deferredTurns
+        <<" last_work="<<scene.last.work<<" actual_work="<<state.actualWork
+        <<" route="<<best<<" yaw="<<dynamicCourseYaw(scene.animal)<<"\\n";
     check(scene.totalWork>0.&&state.actualWork>0.&&state.reservedWork>=state.actualWork-1e-8,
         "autonomous straight cruise did not produce bounded work");
     check(scene.maxMomentumResidual<1e-8&&std::isfinite(scene.pressureLoss),"canonical field accounting");
