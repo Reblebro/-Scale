@@ -4,6 +4,7 @@
 #include "leviathan-piloted-sub.hpp"
 #include "leviathan-flow.hpp"
 #include "leviathan-rotating-plane.hpp"
+#include "leviathan-canonical-hull.hpp"
 
 namespace leviathan {
 // Bounded renderer-independent integration runway. All three actors use
@@ -21,9 +22,17 @@ struct LivingWaterHullContact {
     StaticPlane plane;
     RotatingPlaneOptions options{};
 };
+// Optional canonical terrain mode. Caller owns a stable world snapshot for
+// the entire advance and its lifetime; no concurrent terrain mutation.
+// This certifies hull mechanics only, not water masking or other actors.
+struct LivingWaterTerrainContact {
+    const scalevr::LabWorld* world{};
+    RotatingPlaneOptions options{};
+};
 struct LivingWaterReport {
     double humanWork{},animalWork{},pilotWork{},divergence{};
     RotatingPlaneReport hullContact{};
+    CanonicalHullReport terrainContact{};
 };
 // Integrated actuator work is counted once per accepted physics tick, not
 // once per presentation frame. It is not a closed-system energy ledger.
@@ -47,6 +56,7 @@ public:
     LivingWaterReport last{};
     LivingWaterLedger ledger{};
     std::optional<LivingWaterHullContact> hullContact;
+    std::optional<LivingWaterTerrainContact> terrainContact;
     LivingWaterReject lastReject=LivingWaterReject::None;
     unsigned rejected{};
     explicit LivingWaterScene(const WaterArea& a):area(a){
@@ -76,7 +86,13 @@ private:
         PilotReport pilot;
         if(!tail.advanced)return LivingWaterReject::Animal;
         if(!s.applyForces(w,input.pilot,pilot,Step))return LivingWaterReject::Hull;
-        if(hullContact){
+        if(terrainContact){
+            if(hullContact||!terrainContact->world)return LivingWaterReject::HullContact;
+            report.terrainContact=advanceCanonicalHull(s.rigid,s.halfExtent,*terrainContact->world,
+                area.surface,Step,terrainContact->options);
+            if(report.terrainContact.status!=CanonicalHullStatus::Accepted)return LivingWaterReject::HullContact;
+            report.hullContact=report.terrainContact.motion;
+        }else if(hullContact){
             report.hullContact=advanceRotatingBoxPlane(s.rigid,s.halfExtent,hullContact->plane,
                 Step,hullContact->options);
             if(report.hullContact.status!=RotatingPlaneStatus::Accepted||
