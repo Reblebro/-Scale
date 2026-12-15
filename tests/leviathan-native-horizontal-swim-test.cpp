@@ -101,6 +101,11 @@ int main(){
     }
     const Vec actualTravel=actual.swimmer.rigid.body.position-start;
     const Vec controlTravel=control.swimmer.rigid.body.position-start;
+    double volumeWeight=0.,buoyancyCenter=0.;
+    for(const auto section:HumanVolume){volumeWeight+=section.fraction;buoyancyCenter+=section.y*section.fraction;}
+    buoyancyCenter/=volumeWeight;
+    const double passiveRightingTorque=std::abs(buoyancyCenter)*actual.swimmer.rigid.body.mass*Gravity;
+    assert(std::abs(buoyancyCenter-.0496)<1e-12);
     assert(ticks==120&&actual.sharedDomainTicks==120&&control.sharedDomainTicks==120);
     assert(firstUnsupportedTick>60&&actual.sharedUnsupportedBodySamples>0);
     assert(actual.sharedUnsupportedPalmSamples==0);
@@ -126,6 +131,8 @@ int main(){
         <<" control_orientation="<<control.swimmer.rigid.orientation.x<<","
         <<control.swimmer.rigid.orientation.y<<","<<control.swimmer.rigid.orientation.z
         <<","<<control.swimmer.rigid.orientation.w
+        <<" buoyancy_center_m="<<buoyancyCenter
+        <<" passive_righting_torque_Nm="<<passiveRightingTorque
         <<" actual_z_m="<<actualTravel.z<<" control_z_m="<<controlTravel.z
         <<" supported_z_at60_m="<<supportedTravelAt60
         <<" control_z_at60_m="<<controlTravelAt60
