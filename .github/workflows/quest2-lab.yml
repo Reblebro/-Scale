@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12]
+    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, physics/w12-native-masked-swim]
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,12 +37,14 @@ jobs:
       - name: Combined native terrain and water admission
         run: |
           set -euo pipefail
-          for t in leviathan-native-wet-test leviathan-native-swim-bed-test leviathan-native-combined-test; do
+          for t in leviathan-native-wet-test leviathan-native-swim-bed-test leviathan-native-combined-test leviathan-native-masked-swim-test; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t
             /tmp/$t
           done
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-native-combined-test.cpp -o /tmp/native-combined-san
           /tmp/native-combined-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-native-masked-swim-test.cpp -o /tmp/native-masked-swim-san
+          /tmp/native-masked-swim-san
   apk:
     needs: [stereo, physics, fleet, desktop]
     runs-on: ubuntu-24.04
