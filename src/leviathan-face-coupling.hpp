@@ -18,6 +18,14 @@ struct FaceCoupling {
     static std::optional<Sample> sample(const LocalWater& w,Vec at,const FaceMask& solid=Clear){
         return sampleFaces(w,solid,at);
     }
+    template<class MassModel>
+    static std::optional<Sample> sample(const LocalWater& w,Vec at,const FaceMask& solid,
+                                        const MassModel& masses){
+        if(!masses.matchesField(w))return {};
+        auto s=sampleFaces(w,solid,at);if(!s)return {};
+        const auto inverse=masses.inverseMass(*s);if(!inverse)return {};
+        s->inverseMass=*inverse;return s;
+    }
     static double inverseAlong(const Sample& s,Vec unitDirection){
         return dot(s.inverseMass,{unitDirection.x*unitDirection.x,
             unitDirection.y*unitDirection.y,unitDirection.z*unitDirection.z});
@@ -37,29 +45,28 @@ struct FaceCoupling {
                     }
         return L;
     }
-    // Delegate force and reaction to W10. Snapshot only the touched scalar
-    // entries and the body; if the observed finite-precision work fails
-    // the accounting gate, restore both. No full-field copy per impulse.
-    static Report point(RigidSwimBody& body,LocalWater& w,Vec offset,Vec direction,
-                        double requested,double budget,const FaceMask& solid=Clear){
+    // One transactional accounting path for both uniform and cut-face mass.
+    template<class MassModel>
+    static Report pointWithMass(RigidSwimBody& body,LocalWater& w,Vec offset,Vec direction,
+            double requested,double budget,const FaceMask& solid,const MassModel& masses){
         if(!body.valid()||!finite(offset)||!finite(direction)||
            !std::isfinite(requested)||requested<0||!std::isfinite(budget)||budget<0)return {};
-        const auto s=sample(w,body.body.position+offset,solid);if(!s)return {};
+        const auto s=sample(w,body.body.position+offset,solid,masses);if(!s)return {};
         const auto previous=body;
         std::array<std::array<double,8>,3> old{};
         for(int a=0;a<3;++a)for(int k=0;k<8;++k)
             if(s->weight[a][k]!=0)old[a][k]=w.velocity[s->id[a][k]][a];
-        const auto exchange=facePointImpulse(body,w,solid,offset,direction,requested,budget);
-        if(!exchange.accepted)return {}; // primitive itself is transactional
-        // Stable energy increments rather than subtracting large totals.
+        const auto exchange=facePointImpulseWithMass(body,w,solid,offset,direction,requested,budget,masses);
+        if(!exchange.accepted)return {};
         const Vec dv=body.body.velocity-previous.body.velocity;
         const Vec dL=body.angularMomentum-previous.angularMomentum;
         double measured=previous.body.mass*dot(dv,previous.body.velocity+dv*.5)
             +dot(dL,previous.omega()+previous.inverseInertia(dL)*.5);
         for(int a=0;a<3;++a)for(int k=0;k<8;++k){
             if(s->weight[a][k]==0)continue;
-            const double v=old[a][k],change=w.velocity[s->id[a][k]][a]-v;
-            measured+=w.cellMass*change*(v+.5*change);
+            const int id=s->id[a][k];
+            const double v=old[a][k],change=w.velocity[id][a]-v;
+            measured+=masses.faceMass(a,id)*change*(v+.5*change);
         }
         const double residual=measured-exchange.kineticChange;
         const double tolerance=1e-10*std::max({1.,budget,std::abs(exchange.kineticChange)});
@@ -70,6 +77,15 @@ struct FaceCoupling {
             body=previous;return {};
         }
         return {true,exchange.impulse,std::max(0.,measured),std::max(0.,-measured),residual};
+    }
+    static Report point(RigidSwimBody& body,LocalWater& w,Vec offset,Vec direction,
+                        double requested,double budget,const FaceMask& solid=Clear){
+        return pointWithMass(body,w,offset,direction,requested,budget,solid,UniformFaceMass{w.cellMass});
+    }
+    template<class MassModel>
+    static Report point(RigidSwimBody& body,LocalWater& w,Vec offset,Vec direction,
+                        double requested,double budget,const FaceMask& solid,const MassModel& masses){
+        return pointWithMass(body,w,offset,direction,requested,budget,solid,masses);
     }
 };
 }

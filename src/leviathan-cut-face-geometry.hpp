@@ -22,7 +22,6 @@ struct CutFaceGeometry {
     static constexpr int N=LocalWater::Count;
     using Component=std::array<double,N>;
     std::array<Component,3> dualVolume{},dualMass{},apertureArea{},apertureFraction{};
-    std::array<Component,3> geometricArea{};
     std::array<std::array<bool,N>,3> lateralBoundary{};
     std::array<double,N> cellVolume{};
     Vec fieldOrigin{},waterToWorld{};
@@ -39,6 +38,13 @@ struct CutFaceGeometry {
             wet.minX==footprint.minX&&wet.maxX==footprint.maxX&&
             wet.minZ==footprint.minZ&&wet.maxZ==footprint.maxZ&&wet.surface==footprint.surface&&
             world.loadGeneration==loadGeneration&&world.pageGeneration==pageGeneration;
+    }
+    bool matchesField(const LocalWater& water)const{
+        return valid&&water.validMetadata()&&water.origin==fieldOrigin&&
+            water.cellSize==cellSize&&water.density==density;
+    }
+    double faceMass(int axis,int i)const{
+        return axis>=0&&axis<3&&i>=0&&i<N?dualMass[axis][i]:0.;
     }
     bool faceOpen(int axis,int i)const{
         return valid&&axis>=0&&axis<3&&i>=0&&i<N&&
