@@ -31,6 +31,11 @@ private:
     bool ready_{};
     TerrainWaterMask admitted_{};
     scalevr::WetFootprint footprint_{};
+    // World mutation epochs let a fixed domain avoid rebuilding its full
+    // terrain mask every 120Hz tick. Any authoritative edit/load forces a
+    // fresh mask comparison before the next field commit.
+    mutable std::uint64_t saveGeneration_{},loadGeneration_{};
+    LocalWater geometryWaterSnapshot_{};
     SolidWater pressure_;
     static bool shell(int i){
         const int x=i%S,y=i/S%S,z=i/(S*S);
@@ -46,6 +51,15 @@ public:
     const Mask& excluded()const{return admitted_.solid;}
     MaskedTransport::Account account(const LocalWater& w)const{
         return MaskedTransport::account(w,admitted_.solid,{});
+    }
+    // Authoritative world generations invalidate the fixed mask. Unchanged
+    // epochs avoid a full 27^3 terrain reclassification on every 120Hz tick.
+    bool geometryCurrent(const scalevr::LabWorld& world)const{
+        if(!ready_)return false;
+        if(world.saveGeneration==saveGeneration_&&world.loadGeneration==loadGeneration_)return true;
+        const auto mask=terrainWaterMask(world,footprint_,geometryWaterSnapshot_,admitted_.waterToWorld);
+        if(!mask||!terrainMaskUnchanged(admitted_,*mask))return false;
+        saveGeneration_=world.saveGeneration;loadGeneration_=world.loadGeneration;return true;
     }
     // Do not silently initialize an already populated field or overwrite an
     // accepted domain. W02 supplies separate counts; W03 owns admission.
@@ -77,7 +91,8 @@ public:
            !pressure.setStationaryMask(mask->solid)){
             out.status=Status::NoWetSupport;return out;
         }
-        admitted_=*mask;footprint_=footprint;pressure_=pressure;ready_=true;
+        admitted_=*mask;footprint_=footprint;pressure_=pressure;
+        geometryWaterSnapshot_=water;saveGeneration_=world.saveGeneration;loadGeneration_=world.loadGeneration;ready_=true;
         out.status=Status::Accepted;return out;
     }
     // The caller must keep body/clock/region state on the same outer trial.
@@ -89,8 +104,7 @@ public:
         if(!ready_||!WaterFlow::valid(water)||!std::isfinite(dt)||dt<=0||dt>Step||
            !std::isfinite(nu)||nu<0||pressureLimit<1||pressureLimit>256||graphLimit<1||
            graphLimit>256||!std::isfinite(tolerance)||tolerance<=0)return out;
-        const auto mask=terrainWaterMask(world,footprint_,water,admitted_.waterToWorld);
-        if(!mask||!terrainMaskUnchanged(admitted_,*mask)){out.status=Status::GeometryChanged;return out;}
+        if(!geometryCurrent(world)){out.status=Status::GeometryChanged;return out;}
         if(!zeroConstrained(water)){out.status=Status::Boundary;return out;}
         auto w=water;
         const auto step=advanceStationaryWater(pressure_,w,dt,nu,pressureLimit,graphLimit,16,tolerance);

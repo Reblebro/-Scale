@@ -1,0 +1,7 @@
+# W07 native shared terrain-water proof
+
+Base: d68089c2dd5f1ab209c29e96968c6f7acc873a7b (Dipper Lab12 candidate). The Quest tracked swimmer currently owns a separate 1.5m periodic patch; this test probes a 27^3 field aligned to the actual 8m x 8m seeded Quest pool. Only fully submerged whole cells admitted by W03's canonical terrain mask receive face DOFs. W07 FaceCoupling supplies equal/opposite tracked-body impulse. W10 stationary pressure and masked transport advances the same field at 120Hz. Terrain is fixed for this first reference; any edit changing occupancy rejects without remap or state loss. This is an integration witness, not cut-cell/free-surface physics or device performance certification.
+
+## Swept palm admission and runtime
+
+The native tracked swimmer now uses W11's swept palm admission. Both controller samples remain available to tracking and arm fitting; only force application is filtered. Each accepted tick checks the full start-to-end palm AABB against actual bed/construction geometry, exact endpoint wet volume, and every possible W07 staggered face interpolation node. W07 caches canonical mask validity against authoritative save/load epochs, so this preflight does not reclassify the 27^3 terrain mask every frame. PR200's stationary pressure topology optimization is inherited exactly. The Quest ARM64 build asserts the shared-water initialization log is packaged. Partial cut-cell volume is measured for admission only; W10 pressure/transport still uses whole admitted cells and the rigid outer shell.
