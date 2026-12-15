@@ -347,13 +347,35 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
     }
     if(fullyOccluded){out.valid=true;return out;}
     for(int z=z0;z<=z1;++z)for(int x=x0;x<=x1;++x){
+        const int n=world.blocks[z*GridSide+x];if(n<0||n>MaxStack)return {};
+        const Box block=n?world.blockBox(x,z):Box{};
         const auto roof=world.roof(x,z);if(!roofValid(roof))return {};
         const double a=std::max(lx,roof.x0),b=std::min(hx,roof.x0+1);
         const double c=std::max(lz,roof.z0),d=std::min(hz,roof.z0+1);
         if(hy>ly&&!fullyOccluded){
-            const auto wetVolume=roofVolume(roof,a,b,c,d,ly,hy,includeVolumeMoment);
-            out.volume+=wetVolume.volume;
-            if(includeVolumeMoment)out.volumeMoment+=wetVolume.firstMoment;
+            const auto addVolume=[&](double xa,double xb,double za,double zb,double lower){
+                if(xb<=xa||zb<=za||hy<=lower)return;
+                const auto part=roofVolume(roof,xa,xb,za,zb,lower,hy,includeVolumeMoment);
+                out.volume+=part.volume;
+                if(includeVolumeMoment)out.volumeMoment+=part.firstMoment;
+            };
+            if(!n)addVolume(a,b,c,d,ly);
+            else{
+                const double bx0=std::max(a,block.lo.x),bx1=std::min(b,block.hi.x);
+                const double bz0=std::max(c,block.lo.z),bz1=std::min(d,block.hi.z);
+                if(bx1<=bx0||bz1<=bz0)addVolume(a,b,c,d,ly);
+                else{
+                    // Integrate the complement of the block footprint at the
+                    // original lower plane, then integrate only above the
+                    // block top inside the footprint. No large-volume
+                    // subtraction is used, so thin positive remainders survive.
+                    addVolume(a,bx0,c,d,ly);
+                    addVolume(bx1,b,c,d,ly);
+                    addVolume(bx0,bx1,c,bz0,ly);
+                    addVolume(bx0,bx1,bz1,d,ly);
+                    addVolume(bx0,bx1,bz0,bz1,std::max(ly,block.hi.y));
+                }
+            }
         }
         if(ownsFreeSurface){
             const auto surface=roofSurface(roof,a,b,c,d,wet.surface);
@@ -371,20 +393,8 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
                 }else out.face[2+side]+=roofArea(roof,a,b,c,d,y);
             }
         }
-        const int n=world.blocks[z*GridSide+x];if(n<0||n>MaxStack)return {};
         if(n){
-            const auto box=world.blockBox(x,z);
-            const double area=overlap(a,b,box.lo.x,box.hi.x)*overlap(c,d,box.lo.z,box.hi.z);
-            if(!fullyOccluded){
-                const double removed=area*overlap(ly,hy,box.lo.y,box.hi.y);
-                out.volume-=removed;
-                if(includeVolumeMoment&&removed>0.){
-                    const double bx0=std::max(a,box.lo.x),bx1=std::min(b,box.hi.x);
-                    const double bz0=std::max(c,box.lo.z),bz1=std::min(d,box.hi.z);
-                    const double by0=std::max(ly,box.lo.y),by1=std::min(hy,box.hi.y);
-                    out.volumeMoment+=Vec{(bx0+bx1)*.5,(by0+by1)*.5,(bz0+bz1)*.5}*(-removed);
-                }
-            }
+            const double area=overlap(a,b,block.lo.x,block.hi.x)*overlap(c,d,block.lo.z,block.hi.z);
             if(ownsFreeSurface&&area>0.&&waterlineOccludesBlock(wet.surface,box.lo.y,box.hi.y)){
                 const auto blocked=roofSurface(roof,std::max(a,box.lo.x),std::min(b,box.hi.x),
                     std::max(c,box.lo.z),std::min(d,box.hi.z),wet.surface);
