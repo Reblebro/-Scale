@@ -108,6 +108,15 @@ static Vec totalAngularMomentum(const DynamicTail& fish,const LocalWater& water,
     return fish.angularMomentum()+cutAngularMomentum(
         water,geometry,audit,minOpenDualVolume,maxCentroidOffset);
 }
+static Vec hydrostaticExternalAngularImpulse(const DynamicTail& fish,
+        const LocalWater& water,double dt){
+    auto torque=[&](const RigidSwimBody& body){
+        const double impulseY=Gravity*(water.density*body.body.volume*
+            body.body.submerged()-body.body.mass)*dt;
+        return cross(body.body.position,Vec{0.,impulseY,0.});
+    };
+    return torque(fish.torso)+torque(fish.tail);
+}
 
 // Fault-injection wrapper only. All actual impulses still go through the
 // production SharedFaceTailLoads and FaceCoupling implementation.
@@ -219,6 +228,10 @@ int main(){
     const double momentumError=length(p1-p0);
     const Vec angularResidual=l1-l0;
     const double angularError=length(angularResidual);
+    const Vec hydrostaticExternalTorque=hydrostaticExternalAngularImpulse(
+        originalFish,originalWater,Step);
+    const Vec couplingAngularResidual=angularResidual-hydrostaticExternalTorque;
+    const double couplingAngularError=length(couplingAngularResidual);
     const double energyExcess=e1-e0-allowedWork;
     assert(momentumError<1e-8);
     assert(std::isfinite(angularError)); // Exact dual-volume first moment.
@@ -430,6 +443,13 @@ int main(){
         <<" cut_dual_angular_dx_Nms="<<angularResidual.x
         <<" cut_dual_angular_dy_Nms="<<angularResidual.y
         <<" cut_dual_angular_dz_Nms="<<angularResidual.z
+        <<" hydrostatic_external_torque_x_Nms="<<hydrostaticExternalTorque.x
+        <<" hydrostatic_external_torque_y_Nms="<<hydrostaticExternalTorque.y
+        <<" hydrostatic_external_torque_z_Nms="<<hydrostaticExternalTorque.z
+        <<" coupling_angular_residual_Nms="<<couplingAngularError
+        <<" coupling_angular_dx_Nms="<<couplingAngularResidual.x
+        <<" coupling_angular_dy_Nms="<<couplingAngularResidual.y
+        <<" coupling_angular_dz_Nms="<<couplingAngularResidual.z
         <<" min_open_dual_volume_m3="<<minOpenDualVolume
         <<" max_dual_centroid_offset_m="<<maxCentroidOffset
         <<" energy_excess_J="<<energyExcess
