@@ -1,0 +1,35 @@
+name: Leviathan W7 canonical terrain wet domain
+on:
+  push:
+    branches: [leviathan/w7-canonical-wet-domain]
+permissions:
+  contents: read
+jobs:
+  domain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exact W03 and W10 dependency headers
+        run: |
+          git show 2df9fa50c01646d40330eff5a812e38096d79a0c:src/leviathan-terrain-water-mask.hpp > src/leviathan-terrain-water-mask.hpp
+          git show ee8f43e46a0caae57238b4d3161e9c716f992cca:src/leviathan-solid-water.hpp > src/leviathan-solid-water.hpp
+          git show ee8f43e46a0caae57238b4d3161e9c716f992cca:src/leviathan-stationary-water.hpp > src/leviathan-stationary-water.hpp
+      - name: Native canonical terrain and moving animal
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-canonical-wet-domain-test.cpp -o /tmp/wet-domain
+          /usr/bin/time -f 'whole_process_peak_rss_kib=%M elapsed_s=%e' /tmp/wet-domain
+      - name: Existing static and dynamic pressure regressions
+        run: |
+          set -euo pipefail
+          for test in leviathan-masked-transport leviathan-moving-mask leviathan-pressure-topology vr-water-cells leviathan-living-water; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Itests/fixtures "tests/$test-test.cpp" -o "/tmp/$test"
+            "/tmp/$test"
+          done
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-canonical-wet-domain-test.cpp -o /tmp/wet-domain-san
+          /tmp/wet-domain-san
