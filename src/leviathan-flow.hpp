@@ -86,6 +86,10 @@ struct WaterFlow {
                 outgoing+=std::max(0.,old[i][a])+std::max(0.,-old[neighbor(i,a,-1)][a]);
             if(outgoing*ratio>.8)return false;
         }
+        // Equal flux enters and leaves every cell in a periodic, uniform
+        // current. Do not subtract and add rounded copies of that flux:
+        // doing so can perturb a state that physically should be unchanged.
+        if(std::all_of(old.begin(),old.end(),[&](Vec v){return v==old.front();}))return true;
         auto next=old;
         for(int i=0;i<N;++i)for(int a=0;a<3;++a){
             int j=neighbor(i,a,1);
