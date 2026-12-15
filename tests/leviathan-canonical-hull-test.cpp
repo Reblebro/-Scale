@@ -134,5 +134,35 @@ int main(){
     assert(seeded.encode()==canonical&&seeded.terrain.empty());
     std::cout<<"SEEDED hull ticks="<<ticks<<" placement_band_m="<<best<<" travel_m="<<distance
         <<" actuator_work_J="<<seededRun.ledger.pilotWork<<std::endl;
+    // One analytic inclined canonical roof spanning every swept cell.
+    // Its exact normal must create horizontal as well as vertical anchor
+    // reaction; no flat-plane shortcut is permitted.
+    scalevr::LabWorld slope(true);
+    for(int z=0;z<scalevr::GridStride;++z)for(int x=0;x<scalevr::GridStride;++x)
+        slope.base[z*scalevr::GridStride+x]=-2.+.08*(x-scalevr::TerrainRadius)+
+            .04*(z-scalevr::TerrainRadius);
+    WaterArea slopeArea(slope);LivingWaterScene slopeScene(slopeArea);
+    const Vec half=slopeScene.hull.halfExtent;
+    const double zc=-6.,xc=0.;
+    double highest=-std::numeric_limits<double>::infinity();
+    for(double z:{zc-half.z,zc+half.z})for(double x:{xc-half.x,xc+half.x}){
+        auto y=slope.height({x,0,z});assert(y);highest=std::max(highest,*y);
+    }
+    slopeScene.hull.rigid.body.position=slopeArea.local({xc,highest+half.y+.001,zc});
+    slopeScene.hull.rigid.body.velocity={.55,-1.,.2};
+    slopeScene.terrainContact=LivingWaterTerrainContact{&slope,{.35,0.,512,64}};
+    auto slopeTick=slopeScene.advance(8333334ns,controls);
+    assert(!slopeTick.rejected&&slopeTick.stepped==1);
+    assert(slopeScene.last.terrainContact.status==CanonicalHullStatus::Accepted);
+    assert(slopeScene.ledger.contactImpulses>0&&slopeScene.ledger.contactEnergyChange<=0.);
+    assert(slopeScene.ledger.anchorImpulse.y>0.&&
+        std::hypot(slopeScene.ledger.anchorImpulse.x,slopeScene.ledger.anchorImpulse.z)>1.);
+    assert(slopeScene.last.terrainContact.verifiedContactPoints>0&&
+        slopeScene.last.terrainContact.certifiedCells>4);
+    assert(slopeScene.ledger.peakHullPenetration<=slopeScene.last.hullContact.skin*.25);
+    std::cout<<"SLOPE cells="<<slopeScene.last.terrainContact.certifiedCells
+        <<" impulses="<<slopeScene.ledger.contactImpulses<<" anchor_Ns=("
+        <<slopeScene.ledger.anchorImpulse.x<<","<<slopeScene.ledger.anchorImpulse.y<<","
+        <<slopeScene.ledger.anchorImpulse.z<<")"<<std::endl;
     std::cout<<"PASS shared canonical multi-cell hull contact, actual edit rejection/retry, pressure rollback and seeded overlap refusal\n";
 }
