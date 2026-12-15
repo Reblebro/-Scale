@@ -1,0 +1,32 @@
+name: Leviathan W06 native human face support
+on:
+  push:
+    branches: [leviathan/w6-native-body-face-support-w7]
+permissions:
+  contents: read
+jobs:
+  body-support:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Seeded native field support and fail-open witness
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-human-support-test.cpp -o /tmp/w6-body-support
+          /usr/bin/time -v /tmp/w6-body-support 2>&1 | tee w6-body-support.txt
+      - name: Existing shared native water regression
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-shared-water-test.cpp -o /tmp/w7-native-water
+          /tmp/w7-native-water
+      - name: Address, undefined behavior and float-cast sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer tests/leviathan-native-human-support-test.cpp -o /tmp/w6-body-support-san
+          /tmp/w6-body-support-san
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: W06-native-body-face-support
+          path: w6-body-support.txt
