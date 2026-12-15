@@ -22,7 +22,8 @@ static CanonicalReef replay(const scalevr::LabWorld& world,int hz){
     assert(s->clock.ticks()==60&&s->totalWork>0&&length(s->anchorReaction)>0);
     assert(s->mask.geometryBlocked>0&&s->mask.fluid>0&&s->maxMomentumResidual<1e-8);
     assert(length(s->animal.center()-start)>1e-4);
-    assert(length(s->animal.momentum()+s->water.momentum()-p0)<1e-8);
+    // The sealed boundary is anchored to terrain, so account for its measured reaction.
+    assert(length(s->animal.momentum()+MaskedTransport::account(s->water,s->mask.solid,{}).momentum+s->anchorReaction-p0)<1e-8);
     assert(s->geometryCurrent(world));
     return *s;
 }
