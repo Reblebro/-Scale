@@ -64,7 +64,7 @@ inline bool bounded(Bounds r,const World& w){
         r.lo.y>=1 && r.hi.y<=w.heightLimit();
 }
 // Caller supplies collision/occupancy readiness for the *whole* region,
-// including a one-cell halo. Every component touching the region edge or
+// (not just terrain/render column readiness). Every component touching the region edge or
 // unknown/mixed solid contact is deferred unless already anchored.
 // Only explicit, independently verified static full-cube anchors carry load.
 // This is a connectivity/weight approximation, not a stress or soil solver.
@@ -72,8 +72,11 @@ template<class Ready>
 Analysis inspect(const World& w,Bounds r,const std::set<Cell>& anchors,Ready&& ready){
     Analysis result;result.revision=w.revision();
     if(!bounded(r,w) || anchors.size()>MaxCells)return result;
-    for(int z=r.lo.z;z<r.hi.z;++z)for(int x=r.lo.x;x<r.hi.x;++x)
-        if(!ready(Cell{x,r.lo.y,z}))return result;
+    // Physics residency can vary vertically even when a terrain column
+    // is loaded. Preflight every cell before sampling any occupancy.
+    // At most MaxCells calls; column-only providers may cache their lookup.
+    for(int z=r.lo.z;z<r.hi.z;++z)for(int y=r.lo.y;y<r.hi.y;++y)for(int x=r.lo.x;x<r.hi.x;++x)
+        if(!ready(Cell{x,y,z}))return result;
     std::map<Cell,int> nodes;
     for(int z=r.lo.z;z<r.hi.z;++z)for(int y=r.lo.y;y<r.hi.y;++y)for(int x=r.lo.x;x<r.hi.x;++x){
         const Cell p{x,y,z};const auto s=w.sample(0,p);
