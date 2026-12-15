@@ -58,7 +58,7 @@ struct Replay {
 static Replay run(unsigned hz){
     LabWorld world(true);auto created=createReefWithLargerPatch(world);if(!created)created=CanonicalReef::create(world);check(bool(created),"canonical reef creation");
     auto scene=std::move(*created);
-    CanonicalReefRouteSensor sensor{world,scene.footprint,scene.water,scene.domain.excluded(),scene.animal,scene.worldOffset()};
+    DynamicWetRouteSensor sensor{world,scene.footprint,scene.water,scene.domain.excluded(),scene.animal,scene.worldOffset()};
     const std::array<Vec,16> dirs{{
         {0,0,-1},{.383,0,-.924},{.707,0,-.707},{.924,0,-.383},
         {1,0,0},{.924,0,.383},{.707,0,.707},{.383,0,.924},
