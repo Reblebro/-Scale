@@ -140,6 +140,16 @@ static void diagnoseFirstDualHalf(const LabWorld& world,const WetFootprint& wet,
                     const auto rightVolume=scalevr::measureWetBox(world,wet,{rightLo,hi},false,false,false,false);
                     const auto rightNoVolumeMoment=scalevr::measureWetBox(world,wet,{rightLo,hi},true,false,false,true);
                     const auto rightNoFaceMoment=scalevr::measureWetBox(world,wet,{rightLo,hi},true,true,false,false);
+                    const int tileX=int(std::floor(std::max(rightLo.x,wet.minX)))+TerrainRadius;
+                    const int tileZ=int(std::floor(std::max(rightLo.z,wet.minZ)))+TerrainRadius;
+                    const auto roof=world.roof(tileX,tileZ);
+                    const double rx0=std::max(rightLo.x,roof.x0),rx1=std::min(hi.x,roof.x0+1.);
+                    const double rz0=std::max(rightLo.z,roof.z0),rz1=std::min(hi.z,roof.z0+1.);
+                    const auto roofMeasure=scalevr::wetmeasure::roofVolume(
+                        roof,rx0,rx1,rz0,rz1,rightLo.y,hi.y,true);
+                    const Vec roofCentroid=roofMeasure.volume>0.?
+                        roofMeasure.firstMoment*(1./roofMeasure.volume):Vec{};
+                    const int blockCount=world.blocks[tileZ*GridSide+tileX];
                     std::cout<<"LEDGER_FIRST_INVALID_DUAL_HALF axis="<<a<<" id="<<id
                         <<" left_valid="<<(left.valid?1:0)<<" right_valid="<<(right.valid?1:0)
                         <<" left_lite_valid="<<(leftLite.valid?1:0)<<" right_lite_valid="<<(rightLite.valid?1:0)
@@ -148,6 +158,10 @@ static void diagnoseFirstDualHalf(const LabWorld& world,const WetFootprint& wet,
                         <<" right_no_volume_moment_valid="<<(rightNoVolumeMoment.valid?1:0)
                         <<" right_no_face_moment_valid="<<(rightNoFaceMoment.valid?1:0)
                         <<" left_volume="<<leftVolume.volume<<" right_volume="<<rightVolume.volume
+                        <<" roof_volume="<<roofMeasure.volume
+                        <<" roof_moment="<<roofMeasure.firstMoment.x<<","<<roofMeasure.firstMoment.y<<","<<roofMeasure.firstMoment.z
+                        <<" roof_centroid="<<roofCentroid.x<<","<<roofCentroid.y<<","<<roofCentroid.z
+                        <<" block_count="<<blockCount
                         <<" lo="<<lo.x<<","<<lo.y<<","<<lo.z
                         <<" hi="<<hi.x<<","<<hi.y<<","<<hi.z<<std::endl;
                     return;
