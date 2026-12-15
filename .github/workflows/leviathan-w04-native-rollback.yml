@@ -1,0 +1,23 @@
+name: W04 native human and fish late-rejection witness
+on:
+  push:
+    branches: [leviathan/w04-native-rejection-witness]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rollback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Actual native shared-water rollback and exact retry
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-autonomy-rollback-test.cpp -o /tmp/rollback
+          /tmp/rollback
+      - name: Sanitized rollback and exact retry
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-autonomy-rollback-test.cpp -o /tmp/rollback-san
+          /tmp/rollback-san
