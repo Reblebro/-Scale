@@ -18,6 +18,7 @@
 #include "vr-stream.hpp"
 #include "vr-chunk-worker.hpp"
 #include "vr-visibility.hpp"
+#include "leviathan-quest-swim.hpp"
 #include "vr-save-worker.hpp"
 #include "vr-save-schedule.hpp"
 #include "vr-swapchain.hpp"
@@ -87,6 +88,10 @@ struct Lab {
     std::optional<Vec> landingDemand;
     struct Mesh {GLuint vao{},vbo{};GLsizei count{};};
     struct Chunk {Mesh terrain,blocks;};
+    leviathan::WaterArea pool{world};
+    leviathan::TrackedSwimmer swim;
+    Mesh waterMesh;
+    std::array<Mesh,16> johnParts{};
     std::array<Chunk,scalevr::ChunkCount> chunks{};
     Vec streamCenter{};
     unsigned streamLoads{},streamEvictions{},streamAsync{},streamStale{},streamUrgent{};
@@ -102,6 +107,52 @@ struct Lab {
         }else glBindBuffer(GL_ARRAY_BUFFER,m.vbo);
         glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(scalevr::TerrainVertex),vertices.data(),GL_STATIC_DRAW);
         m.count=GLsizei(vertices.size());
+    }
+    void initWater(){
+        const float x0=leviathan::WaterArea::MinX,x1=leviathan::WaterArea::MaxX,z0=leviathan::WaterArea::MinZ,z1=leviathan::WaterArea::MaxZ,y=float(pool.surface);
+        auto v=[&](float x,float z){return scalevr::TerrainVertex{x,y,z,.035f,.30f,.43f};};
+        uploadMesh(waterMesh,{v(x0,z0),v(x0,z1),v(x1,z1),v(x0,z0),v(x1,z1),v(x1,z0)});
+        auto source=leviathan::johnProxy();
+        std::array<std::vector<scalevr::TerrainVertex>,16> parts;
+        for(auto index:source.indices){auto p=source.vertices[index];float shade=float(.60+.40*std::max(0.,p.normal.y));
+            bool skin=p.bone==2||p.bone==3||p.bone==6||p.bone==9;
+            parts[p.bone].push_back({float(p.position.x),float(p.position.y),float(p.position.z),
+                (skin?.72f:.13f)*shade,(skin?.52f:.15f)*shade,(skin?.39f:.18f)*shade});
+        }
+        for(size_t i=0;i<parts.size();++i)uploadMesh(johnParts[i],parts[i]);
+        log("VR_SWIM pool and John proxy ready");
+    }
+    void drawWater(const scalevr::Matrix& m){
+        if(arenaMode)return;
+        glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
+        if(swim.wet){
+            Vec center=pool.world(swim.swimmer.rigid.body.position);
+            // Head/neck hidden in first person. Never apply body roll to the eye camera.
+            for(int bone=0;bone<16;++bone)if(bone!=2&&bone!=3&&johnParts[bone].count){
+                const auto model=scalevr::model(leviathan::proxyPart(swim.swimmer,center,bone));
+                auto transform=scalevr::multiply(m,model);glUniformMatrix4fv(matrix,1,GL_FALSE,transform.data());
+                glBindVertexArray(johnParts[bone].vao);glDrawArrays(GL_TRIANGLES,0,johnParts[bone].count);
+            }
+            glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
+        }
+        // Minimal test surface; use a constant blend factor, not a graphics overhaul.
+        glEnable(GL_BLEND);glBlendColor(0,0,0,.43f);glBlendFunc(GL_CONSTANT_ALPHA,GL_ONE_MINUS_CONSTANT_ALPHA);
+        glDepthMask(GL_FALSE);glBindVertexArray(waterMesh.vao);glDrawArrays(GL_TRIANGLES,0,waterMesh.count);
+        glDepthMask(GL_TRUE);glDisable(GL_BLEND);
+    }
+    void updateSwimming(XrTime time,Vec head,std::array<std::optional<scalevr::Pose>,2>& controllers){
+        Vec worldHead=rig.toWorld({head,{}}).position;
+        Vec center=worldHead-Vec{0,leviathan::WaterArea::EyeOffset,0};
+        const bool wasWet=swim.wet;
+        leviathan::TrackedPalms palms;
+        for(size_t i=0;i<2;++i)if(controllers[i]){
+            palms[i]=leviathan::TrackedPalm{controllers[i]->position-center,scalevr::rotate(controllers[i]->orientation,{0,0,-1})};
+        }
+        const Vec delta=swim.frame(pool,center,rig.orientation(),palms,time,focused&&!arenaMode&&rig.scale==1.,
+            [this](Vec p){return world.height(p);});
+        rig.origin+=delta; // translation only, both eye orientations remain tracked
+        for(auto& h:controllers)if(h)h->position+=delta;
+        if(wasWet!=swim.wet)__android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM wet=%d ticks=%u",int(swim.wet),swim.ticks);
     }
     void loadChunk(int id){
         uploadMesh(chunks[id].terrain,scalevr::chunkTerrain(world,id));
@@ -181,7 +232,7 @@ struct Lab {
     std::optional<scalevr::SurfaceHit> selected,landingPreview;
     std::unique_ptr<scalevr::SaveWorker<scalevr::LabWorld::SaveSnapshot>> saveWriter;
     scalevr::SaveSchedule saveSchedule;
-    void disarm(){landingDemand.reset();landingPreview.reset();rig.turnInput.clear();for(auto& button:buttons)button.press(0,false);}
+    void disarm(){swim.suspend();landingDemand.reset();landingPreview.reset();rig.turnInput.clear();for(auto& button:buttons)button.press(0,false);}
     void persist(scalevr::SaveSchedule::Time now=scalevr::SaveSchedule::Clock::now()){
         if(!saveWriter||!world.saveDirty)return;
         if(saveWriter->savedGeneration()==world.saveGeneration){
@@ -228,6 +279,8 @@ struct Lab {
             stream.count(),scalevr::ChunkCount,streamLoads,streamEvictions,stream.radius,visibleRadius,streamAsync,streamStale,streamUrgent);
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_VISIBILITY occluded=%u offscreen=%u entity_pinned=%u",
             visibility.hiddenCount,visibility.offscreenCount,visibility.entityCount);
+        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM wet=%d ticks=%u dropped=%u speed=%.3f",
+            int(swim.wet),swim.ticks,swim.dropped,length(swim.swimmer.rigid.body.velocity));
         streamLoads=streamEvictions=streamAsync=streamStale=streamUrgent=0;
         terrainDirtyEntries=terrainUploadCalls=0;
         frameTiming={};
@@ -245,6 +298,7 @@ struct Lab {
             for(auto& e:eyes){glDeleteFramebuffers(1,&e.fbo);glDeleteRenderbuffers(1,&e.depth);}
             glDeleteBuffers(1,&arenaVbo);glDeleteVertexArrays(1,&arenaVao);
             glDeleteBuffers(1,&horizonVbo);glDeleteVertexArrays(1,&horizonVao);
+            freeMesh(waterMesh);for(auto& part:johnParts)freeMesh(part);
             for(auto& chunk:chunks){freeMesh(chunk.terrain);freeMesh(chunk.blocks);}
             glDeleteBuffers(1,&selectionVbo);glDeleteVertexArrays(1,&selectionVao);
             glDeleteBuffers(1,&handVbo);glDeleteVertexArrays(1,&handVao);
@@ -293,6 +347,7 @@ struct Lab {
         scalevr::arenaScenery(horizon);horizonCount=GLsizei(horizon.size());
         glBufferData(GL_ARRAY_BUFFER,horizon.size()*sizeof(scalevr::TerrainVertex),horizon.data(),GL_STATIC_DRAW);
         meshBuffer(arenaVao,arenaVbo);arenaMesh.reserve(2048);
+        initWater();
         // Stationary landmark, not a head-locked reticle or artificial motion.
         std::vector<float> vertices;
         auto point=[&](float x,float y,float z){vertices.insert(vertices.end(),{x,y,z});};
@@ -388,8 +443,10 @@ struct Lab {
                 XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
             if((location.locationFlags&required)==required)out[i]=pose(location.pose);
         }
+        const double oldYaw=rig.yaw;
         out=rig.turnAndLocateHands(stick.currentState.x,stick.currentState.y,head,stick.isActive,out,
             scalevr::SnapTurnInput::Clock::now());
+        if(rig.yaw!=oldYaw)swim.suspend();
         auto press=[&](size_t idx,XrAction action,size_t hand,bool analog,bool tracked){
             get.action=action;get.subactionPath=hands[hand];
             if(analog){XrActionStateFloat s{XR_TYPE_ACTION_STATE_FLOAT};XR(xrGetActionStateFloat(session,&get,&s));return buttons[idx].press(s.currentState,s.isActive&&tracked);}
@@ -407,8 +464,9 @@ struct Lab {
         bool build=press(5,buildAction,0,false,left&&right),remove=press(6,removeAction,0,false,left&&right);
         Vec worldHead=rig.toWorld({head,{}}).position;
         auto floor=world.height(worldHead);
+        swim.syncRegion(pool,worldHead-Vec{0,leviathan::WaterArea::EyeOffset,0},rig.orientation(),!arenaMode&&rig.scale==1.);
         if(press(7,modeAction,0,false,left)){
-            arenaMode=!arenaMode;arena=scalevr::Arena{};selected.reset();disarm();
+            arenaMode=!arenaMode;arena=scalevr::Arena{};selected.reset();disarm();swim.leave();
             if(!arenaMode&&rig.scale>1.)rig.rescale(1.,head,floor.value_or(worldHead.y-1.65*rig.scale));
             return {};
         }
@@ -427,11 +485,11 @@ struct Lab {
                 (arenaMode&&!arena.room(landingPreview->point,rig.scale))))landingPreview.reset();
         }
         bool changed=false,moved=false;
-        if(floor&&(shrink!=grow)){
+        if(floor&&!swim.wet&&(shrink!=grow)){
             const double next=std::clamp(rig.scale*(shrink?.5:2.),.125,arenaMode?4.:1.);
             if(world.landing(worldHead)&&(!arenaMode||arena.room(worldHead,next)))moved=rig.rescale(next,head,*floor);
         }else if(floor&&jump){
-            if(landingPreview)moved=rig.teleport(landingPreview->point,head,*floor);
+            if(landingPreview)moved=rig.teleport(landingPreview->point,head,swim.wet?worldHead.y-1.65:*floor);
         }else if(arenaMode){
             if(dig&&right){
                 if(!arena.integrity){arena=scalevr::Arena{};}
@@ -446,7 +504,7 @@ struct Lab {
                         arena.wave,arena.seals,arena.integrity,int(shot));
                 }
             }
-        }else if(right&&(dig||fill||build||remove)){
+        }else if(!swim.wet&&right&&(dig||fill||build||remove)){
             const auto& hand=*out[1];auto dir=scalevr::rotate(hand.orientation,{0,0,-1});
             selected=world.terrainRay(hand.position,dir,8*rig.scale);
             auto block=world.hitBlock(hand.position,dir,8*rig.scale);
@@ -465,13 +523,14 @@ struct Lab {
                 if(changed)selected.reset();
             }
         }
-        if(moved){out={};selected.reset();landingPreview.reset();__android_log_print(ANDROID_LOG_INFO,"ScaleQuest","Rig scale=%.3f",rig.scale);}
+        if(moved){swim.suspend();out={};selected.reset();landingPreview.reset();__android_log_print(ANDROID_LOG_INFO,"ScaleQuest","Rig scale=%.3f",rig.scale);}
         if(changed){
             landingPreview.reset();
             saveSchedule.edited(scalevr::SaveSchedule::Clock::now());
             __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","World edit resources=%d",world.resources);
             vibrate(.25f);
         }
+        updateSwimming(time,head,out);
         return out;
     }
     void init(android_app* app){
@@ -483,7 +542,7 @@ struct Lab {
         XrInstanceCreateInfoAndroidKHR ai{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};ai.applicationVM=app->activity->vm;ai.applicationActivity=app->activity->clazz;
         XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};ci.next=&ai;
         std::strncpy(ci.applicationInfo.applicationName,"!Scale Quest Lab",XR_MAX_APPLICATION_NAME_SIZE-1);
-        ci.applicationInfo.applicationVersion=8;ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,0);
+        ci.applicationInfo.applicationVersion=9;ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,0);
         ci.enabledExtensionCount=2;ci.enabledExtensionNames=extensions;XR(xrCreateInstance(&ci,&instance));
         XrSystemGetInfo si{XR_TYPE_SYSTEM_GET_INFO};si.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;XR(xrGetSystem(instance,&si,&system));
         PFN_xrGetOpenGLESGraphicsRequirementsKHR requirements{};
@@ -578,6 +637,7 @@ struct Lab {
             glBindVertexArray(horizonVao);glDrawArrays(GL_TRIANGLES,0,horizonCount);
             glBindVertexArray(arenaVao);glDrawArrays(GL_TRIANGLES,0,arenaCount);
         }
+        drawWater(m);
         glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
         glBindVertexArray(vao);glVertexAttrib3f(1,.30f,.85f,.56f);glDrawArrays(GL_LINES,0,vertexCount);
         if(selected){
