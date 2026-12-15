@@ -12,6 +12,33 @@ static void balance(const RigidSwimBody& b,const LocalWater& w,Vec p,Vec l,doubl
     assert(length(cross(b.body.position,b.body.momentum())+b.angularMomentum+angularMomentumWater(w)-l)<1e-8*std::max(1.,length(l)));
     assert(std::abs(b.energy()+w.kineticEnergy()-e+loss)<1e-8*std::max(1.,loss));
 }
+// Analytic windward axial integral for a prolate spheroid.
+// I=pi*b^4*(a² log(a²/b²)/(a²-b²)^2 - 1/(a²-b²)).
+// Separate sphere limit avoids cancellation.
+static double axialIntegral(AnimalSurface g){
+    const double a2=g.a*g.a,b2=g.b*g.b,d=a2-b2;
+    if(std::abs(d)<1e-12*a2)return Pi*b2*.5;
+    return Pi*b2*b2*(a2*std::log(a2/b2)/(d*d)-1/d);
+}
+static void quadrature(RigidSwimBody body,double len,double limit){
+    constexpr double cn=.2,dt=1e-9;
+    body.body.velocity={0,0,1};
+    body.angularMomentum={};
+    const auto shape=*AnimalSurface::from(len,body.body.volume);
+    auto a=body,b=body;auto aw=pool(),bw=aw;
+    const double expected=.5*aw.density*cn*axialIntegral(shape);
+    std::array<NormalPanel,64> old{};
+    auto points=shape.stations({},1.);
+    for(std::size_t i=0;i<old.size();++i)old[i]={points[i].offset,points[i].normal,points[i].area,cn};
+    auto coarse=applyNormalPanels(a,aw,20,35,old,dt);
+    auto fine=applyAnimalPanels(b,bw,len,cn,false,SkinReference::LaminarPlate,20,35,dt);
+    assert(coarse.accepted&&fine.accepted);
+    const double v0=-coarse.bodyImpulse.z/dt,v1=-fine.normal.bodyImpulse.z/dt;
+    const double e0=std::abs(v0-expected)/expected,e1=std::abs(v1-expected)/expected;
+    assert(e1<limit&&e1<e0);
+    std::cout<<std::setprecision(12)<<"W8_QUADRATURE length="<<len<<" analytic_N="<<expected
+        <<" coarse_N="<<v0<<" refined_N="<<v1<<" coarse_relative="<<e0<<" refined_relative="<<e1<<std::endl;
+}
 int main(){
     std::cout<<std::setprecision(12);
     // Windward sphere integral at frozen unit slip:
@@ -20,9 +47,10 @@ int main(){
     auto w=pool();RigidSwimBody sphere;sphere.body={1000.,4*Pi/3,1.,0.,{0,-40,0},{0,0,1}};
     sphere.inertia={400,400,400};
     constexpr double cn=.2,dt=1e-7;
+    quadrature(sphere,2,.001);
     auto sr=applyAnimalPanels(sphere,w,2,cn,false,SkinReference::LaminarPlate,20,35,dt);assert(sr.accepted);
     const double expected=.5*w.density*cn*Pi*.5,actual=-sr.normal.bodyImpulse.z/dt;
-    assert(std::abs(actual-expected)/expected<.04);
+    assert(std::abs(actual-expected)/expected<.001);
     std::cout<<"W8_SPHERE force_N="<<actual<<" analytic_N="<<expected<<" relative_error="<<std::abs(actual-expected)/expected<<"\n";
     for(auto species:{ReefFish,Leviathan}){
         auto water=pool();DynamicTail a(species,{0,-40,0});
@@ -44,6 +72,7 @@ int main(){
         // Same body / same world slip, but rotated geometry. Compare
         // broadside and axial normal load at a fixed small timestep.
         const double len=species.length-old.tailLength;
+        quadrature(old.torso,len,species.length<1?.005:.03);
         auto axial=old.torso,broad=old.torso;auto aw=oldWater,bw=oldWater;
         broad.orientation={0,std::sin(Pi/4),0,std::cos(Pi/4)};
         auto ar=applyAnimalPanels(axial,aw,len,cn,false,mode,20,35,dt);

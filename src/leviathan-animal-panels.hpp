@@ -3,6 +3,31 @@
 #include "leviathan-normal-panels.hpp"
 
 namespace leviathan {
+// Gauss-Legendre 16-point axial quadrature x 8 azimuths. Concentrates
+// samples near the poles of elongated anatomy; uses Dipper's existing
+// 128-panel limit. The skin reference retains its previous 64 stations.
+inline std::array<NormalPanel,128> animalNormalPanels(const AnimalSurface& shape,double cn){
+    constexpr std::array<double,8> nodes{.09501250983763744,.2816035507792589,
+        .4580167776572274,.6178762444026438,.755404408355003,.8656312023878318,
+        .9445750230732326,.9894009349916499};
+    constexpr std::array<double,8> weights{.1894506104550685,.1826034150449236,
+        .16915651939500254,.14959598881657673,.12462897125553387,.09515851168249278,
+        .06225352393864789,.027152459411754095};
+    std::array<NormalPanel,128> panels{};
+    double total=0;std::size_t k=0;
+    for(int sign:{-1,1})for(std::size_t i=0;i<nodes.size();++i){
+        const double u=sign*nodes[i],r=shape.b*std::sqrt(1-u*u);
+        const double area=shape.b*std::sqrt(shape.a*shape.a*(1-u*u)+shape.b*shape.b*u*u)*weights[i]*Pi/4;
+        for(int j=0;j<8;++j){
+            const double phi=(j+.5)*Pi/4;
+            Vec p{r*std::cos(phi),r*std::sin(phi),shape.a*u};
+            Vec n=unit({p.x/(shape.b*shape.b),p.y/(shape.b*shape.b),p.z/(shape.a*shape.a)});
+            panels[k++]={p,n,area,cn};total+=area;
+        }
+    }
+    for(auto& p:panels)p.wettedArea*=shape.area()/total;
+    return panels;
+}
 struct AnimalPanelReport {
     bool accepted{};
     NormalPanelReport normal;
@@ -26,13 +51,9 @@ inline AnimalPanelReport applyAnimalPanels(RigidSwimBody& body,LocalWater& water
     auto b=body;auto w=water;
     // Existing analytic geometry and normalized surface quadrature.
     // Unit orientation gives body-local offsets and normals.
-    const auto stations=shape->stations({},1.);
-    std::array<NormalPanel,64> panels{};
-    for(std::size_t i=0;i<stations.size();++i){
-        const auto& s=stations[i];
-        if(!w.sample(b.body.position+scalevr::rotate(b.orientation,s.offset)))return out;
-        panels[i]={s.offset,s.normal,s.area,cn};
-    }
+    const auto panels=animalNormalPanels(*shape,cn);
+    for(const auto& p:panels)
+        if(!w.sample(b.body.position+scalevr::rotate(b.orientation,p.localOffset)))return out;
     // Establish the reference shear state before the normal loads, not
     // by selecting a different coefficient after seeing the new slip.
     // In this sequential closure skin then normal; force splitting is
