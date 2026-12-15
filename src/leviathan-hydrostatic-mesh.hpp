@@ -12,8 +12,34 @@ namespace leviathan {
 using HydroTriangle=std::array<unsigned,3>;
 struct HydroMeshReport {
     Vec force{},torque{}; // world axes; torque about supplied body COM
-    double wettedArea{},displacedVolume{};
+    double wettedArea{},displacedVolume{},totalVolume{};
 };
+struct HydroPolygon {
+    std::array<Vec,6> vertices{};
+    unsigned count{};
+};
+// COM-relative world axes; common flat-plane clipping for hydrostatic and
+// hydrodynamic loads. Points exactly on the plane may have zero wet depth.
+inline std::optional<HydroPolygon> clipHydroTriangle(const std::array<Vec,3>& tri,double level){
+    if(!std::isfinite(level))return {};
+    for(Vec p:tri)if(!finite(p))return {};
+    HydroPolygon out;
+    for(int i=0;i<3;++i){
+        const Vec a=tri[i],b=tri[(i+1)%3];
+        const bool wa=a.y<=level,wb=b.y<=level;
+        if(wa)out.vertices[out.count++]=a;
+        if(wa!=wb){
+            const double denom=b.y-a.y;
+            if(!std::isfinite(denom)||denom==0)return {};
+            const double t=(level-a.y)/denom;
+            if(!std::isfinite(t)||t<0||t>1)return {};
+            Vec p=a+(b-a)*t;p.y=level;
+            if(!finite(p))return {};
+            out.vertices[out.count++]=p;
+        }
+    }
+    return out;
+}
 inline std::optional<HydroMeshReport> hydrostaticMesh(
     std::span<const Vec> vertices,std::span<const HydroTriangle> faces,
     Vec center,Orientation orientation,double surfaceY,double density){
@@ -42,25 +68,16 @@ inline std::optional<HydroMeshReport> hydrostaticMesh(
     if(!std::isfinite(signedVolume6)||signedVolume6<=0)return {};
     const double level=surfaceY-center.y,rhog=density*Gravity;
     if(!std::isfinite(level)||!std::isfinite(rhog))return {};
-    HydroMeshReport out;
+    HydroMeshReport out;out.totalVolume=signedVolume6/6.;
     for(const auto& f:faces){
         std::array<Vec,3> tri{};
         for(int i=0;i<3;++i){tri[i]=scalevr::rotate(orientation,vertices[f[i]]);if(!finite(tri[i]))return {};}
         const Vec n=unit(cross(tri[1]-tri[0],tri[2]-tri[0]));
         if(!finite(n)||length(n)<.5)return {};
-        // Sutherland-Hodgman clip to water half-space, in COM-relative axes.
-        std::array<Vec,6> poly{};unsigned count=0;
-        for(int i=0;i<3;++i){
-            Vec a=tri[i],b=tri[(i+1)%3];
-            const bool wa=a.y<=level,wb=b.y<=level;
-            if(wa)poly[count++]=a;
-            if(wa!=wb){
-                const double t=(level-a.y)/(b.y-a.y);
-                Vec p=a+(b-a)*t;p.y=level;
-                if(!finite(p))return {};
-                poly[count++]=p;
-            }
-        }
+        const auto clipped=clipHydroTriangle(tri,level);
+        if(!clipped)return {};
+        const auto& poly=clipped->vertices;
+        const unsigned count=clipped->count;
         for(unsigned i=1;i+1<count;++i){
             const Vec a=poly[0],b=poly[i],c=poly[i+1];
             const double area=.5*length(cross(b-a,c-a));
