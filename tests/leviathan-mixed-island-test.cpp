@@ -62,4 +62,26 @@ static void impact(){
     invalid=contacts;invalid[0].contact.friction=.5;
     assert(solveMixedIsland(b,hinges,invalid,limits()).status==MixedIslandStatus::Invalid&&same(b,saved));
 }
-int main(){std::cout<<std::unitbuf<<std::setprecision(12);wall();impact();std::cout<<"PASS mixed island contact/joint simultaneous acceptance and rollback\n";}
+static void multiple(){
+    // Two independent orthogonal contacts can stop a joined body pair.
+    std::array<RigidSwimBody,2> b{segment(1,{0,0,0},{2,1,0}),segment(1,{0,0,0},{2,1,0})};
+    const auto before=b;
+    const std::array<IslandHinge,1> hinges{{{0,1,h({},{})}}};
+    std::array<IslandContact,2> contacts{{{1,2,ContactPoint{{.5,0,0},{1,0,0},0,0,0},100},
+        {1,2,ContactPoint{{0,.5,0},{0,1,0},0,0,0},100}}};
+    auto r=solveMixedIsland(b,hinges,contacts,limits());
+    assert(r.accepted()&&length(b[0].body.velocity)<1e-6&&length(b[1].body.velocity)<1e-6);
+    assert(length(r.anchorReaction-Vec{4,2,0})<1e-6);
+    assert(length(p(b)+r.anchorReaction-p(before))<1e-10&&length(l(b)+r.anchorAngularReaction-l(before))<1e-10);
+    for(auto& c:r.contacts)assert(c.normalResidual<=limits().contactTolerance&&c.complementarityResidual<=limits().contactTolerance);
+    std::cout<<"orthogonal_two_contacts passes="<<r.passes<<" reaction_error="<<length(r.anchorReaction-Vec{4,2,0})<<'\n';
+    // Nonorthogonal contact rows can overconstrain if the first accumulated
+    // impulse needs release. This limited solver must reject atomically.
+    b=before;contacts[1].contact.point={.3,.4,0};contacts[1].contact.normal={.6,.8,0};
+    r=solveMixedIsland(b,hinges,contacts,limits());
+    assert(r.status==MixedIslandStatus::Unconverged&&same(b,before));
+    assert(r.contacts[0].complementarityResidual>limits().contactTolerance);
+    std::cout<<"oblique_active_set_reject passes="<<r.passes<<" complementarity_residual="
+             <<r.contacts[0].complementarityResidual<<" rollback=1\n";
+}
+int main(){std::cout<<std::unitbuf<<std::setprecision(12);wall();impact();multiple();std::cout<<"PASS mixed island contact/joint simultaneous acceptance and rollback\n";}

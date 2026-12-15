@@ -14,7 +14,7 @@ struct IslandContact {
     double maxImpulse=100.;
 };
 struct IslandContactReport {
-    double impulse{},normalResidual{},kineticChange{};
+    double impulse{},normalResidual{},complementarityResidual{},kineticChange{};
     Vec anchorReaction{},anchorAngularReaction{};
 };
 enum class MixedIslandStatus {Invalid,Unconverged,ImpulseBudget,EnergyBudget,Converged};
@@ -117,7 +117,13 @@ MixedIslandReport<H,C> solveMixedIsland(std::array<RigidSwimBody,N>& bodies,
             double vn=dot(relative,unit(c.contact.normal));
             if(!std::isfinite(vn))return r;
             r.contacts[i].normalResidual=c.contact.separation<=0?std::max(0.,-vn):0.;
-            all=all&&r.contacts[i].normalResidual<=limits.contactTolerance;
+            // With a nonzero accumulated normal impulse, an inelastic
+            // contact also needs near-zero separation velocity. The existing
+            // one-way impulse row cannot release prior impulses. Reject an
+            // unresolved coupled active set rather than accept overconstraint.
+            r.contacts[i].complementarityResidual=c.contact.separation<=0&&r.contacts[i].impulse>0?std::abs(vn):0.;
+            all=all&&r.contacts[i].normalResidual<=limits.contactTolerance&&
+                r.contacts[i].complementarityResidual<=limits.contactTolerance;
         }
         if(all){bodies=trial;r.status=MixedIslandStatus::Converged;
             for(auto& u:r.hinges)u.status=HingeStatus::Converged;
