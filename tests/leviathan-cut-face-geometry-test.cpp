@@ -1,4 +1,5 @@
 #include "../src/leviathan-cut-face-geometry.hpp"
+#include "../src/leviathan-swim-terrain.hpp"
 #include <cassert>
 #include <cstdlib>
 #include <iomanip>
@@ -147,10 +148,22 @@ static void seededQuestPool(){
             if(m>1e-10&&m<refined.density*std::pow(refined.cellSize,3)-1e-10)++finePartialMass[a];
         }
     }
-    unsigned fineSupported=0;
+    unsigned fineSupported=0,clearPalmStencils=0;
+    std::optional<Vec> firstClearPalm;
+    const SwimTerrainContact contact{world};
     for(double y=-4.5;y<0.;y+=.125)for(double z=-9.75;z<-2.;z+=.25)for(double x=-4.25;x<4.;x+=.25){
-        const auto sample=FaceCoupling::sample(refined,{x,y,z},FaceMask{});
-        if(sample&&fine.inverseMass(*sample))++fineSupported;
+        const Vec p{x,y,z};
+        const auto sample=FaceCoupling::sample(refined,p,FaceMask{});
+        if(sample&&fine.inverseMass(*sample)){
+            ++fineSupported;
+            const Vec wp=p+offset;
+            const Vec r{.05,.05,.05};
+            const auto clearance=wetClearance(world,wet,{wp-r,wp+r});
+            if(palmImmersion(p,-4,4,-10,-2)>0.&&clearance.valid&&clearance.insideFootprint&&
+               clearance.aboveBed&&clearance.clearConstruction){
+                ++clearPalmStencils;if(!firstClearPalm)firstClearPalm=p;
+            }
+        }
     }
     const std::array<Vec,2> candidatePalms{{{-.75,-.85,-5.7},{.2,-.85,-5.7}}};
     unsigned supportedHands=0;
@@ -159,8 +172,10 @@ static void seededQuestPool(){
         <<" partial_cells="<<finePartial<<" open_faces_xyz="<<fineOpen[0]<<","<<fineOpen[1]<<","<<fineOpen[2]
         <<" partial_area_xyz="<<finePartialArea[0]<<","<<finePartialArea[1]<<","<<finePartialArea[2]
         <<" partial_mass_xyz="<<finePartialMass[0]<<","<<finePartialMass[1]<<","<<finePartialMass[2]
-        <<" W10_supported_stencils="<<fineSupported<<" candidate_hands="<<supportedHands<<std::endl;
-    assert(std::abs(fineVolume-volume)<1e-8&&finePositive>0&&finePartial>0&&fineSupported>0);
+        <<" W10_supported_stencils="<<fineSupported<<" clear_palm_stencils="<<clearPalmStencils
+        <<" first_clear_palm="<<(firstClearPalm?firstClearPalm->x:999.)<<","<<(firstClearPalm?firstClearPalm->y:999.)<<","<<(firstClearPalm?firstClearPalm->z:999.)
+        <<" candidate_hands="<<supportedHands<<std::endl;
+    assert(std::abs(fineVolume-volume)<1e-8&&finePositive>0&&finePartial>0&&fineSupported>0&&clearPalmStencils>0);
     assert(world.encode()==unchanged);
 }
 int main(){
