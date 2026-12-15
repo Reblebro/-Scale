@@ -17,6 +17,35 @@ static void faceDirection(DynamicTail& actor,Vec direction){
     }
     check(actor.anchorGap()<1e-8&&std::abs(actor.jointAngle())<1e-8,"spawn orientation broke hinge");
 }
+static std::optional<CanonicalReef> createReefWithLargerPatch(const LabWorld& world){
+    const WaterArea area(world);
+    const WetFootprint wet{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
+    DynamicTail probe(ReefFish,{});
+    auto bounds=CanonicalReef::segmentSweep(probe.torso,probe.torso,ReefFish.length-probe.tailLength);
+    const auto tail=CanonicalReef::segmentSweep(probe.tail,probe.tail,probe.tailLength);
+    for(int axis=0;axis<3;++axis){
+        bounds.lo[axis]=std::min(bounds.lo[axis],tail.lo[axis]);
+        bounds.hi[axis]=std::max(bounds.hi[axis],tail.hi[axis]);
+    }
+    for(double h:{.30,.28,.26,.24,.22,.20,.18}){
+        const double half=LocalWater::Side*h*.5;
+        for(double z=wet.minZ+1;z<=wet.maxZ-1;z+=.25)
+            for(double x=wet.minX+1;x<=wet.maxX-1;x+=.25){
+                const auto band=wetPlacementBand(world,wet,{x,0,z},bounds,.02);
+                if(!band.valid||!band.available)continue;
+                const Vec center{x,(band.minY+band.maxY)*.5-wet.surface,z};
+                LocalWater water(h,center-Vec{half,half,half-.06});
+                CanonicalReef scene(wet,water,center);
+                scene.admission=scene.domain.initialize(world,wet,water,{0,wet.surface,0});
+                if(scene.admission.status!=CanonicalWetDomain::Status::Accepted||
+                   !scene.admission.solid||scene.admission.admitted==scene.admission.wet||
+                   !scene.supported(scene.animal,scene.animal,water,world))continue;
+                scene.geometryGeneration=world.saveGeneration;scene.loadGeneration=world.loadGeneration;
+                return scene;
+            }
+    }
+    return {};
+}
 struct Replay {
     CanonicalReef scene;
     CanonicalReefAutonomyState autonomy;
@@ -27,7 +56,7 @@ struct Replay {
         scene(std::move(s)),autonomy(std::move(a)),goal(g),direction(d),routeDistance(r),rate(hz){}
 };
 static Replay run(unsigned hz){
-    LabWorld world(true);auto created=CanonicalReef::create(world);check(bool(created),"canonical reef creation");
+    LabWorld world(true);auto created=createReefWithLargerPatch(world);if(!created)created=CanonicalReef::create(world);check(bool(created),"canonical reef creation");
     auto scene=std::move(*created);
     CanonicalReefRouteSensor sensor{world,scene.footprint,scene.water,scene.domain.excluded(),scene.animal,scene.worldOffset()};
     const std::array<Vec,16> dirs{{
@@ -66,7 +95,7 @@ static Replay run(unsigned hz){
     std::cout<<std::setprecision(12)<<"W04_CANONICAL_AUTONOMY hz="<<hz
         <<" ticks="<<scene.clock.ticks()<<" decisions="<<state.memory.decisions
         <<" deferred_turns="<<state.deferredTurns<<" accepted="<<state.acceptedTicks
-        <<" rejected="<<state.rejectedTicks<<" route_m="<<best<<" goal_m="<<distance
+        <<" rejected="<<state.rejectedTicks<<" route_m="<<best<<" cell_m="<<scene.water.cellSize<<" goal_m="<<distance
         <<" travel_m="<<length(scene.animal.center()-initial)<<" actual_work_J="<<state.actualWork
         <<" reserved_J="<<state.reservedWork<<" remaining_J="<<state.memory.remainingJoules
         <<" P_residual_Ns="<<scene.maxMomentumResidual<<" pressure_loss_J="<<scene.pressureLoss
