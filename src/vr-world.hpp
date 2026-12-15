@@ -10,6 +10,12 @@
 namespace scalevr {
 inline constexpr int GridSide=2*TerrainRadius, GridStride=GridSide+1;
 inline constexpr int MaxEdit=8, MaxStack=4, BlockCost=4;
+inline constexpr int WorldPageSide=8, WorldPagesPerSide=GridSide/WorldPageSide;
+static_assert(GridSide%WorldPageSide==0);
+inline constexpr int WorldPageCount=WorldPagesPerSide*WorldPagesPerSide;
+inline constexpr int worldPageForCell(int id){
+    return (id/GridSide/WorldPageSide)*WorldPagesPerSide+(id%GridSide/WorldPageSide);
+}
 struct LabWorld {
     std::array<double,GridStride*GridStride> base{};
     std::array<int,GridStride*GridStride> edits{};
@@ -19,6 +25,10 @@ struct LabWorld {
     int resources=0;
     bool structuresDirty=true,saveDirty=false;
     std::uint64_t saveGeneration=0;
+    // Runtime-only invalidation, separate from durable save sequence.
+    // A seam edit touches both owning pages through refresh().
+    std::array<std::uint64_t,WorldPageCount> pageGeneration{};
+    std::uint64_t loadGeneration=0;
     bool streamed=false;
     explicit LabWorld(bool lazy=false):terrain(lazy?0:GridSide*GridSide*6),streamed(lazy){
         for(int z=0;z<GridStride;++z)for(int x=0;x<GridStride;++x)
@@ -36,10 +46,9 @@ struct LabWorld {
         if(!interior(p))return {};
         return roof(int(std::floor(p.x))+TerrainRadius,int(std::floor(p.z))+TerrainRadius).height(p.x,p.z);
     }
-    std::array<TerrainVertex,6> cellMesh(int x,int z)const{
+    static std::array<TerrainVertex,6> meshForRoof(TerrainRoof r,int x,int z){
         std::array<TerrainVertex,6> result{};
-        if(!cellValid(x,z))return result;
-        int offset=0;auto r=roof(x,z);auto v=r.vertices();
+        int offset=0;auto v=r.vertices();
         float variation=.88f+.12f*float(natural::hash(x,z,LabSeed,19)&255)/255.f;
         for(auto f:TerrainRoof::faces){
             float light=float(std::clamp(.55+.45*dot(unit(cross(v[f[1]]-v[f[0]],v[f[2]]-v[f[0]])),unit({.4,1,.3})),.35,1.));
@@ -47,11 +56,14 @@ struct LabWorld {
         }
         return result;
     }
+    std::array<TerrainVertex,6> cellMesh(int x,int z)const{
+        return cellValid(x,z)?meshForRoof(roof(x,z),x,z):std::array<TerrainVertex,6>{};
+    }
     void refresh(int x,int z,bool dirty=true){
         if(!cellValid(x,z))return;
         int i=z*GridSide+x;
         if(!streamed){auto v=cellMesh(x,z);std::copy(v.begin(),v.end(),terrain.begin()+i*6);}
-        if(dirty)dirtyCells.push_back(i);
+        if(dirty){dirtyCells.push_back(i);++pageGeneration[worldPageForCell(i)];}
     }
     bool edit(Vec p,int delta,Vec head){
         if(!interior(p)||!finite(head)||(delta!=1&&delta!=-1))return false;
@@ -88,7 +100,7 @@ struct LabWorld {
         if(std::hypot(x-TerrainRadius+.5-head.x,z-TerrainRadius+.5-head.z)<2.5)return false;
         auto r=roof(x,z);
         if(r.high()-r.low()>.5||blocks[i]+delta<0||blocks[i]+delta>MaxStack||resources-BlockCost*delta<0)return false;
-        blocks[i]+=delta;resources-=BlockCost*delta;dirtyBlocks.push_back(i);structuresDirty=saveDirty=true;++saveGeneration;return true;
+        blocks[i]+=delta;resources-=BlockCost*delta;dirtyBlocks.push_back(i);++pageGeneration[worldPageForCell(i)];structuresDirty=saveDirty=true;++saveGeneration;return true;
     }
     bool landing(Vec p)const{
         if(!interior(p))return false;
@@ -136,18 +148,22 @@ struct LabWorld {
         if(obstruction&&obstruction->second<=hit->distance)return {};
         return hit;
     }
-    void appendStructures(std::vector<TerrainVertex>& out,int x0,int z0,int x1,int z1)const{
+    static void appendStack(std::vector<TerrainVertex>& out,int x,int z,int count,double top){
         constexpr int faces[6][4]={{0,3,2,1},{4,5,6,7},{0,1,5,4},{3,7,6,2},{0,4,7,3},{1,2,6,5}};
-        for(int z=z0;z<z1;++z)for(int x=x0;x<x1;++x)if(blocks[z*GridSide+x]){
-            int i=z*GridSide+x;auto b=blockBox(x,z);
-            for(int k=0;k<blocks[i];++k){
-                auto l=b.lo,h=b.hi;l.y+=k*.65;h.y=l.y+.65;
-                std::array<Vec,8> v{{{l.x,l.y,l.z},{h.x,l.y,l.z},{h.x,l.y,h.z},{l.x,l.y,h.z},
-                    {l.x,h.y,l.z},{h.x,h.y,l.z},{h.x,h.y,h.z},{l.x,h.y,h.z}}};
-                for(int f=0;f<6;++f){float shade=f==1?1.f:f<3?.7f:.85f;
-                    for(int j:{0,1,2,0,2,3}){auto p=v[faces[f][j]];out.push_back({float(p.x),float(p.y),float(p.z),.55f*shade,.35f*shade,.18f*shade});}}
+        const double wx=x-TerrainRadius,wz=z-TerrainRadius;
+        for(int k=0;k<count;++k){
+            const Vec l{wx+.1,top+k*.65,wz+.1},h{wx+.9,l.y+.65,wz+.9};
+            const std::array<Vec,8> v{{{l.x,l.y,l.z},{h.x,l.y,l.z},{h.x,l.y,h.z},{l.x,l.y,h.z},
+                {l.x,h.y,l.z},{h.x,h.y,l.z},{h.x,h.y,h.z},{l.x,h.y,h.z}}};
+            for(int f=0;f<6;++f){
+                float shade=f==1?1.f:f<3?.7f:.85f;
+                for(int j:{0,1,2,0,2,3}){auto p=v[faces[f][j]];out.push_back({float(p.x),float(p.y),float(p.z),.55f*shade,.35f*shade,.18f*shade});}
             }
         }
+    }
+    void appendStructures(std::vector<TerrainVertex>& out,int x0,int z0,int x1,int z1)const{
+        for(int z=z0;z<z1;++z)for(int x=x0;x<x1;++x)if(const int count=blocks[z*GridSide+x])
+            appendStack(out,x,z,count,roof(x,z).high());
     }
     void rebuildStructures(){
         structures.clear();appendStructures(structures,0,0,GridSide,GridSide);
@@ -202,9 +218,14 @@ struct LabWorld {
             std::array<double,4> heights{at(x,z),at(x+1,z),at(x,z+1),at(x+1,z+1)};
             if(*std::max_element(heights.begin(),heights.end())-*std::min_element(heights.begin(),heights.end())>.5)return false;
         }
-        edits=e;blocks=b;resources=inventory;
-        for(int z=0;z<GridSide;++z)for(int x=0;x<GridSide;++x)refresh(x,z);
-        structuresDirty=true;dirtyBlocks.clear();saveDirty=false;return true;
+        edits=e;blocks=b;resources=inventory;++loadGeneration;
+        // Invalidate old snapshots even if a reload restores identical bytes.
+        // Existing resident structure buffers also need their new occupancy.
+        dirtyCells.clear();dirtyBlocks.clear();
+        for(int z=0;z<GridSide;++z)for(int x=0;x<GridSide;++x){
+            refresh(x,z);dirtyBlocks.push_back(z*GridSide+x);
+        }
+        structuresDirty=true;saveDirty=false;return true;
     }
     bool load(const std::filesystem::path& file){
         std::error_code ec;auto size=std::filesystem::file_size(file,ec);

@@ -62,10 +62,10 @@ struct Occluder {Box box;int owner;bool terrain;};
 struct VisibilityCache {
     std::array<Box,ChunkCount> bounds{};
     std::vector<Occluder> blockers;
-    std::uint64_t generation=~std::uint64_t(0);
+    std::uint64_t generation=~std::uint64_t(0),loadGeneration=~std::uint64_t(0);
     void refresh(const LabWorld& world){
-        if(generation==world.saveGeneration)return;
-        generation=world.saveGeneration;blockers.clear();
+        if(generation==world.saveGeneration&&loadGeneration==world.loadGeneration)return;
+        generation=world.saveGeneration;loadGeneration=world.loadGeneration;blockers.clear();
         for(int id=0;id<ChunkCount;++id){
             auto b=chunkBounds(id);
             double low=1e30,high=-1e30;

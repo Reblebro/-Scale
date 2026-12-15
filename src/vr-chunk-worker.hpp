@@ -3,23 +3,49 @@
 #include <condition_variable>
 #include <mutex>
 #include <thread>
-#include <memory>
 
 namespace scalevr {
-// One immutable value snapshot and one completed result at most. The worker
-// never accesses the live world or GLES. The small current lab's canonical
-// height/edit arrays are copied; a larger world should snapshot chunk pages.
+// Keep one immutable local patch (including the shared height on the border).
+// A change in another chunk cannot invalidate this result.
+struct ChunkPage {
+    std::array<double,(ChunkSide+1)*(ChunkSide+1)> heights{};
+    std::array<int,ChunkSide*ChunkSide> blocks{};
+    bool operator==(const ChunkPage&)const=default;
+    static ChunkPage capture(const LabWorld& world,int id){
+        ChunkPage p;
+        const auto bounds=chunkBounds(id);
+        for(int z=0;z<=ChunkSide;++z)for(int x=0;x<=ChunkSide;++x)
+            p.heights[z*(ChunkSide+1)+x]=world.elevation(bounds.x0+x,bounds.z0+z);
+        for(int z=0;z<ChunkSide;++z)for(int x=0;x<ChunkSide;++x)
+            p.blocks[z*ChunkSide+x]=world.blocks[(bounds.z0+z)*GridSide+bounds.x0+x];
+        return p;
+    }
+    TerrainRoof roof(ChunkBounds b,int x,int z)const{
+        constexpr int stride=ChunkSide+1;
+        const int i=z*stride+x;
+        return {{heights[i],heights[i+1],heights[i+stride+1],heights[i+stride]},
+                double(b.x0+x-TerrainRadius),double(b.z0+z-TerrainRadius),1.};
+    }
+};
 struct ChunkResult {
     int id=-1;
-    std::uint64_t generation{};
+    std::uint64_t pageGeneration{},requestEpoch{};
+    ChunkPage source;
     std::vector<TerrainVertex> terrain,blocks;
     bool valid()const{return id>=0&&id<ChunkCount&&terrain.size()==ChunkSide*ChunkSide*6;}
+    bool matchesWorld(const LabWorld& world)const{
+        return valid()&&pageGeneration==world.pageGeneration[id]&&source==ChunkPage::capture(world,id);
+    }
+    bool currentDemand(const LabWorld& world,const StreamPlan& plan)const{
+        return valid()&&plan.demand[id]&&!plan.resident[id]&&
+            requestEpoch==plan.requestEpoch[id]&&matchesWorld(world);
+    }
     bool current(const LabWorld& world,const StreamPlan& plan,Vec head)const{
-        return valid()&&generation==world.saveGeneration&&!plan.resident[id]&&chunkDistance(id,head)<=plan.radius;
+        return valid()&&!plan.resident[id]&&chunkDistance(id,head)<=plan.radius&&matchesWorld(world);
     }
 };
 class ChunkWorker {
-    struct Job {int id;std::unique_ptr<const LabWorld> snapshot;};
+    struct Job{int id;ChunkPage source;std::uint64_t pageGeneration,requestEpoch;};
     std::mutex mutex;
     std::condition_variable signal;
     bool stopping=false,busy=false;
@@ -31,14 +57,21 @@ class ChunkWorker {
         for(;;){
             signal.wait(lock,[&]{return stopping||pending.has_value();});
             if(stopping)return;
-            auto job=std::move(*pending);pending.reset();
+            auto job=*pending;pending.reset();
             lock.unlock();
-            ChunkResult result;result.id=job.id;result.generation=job.snapshot->saveGeneration;
+            ChunkResult result;result.id=job.id;result.source=job.source;
+            result.pageGeneration=job.pageGeneration;result.requestEpoch=job.requestEpoch;
             try{
-                result.terrain=chunkTerrain(*job.snapshot,job.id);
-                result.blocks=chunkStructures(*job.snapshot,job.id);
+                const auto bounds=chunkBounds(job.id);
+                result.terrain.reserve(ChunkSide*ChunkSide*6);
+                for(int z=0;z<ChunkSide;++z)for(int x=0;x<ChunkSide;++x){
+                    const auto roof=job.source.roof(bounds,x,z);
+                    const auto vertices=LabWorld::meshForRoof(roof,bounds.x0+x,bounds.z0+z);
+                    result.terrain.insert(result.terrain.end(),vertices.begin(),vertices.end());
+                    if(const int count=job.source.blocks[z*ChunkSide+x])
+                        LabWorld::appendStack(result.blocks,bounds.x0+x,bounds.z0+z,count,roof.high());
+                }
             }catch(const std::exception&){result.terrain.clear();result.blocks.clear();}
-            job.snapshot.reset();
             lock.lock();
             if(stopping)return;
             completed=std::move(result);busy=false;
@@ -50,11 +83,11 @@ public:
         {std::lock_guard lock(mutex);stopping=true;}
         signal.notify_one();worker.join();
     }
-    bool request(int id,const LabWorld& world){
+    bool request(int id,const LabWorld& world,std::uint64_t requestEpoch=0){
         if(id<0||id>=ChunkCount||!world.streamed||!world.terrain.empty()||!world.structures.empty())return false;
         std::unique_lock lock(mutex,std::try_to_lock);
         if(!lock||busy||completed)return false;
-        pending=Job{id,std::make_unique<const LabWorld>(world)};
+        pending=Job{id,ChunkPage::capture(world,id),world.pageGeneration[id],requestEpoch};
         busy=true;signal.notify_one();return true;
     }
     std::optional<ChunkResult> poll(){
