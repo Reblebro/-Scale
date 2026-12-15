@@ -42,14 +42,14 @@ int main(){
         <<" passive="<<loads.passiveStations<<std::endl;
     assert(loaded);
     assert(loads.accepted&&loads.actuator.wetThrusters==8&&loads.actuator.positiveWork>0.);
-    assert(loads.passiveDissipation>=0.&&loads.passiveStations<=6);
+    assert(loads.passiveDissipation>=0.&&loads.passiveStations<=6&&loads.skippedPassiveStations<=6&&\n           loads.passiveStations+loads.skippedPassiveStations==6);
     const auto p1=totalP(hull,water,mask),l1=totalL(hull,water,mask);
     const Vec pResidual=p1-p0-loads.externalImpulse;
     const Vec lResidual=l1-l0-loads.externalAngularImpulse;
     assert(length(pResidual)<1e-7&&length(lResidual)<1e-6);
     sealed(water,mask);
     std::cout<<"HULL motors="<<loads.actuator.wetThrusters<<" work_J="<<loads.actuator.positiveWork
-        <<" passive_stations="<<loads.passiveStations<<" drag_loss_J="<<loads.passiveDissipation
+        <<" passive_stations="<<loads.passiveStations<<" skipped_drag="<<loads.skippedPassiveStations<<" drag_loss_J="<<loads.passiveDissipation
         <<" P_residual_Ns="<<length(pResidual)<<" L_residual_Nms="<<length(lResidual)
         <<" external_P_Ns="<<length(loads.externalImpulse)<<std::endl;
     // The existing W10 static pressure + W07 masked transport transaction
