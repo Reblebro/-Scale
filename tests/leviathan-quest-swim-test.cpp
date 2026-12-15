@@ -99,6 +99,38 @@ int main(){
     Vec blockCenter=(box.lo+box.hi)*.5;
     assert(swimBlockOverlap(built,blockCenter));
     assert(!swimBlockOverlap(built,blockCenter+Vec{0,3,0}));
+    // Analytic contact position, including thin geometry below the old
+    // 4 cm sample interval and a grazing trajectory.
+    const Box thin{{.020,0,0},{.021,1,1}};
+    const Vec tinyLo{-.001,-.001,-.001},tinyHi{.001,.001,.001};
+    double stop=sweptBoxAxis({0,.5,.5},tinyLo,tinyHi,thin,0,.04);
+    assert(std::abs(stop-.019)<1e-12);
+    assert(sweptBoxAxis({0,1.01,.5},tinyLo,tinyHi,thin,0,.04)==.04);
+    double reverse=sweptBoxAxis({.04,.5,.5},tinyLo,tinyHi,thin,0,0);
+    assert(std::abs(reverse-.022)<1e-12);
+    // Real authoritative saved construction. The swept query must land
+    // within floating-point tolerance of the face and retain tangential speed.
+    const SwimConstructionContact construction{built};
+    Vec startContact{box.lo.x-.27-.333,blockCenter.y,blockCenter.z};
+    assert(!construction(startContact));
+    velocity={6,0,.25};
+    auto hit=clipSwimMotion(startContact,startContact+Vec{.6,0,.03},velocity,construction);
+    const double gap=box.lo.x-(hit.x+.27);
+    assert(gap>=-1e-12&&gap<1e-10&&!construction(hit));
+    assert(std::abs(hit.z-startContact.z-.03)<1e-12&&velocity.x==0&&velocity.z==.25);
+    // Repeat resting/tangential contacts without creep through the face.
+    for(int i=0;i<1000;++i){
+        velocity={1,0,0};hit=clipSwimMotion(hit,hit+Vec{.005,0,0},velocity,construction);
+        assert(!construction(hit)&&velocity.x==0);
+    }
+    assert(std::abs(box.lo.x-hit.x-.27)<1e-10);
+    // Physical head already overlapping does not cause artificial translation.
+    velocity={1,0,0};
+    assert(clipSwimMotion(blockCenter,blockCenter+Vec{1,0,0},velocity,construction)==blockCenter);
+    assert(length(velocity)==0);
+    // Render geometry can be absent: occupancy is still authoritative.
+    assert(built.terrain.empty()&&construction(blockCenter));
+    std::cout<<"PASS swept construction contact; face gap "<<gap<<" m; 1000 repeated resting contacts\n";
     // Actual frame path with an obstacle: constrain artificial movement
     // without affecting tracking origin or rotating the headset.
     TrackedSwimmer contact;Vec pos{0,area.surface-1.1,-6};
