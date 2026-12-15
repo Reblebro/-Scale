@@ -13,6 +13,7 @@ class SolidWater {
     using Field=std::array<Vec,N>;
     std::array<bool,N> solid_{};
     Vec speed_{};
+    bool stationary_{};
     double fluidRms(const Scalar& p)const{
         double q=0;int n=0;
         for(int i=0;i<N;++i)if(!solid_[i]){q+=p[i]*p[i];++n;}
@@ -39,7 +40,7 @@ public:
         if(!finite(velocity)||length(velocity)>1000.)return false;
         for(int a=0;a<3;++a)if(lo[a]<0||hi[a]>S||lo[a]>=hi[a])return false;
         if((hi[0]-lo[0])*(hi[1]-lo[1])*(hi[2]-lo[2])>=N)return false;
-        solid_.fill(false);speed_=velocity;
+        solid_.fill(false);speed_=velocity;stationary_=false;
         for(int z=lo[2];z<hi[2];++z)for(int y=lo[1];y<hi[1];++y)for(int x=lo[0];x<hi[0];++x)
             solid_[LocalWater::index(x,y,z)]=true;
         return true;
@@ -84,6 +85,58 @@ public:
         out.accepted=true;
         return out;
     }
+    // Closed stationary terrain domain. Free cells must not connect through
+    // a periodic seam. This is a stair-step impermeable boundary, NOT a
+    // cut-cell or atmospheric free-surface pressure condition.
+    bool setStationaryMask(const std::array<bool,N>& mask){
+        bool free=false;
+        for(int i=0;i<N;++i)if(!mask[i]){
+            const int p[3]={i%S,i/S%S,i/(S*S)};
+            for(int a=0;a<3;++a){
+                const int j=WaterFlow::neighbor(i,a,1);
+                if(!mask[j]){
+                    if(p[a]==S-1)return false;
+                    free=true;
+                }
+            }
+        }
+        if(!free)return false;
+        solid_=mask;speed_={};stationary_=true;return true;
+    }
+    bool stationary()const{return stationary_;}
+    struct StaticReport {
+        Report projection{};
+        Vec anchorImpulse{};
+        double energyBefore{},energyAfter{};
+        bool accepted{};
+    };
+    // Dynamic pressure only; external anchor takes the opposite momentum
+    // change. No fluid mass is assigned to constrained face slots.
+    StaticReport projectStationary(LocalWater& water,int limit=256,double tolerance=1e-8)const{
+        StaticReport out;
+        if(!stationary_||!WaterFlow::valid(water)||limit<1||limit>256||
+           !std::isfinite(tolerance)||tolerance<=0.)return out;
+        auto account=[&](const Field& f){
+            Vec p{};double e=0.;
+            for(int i=0;i<N;++i)for(int a=0;a<3;++a)
+                if(!solid_[i]&&!solid_[WaterFlow::neighbor(i,a,1)]){
+                    p[a]+=water.cellMass*f[i][a];
+                    e+=.5*water.cellMass*f[i][a]*f[i][a];
+                }
+            return std::pair{p,e};
+        };
+        auto trial=water;
+        const auto [p0,e0]=account(water.velocity);out.energyBefore=e0;
+        if(!finite(p0)||!std::isfinite(e0))return out;
+        out.projection=project(trial,limit,tolerance*.1);
+        if(!out.projection.accepted||out.projection.after>tolerance||
+           out.projection.wallError!=0.||!WaterFlow::valid(trial))return out;
+        const auto [p1,e1]=account(trial.velocity);out.energyAfter=e1;
+        out.anchorImpulse=p0-p1;
+        if(!finite(out.anchorImpulse)||!std::isfinite(e1)||
+           e1>e0+1e-10*std::max(1.,e0))return out;
+        water=trial;out.accepted=true;return out;
+    }
     // Dynamic translation on a FIXED mask: free face DOFs carry rho*h^3
     // mass; boundary faces are constraints, not additional water mass.
     // Solve D M^-1 D^T jointly with the three body velocity DOFs.
@@ -95,7 +148,7 @@ public:
     CoupledReport projectCoupled(LocalWater& water, Body& body, int limit=256,
                                  double tolerance=1e-8) {
         CoupledReport out;
-        if(!body.valid() || !WaterFlow::valid(water) || length(body.velocity)>1000. ||
+        if(stationary_ || !body.valid() || !WaterFlow::valid(water) || length(body.velocity)>1000. ||
            limit<1 || !std::isfinite(tolerance) || tolerance<=0. ||
            !std::any_of(solid_.begin(),solid_.end(),[](bool v){return v;}))return out;
         const double ratio=water.cellMass/body.mass;
@@ -206,7 +259,7 @@ public:
     RemapReport translateAndProject(LocalWater& water,Body& body,int axis,int direction,
                                     int limit=256,double tolerance=1e-8){
         RemapReport out;
-        if(axis<0||axis>=3||(direction!=1&&direction!=-1)||!body.valid()||
+        if(stationary_||axis<0||axis>=3||(direction!=1&&direction!=-1)||!body.valid()||
            !WaterFlow::valid(water)||!std::isfinite(water.origin.x)||
            !std::isfinite(water.origin.y)||!std::isfinite(water.origin.z))return out;
         auto trial=*this; trial.solid_.fill(false);
