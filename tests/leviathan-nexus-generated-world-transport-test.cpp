@@ -156,6 +156,57 @@ int main(){
     assert(water.velocity==beforeBoundary);
     water.velocity.fill(Vec{});
 
+    // Probe a nonzero discrete streamfunction loop using the real MAC field.
+    // This is deliberately exploratory: either the generated dual geometry
+    // accepts the closed circulation with conservative transport, or it
+    // rejects at a named closed-boundary / dual-divergence gate with rollback.
+    struct Vortex {int a{},b{},d{},x{},y{},z{};bool full{};};
+    std::optional<Vortex> vortex;
+    const double fullVolume=water.cellSize*water.cellSize*water.cellSize;
+    for(int pass=0;pass<2&&!vortex;++pass)
+        for(int z=2;z<LocalWater::Side-2&&!vortex;++z)
+            for(int y=2;y<LocalWater::Side-2&&!vortex;++y)
+                for(int x=2;x<LocalWater::Side-2&&!vortex;++x){
+                    const int a=LocalWater::index(x-1,y-1,z);
+                    const int b=LocalWater::index(x,y-1,z);
+                    const int d=LocalWater::index(x-1,y,z);
+                    if(!geometry.faceOpen(0,a)||!geometry.faceOpen(0,d)||
+                       !geometry.faceOpen(1,a)||!geometry.faceOpen(1,b))continue;
+                    const bool full=geometry.dualVolume[0][a]>=fullVolume*(1.-1e-9)&&
+                        geometry.dualVolume[0][d]>=fullVolume*(1.-1e-9)&&
+                        geometry.dualVolume[1][a]>=fullVolume*(1.-1e-9)&&
+                        geometry.dualVolume[1][b]>=fullVolume*(1.-1e-9);
+                    if((pass==0&&!full)||(pass==1&&full))continue;
+                    vortex=Vortex{a,b,d,x,y,z,full};
+                }
+    int vortexFailure=-1;double vortexDivergence=0.,vortexCourant=0.;
+    bool vortexAccepted=false,vortexRollback=false;
+    if(vortex){
+        constexpr double speed=.05;
+        water.velocity[vortex->a].x=speed;
+        water.velocity[vortex->d].x=-speed;
+        water.velocity[vortex->a].y=-speed;
+        water.velocity[vortex->b].y=speed;
+        const auto beforeVortex=water.velocity;
+        const auto report=CutCellTransport{}.advance(water,geometry,sampler,world,wet,offset,Step,.45,1e-8);
+        vortexAccepted=report.accepted;
+        vortexFailure=static_cast<int>(report.failure);
+        vortexDivergence=report.maxMassDivergence;
+        vortexCourant=report.maxCourant;
+        if(report.accepted){
+            for(int axis=0;axis<3;++axis)
+                near(report.momentumAfter[axis],report.momentumBefore[axis],
+                     1e-10*std::max(1.,std::abs(report.momentumBefore[axis])),
+                     "generated-world vortex momentum conservation");
+            assert(report.energyAfter<=report.energyBefore+1e-10*std::max(1.,report.energyBefore));
+        }else{
+            assert(report.failure==CutCellTransport::Failure::BoundaryFlux||
+                   report.failure==CutCellTransport::Failure::AdvectingFieldDivergence);
+            vortexRollback=water.velocity==beforeVortex;
+            assert(vortexRollback);
+        }
+    }
+
     // A terrain edit on a watched page must reject before publishing any
     // transport candidate, even when the velocity field is otherwise valid.
     bool edited=false;
@@ -174,6 +225,12 @@ int main(){
         <<" zero_active_dofs="<<zero.activeDofs<<" zero_internal_edges="<<zero.internalEdges
         <<" zero_max_mass_divergence="<<zero.maxMassDivergence<<" zero_cfl="<<zero.maxCourant
         <<" boundary_sample_mps="<<*boundarySample<<" boundary_rejected=1 boundary_rollback=1"
+        <<" vortex_candidate="<<(vortex?1:0)
+        <<" vortex_region="<<(vortex?(vortex->full?"full":"partial"):"none")
+        <<" vortex_xyz="<<(vortex?vortex->x:-1)<<","<<(vortex?vortex->y:-1)<<","<<(vortex?vortex->z:-1)
+        <<" vortex_accepted="<<(vortexAccepted?1:0)<<" vortex_failure="<<vortexFailure
+        <<" vortex_max_mass_divergence="<<vortexDivergence<<" vortex_cfl="<<vortexCourant
+        <<" vortex_rollback="<<(vortexRollback?1:0)
         <<" stale_rejected=1 stale_rollback=1"<<std::endl;
     std::cout<<"PASS generated LabWorld geometry -> production MAC sampler -> production transport acceptance/rejection boundary"<<std::endl;
 }
