@@ -850,6 +850,7 @@ static void seededQuestPool(){
                         bool changed=false,clipped=false;
                         for(int k=0;k<8;++k){
                             changed=changed||sm->id[a][k]!=sp->id[a][k];
+                            if(sm->weight[a][k]==0.&&sp->weight[a][k]==0.)continue;
                             const int id=sm->id[a][k];
                             const int x=id%LocalWater::Side,y=id/LocalWater::Side%LocalWater::Side,
                                       z=id/(LocalWater::Side*LocalWater::Side);
@@ -957,7 +958,7 @@ static void momentStencilContinuity(){
     const Vec contact=water.origin+Vec{5.5,4.5,5.5}*water.cellSize;
     double maxError=0.;unsigned crossings=0;
     for(int a=0;a<3;++a){
-        const int b1=(a+1)%3,b2=(a+2)%3;
+        const int b1=(a+1)%3;
         const double q=(contact[b1]-water.origin[b1])/water.cellSize;
         const double boundary=std::round(q-.5)+.5,delta=1e-6;
         Vec minus=contact,plus=contact;
