@@ -46,21 +46,51 @@ static Vec totalMomentum(const DynamicTail& fish,const LocalWater& water,
 // world-space dualVolumeCentroid, converted back into the actor/water local
 // frame. It must not use apertureCentroid, dualBoundaryCentroid or the primal
 // face center: those are different geometric measures.
-static Vec cutAngularMomentum(const LocalWater& water,const CutFaceGeometry& geometry){
+static Vec cutAngularMomentum(const LocalWater& water,const CutFaceGeometry& geometry,
+        double* minOpenDualVolume=nullptr,double* maxCentroidOffset=nullptr){
     assert(geometry.matchesField(water));
     Vec result{};
-    for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a){
-        if(!geometry.faceOpen(a,i))continue;
-        const Vec centroid=geometry.dualVolumeCentroid[a][i]-geometry.waterToWorld;
-        assert(finite(centroid));
-        Vec momentum{};momentum[a]=geometry.faceMass(a,i)*water.velocity[i][a];
-        result+=cross(centroid,momentum);
-    }
+    const double h=water.cellSize,half=h*.5,tolerance=1e-9*
+        std::max({1.,std::abs(water.origin.x+geometry.waterToWorld.x),
+                     std::abs(water.origin.y+geometry.waterToWorld.y),
+                     std::abs(water.origin.z+geometry.waterToWorld.z),h});
+    for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)
+        for(int x=0;x<LocalWater::Side;++x){
+            const int i=LocalWater::index(x,y,z);
+            const Vec cellCenter=water.origin+geometry.waterToWorld+
+                Vec{x+.5,y+.5,z+.5}*h;
+            for(int a=0;a<3;++a){
+                if(!geometry.faceOpen(a,i))continue;
+                const double mass=geometry.faceMass(a,i);
+                const double volume=geometry.dualVolume[a][i];
+                assert(mass>0.&&volume>0.);
+                if(minOpenDualVolume)*minOpenDualVolume=
+                    std::min(*minOpenDualVolume,volume);
+                Vec face=cellCenter;face[a]+=.5*h;
+                const Vec centroid=geometry.dualVolumeCentroid[a][i];
+                const Vec localCentroid=centroid-geometry.waterToWorld;
+                const Vec lo=face-Vec{half,half,half},hi=face+Vec{half,half,half};
+                // A positive-mass open DOF must have a real centroid inside
+                // its exact dual box. This also catches Terrain's small-sliver
+                // zero-sentinel edge case instead of treating it as a valid
+                // point at the origin.
+                assert(finite(centroid)&&localCentroid.x>=lo.x-tolerance&&
+                    localCentroid.x<=hi.x+tolerance&&localCentroid.y>=lo.y-tolerance&&
+                    localCentroid.y<=hi.y+tolerance&&localCentroid.z>=lo.z-tolerance&&
+                    localCentroid.z<=hi.z+tolerance);
+                if(maxCentroidOffset)*maxCentroidOffset=
+                    std::max(*maxCentroidOffset,length(localCentroid-face));
+                Vec momentum{};momentum[a]=mass*water.velocity[i][a];
+                result+=cross(localCentroid,momentum);
+            }
+        }
     return result;
 }
 static Vec totalAngularMomentum(const DynamicTail& fish,const LocalWater& water,
-        const CutFaceGeometry& geometry){
-    return fish.angularMomentum()+cutAngularMomentum(water,geometry);
+        const CutFaceGeometry& geometry,double* minOpenDualVolume=nullptr,
+        double* maxCentroidOffset=nullptr){
+    return fish.angularMomentum()+cutAngularMomentum(
+        water,geometry,minOpenDualVolume,maxCentroidOffset);
 }
 
 // Fault-injection wrapper only. All actual impulses still go through the
@@ -154,7 +184,9 @@ int main(){
     auto expectedFish=fish;
     auto expectedWater=water;
     const Vec p0=totalMomentum(expectedFish,expectedWater,geometry);
-    const Vec l0=totalAngularMomentum(expectedFish,expectedWater,geometry);
+    double minOpenDualVolume=std::numeric_limits<double>::infinity(),maxCentroidOffset=0.;
+    const Vec l0=totalAngularMomentum(expectedFish,expectedWater,geometry,
+        &minOpenDualVolume,&maxCentroidOffset);
     const double e0=expectedFish.energy()+cutEnergy(expectedWater,geometry);
     const auto expected=expectedFish.stepWithLoads(expectedWater,intent,loads,Step);
     assert(expected.accepted&&expected.sweeps>0&&expected.motorWork>0.);
@@ -168,7 +200,8 @@ int main(){
     const double allowedWork=expected.motorWork+expected.thrustWork+
         expected.constraintGain+std::max(0.,expected.hydrostaticWork);
     const double momentumError=length(p1-p0);
-    const double angularError=length(l1-l0);
+    const Vec angularResidual=l1-l0;
+    const double angularError=length(angularResidual);
     const double energyExcess=e1-e0-allowedWork;
     assert(momentumError<1e-8);
     assert(std::isfinite(angularError)); // Exact dual-volume first moment.
@@ -368,7 +401,12 @@ int main(){
         <<" motor_work_J="<<expected.motorWork
         <<" thrust_work_J="<<expected.thrustWork
         <<" momentum_residual_Ns="<<momentumError
-        <<" cut_dual_angular_residual_Nms="<<angularError
+        <<" cut_dual_angular_gate=OPEN cut_dual_angular_residual_Nms="<<angularError
+        <<" cut_dual_angular_dx_Nms="<<angularResidual.x
+        <<" cut_dual_angular_dy_Nms="<<angularResidual.y
+        <<" cut_dual_angular_dz_Nms="<<angularResidual.z
+        <<" min_open_dual_volume_m3="<<minOpenDualVolume
+        <<" max_dual_centroid_offset_m="<<maxCentroidOffset
         <<" energy_excess_J="<<energyExcess
         <<" variable_mass_stencil=1 late_reject_rollback=1 exact_retry=1"
         <<" joint_solver_reject_rollback=1 blocked_face_rollback=1"
