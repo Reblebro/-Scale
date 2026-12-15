@@ -181,7 +181,10 @@ static SurfaceMoments tileSurfaceMoments(const CutFaceGeometry& geometry){
         const int i=LocalWater::index(x,0,z);
         const double area=geometry.freeSurfaceArea[i];
         assert(std::isfinite(area)&&area>=0.);
-        if(area>0.)assert(finite(geometry.freeSurfaceCentroid[i]));
+        if(area>0.){
+            const Vec centroid=geometry.freeSurfaceCentroid[i];
+            assert(std::isfinite(centroid.x)&&std::isfinite(centroid.y)&&std::isfinite(centroid.z));
+        }
         result.area+=area;
         result.first+=geometry.freeSurfaceCentroid[i]*area;
     }
