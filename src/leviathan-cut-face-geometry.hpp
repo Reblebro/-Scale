@@ -163,10 +163,16 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                 const Vec lo=face-half,hi=face+half;
                 int neighborCell[3]={x,y,z};++neighborCell[a];
                 const int neighbor=LocalWater::index(neighborCell[0],neighborCell[1],neighborCell[2]);
-                // Two exactly dry primal cells cannot contain a wet staggered
-                // dual volume. Leave all six patches and their centroids at
-                // the canonical zero sentinel instead of measuring dry faces.
-                if(cells.cells[id].volume<=0.&&cells.cells[neighbor].volume<=0.)continue;
+                // Skip only a truly dry pair with no wet trace on any of
+                // its six primal faces or atmospheric interface. A zero-volume
+                // cell can still own a positive boundary trace at the waterline;
+                // measuring those traces is required for reciprocal patches.
+                bool wetTrace=cells.cells[id].freeSurfaceArea>areaTolerance||
+                              cells.cells[neighbor].freeSurfaceArea>areaTolerance;
+                for(int k=0;k<6;++k)
+                    wetTrace=wetTrace||cells.cells[id].face[k]>areaTolerance||
+                                      cells.cells[neighbor].face[k]>areaTolerance;
+                if(cells.cells[id].volume<=0.&&cells.cells[neighbor].volume<=0.&&!wetTrace)continue;
                 Vec leftHi=hi,rightLo=lo;leftHi[a]=face[a];rightLo[a]=face[a];
                 const auto left=scalevr::measureWetBox(world,wet,{lo,leftHi},true,true,false,true);
                 const auto right=scalevr::measureWetBox(world,wet,{rightLo,hi},true,true,false,true);
