@@ -1,0 +1,29 @@
+name: Leviathan W03 shared debris water loads
+on:
+  push:
+    branches: [leviathan/w03-debris-water-loads]
+    paths:
+      - src/leviathan-debris-water.hpp
+      - tests/leviathan-debris-water-test.cpp
+      - .github/workflows/leviathan-debris-water.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native coupled debris reference
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/leviathan-debris-water-test.cpp src/world.cpp -o /tmp/leviathan-debris-water
+          /usr/bin/time -v /tmp/leviathan-debris-water
+      - name: Address and undefined behavior checks
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O1 -g -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc tests/leviathan-debris-water-test.cpp src/world.cpp -o /tmp/leviathan-debris-water-sanitize
+          /tmp/leviathan-debris-water-sanitize
