@@ -36,10 +36,10 @@ int main(){
     // alone does not transfer the canonical terrain mask or pressure state.
     auto staged=water;
     WaterFlow periodic;
-    unsigned incomingCalls=0;
+    int incomingCalls=0;
     const auto handoff=FaceHandoff::shift(staged,periodic,plan.cells,
         [&](Vec position,int axis)->std::optional<double>{
-            assert(finite(position)&&axis>=0&&axis<3);
+            assert(leviathan::finite(position)&&axis>=0&&axis<3);
             ++incomingCalls;
             return 0.;
         });
