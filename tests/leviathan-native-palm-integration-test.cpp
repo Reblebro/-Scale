@@ -1,0 +1,68 @@
+#include "../src/leviathan-quest-swim.hpp"
+#include <cassert>
+#include <iostream>
+using namespace leviathan;
+using namespace scalevr;
+static TrackedPalms pairHands(){
+    return {TrackedPalm{{-.35,-.05,0},{0,0,1},{-.35,-.05,0}},
+            TrackedPalm{{.35,-.25,0},{0,0,1},{.35,-.25,0}}};
+}
+static bool sameBody(const RigidSwimBody& a,const RigidSwimBody& b){
+    return a.body.position==b.body.position&&a.body.velocity==b.body.velocity&&
+           a.angularMomentum==b.angularMomentum&&a.orientation.x==b.orientation.x&&
+           a.orientation.y==b.orientation.y&&a.orientation.z==b.orientation.z&&a.orientation.w==b.orientation.w;
+}
+int main(){
+    LabWorld world(true);world.base.fill(-2.);world.resources=100;
+    const int obstruction=(TerrainRadius-6)*GridSide+TerrainRadius;
+    assert(world.build(obstruction,1,{10,0,10}));
+    const WaterArea area(world);
+    TrackedSwimmer actual,expected;
+    assert(actual.enableSharedTerrainWater(world,area));
+    assert(expected.enableSharedTerrainWater(world,area));
+    const Vec center{-.2,-.45,-5.5};
+    actual.swimmer.rigid.body.position=center;
+    expected.swimmer.rigid.body.position=center;
+    const auto hands=pairHands();
+    const std::array<Vec,2> sweep{Vec{0,0,.2},Vec{0,0,.2}};
+    actual.previous=hands;expected.previous=hands;
+    const auto before=actual.swimmer.rigid;
+    assert(nativeHumanFaceSupport(before,before,actual.water,area,world,actual.sharedDomain.excluded()).supported);
+    PalmWetAdmission admission(world,actual.sharedFootprint,actual.water,actual.sharedDomain,
+                               actual.sharedMaskCache,actual.sharedWorldOffset);
+    const Vec left=area.world(center+hands[0]->offset);
+    const Vec right=area.world(center+hands[1]->offset);
+    const auto clear=admission.inspect(left-sweep[0]*Step,left);
+    const auto blocked=admission.inspect(right-sweep[1]*Step,right);
+    assert(clear.accepted()&&clear.wetFraction>.999999);
+    assert(blocked.status==PalmWetAdmission::Status::Geometry&&!blocked.geometryClear);
+    auto onlyLeft=hands;onlyLeft[1].reset();
+    assert(actual.tick(area,hands,sweep,&world));
+    assert(expected.tick(area,onlyLeft,sweep,&world));
+    assert(sameBody(actual.swimmer.rigid,expected.swimmer.rigid));
+    assert(actual.water.velocity==expected.water.velocity);
+    assert(std::abs(actual.work-expected.work)<1e-15&&actual.work>0);
+    assert(actual.sharedPalmAdmitted==1&&actual.sharedPalmGeometryBlocked==1);
+    assert(actual.sharedPalmStencilRejects==0&&actual.sharedPalmGeometryChanged==0);
+    assert(actual.previous[1]&&actual.previous[1]->trackingPosition==hands[1]->trackingPosition);
+    const auto fitted=fitArm(actual.swimmer.dimensions,1,
+        inverseRotate(actual.swimmer.rigid.orientation,hands[1]->offset),
+        inverseRotate(actual.swimmer.rigid.orientation,hands[1]->normal));
+    assert(std::abs(actual.swimmer.joints[1].swing-fitted.swing)<1e-12);
+    assert(std::abs(actual.swimmer.joints[1].bend-fitted.bend)<1e-12);
+
+    // Any canonical edit invalidates the admitted mask. The next native
+    // tick must reject before actor, field or clock state can be committed.
+    const auto acceptedBody=actual.swimmer.rigid;
+    const auto acceptedField=actual.water;
+    const auto acceptedTicks=actual.sharedDomainTicks;
+    const int remote=(TerrainRadius-6)*GridSide+(TerrainRadius+2);
+    assert(world.build(remote,1,{10,0,10}));
+    const bool staleAccepted=actual.tick(area,hands,sweep,&world);
+    assert(!staleAccepted&&actual.sharedTerrainInvalid&&actual.sharedPalmGeometryChanged==1);
+    assert(actual.sharedDomainTicks==acceptedTicks&&sameBody(actual.swimmer.rigid,acceptedBody));
+    assert(actual.water.velocity==acceptedField.velocity);
+    std::cout<<"PASS production swept palm admission: clear hand propels, solid-occluded hand contributes zero, tracked pose retained, stale terrain mask rejects atomically\n";
+    std::cout<<"NATIVE_PALM admitted="<<actual.sharedPalmAdmitted<<" geometry_blocked="<<actual.sharedPalmGeometryBlocked
+             <<" stale_mask_rejects="<<actual.sharedPalmGeometryChanged<<" positive_work_J="<<actual.work<<"\n";
+}
