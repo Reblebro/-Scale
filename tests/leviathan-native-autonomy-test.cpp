@@ -129,7 +129,7 @@ int main(){
         std::cout<<"QUEST_TURN yaw_rad="<<yaw<<" tail_joint_rad="<<turning.autonomousAnimal->jointAngle()
             <<" actuator_work_J="<<turning.autonomyActualWork<<" rejected="<<turning.autonomyRejected<<"\n";
         assert(turning.autonomyTicks==240&&turning.autonomyRejected==0&&turning.autonomyDeferredTurns==0);
-        assert(yaw>.01&&turning.autonomousAnimal->center().x>turnSpawn.x,
+        assert((yaw>.01&&turning.autonomousAnimal->center().x>turnSpawn.x)&&
             "native dynamic-tail hinge did not steer toward the lateral waypoint");
     }
     std::cout<<"QUEST_AUTONOMY ticks="<<scene.autonomyTicks

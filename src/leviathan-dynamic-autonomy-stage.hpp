@@ -173,8 +173,7 @@ DynamicAutonomyTrial stageDynamicAutonomy(
        !std::isfinite(actor.species.mass)||actor.species.mass<=0.||
        !finite(goal)||!std::isfinite(acceptedMemory.remainingJoules)||
        acceptedMemory.remainingJoules<0.||
-       !std::isfinite(straightHeadingTolerance)||straightHeadingTolerance<0.||
-       straightHeadingTolerance>Pi)return out;
+       !std::isfinite(yawResponseTime)||yawResponseTime<=0.)return out;
     const auto torsoFlow=FaceCoupling::sample(water,actor.torso.body.position,solid);
     const auto tailFlow=FaceCoupling::sample(water,actor.tail.body.position,solid);
     const Vec forward=scalevr::rotate(actor.torso.orientation,{0,0,-1});
