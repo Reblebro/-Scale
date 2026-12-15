@@ -11,7 +11,7 @@ namespace leviathan {
 struct NativeHumanFaceSupport {
     bool supported{};
     double wetFraction{};
-    unsigned sampledPoses{},wetSections{},missingSections{},missingCenters{};
+    unsigned sampledPoses{},wetSections{},missingCenters{};
     Vec firstUnsupported{};
 };
 inline Orientation supportNlerp(Orientation a,Orientation b,double t){
@@ -47,12 +47,7 @@ inline NativeHumanFaceSupport nativeHumanFaceSupport(
             const double fraction=canonicalSectionWet(world,area.world(p),section.radius,area.surface);
             const double displaced=section.fraction*fraction;
             wet+=displaced;
-            if(displaced<=1e-8)continue;
-            ++out.wetSections;
-            if(!FaceCoupling::sample(water,p,solid)){
-                ++out.missingSections;
-                if(out.firstUnsupported==Vec{})out.firstUnsupported=p;
-            }
+            if(displaced>1e-8)++out.wetSections;
         }
         out.wetFraction=std::max(out.wetFraction,wet);
         // The current reduced-order passive torso drag is sampled at COM.
@@ -62,7 +57,7 @@ inline NativeHumanFaceSupport nativeHumanFaceSupport(
             if(out.firstUnsupported==Vec{})out.firstUnsupported=pose.body.position;
         }
     }
-    out.supported=out.missingSections==0&&out.missingCenters==0;
+    out.supported=out.missingCenters==0;
     return out;
 }
 }
