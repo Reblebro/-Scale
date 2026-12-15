@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water, leviathan/w04-native-quest-autonomy, physics/nexus-native-human-fish-convergence, nexus/fix-cut-cell-reference-api, physics/nexus-cut-face-mass-integration-v2, terrain/free-surface-geometry, terrain/dual-boundary-moments]
+    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water, leviathan/w04-native-quest-autonomy, physics/nexus-native-human-fish-convergence, nexus/fix-cut-cell-reference-api, physics/nexus-cut-face-mass-integration-v2, terrain/free-surface-geometry, terrain/dual-boundary-moments, nexus/centroid-moment-coupling]
   workflow_dispatch:
 permissions:
   contents: read
@@ -181,6 +181,13 @@ jobs:
           /usr/bin/time -f 'cut_pressure_reference_peak_rss_kib=%M elapsed_s=%e' /tmp/cut-pressure-reference
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-cut-cell-pressure-operator-reference-test.cpp -o /tmp/cut-pressure-reference-san
           /tmp/cut-pressure-reference-san
+      - name: Ledger canonical wet-domain shift rejection across planner and face handoff
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-wet-domain-shift-guard-test.cpp -o /tmp/wet-domain-shift-guard
+          /tmp/wet-domain-shift-guard
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-wet-domain-shift-guard-test.cpp -o /tmp/wet-domain-shift-guard-san
+          /tmp/wet-domain-shift-guard-san
       - name: Exact stationary pressure topology and native-mask performance
         run: |
           set -euo pipefail
