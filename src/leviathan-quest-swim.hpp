@@ -193,11 +193,9 @@ struct NativeMaskedSwimField {
         if(active){active=false;++handoffs;}
         lastReject=why;
     }
-    void recordExternalImpulse(Vec impulse,Vec angular={}){
+    void recordTrackingImpulse(Vec impulse,Vec angular={}){
         if(!finite(impulse)||!finite(angular))return;
-        externalImpulse+=impulse;
-        if(whyIsTracking_)trackingImpulse+=impulse;
-        externalAngularImpulse+=angular;
+        externalImpulse+=impulse;trackingImpulse+=impulse;externalAngularImpulse+=angular;
     }
     void recordContactImpulse(Vec impulse){
         if(!finite(impulse))return;
@@ -309,6 +307,7 @@ struct NativeMaskedSwimField {
 
 struct TrackedSwimmer {
     Swim3D swimmer;
+    NativeMaskedSwimField maskedField;
     LocalWater water{1.5,{-9,-15,-15}};
     bool wet=false;
     std::optional<std::int64_t> lastTime;
@@ -322,13 +321,21 @@ struct TrackedSwimmer {
     void clearSamples(){lastTime.reset();previous={};clock.discardFraction();pendingSweep={};work=0;}
     // Tracking interruptions freeze inertial movement deliberately. Never
     // interpret a reappearing hand or a skipped frame as a stroke.
-    void suspend(){clearSamples();swimmer.rigid.body.velocity={};swimmer.rigid.angularMomentum={};}
-    void leave(){suspend();wet=false;}
+    void suspend(){
+        clearSamples();
+        if(maskedField.active){
+            maskedField.recordTrackingImpulse(-swimmer.rigid.body.momentum(),-swimmer.rigid.angularMomentum);
+        }
+        swimmer.rigid.body.velocity={};swimmer.rigid.angularMomentum={};
+    }
+    void leave(){suspend();wet=false;maskedField.deactivate(NativeMaskedSwimReject::Support);}
     bool syncRegion(const WaterArea& area,Vec center,Orientation yaw,bool enabled,const scalevr::LabWorld* terrain=nullptr){
         bool next=enabled&&area.immersed(center,wet)&&(!terrain||canonicalWaterColumn(*terrain,center,area.surface));
         if(next&&!wet){
             suspend();swimmer=Swim3D{};swimmer.rigid.body.position=area.local(center);
             swimmer.rigid.orientation=yaw;wet=true;
+            maskedField.reset();
+            if(terrain)maskedField.initialize(*terrain,area,swimmer.rigid);
         }else if(!next&&wet)leave();
         return wet;
     }
@@ -341,11 +348,23 @@ struct TrackedSwimmer {
     // Use Lab 4's directional paddle and rotational point-impulse kernel,
     // with measured palm sweep in world axes rather than scripted joint deltas.
     bool tick(const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep,const scalevr::LabWorld* terrain=nullptr){
-        // Trial state keeps a rejected impulse/pose from reaching the live pool.
-        auto trial=swimmer;auto field=water;
-        double nextWork{},nextWet{};
-        if(!trackedPhysicalTick(trial,field,area,hands,sweep,nextWork,nextWet,terrain))return false;
-        swimmer=trial;water=field;work=nextWork;wetFraction=nextWet;
+        auto trial=swimmer;
+        if(maskedField.active&&terrain){
+            const auto rejected=maskedField.advance(*terrain,area,trial.rigid,hands,sweep);
+            if(rejected==NativeMaskedSwimReject::None){
+                swimmer=trial;work=maskedField.lastWork;wetFraction=maskedField.lastWetFraction;
+                ticks=static_cast<unsigned>(clock.ticks()+1);++terrainTicks;fit(hands);return true;
+            }
+            if(rejected!=NativeMaskedSwimReject::Geometry&&rejected!=NativeMaskedSwimReject::Support)
+                return false;
+            // The fixed local domain has no moving-mask remap. Preserve its
+            // last accepted snapshot and explicitly hand off to the legacy
+            // terrain-clipped path rather than reusing a stale mask.
+            maskedField.deactivate(rejected);
+        }
+        auto legacyField=water;double nextWork{},nextWet{};
+        if(!trackedPhysicalTick(trial,legacyField,area,hands,sweep,nextWork,nextWet,terrain))return false;
+        swimmer=trial;water=legacyField;work=nextWork;wetFraction=nextWet;
         ticks=static_cast<unsigned>(clock.ticks()+1);
         if(terrain)++terrainTicks;
         if(ticks%4==0)water.diffuse(.035);
@@ -411,6 +430,7 @@ struct TrackedSwimmer {
             const Vec before=b.body.position;
             if(!tick(area,sample,sweep,terrain))return OceanClock::TickDecision::Reject;
             const Vec desired=b.body.position;
+            const Vec velocityBeforeContact=b.body.velocity;
             b.body.position=area.local(clipSwimMotion(area.world(before),area.world(desired),b.body.velocity,blocked));
             if(length(b.body.position-desired)>1e-7)++contacts;
             // Physical crouching is not an artificial downward movement. If
@@ -439,6 +459,8 @@ struct TrackedSwimmer {
                 }
             }
             }
+            if(maskedField.active)
+                maskedField.recordContactImpulse((b.body.velocity-velocityBeforeContact)*b.body.mass);
             ++count;
             const Vec endpointWorld=area.world(b.body.position);
             return area.immersed(endpointWorld,true)&&(!terrain||canonicalWaterColumn(*terrain,endpointWorld,area.surface))?
