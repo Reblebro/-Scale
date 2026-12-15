@@ -516,7 +516,6 @@ static void seededDualBoundaryPatches(){
             else{
                 assert(std::isfinite(dualCentroid.x)&&std::isfinite(dualCentroid.y)&&
                        std::isfinite(dualCentroid.z));
-                Vec faceIndex{x+.5,y+.5,z+.5};faceIndex[a]+=.5;
                 Vec loIndex{x*1.,y*1.,z*1.},hiIndex{x+1.,y+1.,z+1.};
                 loIndex[a]+=.5;hiIndex[a]+=.5;
                 const Vec dualLo=waterLatticePoint(water.origin,offset,
@@ -565,7 +564,6 @@ static void seededDualBoundaryPatches(){
         for(int y=0;y<LocalWater::Side&&selectedAxis<0;++y)for(int x=0;x<LocalWater::Side&&selectedAxis<0;++x){
             const int p[3]={x,y,z},id=LocalWater::index(x,y,z);
             if(p[a]>=LocalWater::Side-1||geometry.dualVolume[a][id]<=volumeTolerance)continue;
-            Vec faceIndex{x+.5,y+.5,z+.5};faceIndex[a]+=.5;
             Vec loIndex{x*1.,y*1.,z*1.},hiIndex{x+1.,y+1.,z+1.};
             loIndex[a]+=.5;hiIndex[a]+=.5;
             const Vec lo=waterLatticePoint(water.origin,offset,
