@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 59d0e46d30f61674ad02ccbfbead2a24b9ff077a
+          ref: f76612d69a3f2f66af0384b561267dd3680426a5
           path: historical
           persist-credentials: false
       - name: Strict corrected shear reference
