@@ -23,8 +23,9 @@ struct CutFaceGeometry {
     using Component=std::array<double,N>;
     std::array<Component,3> dualVolume{},dualMass{},apertureArea{},apertureFraction{};
     std::array<std::array<bool,N>,3> lateralBoundary{};
-    std::array<double,N> cellVolume{};
-    std::uint32_t wetCells{},partialCells{},partialFaces{};
+    std::array<double,N> cellVolume{},freeSurfaceArea{};
+    std::array<Vec,N> freeSurfaceCentroid{};
+    std::uint32_t wetCells{},partialCells{},partialFaces{},freeSurfaceCells{};
     Vec fieldOrigin{},waterToWorld{};
     double cellSize{},density{};
     scalevr::WetFootprint footprint{};
@@ -113,9 +114,28 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
         out.watchedPages[scalevr::worldPageForCell(z*scalevr::GridSide+x)]=true;
     const double areaTolerance=1e-10*h2,volumeTolerance=1e-10*h3;
     for(int i=0;i<CutFaceGeometry::N;++i){
-        const double v=cells.cells[i].volume;
-        if(!std::isfinite(v)||v<0.||v>h3*(1.+1e-10))return {};
+        const auto& cell=cells.cells[i];
+        const double v=cell.volume;
+        if(!std::isfinite(v)||v<0.||v>h3*(1.+1e-10)||
+           !std::isfinite(cell.freeSurfaceArea)||cell.freeSurfaceArea<0.||
+           cell.freeSurfaceArea>h2*(1.+1e-10))return {};
         out.cellVolume[i]=std::clamp(v,0.,h3);
+        out.freeSurfaceArea[i]=cell.freeSurfaceArea;
+        out.freeSurfaceCentroid[i]=cell.freeSurfaceCentroid;
+        if(out.freeSurfaceArea[i]>areaTolerance){
+            const int x=i%LocalWater::Side,y=i/LocalWater::Side%LocalWater::Side,
+                      z=i/(LocalWater::Side*LocalWater::Side);
+            const Vec cellLo=origin+Vec{x*h,y*h,z*h};
+            const Vec cellHi=cellLo+Vec{h,h,h};
+            const double centroidTolerance=1e-9*std::max({1.,std::abs(cellLo.x),std::abs(cellLo.z),h});
+            if(!finite(out.freeSurfaceCentroid[i])||
+               std::abs(out.freeSurfaceCentroid[i].y-wet.surface)>centroidTolerance||
+               out.freeSurfaceCentroid[i].x<cellLo.x-centroidTolerance||
+               out.freeSurfaceCentroid[i].x>cellHi.x+centroidTolerance||
+               out.freeSurfaceCentroid[i].z<cellLo.z-centroidTolerance||
+               out.freeSurfaceCentroid[i].z>cellHi.z+centroidTolerance)return {};
+            ++out.freeSurfaceCells;
+        }
         if(out.cellVolume[i]>volumeTolerance){
             ++out.wetCells;
             if(out.cellVolume[i]<h3-volumeTolerance)++out.partialCells;

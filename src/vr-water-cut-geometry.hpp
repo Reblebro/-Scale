@@ -9,6 +9,10 @@ struct WetMeasure {
     bool valid{};
     double volume{};
     std::array<double,6> face{}; // -x,+x,-y,+y,-z,+z
+    // Exact horizontal water/air interface owned by this cell. A surface
+    // exactly on a grid plane belongs to the lower cell, avoiding duplicates.
+    double freeSurfaceArea{};
+    Vec freeSurfaceCentroid{};
 };
 namespace wetmeasure {
 struct Polygon {
@@ -65,6 +69,33 @@ inline double roofArea(const TerrainRoof& roof,double lx,double hx,double lz,dou
     for(const auto& face:TerrainRoof::faces){
         Polygon p;p.n=3;for(int i=0;i<3;++i)p.p[i]=v[face[i]];
         result+=depth(rectangle(p,lx,hx,lz,hz),y).first;
+    }
+    return result;
+}
+struct SurfaceMoment {
+    double area{},xMoment{},zMoment{};
+};
+inline SurfaceMoment surfaceMoment(Polygon p,double y){
+    bool positive=false;
+    for(unsigned i=0;i<p.n;++i)positive|=p.p[i].y<y;
+    if(!positive)return {};
+    p=clip(p,[&](Vec a){return y-a.y;});
+    SurfaceMoment out;
+    for(unsigned i=1;i+1<p.n;++i){
+        const Vec a=p.p[0],b=p.p[i],c=p.p[i+1];
+        const double area=.5*std::abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x));
+        out.area+=area;
+        out.xMoment+=area*(a.x+b.x+c.x)/3.;
+        out.zMoment+=area*(a.z+b.z+c.z)/3.;
+    }
+    return out;
+}
+inline SurfaceMoment roofSurface(const TerrainRoof& roof,double lx,double hx,double lz,double hz,double y){
+    const auto v=roof.vertices();SurfaceMoment result;
+    for(const auto& face:TerrainRoof::faces){
+        Polygon p;p.n=3;for(int i=0;i<3;++i)p.p[i]=v[face[i]];
+        const auto part=surfaceMoment(rectangle(p,lx,hx,lz,hz),y);
+        result.area+=part.area;result.xMoment+=part.xMoment;result.zMoment+=part.zMoment;
     }
     return result;
 }
@@ -128,6 +159,10 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
     const double lx=std::max(cell.lo.x,wet.minX),hx=std::min(cell.hi.x,wet.maxX);
     const double lz=std::max(cell.lo.z,wet.minZ),hz=std::min(cell.hi.z,wet.maxZ);
     const double ly=cell.lo.y,hy=std::min(cell.hi.y,wet.surface);
+    // Half-open vertical ownership: the cell immediately below a grid-aligned
+    // surface owns it. A cell above the surface never duplicates the interface.
+    const bool ownsFreeSurface=includeFaces&&wet.surface>ly&&wet.surface<=cell.hi.y;
+    double freeSurfaceXMoment=0.,freeSurfaceZMoment=0.;
     // Even a zero-volume neighbor has the same geometric trace on a
     // shared footprint/surface boundary. BC ownership is separate.
     if(hx>lx&&hz>lz){
@@ -138,6 +173,12 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         const double a=std::max(lx,roof.x0),b=std::min(hx,roof.x0+1);
         const double c=std::max(lz,roof.z0),d=std::min(hz,roof.z0+1);
         if(hy>ly)out.volume+=roofVolume(roof,a,b,c,d,ly,hy);
+        if(ownsFreeSurface){
+            const auto surface=roofSurface(roof,a,b,c,d,wet.surface);
+            out.freeSurfaceArea+=surface.area;
+            freeSurfaceXMoment+=surface.xMoment;
+            freeSurfaceZMoment+=surface.zMoment;
+        }
         if(includeFaces)for(int side=0;side<2;++side){
             const double y=side?cell.hi.y:cell.lo.y;
             if(y<=wet.surface)out.face[2+side]+=roofArea(roof,a,b,c,d,y);
@@ -147,6 +188,13 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
             const auto box=world.blockBox(x,z);
             const double area=overlap(a,b,box.lo.x,box.hi.x)*overlap(c,d,box.lo.z,box.hi.z);
             out.volume-=area*overlap(ly,hy,box.lo.y,box.hi.y);
+            if(ownsFreeSurface&&area>0.&&within(wet.surface,box.lo.y,box.hi.y)){
+                const auto blocked=roofSurface(roof,std::max(a,box.lo.x),std::min(b,box.hi.x),
+                    std::max(c,box.lo.z),std::min(d,box.hi.z),wet.surface);
+                out.freeSurfaceArea-=blocked.area;
+                freeSurfaceXMoment-=blocked.xMoment;
+                freeSurfaceZMoment-=blocked.zMoment;
+            }
             if(includeFaces)for(int side=0;side<2;++side){
                 const double y=side?cell.hi.y:cell.lo.y;
                 if(y<=wet.surface&&within(y,box.lo.y,box.hi.y)&&area>0)
@@ -168,8 +216,28 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         value=std::clamp(value,0.,max);return true;
     };
     if(!bounded(out.volume,capacity))return {};
-    if(includeFaces)for(int a=0;a<3;++a)for(int side=0;side<2;++side)
-        if(!bounded(out.face[a*2+side],size[(a+1)%3]*size[(a+2)%3]))return {};
+    if(includeFaces){
+        for(int a=0;a<3;++a)for(int side=0;side<2;++side)
+            if(!bounded(out.face[a*2+side],size[(a+1)%3]*size[(a+2)%3]))return {};
+        const double surfaceLimit=std::max(0.,hx-lx)*std::max(0.,hz-lz);
+        if(!bounded(out.freeSurfaceArea,surfaceLimit)||
+           !std::isfinite(freeSurfaceXMoment)||!std::isfinite(freeSurfaceZMoment))return {};
+        const double surfaceTolerance=1e-10*surfaceLimit+
+            64.*std::numeric_limits<double>::epsilon()*std::max(1.,surfaceLimit);
+        if(out.freeSurfaceArea>surfaceTolerance){
+            out.freeSurfaceCentroid={freeSurfaceXMoment/out.freeSurfaceArea,wet.surface,
+                                     freeSurfaceZMoment/out.freeSurfaceArea};
+            const double centroidTolerance=1e-9*std::max({1.,std::abs(lx),std::abs(hx),
+                std::abs(lz),std::abs(hz)});
+            if(!finite(out.freeSurfaceCentroid)||out.freeSurfaceCentroid.x<lx-centroidTolerance||
+               out.freeSurfaceCentroid.x>hx+centroidTolerance||
+               out.freeSurfaceCentroid.z<lz-centroidTolerance||
+               out.freeSurfaceCentroid.z>hz+centroidTolerance)return {};
+        }else{
+            out.freeSurfaceArea=0.;
+            out.freeSurfaceCentroid={};
+        }
+    }
     out.valid=true;return out;
 }
 inline WetMeasure measureWetBoxVolume(const LabWorld& world,const WetFootprint& wet,const Box& cell){

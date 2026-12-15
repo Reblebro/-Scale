@@ -73,6 +73,11 @@ static void flatAnalytic(){
     const auto complete=measureWetBox(world,wet,probe);
     const auto volumeOnly=measureWetBoxVolume(world,wet,probe);
     assert(complete.valid&&volumeOnly.valid);eq(complete.volume,volumeOnly.volume);
+    eq(complete.freeSurfaceArea,1.);
+    eq(complete.freeSurfaceCentroid.x,0.);
+    eq(complete.freeSurfaceCentroid.y,0.);
+    eq(complete.freeSurfaceCentroid.z,0.);
+    eq(volumeOnly.freeSurfaceArea,0.);
     for(double face:volumeOnly.face)eq(face,0.);
     const auto g=measureCutFaceGeometry(world,wet,water);
     assert(g.valid&&g.matches(world,wet,water,{}));
@@ -81,11 +86,18 @@ static void flatAnalytic(){
     eq(g.apertureArea[0][full],1.);eq(g.apertureFraction[0][full],1.);
     eq(g.dualVolume[0][surface],.5);eq(g.dualMass[0][surface],water.density*.5);
     eq(g.apertureArea[0][surface],.5);eq(g.apertureFraction[0][surface],.5);
+    eq(g.freeSurfaceArea[full],0.);
+    eq(g.freeSurfaceArea[surface],1.);
+    eq(g.freeSurfaceCentroid[surface].x,-.5);
+    eq(g.freeSurfaceCentroid[surface].y,0.);
+    eq(g.freeSurfaceCentroid[surface].z,-.5);
+    assert(g.freeSurfaceCells>0);
     LocalWater surfaceWater(1.,{-2,-2,-2});
     const auto surfaceGeometry=measureCutFaceGeometry(world,wet,surfaceWater);assert(surfaceGeometry.valid);
     const int freeSurface=LocalWater::index(1,1,1); // y=0 face
     eq(surfaceGeometry.dualVolume[1][freeSurface],.5);
     eq(surfaceGeometry.apertureArea[1][freeSurface],1.);
+    eq(surfaceGeometry.freeSurfaceArea[freeSurface],1.);
     assert(surfaceGeometry.faceOpen(1,freeSurface)); // atmospheric boundary, not a wall
     LocalWater bedWater(1.,{-2,-3,-2});
     const auto bed=measureCutFaceGeometry(world,wet,bedWater);assert(bed.valid);
@@ -171,6 +183,25 @@ static void construction(){
     eq(g.dualMass[0][face],water.density*.045);
     eq(g.apertureArea[0][face],.05);
     assert(g.faceOpen(0,face));
+    // A free surface crossing a built block is reduced by the exact
+    // horizontal block footprint, with a first-moment centroid per cell.
+    const WetFootprint submerged{-3,3,-3,3,-1.5};
+    LocalWater surfaceField(.5,{1,-2,1});
+    const auto surfaceGeometry=measureCutFaceGeometry(world,submerged,surfaceField);
+    assert(surfaceGeometry.valid);
+    double exposedArea=0.;
+    for(int z=0;z<2;++z)for(int x=0;x<2;++x){
+        const int cell=LocalWater::index(x,0,z);
+        eq(surfaceGeometry.freeSurfaceArea[cell],.09,1e-10);
+        exposedArea+=surfaceGeometry.freeSurfaceArea[cell];
+    }
+    eq(exposedArea,.36,1e-10);
+    const int lowerLeft=LocalWater::index(0,0,0),upperRight=LocalWater::index(1,0,1);
+    eq(surfaceGeometry.freeSurfaceCentroid[lowerLeft].x,1.1611111111111111,1e-10);
+    eq(surfaceGeometry.freeSurfaceCentroid[lowerLeft].y,-1.5,1e-10);
+    eq(surfaceGeometry.freeSurfaceCentroid[lowerLeft].z,1.1611111111111111,1e-10);
+    eq(surfaceGeometry.freeSurfaceCentroid[upperRight].x,1.8388888888888888,1e-10);
+    eq(surfaceGeometry.freeSurfaceCentroid[upperRight].z,1.8388888888888888,1e-10);
     const auto saved=world.encode();
     assert(world.build(id,-1,{20,0,20}));
     assert(!g.matches(world,wet,water,{}));
@@ -196,8 +227,11 @@ static void seededQuestPool(){
     std::array<unsigned,3> open{},partialArea{},partialMass{};
     std::array<double,3> dualVolumeSum{};
     const auto zeroVolume=gw.zeroVolumeCells();
+    double freeSurfaceArea=0.;Vec freeSurfaceMoment{};
     for(int i=0;i<LocalWater::Count;++i){
         const double v=gw.cellVolume[i];volume+=v;
+        freeSurfaceArea+=gw.freeSurfaceArea[i];
+        freeSurfaceMoment+=gw.freeSurfaceCentroid[i]*gw.freeSurfaceArea[i];
         assert(zeroVolume[i]==!(v>0.));
         if(v>1e-10)++positiveCells;
         if(v>1e-10&&v<water.cellSize*water.cellSize*water.cellSize-1e-10)++partialCells;
@@ -212,6 +246,17 @@ static void seededQuestPool(){
         }
     }
     assert(volume>0&&positiveCells>0&&partialCells>0);
+    const Vec fieldOrigin=water.origin+offset;
+    const Vec fieldEnd=fieldOrigin+Vec{LocalWater::Side*water.cellSize,
+                                       LocalWater::Side*water.cellSize,
+                                       LocalWater::Side*water.cellSize};
+    const auto wholeField=measureWetBox(world,wet,{fieldOrigin,fieldEnd});
+    assert(wholeField.valid&&freeSurfaceArea>0.);
+    eq(freeSurfaceArea,wholeField.freeSurfaceArea,1e-8);
+    const Vec partitionCentroid=freeSurfaceMoment*(1./freeSurfaceArea);
+    eq(partitionCentroid.x,wholeField.freeSurfaceCentroid.x,1e-8);
+    eq(partitionCentroid.y,wholeField.freeSurfaceCentroid.y,1e-8);
+    eq(partitionCentroid.z,wholeField.freeSurfaceCentroid.z,1e-8);
     for(int a=0;a<3;++a){
         assert(open[a]>0&&partialArea[a]>0&&partialMass[a]>0);
         eq(dualVolumeSum[a],volume,1e-8); // each axis partitions the same water volume

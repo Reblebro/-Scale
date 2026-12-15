@@ -37,6 +37,7 @@ For every field generation, W02 `CutFaceGeometry` is the sole geometry authority
 - Component face dual volume: `V^dual_{i,a} = dualVolume[a][i]`.
 - Component face inertial mass: `m_{i,a} = dualMass[a][i] = rho * V^dual_{i,a}`.
 - Lateral pool-wall classification: `lateralBoundary[a][i]`.
+- Per-cell atmospheric interface area and world-space area centroid: `freeSurfaceArea[i]` and `freeSurfaceCentroid[i]`. The interface belongs to exactly one vertical cell, using `cell.lo.y < surface <= cell.hi.y`; a grid-aligned surface is owned by the lower fluid cell.
 - Geometry identity: world identity, relevant terrain page generations, load generation, water footprint, transform, lattice origin, cell size, density and cell mass.
 
 A partial cell with positive volume is fluid. It must not be coerced to a fully solid cell merely because the legacy pressure/transport path cannot yet represent it.
@@ -106,7 +107,7 @@ Geometry edits must either be conservatively remapped or invalidate and reject t
 - Shared-face traces from neighboring cells agree within geometric tolerance.
 - All dual masses are finite and nonnegative.
 - Zero aperture implies zero normal exchange.
-- Positive free-surface aperture remains separately classified from lateral wall aperture.
+- Positive free-surface area and its area centroid remain separately classified from lateral wall apertures; the sum of per-cell area and first moments matches a whole-grid measurement without grid-plane double counting.
 - Cache invalidation covers local terrain page changes, load/decode, field transform, footprint, lattice, density and mass.
 
 ### B. Operator
