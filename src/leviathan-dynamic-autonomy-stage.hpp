@@ -60,6 +60,60 @@ struct DynamicWetRouteSensor {
         return lo;
     }
 };
+inline Box dynamicSegmentSweep(const RigidSwimBody& before,const RigidSwimBody& after,double lengthMetres){
+    const double axial=lengthMetres*.5;
+    if(!std::isfinite(axial)||axial<=0.)return {};
+    const double minor=std::sqrt(3.*before.body.volume/(4.*Pi*axial));
+    const double radius=std::max({axial,minor,before.body.radius()});
+    Box out;
+    for(int i=0;i<3;++i){
+        out.lo[i]=std::min(before.body.position[i],after.body.position[i])-radius;
+        out.hi[i]=std::max(before.body.position[i],after.body.position[i])+radius;
+    }
+    return out;
+}
+// Full per-tick actor admission mirrors CanonicalReef::supported. Route
+// preview samples segment centers; this gate checks each segment's entire
+// orientation-independent swept envelope and all eight staggered corners.
+inline bool dynamicTailWetSupported(const DynamicTail& before,const DynamicTail& after,
+    const LocalWater& water,const FaceMask& solid,const scalevr::LabWorld& world,
+    const scalevr::WetFootprint& footprint,Vec worldOffset){
+    if(!jointBodyValid(before.torso)||!jointBodyValid(before.tail)||
+       !jointBodyValid(after.torso)||!jointBodyValid(after.tail)||
+       !finite(worldOffset)||before.tailLength<=0.||before.tailLength>=before.species.length||
+       std::abs(before.species.length-after.species.length)>1e-10)return false;
+    const std::array<Box,2> bounds{{
+        dynamicSegmentSweep(before.torso,after.torso,before.species.length-before.tailLength),
+        dynamicSegmentSweep(before.tail,after.tail,before.tailLength)}};
+    for(const auto& b:bounds){
+        if(!finite(b.lo)||!finite(b.hi)||
+           !scalevr::wetClearance(world,footprint,{b.lo+worldOffset,b.hi+worldOffset}).clear())return false;
+        for(unsigned corner=0;corner<8;++corner){
+            const Vec p{corner&1?b.hi.x:b.lo.x,corner&2?b.hi.y:b.lo.y,corner&4?b.hi.z:b.lo.z};
+            if(!FaceCoupling::sample(water,p,solid))return false;
+        }
+    }
+    return true;
+}
+// Spawn-only whole-actor yaw rotation. Positive game yaw points toward +X,
+// opposite the conventional positive right-handed Y quaternion rotation.
+inline bool orientDynamicTail(DynamicTail& actor,Vec direction){
+    direction.y=0.;const double magnitude=length(direction);
+    if(!std::isfinite(magnitude)||magnitude<1e-10||!jointBodyValid(actor.torso)||
+       !jointBodyValid(actor.tail))return false;
+    direction=direction/magnitude;
+    const double yaw=std::atan2(direction.x,-direction.z);
+    const scalevr::Quaternion q{0.,-std::sin(yaw*.5),0.,std::cos(yaw*.5)};
+    const Vec center=actor.center();
+    for(RigidSwimBody* body:{&actor.torso,&actor.tail}){
+        body->body.position=center+scalevr::rotate(q,body->body.position-center);
+        body->body.velocity=scalevr::rotate(q,body->body.velocity);
+        body->angularMomentum=scalevr::rotate(q,body->angularMomentum);
+        body->orientation=scalevr::compose(q,body->orientation);
+    }
+    return actor.anchorGap()<1e-8&&std::abs(actor.jointAngle())<1e-8&&
+           jointBodyValid(actor.torso)&&jointBodyValid(actor.tail);
+}
 struct DynamicAutonomyTrial {
     bool valid{},deferredTurn{},settled{};
     Memory memory{};
