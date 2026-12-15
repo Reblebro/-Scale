@@ -1,0 +1,29 @@
+name: Leviathan W07 native shared terrain-water swimmer
+on:
+  push:
+    branches: [leviathan/w7-native-shared-water]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native shared field gameplay and accounting
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-shared-water-test.cpp -o /tmp/native-shared-water
+          /usr/bin/time -f 'whole_process_peak_rss_kib=%M elapsed_s=%e' /tmp/native-shared-water
+      - name: Existing native tracked swimming and sealed reef regressions
+        run: |
+          set -euo pipefail
+          for t in leviathan-native-wet leviathan-native-swim-bed leviathan-native-combined leviathan-canonical-reef; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror "tests/$t-test.cpp" -o "/tmp/$t"
+            "/tmp/$t"
+          done
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-shared-water-test.cpp -o /tmp/native-shared-water-san
+          /tmp/native-shared-water-san
