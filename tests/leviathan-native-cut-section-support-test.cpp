@@ -15,6 +15,10 @@ struct CutSection {
 struct CutScan {
     std::optional<RigidSwimBody> best;
     std::array<CutSection,HumanVolume.size()> sections{};
+    std::optional<RigidSwimBody> bestComplete;
+    std::array<CutSection,HumanVolume.size()> bestCompleteSections{};
+    std::array<unsigned,HumanVolume.size()+1> completeByWetCount{};
+    unsigned bestCompleteWet{};
     unsigned bodyCandidates{},wetBodies{},completeBodies{},partialBodies{};
     unsigned wetSamples{},supportedSamples{},unsupportedSamples{},closedFaceSamples{};
     unsigned bestSupportedSamples{},bestWetSamples{};
@@ -63,8 +67,15 @@ static CutScan scanCut(const LabWorld& world,const WaterArea& area,const LocalWa
                 }
                 if(!candidate.wetSamples)continue;
                 ++out.wetBodies;
-                if(candidate.unsupportedSamples==0)++out.completeBodies;
-                else ++out.partialBodies;
+                if(candidate.unsupportedSamples==0){
+                    ++out.completeBodies;
+                    ++out.completeByWetCount[candidate.wetSamples];
+                    if(!out.bestComplete||candidate.wetSamples>out.bestCompleteWet){
+                        out.bestComplete=candidate.best;
+                        out.bestCompleteSections=candidate.sections;
+                        out.bestCompleteWet=candidate.wetSamples;
+                    }
+                }else ++out.partialBodies;
                 out.wetSamples+=candidate.wetSamples;
                 out.supportedSamples+=candidate.supportedSamples;
                 out.unsupportedSamples+=candidate.unsupportedSamples;
@@ -117,6 +128,16 @@ int main(){
         <<","<<cut.best->body.position.z
         <<" best_supported="<<cut.bestSupportedSamples
         <<" best_wet="<<cut.bestWetSamples<<'\n';
+    if(cut.bestComplete){
+        std::cout<<"BEST_COMPLETE_BODY local="<<cut.bestComplete->body.position.x<<","
+            <<cut.bestComplete->body.position.y<<","<<cut.bestComplete->body.position.z
+            <<" wet_sections="<<cut.bestCompleteWet<<'\\n';
+        for(size_t k=0;k<HumanVolume.size();++k){
+            const auto& s=cut.bestCompleteSections[k];
+            if(s.wet)std::cout<<"  COMPLETE_SECTION "<<k<<" y="<<s.point.y
+                <<" displaced="<<s.displaced<<" cut_supported="<<s.supported<<'\\n';
+        }
+    }
     for(size_t k=0;k<HumanVolume.size();++k){
         const auto& s=cut.sections[k];
         if(!s.wet)continue;
