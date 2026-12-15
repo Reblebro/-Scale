@@ -25,16 +25,39 @@ static CanonicalReef replay(const scalevr::LabWorld& world,int hz){
     // The sealed boundary is anchored to terrain, so account for its measured reaction.
     assert(length(s->animal.momentum()+s->domain.account(s->water).momentum+s->anchorReaction-p0)<1e-8);
     assert(s->geometryCurrent(world));
+    const auto cache=s->domain.cacheCounters();
+    assert(cache.rebuilds==1&&cache.hits>=120&&cache.rejections==0);
     return *s;
 }
 int main(){
-    scalevr::LabWorld world(true);const auto saved=world.encode();
+    scalevr::LabWorld world(true);
     auto s=replay(world,72);
     for(int hz:{90,120}){
         auto other=replay(world,hz);
         assert(same(s.animal.torso,other.animal.torso)&&same(s.animal.tail,other.animal.tail)&&s.water.velocity==other.water.velocity&&s.totalWork==other.totalWork);
     }
+    // A real edit in a distant terrain page changes the global save epoch
+    // but not this field's watched pages. The same live domain must remain
+    // admissible without rebuilding its local occupancy mask.
+    assert(world.edit({-18,0,-18},-1,{20,0,20}));
+    const auto cacheBefore=s.domain.cacheCounters();
+    assert(world.edit({18,0,18},1,{20,0,20}));
+    const auto saved=world.encode();
+    assert(s.geometryCurrent(world));
+    const auto cacheAfter=s.domain.cacheCounters();
+    assert(cacheAfter.rebuilds==cacheBefore.rebuilds&&cacheAfter.hits==cacheBefore.hits+1);
+    const auto distantTick=s.advance(world,8333334ns,{.2,0});
+    assert(!distantTick.rejected&&distantTick.discarded==0);
     const auto start=CanonicalReef::create(world);assert(start);
+    // A changed field lattice is not permitted to inherit the admitted mask.
+    auto shifted=s;const auto shiftedBefore=shifted;
+    shifted.water.origin.x+=.25;
+    const auto invalidLattice=shifted.advance(world,8333334ns,{.8,.5});
+    assert(invalidLattice.rejected&&shifted.rejection==ReefReject::Geometry&&
+           shifted.clock.ticks()==shiftedBefore.clock.ticks());
+    assert(same(shifted.animal.torso,shiftedBefore.animal.torso)&&
+           same(shifted.animal.tail,shiftedBefore.animal.tail)&&
+           shifted.water.velocity==shiftedBefore.water.velocity);
     const auto before=s;
     auto r=s.advance(world,8333334ns,{.8,.5},0);
     assert(r.rejected&&s.rejection==ReefReject::Field&&s.clock.ticks()==before.clock.ticks());

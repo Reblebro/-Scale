@@ -1,6 +1,6 @@
 #pragma once
 #include "vr-water-cells.hpp"
-#include "leviathan-terrain-water-mask.hpp"
+#include "leviathan-terrain-water-mask-cache.hpp"
 #include "leviathan-stationary-water.hpp"
 
 namespace leviathan {
@@ -31,6 +31,7 @@ private:
     bool ready_{};
     TerrainWaterMask admitted_{};
     scalevr::WetFootprint footprint_{};
+    mutable TerrainWaterMaskCache maskCache_;
     SolidWater pressure_;
     static bool shell(int i){
         const int x=i%S,y=i/S%S,z=i/(S*S);
@@ -44,6 +45,14 @@ private:
 public:
     bool ready()const{return ready_;}
     const Mask& excluded()const{return admitted_.solid;}
+    const TerrainWaterMaskCache::Counters& cacheCounters()const{return maskCache_.counters();}
+    // Exact world/page/lattice identity check. The cache stores geometry only,
+    // never live fluid or pressure state, and distant page edits remain hits.
+    bool geometryUnchanged(const scalevr::LabWorld& world,const LocalWater& water)const{
+        if(!ready_)return false;
+        const auto* current=maskCache_.get(world,footprint_,water,admitted_.waterToWorld);
+        return current&&terrainMaskUnchanged(admitted_,*current);
+    }
     MaskedTransport::Account account(const LocalWater& w)const{
         return MaskedTransport::account(w,admitted_.solid,{});
     }
@@ -59,7 +68,7 @@ public:
         out.wet=g.count(Kind::Wet);out.solid=g.count(Kind::Solid);out.dry=g.count(Kind::Dry);
         out.mixed=g.count(Kind::Mixed);out.unavailable=g.count(Kind::Unavailable);
         if(out.unavailable)return out;
-        const auto mask=terrainWaterMask(world,footprint,water,worldOffset);
+        const auto* mask=maskCache_.get(world,footprint,water,worldOffset);
         if(!mask)return out;
         for(int i=0;i<N;++i){
             if(g.cells[i]==Kind::Wet&&shell(i))++out.shellWet;
@@ -89,7 +98,7 @@ public:
         if(!ready_||!WaterFlow::valid(water)||!std::isfinite(dt)||dt<=0||dt>Step||
            !std::isfinite(nu)||nu<0||pressureLimit<1||pressureLimit>256||graphLimit<1||
            graphLimit>256||!std::isfinite(tolerance)||tolerance<=0)return out;
-        const auto mask=terrainWaterMask(world,footprint_,water,admitted_.waterToWorld);
+        const auto* mask=maskCache_.get(world,footprint_,water,admitted_.waterToWorld);
         if(!mask||!terrainMaskUnchanged(admitted_,*mask)){out.status=Status::GeometryChanged;return out;}
         if(!zeroConstrained(water)){out.status=Status::Boundary;return out;}
         auto w=water;
