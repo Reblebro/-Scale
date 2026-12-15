@@ -19,6 +19,11 @@ Standalone ARM64 GLES3 OpenXR prototype, no PC streaming. Uses the existing dete
 - App-private versioned world save, validated before use, atomic replacement, delayed save and focus-loss flush. Unreadable original saves are left untouched. Debug builds across CI runners may have different signing keys; do not uninstall a build containing valued saves without backing them up.
 - Only altered terrain cells are uploaded, geometry shared between eyes, one world action per frame. Structures rebuild only when changed.
 
+## Terrain streaming first pass
+- The same 64×64 editable area and save format remain authoritative. Its GPU meshes are split into 16×16 chunks. Eviction drops the mesh, not dirt edits or placed blocks; a returning chunk is rebuilt from the preserved world data.
+- A single background worker generates lower-detail scenery from the same seed outside the editable area. Shared edge heights match, and stale work is discarded. The visible terrain window is bounded at 25 chunks, with at most one streaming upload per rendered frame after startup.
+- Outer terrain is scenic only for now. Teleport still targets the original play area and can land only on a resident chunk. Full streamed traversal, mining outside the sandbox, and biome crossings are not implemented yet.
+
 ## Verification limits
 Host stereo, terrain, selection, rig and world tests plus Android compile and ARM64 ELF checks gate the debug APK. No measured headset FPS or physical compatibility yet. No full collision system, streamed voxel excavation, desktop enemies/art/materials, full construction, campaign, or desktop save compatibility. The surface adapter cannot be mistaken for the complete desktop game. Physical room-scale safety remains the headset runtime boundary; use a clear area.
 72 Hz baseline (13.89ms), 90 Hz preferred (11.11ms). CPU submission logging excludes wait-frame and does not measure GPU/display FPS. No forced blur or camera shake. Additional service expenditure $0.

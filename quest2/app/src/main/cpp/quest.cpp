@@ -13,6 +13,7 @@
 #include "vr-rig.hpp"
 #include "vr-selection.hpp"
 #include "vr-world.hpp"
+#include "vr-stream.hpp"
 #include "vr-arena.hpp"
 #include "vr-terrain-upload.hpp"
 #include "vr-save-worker.hpp"
@@ -21,6 +22,7 @@
 #include "quest-gpu-timer.hpp"
 #include <chrono>
 #include <memory>
+#include <map>
 #include <array>
 #include <vector>
 #include <stdexcept>
@@ -66,7 +68,7 @@ struct Lab {
     EGLConfig config{};std::array<Eye,2> eyes;
     scalevr::StereoImages stereoImages;
     unsigned consecutiveImageMisses{};
-    GLuint program{},vao{},vbo{},terrainVao{},terrainVbo{};GLsizei terrainCount{};GLint matrix{};
+    GLuint program{},vao{},vbo{};GLint matrix{};
     bool running=false,exit=false,focused=false;
     XrActionSet controls{XR_NULL_HANDLE};
     XrAction aim{XR_NULL_HANDLE},turn{XR_NULL_HANDLE},select{XR_NULL_HANDLE},teleportAction{XR_NULL_HANDLE},
@@ -119,18 +121,66 @@ struct Lab {
         const auto now=scalevr::SaveSchedule::Clock::now();
         if(saveSchedule.due(now))persist(now);
     }
+    struct TerrainGpu {GLuint vao{},vbo{};GLsizei count{};};
+    std::map<scalevr::ChunkKey,TerrainGpu> terrainTiles;
+    scalevr::BackdropWorker terrainWorker;
+    std::optional<scalevr::ChunkKey> lastTerrainCenter;
+    static void dropTile(const TerrainGpu& tile){
+        glDeleteBuffers(1,&tile.vbo);glDeleteVertexArrays(1,&tile.vao);
+    }
+    void addTile(scalevr::ChunkKey key,std::span<const scalevr::TerrainVertex> mesh,bool editable){
+        if(mesh.empty()||terrainTiles.contains(key))return;
+        auto& tile=terrainTiles[key];
+        tile.count=GLsizei(mesh.size());
+        glGenVertexArrays(1,&tile.vao);glBindVertexArray(tile.vao);
+        glGenBuffers(1,&tile.vbo);glBindBuffer(GL_ARRAY_BUFFER,tile.vbo);
+        glBufferData(GL_ARRAY_BUFFER,mesh.size_bytes(),mesh.data(),editable?GL_DYNAMIC_DRAW:GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),nullptr);
+        glEnableVertexAttribArray(1);glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),reinterpret_cast<void*>(3*sizeof(float)));
+    }
+    void refreshTerrainWindow(Vec player){
+        auto center=scalevr::chunkKey(player);if(!center)return;
+        for(auto i=terrainTiles.begin();i!=terrainTiles.end();){
+            if(scalevr::inWindow(i->first,*center)){++i;continue;}
+            dropTile(i->second);i=terrainTiles.erase(i);
+        }
+        if(lastTerrainCenter!=center){
+            __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_STREAM center=%d,%d resident=%zu cap=%zu",
+                center->x,center->z,terrainTiles.size(),scalevr::StreamMax);
+            lastTerrainCenter=center;
+        }
+        auto done=terrainWorker.poll();
+        bool uploaded=false;
+        // Gameplay chunks take priority; this fixed-size copy only reads the
+        // authoritative terrain. A stale backdrop result is never displayed.
+        const auto order=scalevr::chunkOrder(*center);
+        for(auto key:order)if(scalevr::coreChunk(key)&&!terrainTiles.contains(key)){
+            const auto editable=scalevr::snapshotChunk(world,key);
+            addTile(key,editable,true);uploaded=true;break;
+        }
+        if(!uploaded&&done&&scalevr::inWindow(done->key,*center))addTile(done->key,done->mesh,false);
+        for(auto key:order)if(!scalevr::coreChunk(key)&&!terrainTiles.contains(key)){
+            terrainWorker.request(key);break;
+        }
+    }
     unsigned terrainDirtyEntries=0,terrainUploadCalls=0;
     void uploadChanges(){
         if(!world.dirtyCells.empty()){
-            glBindBuffer(GL_ARRAY_BUFFER,terrainVbo);
             constexpr size_t vertsPerCell=6;
             terrainDirtyEntries+=static_cast<unsigned>(world.dirtyCells.size());
             scalevr::forEachTerrainUpload(world.dirtyCells,world.terrain.size()/vertsPerCell,
                 [&](size_t first,size_t count){
-                    const size_t start=first*vertsPerCell;
-                    glBufferSubData(GL_ARRAY_BUFFER,start*sizeof(scalevr::TerrainVertex),
-                        count*vertsPerCell*sizeof(scalevr::TerrainVertex),world.terrain.data()+start);
-                    ++terrainUploadCalls;
+                    while(count){
+                        const auto [key,cell]=scalevr::chunkCell(first);
+                        const size_t span=std::min(count,size_t(scalevr::StreamCell)-cell%scalevr::StreamCell);
+                        if(auto it=terrainTiles.find(key);it!=terrainTiles.end()){
+                            glBindBuffer(GL_ARRAY_BUFFER,it->second.vbo);
+                            glBufferSubData(GL_ARRAY_BUFFER,cell*vertsPerCell*sizeof(scalevr::TerrainVertex),
+                                span*vertsPerCell*sizeof(scalevr::TerrainVertex),world.terrain.data()+first*vertsPerCell);
+                            ++terrainUploadCalls;
+                        }
+                        first+=span;count-=span;
+                    }
                 });
             world.dirtyCells.clear();
         }
@@ -173,7 +223,7 @@ struct Lab {
             glDeleteBuffers(1,&buildVbo);glDeleteVertexArrays(1,&buildVao);
             glDeleteBuffers(1,&selectionVbo);glDeleteVertexArrays(1,&selectionVao);
             glDeleteBuffers(1,&handVbo);glDeleteVertexArrays(1,&handVao);
-            glDeleteBuffers(1,&terrainVbo);glDeleteVertexArrays(1,&terrainVao);
+            for(const auto& [key,tile]:terrainTiles)dropTile(tile);
             glDeleteBuffers(1,&vbo);glDeleteVertexArrays(1,&vao);glDeleteProgram(program);
         }
         for(auto& e:eyes)if(e.swap!=XR_NULL_HANDLE)xrDestroySwapchain(e.swap);
@@ -205,14 +255,14 @@ struct Lab {
         GLuint fs=shader(GL_FRAGMENT_SHADER,"#version 300 es\nprecision mediump float; in vec3 tint; out vec4 c; void main(){c=vec4(tint,1.0);}");
         program=glCreateProgram();glAttachShader(program,vs);glAttachShader(program,fs);glLinkProgram(program);
         glDeleteShader(vs);glDeleteShader(fs);GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);require(ok,"shader link");matrix=glGetUniformLocation(program,"m");
-        // Generate once. Both eyes reuse the same uploaded vertex buffer.
-        terrainCount=GLsizei(world.terrain.size());
-        glGenVertexArrays(1,&terrainVao);glBindVertexArray(terrainVao);
-        glGenBuffers(1,&terrainVbo);glBindBuffer(GL_ARRAY_BUFFER,terrainVbo);
-        glBufferData(GL_ARRAY_BUFFER,world.terrain.size()*sizeof(scalevr::TerrainVertex),world.terrain.data(),GL_DYNAMIC_DRAW);
+        // The original play area stays authoritative for saves and collision;
+        // only nearby GPU terrain tiles are resident. Warm the spawn ring.
+        for(int z=-1;z<=1;++z)for(int x=-1;x<=1;++x){
+            const scalevr::ChunkKey key{x,z};
+            const auto editable=scalevr::snapshotChunk(world,key);
+            addTile(key,editable,true);
+        }
         world.dirtyCells.clear();
-        glEnableVertexAttribArray(0);glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),nullptr);
-        glEnableVertexAttribArray(1);glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),reinterpret_cast<void*>(3*sizeof(float)));
         glGenVertexArrays(1,&buildVao);glBindVertexArray(buildVao);glGenBuffers(1,&buildVbo);glBindBuffer(GL_ARRAY_BUFFER,buildVbo);
         glEnableVertexAttribArray(0);glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),nullptr);
         glEnableVertexAttribArray(1);glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),reinterpret_cast<void*>(3*sizeof(float)));
@@ -356,7 +406,10 @@ struct Lab {
             const auto& hand=*out[0];
             const auto dir=scalevr::rotate(hand.orientation,{0,0,-1});
             landingPreview=world.teleportTarget(hand.position,dir,arenaMode?std::max(4.,12*rig.scale):12*rig.scale);
-            if(arenaMode&&landingPreview&&!arena.room(landingPreview->point,rig.scale))landingPreview.reset();
+            if(landingPreview){
+                const auto key=scalevr::chunkKey(landingPreview->point);
+                if(!key||!terrainTiles.contains(*key)||(arenaMode&&!arena.room(landingPreview->point,rig.scale)))landingPreview.reset();
+            }
         }
         bool changed=false,moved=false;
         if(floor&&(shrink!=grow)){
@@ -505,7 +558,9 @@ struct Lab {
         require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Eye framebuffer incomplete");
         glViewport(0,0,e.width,e.height);glEnable(GL_DEPTH_TEST);glClearColor(arenaMode?.085f:.035f,arenaMode?.040f:.055f,arenaMode?.12f:.075f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         glUseProgram(program);glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
-        glBindVertexArray(terrainVao);glDrawArrays(GL_TRIANGLES,0,terrainCount);
+        for(const auto& [key,tile]:terrainTiles){
+            glBindVertexArray(tile.vao);glDrawArrays(GL_TRIANGLES,0,tile.count);
+        }
         if(buildCount){glBindVertexArray(buildVao);glDrawArrays(GL_TRIANGLES,0,buildCount);}
         if(arenaMode){
             glBindVertexArray(horizonVao);glDrawArrays(GL_TRIANGLES,0,horizonCount);
@@ -569,6 +624,7 @@ struct Lab {
                         constexpr auto tracked=XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
                         const auto controllers=updateControls(state.predictedDisplayTime,head,(vs.viewStateFlags&tracked)==tracked,
                             double(state.predictedDisplayPeriod)*1e-9);
+                        refreshTerrainWindow(rig.toWorld({head,{}}).position);
                         uploadArena(controllers[1]);
                         const auto measured=gpuTimer.measure();
                         for(size_t i=0;i<2;++i)
