@@ -367,7 +367,10 @@ std::filesystem::path defaultSave() {
 }
 }
 
+int runLeviathanDesktop(bool smoke);
 int main(int argc,char* argv[]) {
+    if(argc==2 && std::string_view(argv[1])=="--leviathan-lab")return runLeviathanDesktop(false);
+    if(argc==2 && std::string_view(argv[1])=="--leviathan-lab-smoke")return runLeviathanDesktop(true);
     if(argc==1){
         const int delegated=delegateDefaultLaunchToUpdater(argc);
         if(delegated>=0)return delegated;
@@ -482,6 +485,7 @@ int main(int argc,char* argv[]) {
                     "  --self-test    Verify the game model and fortress geometry\n"
                     "  --verify-goblin-ai  Test goblin roaming and collision in the overworld\n"
                     "  --verify-goblin-animation  Test 20/30 Hz animation and indexed geometry\n"
+                    "  --leviathan-lab  Open the experimental desktop physics lab (no save)\n"
                     "  --play-test    Exercise the tutorial, shrinking and expedition in a hidden context\n"
                     "  --benchmark    Report frame times in the surface, quarry and Elderbough\n"
                     "  --render-scale 25-200  Set 3D render resolution without scaling the HUD\n"
