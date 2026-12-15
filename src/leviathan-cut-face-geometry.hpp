@@ -1,5 +1,6 @@
 #pragma once
 #include "vr-water-cut-geometry.hpp"
+#include <cstdio>
 #include "leviathan-face-coupling.hpp"
 
 namespace leviathan {
@@ -105,7 +106,7 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
     const Vec origin=water.origin+worldOffset;
     if(!finite(origin)||!std::isfinite(h2)||!std::isfinite(h3)||h2<=0.||h3<=0.)return out;
     const auto cells=scalevr::measureWetGrid(world,wet,water,worldOffset);
-    if(!cells.valid)return out;
+    if(!cells.valid){std::fprintf(stderr,"CUT_GRID_INVALID\n");return out;}
     out.fieldOrigin=water.origin;out.waterToWorld=worldOffset;out.cellSize=h;out.density=rho;
     out.footprint=wet;out.pageGeneration=world.pageGeneration;out.loadGeneration=world.loadGeneration;
     out.worldIdentity=&world;
@@ -164,7 +165,10 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                 Vec leftHi=hi,rightLo=lo;leftHi[a]=face[a];rightLo[a]=face[a];
                 const auto left=scalevr::measureWetBox(world,wet,{lo,leftHi},true,true,false,true);
                 const auto right=scalevr::measureWetBox(world,wet,{rightLo,hi},true,true,false,true);
-                if(!left.valid||!right.valid)return {};
+                if(!left.valid||!right.valid){
+                    std::fprintf(stderr,"CUT_HALF_INVALID axis=%d id=%d leftv=%.17g rightv=%.17g\n",a,id,left.volume,right.volume);
+                    return {};
+                }
                 // Full-cell measurements retain the pressure-aperture areas.
                 // The half-cell internal traces are checked against those areas
                 // and supply the exact aperture moments; outer half-cell faces
@@ -183,12 +187,18 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                 const double coordinateScale=std::max({1.,std::abs(origin.x),std::abs(origin.y),std::abs(origin.z),
                     std::abs(end.x),std::abs(end.y),std::abs(end.z)});
                 const double momentTolerance=1e-10*h2*coordinateScale;
-                if(!finite(leftMoment)||!finite(rightMoment)||length(leftMoment-rightMoment)>momentTolerance)return {};
+                if(!finite(leftMoment)||!finite(rightMoment)||length(leftMoment-rightMoment)>momentTolerance){
+                    std::fprintf(stderr,"CUT_APERTURE_MOMENT_MISMATCH axis=%d id=%d diff=%.17g tol=%.17g\n",a,id,length(leftMoment-rightMoment),momentTolerance);
+                    return {};
+                }
                 double volume=left.volume+right.volume;
                 double area=.5*(leftArea+rightArea);
                 if(!std::isfinite(volume)||!std::isfinite(area)||
                    volume< -volumeTolerance||volume>h3+volumeTolerance||
-                   area< -areaTolerance||area>h2+areaTolerance)return {};
+                   area< -areaTolerance||area>h2+areaTolerance){
+                    std::fprintf(stderr,"CUT_VOLUME_AREA_INVALID axis=%d id=%d v=%.17g area=%.17g\n",a,id,volume,area);
+                    return {};
+                }
                 volume=std::clamp(volume,0.,h3);area=std::clamp(area,0.,h2);
                 out.dualVolume[a][id]=volume;
                 out.dualMass[a][id]=rho*volume;
@@ -202,7 +212,10 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                     out.apertureFraction[a][id]=area/h2;
                     const Vec centroid=(leftMoment+rightMoment)*(.5/area);
                     const double centroidTolerance=1e-9*coordinateScale;
-                    if(!finite(centroid)||std::abs(centroid[a]-face[a])>centroidTolerance)return {};
+                    if(!finite(centroid)||std::abs(centroid[a]-face[a])>centroidTolerance){
+                        std::fprintf(stderr,"CUT_APERTURE_CENTROID_FAIL axis=%d id=%d area=%.17g c=(%.17g,%.17g,%.17g)\n",a,id,area,centroid.x,centroid.y,centroid.z);
+                        return {};
+                    }
                     for(int b=0;b<3;++b)if(b!=a&&
                         (centroid[b]<lo[b]-centroidTolerance||centroid[b]>hi[b]+centroidTolerance))return {};
                     out.apertureCentroid[a][id]=centroid;
@@ -219,7 +232,12 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                     const double centroidTolerance=1e-9*coordinateScale;
                     if(!finite(centroid)||centroid.x<lo.x-centroidTolerance||centroid.x>hi.x+centroidTolerance||
                        centroid.y<lo.y-centroidTolerance||centroid.y>hi.y+centroidTolerance||
-                       centroid.z<lo.z-centroidTolerance||centroid.z>hi.z+centroidTolerance)return {};
+                       centroid.z<lo.z-centroidTolerance||centroid.z>hi.z+centroidTolerance){
+                        std::fprintf(stderr,"CUT_DUAL_CENTROID_FAIL axis=%d id=%d v=%.17g half=(%.17g,%.17g) c=(%.17g,%.17g,%.17g) box=(%.17g,%.17g,%.17g)-(%.17g,%.17g,%.17g) m=(%.17g,%.17g,%.17g)\n",
+                            a,id,volume,left.volume,right.volume,centroid.x,centroid.y,centroid.z,
+                            lo.x,lo.y,lo.z,hi.x,hi.y,hi.z,dualVolumeMoment.x,dualVolumeMoment.y,dualVolumeMoment.z);
+                        return {};
+                    }
                     out.dualVolumeCentroid[a][id]=centroid;
                 }
                 // The staggered dual volume is the union of the two exact
