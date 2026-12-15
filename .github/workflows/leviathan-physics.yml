@@ -1,7 +1,7 @@
-name: Leviathan physics lab
+name: Leviathan solid-water boundary
 on:
   push:
-    branches: [john/leviathan-physics]
+    branches: [john/leviathan-solid-water]
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,3 +28,7 @@ jobs:
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-swim3d-test.cpp -o /tmp/leviathan-swim3d && /tmp/leviathan-swim3d
       - name: Three-dimensional swimmer sanitizer
         run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-swim3d-test.cpp -o /tmp/leviathan-swim3d-sanitize && /tmp/leviathan-swim3d-sanitize
+      - name: Solid boundary and displaced flow
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-solid-water-test.cpp -o /tmp/leviathan-solid && /tmp/leviathan-solid
+      - name: Solid water sanitizers
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-solid-water-test.cpp -o /tmp/leviathan-solid-san && /tmp/leviathan-solid-san
