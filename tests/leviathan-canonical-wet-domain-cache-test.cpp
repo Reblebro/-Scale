@@ -1,4 +1,4 @@
-#include "../src/leviathan-canonical-wet-domain.hpp"
+#include "../src/leviathan-quest-swim.hpp"
 #include <cassert>
 #include <iostream>
 using namespace leviathan;
