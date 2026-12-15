@@ -1,7 +1,7 @@
 name: Leviathan W10 stationary terrain water
 on:
   push:
-    branches: [leviathan/w10-lab11-static-water]
+    branches: [leviathan/w10-lab11-static-water, leviathan/w5-masked-hull-loads]
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,10 +16,14 @@ jobs:
         run: |
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-stationary-water-test.cpp -o /tmp/stationary
           /usr/bin/time -v /tmp/stationary
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-face-hull-loads-test.cpp -o /tmp/face-hull
+          /usr/bin/time -v /tmp/face-hull
       - name: Sanitized terrain and shared actor witness
         run: |
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-stationary-water-test.cpp -o /tmp/stationary-san
           /tmp/stationary-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-face-hull-loads-test.cpp -o /tmp/face-hull-san
+          /tmp/face-hull-san
       - name: Preserve original solid and mask regressions
         run: |
           for test in leviathan-solid-water-test leviathan-coupled-solid-test leviathan-moving-mask-test leviathan-masked-transport-test vr-water-cells-test; do
