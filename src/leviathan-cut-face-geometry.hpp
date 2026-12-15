@@ -161,18 +161,6 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                 if(p[a]==LocalWater::Side-1)continue;
                 Vec face=cellCenter;face[a]+=.5*h;
                 const Vec lo=face-half,hi=face+half;
-                int neighborCell[3]={x,y,z};++neighborCell[a];
-                const int neighbor=LocalWater::index(neighborCell[0],neighborCell[1],neighborCell[2]);
-                // Skip only a truly dry pair with no wet trace on any of
-                // its six primal faces or atmospheric interface. A zero-volume
-                // cell can still own a positive boundary trace at the waterline;
-                // measuring those traces is required for reciprocal patches.
-                bool wetTrace=cells.cells[id].freeSurfaceArea>areaTolerance||
-                              cells.cells[neighbor].freeSurfaceArea>areaTolerance;
-                for(int k=0;k<6;++k)
-                    wetTrace=wetTrace||cells.cells[id].face[k]>areaTolerance||
-                                      cells.cells[neighbor].face[k]>areaTolerance;
-                if(cells.cells[id].volume<=0.&&cells.cells[neighbor].volume<=0.&&!wetTrace)continue;
                 Vec leftHi=hi,rightLo=lo;leftHi[a]=face[a];rightLo[a]=face[a];
                 const auto left=scalevr::measureWetBox(world,wet,{lo,leftHi},true,true,false,true);
                 const auto right=scalevr::measureWetBox(world,wet,{rightLo,hi},true,true,false,true);
@@ -181,6 +169,8 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                 // The half-cell internal traces are checked against those areas
                 // and supply the exact aperture moments; outer half-cell faces
                 // supply the six dual-boundary patches.
+                int neighborCell[3]={x,y,z};++neighborCell[a];
+                const int neighbor=LocalWater::index(neighborCell[0],neighborCell[1],neighborCell[2]);
                 const double leftArea=cells.cells[id].face[2*a+1];
                 const double rightArea=cells.cells[neighbor].face[2*a];
                 const double leftHalfArea=left.face[2*a+1],rightHalfArea=right.face[2*a];
