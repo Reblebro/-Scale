@@ -50,7 +50,7 @@ The test fixture confirms:
 
 At the native 1.5 m patch spacing, the sampled region has 36 positive-volume partial cells and no complete eight-face W10 point stencil. A 0.75 m patch covering the same pool retains the same total water volume, has 288 positive-volume cells (188 partial), 3,844 supported W10 stencils, and 700 tested two-palm terrain-clear poses.
 
-The 0.75 m geometry build measured 14.77 ms in one optimized host trial (66.75 ms under ASan). This is a one-time/cacheable setup cost, not a per-tick measurement. The geometry cache is valid only while the field metadata, water footprint, world offset, load generation and all terrain page generations remain unchanged. Rebuild off the critical tick path after entry or edits.
+The 0.75 m geometry build initially measured 23.93 ms optimized / 94.23 ms under ASan in one host run. A volume-only half-cell intersection path now reuses the already-measured full-cell shared-face traces, reducing the corresponding build to 11.02 ms optimized / 43.02 ms under ASan in a subsequent run (about 54% lower in those runs). These are one-shot host measurements, not a Quest 2 performance guarantee. This is a one-time/cacheable setup cost, not a per-tick measurement. The geometry cache is valid only while the source `LabWorld` object identity, field metadata, water footprint, world offset, load generation and all terrain page generations remain unchanged. Rebuild off the critical tick path after entry or edits.
 
 This resolution comparison is a host-side compatibility experiment, not authorization to change the Quest runtime grid. W06 must select the runtime resolution and W01/Dipper must integrate the accepted tick transaction.
 
