@@ -213,7 +213,7 @@ int main(){
     // compatibility from the partial-terrain boundary gate above.
     bool flatVortexCandidate=false,flatVortexAccepted=false,flatVortexRollback=false;
     int flatVortexFailure=-1,flatVortexX=-1,flatVortexY=-1,flatVortexZ=-1;
-    double flatVortexDivergence=0.,flatVortexCourant=0.;
+    double flatVortexDivergence=0.,flatVortexCourant=0.,flatPrimalDivergence=0.;
     int flatActiveDofs=0,flatInternalEdges=0;
     {
         LabWorld flatWorld(true);flatWorld.base.fill(-100.);flatWorld.resources=1000000;
@@ -245,6 +245,23 @@ int main(){
                     flatWater.velocity[b].y=speed;
                 }
         assert(flatVortexCandidate);
+        // Independently verify that this four-face streamfunction loop
+        // has zero primal MAC divergence before asking the dual operator to
+        // consume it. The later dual residual is therefore not a bad input
+        // field or a boundary-crossing primal source.
+        flatPrimalDivergence=0.;
+        for(int z=0;z<LocalWater::Side;++z)
+            for(int y=0;y<LocalWater::Side;++y)
+                for(int x=0;x<LocalWater::Side;++x){
+                    const int i=LocalWater::index(x,y,z);
+                    const double uxRight=flatWater.velocity[i].x;
+                    const double uxLeft=x>0?flatWater.velocity[LocalWater::index(x-1,y,z)].x:0.;
+                    const double uyTop=flatWater.velocity[i].y;
+                    const double uyBottom=y>0?flatWater.velocity[LocalWater::index(x,y-1,z)].y:0.;
+                    flatPrimalDivergence=std::max(flatPrimalDivergence,
+                        std::abs((uxRight-uxLeft+uyTop-uyBottom)/flatWater.cellSize));
+                }
+        near(flatPrimalDivergence,0.,1e-12,"flat full-cell primal MAC divergence");
         const auto beforeFlatVortex=flatWater.velocity;
         const auto flatReport=CutCellTransport{}.advance(
             flatWater,flatGeometry,flatSampler,flatWorld,flatWet,flatOffset,Step,.45,1e-8);
@@ -261,8 +278,7 @@ int main(){
             assert(flatReport.energyAfter<=flatReport.energyBefore+
                    1e-10*std::max(1.,flatReport.energyBefore));
         }else{
-            assert(flatReport.failure==CutCellTransport::Failure::BoundaryFlux||
-                   flatReport.failure==CutCellTransport::Failure::AdvectingFieldDivergence);
+            assert(flatReport.failure==CutCellTransport::Failure::AdvectingFieldDivergence);
             flatVortexRollback=flatWater.velocity==beforeFlatVortex;
             assert(flatVortexRollback);
         }
@@ -295,6 +311,7 @@ int main(){
         <<" flat_vortex_candidate="<<(flatVortexCandidate?1:0)
         <<" flat_vortex_xyz="<<flatVortexX<<","<<flatVortexY<<","<<flatVortexZ
         <<" flat_vortex_accepted="<<(flatVortexAccepted?1:0)<<" flat_vortex_failure="<<flatVortexFailure
+        <<" flat_primal_divergence="<<flatPrimalDivergence
         <<" flat_vortex_max_mass_divergence="<<flatVortexDivergence<<" flat_vortex_cfl="<<flatVortexCourant
         <<" flat_active_dofs="<<flatActiveDofs<<" flat_internal_edges="<<flatInternalEdges
         <<" flat_vortex_rollback="<<(flatVortexRollback?1:0)
