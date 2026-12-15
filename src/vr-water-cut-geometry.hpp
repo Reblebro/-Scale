@@ -254,10 +254,18 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
     if(!std::isfinite(capacity)||capacity<=0)return out;
     const double lx=std::max(cell.lo.x,wet.minX),hx=std::min(cell.hi.x,wet.maxX);
     const double lz=std::max(cell.lo.z,wet.minZ),hz=std::min(cell.hi.z,wet.maxZ);
-    const double ly=cell.lo.y,hy=std::min(cell.hi.y,wet.surface);
-    // Half-open vertical ownership: the cell immediately below a grid-aligned
-    // surface owns it. A cell above the surface never duplicates the interface.
-    const bool ownsFreeSurface=includeFaces&&includeFreeSurface&&wet.surface>ly&&wet.surface<=cell.hi.y;
+    const double ly=cell.lo.y;
+    double hy=std::min(cell.hi.y,wet.surface);
+    // A surface that differs from a dual/cell lower plane by only a few ULPs
+    // is the same geometric plane, not a positive water slab. This is an
+    // coordinate-precision rule, not a minimum cut-cell volume threshold.
+    const double verticalTolerance=32.*std::numeric_limits<double>::epsilon()*
+        std::max({1.,std::abs(ly),std::abs(hy),std::abs(cell.hi.y),std::abs(wet.surface)});
+    if(hy>ly&&hy-ly<=verticalTolerance)hy=ly;
+    // Half-open vertical ownership with the same ULP-scale plane identity:
+    // the lower fluid cell owns a grid-aligned free surface exactly once.
+    const bool ownsFreeSurface=includeFaces&&includeFreeSurface&&
+        wet.surface>ly+verticalTolerance&&wet.surface<=cell.hi.y+verticalTolerance;
     double freeSurfaceXMoment=0.,freeSurfaceZMoment=0.;
     // Even a zero-volume neighbor has the same geometric trace on a
     // shared footprint/surface boundary. BC ownership is separate.

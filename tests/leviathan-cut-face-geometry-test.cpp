@@ -308,6 +308,30 @@ static void construction(){
     assert(!g.matches(world,wet,water,{}));
     assert(world.decode(saved)&&!g.matches(world,wet,water,{})); // reload invalidates cached geometry even when bytes match
 }
+static void surfacePlaneNoSliver(){
+    std::cout<<"SURFACE_PLANE_NO_SLIVER"<<std::endl;
+    LabWorld world(true);world.base.fill(-1.);
+    const WetFootprint wet{-4,4,-10,-2,.1};
+    LocalWater water(1.5,{-9,-15,-15});
+    const Vec offset{0.,.1,0.};
+    const auto geometry=measureCutFaceGeometry(world,wet,water,offset);
+    assert(geometry.valid&&geometry.matches(world,wet,water,offset));
+    // This z-staggered dual box begins at the free-surface plane. Floating
+    // origin/half-cell arithmetic must not invent a sub-ULP water volume.
+    const int face=LocalWater::index(3,10,2);
+    assert(geometry.dualVolume[2][face]==0.);
+    assert(geometry.dualMass[2][face]==0.);
+    assert(geometry.apertureArea[2][face]==0.);
+    assert(length(geometry.dualVolumeCentroid[2][face])==0.);
+    assert(!geometry.faceOpen(2,face));
+    // Its free-surface boundary trace is still real geometry and is retained.
+    const double surfacePatch=geometry.dualBoundaryArea[2][1][0][face];
+    assert(surfacePatch>0.);
+    const Vec surfaceCentroid=geometry.dualBoundaryCentroid[2][1][0][face];
+    assert(std::isfinite(surfaceCentroid.x)&&std::isfinite(surfaceCentroid.y)&&
+           std::isfinite(surfaceCentroid.z));
+    std::cout<<"surface_patch_area_m2="<<surfacePatch<<" dual_volume_m3=0 face_open=0"<<std::endl;
+}
 static void thinDualVolumeCentroid(){
     std::cout<<"THIN_DUAL_VOLUME_CENTROID"<<std::endl;
     constexpr double epsilon=5e-6;
@@ -666,6 +690,6 @@ static void seededQuestPool(){
 int main(){
     std::cout<<std::setprecision(12)<<std::unitbuf;
     worldIdentity();watchedPages();flatAnalytic();construction();waterlineBlockEndpoints();
-    thinDualVolumeCentroid();seededDualBoundaryPatches();seededQuestPool();
+    surfacePlaneNoSliver();thinDualVolumeCentroid();seededDualBoundaryPatches();seededQuestPool();
     std::cout<<"PASS cut-face dual volumes, aperture continuity, W10 stencil inverse mass, terrain construction, actual Quest pool"<<std::endl;
 }
