@@ -86,10 +86,14 @@ int main(){
         assert(e1<=e0+q.work+1e-8);
     }
     assert(body.body.position!=chosen->sample);
-    // A terrain edit touching the admitted pool must stop the active field
+    // An unrelated world edit invalidates the cached epoch but preserves
+    // the same accepted water mask; a later in-pool edit must reject.
+    world.resources=100;
+    assert(world.edit({18,0,18},1,{0,0,0}));
+    assert(domain.advance(world,water).status==CanonicalWetDomain::Status::Accepted);
+    // A terrain edit touching admitted pool cells stops the active field
     // without reinitializing or erasing its velocity/momentum.
     auto before=water.velocity;
-    world.resources=100;
     bool edited=false;
     // Raise the actual bed through admitted cell layers, changing the
     // canonical mask rather than merely lowering an already solid region.
