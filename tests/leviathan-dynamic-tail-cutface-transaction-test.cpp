@@ -319,7 +319,7 @@ int main(){
     assert(std::abs(stillTorsoSample->velocity.x)<1e-12);
     const auto violentBefore=violentWater;
     auto jointRejectedFish=originalFish;
-    ObserveTailLoad observe{loads};
+    ObserveTailLoad observe{baseLoads};
     const auto jointRejected=jointRejectedFish.stepWithLoads(
         violentWater,{0.,0.},observe,Step);
     assert(!jointRejected.accepted&&observe.resistCalls==2&&observe.tailLoadChanged);
