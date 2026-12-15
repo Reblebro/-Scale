@@ -111,6 +111,7 @@ static void nativeFrame(){
 }
 static void crossWorldIdentity(){
     LabWorld world(true);WaterArea area(world);TrackedSwimmer swimmer;
+    swimmer.water=LocalWater(.75,{-4.5,-5.25,-10.5});
     const auto g=swimmer.nativeWetPalm.prepare(world,footprint(area),swimmer.water,{0,area.surface,0});
     assert(g.status==NativeWetPalmField::Status::Ready&&swimmer.nativeWetPalm.ready());
     // New immutable terrain object deliberately has identical save/load
@@ -123,7 +124,7 @@ static void crossWorldIdentity(){
 }
 static void seededPool(){
     LabWorld world(true);WaterArea area(world);
-    TrackedSwimmer swimmer;
+    TrackedSwimmer swimmer;swimmer.water=LocalWater(.75,{-4.5,-5.25,-10.5});
     const auto g=swimmer.nativeWetPalm.prepare(world,footprint(area),swimmer.water,{0,area.surface,0});
     std::cout<<"SEEDED_WET_PALM status="<<int(g.status)<<" whole="<<g.wholeWet<<" partial="<<g.partial
         <<" free_faces="<<g.freeFacesX<<","<<g.freeFacesY<<","<<g.freeFacesZ
@@ -143,6 +144,7 @@ static void seededPool(){
     assert(swimmer.water.velocity==before&&world.encode()!=saved);
 }
 int main(){
+    std::cout<<std::unitbuf;
     shallowNoSupport();flatReference();nativeFrame();seededPool();crossWorldIdentity();
     std::cout<<"PASS W02 cut-volume mask agreement, W10 face stencil, W07 pressure/transport, swept palm and terrain invalidation\n";
 }
