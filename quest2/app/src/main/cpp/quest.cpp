@@ -280,7 +280,7 @@ struct Lab {
             stream.count(),scalevr::ChunkCount,streamLoads,streamEvictions,stream.radius,visibleRadius,streamAsync,streamStale,streamUrgent);
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_VISIBILITY occluded=%u offscreen=%u entity_pinned=%u",
             visibility.hiddenCount,visibility.offscreenCount,visibility.entityCount);
-        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest",VR_SWIM wet=%d ticks=%u dropped=%u speed=%.3f immersion=%.3f contacts=%u",
+        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM wet=%d ticks=%u dropped=%u speed=%.3f immersion=%.3f contacts=%u",
             int(swim.wet),swim.ticks,swim.dropped,length(swim.swimmer.rigid.body.velocity),swim.wetFraction,swim.contacts);
         streamLoads=streamEvictions=streamAsync=streamStale=streamUrgent=0;
         terrainDirtyEntries=terrainUploadCalls=0;
