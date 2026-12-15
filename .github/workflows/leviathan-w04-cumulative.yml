@@ -1,0 +1,40 @@
+name: Leviathan W04 cumulative behavior and residency witness
+on:
+  push:
+    branches: [leviathan/w04-cumulative-residency]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  behavior:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact cumulative body water hull and behavior
+        run: |
+          set -euo pipefail
+          for name in leviathan-behavior-test leviathan-tail-intent-test leviathan-w04-autonomous-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$name.cpp -o /tmp/$name
+            /tmp/$name
+          done
+      - name: Materialize exact W02 H2 headers for isolated witness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for path in src/vr-residency.hpp src/vr-stream.hpp src/vr-world.hpp; do
+            gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=837aef1d047b1020a5781b6f651dea03e5db9b29" --jq .content | base64 -d > "$path"
+            test -s "$path"
+            sha256sum "$path"
+          done
+      - name: Actual offscreen PointTail seam and handoff
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-behavior-residency-test.cpp -o /tmp/residency
+          /usr/bin/time -v /tmp/residency
+      - name: Sanitized residency integration
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-behavior-residency-test.cpp -o /tmp/residency-san
+          /tmp/residency-san
