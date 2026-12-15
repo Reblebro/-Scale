@@ -1,0 +1,21 @@
+name: Leviathan W05 Lab11 canonical hull
+on:
+  push:
+    branches: [leviathan/w5-lab11-canonical-hull]
+permissions:
+  contents: read
+concurrency:
+  group: leviathan-w5-lab11-canonical-hull
+  cancel-in-progress: true
+jobs:
+  contact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-canonical-hull-test.cpp -o /tmp/w5-hull && /tmp/w5-hull
+      - run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-canonical-hull-test.cpp -o /tmp/w5-hull-san && /tmp/w5-hull-san
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-living-water-contact-test.cpp -o /tmp/w5-scene && /tmp/w5-scene
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-rotating-plane-test.cpp -o /tmp/w5-rotate && /tmp/w5-rotate

@@ -15,6 +15,9 @@ struct RotatingPlaneReport {
     unsigned substeps{},contactSweeps{},impulses{},maxSimultaneous{};
     double advanced{},skin{},maxPenetration{},maxImpulseGap{},contactEnergyChange{},rotationEnergyChange{};
     Vec anchorReaction{},anchorAngularReaction{};
+    // Accepted center path, including every free segment after impulses.
+    // Expand by shape radius for a conservative full-orientation envelope.
+    Box centerPath{};
 };
 struct BoxVertexContact {Vec arm{};double gap{},closing{};};
 inline std::optional<std::array<BoxVertexContact,8>> planeVertices(const RigidSwimBody& b,Vec half,StaticPlane p){
@@ -45,8 +48,15 @@ inline double planeSafeDuration(double margin,double closing,double curvature,do
     const double root=closing>=0?2.*margin/(disc+closing):(disc-closing)/(2.*curvature);
     return std::min(remaining,root);
 }
+struct UnrestrictedPlaneContact {
+    bool operator()(Vec,double)const{return true;}
+};
+// Optional caller-owned contact admission: it is queried before every
+// active impulse, including each member of a symmetric feature. Rejection
+// discards the complete trial. The default preserves the mechanical guide.
+template<class ContactGuard=UnrestrictedPlaneContact>
 inline RotatingPlaneReport advanceRotatingBoxPlane(RigidSwimBody& body,Vec half,StaticPlane plane,
-    double dt=Step,RotatingPlaneOptions options={}){
+    double dt=Step,RotatingPlaneOptions options={},ContactGuard guard={}){
     RotatingPlaneReport out;
     if(!std::isfinite(dt)||dt<=0||dt>Step||
        !std::isfinite(options.friction)||options.friction<0||
@@ -66,6 +76,7 @@ inline RotatingPlaneReport advanceRotatingBoxPlane(RigidSwimBody& body,Vec half,
     };
     for(auto v:*first)if(v.gap< -out.skin*.25)return reject(RotatingPlaneStatus::InitialOverlap);
     auto next=body;
+    out.centerPath={body.body.position,body.body.position};
     double remaining=dt;
     const double speedTol=out.skin/dt*.01;
     while(remaining>0.){
@@ -92,6 +103,10 @@ inline RotatingPlaneReport advanceRotatingBoxPlane(RigidSwimBody& body,Vec half,
             }
             if(maxGap-minGap<=out.skin*.01&&minSpeed>speedTol&&maxSpeed-minSpeed<=speedTol){
                 const Vec point=next.body.position+sum/double(simultaneous);
+                for(auto v:*vertices)if(v.gap<=out.skin*.5&&
+                    !guard(next.body.position+v.arm,out.skin))
+                    return reject(RotatingPlaneStatus::Unresolved);
+                if(!guard(point,out.skin))return reject(RotatingPlaneStatus::Unresolved);
                 const auto response=solveContact(next,nullptr,{point,plane.normal,0.,options.friction,options.restitution,.2});
                 if(!response.accepted)return reject(RotatingPlaneStatus::Unresolved);
                 if(response.normalImpulse>0){
@@ -111,6 +126,7 @@ inline RotatingPlaneReport advanceRotatingBoxPlane(RigidSwimBody& body,Vec half,
                 if(v.gap>out.skin*.5||speed<=speedTol)continue;
                 closing=true;
                 const Vec point=next.body.position+v.arm;
+                if(!guard(point,out.skin))return reject(RotatingPlaneStatus::Unresolved);
                 const ContactPoint c{point,plane.normal,0.,options.friction,
                     firstImpact?options.restitution:0.,.2};
                 const auto response=solveContact(next,nullptr,c);
@@ -152,6 +168,10 @@ inline RotatingPlaneReport advanceRotatingBoxPlane(RigidSwimBody& body,Vec half,
         const auto after=planeVertices(next,half,plane);
         if(!after||!std::isfinite(next.energy()))return reject(RotatingPlaneStatus::Invalid);
         out.rotationEnergyChange+=next.energy()-before;
+        for(int axis=0;axis<3;++axis){
+            out.centerPath.lo[axis]=std::min(out.centerPath.lo[axis],next.body.position[axis]);
+            out.centerPath.hi[axis]=std::max(out.centerPath.hi[axis],next.body.position[axis]);
+        }
         for(auto v:*after){
             out.maxPenetration=std::max(out.maxPenetration,-v.gap);
             if(v.gap< -out.skin*.25)return reject(RotatingPlaneStatus::Unresolved);
