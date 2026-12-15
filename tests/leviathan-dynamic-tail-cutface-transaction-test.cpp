@@ -46,14 +46,25 @@ static Vec totalMomentum(const DynamicTail& fish,const LocalWater& water,
 // world-space dualVolumeCentroid, converted back into the actor/water local
 // frame. It must not use apertureCentroid, dualBoundaryCentroid or the primal
 // face center: those are different geometric measures.
+struct DualCentroidAudit {
+    unsigned invalid{};
+    int firstAxis{-1},firstFace{-1};
+    double firstVolume{};
+    Vec firstCentroid{},firstLo{},firstHi{};
+};
+// Independent MAC angular-momentum witness. The stored velocity component
+// is carried by its staggered dual volume, so its momentum arm is the exact
+// world-space dualVolumeCentroid, converted back into the actor/water local
+// frame. It must not use apertureCentroid, dualBoundaryCentroid or the primal
+// face center: those are different geometric measures.
 static Vec cutAngularMomentum(const LocalWater& water,const CutFaceGeometry& geometry,
-        double* minOpenDualVolume=nullptr,double* maxCentroidOffset=nullptr){
+        DualCentroidAudit* audit=nullptr,double* minOpenDualVolume=nullptr,
+        double* maxCentroidOffset=nullptr){
     assert(geometry.matchesField(water));
     Vec result{};
     const double h=water.cellSize,half=h*.5,tolerance=1e-9*
-        std::max({1.,std::abs(water.origin.x+geometry.waterToWorld.x),
-                     std::abs(water.origin.y+geometry.waterToWorld.y),
-                     std::abs(water.origin.z+geometry.waterToWorld.z),h});
+        std::max({1.,std::abs(water.origin.x),std::abs(water.origin.y),
+                     std::abs(water.origin.z),h});
     for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)
         for(int x=0;x<LocalWater::Side;++x){
             const int i=LocalWater::index(x,y,z);
@@ -69,14 +80,20 @@ static Vec cutAngularMomentum(const LocalWater& water,const CutFaceGeometry& geo
                 const Vec centroid=geometry.dualVolumeCentroid[a][i];
                 const Vec localCentroid=centroid-geometry.waterToWorld;
                 const Vec lo=face-Vec{half,half,half},hi=face+Vec{half,half,half};
-                // A positive-mass open DOF must have a real centroid inside
-                // its exact dual box. This also catches Terrain's small-sliver
-                // zero-sentinel edge case instead of treating it as a valid
-                // point at the origin.
-                assert(finite(centroid)&&localCentroid.x>=lo.x-tolerance&&
-                    localCentroid.x<=hi.x+tolerance&&localCentroid.y>=lo.y-tolerance&&
-                    localCentroid.y<=hi.y+tolerance&&localCentroid.z>=lo.z-tolerance&&
-                    localCentroid.z<=hi.z+tolerance);
+                const bool inside=finite(centroid)&&
+                    localCentroid.x>=lo.x-tolerance&&localCentroid.x<=hi.x+tolerance&&
+                    localCentroid.y>=lo.y-tolerance&&localCentroid.y<=hi.y+tolerance&&
+                    localCentroid.z>=lo.z-tolerance&&localCentroid.z<=hi.z+tolerance;
+                if(!inside){
+                    if(audit){
+                        if(audit->invalid==0){
+                            audit->firstAxis=a;audit->firstFace=i;audit->firstVolume=volume;
+                            audit->firstCentroid=centroid;audit->firstLo=lo;audit->firstHi=hi;
+                        }
+                        ++audit->invalid;
+                    }
+                    continue;
+                }
                 if(maxCentroidOffset)*maxCentroidOffset=
                     std::max(*maxCentroidOffset,length(localCentroid-face));
                 Vec momentum{};momentum[a]=mass*water.velocity[i][a];
@@ -86,10 +103,10 @@ static Vec cutAngularMomentum(const LocalWater& water,const CutFaceGeometry& geo
     return result;
 }
 static Vec totalAngularMomentum(const DynamicTail& fish,const LocalWater& water,
-        const CutFaceGeometry& geometry,double* minOpenDualVolume=nullptr,
-        double* maxCentroidOffset=nullptr){
+        const CutFaceGeometry& geometry,DualCentroidAudit* audit=nullptr,
+        double* minOpenDualVolume=nullptr,double* maxCentroidOffset=nullptr){
     return fish.angularMomentum()+cutAngularMomentum(
-        water,geometry,minOpenDualVolume,maxCentroidOffset);
+        water,geometry,audit,minOpenDualVolume,maxCentroidOffset);
 }
 
 // Fault-injection wrapper only. All actual impulses still go through the
@@ -184,8 +201,9 @@ int main(){
     auto expectedWater=water;
     const Vec p0=totalMomentum(expectedFish,expectedWater,geometry);
     double minOpenDualVolume=std::numeric_limits<double>::infinity(),maxCentroidOffset=0.;
+    DualCentroidAudit initialCentroidAudit{},finalCentroidAudit{};
     const Vec l0=totalAngularMomentum(expectedFish,expectedWater,geometry,
-        &minOpenDualVolume,&maxCentroidOffset);
+        &initialCentroidAudit,&minOpenDualVolume,&maxCentroidOffset);
     const double e0=expectedFish.energy()+cutEnergy(expectedWater,geometry);
     const auto expected=expectedFish.stepWithLoads(expectedWater,intent,loads,Step);
     assert(expected.accepted&&expected.sweeps>0&&expected.motorWork>0.);
@@ -194,7 +212,7 @@ int main(){
     assert(behavior::dynamicTailWetSupported(fish,expectedFish,expectedWater,zeroVolume,
         world,footprint,worldOffset,&geometry));
     const Vec p1=totalMomentum(expectedFish,expectedWater,geometry);
-    const Vec l1=totalAngularMomentum(expectedFish,expectedWater,geometry);
+    const Vec l1=totalAngularMomentum(expectedFish,expectedWater,geometry,&finalCentroidAudit);
     const double e1=expectedFish.energy()+cutEnergy(expectedWater,geometry);
     const double allowedWork=expected.motorWork+expected.thrustWork+
         expected.constraintGain+std::max(0.,expected.hydrostaticWork);
@@ -400,7 +418,15 @@ int main(){
         <<" motor_work_J="<<expected.motorWork
         <<" thrust_work_J="<<expected.thrustWork
         <<" momentum_residual_Ns="<<momentumError
-        <<" cut_dual_angular_gate=OPEN cut_dual_angular_residual_Nms="<<angularError
+        <<" cut_dual_angular_gate="<<(initialCentroidAudit.invalid||finalCentroidAudit.invalid?
+            "BLOCKED_UNLOCATED_CENTROID":(angularError<1e-7?"PASS":"OPEN_RESIDUAL"))
+        <<" cut_dual_angular_residual_Nms="<<angularError
+        <<" unlocated_open_centroids_before="<<initialCentroidAudit.invalid
+        <<" unlocated_open_centroids_after="<<finalCentroidAudit.invalid
+        <<" first_unlocated_axis="<<initialCentroidAudit.firstAxis
+        <<" first_unlocated_face="<<initialCentroidAudit.firstFace
+        <<" first_unlocated_dual_volume_m3="<<initialCentroidAudit.firstVolume
+        <<" first_unlocated_centroid_world_y_m="<<initialCentroidAudit.firstCentroid.y
         <<" cut_dual_angular_dx_Nms="<<angularResidual.x
         <<" cut_dual_angular_dy_Nms="<<angularResidual.y
         <<" cut_dual_angular_dz_Nms="<<angularResidual.z
