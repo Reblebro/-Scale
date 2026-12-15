@@ -50,7 +50,7 @@ struct DepthIntegral {
     double area{},volume{};
     Vec volumeMoment{};
 };
-inline DepthIntegral depth(Polygon p,double y){
+inline DepthIntegral depth(Polygon p,double y,bool includeMoment=true){
     bool positive=false;
     for(unsigned i=0;i<p.n;++i)positive|=p.p[i].y<y;
     if(!positive)return {};
@@ -62,11 +62,13 @@ inline DepthIntegral depth(Polygon p,double y){
         const double da=y-a.y,db=y-b.y,dc=y-c.y,sum=da+db+dc;
         out.area+=area;
         out.volume+=area*sum/3.;
-        out.volumeMoment.x+=area/12.*((a.x+b.x+c.x)*sum+a.x*da+b.x*db+c.x*dc);
-        out.volumeMoment.z+=area/12.*((a.z+b.z+c.z)*sum+a.z*da+b.z*db+c.z*dc);
-        const double bedSquare=area/6.*(a.y*a.y+b.y*b.y+c.y*c.y+
-            a.y*b.y+b.y*c.y+c.y*a.y);
-        out.volumeMoment.y+=.5*(area*y*y-bedSquare);
+        if(includeMoment){
+            out.volumeMoment.x+=area/12.*((a.x+b.x+c.x)*sum+a.x*da+b.x*db+c.x*dc);
+            out.volumeMoment.z+=area/12.*((a.z+b.z+c.z)*sum+a.z*da+b.z*db+c.z*dc);
+            const double bedSquare=area/6.*(a.y*a.y+b.y*b.y+c.y*c.y+
+                a.y*b.y+b.y*c.y+c.y*a.y);
+            out.volumeMoment.y+=.5*(area*y*y-bedSquare);
+        }
     }
     return out;
 }
@@ -74,14 +76,15 @@ struct VolumeMoment {
     double volume{};
     Vec firstMoment{};
 };
-inline VolumeMoment roofVolume(const TerrainRoof& roof,double lx,double hx,double lz,double hz,double ly,double hy){
+inline VolumeMoment roofVolume(const TerrainRoof& roof,double lx,double hx,double lz,double hz,double ly,double hy,
+                               bool includeMoment=true){
     const auto v=roof.vertices();VolumeMoment result;
     for(const auto& face:TerrainRoof::faces){
         Polygon p;p.n=3;for(int i=0;i<3;++i)p.p[i]=v[face[i]];
         p=rectangle(p,lx,hx,lz,hz);
-        const auto top=depth(p,hy),bottom=depth(p,ly);
+        const auto top=depth(p,hy,includeMoment),bottom=depth(p,ly,includeMoment);
         result.volume+=top.volume-bottom.volume;
-        result.firstMoment+=top.volumeMoment-bottom.volumeMoment;
+        if(includeMoment)result.firstMoment+=top.volumeMoment-bottom.volumeMoment;
     }
     return result;
 }
@@ -215,7 +218,9 @@ inline std::optional<FaceMeasure> vertical(const LabWorld& world,int axis,double
     return out;
 }
 }
-inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,const Box& cell,bool includeFaces=true){
+inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,const Box& cell,
+                                bool includeFaces=true,bool includeVolumeMoment=true,
+                                bool includeFreeSurface=true){
     using namespace wetmeasure;
     WetMeasure out;
     if(!finite(cell.lo)||!finite(cell.hi)||!LabWorld::interior(cell.lo)||!LabWorld::interior(cell.hi)||
@@ -230,7 +235,7 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
     const double ly=cell.lo.y,hy=std::min(cell.hi.y,wet.surface);
     // Half-open vertical ownership: the cell immediately below a grid-aligned
     // surface owns it. A cell above the surface never duplicates the interface.
-    const bool ownsFreeSurface=includeFaces&&wet.surface>ly&&wet.surface<=cell.hi.y;
+    const bool ownsFreeSurface=includeFaces&&includeFreeSurface&&wet.surface>ly&&wet.surface<=cell.hi.y;
     double freeSurfaceXMoment=0.,freeSurfaceZMoment=0.;
     // Even a zero-volume neighbor has the same geometric trace on a
     // shared footprint/surface boundary. BC ownership is separate.
@@ -242,9 +247,9 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         const double a=std::max(lx,roof.x0),b=std::min(hx,roof.x0+1);
         const double c=std::max(lz,roof.z0),d=std::min(hz,roof.z0+1);
         if(hy>ly){
-            const auto wetVolume=roofVolume(roof,a,b,c,d,ly,hy);
+            const auto wetVolume=roofVolume(roof,a,b,c,d,ly,hy,includeVolumeMoment);
             out.volume+=wetVolume.volume;
-            out.volumeMoment+=wetVolume.firstMoment;
+            if(includeVolumeMoment)out.volumeMoment+=wetVolume.firstMoment;
         }
         if(ownsFreeSurface){
             const auto surface=roofSurface(roof,a,b,c,d,wet.surface);
@@ -269,7 +274,8 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
             const double by0=std::max(ly,box.lo.y),by1=std::min(hy,box.hi.y);
             const double removed=area*overlap(ly,hy,box.lo.y,box.hi.y);
             out.volume-=removed;
-            if(removed>0.)out.volumeMoment+=Vec{(bx0+bx1)*.5,(by0+by1)*.5,(bz0+bz1)*.5}*(-removed);
+            if(includeVolumeMoment&&removed>0.)
+                out.volumeMoment+=Vec{(bx0+bx1)*.5,(by0+by1)*.5,(bz0+bz1)*.5}*(-removed);
             if(ownsFreeSurface&&area>0.&&waterlineOccludesBlock(wet.surface,box.lo.y,box.hi.y)){
                 const auto blocked=roofSurface(roof,std::max(a,box.lo.x),std::min(b,box.hi.x),
                     std::max(c,box.lo.z),std::min(d,box.hi.z),wet.surface);
@@ -302,16 +308,18 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         value=std::clamp(value,0.,max);return true;
     };
     if(!bounded(out.volume,capacity))return {};
-    if(out.volume<=0.)out.volumeMoment={};
-    else{
-        if(!finite(out.volumeMoment))return {};
-        if(out.volume>64.*std::numeric_limits<double>::epsilon()*capacity){
-            const Vec centroid=out.volumeMoment*(1./out.volume);
-            const double centroidTolerance=1e-9*std::max({1.,std::abs(cell.lo.x),std::abs(cell.hi.x),
-                std::abs(cell.lo.y),std::abs(cell.hi.y),std::abs(cell.lo.z),std::abs(cell.hi.z)});
-            if(!finite(centroid)||centroid.x<cell.lo.x-centroidTolerance||centroid.x>cell.hi.x+centroidTolerance||
-               centroid.y<cell.lo.y-centroidTolerance||centroid.y>cell.hi.y+centroidTolerance||
-               centroid.z<cell.lo.z-centroidTolerance||centroid.z>cell.hi.z+centroidTolerance)return {};
+    if(includeVolumeMoment){
+        if(out.volume<=0.)out.volumeMoment={};
+        else{
+            if(!finite(out.volumeMoment))return {};
+            if(out.volume>64.*std::numeric_limits<double>::epsilon()*capacity){
+                const Vec centroid=out.volumeMoment*(1./out.volume);
+                const double centroidTolerance=1e-9*std::max({1.,std::abs(cell.lo.x),std::abs(cell.hi.x),
+                    std::abs(cell.lo.y),std::abs(cell.hi.y),std::abs(cell.lo.z),std::abs(cell.hi.z)});
+                if(!finite(centroid)||centroid.x<cell.lo.x-centroidTolerance||centroid.x>cell.hi.x+centroidTolerance||
+                   centroid.y<cell.lo.y-centroidTolerance||centroid.y>cell.hi.y+centroidTolerance||
+                   centroid.z<cell.lo.z-centroidTolerance||centroid.z>cell.hi.z+centroidTolerance)return {};
+            }
         }
     }
     if(includeFaces){
@@ -333,29 +341,31 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
                 }
             }
         }
-        const double surfaceLimit=std::max(0.,hx-lx)*std::max(0.,hz-lz);
-        if(!bounded(out.freeSurfaceArea,surfaceLimit)||
-           !std::isfinite(freeSurfaceXMoment)||!std::isfinite(freeSurfaceZMoment))return {};
-        const double surfaceTolerance=1e-10*surfaceLimit+
-            64.*std::numeric_limits<double>::epsilon()*std::max(1.,surfaceLimit);
-        if(out.freeSurfaceArea>surfaceTolerance){
-            out.freeSurfaceCentroid={freeSurfaceXMoment/out.freeSurfaceArea,wet.surface,
-                                     freeSurfaceZMoment/out.freeSurfaceArea};
-            const double centroidTolerance=1e-9*std::max({1.,std::abs(lx),std::abs(hx),
-                std::abs(lz),std::abs(hz)});
-            if(!finite(out.freeSurfaceCentroid)||out.freeSurfaceCentroid.x<lx-centroidTolerance||
-               out.freeSurfaceCentroid.x>hx+centroidTolerance||
-               out.freeSurfaceCentroid.z<lz-centroidTolerance||
-               out.freeSurfaceCentroid.z>hz+centroidTolerance)return {};
-        }else{
-            out.freeSurfaceArea=0.;
-            out.freeSurfaceCentroid={};
+        if(includeFreeSurface){
+            const double surfaceLimit=std::max(0.,hx-lx)*std::max(0.,hz-lz);
+            if(!bounded(out.freeSurfaceArea,surfaceLimit)||
+               !std::isfinite(freeSurfaceXMoment)||!std::isfinite(freeSurfaceZMoment))return {};
+            const double surfaceTolerance=1e-10*surfaceLimit+
+                64.*std::numeric_limits<double>::epsilon()*std::max(1.,surfaceLimit);
+            if(out.freeSurfaceArea>surfaceTolerance){
+                out.freeSurfaceCentroid={freeSurfaceXMoment/out.freeSurfaceArea,wet.surface,
+                                         freeSurfaceZMoment/out.freeSurfaceArea};
+                const double centroidTolerance=1e-9*std::max({1.,std::abs(lx),std::abs(hx),
+                    std::abs(lz),std::abs(hz)});
+                if(!finite(out.freeSurfaceCentroid)||out.freeSurfaceCentroid.x<lx-centroidTolerance||
+                   out.freeSurfaceCentroid.x>hx+centroidTolerance||
+                   out.freeSurfaceCentroid.z<lz-centroidTolerance||
+                   out.freeSurfaceCentroid.z>hz+centroidTolerance)return {};
+            }else{
+                out.freeSurfaceArea=0.;
+                out.freeSurfaceCentroid={};
+            }
         }
     }
     out.valid=true;return out;
 }
 inline WetMeasure measureWetBoxVolume(const LabWorld& world,const WetFootprint& wet,const Box& cell){
-    return measureWetBox(world,wet,cell,false);
+    return measureWetBox(world,wet,cell,false,true,false);
 }
 struct WetGridGeometry {
     bool valid{};
@@ -369,7 +379,7 @@ inline WetGridGeometry measureWetGrid(const LabWorld& world,const WetFootprint& 
     if(!finite(origin)||!std::isfinite(h)||h<=0)return out;
     for(int z=0;z<W::Side;++z)for(int y=0;y<W::Side;++y)for(int x=0;x<W::Side;++x){
         const Box b{origin+Vec{x*h,y*h,z*h},origin+Vec{(x+1)*h,(y+1)*h,(z+1)*h}};
-        auto& m=out.cells[W::index(x,y,z)];m=measureWetBox(world,wet,b);
+        auto& m=out.cells[W::index(x,y,z)];m=measureWetBox(world,wet,b,true,false,true);
         if(!m.valid)return {};
     }
     out.valid=true;return out;
