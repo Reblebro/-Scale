@@ -316,7 +316,7 @@ struct TrackedSwimmer {
                 behavior::DynamicWetRouteSensor clearance{*terrain,footprint,field,
                     sharedDomain.excluded(),*fishTrial,worldOffset};
                 autonomyTrial=behavior::stageDynamicAutonomy(*fishTrial,field,sharedDomain.excluded(),
-                    autonomyMemory,sharedDomainTicks+1,autonomyGoal,clearance,behavior::Reef,.25);
+                    autonomyMemory,sharedDomainTicks+1,autonomyGoal,clearance,behavior::Reef,2.);
                 routeQueries=clearance.queries;routeCells=clearance.inspectedCells;
                 if(!autonomyTrial.valid){++autonomyRejected;return false;}
                 behavior::SharedFaceTailLoads fishLoads{sharedDomain.excluded()};
