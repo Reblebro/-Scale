@@ -365,29 +365,7 @@ static void partialBlockSubToleranceSliver(){
     const WetFootprint wet{-4.90000000005,-4.89999999995,-5.8,-5.2,0.};
     LocalWater water(h,{faceX-h,-3.,-5.9});
     const Vec offset{};
-    const auto grid=measureWetGrid(world,wet,water,offset);
-    std::cout<<"partial_grid_valid="<<grid.valid<<std::endl;
-    for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)
-        for(int x=0;x<LocalWater::Side;++x){
-            const int id=LocalWater::index(x,y,z);
-            if(!grid.cells[id].valid)std::cout<<"invalid_grid_cell="<<x<<","<<y<<","<<z<<std::endl;
-            for(int a=0;a<3;++a){
-                if((a==0?x:(a==1?y:z))==LocalWater::Side-1)continue;
-                Vec faceIndex{x+.5,y+.5,z+.5};faceIndex[a]+=.5;
-                Vec loIndex{x*1.,y*1.,z*1.},hiIndex{x+1.,y+1.,z+1.};
-                loIndex[a]+=.5;hiIndex[a]+=.5;
-                const Vec face=waterLatticePoint(water.origin,offset,faceIndex.x,faceIndex.y,faceIndex.z,h);
-                const Vec lo=waterLatticePoint(water.origin,offset,loIndex.x,loIndex.y,loIndex.z,h);
-                const Vec hi=waterLatticePoint(water.origin,offset,hiIndex.x,hiIndex.y,hiIndex.z,h);
-                Vec leftHi=hi,rightLo=lo;leftHi[a]=face[a];rightLo[a]=face[a];
-                const auto left=measureWetBox(world,wet,{lo,leftHi},true,true,false,true);
-                const auto right=measureWetBox(world,wet,{rightLo,hi},true,true,false,true);
-                if(!left.valid||!right.valid)std::cout<<"invalid_half axis="<<a<<" cell="<<x<<","<<y<<","<<z
-                    <<" left="<<left.valid<<":"<<left.volume<<" right="<<right.valid<<":"<<right.volume<<std::endl;
-            }
-        }
     const auto geometry=measureCutFaceGeometry(world,wet,water,offset);
-    std::cout<<"partial_geometry_valid="<<geometry.valid<<std::endl;
     assert(geometry.valid&&geometry.matches(world,wet,water,offset));
     const int face=LocalWater::index(0,0,0);
     const Vec dualLo=waterLatticePoint(water.origin,offset,.5,0.,0.,h);
