@@ -11,9 +11,9 @@ struct FaceSample {
     std::array<std::array<double,8>,3> weight{};
     Vec velocity{},inverseMass{};
 };
-inline std::optional<FaceSample> sampleFaces(const LocalWater& water,const FaceMask& solid,Vec at){
+inline std::optional<FaceSample> faceStencil(const LocalWater& water,Vec at){
     if(!finite(at)||!water.validMetadata())return {};
-    const double h=water.cellSize,m=water.cellMass;
+    const double h=water.cellSize;
     const Vec cell=(at-water.origin)/h;
     if(!finite(cell))return {};
     FaceSample out;
@@ -29,13 +29,23 @@ inline std::optional<FaceSample> sampleFaces(const LocalWater& water,const FaceM
             const int i=LocalWater::index(lo[0]+x,lo[1]+y,lo[2]+z);
             const double w=(x?f[0]:1-f[0])*(y?f[1]:1-f[1])*(z?f[2]:1-f[2]);
             out.id[a][k]=i;out.weight[a][k]=w;
-            if(w==0.)continue;
-            if(solid[i]||solid[WaterFlow::neighbor(i,a,1)]||!std::isfinite(water.velocity[i][a]))return {};
-            out.velocity[a]+=w*water.velocity[i][a];out.inverseMass[a]+=w*w/m;
         }
     }
-    if(!finite(out.velocity)||!finite(out.inverseMass)||out.inverseMass.x<=0.||out.inverseMass.y<=0.||out.inverseMass.z<=0.)return {};
     return out;
+}
+inline std::optional<FaceSample> sampleFaces(const LocalWater& water,const FaceMask& solid,Vec at){
+    auto sample=faceStencil(water,at);if(!sample)return {};
+    const double m=water.cellMass;
+    for(int a=0;a<3;++a)for(int k=0;k<8;++k){
+        const int i=sample->id[a][k];const double w=sample->weight[a][k];
+        if(w==0.)continue;
+        if(solid[i]||solid[WaterFlow::neighbor(i,a,1)]||!std::isfinite(water.velocity[i][a]))return {};
+        sample->velocity[a]+=w*water.velocity[i][a];
+        sample->inverseMass[a]+=w*w/m;
+    }
+    if(!finite(sample->velocity)||!finite(sample->inverseMass)||
+       sample->inverseMass.x<=0.||sample->inverseMass.y<=0.||sample->inverseMass.z<=0.)return {};
+    return sample;
 }
 struct FaceImpulseReport {bool accepted{};Vec impulse{};double work{},kineticChange{};};
 // Uniform provider preserves the original rho*h^3 face inertia. Cut-cell
@@ -46,21 +56,44 @@ struct UniformFaceMass {
     template<class Sample> std::optional<Vec> inverseMass(const Sample& sample)const{return sample.inverseMass;}
     double faceMass(int,int)const{return mass;}
 };
-// One impulse kernel for uniform and geometric face inertia. The transpose
-// deposit is always J*w/m_face; no blocked-weight renormalization.
+// Prepared samples are shared by interpolation, effective inverse mass and
+// transpose deposition. Geometry-aware Coupling must never re-sample here.
 template<class Rigid,class MassModel>
-FaceImpulseReport facePointImpulseWithMass(Rigid& body,LocalWater& water,const FaceMask& solid,
-        Vec offset,Vec direction,double requested,double budget,const MassModel& masses){
+FaceImpulseReport facePointImpulseWithSample(Rigid& body,LocalWater& water,const FaceMask& solid,
+        Vec offset,Vec direction,double requested,double budget,const MassModel& masses,
+        const FaceSample& sample){
     if(!body.valid()||!finite(offset)||!finite(direction)||!std::isfinite(requested)||requested<0.||
-       !std::isfinite(budget)||budget<0.||!masses.matchesField(water))return {};
-    const auto sample=sampleFaces(water,solid,body.body.position+offset);
+       !std::isfinite(budget)||budget<0.||!masses.matchesField(water)||!finite(sample.velocity))return {};
+    for(int a=0;a<3;++a){
+        double sum=0.;
+        for(int k=0;k<8;++k){
+            const int id=sample.id[a][k];const double w=sample.weight[a][k];
+            if(id<0||id>=LocalWater::Count||!std::isfinite(w)||w<0.)return {};
+            sum+=w;
+            if(w==0.)continue;
+            if(solid[id]||solid[WaterFlow::neighbor(id,a,1)]||
+               !std::isfinite(water.velocity[id][a]))return {};
+            if constexpr(requires { masses.dualVolumeCentroid[0][0];masses.waterToWorld;
+                                    masses.fieldOrigin;masses.cellSize; }){
+                const Vec centroid=masses.dualVolumeCentroid[a][id];
+                const Vec local=(centroid-masses.waterToWorld-masses.fieldOrigin)/masses.cellSize;
+                if(!finite(centroid)||!finite(local))return {};
+            }
+            if constexpr(requires { masses.faceOpen(a,id); })
+                if(!masses.faceOpen(a,id))return {};
+            const double mass=masses.faceMass(a,id);
+            if(!std::isfinite(mass)||mass<=0.)return {};
+        }
+        if(!std::isfinite(sum)||std::abs(sum-1.)>1e-12)return {};
+    }
+    const auto inverseMass=masses.inverseMass(sample);if(!inverseMass||!finite(*inverseMass)||
+       inverseMass->x<=0.||inverseMass->y<=0.||inverseMass->z<=0.)return {};
     const double norm=length(direction);
-    if(!sample||!std::isfinite(norm)||norm<=1e-12)return {};
-    const auto inverseMass=masses.inverseMass(*sample);if(!inverseMass)return {};
+    if(!std::isfinite(norm)||norm<=1e-12)return {};
     const Vec n=direction/norm,torque=cross(offset,n);
     double inverse=1./body.body.mass+dot(torque,body.inverseInertia(torque));
     for(int a=0;a<3;++a)inverse+=n[a]*n[a]*(*inverseMass)[a];
-    const double relative=dot(body.pointVelocity(offset)-sample->velocity,n);
+    const double relative=dot(body.pointVelocity(offset)-sample.velocity,n);
     if(!std::isfinite(inverse)||inverse<=0.||!std::isfinite(relative))return {};
     double j=0.;
     if(budget==0.)j=std::min(requested,std::max(0.,-relative/inverse));
@@ -81,15 +114,24 @@ FaceImpulseReport facePointImpulseWithMass(Rigid& body,LocalWater& water,const F
     if(!candidate.valid()||!std::isfinite(candidate.energy()))return {};
     std::array<std::array<double,8>,3> updated{};
     for(int a=0;a<3;++a)for(int k=0;k<8;++k){
-        const double w=sample->weight[a][k];if(w==0.)continue;
-        const int id=sample->id[a][k];const double mass=masses.faceMass(a,id);
-        if(!std::isfinite(mass)||mass<=0.)return {};
+        const double w=sample.weight[a][k];if(w==0.)continue;
+        const int id=sample.id[a][k];const double mass=masses.faceMass(a,id);
         updated[a][k]=water.velocity[id][a]-impulse[a]*(w/mass);
         if(!std::isfinite(updated[a][k]))return {};
     }
-    for(int a=0;a<3;++a)for(int k=0;k<8;++k)if(sample->weight[a][k]!=0.)
-        water.velocity[sample->id[a][k]][a]=updated[a][k];
+    for(int a=0;a<3;++a)for(int k=0;k<8;++k)if(sample.weight[a][k]!=0.)
+        water.velocity[sample.id[a][k]][a]=updated[a][k];
     body=candidate;return {true,impulse,std::max(0.,change),change};
+}
+// Low-level trilinear entry point. Cut-face actor exchange should use
+// FaceCoupling::point so the prepared centroid-moment stencil is shared.
+template<class Rigid,class MassModel>
+FaceImpulseReport facePointImpulseWithMass(Rigid& body,LocalWater& water,const FaceMask& solid,
+        Vec offset,Vec direction,double requested,double budget,const MassModel& masses){
+    if(!body.valid()||!finite(offset)||!masses.matchesField(water))return {};
+    const auto sample=sampleFaces(water,solid,body.body.position+offset);
+    if(!sample)return {};
+    return facePointImpulseWithSample(body,water,solid,offset,direction,requested,budget,masses,*sample);
 }
 template<class Rigid>
 FaceImpulseReport facePointImpulse(Rigid& body,LocalWater& water,const FaceMask& solid,
