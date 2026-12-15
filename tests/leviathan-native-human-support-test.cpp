@@ -31,7 +31,7 @@ int main(){
                 if(q.supported){++supportedCandidates;if(!supportedBody)supportedBody=body;}
                 else{++unsupportedCandidates;if(!unsupportedBody)unsupportedBody=body;}
             }
-    assert(waterColumns>0&&wetCandidates>0&&unsupportedBody);
+    assert(waterColumns>0&&wetCandidates>0&&supportedBody&&unsupportedBody);
     if(supportedBody){
         const auto good=nativeHumanFaceSupport(*supportedBody,*supportedBody,swimmer.water,area,world,
                                                 swimmer.sharedDomain.excluded());
@@ -71,5 +71,5 @@ int main(){
         <<" unsupported_COM_samples="<<bad.missingCenters
         <<" existing_tick_accepted_without_stencil="<<currentlyAccepted
         <<" ticks="<<swimmer.sharedDomainTicks<<'\n';
-    std::cout<<"PASS read-only whole-body face support witness; confirms fail-open runtime case for W07 integration\n";
+    std::cout<<"PASS read-only human COM face-support witness; confirms fail-open runtime case for W07 integration\n";
 }
