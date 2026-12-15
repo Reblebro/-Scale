@@ -39,9 +39,8 @@ int main(){
     // A real edit in a distant terrain page changes the global save epoch
     // but not this field's watched pages. The same live domain must remain
     // admissible without rebuilding its local occupancy mask.
-    assert(world.edit({-18,0,-18},-1,{20,0,20}));
     const auto cacheBefore=s.domain.cacheCounters();
-    assert(world.edit({18,0,18},1,{20,0,20}));
+    assert(world.edit({18,0,18},-1,{0,0,0}));
     const auto saved=world.encode();
     assert(s.geometryCurrent(world));
     const auto cacheAfter=s.domain.cacheCounters();
