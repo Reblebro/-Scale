@@ -51,6 +51,18 @@ int main(){
     assert(found);
     const auto firstHands=palms(-.35);
     assert(scene.frame(area,center,{},firstHands,0,true,noFloor,contact,&world)==Vec{});
+    PalmWetAdmission palmProbe(world,scene.sharedFootprint,scene.water,scene.sharedDomain,
+                                scene.sharedMaskCache,scene.sharedWorldOffset);
+    for(size_t i=0;i<2;++i){
+        const Vec p=scene.swimmer.rigid.body.position+scene.previous[i]->offset;
+        const Vec end=area.world(p);
+        const auto q=palmProbe.inspect(end-Vec{0,0,.001},end);
+        const auto direct=FaceCoupling::sample(scene.water,p,scene.sharedDomain.excluded());
+        std::cout<<"PALM_START i="<<i<<" status="<<int(q.status)<<" wet="<<q.wetFraction
+            <<" geometry="<<q.geometryClear<<" mask="<<q.maskCurrent<<" stencil="<<q.stencilSupported
+            <<" nodes="<<q.possibleStencilNodes<<" direct="<<bool(direct)
+            <<" p=("<<p.x<<","<<p.y<<","<<p.z<<")\\n";
+    }
     for(int i=1;i<=240;++i){
         const auto delta=scene.frame(area,center,{},palms(-.35+.001*i),
             std::int64_t(i)*1000000000/120,true,noFloor,contact,&world);
