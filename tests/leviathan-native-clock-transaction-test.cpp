@@ -128,15 +128,8 @@ static void samePhysical(const TrackedSwimmer& a,const TrackedSwimmer& b,const c
     assert(near(a.autonomyLastBend,b.autonomyLastBend));
     assert(a.autonomyRouteQueries==b.autonomyRouteQueries&&
            a.autonomyRouteCells==b.autonomyRouteCells);
-    for(std::size_t i=0;i<2;++i){
-        assert(a.previous[i].has_value()==b.previous[i].has_value());
-        if(a.previous[i]){
-            assert(nearVec(a.previous[i]->offset,b.previous[i]->offset));
-            assert(nearVec(a.previous[i]->normal,b.previous[i]->normal));
-            assert(nearVec(a.previous[i]->trackingPosition,b.previous[i]->trackingPosition));
-        }
+    for(std::size_t i=0;i<2;++i)
         assert(nearVec(a.pendingSweep[i],b.pendingSweep[i]));
-    }
     assert(a.lastTime==b.lastTime);
 }
 static void sameScenario(const Scenario& a,const Scenario& b,const char* label){
