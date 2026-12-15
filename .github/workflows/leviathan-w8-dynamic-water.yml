@@ -1,0 +1,39 @@
+name: Leviathan W08 dynamic animal shared-water witness
+on:
+  push:
+    branches: [leviathan/w8-dynamic-water-witness]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Materialize exact cumulative dependencies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for name in clock piloted-sub point-tail; do
+            path="src/leviathan-$name.hpp"
+            gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=9e65b15e8a20311c74854abc58adcc4b5280281a" --jq .content | base64 -d > "$path"
+            test -s "$path"
+            sha256sum "$path"
+          done
+      - name: Dynamic animal and passive vehicle
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-w8-dynamic-water-test.cpp -o /tmp/w8-water
+          /usr/bin/time -v /tmp/w8-water 2>&1 | tee dynamic-water.txt
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-w8-dynamic-water-test.cpp -o /tmp/san
+          /tmp/san
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dynamic-water-results
+          path: dynamic-water.txt
