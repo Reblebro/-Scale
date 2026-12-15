@@ -3,7 +3,15 @@
 **Scope:** W02 cut-cell geometry + W10 pressure/transport + W07 canonical domain + W06 human loads  
 **Runtime target:** native Quest shared-water field, fixed 120 Hz tick  
 **Current verified baseline:** h = 0.30 m, LocalWater 12³, 400 admitted full cells  
-**Status:** NEXUS engineering contract; no cut-cell solver implementation is claimed here.
+**Status:** W02 cut-cell geometry and a standalone variable-aperture pressure component are implemented; production Quest pressure/transport integration remains pending.
+
+## 0. Current implementation status
+
+A standalone fixed-geometry pressure component now exists in src/leviathan-cut-cell-pressure.hpp. It consumes cell volumes, shared-face apertures and face dual masses from CutFaceGeometry, solves a symmetric graph-Laplacian pressure-impulse system, supports disconnected fluid components, and rejects nonzero constrained-face flux. Its production overload checks world identity, watched terrain-page generations, footprint and field metadata before solving and immediately before commit.
+
+The component has deterministic host tests for an unequal-volume analytic pair, variable-area and variable-mass chains, disconnected components, 0.1% cell-volume fixtures, an irregular 3D graph, energy monotonicity, and fail-closed stale-geometry rollback. A separate compile/run test instantiates the actual CutFaceGeometry API. These fixtures are not a measured-world pressure run or a Quest headset result.
+
+The component is deliberately not wired into CanonicalWetDomain or the native Quest tick. It currently imposes no-normal-flux conditions on every closed face, including a fixed free surface. It does not provide conservative cut-cell transport, a dynamic atmospheric free surface, small-cell flux redistribution, moving-terrain remap, or actor coupling. The existing binary full-cell pressure/transport path remains the only accepted runtime path.
 
 ## 1. Why this is the next blocker
 
@@ -22,7 +30,7 @@ The exact W02 geometry inventory on the actual native h=0.30 m field reports:
 | Fully wet outer-shell cells excluded | 176 |
 | Fully wet interior cells excluded | 0 |
 
-The current solver therefore retains 59.508% of the exact water volume inside its own local lattice. The remaining loss consists of 2.596819 m³ in partial cells and 4.752 m³ in the artificial outer shell. These are different problems: cut-cell operators address the former; the latter requires an explicit local-domain boundary/halo policy.
+The current runtime solver therefore retains 59.508% of the exact water volume inside its own local lattice. The new standalone pressure component does not change this runtime result because it is not yet connected to CanonicalWetDomain or the Quest tick. The remaining loss consists of 2.596819 m³ in partial cells and 4.752 m³ in the artificial outer shell. These are different problems: cut-cell operators address the former; the latter requires an explicit local-domain boundary/halo policy.
 
 W06's independent native section audit adds a gameplay requirement: the current full-cell W10 stencil has no pose with complete support for all wet HumanVolume drag sections. W02's cut-face reference supports 400 four-section poses with measured momentum and energy residuals near floating-point noise. Those partial-cell impulses cannot yet be committed by W07/W10: current masked transport returns Boundary and advances zero seconds.
 
@@ -70,6 +78,8 @@ L_ij -= dt * A_f^2 / (m_f * V_i)
 L_ji -= dt * A_f^2 / (m_f * V_j)
 L_jj += dt * A_f^2 / (m_f * V_j)
 ```
+
+The standalone component multiplies through by cell volume and solves the equivalent symmetric face-graph system K = B * M_face^-1 * B^T with pressure impulse lambda = dt * p. It uses one pinned gauge per connected fluid component and Euclidean conjugate gradients on K, not on the nonsymmetric unweighted form of L. This is a fixed-geometry component, not a dynamic free-surface boundary implementation.
 
 This operator is symmetric in the cell-volume inner product:
 
