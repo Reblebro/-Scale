@@ -137,10 +137,18 @@ public:
             const int j=WaterFlow::neighbor(i,a,1);
             if(solid_[i]||solid_[j])next[i][a]=solid_[i]!=solid_[j]?body.velocity[a]:0.;
         }
-        auto rhs=fluidDivergence(next); out.before=fluidRms(rhs)/water.cellSize;
+        // Solve in the body's translating frame. Uniform translation cancels
+        // before divergence assembly instead of relying on subtraction of
+        // separately accumulated absolute fluxes. Use a stricter internal
+        // residual to keep the summed pressure reaction accurate.
+        Field relative{};
+        for(int i=0;i<N;++i)for(int a=0;a<3;++a)
+            if(!solid_[i]&&!solid_[WaterFlow::neighbor(i,a,1)])relative[i][a]=next[i][a]-body.velocity[a];
+        auto rhs=fluidDivergence(relative); out.before=fluidRms(rhs)/water.cellSize;
         for(double& v:rhs)v=-v;
         Scalar p{},r=rhs,d=r; double rr=WaterFlow::inner(r,r);
-        for(int k=0;k<limit&&fluidRms(r)>tolerance*water.cellSize;++k){
+        const double solveTolerance=.01*tolerance*water.cellSize;
+        for(int k=0;k<limit&&fluidRms(r)>solveTolerance;++k){
             const auto ad=apply(d); const double denom=WaterFlow::inner(d,ad);
             if(!std::isfinite(denom)||denom<=0.||!std::isfinite(rr))break;
             const double alpha=rr/denom;
