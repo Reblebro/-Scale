@@ -115,7 +115,7 @@ inline std::optional<double> vertical(const LabWorld& world,int axis,double at,
     return result;
 }
 }
-inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,const Box& cell){
+inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,const Box& cell,bool includeFaces=true){
     using namespace wetmeasure;
     WetMeasure out;
     if(!finite(cell.lo)||!finite(cell.hi)||!LabWorld::interior(cell.lo)||!LabWorld::interior(cell.hi)||
@@ -138,7 +138,7 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         const double a=std::max(lx,roof.x0),b=std::min(hx,roof.x0+1);
         const double c=std::max(lz,roof.z0),d=std::min(hz,roof.z0+1);
         if(hy>ly)out.volume+=roofVolume(roof,a,b,c,d,ly,hy);
-        for(int side=0;side<2;++side){
+        if(includeFaces)for(int side=0;side<2;++side){
             const double y=side?cell.hi.y:cell.lo.y;
             if(y<=wet.surface)out.face[2+side]+=roofArea(roof,a,b,c,d,y);
         }
@@ -147,7 +147,7 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
             const auto box=world.blockBox(x,z);
             const double area=overlap(a,b,box.lo.x,box.hi.x)*overlap(c,d,box.lo.z,box.hi.z);
             out.volume-=area*overlap(ly,hy,box.lo.y,box.hi.y);
-            for(int side=0;side<2;++side){
+            if(includeFaces)for(int side=0;side<2;++side){
                 const double y=side?cell.hi.y:cell.lo.y;
                 if(y<=wet.surface&&within(y,box.lo.y,box.hi.y)&&area>0)
                     out.face[2+side]-=roofArea(roof,std::max(a,box.lo.x),std::min(b,box.hi.x),
@@ -156,7 +156,7 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         }
     }
     }
-    for(int axis:{0,2})for(int side=0;side<2;++side){
+    if(includeFaces)for(int axis:{0,2})for(int side=0;side<2;++side){
         const double at=side?cell.hi[axis]:cell.lo[axis];
         if(!within(at,axis==0?wet.minX:wet.minZ,axis==0?wet.maxX:wet.maxZ))continue;
         const auto area=vertical(world,axis,at,axis==0?lz:lx,axis==0?hz:hx,ly,hy);
@@ -168,9 +168,12 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         value=std::clamp(value,0.,max);return true;
     };
     if(!bounded(out.volume,capacity))return {};
-    for(int a=0;a<3;++a)for(int side=0;side<2;++side)
+    if(includeFaces)for(int a=0;a<3;++a)for(int side=0;side<2;++side)
         if(!bounded(out.face[a*2+side],size[(a+1)%3]*size[(a+2)%3]))return {};
     out.valid=true;return out;
+}
+inline WetMeasure measureWetBoxVolume(const LabWorld& world,const WetFootprint& wet,const Box& cell){
+    return measureWetBox(world,wet,cell,false);
 }
 struct WetGridGeometry {
     bool valid{};
