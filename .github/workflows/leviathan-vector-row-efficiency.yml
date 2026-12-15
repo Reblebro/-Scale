@@ -1,0 +1,43 @@
+name: Leviathan VECTOR interleaved island comparison
+on:
+  push:
+    branches: ['leviathan/w9-island-row-efficiency']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Original acceptance and pure island regressions
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-mixed-island-test.cpp -o /tmp/mixed && /tmp/mixed
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-hinge-island-test.cpp -o /tmp/island && /tmp/island
+      - name: Sanitized mixed and pure islands
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-mixed-island-test.cpp -o /tmp/mixed-san && /tmp/mixed-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-hinge-island-test.cpp -o /tmp/island-san && /tmp/island-san
+      - uses: actions/checkout@v4
+        with:
+          ref: cdb02c3d7dd97e99a366dea2c29e4204bebb80af
+          path: baseline
+          persist-credentials: false
+      - name: Matched alternating wall trials
+        run: |
+          cp tests/leviathan-island-bench.cpp baseline/tests/
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror baseline/tests/leviathan-island-bench.cpp -o /tmp/base
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-island-bench.cpp -o /tmp/new
+          python3 - <<'PY'
+          import subprocess, statistics
+          trials = {"base": [], "new": []}
+          for i in range(5):
+              for name in (("base","new") if i%2==0 else ("new","base")):
+                  out=subprocess.check_output(["/tmp/"+name],text=True).strip()
+                  print(name, out, flush=True)
+                  trials[name].append(float(out.split("us=")[1].split()[0]))
+          a,b=(statistics.median(trials[k]) for k in ("base","new"))
+          print(f"median_base_us={a} median_new_us={b} reduction_pct={100*(1-b/a)}")
+          PY

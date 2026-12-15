@@ -19,7 +19,9 @@ struct IslandContactReport {
 };
 enum class MixedIslandStatus {Invalid,Unconverged,ImpulseBudget,EnergyBudget,Converged};
 struct MixedIslandLimits {
-    unsigned maxPasses=64,maxHingeSweeps=2048;
+    // One hinge sweep per mixed pass. Per-link maxSweeps is validated,
+    // but the mixed island owns its own global work budget.
+    unsigned maxPasses=128,maxHingeSweeps=128;
     double contactTolerance=1e-6;
     double maxPositiveRowEnergy=std::numeric_limits<double>::max();
 };
@@ -57,34 +59,18 @@ MixedIslandReport<H,C> solveMixedIsland(std::array<RigidSwimBody,N>& bodies,
     for(const auto& b:bodies)if(!jointBodyValid(b))return r;
     const double initial=energy(bodies);
     if(!std::isfinite(initial))return r;
+    if(!island_detail::sweepLimit<N>(hinges))return r;
     auto trial=bodies;
     for(unsigned pass=0;pass<limits.maxPasses;++pass){
         if(r.hingeSweeps>=limits.maxHingeSweeps){r.status=MixedIslandStatus::Unconverged;return r;}
-        auto remaining=hinges;
-        for(std::size_t i=0;i<H;++i){
-            auto& h=remaining[i].constraint;
-            const auto& used=r.hinges[i];
-            h.maxSweeps=std::min(h.maxSweeps,limits.maxHingeSweeps-r.hingeSweeps);
-            if(pass){
-                h.anchor.maxImpulse=std::max(0.,h.anchor.maxImpulse-used.anchorImpulse);
-                h.alignment.maxImpulse=std::max(0.,h.alignment.maxImpulse-used.alignmentImpulse);
-                h.stop.maxImpulse=std::max(0.,h.stop.maxImpulse-used.stopImpulse);
-                h.maxPositiveRowEnergy=std::max(0.,h.maxPositiveRowEnergy-used.positiveCorrectionWork);
-            }
-        }
-        const auto solved=solveHingeIsland(trial,remaining,dt,std::max(0.,limits.maxPositiveRowEnergy-r.positiveRowEnergy));
-        r.hingeSweeps+=solved.sweeps;
-        if(!solved.accepted()){
-            r.status=solved.status==HingeStatus::EnergyBudget?MixedIslandStatus::EnergyBudget:
-                solved.status==HingeStatus::Unconverged?MixedIslandStatus::Unconverged:MixedIslandStatus::Invalid;
+        // Interleave one hinge sweep with each contact sweep. Never solve
+        // hinges to completion against velocities that contact will change.
+        HingeStatus status=HingeStatus::Invalid;
+        if(!island_detail::sweep(trial,hinges,r.hinges,r.positiveRowEnergy,limits.maxPositiveRowEnergy,dt,status)){
+            r.status=status==HingeStatus::EnergyBudget?MixedIslandStatus::EnergyBudget:MixedIslandStatus::Invalid;
             return r;
         }
-        for(std::size_t i=0;i<H;++i){
-            auto& u=r.hinges[i];const auto& v=solved.links[i];
-            u.sweeps+=v.sweeps;u.anchorImpulse+=v.anchorImpulse;u.alignmentImpulse+=v.alignmentImpulse;
-            u.stopImpulse+=v.stopImpulse;u.positiveCorrectionWork+=v.positiveCorrectionWork;u.kineticChange+=v.kineticChange;
-        }
-        r.positiveRowEnergy+=solved.positiveRowEnergy;
+        ++r.hingeSweeps;
         for(std::size_t i=0;i<C;++i){
             const auto& c=contacts[i];auto& u=r.contacts[i];
             auto z=solveContact(trial[c.a],c.b==N?nullptr:&trial[c.b],c.contact);
