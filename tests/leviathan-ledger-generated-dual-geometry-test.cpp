@@ -138,9 +138,7 @@ static void diagnoseFirstDualHalf(const LabWorld& world,const WetFootprint& wet,
                     const auto rightLite=scalevr::measureWetBox(world,wet,{rightLo,hi},true,false,false,false);
                     const auto leftVolume=scalevr::measureWetBox(world,wet,{lo,leftHi},false,false,false,false);
                     const auto rightVolume=scalevr::measureWetBox(world,wet,{rightLo,hi},false,false,false,false);
-                    const auto leftNoVolumeMoment=scalevr::measureWetBox(world,wet,{lo,leftHi},true,false,false,true);
                     const auto rightNoVolumeMoment=scalevr::measureWetBox(world,wet,{rightLo,hi},true,false,false,true);
-                    const auto leftNoFaceMoment=scalevr::measureWetBox(world,wet,{lo,leftHi},true,true,false,false);
                     const auto rightNoFaceMoment=scalevr::measureWetBox(world,wet,{rightLo,hi},true,true,false,false);
                     std::cout<<"LEDGER_FIRST_INVALID_DUAL_HALF axis="<<a<<" id="<<id
                         <<" left_valid="<<(left.valid?1:0)<<" right_valid="<<(right.valid?1:0)
