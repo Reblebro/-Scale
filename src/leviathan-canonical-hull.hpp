@@ -8,15 +8,16 @@ struct CanonicalHullReport {
     CanonicalHullStatus status=CanonicalHullStatus::Invalid;
     RotatingPlaneReport motion{};
     BedSweep bed{};
-    unsigned certifiedCells{};
-    double planeError{};
+    unsigned certifiedCells{},verifiedContactPoints{};
+    double planeError{},maxBedDrop{};
 };
 // Force-staged hull in water-local coordinates. Terrain is world-space;
 // the only transform is the declared water surface Y. No water mutation,
 // force duplication, clock, or assumptions about fluid pressure masks.
-// For contact, certify a finite continuous coplanar patch covering ALL
-// accepted free segments (including post-impulse reversal). Otherwise
-// reject the trial, never extend a triangle into an imaginary wall.
+// For contact, certify that a supporting plane bounds ALL bed triangles
+// along accepted free segments, and each active impulse is backed by an
+// actual canonical surface point. Lower terrain is allowed but cannot
+// generate virtual wall forces. Otherwise discard the trial.
 inline CanonicalHullReport advanceCanonicalHull(RigidSwimBody& body,Vec half,
     const scalevr::LabWorld& world,double surface,double dt=Step,RotatingPlaneOptions options={}){
     CanonicalHullReport out;
@@ -47,22 +48,37 @@ inline CanonicalHullReport advanceCanonicalHull(RigidSwimBody& body,Vec half,
     const Vec n=unit(cross(vertices[tri[1]]-vertices[tri[0]],vertices[tri[2]]-vertices[tri[0]]))*(-1.);
     const StaticPlane plane{n,dot(n,vertices[tri[0]]-offset)};
     if(!validPlane(plane)||n.y>=0.)return out;
-    auto trial=advanceRotatingBoxPlane(next,half,plane,dt,options);
+    const double radius=length(half),tol=1e-10*std::max(1.,radius);
+    const auto guard=[&](Vec local,double skin){
+        const Vec p=local+offset;
+        const auto ground=world.height(p);
+        if(!ground||!std::isfinite(*ground)||!std::isfinite(skin))return false;
+        const auto roofAt=world.roof(int(std::floor(p.x))+scalevr::TerrainRadius,
+                                     int(std::floor(p.z))+scalevr::TerrainRadius);
+        const Vec normal=roofAt.normal(p.x,p.z)*(-1.);
+        if(!finite(normal)||length(normal-n)>1e-10)return false;
+        const double gap=dot(n,p-Vec{p.x,*ground,p.z});
+        if(!std::isfinite(gap)||std::abs(gap)>skin*.5+tol)return false;
+        ++out.verifiedContactPoints;return true;
+    };
+    auto trial=advanceRotatingBoxPlane(next,half,plane,dt,options,guard);
     if(trial.status!=RotatingPlaneStatus::Accepted){out.status=CanonicalHullStatus::ContactRejected;return out;}
-    const double radius=length(half),edge=scalevr::TerrainRadius;
+    const double edge=scalevr::TerrainRadius;
     const auto lo=trial.centerPath.lo+offset-Vec{radius,radius,radius};
     const auto hi=trial.centerPath.hi+offset+Vec{radius,radius,radius};
     if(!finite(lo)||!finite(hi)||lo.x<=-edge||lo.z<=-edge||hi.x>=edge||hi.z>=edge)return out;
     auto index=[](double p){return int(std::floor(p))+scalevr::TerrainRadius;};
-    const double tol=1e-10*std::max(1.,radius);
     for(int z=index(lo.z);z<=index(hi.z);++z)for(int x=index(lo.x);x<=index(hi.x);++x){
         if(world.blocks[z*scalevr::GridSide+x]){
             out.status=CanonicalHullStatus::Construction;return out;
         }
         for(Vec p:world.roof(x,z).vertices()){
-            const double error=std::abs(dot(n,p-offset)-plane.offset);
-            if(!std::isfinite(error)||error>tol){out.status=CanonicalHullStatus::NonPlanar;return out;}
-            out.planeError=std::max(out.planeError,error);
+            const double depth=dot(n,p-offset)-plane.offset;
+            // Free space is n·x <= offset. Roof below the supporting
+            // plane is harmless, provided no impulse is applied there.
+            if(!std::isfinite(depth)||depth< -tol){out.status=CanonicalHullStatus::NonPlanar;return out;}
+            out.planeError=std::max(out.planeError,-depth);
+            out.maxBedDrop=std::max(out.maxBedDrop,depth);
         }
         ++out.certifiedCells;
     }
