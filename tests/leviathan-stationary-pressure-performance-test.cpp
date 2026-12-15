@@ -1,6 +1,7 @@
 #include "../src/leviathan-solid-water.hpp"
 #include "../src/leviathan-terrain-water-mask.hpp"
 #include "../src/leviathan-quest-swim.hpp"
+#include "../src/leviathan-canonical-reef.hpp"
 #define SolidWater BaselineSolidWater
 #include "baseline-solid-water.hpp"
 #undef SolidWater
@@ -17,13 +18,18 @@ struct Fixture {
 };
 static Fixture fixture(bool seeded){
     LabWorld world(true);
-    if(!seeded)world.base.fill(-2.75);
-    const WaterArea area(world);
-    const WetFootprint wet=seeded?
-        WetFootprint{WaterArea::MinX,WaterArea::MaxX,WaterArea::MinZ,WaterArea::MaxZ,area.surface}:
-        WetFootprint{-3,3,-3,3,0};
-    LocalWater w=seeded?LocalWater(.75,{-4.5,-5.25,-10.5}):LocalWater(.5,{-3,-3,-3});
-    const auto m=terrainWaterMask(world,wet,w,seeded?Vec{0,area.surface,0}:Vec{});
+    if(seeded){
+        // The .75m lattice has no accepted full 3D mask. Reuse the
+        // exact verified gameplay initialization instead of inventing a
+        // favorable geometry or weakening the admission rules.
+        auto reef=CanonicalReef::create(world);assert(reef);
+        assert(reef->admission.admitted==800);
+        return {reef->water,reef->domain.excluded()};
+    }
+    world.base.fill(-2.75);
+    const WetFootprint wet{-3,3,-3,3,0};
+    LocalWater w(.5,{-3,-3,-3});
+    const auto m=terrainWaterMask(world,wet,w,{});
     assert(m&&m->fluid>0);
     return {w,m->solid};
 }
