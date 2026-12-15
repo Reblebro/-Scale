@@ -49,7 +49,7 @@ int main(){
 
     // The COM is centered in a fully admitted water cell, while the rotated
     // one-metre fragment crosses the horizontal free surface.
-    LocalWater water(.4,{-1.4,-2.0,-1.9});
+    LocalWater water(.4,{-1.4,-2.05,-1.9});
     CanonicalWetDomain domain;
     const auto initialized=domain.initialize(world,wet,water);
     require(initialized.status==CanonicalWetDomain::Status::Accepted,
@@ -57,7 +57,7 @@ int main(){
     const auto& solid=domain.excluded();
 
     Fragment fragment=makeFragment(Stone);
-    fragment.rigid.body.position={0.,-.6,-.5};
+    fragment.rigid.body.position={0.,-.65,-.5};
     fragment.rigid.orientation={0.,0.,std::sin(Pi/4.),std::cos(Pi/4.)};
     const auto support=FaceCoupling::sample(water,fragment.rigid.body.position,solid);
     require(support.has_value(),"partial-wet fragment COM has a complete admitted face stencil");
