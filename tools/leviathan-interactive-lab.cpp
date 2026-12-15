@@ -1,0 +1,86 @@
+// Minimal interactive integration laboratory, not a finished game.
+// Uses the actual cumulative three-actor scene and accepted fixed clock.
+// Idealized bounded reference tank: no physical terrain/cut-cell admission,
+// VR tracking, rendering, native world streaming or measured species data.
+#include "../src/leviathan-living-water.hpp"
+#include <iomanip>
+#include <iostream>
+#include <sstream>
+#include <string>
+using namespace leviathan;
+
+static void show(const LivingWaterScene& s){
+    auto actor=[](const char* name,const RigidSwimBody& b){
+        const Vec p=b.body.position,v=b.body.velocity;
+        std::cout<<name<<" pos "<<p.x<<' '<<p.y<<' '<<p.z
+                 <<" vel "<<v.x<<' '<<v.y<<' '<<v.z<<" m/s\n";
+    };
+    std::cout<<std::setprecision(12)<<"STATE ticks="<<s.clock.ticks()
+             <<" discarded="<<s.clock.discardedTicks()<<" rejected="<<s.rejected<<"\n";
+    actor("human",s.human.rigid);actor("fish",s.animal.rigid);actor("hull",s.hull.rigid);
+    std::cout<<"LAST work_J human="<<s.last.humanWork<<" fish="<<s.last.animalWork
+             <<" hull="<<s.last.pilotWork<<" divergence="<<s.last.divergence<<"\n";
+}
+static bool end(std::istringstream& in){in>>std::ws;return in.eof();}
+static bool bounded(double x,double lo,double hi){return std::isfinite(x)&&x>=lo&&x<=hi;}
+static void help(){
+    std::cout<<"Commands: swim <signed m/s -3.5..3.5>, fish <effort 0..1> <bend -1..1>,\n"
+             <<"pilot <surge> <sway> <heave> <pitch> <yaw> <roll> (each -1..1),\n"
+             <<"run <1..80> (each interval 25ms), status, coast, reset, help, quit.\n"
+             <<"Controls latch until changed. Simulation advances only with run.\n"
+             <<"Human strokes are synthetic inputs, not VR tracking.\n";
+}
+int main(){
+    scalevr::LabWorld world(true);WaterArea area(world);
+    LivingWaterScene s(area);LivingWaterInputs input{};
+    auto initialize=[&]{
+        s=LivingWaterScene(area);input={};
+        input.hands={TrackedPalm{{-.3,.25,0},{0,0,1},{-.3,.25,0}},
+                     TrackedPalm{{.3,.25,0},{0,0,1},{.3,.25,0}}};
+    };
+    initialize();
+    std::cout<<"!Scale Leviathan interactive reference tank (experimental; no terrain contact)\n";
+    help();show(s);
+    std::string line;
+    while(std::getline(std::cin,line)){
+        std::istringstream in(line);std::string cmd;
+        if(!(in>>cmd))continue;
+        if(cmd=="quit"&&end(in))return 0;
+        if(cmd=="help"&&end(in)){help();continue;}
+        if(cmd=="status"&&end(in)){show(s);continue;}
+        if(cmd=="reset"&&end(in)){initialize();show(s);continue;}
+        if(cmd=="coast"&&end(in)){input.sweep={};input.animal={};input.pilot={};std::cout<<"OK coast\n";continue;}
+        if(cmd=="swim"){
+            double x;
+            if(in>>x&&end(in)&&bounded(x,-3.5,3.5)){
+                input.sweep={Vec{0,0,x},Vec{0,0,x}};std::cout<<"OK swim\n";continue;
+            }
+        }else if(cmd=="fish"){
+            double effort,bend;
+            if(in>>effort>>bend&&end(in)&&bounded(effort,0,1)&&bounded(bend,-1,1)){
+                input.animal={effort,bend};std::cout<<"OK fish\n";continue;
+            }
+        }else if(cmd=="pilot"){
+            PilotCommand p;
+            if(in>>p.surge>>p.sway>>p.heave>>p.pitch>>p.yaw>>p.roll&&end(in)&&
+               bounded(p.surge,-1,1)&&bounded(p.sway,-1,1)&&bounded(p.heave,-1,1)&&
+               bounded(p.pitch,-1,1)&&bounded(p.yaw,-1,1)&&bounded(p.roll,-1,1)){
+                input.pilot=p;std::cout<<"OK pilot\n";continue;
+            }
+        }else if(cmd=="run"){
+            int intervals;
+            if(in>>intervals&&end(in)&&intervals>=1&&intervals<=80){
+                unsigned accepted=0;bool failed=false;
+                for(int i=0;i<intervals;++i){
+                    const auto r=s.advance(std::chrono::milliseconds(25),[&](auto){return input;});
+                    accepted+=unsigned(r.stepped);
+                    if(r.rejected||r.discarded){failed=true;break;}
+                }
+                std::cout<<"RUN accepted="<<accepted<<" stopped="<<failed<<"\n";
+                show(s);continue;
+            }
+        }
+        std::cout<<"INVALID (state and controls unchanged)\n";
+    }
+    return 0;
+}

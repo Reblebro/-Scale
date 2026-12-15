@@ -45,7 +45,7 @@ struct WaterFlow {
         return out;
     }
     static bool valid(const LocalWater& water){
-        if(!std::isfinite(water.cellSize)||water.cellSize<=0||!std::isfinite(water.cellMass)||water.cellMass<=0)return false;
+        if(!water.validMetadata())return false;
         for(Vec v:water.velocity)if(!finite(v)||length(v)>1000.)return false;
         return true;
     }

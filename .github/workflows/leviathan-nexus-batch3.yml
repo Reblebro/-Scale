@@ -1,0 +1,64 @@
+name: Nexus batch 3 exact cumulative host acceptance
+on:
+  push:
+    branches: [physics/nexus-batch3-witness]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [scene, pressure, contact, residency]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and execute cumulative sources without sibling overlays
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          case "$GROUP" in
+            scene) tests="leviathan-living-water-test leviathan-clock-test leviathan-sentinel-scene-transaction leviathan-bounded-hinge-test leviathan-joint-test leviathan-human-resistance-test leviathan-hull-seat-test leviathan-sub-resistance-test leviathan-quest-swim-test leviathan-piloted-sub-test";;
+            pressure) tests="leviathan-moving-mask-test leviathan-pressure-topology-test leviathan-masked-transport-test leviathan-coupled-solid-test leviathan-solid-water-test leviathan-bounded-water-test";;
+            contact) tests="leviathan-box-plane-test leviathan-box-plane-stage-test leviathan-rotating-plane-test leviathan-mixed-joint-contact-test leviathan-rotated-displacement-test leviathan-fragment-contact-test leviathan-contact-impulse-test leviathan-sub-contact-test";;
+            residency) tests="leviathan-behavior-residency-test leviathan-water-interest-test leviathan-water-residency-test vr-continuum-traversal-test";;
+          esac
+          for t in $tests; do
+            echo "=== $t optimized ==="
+            extra=()
+            case "$t" in
+              leviathan-rotated-displacement-test|leviathan-fragment-contact-test)
+                extra=(src/world.cpp -ffunction-sections -fdata-sections -Wl,--gc-sections);;
+            esac
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Isrc -Itests/fixtures "tests/$t.cpp" "${extra[@]}" -o "/tmp/$t"
+            "/tmp/$t"
+          done
+      - name: Sanitized cross-worker acceptance
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          case "$GROUP" in
+            scene) tests="leviathan-living-water-test leviathan-sentinel-scene-transaction leviathan-bounded-hinge-test leviathan-hull-seat-test";;
+            pressure) tests="leviathan-pressure-topology-test leviathan-moving-mask-test leviathan-masked-transport-test";;
+            contact) tests="leviathan-rotating-plane-test leviathan-fragment-contact-test leviathan-rotated-displacement-test";;
+            residency) tests="leviathan-behavior-residency-test vr-continuum-traversal-test";;
+          esac
+          for t in $tests; do
+            echo "=== $t sanitized ==="
+            extra=()
+            case "$t" in
+              leviathan-rotated-displacement-test|leviathan-fragment-contact-test)
+                extra=(src/world.cpp -ffunction-sections -fdata-sections -Wl,--gc-sections);;
+            esac
+            c++ -std=c++20 -O1 -g -pthread -Isrc -Itests/fixtures -fsanitize=address,undefined -fno-omit-frame-pointer "tests/$t.cpp" "${extra[@]}" -o "/tmp/$t-san"
+            if [ "$t" = vr-continuum-traversal-test ]; then
+              ASAN_OPTIONS=detect_leaks=1:quarantine_size_mb=1:thread_local_quarantine_size_kb=64 "/tmp/$t-san"
+            else
+              "/tmp/$t-san"
+            fi
+          done

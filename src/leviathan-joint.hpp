@@ -159,7 +159,20 @@ struct HingeStop {
     Vec axisA{0,0,1},axisB{0,0,1},refA{1,0,0},refB{1,0,0};
     double minimum=-.5,maximum=.5;
     double maxCorrectionRate=.5,maxImpulse=10.;
+    // Optional passive relative rate envelope, independent of motor intent.
+    double maxRelativeRate=std::numeric_limits<double>::max();
 };
+// Shared predictive interval for both row solving and convergence checks.
+// If already outside an angle limit, recovery is bounded by the rate cap.
+inline bool hingeStopInterval(const HingeStop& s,double theta,double dt,double& lower,double& upper){
+    if(!std::isfinite(s.maxRelativeRate)||s.maxRelativeRate<0)return false;
+    lower=(s.minimum-theta)/dt;upper=(s.maximum-theta)/dt;
+    const double correction=std::min(s.maxCorrectionRate,s.maxRelativeRate);
+    if(lower>0)lower=std::min(lower,correction);
+    if(upper<0)upper=std::max(upper,-correction);
+    lower=std::max(lower,-s.maxRelativeRate);upper=std::min(upper,s.maxRelativeRate);
+    return std::isfinite(lower)&&std::isfinite(upper)&&lower<=upper;
+}
 struct StopResult {
     bool accepted{};
     double angle{},rateBefore{},rateAfter{},angularImpulse{},kineticChange{};
@@ -186,9 +199,8 @@ inline StopResult solveHingeStop(RigidSwimBody& a,RigidSwimBody& b,const HingeSt
     if(!std::isfinite(v)||!std::isfinite(k)||k<=0)return {};
     // Limit predicted one-step angle. If already outside, correct toward the
     // bound gradually; that numerical correction can add kinetic energy.
-    double lower=(s.minimum-theta)/dt,upper=(s.maximum-theta)/dt;
-    if(lower>0)lower=std::min(lower,s.maxCorrectionRate);
-    if(upper<0)upper=std::max(upper,-s.maxCorrectionRate);
+    double lower{},upper{};
+    if(!hingeStopInterval(s,theta,dt,lower,upper))return {};
     double j=std::clamp((std::clamp(v,lower,upper)-v)/k,-s.maxImpulse,s.maxImpulse);
     auto p=a,q=b;p.angularMomentum+=n*(-j);q.angularMomentum+=n*j;
     double after=dot(q.omega()-p.omega(),n),work=j*v+.5*j*j*k;

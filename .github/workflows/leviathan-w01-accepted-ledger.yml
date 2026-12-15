@@ -1,0 +1,24 @@
+name: W01 accepted tick and shared-water work ledger
+on:
+  push:
+    branches: [physics/w01-living-water-ledger]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact shared transaction and fixed clock
+        run: |
+          set -euo pipefail
+          for t in leviathan-living-water-test leviathan-clock-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t
+            /tmp/$t
+          done
+      - name: Shared transaction sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer tests/leviathan-living-water-test.cpp -o /tmp/living-water-san
+          /tmp/living-water-san

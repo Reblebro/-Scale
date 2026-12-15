@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence]
+    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview]
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,7 +35,7 @@ jobs:
       - name: Tracked swimming sanitizer
         run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-quest-swim-test.cpp -o /tmp/leviathan-quest-swim-san && /tmp/leviathan-quest-swim-san
   apk:
-    needs: [stereo, physics]
+    needs: [stereo, physics, fleet, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -93,13 +93,13 @@ jobs:
               assert b'VR_SAVE background commit' in z.read('lib/arm64-v8a/libscale_quest.so'), 'background save was not packaged'
               assert b'terrain_dirty_entries=%u terrain_uploads=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'terrain upload counters were not packaged'
           PY
-          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-Lab10-Leviathan-Contact.apk
-          sha256sum Scale-Quest2-Lab10-Leviathan-Contact.apk > SHA256SUMS-QuestLab.txt
+          cp quest2/app/build/outputs/apk/debug/app-debug.apk Scale-Quest2-Lab11-Leviathan-Convergence.apk
+          sha256sum Scale-Quest2-Lab11-Leviathan-Convergence.apk > SHA256SUMS-QuestLab.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Scale-Quest2-Lab10-Leviathan-Contact-CI
+          name: Scale-Quest2-Lab11-Leviathan-Convergence-CI
           path: |
-            Scale-Quest2-Lab10-Leviathan-Contact.apk
+            Scale-Quest2-Lab11-Leviathan-Convergence.apk
             SHA256SUMS-QuestLab.txt
           if-no-files-found: error
   physics:
@@ -157,3 +157,51 @@ jobs:
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-swim3d-test.cpp -o /tmp/leviathan-swim3d && /tmp/leviathan-swim3d
       - name: Three-dimensional swimmer sanitizer
         run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-swim3d-test.cpp -o /tmp/leviathan-swim3d-sanitize && /tmp/leviathan-swim3d-sanitize
+  fleet:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact fleet assembly tests
+        run: |
+          set -uo pipefail
+          failed=0
+          for t in vr-water-cells-test leviathan-perception-test leviathan-true-anchor-test leviathan-bed-sweep-test leviathan-bed-face-test leviathan-clipped-impact-test leviathan-human-normal-oracle-test leviathan-animal-hydrostatic-test leviathan-sub-profiled-shear-test leviathan-mesh-hull-loads-test leviathan-mesh-waterline-test leviathan-hydrostatic-mesh-test leviathan-normal-panels-test leviathan-skin-friction-test leviathan-water-properties-test leviathan-w7-w8-pressure-composition; do
+            echo "=== $t ==="
+            if c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/$t.cpp -o /tmp/$t && /tmp/$t; then echo "PASS $t"; else echo "FAIL $t"; failed=1; fi
+          done
+          for t in leviathan-wet-cube-area-test leviathan-cube-hydrostatic-crosscheck; do
+            echo "=== $t ==="
+            if c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/$t.cpp src/world.cpp -o /tmp/$t && /tmp/$t; then echo "PASS $t"; else echo "FAIL $t"; failed=1; fi
+          done
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-sentinel-near-normal.cpp -o /tmp/near-normal && /tmp/near-normal --strict || failed=1
+          exit "$failed"
+      - name: Combined mesh and geometry sanitizers
+        run: |
+          set -euo pipefail
+          for t in leviathan-mesh-waterline-test leviathan-bed-face-test leviathan-human-normal-oracle-test leviathan-true-anchor-test; do
+            c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/$t.cpp -o /tmp/$t-san
+            /tmp/$t-san
+          done
+  desktop:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build versioned reference tank
+        run: g++ -std=c++20 -O2 -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Wall -Wextra tools/leviathan-interactive-lab.cpp -o Scale-Leviathan-Lab11.exe
+      - name: Run interactive acceptance
+        run: python tests/leviathan-interactive-lab-test.py ./Scale-Leviathan-Lab11.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Scale-Leviathan-Lab11-${{ matrix.os }}
+          path: Scale-Leviathan-Lab11.exe
+          if-no-files-found: error

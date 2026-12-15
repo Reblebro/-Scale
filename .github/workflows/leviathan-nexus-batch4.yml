@@ -1,0 +1,68 @@
+name: Nexus batch 4 boundary and metadata acceptance
+on:
+  push:
+    branches: [physics/nexus-batch4-boundary]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [metadata, ownership, construction, prior-coupling]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact combined sources and regression
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          case "$GROUP" in
+            metadata) tests="leviathan-water-state-test leviathan-water-validity-test leviathan-face-handoff-test leviathan-sentinel-face-sample leviathan-physics-test leviathan-bounded-water-test";;
+            ownership) tests="vr-entity-residency-test leviathan-behavior-ownership-test leviathan-hull-interest-test leviathan-water-interest-test leviathan-behavior-residency-test";;
+            construction) tests="leviathan-structure-test leviathan-fragment-contact-test leviathan-finite-construction-test leviathan-finite-face-test vr-world-test";;
+            prior-coupling) tests="leviathan-sentinel-ledger leviathan-living-water-contact-test leviathan-living-water-test leviathan-sentinel-scene-transaction leviathan-masked-transport-test leviathan-moving-mask-test leviathan-hull-seat-test";;
+          esac
+          for t in $tests; do
+            echo "=== $t optimized ==="
+            extra=()
+            case "$t" in
+              leviathan-structure-test|leviathan-fragment-contact-test) extra=(src/world.cpp -ffunction-sections -fdata-sections -Wl,--gc-sections);;
+            esac
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Isrc "tests/$t.cpp" "${extra[@]}" -o "/tmp/$t"
+            "/tmp/$t"
+          done
+      - name: Targeted sanitizers
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          case "$GROUP" in
+            metadata) tests="leviathan-water-state-test leviathan-water-validity-test leviathan-face-handoff-test";;
+            ownership) tests="vr-entity-residency-test leviathan-behavior-ownership-test leviathan-hull-interest-test";;
+            construction) tests="leviathan-structure-test leviathan-finite-face-test";;
+            prior-coupling) tests="leviathan-sentinel-ledger leviathan-living-water-contact-test leviathan-masked-transport-test";;
+          esac
+          for t in $tests; do
+            echo "=== $t sanitized ==="
+            extra=()
+            case "$t" in
+              leviathan-structure-test) extra=(src/world.cpp -ffunction-sections -fdata-sections -Wl,--gc-sections);;
+            esac
+            c++ -std=c++20 -O1 -g -pthread -Isrc -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer "tests/$t.cpp" "${extra[@]}" -o "/tmp/$t-san"
+            "/tmp/$t-san"
+          done
+  strict-body-sampling:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Independent staggered-grid gate (known open; no waiver)
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-sentinel-face-sample.cpp -o /tmp/face
+          /tmp/face --require-staggered
