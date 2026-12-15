@@ -31,8 +31,7 @@ static bool sameAnimal(const DynamicTail& a,const DynamicTail& b){
         sameQuat(a.tail.orientation,b.tail.orientation)&&a.phase==b.phase;
 }
 int main(){
-    std::cout<<std::unitbuf;
-    std::cout<<std::setprecision(12)<<std::unitbuf;
+    std::cout<<std::setprecision(12);
     LabWorld world(true);
     // Controlled flat-bottom basin gives both actors a complete full-cell
     // face stencil; seeded irregular-terrain support is covered separately.
@@ -66,10 +65,6 @@ int main(){
         const auto q=palmProbe.inspect(end-Vec{0,0,.001},end);
         const auto direct=FaceCoupling::sample(scene.water,p,scene.sharedDomain.excluded());
         assert(q.status==PalmWetAdmission::Status::Accepted&&direct);
-        std::cout<<"PALM_START i="<<i<<" status="<<int(q.status)<<" wet="<<q.wetFraction
-            <<" geometry="<<q.geometryClear<<" mask="<<q.maskCurrent<<" stencil="<<q.stencilSupported
-            <<" nodes="<<q.possibleStencilNodes<<" direct="<<bool(direct)
-            <<" p=("<<p.x<<","<<p.y<<","<<p.z<<")\\n";
     }
     for(int i=1;i<=240;++i){
         const auto delta=scene.frame(area,center,{},palms(-.35+.001*i),
@@ -77,15 +72,10 @@ int main(){
         assert(leviathan::finite(delta)&&!contact(center+delta));
         center+=delta;
     }
-    std::cout<<"FISH_DIAG shared="<<scene.sharedDomainTicks<<" clock="<<scene.clock.ticks()
-        <<" autonomy="<<scene.autonomyTicks<<" rejected="<<scene.autonomyRejected
-        <<" palm_admitted="<<scene.sharedPalmAdmitted<<" palm_blocked="<<scene.sharedPalmGeometryBlocked
-        <<" palm_dry="<<scene.sharedPalmNoImmersion<<" palm_stencil="<<scene.sharedPalmStencilRejects
-        <<" palm_stale="<<scene.sharedPalmGeometryChanged<<" palm_invalid="<<scene.sharedPalmInvalidRejects
-        <<" com_rejected="<<scene.sharedSupportRejects<<" com_missing="<<scene.sharedSupportMissingCenters
-        <<" human_work_J="<<scene.work<<" fish_work_J="<<scene.autonomyActualWork<<"\\n";
     assert(scene.sharedDomainTicks==240&&scene.clock.ticks()==240&&scene.autonomyTicks==240);
-    assert(scene.sharedPalmAdmitted>0&&scene.sharedPalmStencilRejects==0);
+    assert(scene.sharedPalmAdmitted==480&&scene.sharedPalmGeometryBlocked==0&&
+           scene.sharedPalmNoImmersion==0&&scene.sharedPalmStencilRejects==0&&
+           scene.sharedPalmInvalidRejects==0&&scene.sharedPalmGeometryChanged==0);
     assert(scene.sharedSupportRejects==0&&scene.work>0.);
     assert(scene.autonomyRejected==0&&scene.autonomyMemory.decisions>0);
     assert(scene.autonomousAnimal->center().z<scene.autonomySpawn.z-1e-5);
