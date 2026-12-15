@@ -201,11 +201,47 @@ static void partialBatchRollback(){
     std::cout<<"NATIVE_PARTIAL_BATCH accepted=2 rejected=1 discarded=2 recovery=matched\n";
 }
 
+static void trackingGapDiscardsInterval(){
+    Scenario interrupted,reference;
+    interrupted.prime();
+    const auto gap=interrupted.scene.frame(*interrupted.area,interrupted.center,{},palmsAt(60'000'000),
+        60'000'000,true,noFloor,*interrupted.contact,&interrupted.world);
+    assert(gap==Vec{});
+    assert(interrupted.scene.clock.ticks()==0&&interrupted.scene.sharedDomainTicks==0&&
+           interrupted.scene.autonomyTicks==0&&interrupted.scene.ticks==0);
+    assert(interrupted.scene.clock.discardedTicks()==7);
+    assert(interrupted.scene.clock.discardedFractionUnits()==200'000'000);
+    assert(interrupted.scene.clock.fractionUnits()==0&&interrupted.scene.dropped==1);
+
+    // A fresh scene first sampled at the resumed timestamp is the physical
+    // reference. Give it the same elapsed-time ledger, then both receive only
+    // the post-gap hand displacement.
+    const auto primed=reference.scene.frame(*reference.area,reference.center,{},palmsAt(60'000'000),
+        60'000'000,true,noFloor,*reference.contact,&reference.world);
+    assert(primed==Vec{});
+    reference.scene.clock.discardElapsed(60'000'000);
+    reference.scene.dropped=1;
+    sameScenario(interrupted,reference);
+
+    const auto resumedAt=68'333'334;
+    const auto a=interrupted.scene.frame(*interrupted.area,interrupted.center,{},palmsAt(resumedAt),
+        resumedAt,true,noFloor,*interrupted.contact,&interrupted.world);
+    const auto b=reference.scene.frame(*reference.area,reference.center,{},palmsAt(resumedAt),
+        resumedAt,true,noFloor,*reference.contact,&reference.world);
+    assert(leviathan::finite(a)&&leviathan::finite(b));
+    interrupted.center+=a;reference.center+=b;
+    sameScenario(interrupted,reference);
+    assert(interrupted.scene.clock.ticks()==1&&interrupted.scene.clock.discardedTicks()==7);
+    assert(interrupted.scene.sharedDomainTicks==1&&interrupted.scene.autonomyTicks==1);
+    assert(interrupted.scene.dropped==1);
+    std::cout<<"NATIVE_GAP discarded_ticks=7 discarded_fraction_units=200000000 stale_sweep=0 recovery=matched\\n";
+}
+
 int main(){
     try{
         std::cout<<std::setprecision(12);
         cadenceReplay();
-        partialBatchRollback();
+        partialBatchRollback();\n        trackingGapDiscardsInterval();
         std::cout<<"PASS native Quest clock cadence, accepted-prefix rollback and recovery\n";
     }catch(const std::exception& e){
         std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;
