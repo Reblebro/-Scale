@@ -80,6 +80,44 @@ inline DepthIntegral depth(Polygon p,double y,bool includeMoment=true){
     }
     return out;
 }
+inline DepthIntegral layer(Polygon p,double ly,double hy,bool includeMoment=true){
+    if(!(hy>ly)||!p.n)return {};
+    DepthIntegral out;
+    bool hasBelowOrEqual=false,hasAbove=false;
+    for(unsigned i=0;i<p.n;++i){
+        hasBelowOrEqual=hasBelowOrEqual||p.p[i].y<=ly;
+        hasAbove=hasAbove||p.p[i].y>ly;
+    }
+    // Where the bed is at/below the lower plane, the complete slab has
+    // constant height. Integrate it directly instead of subtracting two
+    // nearly equal depth volumes.
+    if(hasBelowOrEqual){
+        const Polygon below=clip(p,[&](Vec a){return ly-a.y;});
+        const double slab=hy-ly;
+        for(unsigned i=1;i+1<below.n;++i){
+            const Vec a=below.p[0],b=below.p[i],c=below.p[i+1];
+            const double area=.5*std::abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x));
+            const double volume=area*slab;
+            out.volume+=volume;
+            if(includeMoment){
+                out.volumeMoment.x+=((a.x+b.x+c.x)/3.)*volume;
+                out.volumeMoment.y+=((ly+hy)*.5)*volume;
+                out.volumeMoment.z+=((a.z+b.z+c.z)/3.)*volume;
+            }
+        }
+    }
+    // The remaining region has ly < bed < hy. Its depth is already bounded
+    // by the thin slab, so the barycentric depth integral is well-conditioned.
+    // Skip it when all bed vertices equal ly, avoiding duplicate full slabs.
+    if(hasAbove){
+        Polygon partial=clip(p,[&](Vec a){return a.y-ly;});
+        partial=clip(partial,[&](Vec a){return hy-a.y;});
+        const auto part=depth(partial,hy,includeMoment);
+        out.volume+=part.volume;
+        if(includeMoment)out.volumeMoment+=part.volumeMoment;
+    }
+    return out;
+}
 struct VolumeMoment {
     double volume{};
     Vec firstMoment{};
@@ -90,9 +128,9 @@ inline VolumeMoment roofVolume(const TerrainRoof& roof,double lx,double hx,doubl
     for(const auto& face:TerrainRoof::faces){
         Polygon p;p.n=3;for(int i=0;i<3;++i)p.p[i]=v[face[i]];
         p=rectangle(p,lx,hx,lz,hz);
-        const auto top=depth(p,hy,includeMoment),bottom=depth(p,ly,includeMoment);
-        result.volume+=top.volume-bottom.volume;
-        if(includeMoment)result.firstMoment+=top.volumeMoment-bottom.volumeMoment;
+        const auto measure=layer(p,ly,hy,includeMoment);
+        result.volume+=measure.volume;
+        if(includeMoment)result.firstMoment+=measure.volumeMoment;
     }
     return result;
 }
