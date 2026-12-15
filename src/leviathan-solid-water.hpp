@@ -33,7 +33,17 @@ class SolidWater {
         return v;
     }
 public:
-    struct Report {double before{},after{},wallError{};int iterations{};bool accepted{};};
+    struct Report {double before{},after{},wallError{};int iterations{};bool accepted{};
+        // Pressure-only impulse ON the free fluid, from prescribed walls.
+        // Constrained faces carry no free fluid momentum.
+        Vec wallImpulse{};
+    };
+    // Explicit stationary arbitrary occupancy. Existing dynamic box/remap
+    // callers retain their original setup and behavior.
+    bool setStaticMask(const std::array<bool,N>& mask){
+        if(std::all_of(mask.begin(),mask.end(),[](bool b){return b;}))return false;
+        solid_=mask;speed_={};return true;
+    }
     // Integer half-open bounds in the existing local patch.
     bool setBox(std::array<int,3> lo,std::array<int,3> hi,Vec velocity){
         if(!finite(velocity)||length(velocity)>1000.)return false;
@@ -79,7 +89,14 @@ public:
             if(!finite(next[i]))return out;
         }
         out.after=fluidRms(fluidDivergence(next))/water.cellSize;
-        if(!std::isfinite(out.after)||out.after>std::max(3.*tolerance,out.before*.01))return out;
+        // Sum the pressure impulses on the missing free-face neighbors.
+        // The reaction on the stationary terrain is the opposite sign.
+        for(int i=0;i<N;++i)for(int a=0;a<3;++a){
+            const int j=WaterFlow::neighbor(i,a,1);
+            if(solid_[i]!=solid_[j])
+                out.wallImpulse[a]+=water.cellMass*(solid_[i]?p[j]:-p[i]);
+        }
+        if(!finite(out.wallImpulse)||!std::isfinite(out.after)||out.after>std::max(3.*tolerance,out.before*.01))return out;
         water.velocity=next;
         out.accepted=true;
         return out;
