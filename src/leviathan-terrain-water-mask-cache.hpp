@@ -4,8 +4,9 @@
 namespace leviathan {
 // Cache only canonical occupancy, never velocity or pressure state.
 // LabWorld::base is immutable after construction; all runtime terrain,
-// construction and reload changes flow through edit/build/decode, whose
-// save/load/page generations form an exact invalidation contract.
+// construction changes flow through edit/build and reloads through decode.
+// Only pages intersecting the wet grid are watched; unrelated distant edits
+// do not rebuild the local mask. LabWorld page/load generations are exact.
 class TerrainWaterMaskCache {
 public:
     struct Counters {std::uint64_t hits{},rebuilds{},rejections{};};
