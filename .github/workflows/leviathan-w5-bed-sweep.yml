@@ -1,0 +1,20 @@
+name: Leviathan W05 canonical bed sweep
+on:
+  push:
+    branches: [leviathan/w5-bed-contact]
+permissions:
+  contents: read
+concurrency:
+  group: leviathan-w5-bed-contact
+  cancel-in-progress: true
+jobs:
+  bed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-bed-sweep-test.cpp -o /tmp/w5-bed && /tmp/w5-bed
+      - run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-bed-sweep-test.cpp -o /tmp/w5-bed-san && /tmp/w5-bed-san
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-clipped-impact-test.cpp -o /tmp/w5-clip && /tmp/w5-clip
