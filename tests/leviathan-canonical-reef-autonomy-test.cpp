@@ -68,7 +68,7 @@ static Replay run(unsigned hz){
     for(Vec d:dirs){const auto q=sensor(scene.animal.center(),d,3.,.4);if(q&&*q>best){best=*q;chosen=d;}}
     check(best>.4&&length(chosen)>.5,"no conservative route in canonical pool");
     faceDirection(scene.animal,chosen);
-    const double distance=std::min(.15,best*.3);
+    const double distance=std::min(.6,best*.5);
     const Vec goal=scene.animal.center()+unit(chosen)*distance;
     CanonicalReefAutonomyState state;state.memory=Memory{96.};
     const Vec initial=scene.animal.center();
@@ -91,13 +91,13 @@ static Replay run(unsigned hz){
     check(scene.totalWork>0.&&state.actualWork>0.&&state.reservedWork>=state.actualWork-1e-8,
         "autonomous straight cruise did not produce bounded work");
     check(scene.maxMomentumResidual<1e-8&&std::isfinite(scene.pressureLoss),"canonical field accounting");
-    check(state.memory.remainingJoules<96.&&state.memory.remainingJoules>=0.,"energy memory not updated");
+    check(state.memory.remainingJoules<96.&&state.memory.remainingJoules>=0.&&\n          std::abs(96.-state.memory.remainingJoules-state.actualWork)<1e-6&&\n          std::abs(state.refundedWork-(state.reservedWork-state.actualWork))<1e-6,\n          "unused energy allowance was not refunded after accepted work");
     std::cout<<std::setprecision(12)<<"W04_CANONICAL_AUTONOMY hz="<<hz
         <<" ticks="<<scene.clock.ticks()<<" decisions="<<state.memory.decisions
         <<" deferred_turns="<<state.deferredTurns<<" accepted="<<state.acceptedTicks
         <<" rejected="<<state.rejectedTicks<<" route_m="<<best<<" cell_m="<<scene.water.cellSize<<" goal_m="<<distance
         <<" travel_m="<<length(scene.animal.center()-initial)<<" actual_work_J="<<state.actualWork
-        <<" reserved_J="<<state.reservedWork<<" remaining_J="<<state.memory.remainingJoules
+        <<" reserved_J="<<state.reservedWork<<" refunded_J="<<state.refundedWork<<" remaining_J="<<state.memory.remainingJoules
         <<" P_residual_Ns="<<scene.maxMomentumResidual<<" pressure_loss_J="<<scene.pressureLoss
         <<" cpu_ms="<<ms<<"\n";
     return Replay{std::move(scene),std::move(state),goal,unit(chosen),best,hz};
