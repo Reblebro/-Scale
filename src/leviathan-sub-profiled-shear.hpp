@@ -74,10 +74,11 @@ inline ProfiledHullShear applyProfiledHullShear(PilotedSub& sub,LocalWater& wate
         auto sample=water.sample(sub.rigid.body.position+panel.offset);
         if(!sample||!finite(sample->velocity))return {};
         const Vec relative=sub.rigid.pointVelocity(panel.offset)-sample->velocity;
-        const Vec tangent=relative-panel.normal*dot(relative,panel.normal);
-        const double u=length(tangent);
-        if(!std::isfinite(u))return {};
-        if(u<1e-12){panel.wetFraction=0;continue;}
+        const Vec n=unit(panel.normal);
+        const Vec tangent=cross(n,cross(relative,n));
+        const double u=length(tangent),relativeSpeed=length(relative);
+        if(!std::isfinite(u)||!std::isfinite(relativeSpeed))return {};
+        if(u<=std::max(1e-12,64.*std::numeric_limits<double>::epsilon()*relativeSpeed)){panel.wetFraction=0;continue;}
         panel.layerThickness=2.*properties->kinematicViscosity/(*cf*u);
         if(!std::isfinite(panel.layerThickness)||panel.layerThickness<=0)return {};
     }
