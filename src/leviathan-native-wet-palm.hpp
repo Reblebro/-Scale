@@ -21,6 +21,7 @@ private:
     CanonicalWetDomain domain_{};
     FaceMask blocked_{};
     bool attempted_{},ready_{},invalidated_{};
+    const scalevr::LabWorld* world_{};
     std::uint64_t saveGeneration_{},loadGeneration_{};
     scalevr::WetFootprint footprint_{};
     Vec offset_{},origin_{};
@@ -79,7 +80,7 @@ public:
     const Report& report()const{return last_;}
     void reset(){
         domain_=CanonicalWetDomain{};blocked_.fill(true);
-        attempted_=ready_=invalidated_=false;last_={};
+        attempted_=ready_=invalidated_=false;last_={};world_=nullptr;
         saveGeneration_=loadGeneration_=0;cellSize_=density_=cellMass_=0.;
         origin_={};offset_={};footprint_={};
     }
@@ -87,7 +88,7 @@ public:
                    const LocalWater& water,Vec offset){
         if(invalidated_){last_.status=Status::GeometryChanged;return last_;}
         if(ready_){
-            if(!same(wet,footprint_)||offset!=offset_||water.origin!=origin_||
+            if(world_!=&world||!same(wet,footprint_)||offset!=offset_||water.origin!=origin_||
                water.cellSize!=cellSize_||water.density!=density_||water.cellMass!=cellMass_){
                 invalidated_=true;ready_=false;last_.status=Status::GridChanged;return last_;
             }
@@ -98,9 +99,9 @@ public:
             saveGeneration_=world.saveGeneration;loadGeneration_=world.loadGeneration;
             return last_;
         }
-        if(attempted_&&world.saveGeneration==saveGeneration_&&world.loadGeneration==loadGeneration_)
+        if(attempted_&&world_==&world&&world.saveGeneration==saveGeneration_&&world.loadGeneration==loadGeneration_)
             return last_;
-        attempted_=true;blocked_.fill(true);
+        attempted_=true;world_=&world;blocked_.fill(true);
         last_=inspect(world,wet,water,offset);
         if(last_.status!=Status::Ready){
             saveGeneration_=world.saveGeneration;loadGeneration_=world.loadGeneration;

@@ -10,10 +10,22 @@ static TrackedPalms hands(double dz=0,double y=.10){
     return {TrackedPalm{{-.30,y,.30},{0,0,1},{-.30,y,.30+dz}},
             TrackedPalm{{.30,y,.30},{0,0,1},{.30,y,.30+dz}}};
 }
-static void flatReference(){
+static void shallowNoSupport(){
     LabWorld world(true);world.base.fill(-2.);
     WaterArea area(world);const Vec offset{0,area.surface,0};
     LocalWater water(2./3.,{-4.,-2.01,-10.});
+    NativeWetPalmField field;
+    const auto g=field.prepare(world,footprint(area),water,offset);
+    assert(g.status==NativeWetPalmField::Status::NoWetSupport);
+    assert(!field.ready()&&!field.admitSweep(world,{0,area.surface-.5,-6},{0,area.surface-.5,-6},water));
+}
+static void flatReference(){
+    LabWorld world(true);world.base.fill(-2.);
+    // Positive control is a deliberately deeper, surface-aligned tank.
+    // The seeded-pool test below remains the real terrain acceptance case.
+    WaterArea area(world);area.surface=1.;
+    const Vec offset{0,area.surface,0};
+    LocalWater water(2./3.,{-4.,-3.,-10.});
     NativeWetPalmField field;
     const auto g=field.prepare(world,footprint(area),water,offset);
     std::cerr<<"FLAT_ADMISSION status="<<int(g.status)<<" whole="<<g.wholeWet<<" partial="<<g.partial
@@ -45,8 +57,8 @@ static void flatReference(){
 }
 static void nativeFrame(){
     LabWorld world(true);world.base.fill(-2.);
-    WaterArea area(world);SwimTerrainContact contact{world};
-    TrackedSwimmer swimmer;
+    WaterArea area(world);area.surface=1.;SwimTerrainContact contact{world};
+    TrackedSwimmer swimmer;swimmer.water.origin.y=-3.;
     const Vec center{0,area.surface-.5,-6};
     swimmer.frame(area,center,{},hands(),0,true,[](Vec)->std::optional<double>{return {};},contact);
     const Vec moved=swimmer.frame(area,center,{},hands(.01),8'333'334,true,
@@ -63,6 +75,18 @@ static void nativeFrame(){
     assert(swimmer.ticks==2&&swimmer.work==0&&length(blocked)<1e-12);
     std::cout<<"NATIVE_FRAME ticks="<<swimmer.ticks<<" work_J="<<swimmer.work
         <<" displacement_m="<<length(moved)<<"\n";
+}
+static void crossWorldIdentity(){
+    LabWorld world(true);WaterArea area(world);TrackedSwimmer swimmer;
+    const auto g=swimmer.nativeWetPalm.prepare(world,footprint(area),swimmer.water,{0,area.surface,0});
+    assert(g.status==NativeWetPalmField::Status::Ready&&swimmer.nativeWetPalm.ready());
+    // New immutable terrain object deliberately has identical save/load
+    // epochs but a different bed. Pointer identity must defeat the fast path.
+    LabWorld other(true);other.base.fill(area.surface+1.);
+    const auto rejected=swimmer.nativeWetPalm.prepare(other,footprint(area),swimmer.water,{0,area.surface,0});
+    assert(rejected.status==NativeWetPalmField::Status::GeometryChanged);
+    assert(!swimmer.nativeWetPalm.ready()&&swimmer.nativeWetPalm.invalidated());
+    assert(!swimmer.nativeWetPalm.admitSweep(other,{0,area.surface-.5,-6},{0,area.surface-.5,-6},swimmer.water));
 }
 static void seededPool(){
     LabWorld world(true);WaterArea area(world);
@@ -86,6 +110,6 @@ static void seededPool(){
     assert(swimmer.water.velocity==before&&world.encode()!=saved);
 }
 int main(){
-    flatReference();nativeFrame();seededPool();
+    shallowNoSupport();flatReference();nativeFrame();seededPool();crossWorldIdentity();
     std::cout<<"PASS W02 cut-volume mask agreement, W10 face stencil, W07 pressure/transport, swept palm and terrain invalidation\n";
 }
