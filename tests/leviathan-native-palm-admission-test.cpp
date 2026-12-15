@@ -14,7 +14,7 @@ int main(){
     LabWorld world(true);world.base.fill(-2.);
     const int x=TerrainRadius,z=TerrainRadius-6;
     world.blocks[z*GridSide+x]=2;
-    const WaterArea area(world);const SwimTerrainContact contact{world};
+    WaterArea area(world);area.surface=1.;const SwimTerrainContact contact{world};
     const Vec center{-.45,area.surface-.5,-6};
     assert(area.immersed(center,false)&&!contact(center));
     const auto initial=hands();
@@ -28,6 +28,7 @@ int main(){
     // No filter in the inherited construction-only callback: it will
     // generate a powered stroke even though the right palm is in the block.
     TrackedSwimmer old,guarded,validOther;
+    old.water.origin.y=guarded.water.origin.y=validOther.water.origin.y=-3.;
     const SwimConstructionContact legacy{world};
     old.frame(area,center,{},initial,0,true,noFloor,legacy);
     guarded.frame(area,center,{},initial,0,true,noFloor,contact);
@@ -40,7 +41,7 @@ int main(){
     assert(guarded.previous[1]->trackingPosition==hands(0,.01)[1]->trackingPosition);
     // Verify exact expected force state against the original kernel with
     // the right load absent; body geometry and tracking remain unchanged.
-    TrackedSwimmer expected;
+    TrackedSwimmer expected;expected.water.origin.y=-3.;
     expected.frame(area,center,{},initial,0,true,noFloor,contact);
     auto sample=hands(0,.01);
     for(size_t i=0;i<2;++i)sample[i]=boundedPalm(*sample[i],{},i);
