@@ -193,7 +193,6 @@ public:
         auto seed=CanonicalReef::create(world);if(!seed)return {};
         const auto wet=seed->footprint;const Vec worldOffset=seed->worldOffset();
         const Vec fishWorld=seed->worldCenter();
-        const Box localFish=fishBounds(seed->animal);
         for(double h:{.18,.20,.22,.24,.16}){
             for(double dx:{.85,-.85,1.,-1.,.7,-.7,.95,-.95}){
                 for(double dz:{0.,.35,-.35,.6,-.6}){
