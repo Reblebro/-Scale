@@ -1,5 +1,6 @@
 #pragma once
 #include "leviathan-canonical-wet-domain.hpp"
+#include "leviathan-terrain-water-mask-cache.hpp"
 #include "vr-water-cut-geometry.hpp"
 
 namespace leviathan {
@@ -24,6 +25,7 @@ private:
     const scalevr::WetFootprint& footprint_;
     const LocalWater& water_;
     const CanonicalWetDomain& domain_;
+    TerrainWaterMaskCache& cache_;
     const Vec worldOffset_,origin_;
     const double cellSize_,density_,cellMass_;
 
@@ -33,7 +35,7 @@ private:
     }
     bool maskCurrent()const{
         if(!domain_.ready()||!metadataCurrent())return false;
-        const auto current=terrainWaterMask(world_,footprint_,water_,worldOffset_);
+        const auto* current=cache_.get(world_,footprint_,water_,worldOffset_);
         return current&&current->solid==domain_.excluded();
     }
     // Exact union of all trilinear FaceCoupling stencils touched by every
@@ -79,8 +81,9 @@ private:
     }
 public:
     PalmWetAdmission(const scalevr::LabWorld& world,const scalevr::WetFootprint& footprint,
-                     const LocalWater& water,const CanonicalWetDomain& domain,Vec worldOffset={})
-        :world_(world),footprint_(footprint),water_(water),domain_(domain),
+                     const LocalWater& water,const CanonicalWetDomain& domain,
+                     TerrainWaterMaskCache& cache,Vec worldOffset={})
+        :world_(world),footprint_(footprint),water_(water),domain_(domain),cache_(cache),
          worldOffset_(worldOffset),origin_(water.origin),cellSize_(water.cellSize),
          density_(water.density),cellMass_(water.cellMass){}
 
