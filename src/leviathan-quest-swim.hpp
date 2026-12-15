@@ -390,6 +390,10 @@ struct TrackedSwimmer {
         // The accepted interval is at most 50ms, hence at most six ticks.
         // A callback may stop at water exit; never retain dropped whole ticks.
         if(timing.rejected){++dropped;clock.discardFraction();pendingSweep={};}
+        // A changed canonical mask invalidates the active field. Clear
+        // tracking history immediately after the rejected callback so the
+        // next frame cannot reuse a pre-edit hand sample as a new stroke.
+        if(sharedTerrainInvalid){suspend();return {};}
         const auto tail=timing.rejected?0:std::min(frameUnits-consumed,clock.fractionUnits());
         for(size_t i=0;i<2;++i)
             pendingSweep[i]+=speed[i]*(Step*double(tail)/OceanClock::UnitsPerTick);
