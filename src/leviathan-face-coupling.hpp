@@ -29,39 +29,76 @@ struct FaceCoupling {
         return (masses.dualVolumeCentroid[component][id]-masses.waterToWorld-
                 masses.fieldOrigin)/masses.cellSize;
     }
-    static bool solveMoment3(double a[3][4],double out[3]){
-        for(int c=0;c<3;++c){
+    static bool solveMoment4(double a[4][5],double out[4]){
+        for(int c=0;c<4;++c){
             int pivot=c;
-            for(int r=c+1;r<3;++r)if(std::abs(a[r][c])>std::abs(a[pivot][c]))pivot=r;
+            for(int r=c+1;r<4;++r)if(std::abs(a[r][c])>std::abs(a[pivot][c]))pivot=r;
             if(std::abs(a[pivot][c])<1e-12)return false;
-            if(pivot!=c)for(int k=c;k<4;++k)std::swap(a[pivot][k],a[c][k]);
+            if(pivot!=c)for(int k=c;k<5;++k)std::swap(a[pivot][k],a[c][k]);
             const double d=a[c][c];
-            for(int k=c;k<4;++k)a[c][k]/=d;
-            for(int r=0;r<3;++r)if(r!=c){
+            for(int k=c;k<5;++k)a[c][k]/=d;
+            for(int r=0;r<4;++r)if(r!=c){
                 const double f=a[r][c];
-                for(int k=c;k<4;++k)a[r][k]-=f*a[c][k];
+                for(int k=c;k<5;++k)a[r][k]-=f*a[c][k];
             }
         }
-        for(int i=0;i<3;++i){out[i]=a[i][3];if(!std::isfinite(out[i]))return false;}
+        for(int i=0;i<4;++i){out[i]=a[i][4];if(!std::isfinite(out[i]))return false;}
         return true;
+    }
+    static bool solveMomentSubset(const std::array<Vec,4>& p,int count,Vec target,
+            double tolerance,std::array<double,4>& weights){
+        weights.fill(0.);
+        if(count==1){
+            if(length(p[0]-target)>tolerance)return false;
+            weights[0]=1.;return true;
+        }
+        if(count==2){
+            const Vec d=p[1]-p[0],v=target-p[0];
+            const double dd=dot(d,d);
+            if(!std::isfinite(dd)||dd<=1e-14)return false;
+            const double t=dot(v,d)/dd;
+            if(!std::isfinite(t)||length(p[0]+d*t-target)>tolerance)return false;
+            weights[0]=1.-t;weights[1]=t;return true;
+        }
+        if(count==3){
+            const Vec d1=p[1]-p[0],d2=p[2]-p[0],v=target-p[0];
+            const double aa=dot(d1,d1),ab=dot(d1,d2),bb=dot(d2,d2);
+            const double det=aa*bb-ab*ab;
+            if(!std::isfinite(det)||det<=1e-14)return false;
+            const double va=dot(v,d1),vb=dot(v,d2);
+            const double u=(va*bb-vb*ab)/det;
+            const double q=(vb*aa-va*ab)/det;
+            if(!std::isfinite(u)||!std::isfinite(q)||
+               length(p[0]+d1*u+d2*q-target)>tolerance)return false;
+            weights[0]=1.-u-q;weights[1]=u;weights[2]=q;return true;
+        }
+        if(count==4){
+            double matrix[4][5]{};
+            for(int n=0;n<4;++n){
+                matrix[0][n]=1.;matrix[1][n]=p[n].x;
+                matrix[2][n]=p[n].y;matrix[3][n]=p[n].z;
+            }
+            matrix[0][4]=1.;matrix[1][4]=target.x;
+            matrix[2][4]=target.y;matrix[3][4]=target.z;
+            return solveMoment4(matrix,weights.data());
+        }
+        return false;
     }
     template<class MassModel>
     static bool centroidAlreadyMatches(const Sample& sample,const LocalWater& water,Vec contact,
             const FaceMask& solid,const MassModel& masses,int component){
-        const int b1=(component+1)%3,b2=(component+2)%3;
         const Vec target=(contact-masses.fieldOrigin)/masses.cellSize;
-        double sum=0.,m1=0.,m2=0.;
+        Vec moment{};double sum=0.;
         for(int k=0;k<8;++k){
             const double w=sample.weight[component][k];
             if(!std::isfinite(w)||w<0.)return false;
             if(w==0.)continue;
             const int id=sample.id[component][k];
             if(!geometricDofAvailable(water,solid,masses,component,id))return false;
-            const Vec r=centroidInFieldCells(masses,component,id);
-            sum+=w;m1+=w*r[b1];m2+=w*r[b2];
+            moment+=centroidInFieldCells(masses,component,id)*w;sum+=w;
         }
-        return std::abs(sum-1.)<=1e-12&&std::abs(m1-target[b1])<=1e-11&&
-               std::abs(m2-target[b2])<=1e-11;
+        const double tolerance=1e-11*std::max({1.,std::abs(target.x),std::abs(target.y),std::abs(target.z)});
+        return std::abs(sum-1.)<=1e-12&&length(moment-target)<=tolerance;
     }
     template<class MassModel>
     static bool centroidMomentWeights(const Sample& sample,const LocalWater& water,Vec contact,
@@ -72,45 +109,42 @@ struct FaceCoupling {
             const int id=sample.id[component][k];
             if(geometricDofAvailable(water,solid,masses,component,id))available[count++]=k;
         }
-        if(count<3)return false;
-        const int b1=(component+1)%3,b2=(component+2)%3;
+        if(count==0)return false;
         const Vec target=(contact-masses.fieldOrigin)/masses.cellSize;
-        const double tolerance=1e-10*std::max({1.,std::abs(target[b1]),std::abs(target[b2])});
+        const double tolerance=1e-10*std::max({1.,std::abs(target.x),std::abs(target.y),std::abs(target.z)});
         double bestCost=std::numeric_limits<double>::infinity();
         bool found=false;result.fill(0.);
-        for(int ia=0;ia<count;++ia)for(int ib=ia+1;ib<count;++ib)for(int ic=ib+1;ic<count;++ic){
-            const int k[3]={available[ia],available[ib],available[ic]};
-            double matrix[3][4]{};
-            for(int n=0;n<3;++n){
-                const Vec r=centroidInFieldCells(masses,component,sample.id[component][k[n]]);
-                matrix[0][n]=1.;matrix[1][n]=r[b1];matrix[2][n]=r[b2];
-            }
-            matrix[0][3]=1.;matrix[1][3]=target[b1];matrix[2][3]=target[b2];
-            double w[3]{};if(!solveMoment3(matrix,w))continue;
-            bool nonnegative=true;
-            for(double& value:w){
-                if(value< -1e-11||value>1.+1e-11){nonnegative=false;break;}
-                if(value<0.)value=0.;
-            }
-            if(!nonnegative)continue;
+        auto consider=[&](const std::array<int,4>& subset,int n){
+            std::array<Vec,4> points{};std::array<double,4> local{};
+            for(int j=0;j<n;++j)
+                points[j]=centroidInFieldCells(masses,component,sample.id[component][available[subset[j]]]);
+            if(!solveMomentSubset(points,n,target,tolerance,local))return;
+            for(int j=0;j<n;++j)
+                if(!std::isfinite(local[j])||local[j]< -1e-11||local[j]>1.+1e-11)return;
             std::array<double,8> candidate{};
-            for(int n=0;n<3;++n)candidate[k[n]]=w[n];
+            for(int j=0;j<n;++j)candidate[available[subset[j]]]=std::max(0.,local[j]);
             double sum=0.;int largest=0;
             for(int q=0;q<8;++q){sum+=candidate[q];if(candidate[q]>candidate[largest])largest=q;}
-            if(!std::isfinite(sum)||sum<=0.||std::abs(sum-1.)>1e-10)continue;
+            if(!std::isfinite(sum)||sum<=0.||std::abs(sum-1.)>1e-10)return;
             candidate[largest]+=1.-sum;
-            if(candidate[largest]<0.)continue;
-            double m1=0.,m2=0.,cost=0.;
+            if(candidate[largest]<0.)return;
+            Vec moment{};double cost=0.;
             for(int q=0;q<8;++q){
                 const int id=sample.id[component][q];
-                const Vec r=centroidInFieldCells(masses,component,id);
-                m1+=candidate[q]*r[b1];m2+=candidate[q]*r[b2];
+                moment+=centroidInFieldCells(masses,component,id)*candidate[q];
                 const double delta=candidate[q]-sample.weight[component][q];
                 cost+=delta*delta;
             }
-            if(std::abs(m1-target[b1])>tolerance||std::abs(m2-target[b2])>tolerance)continue;
+            if(length(moment-target)>tolerance||!std::isfinite(cost))return;
             if(cost<bestCost){bestCost=cost;result=candidate;found=true;}
-        }
+        };
+        for(int a=0;a<count;++a)consider({a,0,0,0},1);
+        for(int a=0;a<count;++a)for(int b=a+1;b<count;++b)consider({a,b,0,0},2);
+        for(int a=0;a<count;++a)for(int b=a+1;b<count;++b)for(int c=b+1;c<count;++c)
+            consider({a,b,c,0},3);
+        for(int a=0;a<count;++a)for(int b=a+1;b<count;++b)
+            for(int c=b+1;c<count;++c)for(int d=c+1;d<count;++d)
+                consider({a,b,c,d},4);
         return found;
     }
     template<class MassModel>

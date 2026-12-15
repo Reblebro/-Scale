@@ -808,6 +808,71 @@ static void seededQuestPool(){
         <<std::endl;
     assert(std::abs(fineVolume-volume)<1e-8&&finePositive>0&&finePartial>0&&fineSupported>0&&clearPalmStencils>0&&dualHandPoses>0);
     for(int a=0;a<3;++a)eq(fineDualVolumeSum[a],fineVolume,1e-8);
+
+    // A general 3D affine velocity field must be reproduced at a supported
+    // contact on the actual clipped terrain, including the component-axis term.
+    LocalWater affineField=refined;
+    for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)if(fine.faceOpen(a,i)){
+        const Vec r=fine.dualVolumeCentroid[a][i]-fine.waterToWorld;
+        affineField.velocity[i][a]=.2+.07*r.x-.03*r.y+.05*r.z;
+    }
+    const Vec affineContact=*firstDualHandPose+offsets[0];
+    const auto affineSample=FaceCoupling::sample(affineField,affineContact,FaceMask{},fine);
+    assert(affineSample);
+    double generatedAffineError=0.;
+    const double affineExpected=.2+.07*affineContact.x-.03*affineContact.y+.05*affineContact.z;
+    for(int a=0;a<3;++a){
+        const double error=std::abs(affineSample->velocity[a]-affineExpected);
+        generatedAffineError=std::max(generatedAffineError,error);
+        assert(error<1e-9);
+    }
+    std::cout<<"GENERATED_CUT_AFFINE max_error="<<generatedAffineError
+        <<" all_three_first_moments=1"<<std::endl;
+
+    // Find a supported pair that straddles an actual clipped-stencil boundary.
+    std::optional<std::array<Vec,2>> cutBoundaryPair;
+    int cutBoundaryComponent=-1;
+    const double crossingDelta=1e-6;
+    for(int a=0;a<3&&!cutBoundaryPair;++a)
+        for(int b=0;b<3&&!cutBoundaryPair;++b)
+            for(int iz=1;iz<10&&!cutBoundaryPair;++iz)
+                for(int iy=1;iy<10&&!cutBoundaryPair;++iy)
+                    for(int ix=1;ix<10&&!cutBoundaryPair;++ix){
+                        const int cell[3]={ix,iy,iz};
+                        Vec minus=refined.origin+Vec{ix+.5,iy+.5,iz+.5}*refined.cellSize;
+                        Vec plus=minus;
+                        const double boundary=cell[b]+.5;
+                        minus[b]=refined.origin[b]+(boundary-crossingDelta)*refined.cellSize;
+                        plus[b]=refined.origin[b]+(boundary+crossingDelta)*refined.cellSize;
+                        const auto sm=FaceCoupling::sample(affineField,minus,FaceMask{},fine);
+                        const auto sp=FaceCoupling::sample(affineField,plus,FaceMask{},fine);
+                        if(!sm||!sp)continue;
+                        bool changed=false,clipped=false;
+                        for(int k=0;k<8;++k){
+                            changed=changed||sm->id[a][k]!=sp->id[a][k];
+                            const int id=sm->id[a][k];
+                            const int x=id%LocalWater::Side,y=id/LocalWater::Side%LocalWater::Side,
+                                      z=id/(LocalWater::Side*LocalWater::Side);
+                            const Vec nominal=FaceHandoff::faceCenter(refined.origin,refined.cellSize,x,y,z,a);
+                            const Vec actual=fine.dualVolumeCentroid[a][id]-fine.waterToWorld;
+                            clipped=clipped||length(actual-nominal)>1e-7;
+                        }
+                        if(changed&&clipped){cutBoundaryPair=std::array<Vec,2>{minus,plus};cutBoundaryComponent=a;}
+                    }
+    assert(cutBoundaryPair&&cutBoundaryComponent>=0);
+    const auto cutMinus=FaceCoupling::sample(affineField,(*cutBoundaryPair)[0],FaceMask{},fine);
+    const auto cutPlus=FaceCoupling::sample(affineField,(*cutBoundaryPair)[1],FaceMask{},fine);
+    assert(cutMinus&&cutPlus);
+    const auto affineValue=[](Vec p){return .2+.07*p.x-.03*p.y+.05*p.z;};
+    for(int a=0;a<3;++a){
+        assert(std::abs(cutMinus->velocity[a]-affineValue((*cutBoundaryPair)[0]))<1e-9);
+        assert(std::abs(cutPlus->velocity[a]-affineValue((*cutBoundaryPair)[1]))<1e-9);
+    }
+    std::cout<<"GENERATED_CUT_BOUNDARY component="<<cutBoundaryComponent
+        <<" affine_jump_error="<<std::abs((cutPlus->velocity[cutBoundaryComponent]-
+        cutMinus->velocity[cutBoundaryComponent])-(affineValue((*cutBoundaryPair)[1])-
+        affineValue((*cutBoundaryPair)[0])))<<std::endl;
+
     // Two real palm offsets from one admitted body pose exchange momentum
     // with the same seeded cut-face field in one shared trial.
     assert(firstDualHandPose&&fine.matches(world,wet,refined,offset));
@@ -822,7 +887,6 @@ static void seededQuestPool(){
         const auto sample=FaceCoupling::sample(handField,contact,FaceMask{},fine);
         assert(sample);
         for(int a=0;a<3;++a){
-            const int b1=(a+1)%3,b2=(a+2)%3;
             Vec centroid{};double weightSum=0.;
             for(int k=0;k<8;++k)if(sample->weight[a][k]!=0.){
                 const int id=sample->id[a][k];
@@ -831,8 +895,9 @@ static void seededQuestPool(){
                 assert(sample->weight[a][k]>=0.);
             }
             eq(weightSum,1.,1e-12);
-            eq(centroid[b1],contact[b1],1e-10);
-            eq(centroid[b2],contact[b2],1e-10);
+            eq(centroid.x,contact.x,1e-10);
+            eq(centroid.y,contact.y,1e-10);
+            eq(centroid.z,contact.z,1e-10);
         }
         const auto exchange=FaceCoupling::point(handBody,handField,offsets[i],Vec{0,0,-1},.01,.05,FaceMask{},fine);
         assert(exchange.accepted);handImpulses[i]=length(exchange.impulse);assert(handImpulses[i]>0.);
@@ -886,9 +951,8 @@ static void momentStencilContinuity(){
     assert(geometry.valid&&geometry.matches(world,wet,water,{}));
     LocalWater field=water;const FaceMask clear{};
     for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)if(geometry.faceOpen(a,i)){
-        const int b1=(a+1)%3,b2=(a+2)%3;
         const Vec r=geometry.dualVolumeCentroid[a][i]-geometry.waterToWorld;
-        field.velocity[i][a]=.2+.07*r[b1]-.03*r[b2];
+        field.velocity[i][a]=.2+.07*r.x-.03*r.y+.05*r.z;
     }
     const Vec contact=water.origin+Vec{5.5,4.5,5.5}*water.cellSize;
     double maxError=0.;unsigned crossings=0;
@@ -908,8 +972,9 @@ static void momentStencilContinuity(){
             eq(sm->weight[a][k],legacyMinus->weight[a][k],1e-14);
             eq(sp->weight[a][k],legacyPlus->weight[a][k],1e-14);
         }
-        const double expectedM=.2+.07*minus[b1]-.03*minus[b2];
-        const double expectedP=.2+.07*plus[b1]-.03*plus[b2];
+        const auto affine=[](Vec p){return .2+.07*p.x-.03*p.y+.05*p.z;};
+        const double expectedM=affine(minus);
+        const double expectedP=affine(plus);
         const double errorM=std::abs(sm->velocity[a]-expectedM);
         const double errorP=std::abs(sp->velocity[a]-expectedP);
         maxError=std::max({maxError,errorM,errorP});
