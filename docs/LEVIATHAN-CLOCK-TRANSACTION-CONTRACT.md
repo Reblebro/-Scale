@@ -58,6 +58,7 @@ Do not roll back a previously accepted tick just because a later tick in the sam
 The native frame path fails closed on missing tracking, non-positive time, or an excessive frame gap.
 
 - A tracking or focus interruption clears previous hand samples and pending sweep.
+- A missing or invalid palm discards the positive elapsed interval exactly once and increments the dropped-interval count; no partial-hand tick is run.
 - Focus loss accounts the full interval since the last valid frame in the discarded-time ledger before suspending the swimmer.
 - A frame gap over 50 ms is discarded rather than converted into catch-up swimming.
 - The body is stopped deliberately when tracking is suspended.
