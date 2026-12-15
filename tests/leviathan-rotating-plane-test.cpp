@@ -39,6 +39,20 @@ int main(){
     assert(fr.status==RotatingPlaneStatus::Accepted&&fr.maxSimultaneous==4&&fr.impulses==1);
     assert(fr.maxPenetration<=fr.skin*.25&&fr.contactEnergyChange<=0);
     assert(length(face.body.velocity)<1e-12&&length(face.angularMomentum)<1e-12);
+    // Simultaneous but asymmetric face contact: all vertices touch,
+    // however angular motion gives different normal closing velocities.
+    // The centroid shortcut must not bypass individual constraints.
+    auto skew=make({},{2,0,0},{0,0,3});
+    const auto skewP=skew.body.momentum(),skewL=angular(skew);
+    const double skewE=skew.energy();
+    const auto sr=advanceRotatingBoxPlane(skew,half,{{1,0,0},1},Step,{0,0,512,64});
+    std::cout<<"asymmetric status "<<int(sr.status)<<" impulses "<<sr.impulses
+        <<" sweeps "<<sr.contactSweeps<<" substeps "<<sr.substeps<<"\n"<<std::flush;
+    assert(sr.status==RotatingPlaneStatus::Accepted&&sr.maxSimultaneous==4&&sr.impulses>=2);
+    assert(sr.maxPenetration<=sr.skin*.25&&sr.contactEnergyChange<=0);
+    assert(length(skew.body.momentum()-skewP+sr.anchorReaction)<1e-10);
+    assert(length(angular(skew)-skewL+sr.anchorAngularReaction)<1e-10);
+    assert(std::abs(skew.energy()-skewE-sr.contactEnergyChange-sr.rotationEnergyChange)<1e-10);
     // Conservative vertex bound sampled against the actual midpoint
     // implementation for asymmetric inertia, varying orientations and dt.
     double maxBoundViolation=0.;
