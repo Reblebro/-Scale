@@ -7,6 +7,9 @@ static LocalWater pool(){return LocalWater(10.,{-60,-110,-60});}
 struct Summary {double speed{},travel{},yaw{},thrust{},work{},correction{},gap{},angle{},rate{},p{},l{},energyError{};};
 static Summary replay(Species s,double effort,double bend,double dt){
     auto water=pool();DynamicTail a(s,{0,-40,0});
+    // Reflection reverses the entire gait, including its oscillatory phase.
+    // Opposite bias alone is not a mirrored initial command.
+    if(bend<0)a.phase=Pi;
     const Vec origin=a.center(),p0=a.momentum()+water.momentum(),l0=a.angularMomentum()+angularMomentumWater(water);
     const double e0=a.energy()+water.kineticEnergy();
     assert(std::abs(a.torso.body.mass+a.tail.body.mass-s.mass)<1e-10*s.mass);
