@@ -168,14 +168,31 @@ static void seededQuestPool(){
     const std::array<Vec,2> candidatePalms{{{-.75,-.85,-5.7},{.2,-.85,-5.7}}};
     unsigned supportedHands=0;
     for(Vec p:candidatePalms){const auto sample=FaceCoupling::sample(refined,p,FaceMask{});if(sample&&fine.inverseMass(*sample))++supportedHands;}
+    unsigned dualHandPoses=0;std::optional<Vec> firstDualHandPose;
+    const std::array<Vec,2> offsets{{{-.30,.10,.30},{.65,.10,.30}}};
+    for(double cy=-4.5;cy<-.5;cy+=.25)for(double cz=-9.5;cz<-2.5;cz+=.25)
+        for(double cx=-3.5;cx<3.;cx+=.25){
+            bool both=true;
+            for(Vec handOffset:offsets){
+                const Vec p{cx+handOffset.x,cy+handOffset.y,cz+handOffset.z};
+                const Vec wp=p+offset;
+                const auto sample=FaceCoupling::sample(refined,p,FaceMask{});
+                const auto clearance=wetClearance(world,wet,{wp-Vec{.05,.05,.05},wp+Vec{.05,.05,.05}});
+                if(!sample||!fine.inverseMass(*sample)||palmImmersion(p,-4,4,-10,-2)<=0.||
+                   !clearance.valid||!clearance.insideFootprint||!contact.admitPalm(wp)){both=false;break;}
+            }
+            if(both){++dualHandPoses;if(!firstDualHandPose)firstDualHandPose=Vec{cx,cy,cz};}
+        }
     std::cout<<"SEEDED_QUEST_FINE volume_m3="<<fineVolume<<" positive_cells="<<finePositive
         <<" partial_cells="<<finePartial<<" open_faces_xyz="<<fineOpen[0]<<","<<fineOpen[1]<<","<<fineOpen[2]
         <<" partial_area_xyz="<<finePartialArea[0]<<","<<finePartialArea[1]<<","<<finePartialArea[2]
         <<" partial_mass_xyz="<<finePartialMass[0]<<","<<finePartialMass[1]<<","<<finePartialMass[2]
         <<" W10_supported_stencils="<<fineSupported<<" clear_palm_stencils="<<clearPalmStencils
         <<" first_clear_palm="<<(firstClearPalm?firstClearPalm->x:999.)<<","<<(firstClearPalm?firstClearPalm->y:999.)<<","<<(firstClearPalm?firstClearPalm->z:999.)
-        <<" candidate_hands="<<supportedHands<<std::endl;
-    assert(std::abs(fineVolume-volume)<1e-8&&finePositive>0&&finePartial>0&&fineSupported>0&&clearPalmStencils>0);
+        <<" candidate_hands="<<supportedHands<<" dual_hand_poses="<<dualHandPoses
+        <<" first_dual_pose="<<(firstDualHandPose?firstDualHandPose->x:999.)<<","<<(firstDualHandPose?firstDualHandPose->y:999.)<<","<<(firstDualHandPose?firstDualHandPose->z:999.)
+        <<std::endl;
+    assert(std::abs(fineVolume-volume)<1e-8&&finePositive>0&&finePartial>0&&fineSupported>0&&clearPalmStencils>0&&dualHandPoses>0);
     assert(world.encode()==unchanged);
 }
 int main(){
