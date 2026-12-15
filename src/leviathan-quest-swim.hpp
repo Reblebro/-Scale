@@ -513,8 +513,10 @@ struct TrackedSwimmer {
         b.body.position=area.local(center); // include real room-scale translation
         for(size_t i=0;i<2;++i){
             if(!hands[i]||!validPalm(*hands[i])){
-                if(lastTime && time>*lastTime)
+                if(lastTime && time>*lastTime){
                     clock.discardElapsed(std::uint64_t(time)-std::uint64_t(*lastTime));
+                    ++dropped;
+                }
                 suspend();return {};
             }
             hands[i]=boundedPalm(*hands[i],yaw,i);
