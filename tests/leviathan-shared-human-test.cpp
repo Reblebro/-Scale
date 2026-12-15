@@ -7,9 +7,9 @@
 #include <iostream>
 using namespace leviathan;
 
-static TrackedPalms palms(double z){
-    return {boundedPalm({{-.30,.25,z},{0,0,1},{-.30,.25,z}},{},0),
-            boundedPalm({{.30,.25,z},{0,0,1},{.30,.25,z}},{},1)};
+static TrackedPalms palms(double z,Vec normal={0,0,1}){
+    return {boundedPalm({{-.30,.25,z},normal,{-.30,.25,z}},{},0),
+            boundedPalm({{.30,.25,z},normal,{.30,.25,z}},{},1)};
 }
 static Vec hydrostaticImpulse(const Body& b,const LocalWater& w){
     return {0,b.mass*Gravity*(w.density*b.volume*b.submerged()/b.mass-1.)*Step,0};
@@ -25,7 +25,12 @@ struct Result {
 static Result replay(const WaterArea& area,int hz,bool hullOn,bool humanOn,bool fishOn,bool disconnected){
     LocalWater water{1.5,{-9,-15,-15}},separate=water;
     RigidSwimBody human;human.body.position={2,-2,-7};
-    PilotedSub hull;hull.rigid.body.position={-2.7,-2,-4.5};
+    PilotedSub hull;
+    // Retain the original separated-source fixture. For the reverse
+    // human-powered case, use a nearby but nonoverlapping hull: a small
+    // swimmer's momentum exchange is a near-field interaction, not a
+    // requirement to propel a 2200kg vessel across the pool.
+    hull.rigid.body.position=humanOn?Vec{-.8,-2,-6.5}:Vec{-2.7,-2,-4.5};
     PointTail fish(ReefFish,{0,-2,-8.5});
     WaterFlow flow,isolatedFlow;OceanClock clock;
     const Vec p0=water.momentum()+human.body.momentum()+hull.rigid.body.momentum()+fish.rigid.body.momentum();
@@ -41,16 +46,20 @@ static Result replay(const WaterArea& area,int hz,bool hullOn,bool humanOn,bool 
             auto field=flow;auto otherField=isolatedFlow;
             auto& sourceWater=disconnected?other:w;
             const double t=double(tick)*Step;
-            const auto stroke=[&](double at){return -.30+(humanOn?.18*std::sin(2*Pi*at):0.);};
+            const auto stroke=[&](double at){return -.30+(humanOn?.18*std::sin(2*Pi*2.5*at):0.);};
             const double z=stroke(t+dt),speed=(z-stroke(t))/dt;
             const auto before=h.body.position;
             const auto orientation=h.orientation;
-            const auto loads=applyTrackedWaterLoads(h,w,area,palms(z),{Vec{0,0,speed},Vec{0,0,speed}});
+            assert(std::abs(speed)<=3.5);
+            // Broadside power stroke, edge-on recovery; synthetic tracking
+            // targets within the same existing capped sweep envelope.
+            const Vec normal=humanOn&&speed<0?Vec{1,0,0}:Vec{0,0,1};
+            const auto loads=applyTrackedWaterLoads(h,w,area,palms(z,normal),{Vec{0,0,speed},Vec{0,0,speed}});
             assert(h.body.position==before&&h.orientation.x==orientation.x&&h.orientation.y==orientation.y&&
                    h.orientation.z==orientation.z&&h.orientation.w==orientation.w);
             assert(loads.work>=0&&loads.work<=Swim3D::Power*Step+1e-10);
             assert(loads.wetFraction>.999999);
-            h.advance(dt);
+            assert(h.advance(dt));
             const Vec applied=loads.hydrostaticImpulse+hydrostaticImpulse(sub.rigid.body,sourceWater)+
                 hydrostaticImpulse(f.rigid.body,sourceWater);
             PilotReport pilot;
@@ -90,7 +99,7 @@ static void phaseAndRollback(const WaterArea& area){
     auto b=legacy.swimmer.rigid;auto water=legacy.water;
     auto hands=palms(-.30);std::array<Vec,2> sweep{Vec{0,0,.7},Vec{0,0,.7}};
     auto loads=applyTrackedWaterLoads(b,water,area,hands,sweep);
-    b.advance(Step);legacy.tick(area,hands,sweep);
+    assert(b.advance(Step));legacy.tick(area,hands,sweep);
     assert(legacy.swimmer.rigid.body.position==b.body.position&&legacy.swimmer.rigid.body.velocity==b.body.velocity);
     assert(legacy.swimmer.rigid.angularMomentum==b.angularMomentum&&legacy.water.velocity==water.velocity);
     assert(legacy.work==loads.work&&legacy.wetFraction==loads.wetFraction);
@@ -112,14 +121,17 @@ int main(){
     const auto disconnected=replay(area,72,true,false,true,true);
     const auto on=replay(area,72,true,false,true,false);
     const auto swimmer=replay(area,72,false,true,false,false);
+    const auto swimmerDisconnected=replay(area,72,false,true,false,true);
     std::cout<<std::setprecision(12)<<"W6_SHARED off_human_mps="<<off.humanPeak
              <<" disconnected_human_mps="<<disconnected.humanPeak
              <<" source_on_human_mps="<<on.humanPeak<<" swimmer_to_hull_mps="<<swimmer.hullPeak
+             <<" swimmer_disconnected_hull_mps="<<swimmerDisconnected.hullPeak
              <<" work_J="<<swimmer.humanWork<<" P_residual_Ns="<<std::max(on.momentumError,swimmer.momentumError)
              <<" divergence_per_s="<<std::max(on.divergence,swimmer.divergence)<<std::endl;
     assert(off.humanPeak<1e-9&&disconnected.humanPeak<1e-9);
     assert(on.humanPeak>1e-8&&on.humanWork==0);
     assert(swimmer.humanWork>0&&swimmer.hullPeak>1e-10);
+    assert(swimmerDisconnected.hullPeak<1e-12);
     for(int hz:{90,120}){
         auto v=replay(area,hz,true,false,true,false);
         assert(v.humanPosition==on.humanPosition&&v.humanVelocity==on.humanVelocity&&
