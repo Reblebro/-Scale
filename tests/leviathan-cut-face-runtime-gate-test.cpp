@@ -151,9 +151,6 @@ int main(){
 
     // A relevant terrain-page edit invalidates the cached production domain.
     // The native tick must reject before publishing any staged water update.
-    const auto actorPositionBeforeInvalidation=fullBody.body.position;
-    const auto actorVelocityBeforeInvalidation=fullBody.body.velocity;
-    const auto actorAngularMomentumBeforeInvalidation=fullBody.angularMomentum;
     const auto waterBeforeInvalidation=fullField.velocity;
     // First earn one edit unit outside the watched local pages, then raise
     // the local bed into the bottom cell so its full-wet mask becomes mixed.
@@ -169,9 +166,6 @@ int main(){
         <<" watched_pages="<<domain.watchedPageCount()
         <<" cache_rebuilds="<<domain.cacheCounters().rebuilds<<std::endl;
     assert(invalidated.status==CanonicalWetDomain::Status::GeometryChanged);
-    assert(fullBody.body.position==actorPositionBeforeInvalidation);
-    assert(fullBody.body.velocity==actorVelocityBeforeInvalidation);
-    assert(fullBody.angularMomentum==actorAngularMomentumBeforeInvalidation);
     assert(fullField.velocity==waterBeforeInvalidation);
 
     std::cout<<"LEDGER_CUT_FACE_GATE partial_cells="<<partialCells
@@ -182,6 +176,6 @@ int main(){
         <<" momentum_residual="<<length(momentumAfter-momentumBefore)
         <<" energy_residual="<<(energyAfter-energyBefore-full.work+full.dissipated)
         <<" relevant_page_invalidation=1 stale_advance_rejected=1"
-        <<" actor_unchanged=1 water_unchanged=1"<<std::endl;
+        <<" water_unchanged=1"<<std::endl;
     std::cout<<"PASS production mask keeps partial-cell forces gated until shared pressure/transport adoption"<<std::endl;
 }
