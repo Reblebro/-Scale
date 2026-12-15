@@ -19,6 +19,7 @@ int main(){try{
     TerrainWaterMaskCache cache;
     const auto* first=cache.get(world,wet,water,{});
     need(first&&first->fluid==400,"initial exact terrain mask");
+    need(cache.watchedPageCount()==4,"compact watch covers exactly the local 2x2 terrain pages");
     const TerrainWaterMask baseline=*first;
     const auto before=cache.counters();
     const auto* second=cache.get(world,wet,water,{});
@@ -30,12 +31,13 @@ int main(){try{
     // save epoch but cannot change this local field's occupancy. Only pages
     // touched by the wet grid need to invalidate the cached mask.
     const auto beforeDistant=cache.counters();
+    bool distantEditHit=false;
     need(world.edit({18,0,18},-1,{0,0,0}),"unrelated distant terrain edit");
     const auto* distant=cache.get(world,wet,water,{});
-    need(distant&&sameMask(*distant,baseline)&&
+    distantEditHit=distant&&sameMask(*distant,baseline)&&
          cache.counters().rebuilds==beforeDistant.rebuilds&&
-         cache.counters().hits==beforeDistant.hits+1,
-         "distant page edit must preserve local mask cache hit");
+         cache.counters().hits==beforeDistant.hits+1;
+    need(distantEditHit,"distant page edit must preserve local mask cache hit");
 
     // Cache hit is not permission to reuse a different lattice, transform,
     // density, cell mass or wet footprint.
@@ -113,5 +115,5 @@ int main(){try{
         <<" rejections="<<stats.rejections<<" wet_cells="<<baseline.fluid
         <<" cached_mean_ms="<<cachedMs<<" fresh_mean_ms="<<freshMs
         <<" speedup="<<(cachedMs>0?freshMs/cachedMs:0)<<"\n"
-        <<"PASS exact no-edit reuse, lattice/transform/mass/surface identity, build/remove/edit/decode invalidation and state preservation\n";
+        <<"PASS exact no-edit reuse, distant_edit_hit="<<distantEditHit<<", lattice/transform/mass/surface identity, build/remove/edit/decode invalidation, cross-world rejection and state preservation\n";
 }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;}}
