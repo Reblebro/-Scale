@@ -15,7 +15,8 @@ struct Target {
     Vec localPoint{};
 };
 static bool supported(const CutFaceGeometry& geometry,const LocalWater& water,
-                      int component,int axis,int side,int face,Vec& localPoint){
+                      int component,int axis,int side,int face,Vec& localPoint,
+                      bool requireAllSupport=true){
     const Vec worldPoint=geometry.dualBoundaryCentroid[component][axis][side][face];
     if(!leviathan::finite(worldPoint)||!leviathan::finite(geometry.waterToWorld))return false;
     localPoint=worldPoint-geometry.waterToWorld;
@@ -26,20 +27,27 @@ static bool supported(const CutFaceGeometry& geometry,const LocalWater& water,
         if(!std::isfinite(g)||std::abs(g)>100000.)return false;
         lo[a]=int(std::floor(g));fraction[a]=g-lo[a];
     }
+    bool anySupport=false;
     for(int mask=0;mask<8;++mask){
         const double weight=((mask&1)?fraction[0]:1.-fraction[0])*
             ((mask&2)?fraction[1]:1.-fraction[1])*
             ((mask&4)?fraction[2]:1.-fraction[2]);
         if(weight<=0.)continue;
         const int x=lo[0]+(mask&1),y=lo[1]+((mask>>1)&1),z=lo[2]+((mask>>2)&1);
-        if(x<0||x>=LocalWater::Side||y<0||y>=LocalWater::Side||z<0||z>=LocalWater::Side)
-            return false;
-        if(!geometry.faceOpen(axis,LocalWater::index(x,y,z)))return false;
+        if(x<0||x>=LocalWater::Side||y<0||y>=LocalWater::Side||z<0||z>=LocalWater::Side){
+            if(requireAllSupport)return false;
+            continue;
+        }
+        if(!geometry.faceOpen(axis,LocalWater::index(x,y,z))){
+            if(requireAllSupport)return false;
+            continue;
+        }
+        anySupport=true;
     }
-    return true;
+    return anySupport;
 }
 static std::optional<Target> findTarget(const CutFaceGeometry& geometry,const LocalWater& water,
-                                        int axis,bool requireBoundary){
+                                        int axis,bool requireBoundary,bool requireAllSupport=true){
     const double areaTolerance=1e-10*water.cellSize*water.cellSize;
     const int stride[3]={1,LocalWater::Side,LocalWater::Side*LocalWater::Side};
     for(int component=0;component<3;++component)
@@ -59,7 +67,7 @@ static std::optional<Target> findTarget(const CutFaceGeometry& geometry,const Lo
                     }
                 }
                 Vec local{};
-                if(supported(geometry,water,component,axis,side,face,local))
+                if(supported(geometry,water,component,axis,side,face,local,requireAllSupport))
                     return Target{component,axis,side,face,local};
             }
         }
@@ -136,7 +144,7 @@ int main(){
 
     // A constant nonzero normal field must not leak through a positive
     // boundary patch whose neighboring dual DOF is inactive.
-    const auto boundary=findTarget(geometry,water,0,true);
+    const auto boundary=findTarget(geometry,water,0,true,false);
     assert(boundary);
     for(int face=0;face<LocalWater::Count;++face)
         water.velocity[face].x=geometry.faceOpen(0,face)?.05:0.;
