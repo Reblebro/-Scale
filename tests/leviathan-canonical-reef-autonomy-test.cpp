@@ -57,7 +57,8 @@ static Replay run(unsigned hz){
         <<" effort="<<state.lastRequest.command.effort<<" reserved="<<state.lastRequest.reservedWork
         <<" missing_sensors="<<state.memory.missingSensors<<" deferred="<<state.deferredTurns
         <<" last_work="<<scene.last.work<<" actual_work="<<state.actualWork
-        <<" route="<<best<<" yaw="<<dynamicCourseYaw(scene.animal)<<"\\n";
+        <<" route="<<best<<" yaw="<<std::atan2(scalevr::rotate(scene.animal.torso.orientation,{0,0,-1}).x,
+            -scalevr::rotate(scene.animal.torso.orientation,{0,0,-1}).z)<<"\\n";
     check(scene.totalWork>0.&&state.actualWork>0.&&state.reservedWork>=state.actualWork-1e-8,
         "autonomous straight cruise did not produce bounded work");
     check(scene.maxMomentumResidual<1e-8&&std::isfinite(scene.pressureLoss),"canonical field accounting");
