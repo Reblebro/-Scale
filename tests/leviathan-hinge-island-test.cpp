@@ -105,7 +105,10 @@ static WetResult wet(unsigned hz,double current){
     }
     o.energyUpper=energy()-e0-o.gain;
     const double parentTravel=o.bodies.front().body.position.z;
+    Vec center{};for(const auto& b:o.bodies)center+=b.body.position*.25;
+    const double parentDistance=length(o.bodies.front().body.position-Vec{-1.5,-12,0});
     std::cout<<"wet hz="<<hz<<" current="<<current<<" ticks="<<o.ticks<<" parent_travel_m="<<parentTravel
+             <<" parent_distance_m="<<parentDistance<<" center_z_m="<<center.z<<" body_Pz_Ns="<<momentum(o.bodies).z
              <<" impulse_Ns="<<o.impulse<<" max_gap_m="<<o.maxGap<<" P_error="<<o.pError
              <<" L_error="<<o.lError<<" energy_upper_J="<<o.energyUpper<<" sweeps="<<o.sweeps<<'\n';
     assert(o.ticks==240&&clock.discardedTicks()==0&&clock.fractionUnits()==0);
@@ -115,7 +118,7 @@ static WetResult wet(unsigned hz,double current){
     return o;
 }
 int main(){
-    std::cout<<std::setprecision(12);chain();branched();
+    std::cout<<std::unitbuf<<std::setprecision(12);chain();branched();
     const auto off=wet(72,0),a=wet(72,1.5),b=wet(90,1.5),c=wet(120,1.5);
     (void)off;
     assert(same(a.bodies,b.bodies)&&same(b.bodies,c.bodies));
