@@ -181,7 +181,15 @@ int main(){
                 const auto geometry=classifyWaterCells(seeded,pool,candidateField,worldOffset);
                 if(!geometry.valid)continue;
                 denserWet=std::max(denserWet,geometry.count(Kind::Wet));
-                const auto candidateMask=maskOf(geometry);
+                auto candidateMask=maskOf(geometry);
+                // W12/W10 sealed-reference convention: exclude a one-cell
+                // numerical shell even if the terrain classifier says that
+                // boundary cell is wet. It is an artificial wall, not terrain.
+                for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)
+                    for(int x=0;x<LocalWater::Side;++x)
+                        if(x==0||y==0||z==0||x==LocalWater::Side-1||
+                           y==LocalWater::Side-1||z==LocalWater::Side-1)
+                            candidateMask[LocalWater::index(x,y,z)]=true;
                 SolidWater candidateDomain;
                 if(!candidateDomain.setStationaryMask(candidateMask))continue;
                 const double xLo=std::max(pool.minX+hullHalf.x,x0+hullHalf.x+.5);
