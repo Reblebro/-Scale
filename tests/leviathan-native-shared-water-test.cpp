@@ -89,9 +89,11 @@ int main(){
     // A terrain edit touching the admitted pool must stop the active field
     // without reinitializing or erasing its velocity/momentum.
     auto before=water.velocity;
+    world.resources=100;
     bool edited=false;
-    for(int z=-9;z<=-3&&!edited;++z)for(int x=-3;x<=3&&!edited;++x)
-        edited=world.edit({double(x),0,double(z)},-1,{18,0,18});
+    // Raise the actual bed through admitted cell layers, changing the
+    // canonical mask rather than merely lowering an already solid region.
+    for(int i=0;i<4;++i)edited=world.edit({0,0,-6},1,{18,0,18})||edited;
     if(edited){
         const auto rejected=domain.advance(world,water);
         assert(rejected.status==CanonicalWetDomain::Status::GeometryChanged);
