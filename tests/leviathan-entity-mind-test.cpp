@@ -87,9 +87,11 @@ int main(){
     // Rejected due ticks were discarded; feed equivalent subsequent
     // accepted ticks, not equal wall time with different discarded work.
     for(int i=1;i<240;++i){
-        const auto ns=std::int64_t(i+1)*1000000000/120-std::int64_t(i)*1000000000/120;
-        check(fault.advance(std::chrono::nanoseconds(ns)).stepped==1,"fault recovery tick");
-        check(reference.advance(std::chrono::nanoseconds(ns)).stepped==1,"reference tick");
+        // Each interval is one tick rounded UP to nanoseconds. Both
+        // clocks have different fractional remainders after the rejection;
+        // 240 such intervals cannot accumulate another whole physics tick.
+        check(fault.advance(8333334ns).stepped==1,"fault recovery tick");
+        check(reference.advance(8333334ns).stepped==1,"reference tick");
     }
     equal(fault,reference);
     check(fault.clock.ticks()==240&&fault.owners.tick()==240&&fault.seams>=2&&fault.rejected==1,"missing seam or recovery");
