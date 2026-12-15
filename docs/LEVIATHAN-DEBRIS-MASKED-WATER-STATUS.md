@@ -19,7 +19,7 @@ The optimized and sanitizer workflow passed on the W03 implementation immediatel
 - Energy accounting residual: -4.34e-19 J.
 - AddressSanitizer, UndefinedBehaviorSanitizer, and float-cast-overflow sanitizer: pass.
 
-A fresh workflow run on the merged NEXUS head is required before this branch is considered fully verified.
+Fresh merged-head workflow run 49578127615 passed on commit `e8c9a496806db6f87ae6f52243be91dd40f20279`, including optimized and sanitizer phases. The subsequent status-document update changes documentation only.
 
 ## Integration status
 
