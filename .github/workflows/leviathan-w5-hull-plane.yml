@@ -1,0 +1,20 @@
+name: Leviathan W05 hull plane reference
+on:
+  push:
+    branches: [leviathan/w5-hull-plane]
+permissions:
+  contents: read
+jobs:
+  hull-contact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Hull collision reference
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-box-plane-test.cpp -o /tmp/w5-plane && /tmp/w5-plane
+      - name: Sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-box-plane-test.cpp -o /tmp/w5-plane-san && /tmp/w5-plane-san
+      - name: Existing contact
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-contact-impulse-test.cpp -o /tmp/w5-impulse && /tmp/w5-impulse
