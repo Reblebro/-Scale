@@ -169,7 +169,7 @@ jobs:
           failed=0
           for t in vr-water-cells-test leviathan-perception-test leviathan-true-anchor-test leviathan-bed-sweep-test leviathan-bed-face-test leviathan-clipped-impact-test leviathan-human-normal-oracle-test leviathan-animal-hydrostatic-test leviathan-sub-profiled-shear-test leviathan-mesh-hull-loads-test leviathan-mesh-waterline-test leviathan-hydrostatic-mesh-test leviathan-normal-panels-test leviathan-skin-friction-test leviathan-water-properties-test leviathan-w7-w8-pressure-composition; do
             echo "=== $t ==="
-            if c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t && /tmp/$t; then echo "PASS $t"; else echo "FAIL $t"; failed=1; fi
+            if c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/$t.cpp -o /tmp/$t && /tmp/$t; then echo "PASS $t"; else echo "FAIL $t"; failed=1; fi
           done
           for t in leviathan-wet-cube-area-test leviathan-cube-hydrostatic-crosscheck; do
             echo "=== $t ==="
