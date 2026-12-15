@@ -1,0 +1,45 @@
+name: Leviathan Sentinel shared-domain terrain probe
+on:
+  push:
+    branches: [leviathan/w12-shared-domain-probe]
+    paths:
+      - 'src/leviathan-terrain-probe.hpp'
+      - 'tests/leviathan-terrain-probe-test.cpp'
+      - 'tools/leviathan-terrain-probe.cpp'
+      - '.github/workflows/leviathan-sentinel-shared-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Shared canonical domain probe
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-terrain-probe-test.cpp -o /tmp/probe
+          /usr/bin/time -v /tmp/probe
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-terrain-probe-test.cpp -o /tmp/probe-san
+          /tmp/probe-san
+      - name: Actual interactive controls
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tools/leviathan-terrain-probe.cpp -o /tmp/leviathan-terrain-probe
+          printf 'thrust 1 0 0\nrun 8\nquit\n' | /tmp/leviathan-terrain-probe | tee /tmp/probe-output
+          grep -q 'RUN accepted=24 stopped=0' /tmp/probe-output
+      - name: Original mask and pressure regression
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Itests tests/leviathan-masked-transport-test.cpp -o /tmp/masked
+          /tmp/masked
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Itests tests/leviathan-solid-water-test.cpp -o /tmp/solid
+          /tmp/solid
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-shared-domain-probe-linux
+          path: /tmp/leviathan-terrain-probe
