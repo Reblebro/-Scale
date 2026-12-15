@@ -18,7 +18,7 @@ int main(){
     TrackedSwimmer actual,control;
     assert(actual.enableSharedTerrainWater(world,area));
     assert(control.enableSharedTerrainWater(world,area));
-    const Vec start{-.2,-.6,-6.};
+    const Vec start{0.,-.6,-6.};
     const auto orientation=horizontalOrientation();
     actual.swimmer.rigid.body.position=start;
     control.swimmer.rigid.body.position=start;
