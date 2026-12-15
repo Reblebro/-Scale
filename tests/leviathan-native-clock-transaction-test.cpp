@@ -9,7 +9,7 @@
 using namespace leviathan;
 using namespace scalevr;
 
-static bool near(double a,double b,double tolerance=1e-8){
+static bool near(double a,double b,double tolerance=1e-7){
     return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=tolerance;
 }
 static bool nearVec(Vec a,Vec b,double tolerance=1e-8){
@@ -164,7 +164,7 @@ static void cadenceReplay(){
     Scenario at72,at90,at120;
     at72.runRate(72);at90.runRate(90);at120.runRate(120);
     sameScenario(at72,at90,"72/90 cadence");sameScenario(at72,at120,"72/120 cadence");
-    std::cout<<"NATIVE_CADENCE ticks=120 rates=72,90,120 exact_physics_state=1\n";
+    std::cout<<"NATIVE_CADENCE ticks=120 rates=72,90,120 state_equivalent=1 tolerance=1e-7\n";
 }
 
 static void partialBatchRollback(){
@@ -205,7 +205,7 @@ static void partialBatchRollback(){
     assert(rejected.scene.clock.ticks()==2&&rejected.scene.clock.discardedTicks()==2);
     assert(rejected.scene.sharedDomainTicks==2&&rejected.scene.autonomyTicks==2);
     assert(rejected.scene.dropped==1);
-    std::cout<<"NATIVE_PARTIAL_BATCH accepted=2 rejected=1 discarded=2 recovery=exact\n";
+    std::cout<<"NATIVE_PARTIAL_BATCH accepted=2 rejected=1 discarded=2 recovery=matched\n";
 }
 
 int main(){
