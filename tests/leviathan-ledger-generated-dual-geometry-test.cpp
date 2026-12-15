@@ -210,6 +210,86 @@ static void generatedWholeDualAudit(){
     assert(distinctCentroidWitnesses>0);
     assert(world.encode()==originalWorld);
 
+    // Ledger torque diagnostic: the stored MAC momentum's physical first
+    // moment is the cut dual-volume centroid, not the geometric face centre.
+    LocalWater probeWater=water;
+    for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
+        if(geometry.faceOpen(a,i))
+            probeWater.velocity[i][a]=.01*(a+1)+.0003*(i%19)-.0002*(i%7);
+    const auto exactFluidAngular=[&](const LocalWater& field){
+        Vec angular{};
+        for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)
+            for(int x=0;x<LocalWater::Side;++x){
+                const int i=LocalWater::index(x,y,z);
+                for(int a=0;a<3;++a){
+                    if(!geometry.faceOpen(a,i))continue;
+                    Vec momentum{};momentum[a]=geometry.faceMass(a,i)*field.velocity[i][a];
+                    const Vec centroidLocal=geometry.dualVolumeCentroid[a][i]-geometry.waterToWorld;
+                    angular+=cross(centroidLocal,momentum);
+                }
+            }
+        return angular;
+    };
+    const FaceMask noCellMask{};
+    const auto helperAngular=FaceCoupling::angularMomentum(probeWater,{},noCellMask,geometry);
+    assert(helperAngular);
+    const Vec exactAngular=exactFluidAngular(probeWater);
+    const double faceCenterProxyError=length(*helperAngular-exactAngular);
+    assert(faceCenterProxyError>1e-5);
+
+    std::optional<Vec> supportedBodyPosition;
+    const Vec contactOffset{.05,.05,.05};
+    for(double y=-4.5;y<0.&&!supportedBodyPosition;y+=.25)
+        for(double z=-9.75;z<-2.25&&!supportedBodyPosition;z+=.25)
+            for(double x=-4.25;x<3.75&&!supportedBodyPosition;x+=.25){
+                const Vec p{x,y,z};
+                if(FaceCoupling::sample(probeWater,p+contactOffset,noCellMask,geometry))
+                    supportedBodyPosition=p;
+            }
+    assert(supportedBodyPosition);
+    RigidSwimBody body;
+    body.body.position=*supportedBodyPosition;
+    body.body.velocity={.03,-.02,.01};
+    body.angularMomentum={.01,.02,-.01};
+    const auto totalMomentum=[&](const RigidSwimBody& actor,const LocalWater& field){
+        Vec momentum=actor.body.momentum();
+        for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
+            momentum[a]+=geometry.faceMass(a,i)*field.velocity[i][a];
+        return momentum;
+    };
+    const auto totalEnergy=[&](const RigidSwimBody& actor,const LocalWater& field){
+        double energy=actor.energy();
+        for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
+            energy+=.5*geometry.faceMass(a,i)*field.velocity[i][a]*field.velocity[i][a];
+        return energy;
+    };
+    const auto bodyAngular=[&](const RigidSwimBody& actor){
+        return actor.angularMomentum+cross(actor.body.position,actor.body.momentum());
+    };
+    const Vec momentumBefore=totalMomentum(body,probeWater);
+    const double energyBefore=totalEnergy(body,probeWater);
+    const Vec angularBefore=bodyAngular(body)+exactFluidAngular(probeWater);
+    const auto exchange=FaceCoupling::point(body,probeWater,contactOffset,Vec{0,0,-1},
+                                             .01,.05,noCellMask,geometry);
+    assert(exchange.accepted&&exchange.work>=0.&&exchange.dissipated>=0.);
+    const Vec momentumAfter=totalMomentum(body,probeWater);
+    const double energyAfter=totalEnergy(body,probeWater);
+    const Vec angularAfter=bodyAngular(body)+exactFluidAngular(probeWater);
+    const double angularResidual=length(angularAfter-angularBefore);
+    assert(length(momentumAfter-momentumBefore)<1e-10);
+    assert(std::abs(energyAfter-energyBefore-exchange.work+exchange.dissipated)<1e-10);
+    // This is an expected diagnostic failure of the current coupling
+    // functional, not a production acceptance claim: the force transpose is
+    // located at face centres while cut mass is distributed about dual centroids.
+    assert(angularResidual>1e-6);
+    std::cout<<"LEDGER_TORQUE_GAP"
+        <<" accepted=1 face_center_proxy_error_Nms="<<faceCenterProxyError
+        <<" centroid_aware_exchange_residual_Nms="<<angularResidual
+        <<" linear_momentum_residual_Ns="<<length(momentumAfter-momentumBefore)
+        <<" energy_residual_J="<<(energyAfter-energyBefore-exchange.work+exchange.dissipated)
+        <<" work_J="<<exchange.work<<" dissipation_J="<<exchange.dissipated
+        <<" exact_dual_centroid_functional=1 expected_open_torque_gap=1"<<std::endl;
+
     // A local edit must invalidate the exact geometry snapshot.
     assert(world.edit({0,0,-6},1,{10,0,10}));
     assert(!geometry.matches(world,wet,water,offset));
