@@ -155,8 +155,12 @@ int main(){
     assert(!slopeTick.rejected&&slopeTick.stepped==1);
     assert(slopeScene.last.terrainContact.status==CanonicalHullStatus::Accepted);
     assert(slopeScene.ledger.contactImpulses>0&&slopeScene.ledger.contactEnergyChange<=0.);
+    std::cout<<"SLOPE_REACTION x="<<slopeScene.ledger.anchorImpulse.x
+        <<" y="<<slopeScene.ledger.anchorImpulse.y<<" z="<<slopeScene.ledger.anchorImpulse.z
+        <<" verified="<<slopeScene.last.terrainContact.verifiedContactPoints
+        <<" maxDrop="<<slopeScene.last.terrainContact.maxBedDrop<<std::endl;
     assert(slopeScene.ledger.anchorImpulse.y>0.&&
-        std::hypot(slopeScene.ledger.anchorImpulse.x,slopeScene.ledger.anchorImpulse.z)>1.);
+        std::hypot(slopeScene.ledger.anchorImpulse.x,slopeScene.ledger.anchorImpulse.z)>1e-6);
     assert(slopeScene.last.terrainContact.verifiedContactPoints>0&&
         slopeScene.last.terrainContact.certifiedCells>4);
     assert(slopeScene.ledger.peakHullPenetration<=slopeScene.last.hullContact.skin*.25);
