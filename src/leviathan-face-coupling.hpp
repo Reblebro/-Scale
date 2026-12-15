@@ -1,129 +1,75 @@
 #pragma once
 #include "leviathan-face-handoff.hpp"
 #include "leviathan-swim3d.hpp"
+#include "leviathan-face-exchange.hpp"
 
 namespace leviathan {
-// Opt-in coupling for the outgoing-face field, NOT a reinterpretation of
-// existing collocated actors. Three scalar stencils share one world point.
-// No interpolation across the periodic seam or through a solid mask.
+// W10 owns the mask-aware staggered sampling and reaction primitive.
+// W07 supplies the actual measured local energy ledger and an unmasked
+// convenience interface. This wrapper never advances a body or pressure.
 struct FaceCoupling {
-    struct Component {
-        std::array<int,8> id{};
-        std::array<double,8> weight{};
-    };
-    struct Sample {
-        std::array<Component,3> component{};
-        Vec velocity{},inverseMass{};
-    };
+    using Sample=FaceSample;
+    inline static constexpr FaceMask Clear{};
     struct Report {
         bool accepted{};
         Vec impulse{};
         double work{},dissipated{},energyResidual{};
     };
-    // Metadata and stencil only; whole-field validity belongs to the outer
-    // accepted tick. This avoids an O(N) scan per limb or hull station.
-    static bool geometry(const LocalWater& w){return w.validMetadata();}
-    static std::optional<Sample> sample(const LocalWater& w,Vec at){
-        if(!geometry(w)||!finite(at))return {};
-        const Vec q=(at-w.origin)/w.cellSize-Vec{.5,.5,.5};
-        if(!finite(q))return {};
-        Sample s;
-        for(int a=0;a<3;++a){
-            Vec f=q;f[a]-=.5;
-            int lo[3];double t[3];
-            for(int d=0;d<3;++d){
-                if(f[d]<0||f[d]>LocalWater::Side-1)return {};
-                lo[d]=std::min(int(std::floor(f[d])),LocalWater::Side-2);
-                t[d]=f[d]-lo[d];
-            }
-            auto& st=s.component[a];
-            for(int j=0;j<8;++j){
-                const int x=j&1,y=(j>>1)&1,z=(j>>2)&1;
-                const int i=LocalWater::index(lo[0]+x,lo[1]+y,lo[2]+z);
-                const double k=(x?t[0]:1-t[0])*(y?t[1]:1-t[1])*(z?t[2]:1-t[2]);
-                if(!std::isfinite(w.velocity[i][a]))return {};
-                st.id[j]=i;st.weight[j]=k;
-                s.velocity[a]+=w.velocity[i][a]*k;
-                s.inverseMass[a]+=k*k/w.cellMass;
-            }
-            if(!std::isfinite(s.inverseMass[a])||s.inverseMass[a]<=0)return {};
-        }
-        if(!finite(s.velocity))return {};
-        return s;
+    static std::optional<Sample> sample(const LocalWater& w,Vec at,const FaceMask& solid=Clear){
+        return sampleFaces(w,solid,at);
     }
     static double inverseAlong(const Sample& s,Vec unitDirection){
         return dot(s.inverseMass,{unitDirection.x*unitDirection.x,
             unitDirection.y*unitDirection.y,unitDirection.z*unitDirection.z});
     }
-    // Report fluid spin/orbital momentum about a common world origin using
-    // actual face locations. Periodic projection may exchange angular
-    // momentum through the seam; this is an impulse-local ledger only.
-    static Vec angularMomentum(const LocalWater& w,Vec about={}){
+    // Actual outgoing-face moment arms, not cell-centred angular momentum.
+    // Periodic pressure can exchange angular momentum across the seam.
+    static Vec angularMomentum(const LocalWater& w,Vec about={},const FaceMask& solid=Clear){
         Vec L{};
         for(int z=0;z<LocalWater::Side;++z)
             for(int y=0;y<LocalWater::Side;++y)
                 for(int x=0;x<LocalWater::Side;++x)
                     for(int a=0;a<3;++a){
-                        Vec p{};p[a]=w.velocity[LocalWater::index(x,y,z)][a]*w.cellMass;
+                        const int i=LocalWater::index(x,y,z);
+                        if(solid[i]||solid[WaterFlow::neighbor(i,a,1)])continue;
+                        Vec p{};p[a]=w.velocity[i][a]*w.cellMass;
                         L+=cross(FaceHandoff::faceCenter(w.origin,w.cellSize,x,y,z,a)-about,p);
                     }
         return L;
     }
-    // The same interpolation weights are transposed into the reaction.
-    // This preserves the first spatial moment component by component.
-    // No position or tick advancement; pressure follows in the outer
-    // transaction. Staged 24 scalar updates, no full-field copy per impulse.
+    // Delegate force and reaction to W10. Snapshot only the touched scalar
+    // entries and the body; if the observed finite-precision work fails
+    // the accounting gate, restore both. No full-field copy per impulse.
     static Report point(RigidSwimBody& body,LocalWater& w,Vec offset,Vec direction,
-                        double requested,double budget){
-        Report out;
+                        double requested,double budget,const FaceMask& solid=Clear){
         if(!body.valid()||!finite(offset)||!finite(direction)||
-           !std::isfinite(requested)||requested<0||!std::isfinite(budget)||budget<0||
-           !std::isfinite(1./body.body.mass))return out;
-        const auto s=sample(w,body.body.position+offset);if(!s)return out;
-        const double speed=length(direction);
-        if(!std::isfinite(speed)||speed<1e-12)return out;
-        const Vec n=direction/speed,torque=cross(offset,n);
-        const double inverse=1./body.body.mass+inverseAlong(*s,n)+dot(torque,body.inverseInertia(torque));
-        const double rel=dot(body.pointVelocity(offset)-s->velocity,n);
-        if(!std::isfinite(inverse)||inverse<=0||!std::isfinite(rel))return out;
-        double j=0;
-        if(budget==0)j=std::min(requested,std::max(0.,-rel/inverse));
-        else{
-            const double disc=std::hypot(rel,std::sqrt(2*inverse*budget));
-            if(!std::isfinite(disc))return out;
-            const double cap=rel>=0?2*budget/(disc+rel):(disc-rel)/inverse;
-            j=std::min(requested,cap);
-        }
-        if(!std::isfinite(j)||j<0)return out;
-        if(j==0){out.accepted=true;return out;}
-        const Vec impulse=n*j;
-        auto trial=body;
-        trial.body.velocity+=impulse/body.body.mass;
-        trial.angularMomentum+=cross(offset,impulse);
-        if(!trial.valid()||!finite(impulse))return out;
-        const double e0=body.energy(),e1=trial.energy();
-        double delta=e1-e0;
-        double scale=std::abs(e0)+std::abs(e1);
-        std::array<std::array<double,8>,3> next{};
-        for(int a=0;a<3;++a)for(int k=0;k<8;++k){
-            const auto& st=s->component[a];
-            const double old=w.velocity[st.id[k]][a];
-            const double change=-impulse[a]*st.weight[k]/w.cellMass;
-            const double v=old+change;
-            if(!std::isfinite(v)||!std::isfinite(change))return out;
-            next[a][k]=v;
-            delta+=w.cellMass*change*(old+.5*change);
-            scale+=.5*w.cellMass*(old*old+v*v);
-        }
-        const double expected=j*rel+.5*j*j*inverse;
-        out.energyResidual=delta-expected;
-        if(!std::isfinite(delta)||!std::isfinite(expected)||!std::isfinite(scale)||
-           std::abs(out.energyResidual)>1e-10*std::max(1.,scale)||
-           delta>budget+1e-10*std::max(1.,scale))return {};
-        out.work=std::max(0.,delta);out.dissipated=std::max(0.,-delta);
+           !std::isfinite(requested)||requested<0||!std::isfinite(budget)||budget<0)return {};
+        const auto s=sample(w,body.body.position+offset,solid);if(!s)return {};
+        const auto previous=body;
+        std::array<std::array<double,8>,3> old{};
         for(int a=0;a<3;++a)for(int k=0;k<8;++k)
-            w.velocity[s->component[a].id[k]][a]=next[a][k];
-        body=trial;out.impulse=impulse;out.accepted=true;return out;
+            if(s->weight[a][k]!=0)old[a][k]=w.velocity[s->id[a][k]][a];
+        const auto exchange=facePointImpulse(body,w,solid,offset,direction,requested,budget);
+        if(!exchange.accepted)return {}; // primitive itself is transactional
+        // Stable energy increments rather than subtracting large totals.
+        const Vec dv=body.body.velocity-previous.body.velocity;
+        const Vec dL=body.angularMomentum-previous.angularMomentum;
+        double measured=previous.body.mass*dot(dv,previous.body.velocity+dv*.5)
+            +dot(dL,previous.omega()+previous.inverseInertia(dL)*.5);
+        for(int a=0;a<3;++a)for(int k=0;k<8;++k){
+            if(s->weight[a][k]==0)continue;
+            const double v=old[a][k],change=w.velocity[s->id[a][k]][a]-v;
+            measured+=w.cellMass*change*(v+.5*change);
+        }
+        const double residual=measured-exchange.kineticChange;
+        const double tolerance=1e-10*std::max({1.,budget,std::abs(exchange.kineticChange)});
+        if(!std::isfinite(measured)||!std::isfinite(residual)||std::abs(residual)>tolerance||
+           measured>budget+tolerance){
+            for(int a=0;a<3;++a)for(int k=0;k<8;++k)
+                if(s->weight[a][k]!=0)w.velocity[s->id[a][k]][a]=old[a][k];
+            body=previous;return {};
+        }
+        return {true,exchange.impulse,std::max(0.,measured),std::max(0.,-measured),residual};
     }
 };
 }
