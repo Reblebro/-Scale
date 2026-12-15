@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-quest-swimming]
+    branches: [john/leviathan-lab10-build-fix]
   workflow_dispatch:
 permissions:
   contents: read
