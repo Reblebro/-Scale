@@ -1,0 +1,26 @@
+name: Leviathan Sentinel directional resistance oracle
+on:
+  push:
+    branches: [leviathan/w12-normal-panel-oracle]
+    paths:
+      - 'tests/leviathan-sentinel-normal-panel.cpp'
+      - '.github/workflows/leviathan-sentinel-normal-panel.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Independent normal panel angular and timestep oracle
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-sentinel-normal-panel.cpp -o /tmp/panels
+          /tmp/panels
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-sentinel-normal-panel.cpp -o /tmp/panels-san
+          /tmp/panels-san
