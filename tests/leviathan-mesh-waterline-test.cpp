@@ -75,6 +75,7 @@ static Replay crossing(int hz){
         });
         assert(!result.rejected&&result.discarded==0);
     }
+    std::cerr<<"coverage hz "<<hz<<" ticks "<<s.clock.ticks()<<" dry "<<s.dry<<" partial "<<s.partial<<" full "<<s.full<<" residual "<<s.maxResidual<<" final y "<<s.body.rigid.body.position.y<<"\n";
     assert(s.clock.ticks()==240&&s.dry&&s.partial&&s.full&&s.maxResidual<1e-8);
     return s;
 }
