@@ -87,7 +87,14 @@ private:
         if(!std::isfinite(input.animal.effort)||!std::isfinite(input.animal.bend)||
            !PilotedSub::validInput(input.pilot))return LivingWaterReject::Input;
         if(terrainContact&&(hullContact||!terrainContact->world))return LivingWaterReject::HullContact;
-        try{if(!guard(std::as_const(human),std::as_const(animal),std::as_const(hull),
+        auto guardAccepts=[&](const auto& h0,const auto& f0,const auto& s0,
+                              const auto& h1,const auto& f1,const auto& s1){
+            if constexpr(std::is_invocable_r_v<bool,Guard&,const Swim3D&,const PointTail&,
+                const PilotedSub&,const Swim3D&,const PointTail&,const PilotedSub&,bool>)
+                return guard(h0,f0,s0,h1,f1,s1,bool(terrainContact));
+            else return guard(h0,f0,s0,h1,f1,s1);
+        };
+        try{if(!guardAccepts(std::as_const(human),std::as_const(animal),std::as_const(hull),
                       std::as_const(human),std::as_const(animal),std::as_const(hull)))return LivingWaterReject::Geometry;}
         catch(...){return LivingWaterReject::Geometry;}
         auto w=water;auto f=flow;auto h=human;auto a=animal;auto s=hull;
@@ -141,7 +148,7 @@ private:
                report.hullContact.advanced!=Step)return LivingWaterReject::HullContact;
         }else if(!s.rigid.advance(Step))return LivingWaterReject::Hull;
         if(!s.valid())return LivingWaterReject::Hull;
-        try{if(!guard(std::as_const(human),std::as_const(animal),std::as_const(hull),
+        try{if(!guardAccepts(std::as_const(human),std::as_const(animal),std::as_const(hull),
                       std::as_const(h),std::as_const(a),std::as_const(s)))return LivingWaterReject::Geometry;}
         catch(...){return LivingWaterReject::Geometry;}
         report.animalWork=tail.positiveWork;report.pilotWork=pilot.positiveWork;

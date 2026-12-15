@@ -3,6 +3,7 @@
 // Default idealized tank and explicit canonical flat-bed contact scenario.
 // No cut-cell pressure, VR tracking, rendering or measured species data.
 #include "../src/leviathan-living-water.hpp"
+#include "../src/leviathan-terrain-scene-guard.hpp"
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -31,19 +32,20 @@ static void help(){
              <<"pilot <surge> <sway> <heave> <pitch> <yaw> <roll> (each -1..1),\n"
              <<"run <1..80> (each interval 25ms), status, coast, reset, help, quit.\n"
              <<"dock (reset to exterior port scenario), attach, detach (queued for next run).\n"
-             <<"bed (reset to canonical flat-bed hull contact scenario; no fluid wall).\n"
+             <<"bed (canonical bed contact plus full actor admission; no fluid wall).\n"
              <<"Controls latch until changed. Simulation advances only with run.\n"
              <<"Human strokes are synthetic inputs, not VR tracking.\n";
 }
 int main(){
     scalevr::LabWorld world(true);WaterArea area(world);
-    LivingWaterScene s(area);LivingWaterInputs input{};
+    LivingWaterScene s(area);LivingWaterInputs input{};bool terrainGuardEnabled=false;
     auto initialize=[&]{
-        world=scalevr::LabWorld(true);area=WaterArea(world);s=LivingWaterScene(area);input={};
+        world=scalevr::LabWorld(true);area=WaterArea(world);s=LivingWaterScene(area);input={};terrainGuardEnabled=false;
         input.hands={TrackedPalm{{-.3,.25,0},{0,0,1},{-.3,.25,0}},
                      TrackedPalm{{.3,.25,0},{0,0,1},{.3,.25,0}}};
     };
     initialize();
+    TerrainSceneGuard terrainGuard{world,area};
     std::cout<<"!Scale Leviathan interactive reference tank (experimental; bed scenario uses canonical hull contact)\n";
     help();show(s);
     std::string line;
@@ -55,10 +57,21 @@ int main(){
         if(cmd=="status"&&end(in)){show(s);continue;}
         if(cmd=="reset"&&end(in)){initialize();show(s);continue;}
         if(cmd=="bed"&&end(in)){
-            initialize();world.base.fill(-2.);area=WaterArea(world);s=LivingWaterScene(area);
-            s.hull.rigid.body.position={0,-.699,-4};s.hull.rigid.body.velocity={0,-1,0};
+            initialize();world.base.fill(-7.);
+            for(int z=scalevr::TerrainRadius-6;z<=scalevr::TerrainRadius-2;++z)
+                for(int x=scalevr::TerrainRadius-2;x<=scalevr::TerrainRadius+2;++x)
+                    world.base[z*scalevr::GridStride+x]=-2.;
+            area=WaterArea(world);s=LivingWaterScene(area);
+            // Place every actor in actual admitted water. The hull's OBB
+            // touches the raised canonical bed; human and fish occupy the
+            // deeper surrounding basin, away from the transition.
+            s.human.rigid.body.position=area.local({-2.5,-3.0,-8.});
+            s.animal.rigid.body.position=area.local({2.5,-3.5,-8.});
+            s.hull.rigid.body.position=area.local({0.,-1.349,-4.});
+            s.hull.rigid.body.velocity={0,-1,0};
             s.terrainContact=LivingWaterTerrainContact{&world,{0,0,512,64}};
-            std::cout<<"OK bed (flat canonical terrain reference reset)\n";show(s);continue;
+            terrainGuardEnabled=true;
+            std::cout<<"OK bed (canonical hull contact and full actor terrain admission)\n";show(s);continue;
         }
         if(cmd=="dock"&&end(in)){
             initialize();s.human.rigid.body.position=s.hull.rigid.body.position+LivingWaterScene::PassengerPort;
@@ -91,7 +104,10 @@ int main(){
             if(in>>intervals&&end(in)&&intervals>=1&&intervals<=80){
                 unsigned accepted=0;bool failed=false;
                 for(int i=0;i<intervals;++i){
-                    const auto r=s.advance(std::chrono::milliseconds(25),[&](auto){auto next=input;input.passenger=PassengerAction::None;return next;});
+                    auto provider=[&](auto){auto next=input;input.passenger=PassengerAction::None;return next;};
+                    const auto elapsed=std::chrono::milliseconds(25);
+                    const auto r=terrainGuardEnabled?s.advanceGuarded(elapsed,provider,terrainGuard):
+                        s.advance(elapsed,provider);
                     accepted+=unsigned(r.stepped);
                     if(r.rejected||r.discarded){failed=true;break;}
                 }
