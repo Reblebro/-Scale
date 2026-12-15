@@ -1,0 +1,16 @@
+name: Continuum W2 W07 seeded-domain independent volume coverage
+on:
+  push:
+    branches: [continuum/w2-w07-seeded-domain]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-w07-seeded-volume-test.cpp -o /tmp/seeded && /tmp/seeded
+      - run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/vr-w07-seeded-volume-test.cpp -o /tmp/seeded-san && /tmp/seeded-san
