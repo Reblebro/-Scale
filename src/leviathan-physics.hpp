@@ -31,8 +31,12 @@ struct LocalWater {
         Vec q=(p-origin)/cellSize-Vec{.5,.5,.5};
         int lo[3];double f[3];
         for(int i=0;i<3;++i){
-            if(q[i]<0||q[i]>Side-1)return {};
-            lo[i]=std::min(int(std::floor(q[i])),Side-2);f[i]=q[i]-lo[i];
+            // Cells own their half-cell collars up to the real patch boundary.
+            // Extend boundary-center velocity through that collar, never
+            // extrapolate it or deposit momentum outside the water patch.
+            if(!std::isfinite(q[i])||q[i]<-.5||q[i]>Side-.5)return {};
+            const double centered=std::clamp(q[i],0.,double(Side-1));
+            lo[i]=std::min(int(std::floor(centered)),Side-2);f[i]=centered-lo[i];
         }
         Sample s;
         for(int i=0;i<8;++i){
@@ -73,11 +77,21 @@ struct Body {
             std::isfinite(area)&&area>=0&&std::isfinite(drag)&&drag>=0;
     }
     // Spherical displacement proxy; actual hulls need measured sectional volumes.
-    double radius()const{return std::cbrt(3.*volume/(4.*Pi));}
-    double submerged(double surface=0)const{
-        double r=radius(),h=std::clamp(surface-position.y+r,0.,2*r);
-        return std::clamp(h*h*(3*r-h)/(4*r*r*r),0.,1.);
+    struct Immersion {double fraction;Vec center;};
+    double radius()const{return std::cbrt(volume)*std::cbrt(3./(4.*Pi));}
+    Immersion immersion(double surface=0)const{
+        const double r=radius();
+        if(!std::isfinite(r)||r<=0||!std::isfinite(surface)||!finite(position))return {0.,position};
+        const double t=std::clamp((surface-position.y)/r+1.,0.,2.);
+        if(t<=0.)return {0.,position};
+        if(t>=2.)return {1.,position};
+        // First moment of the immersed spherical cap, measured from its base.
+        // Use the wetted centroid for sampling the current instead of a center
+        // that may be above the surface even while part of the hull is wet.
+        const double offset=r*(t*(8.-3.*t)/(4.*(3.-t))-1.);
+        return {t*t*(3.-t)/4.,position+Vec{0.,offset,0.}};
     }
+    double submerged(double surface=0)const{return immersion(surface).fraction;}
     Vec momentum()const{return velocity*mass;}
     double energy()const{return .5*mass*dot(velocity,velocity);}
 };
@@ -86,13 +100,14 @@ inline void exchangeImpulse(Body& body,LocalWater& water,const LocalWater::Sampl
 }
 inline Vec dragImpulse(Body& body,LocalWater& water,double dt){
     if(!body.valid()||!std::isfinite(dt)||dt<=0||dt>Step)return {};
-    auto s=water.sample(body.position);if(!s)return {};
+    const auto wet=body.immersion();if(wet.fraction<=0.)return {};
+    auto s=water.sample(wet.center);if(!s)return {};
     Vec relative=body.velocity-s->velocity;
     double speed=length(relative);if(speed<1e-10||!std::isfinite(speed))return {};
     double inverse=1./body.mass+s->inverseMass;
     // Limit the impulse at velocity equilibrium; drag cannot reverse relative
     // motion or add kinetic energy to a closed pair.
-    double amount=std::min(.5*water.density*body.drag*body.area*body.submerged()*speed*speed*dt,speed/inverse);
+    double amount=std::min(.5*water.density*body.drag*body.area*wet.fraction*speed*speed*dt,speed/inverse);
     Vec impulse=relative*(-amount/speed);
     exchangeImpulse(body,water,*s,impulse);return impulse;
 }
@@ -140,11 +155,12 @@ struct Swimmer {
         double target=species.amplitude*effort*std::sin(phase);
         double change=std::clamp(target-tailAngle,-species.maxJointRate*dt,species.maxJointRate*dt);
         tailAngle+=change;lastTailRate=change/dt;
-        Vec f=forward(),tail=body.position-f*species.tailLever;
+        const auto wet=body.immersion();
+        Vec f=forward(),tail=wet.center-f*species.tailLever;
         // Reduced-order fin thrust: lateral swept speed produces axial force.
         // This is a calibrated coefficient model, not resolved fin lift/wake.
         double speed=species.tailLever*lastTailRate;
-        double force=.5*water.density*species.tailArea*species.thrustCoefficient*speed*speed*body.submerged();
+        double force=.5*water.density*species.tailArea*species.thrustCoefficient*speed*speed*wet.fraction;
         double impulse=poweredImpulse(body,water,tail,f,force*dt,species.power*effort*dt);
         dragImpulse(body,water,dt);hydrostatics(body,water,dt);
         body.position+=body.velocity*dt;
@@ -157,7 +173,8 @@ struct Vehicle {
     double step(LocalWater& water,Vec direction,double throttle,double dt=Step){
         if(!body.valid()||!finite(direction)||!std::isfinite(throttle)||!std::isfinite(dt)||dt<=0||dt>Step)return 0.;
         throttle=std::clamp(throttle,-1.,1.);
-        double j=poweredImpulse(body,water,body.position,direction*(throttle<0?-1.:1.),maxThrust*std::abs(throttle)*dt*body.submerged(),power*std::abs(throttle)*dt);
+        const auto wet=body.immersion();
+        double j=poweredImpulse(body,water,wet.center,direction*(throttle<0?-1.:1.),maxThrust*std::abs(throttle)*dt*wet.fraction,power*std::abs(throttle)*dt);
         dragImpulse(body,water,dt);hydrostatics(body,water,dt);body.position+=body.velocity*dt;return j;
     }
 };

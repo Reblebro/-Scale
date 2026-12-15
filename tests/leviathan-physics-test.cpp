@@ -26,6 +26,41 @@ int main(){
     assert(water.kineticEnergy()<=e+1e-8);
     LocalWater current;current.velocity.fill({1,0,0});Body drifting;
     dragImpulse(drifting,current,Step);assert(drifting.velocity.x>0);
+    // Surface-crossing regression: the center at +0.25 m is in air, but
+    // 21% of this hull is still in the top layer of the current.
+    LocalWater shore;shore.velocity.fill({1,0,0});
+    const auto lip=shore.sample({0,0,0});assert(lip&&close(lip->velocity.x,1));
+    assert(!shore.sample({0,.001,0})&&!shore.sample({12.001,-12,0}));
+    assert(shore.sample({12,-12,0}));
+    Body crest;crest.position.y=0;
+    assert(close(crest.immersion().fraction,.5));
+    assert(close(crest.immersion().center.y,-3*crest.radius()/8));
+    crest.position.y=.25;
+    assert(crest.immersion().center.y<0&&crest.submerged()>0&&crest.submerged()<.5);
+    p=crest.momentum()+shore.momentum();e=crest.energy()+shore.kineticEnergy();
+    assert(dragImpulse(crest,shore,Step).x>0);
+    sameMomentum(p,crest.momentum()+shore.momentum());
+    assert(crest.energy()+shore.kineticEnergy()<e);
+    crest.position.y=crest.radius()+.001;
+    p=shore.momentum();
+    assert(length(dragImpulse(crest,shore,Step))==0);
+    sameMomentum(p,shore.momentum());
+    Vehicle skimming;skimming.body.position.y=.25;
+    assert(skimming.step(shore,{0,0,-1},1)>0);
+    skimming.body.position.y=skimming.body.radius()+.01;
+    assert(skimming.step(shore,{0,0,-1},1)==0);
+    for(int i=0;i<=120;++i){
+        // Sweep smoothly through the waterline; the drag coefficient must
+        // never increase as less of an identical, stationary hull is wet.
+        LocalWater sampleWater;
+        sampleWater.velocity.fill({1,0,0});
+        Body cross;cross.position.y=(-1.2+i*.02)*cross.radius();
+        const auto wet=cross.immersion();
+        if(wet.fraction>0.)assert(wet.center.y<=0.&&wet.center.y>=cross.position.y-cross.radius());
+        const auto kick=dragImpulse(cross,sampleWater,Step);
+        const double expected=.5*sampleWater.density*cross.drag*cross.area*wet.fraction*Step;
+        assert(close(kick.x,expected,1e-9)&&close(kick.y,0)&&close(kick.z,0));
+    }
     LocalWater pool;Swimmer idle(ReefFish),fish(ReefFish);
     for(int i=0;i<120;++i)idle.step(pool,{0,0});
     assert(length(idle.body.velocity)<1e-8);
@@ -40,6 +75,6 @@ int main(){
     LocalWater vehiclePool;Vehicle sub;
     for(int i=0;i<120;++i)sub.step(vehiclePool,{0,0,-1},1);
     assert(sub.body.position.z<0&&sub.body.velocity.z<0);sameMomentum({},sub.body.momentum()+vehiclePool.momentum());
-    std::cout<<"PASS hydrostatic pressure, displacement, buoyancy, current drag, conserved momentum, bounded work, diffusion, species fin limits and vehicle propulsion\n";
+    std::cout<<"PASS hydrostatic pressure, displacement, buoyancy, current drag, conserved momentum, bounded work, diffusion, surface contact, species fin limits and vehicle propulsion\n";
     std::cout<<"reef speed="<<length(fish.body.velocity)<<" m/s; leviathan speed="<<length(giant.body.velocity)<<" m/s; sub speed="<<length(sub.body.velocity)<<" m/s (model only)\n";
 }
