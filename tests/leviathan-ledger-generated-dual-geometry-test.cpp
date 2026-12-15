@@ -122,14 +122,14 @@ static void positiveSubToleranceDualVolume(){
     LocalWater water(.25,{-3.,-1.,-9.});
     const Vec offset{0.,1.,0.};
     const double h=water.cellSize;
-    const double lower=(water.origin.y+4.*h)+offset.y;
+    const double lower=scalevr::waterLatticeCoordinate(water.origin.y,offset.y,4.,h);
     const double thickness=surface-lower;
     const double verticalTolerance=32.*std::numeric_limits<double>::epsilon()*
         std::max({1.,std::abs(lower),std::abs(surface),std::abs(lower+h)});
     assert(lower==plane&&thickness>0.&&thickness<verticalTolerance);
     const int id=LocalWater::index(4,4,4);
-    const Vec cellLo{water.origin.x+4.*h+offset.x,lower,water.origin.z+4.*h+offset.z};
-    const Vec cellHi=cellLo+Vec{h,h,h};
+    const Vec cellLo=scalevr::waterLatticePoint(water.origin,offset,4.,4.,4.,h);
+    const Vec cellHi=scalevr::waterLatticePoint(water.origin,offset,5.,5.,5.,h);
     const auto cell=measureWetBox(world,wet,{cellLo,cellHi},false,false,false,false);
     assert(cell.valid);
     const double expectedCellVolume=h*h*thickness;
@@ -155,8 +155,8 @@ static void positiveSubToleranceDualVolume(){
     assert(geometry.dualVolume[0][id]>0.&&geometry.dualMass[0][id]>0.);
     assert(geometry.dualVolume[0][id]>machineVolumeBound);
     const Vec centroid=geometry.dualVolumeCentroid[0][id];
-    const Vec expectedCentroid{water.origin.x+5.*h+offset.x,
-        lower+thickness*.5,water.origin.z+4.5*h+offset.z};
+    Vec expectedCentroid=scalevr::waterLatticePoint(water.origin,offset,5.,4.5,4.5,h);
+    expectedCentroid.y=lower+thickness*.5;
     assert(std::isfinite(centroid.x)&&std::isfinite(centroid.y)&&std::isfinite(centroid.z));
     assert(length(centroid-expectedCentroid)<1e-15);
     const double trace=geometry.dualBoundaryArea[0][1][0][id];
