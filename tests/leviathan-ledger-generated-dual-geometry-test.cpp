@@ -159,6 +159,7 @@ static void diagnoseFirstDualHalf(const LabWorld& world,const WetFootprint& wet,
                         roofMeasure.firstMoment+=part.firstMoment;
                         blockCount+=world.blocks[tz*GridSide+tx];
                     }
+                    bool verticalFacesInside=true;
                     for(int faceAxis:{0,2})for(int side=0;side<2;++side){
                         const double at=side?hi[faceAxis]:rightLo[faceAxis];
                         const double q0=faceAxis==0?rightLo.z:rightLo.x;
@@ -174,11 +175,17 @@ static void diagnoseFirstDualHalf(const LabWorld& world,const WetFootprint& wet,
                                 <<" ly="<<rightLo.y<<" hy="<<std::min(hi.y,wet.surface)<<std::endl;
                         }else if(faceFull->area>0.){
                             const Vec c=faceFull->firstMoment*(1./faceFull->area);
+                            const double tol=1e-9*std::max({1.,std::abs(rightLo.x),std::abs(hi.x),
+                                std::abs(rightLo.y),std::abs(hi.y),std::abs(rightLo.z),std::abs(hi.z)});
+                            if(std::abs(c[faceAxis]-at)>tol)verticalFacesInside=false;
+                            for(int b=0;b<3;++b)if(b!=faceAxis&&
+                                (c[b]<rightLo[b]-tol||c[b]>hi[b]+tol))verticalFacesInside=false;
                             std::cout<<"LEDGER_VERTICAL_FACE axis="<<faceAxis<<" side="<<side
                                 <<" area="<<faceFull->area<<" centroid="
                                 <<c.x<<","<<c.y<<","<<c.z<<std::endl;
                         }
                     }
+                    assert(verticalFacesInside);
                     const Vec roofCentroid=roofMeasure.volume>0.?
                         roofMeasure.firstMoment*(1./roofMeasure.volume):Vec{};
                     std::cout<<"LEDGER_FIRST_INVALID_DUAL_HALF axis="<<a<<" id="<<id
