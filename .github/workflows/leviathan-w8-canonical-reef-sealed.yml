@@ -1,7 +1,7 @@
 name: Leviathan W08 canonical sealed reef prototype
 on:
   push:
-    branches: [leviathan/w8-canonical-reef-sealed]
+    branches: [leviathan/w8-canonical-reef-sealed, leviathan/w9-w08-mask-cache]
 permissions:
   contents: read
 jobs:
