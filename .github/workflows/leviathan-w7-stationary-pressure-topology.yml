@@ -1,0 +1,37 @@
+name: Leviathan W7 stationary pressure topology comparison
+on:
+  push:
+    branches: [leviathan/w7-stationary-pressure-topology]
+permissions:
+  contents: read
+jobs:
+  comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Recover exact baseline and W03 geometry
+        run: |
+          mkdir -p /tmp/pressure-reference
+          git show ee8f43e46a0caae57238b4d3161e9c716f992cca:src/leviathan-solid-water.hpp > /tmp/pressure-reference/baseline-solid-water.hpp
+          git show 2df9fa50c01646d40330eff5a812e38096d79a0c:src/leviathan-terrain-water-mask.hpp > src/leviathan-terrain-water-mask.hpp
+          git show 584619b6ebc279c26d98efab403c2086f048ffad:src/leviathan-canonical-wet-domain.hpp > src/leviathan-canonical-wet-domain.hpp
+          git show 01c4e069fbf703cf37690caec75ade7ac02e69dd:src/leviathan-canonical-reef.hpp > src/leviathan-canonical-reef.hpp
+      - name: Same-runner exact comparison and timing
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -I/tmp/pressure-reference tests/leviathan-stationary-pressure-performance-test.cpp -o /tmp/static-compare
+          /usr/bin/time -f 'whole_process_peak_rss_kib=%M elapsed_s=%e' /tmp/static-compare
+      - name: Original stationary and dynamic regressions
+        run: |
+          set -euo pipefail
+          for t in leviathan-stationary-water leviathan-moving-mask leviathan-masked-transport leviathan-pressure-topology; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Itests/fixtures "tests/$t-test.cpp" -o "/tmp/$t"
+            "/tmp/$t"
+          done
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc -I/tmp/pressure-reference tests/leviathan-stationary-pressure-performance-test.cpp -o /tmp/static-san
+          /tmp/static-san
