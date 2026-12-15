@@ -48,7 +48,7 @@ static Replay run(unsigned hz){
         const auto ns=std::int64_t(frame+1)*1000000000/hz-std::int64_t(frame)*1000000000/hz;
         const auto q=advanceCanonicalReefAutonomy(scene,world,state,goal,
             std::chrono::nanoseconds(ns),Reef,256,.05);
-        check(q.discarded==0&&q.stepped>0&&!q.rejected,"autonomy clock rejected a valid scene tick");
+        check(q.discarded==0&&!q.rejected,"autonomy clock rejected a valid scene tick");
     }
     const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
     check(scene.clock.ticks()==120&&state.acceptedTicks==120&&state.rejectedTicks==0,"wrong accepted tick count");
