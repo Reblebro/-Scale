@@ -119,7 +119,7 @@ int main(){
         }
         assert(turnFound);
         assert(turning.frame(turnArea,turnCenter,{},palms(-.35),0,true,noFloor,turnContact,&turnWorld)==Vec{});
-        for(int i=1;i<=240;++i){
+        for(int i=1;i<=600;++i){
             const auto delta=turning.frame(turnArea,turnCenter,{},palms(-.35+.001*i),
                 std::int64_t(i)*1000000000/120,true,noFloor,turnContact,&turnWorld);
             assert(leviathan::finite(delta)&&!turnContact(turnCenter+delta));turnCenter+=delta;
@@ -127,9 +127,13 @@ int main(){
         const Vec forward=scalevr::rotate(turning.autonomousAnimal->torso.orientation,{0,0,-1});
         const double yaw=std::atan2(forward.x,-forward.z);
         std::cout<<"QUEST_TURN yaw_rad="<<yaw<<" tail_joint_rad="<<turning.autonomousAnimal->jointAngle()
-            <<" actuator_work_J="<<turning.autonomyActualWork<<" rejected="<<turning.autonomyRejected<<"\n";
-        assert(turning.autonomyTicks==240&&turning.autonomyRejected==0&&turning.autonomyDeferredTurns==0);
-        assert((yaw>.01&&turning.autonomousAnimal->center().x>turnSpawn.x)&&
+            <<" torso_omega_y="<<turning.autonomousAnimal->torso.omega().y
+            <<" bend="<<turning.autonomyLastBend<<" desired_yaw="<<turning.autonomyMemory.desiredYaw
+            <<" effort="<<turning.autonomyMemory.effort<<" mode="<<int(turning.autonomyMemory.mode)
+            <<" dx="<<turning.autonomousAnimal->center().x-turnSpawn.x
+            <<" work_J="<<turning.autonomyActualWork<<" rejected="<<turning.autonomyRejected<<"\n";
+        assert(turning.autonomyTicks==600&&turning.autonomyRejected==0&&turning.autonomyDeferredTurns==0);
+        assert((yaw>.1&&turning.autonomousAnimal->center().x>turnSpawn.x+.005)&&
             "native dynamic-tail hinge did not steer toward the lateral waypoint");
     }
     std::cout<<"QUEST_AUTONOMY ticks="<<scene.autonomyTicks

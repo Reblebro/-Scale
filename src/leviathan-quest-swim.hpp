@@ -207,6 +207,7 @@ struct TrackedSwimmer {
     Vec autonomyGoal{0.,-1.,-7.5},autonomySpawn{};
     bool autonomyEnabled{};
     unsigned autonomyTicks{},autonomyRejected{},autonomyDeferredTurns{},autonomyRouteQueries{},autonomyRouteCells{};
+    double autonomyLastBend{};
     double autonomyReservedWork{},autonomyRefundedWork{},autonomyActualWork{},
         autonomyMotorWork{},autonomyThrustWork{};
     bool sharedTerrainRequired{},sharedTerrainReady{},sharedTerrainInvalid{};
@@ -265,7 +266,7 @@ struct TrackedSwimmer {
         autonomySpawn=autonomousAnimal?autonomousAnimal->center():Vec{};
         autonomyTicks=autonomyRejected=autonomyDeferredTurns=autonomyRouteQueries=autonomyRouteCells=0;
         autonomyReservedWork=autonomyRefundedWork=autonomyActualWork=0.;
-        autonomyMotorWork=autonomyThrustWork=0.;
+        autonomyMotorWork=autonomyThrustWork=autonomyLastBend=0.;
         sharedAdmittedCells=admission.admitted;sharedTerrainReady=true;return true;
     }
     void clearSamples(){lastTime.reset();previous={};clock.discardFraction();pendingSweep={};work=0;}
@@ -316,7 +317,7 @@ struct TrackedSwimmer {
                 behavior::DynamicWetRouteSensor clearance{*terrain,footprint,field,
                     sharedDomain.excluded(),*fishTrial,worldOffset};
                 autonomyTrial=behavior::stageDynamicAutonomy(*fishTrial,field,sharedDomain.excluded(),
-                    autonomyMemory,sharedDomainTicks+1,autonomyGoal,clearance,behavior::Reef,2.);
+                    autonomyMemory,sharedDomainTicks+1,autonomyGoal,clearance,behavior::Reef,.5);
                 routeQueries=clearance.queries;routeCells=clearance.inspectedCells;
                 if(!autonomyTrial.valid){++autonomyRejected;return false;}
                 behavior::SharedFaceTailLoads fishLoads{sharedDomain.excluded()};
@@ -357,6 +358,7 @@ struct TrackedSwimmer {
                 autonomyRefundedWork+=autonomyTrial.refundedWork;
                 autonomyActualWork+=autonomyTrial.actualWork;
                 autonomyMotorWork+=fishReport.motorWork;autonomyThrustWork+=fishReport.thrustWork;
+                autonomyLastBend=autonomyTrial.actuator.bend;
                 autonomyRouteQueries+=routeQueries;autonomyRouteCells+=routeCells;
             }
             ticks=static_cast<unsigned>(clock.ticks()+1);++terrainTicks;++sharedDomainTicks;
