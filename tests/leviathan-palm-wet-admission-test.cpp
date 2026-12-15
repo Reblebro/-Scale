@@ -1,0 +1,84 @@
+#include "../src/leviathan-palm-wet-admission.hpp"
+#include "../src/leviathan-face-coupling.hpp"
+#include "../src/leviathan-swim-terrain.hpp"
+#include <cassert>
+#include <cmath>
+#include <iostream>
+using namespace leviathan;
+using namespace scalevr;
+
+int main(){
+    LabWorld world(true);world.base.fill(-2.);
+    constexpr int bx=TerrainRadius,bz=TerrainRadius;
+    const int block=bz*GridSide+bx;
+    world.resources=4;assert(world.build(block,1,{-4,0,-4}));
+    const WetFootprint wet{-6,6,-6,6,0.};
+    LocalWater water(.3,{-1.8,-3.4,-1.8});
+    CanonicalWetDomain domain;
+    const auto geometry=domain.initialize(world,wet,water);
+    assert(geometry.status==CanonicalWetDomain::Status::Accepted);
+    assert(geometry.admitted>0&&geometry.freeFaces[0]>0&&geometry.freeFaces[1]>0&&geometry.freeFaces[2]>0);
+    PalmWetAdmission admission(world,wet,water,domain);
+
+    const Vec left{-0.8,-1.5,.5},right{1.2,-1.5,.5},middle{.5,-1.5,.5};
+    assert(FaceCoupling::sample(water,left,domain.excluded()));
+    assert(FaceCoupling::sample(water,right,domain.excluded()));
+    assert(!FaceCoupling::sample(water,middle,domain.excluded()));
+    const auto crossed=admission.inspect(left,right);
+    assert(crossed.status==PalmWetAdmission::Status::Geometry);
+    assert(!crossed.geometryClear&&crossed.maskCurrent&&!crossed.stencilSupported);
+    assert(crossed.wetFraction>.999999);
+
+    // The same full path above the block is geometrically clear and every
+    // possible staggered trilinear stencil along it is admitted.
+    const Vec aboveLeft{-0.8,-.9,.5},aboveRight{1.2,-.9,.5},aboveMid{.5,-.9,.5};
+    assert(FaceCoupling::sample(water,aboveLeft,domain.excluded()));
+    assert(FaceCoupling::sample(water,aboveRight,domain.excluded()));
+    assert(FaceCoupling::sample(water,aboveMid,domain.excluded()));
+    const auto clear=admission.inspect(aboveLeft,aboveRight);
+    assert(clear.accepted()&&clear.geometryClear&&clear.maskCurrent&&clear.stencilSupported);
+    assert(clear.wetFraction>.999999&&clear.possibleStencilNodes>0);
+
+    // Existing W10/W07 face impulse is the only force path used here.
+    Swim3D swimmer;swimmer.rigid.body.position=aboveLeft;
+    const auto impulse=FaceCoupling::point(swimmer.rigid,water,{},Vec{0,0,1},.01,.001,domain.excluded());
+    assert(impulse.accepted&&impulse.work>0&&std::isfinite(impulse.energyResidual));
+    for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
+        if(!MaskedTransport::freeFace(domain.excluded(),i,a))
+            assert(water.velocity[i][a]==0.);
+
+    // A palm partly cut by a construction block has an exact 50% wet
+    // volume; the geometry gate refuses the overlapping swept volume.
+    const auto edge=admission.inspect({.9,-1.5,.5},{.9,-1.5,.5});
+    assert(edge.status==PalmWetAdmission::Status::Geometry);
+    assert(std::abs(edge.wetFraction-.5)<1e-9);
+
+    // A palm crossing the free surface has exact 70% water volume. The
+    // remaining mixed/shell stencil is not silently treated as full water.
+    const Vec surface{1.2,-.02,1.2};
+    const auto partial=admission.inspect(surface,surface);
+    assert(std::abs(partial.wetFraction-.7)<1e-9);
+    assert(partial.geometryClear&&partial.maskCurrent&&!partial.stencilSupported);
+    assert(partial.status==PalmWetAdmission::Status::Stencil);
+    assert(!FaceCoupling::sample(water,surface,domain.excluded()));
+
+    // A blocked force stencil is rejected without changing either actor or
+    // field, even if a caller bypasses the admission preflight.
+    Swim3D blocked;blocked.rigid.body.position=middle;
+    const auto bodyBefore=blocked.rigid;const auto fieldBefore=water.velocity;
+    const auto refused=FaceCoupling::point(blocked.rigid,water,{},Vec{0,0,1},.01,.001,domain.excluded());
+    assert(!refused.accepted&&blocked.rigid.body.position==bodyBefore.body.position);
+    assert(blocked.rigid.body.velocity==bodyBefore.body.velocity&&water.velocity==fieldBefore);
+
+    // Geometry is immutable for an admitted field. A real occupancy edit
+    // invalidates the adapter rather than reusing a stale mask.
+    world.resources=4;assert(world.build(block,-1,{-4,0,-4}));
+    const auto stale=admission.inspect(aboveLeft,aboveRight);
+    assert(stale.status==PalmWetAdmission::Status::GeometryChanged&&!stale.maskCurrent);
+    std::cout<<"PASS swept palm geometry, exact partial volume, all-path face stencil, masked impulse and stale-mask rejection\n";
+    std::cout<<"PALM wet_cells="<<geometry.admitted<<" path_nodes="<<clear.possibleStencilNodes
+             <<" crossed_wet_fraction="<<crossed.wetFraction
+             <<" construction_edge_fraction="<<edge.wetFraction
+             <<" surface_fraction="<<partial.wetFraction
+             <<" impulse_J="<<impulse.work<<" rollback=1 stale_mask=1\n";
+}
