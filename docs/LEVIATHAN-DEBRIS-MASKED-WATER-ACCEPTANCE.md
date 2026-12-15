@@ -2,7 +2,7 @@
 
 The reference fixture uses a flat terrain bed at world Y = -2 m and a horizontal water surface at world Y = 0 m. The detached fragment is a one-metre Stone cube rotated 45 degrees about Z.
 
-The local water field uses 0.4 m cells. Its origin is chosen so the fragment COM sits at the center of a fully admitted cell while the highest face-interpolation neighbor remains strictly below the free surface. This matters because the current canonical mask is intentionally full-cell conservative: a partial body may cross the surface, but its shared-field COM stencil must not depend on a partial fluid cell.
+The local water field uses 0.2 m cells with origin (-1.7, -2.01, -2.2) m. The fragment COM is at (0, -0.31, -0.5) m. This aligns the COM with a fully admitted cell while the highest face-interpolation neighbor remains strictly below the free surface. The 45-degree cube therefore has substantial partial immersion (the test requires wet volume below 0.9 m³) without asking the conservative fluid mask to admit a partial fluid cell.
 
 Acceptance conditions:
 
