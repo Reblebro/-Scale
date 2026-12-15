@@ -12,12 +12,8 @@ struct FaceSample {
     Vec velocity{},inverseMass{};
 };
 inline std::optional<FaceSample> sampleFaces(const LocalWater& water,const FaceMask& solid,Vec at){
-    // Temporary admission guard until the common W07 metadata API lands.
-    const double h=water.cellSize,m=water.cellMass,expected=water.density*h*h*h;
-    if(!finite(at)||!finite(water.origin)||!std::isfinite(h)||h<=0.||
-       !std::isfinite(water.density)||water.density<=0.||!std::isfinite(m)||m<=0.||
-       !std::isfinite(1./h)||!std::isfinite(1./m)||!std::isfinite(expected)||expected<=0.||
-       std::abs(m/expected-1.)>1e-12)return {};
+    if(!finite(at)||!water.validMetadata())return {};
+    const double h=water.cellSize,m=water.cellMass;
     const Vec cell=(at-water.origin)/h;
     if(!finite(cell))return {};
     FaceSample out;
