@@ -1,0 +1,26 @@
+name: Leviathan terrain scene admission
+on:
+  push:
+    branches: [physics/dipper-terrain-admission]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Guarded shared scene regression
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-terrain-scene-guard-test.cpp -o /tmp/guard && /tmp/guard
+      - name: Guard sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-terrain-scene-guard-test.cpp -o /tmp/guard-san && /tmp/guard-san
+      - name: Original scene and contact regressions
+        run: |
+          set -euo pipefail
+          for t in leviathan-living-water-test leviathan-living-water-contact-test leviathan-sentinel-scene-transaction vr-wet-clearance-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t
+            /tmp/$t
+          done

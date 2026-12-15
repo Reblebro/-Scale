@@ -4,6 +4,7 @@
 #include "leviathan-piloted-sub.hpp"
 #include "leviathan-flow.hpp"
 #include "leviathan-rotating-plane.hpp"
+#include <utility>
 
 namespace leviathan {
 // Bounded renderer-independent integration runway. All three actors use
@@ -34,7 +35,7 @@ struct LivingWaterLedger {
     double contactEnergyChange{},rotationEnergyChange{},peakHullPenetration{};
     std::uint64_t contactImpulses{};
 };
-enum class LivingWaterReject {None,State,Input,Human,Animal,Hull,Field,Domain,Telemetry,Provider,HullContact};
+enum class LivingWaterReject {None,State,Input,Human,Animal,Hull,Field,Domain,Telemetry,Provider,HullContact,Geometry};
 class LivingWaterScene {
 public:
     WaterArea area;
@@ -60,7 +61,8 @@ public:
 private:
     // All trial states, including pressure and actuator state, publish
     // together. Failed field acceptance must not advance any actor or tick.
-    LivingWaterReject step(const LivingWaterInputs& input,int pressureLimit=64){
+    template<class Guard>
+    LivingWaterReject step(const LivingWaterInputs& input,int pressureLimit,Guard& guard){
         // Validate the shared patch before any actor performs interpolation.
         // In particular, an invalid origin must not reach a grid index cast.
         if(!std::isfinite(area.surface)||!PilotedSub::validWater(water)||!WaterFlow::valid(water)||
@@ -68,6 +70,10 @@ private:
             return LivingWaterReject::State;
         if(!std::isfinite(input.animal.effort)||!std::isfinite(input.animal.bend)||
            !PilotedSub::validInput(input.pilot))return LivingWaterReject::Input;
+        // Guard is read-only and may refuse either initial or swept trial geometry.
+        // The accepted clock and all physical state remain owned by this transaction.
+        try{if(!guard(std::as_const(human),std::as_const(animal),std::as_const(hull),std::as_const(human),std::as_const(animal),std::as_const(hull)))return LivingWaterReject::Geometry;}
+        catch(...){return LivingWaterReject::Geometry;}
         auto w=water;auto f=flow;auto h=human;auto a=animal;auto s=hull;
         LivingWaterReport report;
         double wet{};
@@ -83,6 +89,8 @@ private:
                report.hullContact.advanced!=Step)return LivingWaterReject::HullContact;
         }else if(!s.rigid.advance(Step))return LivingWaterReject::Hull;
         if(!s.valid())return LivingWaterReject::Hull;
+        try{if(!guard(std::as_const(human),std::as_const(animal),std::as_const(hull),std::as_const(h),std::as_const(a),std::as_const(s)))return LivingWaterReject::Geometry;}
+        catch(...){return LivingWaterReject::Geometry;}
         report.animalWork=tail.positiveWork;report.pilotWork=pilot.positiveWork;
         const auto field=f.advance(w,Step,.04,16,pressureLimit);
         if(!field.accepted||field.advancedSeconds!=Step||!h.rigid.valid()||
@@ -117,6 +125,11 @@ private:
 public:
     template<class Input>
     OceanClock::Result advance(std::chrono::nanoseconds elapsed,Input&& input,int pressureLimit=64){
+        auto unrestricted=[](const auto&...){return true;};
+        return advanceGuarded(elapsed,std::forward<Input>(input),unrestricted,pressureLimit);
+    }
+    template<class Input,class Guard>
+    OceanClock::Result advanceGuarded(std::chrono::nanoseconds elapsed,Input&& input,Guard&& guard,int pressureLimit=64){
         return clock.advance(elapsed,[&](std::uint64_t tick,double){
             // A failed input provider must still pass through the clock's
             // normal rejected-tick accounting. Do not retry stale controls.
@@ -125,7 +138,7 @@ public:
                 lastReject=LivingWaterReject::Provider;++rejected;
                 return OceanClock::TickDecision::Reject;
             }
-            const auto reason=step(next,pressureLimit);
+            const auto reason=step(next,pressureLimit,guard);
             if(reason!=LivingWaterReject::None){lastReject=reason;++rejected;return OceanClock::TickDecision::Reject;}
             return OceanClock::TickDecision::Commit;
         });
