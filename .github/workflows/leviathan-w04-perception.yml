@@ -1,0 +1,39 @@
+name: Leviathan W04 perception safety
+on:
+  push:
+    branches: [leviathan/w04-perception-guard]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  perception:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Reproduce prior defect against original exact behavior
+        run: |
+          set -euo pipefail
+          cp src/leviathan-behavior.hpp /tmp/new-behavior.hpp
+          git show 9e65b15e8a20311c74854abc58adcc4b5280281a:src/leviathan-behavior.hpp > src/leviathan-behavior.hpp
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-perception-test.cpp -o /tmp/baseline
+          set +e
+          /tmp/baseline > /tmp/baseline.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/baseline.log
+          test "$status" -ne 0
+          grep -F 'stale thrust after unknown clearance' /tmp/baseline.log
+          cp /tmp/new-behavior.hpp src/leviathan-behavior.hpp
+      - name: Existing physical behavior and new perception witness
+        run: |
+          set -euo pipefail
+          for test in leviathan-behavior-test leviathan-tail-intent-test leviathan-w04-autonomous-test leviathan-perception-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$test.cpp -o /tmp/$test
+            /tmp/$test
+          done
+      - name: Sanitized perception witness
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-perception-test.cpp -o /tmp/perception-san && /tmp/perception-san
