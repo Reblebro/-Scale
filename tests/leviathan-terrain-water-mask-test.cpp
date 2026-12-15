@@ -20,6 +20,29 @@ int main(){
     require(blocked&&blocked->fluid<baseline->fluid&&!terrainMaskUnchanged(*baseline,*blocked),"construction closes real fluid cells");
     require(FaceCoupling::sample(field,{5.5,-1.5,.5},baseline->solid).has_value(),"original free stencil");
     require(!FaceCoupling::sample(field,{5.5,-1.5,.5},blocked->solid),"construction blocks actual face support");
+    // Even equal occupancy bits do not authorize a shifted domain or
+    // changed density. The actual face locations and masses must match.
+    auto moved=field;moved.origin.x+=.25;
+    const auto shifted=terrainWaterMask(world,wet,moved,{});
+    require(shifted&&!terrainMaskUnchanged(*blocked,*shifted),"shifted face geometry requires handoff");
+    LocalWater fresh(.25,field.origin,1000.);
+    const auto freshMask=terrainWaterMask(world,wet,fresh,{});
+    require(freshMask&&freshMask->solid==blocked->solid&&!terrainMaskUnchanged(*blocked,*freshMask),
+            "identical occupancy with changed mass requires handoff");
+    // Actual W10/W07 staggered point exchange: a reference probe in the
+    // same terrain-derived mask. No body pose or collision advance here.
+    RigidSwimBody probe;probe.body.position={5.5,-1.5,.5};
+    probe.body.velocity={1,0,0};
+    auto probeField=field;
+    const auto refused=FaceCoupling::point(probe,probeField,{}, {-1,0,0},1.,0.,blocked->solid);
+    require(!refused.accepted&&probe.body.velocity==Vec{1,0,0}&&probeField.velocity==field.velocity,
+            "solid face rejects reaction without mutation");
+    probe.body.position={6.25,-1.,.5};
+    const auto p0=MaskedTransport::account(probeField,blocked->solid,{}).momentum+probe.body.momentum();
+    const auto accepted=FaceCoupling::point(probe,probeField,{}, {-1,0,0},1.,0.,blocked->solid);
+    require(accepted.accepted&&accepted.impulse.x<0&&accepted.dissipated>0,"clear wet face reaction");
+    const double probeResidual=length(MaskedTransport::account(probeField,blocked->solid,{}).momentum+probe.body.momentum()-p0);
+    require(probeResidual<1e-8,"paired wet face momentum");
     const auto saved=world.encode();
     // Evolve the newly initialized fixed domain; wall-normal values are
     // exactly zero and only free DOFs carry the test's initial current.
@@ -62,5 +85,5 @@ int main(){
     std::cout<<std::setprecision(12)<<"PASS canonical construction, removal, excavation, save replay and existing masked transport\n"
         <<"baseline_fluid="<<baseline->fluid<<" construction_fluid="<<blocked->fluid<<" excavated_fluid="<<excavated->fluid
         <<" seeded_pool_fluid="<<actual->fluid<<" seeded_geometry_blocked="<<actual->geometryBlocked<<" shell="<<actual->shell
-        <<" max_transport_momentum_residual_Ns="<<maxResidual<<" max_graph_divergence_per_s="<<maxGraph<<" energy_change_J="<<final.energy-initial.energy<<"\n";
+        <<" probe_momentum_residual_Ns="<<probeResidual<<" max_transport_momentum_residual_Ns="<<maxResidual<<" max_graph_divergence_per_s="<<maxGraph<<" energy_change_J="<<final.energy-initial.energy<<"\n";
 }

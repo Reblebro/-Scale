@@ -11,6 +11,8 @@ namespace leviathan {
 // canonical finite pool. No free-surface dynamics or pressure solve here.
 struct TerrainWaterMask {
     FaceMask solid{};
+    Vec fieldOrigin{},waterToWorld{};
+    double cellSize{},density{},cellMass{};
     unsigned fluid{},shell{},geometryBlocked{};
     double admittedVolume{},excludedInteriorVolume{};
 };
@@ -35,6 +37,8 @@ inline std::optional<TerrainWaterMask> terrainWaterMask(
        std::abs((end.y-origin.y)/h-S)>1e-8||
        std::abs((end.z-origin.z)/h-S)>1e-8)return {};
     TerrainWaterMask out;
+    out.fieldOrigin=water.origin;out.waterToWorld=waterToWorld;
+    out.cellSize=h;out.density=water.density;out.cellMass=water.cellMass;
     for(int z=0;z<S;++z)for(int y=0;y<S;++y)for(int x=0;x<S;++x){
         const int i=LocalWater::index(x,y,z);
         if(x==0||y==0||z==0||x==S-1||y==S-1||z==S-1){
@@ -55,6 +59,8 @@ inline std::optional<TerrainWaterMask> terrainWaterMask(
 // An active field may use the current geometry only when its mask matches.
 // Never silently close/open active DOFs; W07/W10 own remap and pressure.
 inline bool terrainMaskUnchanged(const TerrainWaterMask& admitted,const TerrainWaterMask& current){
-    return admitted.solid==current.solid;
+    return admitted.solid==current.solid&&admitted.fieldOrigin==current.fieldOrigin&&
+        admitted.waterToWorld==current.waterToWorld&&admitted.cellSize==current.cellSize&&
+        admitted.density==current.density&&admitted.cellMass==current.cellMass;
 }
 }
