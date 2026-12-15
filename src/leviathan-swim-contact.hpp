@@ -7,8 +7,9 @@ namespace leviathan {
 // Weights sum to one, and the buoyancy centre is slightly above the COM.
 struct VolumeSection {double y,radius,fraction;};
 inline constexpr std::array<VolumeSection,5> HumanVolume{{
-    {.60,.12,.08},{.28,.24,.36},{-.08,.20,.30},{-.40,.14,.16},{-.72,.10,.10}
+    {.60,.12,.08},{.28,.24,.42},{-.08,.20,.30},{-.40,.14,.16},{-.72,.10,.04}
 }};
+static_assert([]{double sum=0,center=0;for(auto s:HumanVolume){sum+=s.fraction;center+=s.y*s.fraction;}return sum>.999999&&sum<1.000001&&center>0;}());
 inline double sphereWet(double y,double radius){
     const double h=std::clamp(radius-y,0.,2*radius);
     return h*h*(3*radius-h)/(4*radius*radius*radius);

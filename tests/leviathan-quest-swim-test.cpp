@@ -76,6 +76,10 @@ int main(){
     RigidSwimBody volume;volume.body.position={0,-2,-6};
     auto full=immersion(volume,SeaDensity,[](Vec){return true;});
     assert(std::abs(full.fraction-1)<1e-10);
+    volume.orientation={0,0,std::sin(.2),std::cos(.2)};
+    auto tilted=immersion(volume,SeaDensity,[](Vec){return true;});
+    assert(std::abs(tilted.fraction-1)<1e-10&&tilted.torque.z<0);
+    volume.orientation={};
     volume.body.position.y=0;
     auto partial=immersion(volume,SeaDensity,[](Vec){return true;});
     assert(partial.fraction>0&&partial.fraction<1);
