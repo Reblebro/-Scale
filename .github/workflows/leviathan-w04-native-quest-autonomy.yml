@@ -1,0 +1,29 @@
+name: Leviathan W04 native Quest autonomous reef creature
+on:
+  push:
+    branches: [leviathan/w04-native-quest-autonomy]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Autonomous reef creature in the actual tracked swimmer transaction
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-autonomy-test.cpp -o /tmp/native-autonomy
+          /usr/bin/time -f 'autonomy_peak_rss_kib=%M elapsed_s=%e' /tmp/native-autonomy
+      - name: Existing shared-water regressions
+        run: |
+          set -euo pipefail
+          for t in leviathan-native-shared-water-test leviathan-native-shared-swimmer-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t
+            /tmp/$t
+          done
+      - name: Address and undefined behavior sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-autonomy-test.cpp -o /tmp/native-autonomy-san
+          /tmp/native-autonomy-san

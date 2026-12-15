@@ -1,0 +1,92 @@
+#include "../src/leviathan-quest-swim.hpp"
+#include "../src/leviathan-swim-terrain.hpp"
+#include <cassert>
+#include <iomanip>
+#include <iostream>
+using namespace leviathan;
+using namespace scalevr;
+static TrackedPalms palms(double z){
+    return {TrackedPalm{{-.30,.10,z},{0,0,1},{-.30,.10,z}},
+            TrackedPalm{{.30,.10,z},{0,0,1},{.30,.10,z}}};
+}
+static std::optional<double> noFloor(Vec){return {};}
+int main(){
+    std::cout<<std::setprecision(12)<<std::unitbuf;
+    LabWorld world(true);WaterArea area(world);TrackedSwimmer scene;
+    assert(scene.enableSharedTerrainWater(world,area,true));
+    assert(scene.autonomyEnabled&&scene.autonomousAnimal&&scene.sharedTerrainReady);
+    const WetFootprint footprint{area.MinX,area.MaxX,area.MinZ,area.MaxZ,area.surface};
+    const Vec offset{0.,area.surface,0.};
+    assert(behavior::dynamicTailWetSupported(*scene.autonomousAnimal,*scene.autonomousAnimal,
+        scene.water,scene.sharedDomain.excluded(),world,footprint,offset));
+    SwimTerrainContact contact{world};
+    Vec center{};bool found=false;double best=std::numeric_limits<double>::infinity();
+    for(double z=-9.5;z<=-2.5;z+=.25)for(double x=-3.5;x<=3.5;x+=.25){
+        const auto bed=world.height({x,0,z});if(!bed)continue;
+        Vec candidate{x,*bed+.90,z};
+        if(!area.immersed(candidate,false)||!canonicalWaterColumn(world,candidate,area.surface)||contact(candidate))continue;
+        const double score=x*x+(z+6.)*(z+6.);
+        if(score<best){best=score;center=candidate;found=true;}
+    }
+    assert(found);
+    const auto firstHands=palms(-.35);
+    assert(scene.frame(area,center,{},firstHands,0,true,noFloor,contact,&world)==Vec{});
+    for(int i=1;i<=240;++i){
+        const auto delta=scene.frame(area,center,{},palms(-.35+.001*i),
+            std::int64_t(i)*1000000000/120,true,noFloor,contact,&world);
+        assert(finite(delta)&&!contact(center+delta));
+        center+=delta;
+    }
+    assert(scene.sharedDomainTicks==240&&scene.clock.ticks()==240&&scene.autonomyTicks==240);
+    assert(scene.autonomyRejected==0&&scene.autonomyMemory.decisions>0);
+    assert(scene.autonomousAnimal->center().z<scene.autonomySpawn.z-1e-5);
+    assert(scene.autonomyActualWork>0.&&scene.autonomyReservedWork>=scene.autonomyActualWork);
+    assert(std::abs(scene.autonomyReservedWork-scene.autonomyActualWork-scene.autonomyRefundedWork)<1e-6);
+    assert(std::abs(scene.autonomyMemory.remainingJoules-(96.-scene.autonomyActualWork))<1e-6);
+    const Vec fishAfterCruise=scene.autonomousAnimal->center();
+    const auto memoryAfterCruise=scene.autonomyMemory;
+    const auto fieldAfterCruise=scene.water.velocity;
+    const auto lostTickCount=scene.autonomyTicks;
+    auto lost=palms(-.35+.001*240);lost[0].reset();
+    assert(scene.frame(area,center,{},lost,2008333333,true,noFloor,contact,&world)==Vec{});
+    assert(scene.autonomyTicks==lostTickCount&&scene.autonomousAnimal->center()==fishAfterCruise&&
+           scene.autonomyMemory.remainingJoules==memoryAfterCruise.remainingJoules&&
+           scene.water.velocity==fieldAfterCruise);
+    assert(scene.frame(area,center,{},palms(-.35+.001*240),2016666666,true,noFloor,contact,&world)==Vec{});
+    assert(scene.autonomyTicks==lostTickCount&&scene.autonomousAnimal->center()==fishAfterCruise);
+    const auto maskBefore=terrainWaterMask(world,footprint,scene.water,offset);assert(maskBefore);
+    Vec editPosition{};bool editFound=false;
+    for(int z=-9;z<=-3&&!editFound;++z)for(int x=-3;x<=3&&!editFound;++x){
+        if(std::hypot(double(x)-center.x,double(z)-center.z)<1.5)continue;
+        LabWorld probe=world;probe.resources=100;bool applied=true;
+        for(int i=0;i<4;++i)applied=probe.edit({double(x),0,double(z)},1,{18,0,18})&&applied;
+        if(!applied)continue;
+        const auto changed=terrainWaterMask(probe,footprint,scene.water,offset);
+        if(changed&&changed->solid!=maskBefore->solid){editPosition={double(x),0,double(z)};editFound=true;}
+    }
+    assert(editFound);world.resources=100;
+    for(int i=0;i<4;++i)assert(world.edit(editPosition,1,{18,0,18}));
+    const auto maskAfter=terrainWaterMask(world,footprint,scene.water,offset);
+    assert(maskAfter&&maskAfter->solid!=maskBefore->solid);
+    const auto fishBeforeEdit=scene.autonomousAnimal->center();
+    const auto memoryBeforeEdit=scene.autonomyMemory;
+    const auto fieldBeforeEdit=scene.water.velocity;
+    const auto humanBeforeEdit=scene.swimmer.rigid.body;
+    assert(scene.frame(area,center,{},palms(-.35+.001*240),2025000000,true,noFloor,contact,&world)==Vec{});
+    assert(scene.sharedTerrainInvalid&&scene.autonomyTicks==lostTickCount);
+    assert(scene.autonomousAnimal->center()==fishBeforeEdit&&
+           scene.autonomyMemory.remainingJoules==memoryBeforeEdit.remainingJoules&&
+           scene.water.velocity==fieldBeforeEdit&&
+           scene.swimmer.rigid.body.position==humanBeforeEdit.position&&
+           scene.swimmer.rigid.body.velocity==humanBeforeEdit.velocity);
+    std::cout<<"QUEST_AUTONOMY ticks="<<scene.autonomyTicks
+        <<" travel_m="<<length(fishAfterCruise-scene.autonomySpawn)
+        <<" actual_J="<<scene.autonomyActualWork
+        <<" reserved_J="<<scene.autonomyReservedWork
+        <<" refunded_J="<<scene.autonomyRefundedWork
+        <<" remaining_J="<<scene.autonomyMemory.remainingJoules
+        <<" decisions="<<scene.autonomyMemory.decisions
+        <<" shared_ticks="<<scene.sharedDomainTicks
+        <<" tracking_loss_reset=1 geometry_rollback=1\n"
+        <<"PASS autonomous articulated reef creature shares Quest human water, face exchange, pressure, transport and one fixed physics tick\n";
+}
