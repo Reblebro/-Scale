@@ -102,6 +102,7 @@ jobs:
               assert b'VR_VISIBILITY occluded=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'visibility policy was not packaged'
               assert b'VR_SWIM wet=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'tracked swim was not packaged'
               assert b'VR_SWIM shared_ledger active=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'shared swimmer momentum ledger was not packaged'
+              assert b'cache_hits=%llu cache_rebuilds=%llu cache_rejections=%llu' in z.read('lib/arm64-v8a/libscale_quest.so'), 'terrain-mask cache telemetry was not packaged'
               assert b'immersion=%.3f contacts=%u' in z.read('lib/arm64-v8a/libscale_quest.so'), 'swim contact metrics not packaged'
               assert b'VR_SWIM pool and John proxy ready' in z.read('lib/arm64-v8a/libscale_quest.so'), 'water and player mesh were not packaged'
               assert b'VR_ARENA wave=' in z.read('lib/arm64-v8a/libscale_quest.so'), 'arena was not packaged'
