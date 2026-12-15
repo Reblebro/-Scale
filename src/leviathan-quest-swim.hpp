@@ -243,20 +243,23 @@ struct TrackedSwimmer {
             try{
                 bool found=false;
                 const double width=LocalWater::Side*candidate.cellSize;
-                for(double y=candidate.origin.y+1.15;y<=-.40&&!found;y+=.15)
-                    for(double z=candidate.origin.z+.75;z<=candidate.origin.z+width-.75&&!found;z+=.30)
-                        for(double x=candidate.origin.x+.75;x<=candidate.origin.x+width-.75&&!found;x+=.30){
-                            DynamicTail candidateAnimal(ReefFish,{x,y,z});
-                            if(!behavior::orientDynamicTail(candidateAnimal,{0,0,-1})||
-                               !behavior::dynamicTailWetSupported(candidateAnimal,candidateAnimal,candidate,
-                                   domain.excluded(),world,footprint,worldOffset))continue;
-                            behavior::DynamicWetRouteSensor route{world,footprint,candidate,
-                                domain.excluded(),candidateAnimal,worldOffset};
-                            const auto clear=route(candidateAnimal.center(),{0,0,-1},1.25,behavior::Reef.envelopeRadius);
-                            if(!clear||*clear<1.0)continue;
-                            selectedGoal=candidateAnimal.center()+Vec{0,0,-.8};
-                            creature=std::move(candidateAnimal);found=true;
-                        }
+                const double cx=candidate.origin.x+width*.5,cz=candidate.origin.z+width*.5;
+                const std::array<double,5> ys{{-.70,-.85,-.55,-1.00,-1.15}};
+                const std::array<double,7> xs{{cx,cx-.30,cx+.30,cx-.60,cx+.60,cx-.90,cx+.90}};
+                const std::array<double,7> zs{{cz,cz-.30,cz+.30,cz-.60,cz+.60,cz-.90,cz+.90}};
+                for(double y:ys)for(double z:zs)for(double x:xs){
+                    if(found)break;
+                    DynamicTail candidateAnimal(ReefFish,{x,y,z});
+                    if(!behavior::orientDynamicTail(candidateAnimal,{0,0,-1})||
+                       !behavior::dynamicTailWetSupported(candidateAnimal,candidateAnimal,candidate,
+                           domain.excluded(),world,footprint,worldOffset))continue;
+                    behavior::DynamicWetRouteSensor route{world,footprint,candidate,
+                        domain.excluded(),candidateAnimal,worldOffset};
+                    const auto clear=route(candidateAnimal.center(),{0,0,-1},1.25,behavior::Reef.envelopeRadius);
+                    if(!clear||*clear<1.0)continue;
+                    selectedGoal=candidateAnimal.center()+Vec{0,0,-.8};
+                    creature=std::move(candidateAnimal);found=true;
+                }
                 if(!found){sharedTerrainInvalid=true;return false;}
             }catch(...){sharedTerrainInvalid=true;return false;}
         }
