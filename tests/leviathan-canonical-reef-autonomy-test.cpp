@@ -96,27 +96,23 @@ int main(){
     const auto memory=a.autonomy.memory;
     const auto ticks=a.scene.clock.ticks();
     const auto saved=a.scene.water.velocity;
-    world.resources=100;
-    const Vec fieldCenter{a.scene.water.origin.x+LocalWater::Side*a.scene.water.cellSize*.5,
-        0.,a.scene.water.origin.z+LocalWater::Side*a.scene.water.cellSize*.5};
-    const int cx=int(std::lround(fieldCenter.x))+TerrainRadius;
-    const int cz=int(std::lround(fieldCenter.z))+TerrainRadius;
     bool edited=false;
-    for(int dz=-2;dz<=2&&!edited;++dz)for(int dx=-2;dx<=2&&!edited;++dx){
-        const int x=cx+dx,z=cz+dz;
-        if(x<=1||z<=1||x>=GridSide-1||z>=GridSide-1)continue;
-        bool open=true;
-        for(int by=-1;by<=0;++by)for(int bx=-1;bx<=0;++bx)
-            if(world.blocks[(z+by)*GridStride+x+bx])open=false;
-        if(!open)continue;
-        const Vec p{double(x-TerrainRadius),0.,double(z-TerrainRadius)};
+    const int x0=int(std::floor(a.scene.water.origin.x)),x1=int(std::ceil(
+        a.scene.water.origin.x+LocalWater::Side*a.scene.water.cellSize));
+    const int z0=int(std::floor(a.scene.water.origin.z)),z1=int(std::ceil(
+        a.scene.water.origin.z+LocalWater::Side*a.scene.water.cellSize));
+    for(int z=z0;z<=z1&&!edited;++z)for(int x=x0;x<=x1&&!edited;++x){
+        auto candidate=world;candidate.resources=100;
+        const Vec p{double(x),0.,double(z)};
         bool all=true;
-        for(int n=0;n<8;++n)all=world.edit(p,1,{18,0,18})&&all;
-        edited=all;
+        for(int n=0;n<8&&all;++n)all=candidate.edit(p,1,{18,0,18});
+        if(!all)continue;
+        const auto changed=terrainWaterMask(candidate,a.scene.footprint,a.scene.water,a.scene.worldOffset());
+        if(changed&&changed->solid!=a.scene.domain.excluded()){
+            world=std::move(candidate);edited=true;
+        }
     }
-    check(edited,"geometry invalidation fixture edit");
-    const auto changed=terrainWaterMask(world,a.scene.footprint,a.scene.water,a.scene.worldOffset());
-    check(changed&&changed->solid!=a.scene.domain.excluded(),"fixture did not change admitted water mask");
+    check(edited,"could not find a canonical terrain edit that changes admitted water mask");
     const auto reject=advanceCanonicalReefAutonomy(a.scene,world,a.autonomy,a.goal,
         std::chrono::nanoseconds(8333334),Reef,256,.05);
     check(reject.rejected&&reject.stepped==0&&a.scene.clock.ticks()==ticks&&
