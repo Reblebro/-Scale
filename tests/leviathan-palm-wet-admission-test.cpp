@@ -44,7 +44,7 @@ int main(){
 
     // Reference the exact W06 palm request law through the existing W10
     // masked point impulse. No collocated sample/deposition enters this test.
-    const Vec aboveMid{.5,-.7,.5},normal{0,0,1},sweep{0,0,1.2};
+    const Vec normal{0,0,1},sweep{0,0,1.2};
     const auto atMid=admission.inspect(aboveMid,aboveMid);
     assert(atMid.accepted()&&FaceCoupling::sample(water,aboveMid,domain.excluded()));
     Swim3D swimmer;swimmer.rigid.body.position=aboveMid;
