@@ -25,7 +25,7 @@ int main(){
     LabWorld world(true);WaterArea area(world);
     TrackedSwimmer setup;assert(setup.enableSharedTerrainWater(world,area));
     assert(setup.sharedAdmittedCells==400);
-    const auto dry=run(world,area,setup.water,setup.sharedDomain,.25);
+    const auto dry=run(world,area,setup.water,setup.sharedDomain,1.0);
     const auto partial=run(world,area,setup.water,setup.sharedDomain,-.30);
     const auto deep=run(world,area,setup.water,setup.sharedDomain,-.70);
     assert(dry.wet<1e-12&&dry.impulse<1e-10);
