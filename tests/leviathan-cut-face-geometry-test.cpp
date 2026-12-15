@@ -129,7 +129,38 @@ static void seededQuestPool(){
         <<" partial_cells="<<partialCells<<std::endl;
     for(int a=0;a<3;++a)std::cout<<"component="<<a<<" open_faces="<<open[a]
         <<" partial_area="<<partialArea[a]<<" partial_dual_mass="<<partialMass[a]<<std::endl;
-    std::cout<<"W10_staggered_supported_samples="<<supported<<std::endl;
+    std::cout<<"W10_staggered_supported_samples_h1.5="<<supported<<std::endl;
+    // Same world and water footprint, refined native-compatible 0.75m patch.
+    // This is a compatibility experiment, not a production resolution change.
+    LocalWater refined(.75,{-4.5,-5.25,-10.5});
+    const auto fine=measureCutFaceGeometry(world,wet,refined,offset);assert(fine.valid);
+    double fineVolume=0.;unsigned finePositive=0,finePartial=0;
+    std::array<unsigned,3> fineOpen{},finePartialArea{},finePartialMass{};
+    for(int i=0;i<LocalWater::Count;++i){
+        const double v=fine.cellVolume[i];fineVolume+=v;
+        if(v>1e-10)++finePositive;
+        if(v>1e-10&&v<refined.cellSize*refined.cellSize*refined.cellSize-1e-10)++finePartial;
+        for(int a=0;a<3;++a){
+            const double m=fine.dualMass[a][i],area=fine.apertureArea[a][i];
+            if(fine.faceOpen(a,i))++fineOpen[a];
+            if(area>1e-10&&area<refined.cellSize*refined.cellSize-1e-10)++finePartialArea[a];
+            if(m>1e-10&&m<refined.density*std::pow(refined.cellSize,3)-1e-10)++finePartialMass[a];
+        }
+    }
+    unsigned fineSupported=0;
+    for(double y=-4.5;y<0.;y+=.125)for(double z=-9.75;z<-2.;z+=.25)for(double x=-4.25;x<4.;x+=.25){
+        const auto sample=FaceCoupling::sample(refined,{x,y,z},FaceMask{});
+        if(sample&&fine.inverseMass(*sample))++fineSupported;
+    }
+    const std::array<Vec,2> candidatePalms{{{-.75,-.85,-5.7},{.2,-.85,-5.7}}};
+    unsigned supportedHands=0;
+    for(Vec p:candidatePalms){const auto sample=FaceCoupling::sample(refined,p,FaceMask{});if(sample&&fine.inverseMass(*sample))++supportedHands;}
+    std::cout<<"SEEDED_QUEST_FINE volume_m3="<<fineVolume<<" positive_cells="<<finePositive
+        <<" partial_cells="<<finePartial<<" open_faces_xyz="<<fineOpen[0]<<","<<fineOpen[1]<<","<<fineOpen[2]
+        <<" partial_area_xyz="<<finePartialArea[0]<<","<<finePartialArea[1]<<","<<finePartialArea[2]
+        <<" partial_mass_xyz="<<finePartialMass[0]<<","<<finePartialMass[1]<<","<<finePartialMass[2]
+        <<" W10_supported_stencils="<<fineSupported<<" candidate_hands="<<supportedHands<<std::endl;
+    assert(std::abs(fineVolume-volume)<1e-8&&finePositive>0&&finePartial>0&&fineSupported>0);
     assert(world.encode()==unchanged);
 }
 int main(){
