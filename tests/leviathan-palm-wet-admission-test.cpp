@@ -18,7 +18,8 @@ int main(){
     const auto geometry=domain.initialize(world,wet,water);
     assert(geometry.status==CanonicalWetDomain::Status::Accepted);
     assert(geometry.admitted>0&&geometry.freeFaces[0]>0&&geometry.freeFaces[1]>0&&geometry.freeFaces[2]>0);
-    PalmWetAdmission admission(world,wet,water,domain);
+    TerrainWaterMaskCache cache;
+    PalmWetAdmission admission(world,wet,water,domain,cache);
     const SwimTerrainContact endpointOnly{world};
 
     const Vec left{-1.2,-1.5,.5},right{1.6,-1.5,.5},middle{.5,-1.5,.5};
@@ -101,10 +102,11 @@ int main(){
     world.resources=4;assert(world.build(block,-1,{-4,0,-4}));
     const auto stale=admission.inspect(aboveLeft,aboveRight);
     assert(stale.status==PalmWetAdmission::Status::GeometryChanged&&!stale.maskCurrent);
+    assert(cache.counters().rebuilds==2&&cache.counters().hits>=3&&cache.counters().rejections==0);
     std::cout<<"PASS swept palm geometry, exact partial volume, all-path face stencil, masked impulse and stale-mask rejection\n";
     std::cout<<"PALM wet_cells="<<geometry.admitted<<" path_nodes="<<clear.possibleStencilNodes
              <<" crossed_wet_fraction="<<crossed.wetFraction
              <<" construction_edge_fraction="<<edge.wetFraction
              <<" surface_fraction="<<partial.wetFraction
-             <<" impulse_J="<<totalWork<<" P_residual_Ns="<<length(momentumResidual)<<" budget_left_J="<<budget<<" rollback=1 stale_mask=1\n";
+             <<" impulse_J="<<totalWork<<" P_residual_Ns="<<length(momentumResidual)<<" budget_left_J="<<budget<<" mask_cache_hits="<<cache.counters().hits<<" mask_rebuilds="<<cache.counters().rebuilds<<" rollback=1 stale_mask=1\n";
 }
