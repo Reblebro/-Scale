@@ -125,7 +125,9 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
         if(!std::isfinite(v)||v<0.||v>h3*(1.+1e-10)||
            !finite(cell.volumeMoment)||!std::isfinite(cell.freeSurfaceArea)||cell.freeSurfaceArea<0.||
            cell.freeSurfaceArea>h2*(1.+1e-10))return {};
-        for(const auto& moment:cell.faceMoment)if(!finite(moment))return {};
+        // Full-cell face moments are intentionally omitted from the grid
+        // snapshot; the exact primal aperture moment comes from the shared
+        // internal face of the two half-cell measures below.
         out.cellVolume[i]=std::clamp(v,0.,h3);
         out.freeSurfaceArea[i]=cell.freeSurfaceArea;
         out.freeSurfaceCentroid[i]=cell.freeSurfaceCentroid;
@@ -160,8 +162,8 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                 Vec face=cellCenter;face[a]+=.5*h;
                 const Vec lo=face-half,hi=face+half;
                 Vec leftHi=hi,rightLo=lo;leftHi[a]=face[a];rightLo[a]=face[a];
-                const auto left=scalevr::measureWetBox(world,wet,{lo,leftHi},true,true,false);
-                const auto right=scalevr::measureWetBox(world,wet,{rightLo,hi},true,true,false);
+                const auto left=scalevr::measureWetBox(world,wet,{lo,leftHi},true,true,false,true);
+                const auto right=scalevr::measureWetBox(world,wet,{rightLo,hi},true,true,false,true);
                 if(!left.valid||!right.valid)return {};
                 // The full-cell measurements already contain the exact shared
                 // face traces. Reuse them instead of recomputing six face areas
@@ -170,10 +172,13 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
                 const int neighbor=LocalWater::index(neighborCell[0],neighborCell[1],neighborCell[2]);
                 const double leftArea=cells.cells[id].face[2*a+1];
                 const double rightArea=cells.cells[neighbor].face[2*a];
+                const double leftHalfArea=left.face[2*a+1],rightHalfArea=right.face[2*a];
                 if(!std::isfinite(leftArea)||!std::isfinite(rightArea)||
-                   std::abs(leftArea-rightArea)>areaTolerance)return {};
-                const Vec leftMoment=cells.cells[id].faceMoment[2*a+1];
-                const Vec rightMoment=cells.cells[neighbor].faceMoment[2*a];
+                   std::abs(leftArea-rightArea)>areaTolerance||
+                   std::abs(leftHalfArea-leftArea)>areaTolerance||
+                   std::abs(rightHalfArea-rightArea)>areaTolerance)return {};
+                const Vec leftMoment=left.faceMoment[2*a+1];
+                const Vec rightMoment=right.faceMoment[2*a];
                 const double coordinateScale=std::max({1.,std::abs(origin.x),std::abs(origin.y),std::abs(origin.z),
                     std::abs(end.x),std::abs(end.y),std::abs(end.z)});
                 const double momentTolerance=1e-10*h2*coordinateScale;

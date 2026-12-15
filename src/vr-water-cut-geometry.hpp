@@ -10,7 +10,7 @@ struct WetMeasure {
     double volume{};
     Vec volumeMoment{}; // world-space integral of position over the wet volume
     std::array<double,6> face{}; // -x,+x,-y,+y,-z,+z
-    std::array<Vec,6> faceMoment{}; // world-space first moments of the six clipped faces
+    std::array<Vec,6> faceMoment{}; // populated when includeFaceMoments=true; world-space first moments
     // Exact horizontal water/air interface owned by this cell. A surface
     // exactly on a grid plane belongs to the lower cell, avoiding duplicates.
     double freeSurfaceArea{};
@@ -116,7 +116,12 @@ inline SurfaceMoment roofSurface(const TerrainRoof& roof,double lx,double hx,dou
     return result;
 }
 inline double roofArea(const TerrainRoof& roof,double lx,double hx,double lz,double hz,double y){
-    return roofSurface(roof,lx,hx,lz,hz,y).area;
+    const auto v=roof.vertices();double result=0.;
+    for(const auto& face:TerrainRoof::faces){
+        Polygon p;p.n=3;for(int i=0;i<3;++i)p.p[i]=v[face[i]];
+        result+=depth(rectangle(p,lx,hx,lz,hz),y,false).area;
+    }
+    return result;
 }
 inline double overlap(double lo,double hi,double a,double b){
     return std::max(0.,std::min(hi,b)-std::max(lo,a));
@@ -176,7 +181,7 @@ struct FaceMeasure {
 // Each vertical face crosses at most two linear roof segments in a tile.
 // Integrate the clipped face exactly, including its world-space first moment.
 inline std::optional<FaceMeasure> vertical(const LabWorld& world,int axis,double at,
-        double lo,double hi,double ly,double hy){
+        double lo,double hi,double ly,double hy,bool includeMoments=true){
     if(hi<=lo||hy<=ly)return FaceMeasure{};
     const int fixed=int(std::floor(at))+TerrainRadius;
     const int begin=int(std::floor(lo))+TerrainRadius,end=int(std::ceil(hi))+TerrainRadius-1;
@@ -192,11 +197,16 @@ inline std::optional<FaceMeasure> vertical(const LabWorld& world,int axis,double
         for(auto segment:std::array<std::pair<double,double>,2>{{{start,mid},{mid,stop}}}){
             if(segment.second<=segment.first)continue;
             const double a=elevation(segment.first),b=elevation(segment.second);
-            const auto top=positiveBedStrip(segment.first,segment.second,a,b,hy);
-            const auto bottom=positiveBedStrip(segment.first,segment.second,a,b,ly);
-            area+=top.area-bottom.area;
-            qMoment+=top.qMoment-bottom.qMoment;
-            yMoment+=top.yMoment-bottom.yMoment;
+            if(includeMoments){
+                const auto top=positiveBedStrip(segment.first,segment.second,a,b,hy);
+                const auto bottom=positiveBedStrip(segment.first,segment.second,a,b,ly);
+                area+=top.area-bottom.area;
+                qMoment+=top.qMoment-bottom.qMoment;
+                yMoment+=top.yMoment-bottom.yMoment;
+            }else{
+                area+=positiveLinear(hy-a,hy-b,segment.second-segment.first)-
+                      positiveLinear(ly-a,ly-b,segment.second-segment.first);
+            }
         }
         const int n=world.blocks[z*GridSide+x];if(n<0||n>MaxStack)return {};
         if(n){
@@ -207,20 +217,23 @@ inline std::optional<FaceMeasure> vertical(const LabWorld& world,int axis,double
                 const double removed=overlap(q0,q1,q0,q1)*overlap(y0,y1,y0,y1);
                 if(removed>0.){
                     area-=removed;
-                    qMoment-=removed*(q0+q1)*.5;
-                    yMoment-=removed*(y0+y1)*.5;
+                    if(includeMoments){
+                        qMoment-=removed*(q0+q1)*.5;
+                        yMoment-=removed*(y0+y1)*.5;
+                    }
                 }
             }
         }
     }
     FaceMeasure out;out.area=area;
-    out.firstMoment=axis==0?Vec{at*area,yMoment,qMoment}:Vec{qMoment,yMoment,at*area};
+    if(includeMoments)
+        out.firstMoment=axis==0?Vec{at*area,yMoment,qMoment}:Vec{qMoment,yMoment,at*area};
     return out;
 }
 }
 inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,const Box& cell,
                                 bool includeFaces=true,bool includeVolumeMoment=true,
-                                bool includeFreeSurface=true){
+                                bool includeFreeSurface=true,bool includeFaceMoments=true){
     using namespace wetmeasure;
     WetMeasure out;
     if(!finite(cell.lo)||!finite(cell.hi)||!LabWorld::interior(cell.lo)||!LabWorld::interior(cell.hi)||
@@ -260,9 +273,11 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         if(includeFaces)for(int side=0;side<2;++side){
             const double y=side?cell.hi.y:cell.lo.y;
             if(y<=wet.surface){
-                const auto patch=roofSurface(roof,a,b,c,d,y);
-                out.face[2+side]+=patch.area;
-                out.faceMoment[2+side]+=Vec{patch.xMoment,y*patch.area,patch.zMoment};
+                if(includeFaceMoments){
+                    const auto patch=roofSurface(roof,a,b,c,d,y);
+                    out.face[2+side]+=patch.area;
+                    out.faceMoment[2+side]+=Vec{patch.xMoment,y*patch.area,patch.zMoment};
+                }else out.face[2+side]+=roofArea(roof,a,b,c,d,y);
             }
         }
         const int n=world.blocks[z*GridSide+x];if(n<0||n>MaxStack)return {};
@@ -286,10 +301,13 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
             if(includeFaces)for(int side=0;side<2;++side){
                 const double y=side?cell.hi.y:cell.lo.y;
                 if(y<=wet.surface&&within(y,box.lo.y,box.hi.y)&&area>0){
-                    const auto blocked=roofSurface(roof,std::max(a,box.lo.x),std::min(b,box.hi.x),
+                    if(includeFaceMoments){
+                        const auto blocked=roofSurface(roof,std::max(a,box.lo.x),std::min(b,box.hi.x),
+                            std::max(c,box.lo.z),std::min(d,box.hi.z),y);
+                        out.face[2+side]-=blocked.area;
+                        out.faceMoment[2+side]+=Vec{blocked.xMoment,y*blocked.area,blocked.zMoment}*(-1.);
+                    }else out.face[2+side]-=roofArea(roof,std::max(a,box.lo.x),std::min(b,box.hi.x),
                         std::max(c,box.lo.z),std::min(d,box.hi.z),y);
-                    out.face[2+side]-=blocked.area;
-                    out.faceMoment[2+side]+=Vec{blocked.xMoment,y*blocked.area,blocked.zMoment}*(-1.);
                 }
             }
         }
@@ -298,7 +316,7 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
     if(includeFaces)for(int axis:{0,2})for(int side=0;side<2;++side){
         const double at=side?cell.hi[axis]:cell.lo[axis];
         if(!within(at,axis==0?wet.minX:wet.minZ,axis==0?wet.maxX:wet.maxZ))continue;
-        const auto patch=vertical(world,axis,at,axis==0?lz:lx,axis==0?hz:hx,ly,hy);
+        const auto patch=vertical(world,axis,at,axis==0?lz:lx,axis==0?hz:hx,ly,hy,includeFaceMoments);
         if(!patch)return {};
         out.face[axis*2+side]=patch->area;
         out.faceMoment[axis*2+side]=patch->firstMoment;
@@ -327,7 +345,8 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
             const int k=a*2+side;
             const double maxArea=size[(a+1)%3]*size[(a+2)%3];
             if(!bounded(out.face[k],maxArea))return {};
-            if(out.face[k]<=0.)out.faceMoment[k]={};
+            if(!includeFaceMoments)out.faceMoment[k]={};
+            else if(out.face[k]<=0.)out.faceMoment[k]={};
             else{
                 if(!finite(out.faceMoment[k]))return {};
                 if(out.face[k]>64.*std::numeric_limits<double>::epsilon()*maxArea){
@@ -365,7 +384,7 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
     out.valid=true;return out;
 }
 inline WetMeasure measureWetBoxVolume(const LabWorld& world,const WetFootprint& wet,const Box& cell){
-    return measureWetBox(world,wet,cell,false,true,false);
+    return measureWetBox(world,wet,cell,false,true,false,false);
 }
 struct WetGridGeometry {
     bool valid{};
@@ -379,7 +398,7 @@ inline WetGridGeometry measureWetGrid(const LabWorld& world,const WetFootprint& 
     if(!finite(origin)||!std::isfinite(h)||h<=0)return out;
     for(int z=0;z<W::Side;++z)for(int y=0;y<W::Side;++y)for(int x=0;x<W::Side;++x){
         const Box b{origin+Vec{x*h,y*h,z*h},origin+Vec{(x+1)*h,(y+1)*h,(z+1)*h}};
-        auto& m=out.cells[W::index(x,y,z)];m=measureWetBox(world,wet,b,true,false,true);
+        auto& m=out.cells[W::index(x,y,z)];m=measureWetBox(world,wet,b,true,false,true,false);
         if(!m.valid)return {};
     }
     out.valid=true;return out;
