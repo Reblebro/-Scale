@@ -72,7 +72,7 @@ int main(){
     double maxEnergyResidual=0;
     for(auto& f:fragments){
         const double initialY=f.rigid.body.position.y;
-        double contactLoss=0;
+        double contactLoss=0,impactSpeed=0;
         int ticks=0;
         for(;ticks<240;++ticks){
             auto& b=f.rigid.body;
@@ -81,7 +81,8 @@ int main(){
             const double wanted=b.velocity.y*Step;
             const double allowed=w.sweep(feet,1./.48,1,wanted,.48);
             if(allowed>wanted+1e-12){
-                contactLoss=.5*b.mass*b.velocity.y*b.velocity.y;
+                impactSpeed=std::abs(b.velocity.y);
+                contactLoss=.5*b.mass*impactSpeed*impactSpeed;
                 b.velocity.y=allowed/Step;f.rigid.advance(Step);b.velocity.y=0;
                 break;
             }
@@ -98,6 +99,9 @@ int main(){
         maxRestSpeed=std::max(maxRestSpeed,length(b.velocity));
         const double potentialLoss=b.mass*Gravity*(initialY-b.position.y);
         maxEnergyResidual=std::max(maxEnergyResidual,std::abs(potentialLoss-contactLoss));
+        // One crossing tick plus the semi-implicit Euler energy drift.
+        require(std::abs(potentialLoss-contactLoss)<=2*b.mass*Gravity*impactSpeed*Step+1e-6,
+                "contact energy discrepancy within fixed-step discretization bound");
         near(b.position.y,6.5,2e-7,"floor nonpenetration");
         near(length(b.velocity),0,1e-9,"inelastic rest");
         require(!w.overlaps(b.position-Vec{0,.5,0},1./.48,.48),"no static terrain overlap");
