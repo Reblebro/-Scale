@@ -158,11 +158,13 @@ struct TrackedSwimmer {
     }
     // Use Lab 4's directional paddle and rotational point-impulse kernel,
     // with measured palm sweep in world axes rather than scripted joint deltas.
-    bool tick(const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep,const scalevr::LabWorld* terrain=nullptr){
+    bool tick(const WaterArea& area,const TrackedPalms& hands,const std::array<Vec,2>& sweep,const scalevr::LabWorld* terrain=nullptr,const std::array<bool,2>& admitted={true,true}){
         // Trial state keeps a rejected impulse/pose from reaching the live pool.
         auto trial=swimmer;auto field=water;
         double nextWork{},nextWet{};
-        if(!trackedPhysicalTick(trial,field,area,hands,sweep,nextWork,nextWet,terrain))return false;
+        auto loadHands=hands;
+        for(size_t i=0;i<2;++i)if(!admitted[i])loadHands[i].reset();
+        if(!trackedPhysicalTick(trial,field,area,loadHands,sweep,nextWork,nextWet,terrain))return false;
         swimmer=trial;water=field;work=nextWork;wetFraction=nextWet;
         ticks=static_cast<unsigned>(clock.ticks()+1);
         if(terrain)++terrainTicks;
@@ -227,7 +229,15 @@ struct TrackedSwimmer {
             }
             consumed=endpoint;pendingSweep={};
             const Vec before=b.body.position;
-            if(!tick(area,sample,sweep,terrain))return OceanClock::TickDecision::Reject;
+            std::array<bool,2> admitted{true,true};
+            if constexpr(requires{blocked.admitPalm(Vec{});}){
+                for(size_t i=0;i<2;++i)
+                    admitted[i]=blocked.admitPalm(area.world(before+sample[i]->offset));
+            }
+            // Filter active force only. Both real tracked palms remain in
+            // history and visual fitting, so terrain edits cannot fabricate
+            // a stroke or cause hand reacquisition on the next tick.
+            if(!tick(area,sample,sweep,terrain,admitted))return OceanClock::TickDecision::Reject;
             const Vec desired=b.body.position;
             b.body.position=area.local(clipSwimMotion(area.world(before),area.world(desired),b.body.velocity,blocked));
             if(length(b.body.position-desired)>1e-7)++contacts;
