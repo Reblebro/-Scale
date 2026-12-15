@@ -1,0 +1,27 @@
+name: Leviathan W06 exit tracked frame
+on:
+  push:
+    branches: [leviathan/w6-exit-tracked-frame]
+permissions:
+  contents: read
+jobs:
+  exit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 7854f1c73c382b5ad58d7813421a430094fd3293
+          path: foundry-reference
+          persist-credentials: false
+      - name: Materialize exact Foundry seat dependency
+        run: cp foundry-reference/src/leviathan-hull-seat.hpp src/
+      - name: Actual tracked frame after exit
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-exit-tracked-frame-test.cpp -o /tmp/w6-exit
+          /tmp/w6-exit
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-exit-tracked-frame-test.cpp -o /tmp/w6-exit-san
+          /tmp/w6-exit-san
