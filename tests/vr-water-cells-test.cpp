@@ -30,11 +30,11 @@ int main(){
     assert(world.decode(old)&&classifyWaterCells(world,wet,grid,{}).cells==flat.cells);
     for(int i=0;i<4;++i)assert(world.edit({-18,0,-18},-1,{}));
     const int block=(TerrainRadius+1)*GridSide+TerrainRadius+1;
-    assert(world.build(block,1,{}));
+    assert(world.build(block,1,{20,0,20}));
     auto built=classifyWaterCells(world,wet,grid,{});
     assert(built.valid&&built.count(K::Mixed)>flat.count(K::Mixed));
     const auto saved=world.encode();
-    assert(world.build(block,-1,{})&&world.decode(saved));
+    assert(world.build(block,-1,{20,0,20})&&world.decode(saved));
     assert(classifyWaterCells(world,wet,grid,{}).cells==built.cells);
     // An integer-cell patch shift must preserve geometry classification
     // for every shared cell (including construction and cut cells).
