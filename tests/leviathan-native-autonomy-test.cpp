@@ -31,6 +31,7 @@ static bool sameAnimal(const DynamicTail& a,const DynamicTail& b){
         sameQuat(a.tail.orientation,b.tail.orientation)&&a.phase==b.phase;
 }
 int main(){
+    std::cout<<std::unitbuf;
     std::cout<<std::setprecision(12)<<std::unitbuf;
     LabWorld world(true);WaterArea area(world);TrackedSwimmer scene;
     assert(scene.enableSharedTerrainWater(world,area,true));
