@@ -26,30 +26,10 @@ struct Replay {
     Replay(CanonicalReef s,CanonicalReefAutonomyState a,Vec g,Vec d,double r,unsigned hz):
         scene(std::move(s)),autonomy(std::move(a)),goal(g),direction(d),routeDistance(r),rate(hz){}
 };
-static Replay make(unsigned hz){
-    LabWorld world(true);auto created=CanonicalReef::create(world);
-    check(bool(created),"canonical reef creation");
-    auto scene=std::move(*created);
-    CanonicalReefRouteSensor sensor{world,scene.footprint,scene.worldOffset()};
-    const std::array<Vec,16> dirs{{
-        {0,0,-1},{.383,0,-.924},{.707,0,-.707},{.924,0,-.383},
-        {1,0,0},{.924,0,.383},{.707,0,.707},{.383,0,.924},
-        {0,0,1},{-.383,0,.924},{-.707,0,.707},{-.924,0,.383},
-        {-1,0,0},{-.924,0,-.383},{-.707,0,-.707},{-.383,0,-.924}}};
-    Vec chosen{};double best=0.;
-    for(Vec d:dirs){const auto q=sensor(scene.animal.center(),d,3.,.4);
-        if(q&&*q>best){best=*q;chosen=d;}}
-    check(best>.5&&length(chosen)>.5,"no conservative route in canonical pool");
-    faceDirection(scene.animal,chosen);
-    const double distance=std::min(1.,best*.5);
-    const Vec goal=scene.animal.center()+unit(chosen)*distance;
-    CanonicalReefAutonomyState state;state.memory=Memory{96.};
-    return Replay{std::move(scene),std::move(state),goal,unit(chosen),best,hz};
-}
 static Replay run(unsigned hz){
     LabWorld world(true);auto created=CanonicalReef::create(world);check(bool(created),"canonical reef creation");
     auto scene=std::move(*created);
-    CanonicalReefRouteSensor sensor{world,scene.footprint,scene.worldOffset()};
+    CanonicalReefRouteSensor sensor{world,scene.footprint,scene.water,scene.domain.excluded(),scene.worldOffset()};
     const std::array<Vec,16> dirs{{
         {0,0,-1},{.383,0,-.924},{.707,0,-.707},{.924,0,-.383},
         {1,0,0},{.924,0,.383},{.707,0,.707},{.383,0,.924},
@@ -59,7 +39,7 @@ static Replay run(unsigned hz){
     for(Vec d:dirs){const auto q=sensor(scene.animal.center(),d,3.,.4);if(q&&*q>best){best=*q;chosen=d;}}
     check(best>.5&&length(chosen)>.5,"no conservative route in canonical pool");
     faceDirection(scene.animal,chosen);
-    const double distance=std::min(1.,best*.5);
+    const double distance=std::min(.4,best*.5);
     const Vec goal=scene.animal.center()+unit(chosen)*distance;
     CanonicalReefAutonomyState state;state.memory=Memory{96.};
     const Vec initial=scene.animal.center();
@@ -88,7 +68,7 @@ static Replay run(unsigned hz){
     return Replay{std::move(scene),std::move(state),goal,unit(chosen),best,hz};
 }
 int main(){
-    const auto a=run(72),b=run(90),c=run(120);
+    auto a=run(72);auto b=run(90);auto c=run(120);
     check(a.scene.animal.torso.body.position==b.scene.animal.torso.body.position&&
           a.scene.animal.torso.body.position==c.scene.animal.torso.body.position&&
           a.scene.animal.tail.body.position==b.scene.animal.tail.body.position&&
@@ -109,9 +89,11 @@ int main(){
     const auto memory=a.autonomy.memory;
     const auto ticks=a.scene.clock.ticks();
     const auto saved=a.scene.water.velocity;
-    for(int i=0;i<4;++i)world.edit({0,0,-6},1,{18,0,18});
-    const auto reject=advanceCanonicalReefAutonomy(const_cast<CanonicalReef&>(a.scene),world,
-        const_cast<CanonicalReefAutonomyState&>(a.autonomy),a.goal,8333334ns,Reef,256,.05);
+    world.resources=100;
+    bool edited=false;for(int i=0;i<4;++i)edited=world.edit({0,0,-6},1,{18,0,18})||edited;
+    check(edited,"geometry invalidation fixture edit");
+    const auto reject=advanceCanonicalReefAutonomy(a.scene,world,a.autonomy,a.goal,
+        std::chrono::nanoseconds(8333334),Reef,256,.05);
     check(reject.rejected&&reject.stepped==0&&a.scene.clock.ticks()==ticks&&
           a.autonomy.memory.remainingJoules==memory.remainingJoules&&
           a.autonomy.memory.lastTick==memory.lastTick&&a.scene.water.velocity==saved,
