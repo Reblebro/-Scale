@@ -17,7 +17,7 @@ jobs:
       - name: Recover exact reviewed W10 sibling header without replacing cumulative files
         run: |
           mkdir -p /tmp/w10 /tmp/previous
-          git show 5b57d6be99e39d454043199d8a6b922a06fab70f:src/leviathan-solid-water.hpp > /tmp/w10/leviathan-solid-water.hpp
+          git show 3c29773c233cb0e331244088249f770c8effb2ba:src/leviathan-solid-water.hpp > /tmp/w10/leviathan-solid-water.hpp
           git show 667fa2ca5d34464a1056f0aa1320e3a57c3fe2f5:src/leviathan-masked-transport.hpp > /tmp/previous/leviathan-masked-transport.hpp
       - name: Native masked transport and coupled transaction
         run: |
