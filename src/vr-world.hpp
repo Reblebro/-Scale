@@ -19,10 +19,11 @@ struct LabWorld {
     int resources=0;
     bool structuresDirty=true,saveDirty=false;
     std::uint64_t saveGeneration=0;
-    LabWorld():terrain(GridSide*GridSide*6){
+    bool streamed=false;
+    explicit LabWorld(bool lazy=false):terrain(lazy?0:GridSide*GridSide*6),streamed(lazy){
         for(int z=0;z<GridStride;++z)for(int x=0;x<GridStride;++x)
             base[z*GridStride+x]=ground(x-TerrainRadius,z-TerrainRadius);
-        for(int z=0;z<GridSide;++z)for(int x=0;x<GridSide;++x)refresh(x,z,false);
+        if(!streamed)for(int z=0;z<GridSide;++z)for(int x=0;x<GridSide;++x)refresh(x,z,false);
     }
     static bool cellValid(int x,int z){return x>=0&&x<GridSide&&z>=0&&z<GridSide;}
     static bool interior(Vec p){return finite(p)&&std::abs(p.x)<TerrainRadius-1&&std::abs(p.z)<TerrainRadius-1;}
@@ -35,14 +36,21 @@ struct LabWorld {
         if(!interior(p))return {};
         return roof(int(std::floor(p.x))+TerrainRadius,int(std::floor(p.z))+TerrainRadius).height(p.x,p.z);
     }
-    void refresh(int x,int z,bool dirty=true){
-        if(!cellValid(x,z))return;
-        int i=z*GridSide+x,offset=i*6;auto r=roof(x,z);auto v=r.vertices();
+    std::array<TerrainVertex,6> cellMesh(int x,int z)const{
+        std::array<TerrainVertex,6> result{};
+        if(!cellValid(x,z))return result;
+        int offset=0;auto r=roof(x,z);auto v=r.vertices();
         float variation=.88f+.12f*float(natural::hash(x,z,LabSeed,19)&255)/255.f;
         for(auto f:TerrainRoof::faces){
             float light=float(std::clamp(.55+.45*dot(unit(cross(v[f[1]]-v[f[0]],v[f[2]]-v[f[0]])),unit({.4,1,.3})),.35,1.));
-            for(int j:f){auto p=v[j];terrain[offset++]={float(p.x),float(p.y),float(p.z),.18f*light*variation,.40f*light*variation,.16f*light*variation};}
+            for(int j:f){auto p=v[j];result[offset++]={float(p.x),float(p.y),float(p.z),.18f*light*variation,.40f*light*variation,.16f*light*variation};}
         }
+        return result;
+    }
+    void refresh(int x,int z,bool dirty=true){
+        if(!cellValid(x,z))return;
+        int i=z*GridSide+x;
+        if(!streamed){auto v=cellMesh(x,z);std::copy(v.begin(),v.end(),terrain.begin()+i*6);}
         if(dirty)dirtyCells.push_back(i);
     }
     bool edit(Vec p,int delta,Vec head){
@@ -106,7 +114,14 @@ struct LabWorld {
         std::optional<SurfaceHit> nearest;
         for(int z=z0;z<=z1;++z){
             const auto start=std::size_t((z*GridSide+x0)*6);
-            auto row=std::span<const TerrainVertex>(terrain).subspan(start,(x1-x0+1)*6);
+            // Reconstruct only intersected cells when no full CPU mesh exists.
+            // Stable row order preserves exact hit indices and tie behavior.
+            std::array<TerrainVertex,GridSide*6> scratch{};
+            std::span<const TerrainVertex> row;
+            if(streamed){
+                for(int x=x0;x<=x1;++x){auto v=cellMesh(x,z);std::copy(v.begin(),v.end(),scratch.begin()+(x-x0)*6);}
+                row=std::span<const TerrainVertex>(scratch).first((x1-x0+1)*6);
+            }else row=std::span<const TerrainVertex>(terrain).subspan(start,(x1-x0+1)*6);
             auto hit=selectTerrain(row,from,direction,reach);
             if(hit&&(!nearest||hit->distance<nearest->distance)){
                 hit->triangle+=start/3;nearest=hit;
@@ -121,19 +136,21 @@ struct LabWorld {
         if(obstruction&&obstruction->second<=hit->distance)return {};
         return hit;
     }
-    void rebuildStructures(){
-        structures.clear();
+    void appendStructures(std::vector<TerrainVertex>& out,int x0,int z0,int x1,int z1)const{
         constexpr int faces[6][4]={{0,3,2,1},{4,5,6,7},{0,1,5,4},{3,7,6,2},{0,4,7,3},{1,2,6,5}};
-        for(int i=0;i<int(blocks.size());++i)if(blocks[i]){
-            auto b=blockBox(i%GridSide,i/GridSide);
+        for(int z=z0;z<z1;++z)for(int x=x0;x<x1;++x)if(blocks[z*GridSide+x]){
+            int i=z*GridSide+x;auto b=blockBox(x,z);
             for(int k=0;k<blocks[i];++k){
                 auto l=b.lo,h=b.hi;l.y+=k*.65;h.y=l.y+.65;
                 std::array<Vec,8> v{{{l.x,l.y,l.z},{h.x,l.y,l.z},{h.x,l.y,h.z},{l.x,l.y,h.z},
                     {l.x,h.y,l.z},{h.x,h.y,l.z},{h.x,h.y,h.z},{l.x,h.y,h.z}}};
                 for(int f=0;f<6;++f){float shade=f==1?1.f:f<3?.7f:.85f;
-                    for(int j:{0,1,2,0,2,3}){auto p=v[faces[f][j]];structures.push_back({float(p.x),float(p.y),float(p.z),.55f*shade,.35f*shade,.18f*shade});}}
+                    for(int j:{0,1,2,0,2,3}){auto p=v[faces[f][j]];out.push_back({float(p.x),float(p.y),float(p.z),.55f*shade,.35f*shade,.18f*shade});}}
             }
         }
+    }
+    void rebuildStructures(){
+        structures.clear();appendStructures(structures,0,0,GridSide,GridSide);
         structuresDirty=false;
     }
     // Small value snapshot: no geometry, no XR state and no shared mutation.

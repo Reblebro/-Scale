@@ -15,6 +15,7 @@
 #include "vr-world.hpp"
 #include "vr-arena.hpp"
 #include "vr-terrain-upload.hpp"
+#include "vr-stream.hpp"
 #include "vr-save-worker.hpp"
 #include "vr-save-schedule.hpp"
 #include "vr-swapchain.hpp"
@@ -66,7 +67,7 @@ struct Lab {
     EGLConfig config{};std::array<Eye,2> eyes;
     scalevr::StereoImages stereoImages;
     unsigned consecutiveImageMisses{};
-    GLuint program{},vao{},vbo{},terrainVao{},terrainVbo{};GLsizei terrainCount{};GLint matrix{};
+    GLuint program{},vao{},vbo{};GLint matrix{},fogCenter{},fogRadius{},fogTint{};
     bool running=false,exit=false,focused=false;
     XrActionSet controls{XR_NULL_HANDLE};
     XrAction aim{XR_NULL_HANDLE},turn{XR_NULL_HANDLE},select{XR_NULL_HANDLE},teleportAction{XR_NULL_HANDLE},
@@ -76,8 +77,47 @@ struct Lab {
     std::array<XrSpace,2> handSpaces{};
     scalevr::TrackingRig rig;
     GLuint handVao{},handVbo{},selectionVao{},selectionVbo{};
-    scalevr::LabWorld world;
-    GLuint buildVao{},buildVbo{};GLsizei buildCount{};
+    scalevr::LabWorld world{true};
+    scalevr::StreamPlan stream;
+    struct Mesh {GLuint vao{},vbo{};GLsizei count{};};
+    struct Chunk {Mesh terrain,blocks;};
+    std::array<Chunk,scalevr::ChunkCount> chunks{};
+    Vec streamCenter{};
+    unsigned streamLoads{},streamEvictions{};
+    static void freeMesh(Mesh& m){if(m.vbo)glDeleteBuffers(1,&m.vbo);if(m.vao)glDeleteVertexArrays(1,&m.vao);m={};}
+    static void uploadMesh(Mesh& m,const std::vector<scalevr::TerrainVertex>& vertices){
+        if(vertices.empty()){freeMesh(m);return;}
+        if(!m.vao){
+            glGenVertexArrays(1,&m.vao);glGenBuffers(1,&m.vbo);
+            glBindVertexArray(m.vao);glBindBuffer(GL_ARRAY_BUFFER,m.vbo);
+            glEnableVertexAttribArray(0);glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),nullptr);
+            glEnableVertexAttribArray(1);glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),reinterpret_cast<void*>(3*sizeof(float)));
+        }else glBindBuffer(GL_ARRAY_BUFFER,m.vbo);
+        glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(scalevr::TerrainVertex),vertices.data(),GL_STATIC_DRAW);
+        m.count=GLsizei(vertices.size());
+    }
+    void loadChunk(int id){
+        uploadMesh(chunks[id].terrain,scalevr::chunkTerrain(world,id));
+        uploadMesh(chunks[id].blocks,scalevr::chunkStructures(world,id));++streamLoads;
+    }
+    void evictChunk(int id){freeMesh(chunks[id].terrain);freeMesh(chunks[id].blocks);++streamEvictions;}
+    void streamWorld(Vec head){
+        if(!scalevr::finite(head))return;
+        streamCenter=head;
+        stream.update(head,rig.scale,arenaMode,[this](int id){loadChunk(id);},[this](int id){evictChunk(id);});
+        uploadChanges();
+    }
+    void drawWorld(){
+        glUniform2f(fogCenter,float(streamCenter.x),float(streamCenter.z));
+        glUniform1f(fogRadius,float(stream.radius));
+        glUniform3f(fogTint,arenaMode?.085f:.035f,arenaMode?.040f:.055f,arenaMode?.12f:.075f);
+        for(int id=0;id<scalevr::ChunkCount;++id)if(stream.resident[id]&&scalevr::chunkDistance(id,streamCenter)<=stream.radius){
+            for(const auto* mesh:{&chunks[id].terrain,&chunks[id].blocks})if(mesh->count){
+                glBindVertexArray(mesh->vao);glDrawArrays(GL_TRIANGLES,0,mesh->count);
+            }
+        }
+        glUniform1f(fogRadius,0);
+    }
     bool arenaMode=true;
     scalevr::Arena arena;
     GLuint horizonVao{},horizonVbo{},arenaVao{},arenaVbo{};
@@ -121,23 +161,15 @@ struct Lab {
     }
     unsigned terrainDirtyEntries=0,terrainUploadCalls=0;
     void uploadChanges(){
-        if(!world.dirtyCells.empty()){
-            glBindBuffer(GL_ARRAY_BUFFER,terrainVbo);
-            constexpr size_t vertsPerCell=6;
-            terrainDirtyEntries+=static_cast<unsigned>(world.dirtyCells.size());
-            scalevr::forEachTerrainUpload(world.dirtyCells,world.terrain.size()/vertsPerCell,
-                [&](size_t first,size_t count){
-                    const size_t start=first*vertsPerCell;
-                    glBufferSubData(GL_ARRAY_BUFFER,start*sizeof(scalevr::TerrainVertex),
-                        count*vertsPerCell*sizeof(scalevr::TerrainVertex),world.terrain.data()+start);
-                    ++terrainUploadCalls;
-                });
-            world.dirtyCells.clear();
+        std::array<bool,scalevr::ChunkCount> dirty{};
+        terrainDirtyEntries+=static_cast<unsigned>(world.dirtyCells.size());
+        for(int id:world.dirtyCells)if(id>=0&&id<scalevr::GridSide*scalevr::GridSide)
+            dirty[scalevr::chunkForCell(id)]=true;
+        for(int id=0;id<scalevr::ChunkCount;++id)if(stream.resident[id]){
+            if(dirty[id]){uploadMesh(chunks[id].terrain,scalevr::chunkTerrain(world,id));++terrainUploadCalls;}
+            if(world.structuresDirty)uploadMesh(chunks[id].blocks,scalevr::chunkStructures(world,id));
         }
-        if(world.structuresDirty){
-            world.rebuildStructures();buildCount=GLsizei(world.structures.size());
-            glBindBuffer(GL_ARRAY_BUFFER,buildVbo);glBufferData(GL_ARRAY_BUFFER,world.structures.size()*sizeof(scalevr::TerrainVertex),world.structures.data(),GL_DYNAMIC_DRAW);
-        }
+        world.dirtyCells.clear();world.structuresDirty=false;
     }
     scalevr::QuestGpuTimer gpuTimer;
     scalevr::FrameTiming frameTiming;
@@ -154,6 +186,9 @@ struct Lab {
             frameTiming.imageWaits,cpu.meanMs(),cpu.peakMs,frameTiming.submitOverBudget,
             double(frameTiming.lastPeriodNs)/1e6,gpuTimer.supported()?"available":"unavailable",
             gpu.count,gpu.meanMs(),gpu.peakMs,terrainDirtyEntries,terrainUploadCalls);
+        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_STREAM resident=%u total=%d loads=%u evictions=%u radius=%.1f",
+            stream.count(),scalevr::ChunkCount,streamLoads,streamEvictions,stream.radius);
+        streamLoads=streamEvictions=0;
         terrainDirtyEntries=terrainUploadCalls=0;
         frameTiming={};
     }
@@ -170,10 +205,9 @@ struct Lab {
             for(auto& e:eyes){glDeleteFramebuffers(1,&e.fbo);glDeleteRenderbuffers(1,&e.depth);}
             glDeleteBuffers(1,&arenaVbo);glDeleteVertexArrays(1,&arenaVao);
             glDeleteBuffers(1,&horizonVbo);glDeleteVertexArrays(1,&horizonVao);
-            glDeleteBuffers(1,&buildVbo);glDeleteVertexArrays(1,&buildVao);
+            for(auto& chunk:chunks){freeMesh(chunk.terrain);freeMesh(chunk.blocks);}
             glDeleteBuffers(1,&selectionVbo);glDeleteVertexArrays(1,&selectionVao);
             glDeleteBuffers(1,&handVbo);glDeleteVertexArrays(1,&handVao);
-            glDeleteBuffers(1,&terrainVbo);glDeleteVertexArrays(1,&terrainVao);
             glDeleteBuffers(1,&vbo);glDeleteVertexArrays(1,&vao);glDeleteProgram(program);
         }
         for(auto& e:eyes)if(e.swap!=XR_NULL_HANDLE)xrDestroySwapchain(e.swap);
@@ -201,22 +235,13 @@ struct Lab {
         EGLint ca[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};context=eglCreateContext(display,config,EGL_NO_CONTEXT,ca);
         EGLint pa[]={EGL_WIDTH,16,EGL_HEIGHT,16,EGL_NONE};surface=eglCreatePbufferSurface(display,config,pa);
         require(context!=EGL_NO_CONTEXT&&surface!=EGL_NO_SURFACE&&eglMakeCurrent(display,surface,surface,context),"EGL context");
-        GLuint vs=shader(GL_VERTEX_SHADER,"#version 300 es\nlayout(location=0) in vec3 p; layout(location=1) in vec3 color; out vec3 tint; uniform mat4 m; void main(){tint=color;gl_Position=m*vec4(p,1.0);}");
-        GLuint fs=shader(GL_FRAGMENT_SHADER,"#version 300 es\nprecision mediump float; in vec3 tint; out vec4 c; void main(){c=vec4(tint,1.0);}");
+        GLuint vs=shader(GL_VERTEX_SHADER,"#version 300 es\nlayout(location=0) in vec3 p; layout(location=1) in vec3 color; out vec3 tint; out vec2 xz; uniform mat4 m; void main(){xz=p.xz;tint=color;gl_Position=m*vec4(p,1.0);}");
+        GLuint fs=shader(GL_FRAGMENT_SHADER,"#version 300 es\nprecision highp float; in vec3 tint; in vec2 xz; uniform vec2 fogCenter; uniform float fogRadius; uniform vec3 fogTint; out vec4 c; void main(){float f=fogRadius>0.0?smoothstep(fogRadius*0.72,fogRadius,length(xz-fogCenter)):0.0;c=vec4(mix(tint,fogTint,f),1.0);}");
         program=glCreateProgram();glAttachShader(program,vs);glAttachShader(program,fs);glLinkProgram(program);
         glDeleteShader(vs);glDeleteShader(fs);GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);require(ok,"shader link");matrix=glGetUniformLocation(program,"m");
-        // Generate once. Both eyes reuse the same uploaded vertex buffer.
-        terrainCount=GLsizei(world.terrain.size());
-        glGenVertexArrays(1,&terrainVao);glBindVertexArray(terrainVao);
-        glGenBuffers(1,&terrainVbo);glBindBuffer(GL_ARRAY_BUFFER,terrainVbo);
-        glBufferData(GL_ARRAY_BUFFER,world.terrain.size()*sizeof(scalevr::TerrainVertex),world.terrain.data(),GL_DYNAMIC_DRAW);
-        world.dirtyCells.clear();
-        glEnableVertexAttribArray(0);glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),nullptr);
-        glEnableVertexAttribArray(1);glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),reinterpret_cast<void*>(3*sizeof(float)));
-        glGenVertexArrays(1,&buildVao);glBindVertexArray(buildVao);glGenBuffers(1,&buildVbo);glBindBuffer(GL_ARRAY_BUFFER,buildVbo);
-        glEnableVertexAttribArray(0);glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),nullptr);
-        glEnableVertexAttribArray(1);glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(scalevr::TerrainVertex),reinterpret_cast<void*>(3*sizeof(float)));
-        uploadChanges();
+        fogCenter=glGetUniformLocation(program,"fogCenter");fogRadius=glGetUniformLocation(program,"fogRadius");fogTint=glGetUniformLocation(program,"fogTint");
+        // No full-world mesh: allocate resident chunks on the first valid stereo frame.
+        world.dirtyCells.clear();world.structuresDirty=false;
         auto meshBuffer=[](GLuint& vao,GLuint& vbo){
             glGenVertexArrays(1,&vao);glBindVertexArray(vao);
             glGenBuffers(1,&vbo);glBindBuffer(GL_ARRAY_BUFFER,vbo);
@@ -400,7 +425,7 @@ struct Lab {
         if(moved){out={};selected.reset();landingPreview.reset();__android_log_print(ANDROID_LOG_INFO,"ScaleQuest","Rig scale=%.3f",rig.scale);}
         if(changed){
             landingPreview.reset();
-            saveSchedule.edited(scalevr::SaveSchedule::Clock::now());uploadChanges();
+            saveSchedule.edited(scalevr::SaveSchedule::Clock::now());
             __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","World edit resources=%d",world.resources);
             vibrate(.25f);
         }
@@ -505,8 +530,7 @@ struct Lab {
         require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Eye framebuffer incomplete");
         glViewport(0,0,e.width,e.height);glEnable(GL_DEPTH_TEST);glClearColor(arenaMode?.085f:.035f,arenaMode?.040f:.055f,arenaMode?.12f:.075f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         glUseProgram(program);glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
-        glBindVertexArray(terrainVao);glDrawArrays(GL_TRIANGLES,0,terrainCount);
-        if(buildCount){glBindVertexArray(buildVao);glDrawArrays(GL_TRIANGLES,0,buildCount);}
+        drawWorld();
         if(arenaMode){
             glBindVertexArray(horizonVao);glDrawArrays(GL_TRIANGLES,0,horizonCount);
             glBindVertexArray(arenaVao);glDrawArrays(GL_TRIANGLES,0,arenaCount);
@@ -569,6 +593,7 @@ struct Lab {
                         constexpr auto tracked=XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
                         const auto controllers=updateControls(state.predictedDisplayTime,head,(vs.viewStateFlags&tracked)==tracked,
                             double(state.predictedDisplayPeriod)*1e-9);
+                        streamWorld(rig.toWorld({head,{}}).position);
                         uploadArena(controllers[1]);
                         const auto measured=gpuTimer.measure();
                         for(size_t i=0;i<2;++i)
