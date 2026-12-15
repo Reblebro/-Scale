@@ -7,6 +7,12 @@
 #include <source_location>
 using namespace scalevr;
 using namespace leviathan;
+static Vec cutMomentum(const LocalWater& w,const CutFaceGeometry& g){
+    Vec p{};for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)p[a]+=g.dualMass[a][i]*w.velocity[i][a];return p;
+}
+static double cutEnergy(const LocalWater& w,const CutFaceGeometry& g){
+    double e=0.;for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)e+=.5*g.dualMass[a][i]*w.velocity[i][a]*w.velocity[i][a];return e;
+}
 static void eq(double a,double b,double tol=1e-10,std::source_location where=std::source_location::current()){
     if(!(std::abs(a-b)<=tol)){
         std::cerr<<"EQ_FAIL line="<<where.line()<<" actual="<<a<<" expected="<<b<<" tol="<<tol<<std::endl;
@@ -50,6 +56,20 @@ static void flatAnalytic(){
     const auto inverse=g.inverseMass(*sample);assert(inverse);
     eq(inverse->y,sample->inverseMass.y);
     assert(inverse->x>sample->inverseMass.x&&inverse->z>sample->inverseMass.z);
+    // Exercise W10's actual point-impulse kernel with W02's cut dual masses.
+    // Momentum and kinetic work are measured using the same face masses.
+    LocalWater exchanged=water;
+    RigidSwimBody body;body.body.position={0,-.5,-.5};
+    const Vec momentumBefore=body.body.momentum()+cutMomentum(exchanged,g);
+    const double energyBefore=body.energy()+cutEnergy(exchanged,g);
+    const auto exchange=FaceCoupling::point(body,exchanged,{},Vec{1,0,0},.05,.1,FaceMask{},g);
+    assert(exchange.accepted&&exchange.work>0.&&exchange.energyResidual<1e-10);
+    const Vec momentumAfter=body.body.momentum()+cutMomentum(exchanged,g);
+    const double energyAfter=body.energy()+cutEnergy(exchanged,g);
+    assert(length(momentumAfter-momentumBefore)<1e-10);
+    eq(energyAfter-energyBefore,exchange.work-exchange.dissipated,1e-10);
+    auto stale=exchanged;stale.origin.x+=.01;
+    assert(!FaceCoupling::sample(stale,Vec{0,-.5,-.5},FaceMask{},g));
     for(int a=0;a<3;++a){
         double expected=0.;
         for(int k=0;k<8;++k){
