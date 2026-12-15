@@ -57,7 +57,8 @@ Do not roll back a previously accepted tick just because a later tick in the sam
 
 The native frame path fails closed on missing tracking, non-positive time, or an excessive frame gap.
 
-- A tracking interruption clears previous hand samples and pending sweep.
+- A tracking or focus interruption clears previous hand samples and pending sweep.
+- Focus loss accounts the full interval since the last valid frame in the discarded-time ledger before suspending the swimmer.
 - A frame gap over 50 ms is discarded rather than converted into catch-up swimming.
 - The body is stopped deliberately when tracking is suspended.
 - Reappearing hands establish a fresh baseline. Their displacement from before the interruption must never be replayed as a stroke.
@@ -103,6 +104,6 @@ The native clock witness exercises the real `TrackedSwimmer::frame` path and ver
 - 120 accepted physics ticks at 72, 90, and 120 presentation Hz, with accepted state equivalent within a `1e-7` numeric tolerance for nanosecond timestamp quantization;
 - a three-tick frame in which the first tick commits and the next rejects, preserving the accepted prefix while discarding the rejected tick and remaining due tick;
 - a valid recovery frame that matches a clean reference with the same discarded-time history;
-- a 60 ms tracking gap that discards elapsed time and prevents stale palm motion from being replayed.
+- a 60 ms tracking gap and a 60 ms focus-loss interval that both account seven whole ticks plus 200,000,000 fractional units as discarded, clear stale palm motion, and match a clean reacquisition reference.
 
 These are deterministic host checks. They are not a claim of physical Quest headset validation or of live cut-cell pressure/transport integration.
