@@ -10,6 +10,12 @@
 namespace scalevr {
 inline constexpr int GridSide=2*TerrainRadius, GridStride=GridSide+1;
 inline constexpr int MaxEdit=8, MaxStack=4, BlockCost=4;
+inline constexpr int WorldPageSide=8, WorldPagesPerSide=GridSide/WorldPageSide;
+static_assert(GridSide%WorldPageSide==0);
+inline constexpr int WorldPageCount=WorldPagesPerSide*WorldPagesPerSide;
+inline constexpr int worldPageForCell(int id){
+    return (id/GridSide/WorldPageSide)*WorldPagesPerSide+(id%GridSide/WorldPageSide);
+}
 struct LabWorld {
     std::array<double,GridStride*GridStride> base{};
     std::array<int,GridStride*GridStride> edits{};
@@ -19,6 +25,10 @@ struct LabWorld {
     int resources=0;
     bool structuresDirty=true,saveDirty=false;
     std::uint64_t saveGeneration=0;
+    // Runtime-only invalidation, separate from durable save sequence.
+    // A seam edit touches both owning pages through refresh().
+    std::array<std::uint64_t,WorldPageCount> pageGeneration{};
+    std::uint64_t loadGeneration=0;
     bool streamed=false;
     explicit LabWorld(bool lazy=false):terrain(lazy?0:GridSide*GridSide*6),streamed(lazy){
         for(int z=0;z<GridStride;++z)for(int x=0;x<GridStride;++x)
@@ -53,7 +63,7 @@ struct LabWorld {
         if(!cellValid(x,z))return;
         int i=z*GridSide+x;
         if(!streamed){auto v=cellMesh(x,z);std::copy(v.begin(),v.end(),terrain.begin()+i*6);}
-        if(dirty)dirtyCells.push_back(i);
+        if(dirty){dirtyCells.push_back(i);++pageGeneration[worldPageForCell(i)];}
     }
     bool edit(Vec p,int delta,Vec head){
         if(!interior(p)||!finite(head)||(delta!=1&&delta!=-1))return false;
@@ -90,7 +100,7 @@ struct LabWorld {
         if(std::hypot(x-TerrainRadius+.5-head.x,z-TerrainRadius+.5-head.z)<2.5)return false;
         auto r=roof(x,z);
         if(r.high()-r.low()>.5||blocks[i]+delta<0||blocks[i]+delta>MaxStack||resources-BlockCost*delta<0)return false;
-        blocks[i]+=delta;resources-=BlockCost*delta;dirtyBlocks.push_back(i);structuresDirty=saveDirty=true;++saveGeneration;return true;
+        blocks[i]+=delta;resources-=BlockCost*delta;dirtyBlocks.push_back(i);++pageGeneration[worldPageForCell(i)];structuresDirty=saveDirty=true;++saveGeneration;return true;
     }
     bool landing(Vec p)const{
         if(!interior(p))return false;
@@ -208,9 +218,14 @@ struct LabWorld {
             std::array<double,4> heights{at(x,z),at(x+1,z),at(x,z+1),at(x+1,z+1)};
             if(*std::max_element(heights.begin(),heights.end())-*std::min_element(heights.begin(),heights.end())>.5)return false;
         }
-        edits=e;blocks=b;resources=inventory;
-        for(int z=0;z<GridSide;++z)for(int x=0;x<GridSide;++x)refresh(x,z);
-        structuresDirty=true;dirtyBlocks.clear();saveDirty=false;return true;
+        edits=e;blocks=b;resources=inventory;++loadGeneration;
+        // Invalidate old snapshots even if a reload restores identical bytes.
+        // Existing resident structure buffers also need their new occupancy.
+        dirtyCells.clear();dirtyBlocks.clear();
+        for(int z=0;z<GridSide;++z)for(int x=0;x<GridSide;++x){
+            refresh(x,z);dirtyBlocks.push_back(z*GridSide+x);
+        }
+        structuresDirty=true;saveDirty=false;return true;
     }
     bool load(const std::filesystem::path& file){
         std::error_code ec;auto size=std::filesystem::file_size(file,ec);

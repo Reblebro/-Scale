@@ -57,5 +57,30 @@ int main(){
     assert(afterBlock.blocks.size()==36&&afterBlock.blocks.size()==expectedBlocks.size());
     assert(std::memcmp(afterBlock.blocks.data(),expectedBlocks.data(),expectedBlocks.size()*sizeof(TerrainVertex))==0);
     assert(std::memcmp(afterBlock.terrain.data(),expectedTerrain.data(),expectedTerrain.size()*sizeof(TerrainVertex))==0);
+    // An edit followed by its inverse restores the same bytes but not the
+    // same authoritative lifetime. A same-content reload also invalidates.
+    LabWorld epochs(true);StreamPlan render;std::array<bool,ChunkCount> demand{};
+    const int editId=chunkForCell((TerrainRadius+8)*GridSide+TerrainRadius+8);
+    demand[editId]=true;render.observeDemand(demand);
+    const Vec editPoint{9,0,9};
+    while(!worker.request(editId,epochs,render.requestEpoch[editId]))std::this_thread::yield();
+    assert(epochs.edit(editPoint,-1,head)&&epochs.edit(editPoint,1,head));
+    auto aba=wait(worker);
+    assert(aba.source==ChunkPage::capture(epochs,editId)&&!aba.currentDemand(epochs,render));
+    while(!worker.request(editId,epochs,render.requestEpoch[editId]))std::this_thread::yield();
+    const auto saved=epochs.encode();assert(epochs.decode(saved));
+    auto reloaded=wait(worker);
+    assert(reloaded.source==ChunkPage::capture(epochs,editId)&&!reloaded.currentDemand(epochs,render));
+    assert(epochs.dirtyBlocks.size()==epochs.blocks.size());
+    while(!worker.request(editId,epochs,render.requestEpoch[editId]))std::this_thread::yield();
+    demand[editId]=false;render.observeDemand(demand);
+    demand[editId]=true;render.observeDemand(demand);
+    auto cancelled=wait(worker);
+    assert(cancelled.matchesWorld(epochs)&&!cancelled.currentDemand(epochs,render));
+    while(!worker.request(editId,epochs,render.requestEpoch[editId]))std::this_thread::yield();
+    auto renewed=wait(worker);assert(renewed.currentDemand(epochs,render));
+    render.invalidateRender(editId);assert(!renewed.currentDemand(epochs,render));
+    assert(epochs.encode()==saved&&epochs.valid());
+    std::cout<<"PASS page edit/undo ABA, same-state reload, render cancellation and eviction epochs\n";
     std::cout<<"PASS one-page jobs, shared border invalidation, unrelated edit isolation, byte-exact mesh and block snapshots\n";
 }

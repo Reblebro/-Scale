@@ -2,14 +2,14 @@
 #include "vr-world.hpp"
 
 namespace scalevr {
-constexpr int ChunkSide=8, ChunksPerSide=GridSide/ChunkSide, ChunkCount=ChunksPerSide*ChunksPerSide;
+constexpr int ChunkSide=WorldPageSide, ChunksPerSide=WorldPagesPerSide, ChunkCount=WorldPageCount;
 static_assert(GridSide%ChunkSide==0);
 struct ChunkBounds{int x0,z0,x1,z1;};
 inline ChunkBounds chunkBounds(int id){
     int x=(id%ChunksPerSide)*ChunkSide,z=(id/ChunksPerSide)*ChunkSide;
     return {x,z,x+ChunkSide,z+ChunkSide};
 }
-inline int chunkForCell(int id){return (id/GridSide/ChunkSide)*ChunksPerSide+(id%GridSide/ChunkSide);}
+inline int chunkForCell(int id){return worldPageForCell(id);}
 inline double chunkDistance(int id,Vec head){
     auto b=chunkBounds(id);
     double dx=std::max({double(b.x0-TerrainRadius)-head.x,head.x-double(b.x1-TerrainRadius),0.});
@@ -20,7 +20,15 @@ inline double streamRadius(double scale,bool arena){
     return std::clamp(std::max(arena?24.:16.,12*scale+4),16.,56.);
 }
 struct StreamPlan {
-    std::array<bool,ChunkCount> resident{};
+    std::array<bool,ChunkCount> resident{},demand{};
+    std::array<std::uint64_t,ChunkCount> requestEpoch{};
+    // A render request has its own lifetime, unrelated to physical occupancy.
+    void observeDemand(const std::array<bool,ChunkCount>& wanted){
+        for(int id=0;id<ChunkCount;++id)if(demand[id]!=wanted[id]){
+            demand[id]=wanted[id];++requestEpoch[id];
+        }
+    }
+    void invalidateRender(int id){++requestEpoch[id];}
     double radius=16;
     // Keep a warm ring beyond the loaded radius; never unload solely on head turn.
     template<class Load,class Evict>

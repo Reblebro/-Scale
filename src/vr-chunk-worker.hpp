@@ -29,16 +29,23 @@ struct ChunkPage {
 };
 struct ChunkResult {
     int id=-1;
+    std::uint64_t pageGeneration{},requestEpoch{};
     ChunkPage source;
     std::vector<TerrainVertex> terrain,blocks;
     bool valid()const{return id>=0&&id<ChunkCount&&terrain.size()==ChunkSide*ChunkSide*6;}
-    bool matchesWorld(const LabWorld& world)const{return valid()&&source==ChunkPage::capture(world,id);}
+    bool matchesWorld(const LabWorld& world)const{
+        return valid()&&pageGeneration==world.pageGeneration[id]&&source==ChunkPage::capture(world,id);
+    }
+    bool currentDemand(const LabWorld& world,const StreamPlan& plan)const{
+        return valid()&&plan.demand[id]&&!plan.resident[id]&&
+            requestEpoch==plan.requestEpoch[id]&&matchesWorld(world);
+    }
     bool current(const LabWorld& world,const StreamPlan& plan,Vec head)const{
         return valid()&&!plan.resident[id]&&chunkDistance(id,head)<=plan.radius&&matchesWorld(world);
     }
 };
 class ChunkWorker {
-    struct Job{int id;ChunkPage source;};
+    struct Job{int id;ChunkPage source;std::uint64_t pageGeneration,requestEpoch;};
     std::mutex mutex;
     std::condition_variable signal;
     bool stopping=false,busy=false;
@@ -53,6 +60,7 @@ class ChunkWorker {
             auto job=*pending;pending.reset();
             lock.unlock();
             ChunkResult result;result.id=job.id;result.source=job.source;
+            result.pageGeneration=job.pageGeneration;result.requestEpoch=job.requestEpoch;
             try{
                 const auto bounds=chunkBounds(job.id);
                 result.terrain.reserve(ChunkSide*ChunkSide*6);
@@ -75,11 +83,11 @@ public:
         {std::lock_guard lock(mutex);stopping=true;}
         signal.notify_one();worker.join();
     }
-    bool request(int id,const LabWorld& world){
+    bool request(int id,const LabWorld& world,std::uint64_t requestEpoch=0){
         if(id<0||id>=ChunkCount||!world.streamed||!world.terrain.empty()||!world.structures.empty())return false;
         std::unique_lock lock(mutex,std::try_to_lock);
         if(!lock||busy||completed)return false;
-        pending=Job{id,ChunkPage::capture(world,id)};
+        pending=Job{id,ChunkPage::capture(world,id),world.pageGeneration[id],requestEpoch};
         busy=true;signal.notify_one();return true;
     }
     std::optional<ChunkResult> poll(){
