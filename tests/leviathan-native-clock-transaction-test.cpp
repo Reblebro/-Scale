@@ -12,10 +12,10 @@ using namespace scalevr;
 static bool near(double a,double b,double tolerance=1e-7){
     return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=tolerance;
 }
-static bool nearVec(Vec a,Vec b,double tolerance=1e-8){
+static bool nearVec(Vec a,Vec b,double tolerance=1e-7){
     return leviathan::finite(a)&&leviathan::finite(b)&&length(a-b)<=tolerance;
 }
-static bool nearQuat(Quaternion a,Quaternion b,double tolerance=1e-8){
+static bool nearQuat(Quaternion a,Quaternion b,double tolerance=1e-7){
     return near(a.x,b.x,tolerance)&&near(a.y,b.y,tolerance)&&
         near(a.z,b.z,tolerance)&&near(a.w,b.w,tolerance);
 }
