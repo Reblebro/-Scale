@@ -79,9 +79,7 @@ These are host measurements, not Quest 2 device benchmarks.
 ## Explicit limitations
 
 - One ReefFish actor only; no entity registry, multi-creature scheduling, or handoff.
-- One ReefFish actor only; no entity registry, multi-creature scheduling, or handoff.
 - The DynamicTail hinge now turns in both directions for clear lateral waypoints. Full obstacle-avoidance course acceptance, moving-terrain remap, and multi-entity interactions remain unverified.
-- No moving-terrain remap.
 - The human tracking frame still gates shared scene ticks; loss clears the human hand samples and does not synthesize a stroke.
 - No physical Quest 2 runtime test or on-device thermal/frame-time profile has been performed.
 - This PR is dependent on W07 #199 and Dipper's QuestLab12 #197. It is a draft engineering increment, not a stable-release or merge authorization.
