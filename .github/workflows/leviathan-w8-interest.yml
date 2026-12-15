@@ -1,0 +1,35 @@
+name: Leviathan W08 articulated water interest
+on:
+  push:
+    branches: [leviathan/w8-articulated-interest]
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact W02 and W07 dependencies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/src/leviathan-water-interest.hpp?ref=9e65b15e8a20311c74854abc58adcc4b5280281a" --jq .content | base64 -d > src/leviathan-water-interest.hpp
+          gh api "repos/$GITHUB_REPOSITORY/contents/src/leviathan-face-handoff.hpp?ref=71244ac8ea3ed6751d0c1bdb9f95cccdc6b76a48" --jq .content | base64 -d > src/leviathan-face-handoff.hpp
+      - name: Native geometry and face relocation
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-animal-interest-test.cpp -o /tmp/interest
+          /usr/bin/time -v /tmp/interest 2>&1 | tee interest.txt
+      - name: Sanitizers
+        run: |
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-animal-interest-test.cpp -o /tmp/san
+          /tmp/san
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: animal-interest
+          path: interest.txt
