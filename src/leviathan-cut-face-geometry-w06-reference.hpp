@@ -163,6 +163,7 @@ inline CutFaceGeometry measureCutFaceGeometry(const scalevr::LabWorld& world,
         }
     out.valid=true;
     return out;
+}
 template<class Rigid,class MassModel>
 FaceImpulseReport facePointImpulseWithMassW06Reference(
     Rigid& body,LocalWater& water,const FaceMask& solid,Vec offset,Vec direction,
