@@ -1,4 +1,6 @@
 #include "../src/leviathan-piloted-sub.hpp"
+#include "../src/leviathan-flow.hpp"
+#include <chrono>
 #include <cassert>
 #include <iostream>
 #include <limits>
@@ -28,6 +30,42 @@ static double wake(bool moving){
         speed=std::max(speed,length(sub.rigid.body.velocity));
     }
     return speed;
+}
+// P3 reference: use the existing Lab10 pressure/transport/diffusion step,
+// not a private grid or a scripted impulse. The field is periodic.
+static double projectedWake(bool moving){
+    LocalWater water(3.,{-18,-30,-18});
+    WaterFlow flow;
+    Swimmer giant(Leviathan,{0,-12,0});
+    PilotedSub sub;
+    sub.rigid.body.position={2.,-13.25,9.};
+    double speed=0.;
+    for(int i=0;i<90;++i){
+        giant.step(water,{moving?1.:0.,0.},Step);
+        PilotReport r;
+        assert(sub.step(water,{},r)&&r.positiveWork==0.);
+        assert(flow.step(water,Step));
+        speed=std::max(speed,length(sub.rigid.body.velocity));
+    }
+    return speed;
+}
+static double crossCurrent(bool pilot,double& work){
+    LocalWater water;
+    for(auto& v:water.velocity)v={.5,0,0};
+    WaterFlow flow;
+    PilotedSub sub;
+    work=0.;
+    for(int i=0;i<120;++i){
+        PilotCommand c;
+        // Fixed effort chosen from initial quadratic drag estimate:
+        // 328 N cross-current drag vs 4500 N total lateral motor rating.
+        c.sway=pilot?-.07:0.;
+        PilotReport r;
+        assert(sub.step(water,c,r));
+        assert(flow.step(water,Step));
+        work+=r.positiveWork;
+    }
+    return sub.rigid.body.position.x;
 }
 int main(){
     LocalWater water;
@@ -100,4 +138,17 @@ int main(){
     std::cout<<"PASS six-axis analytic motor force/torque, neutral drift, reverse, work cap, passive drag, righting, invalid inputs and unpowered wake\n";
     std::cout<<"point exchange residual: linear N*s="<<maxP<<" angular N*m*s="<<maxL<<" work J="<<maxWorkError<<"\n";
     std::cout<<"wake speed m/s source-off="<<quiet<<" source-on="<<active<<"\n";
+    const auto start=std::chrono::steady_clock::now();
+    const auto projectedQuiet=projectedWake(false),projectedActive=projectedWake(true);
+    assert(projectedActive>projectedQuiet+1e-8);
+    double passiveWork,pilotWork;
+    const auto passiveX=crossCurrent(false,passiveWork),pilotX=crossCurrent(true,pilotWork);
+    assert(passiveWork==0.&&pilotWork>0.);
+    assert(passiveX>0.&&std::abs(pilotX)<passiveX);
+    const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    std::cout<<"PASS existing periodic solver wake and pilot counter-current response\n";
+    std::cout<<"projected wake m/s source-off="<<projectedQuiet<<" source-on="<<projectedActive<<"\n";
+    std::cout<<"cross-current drift m passive="<<passiveX<<" piloted="<<pilotX<<" positive work J="<<pilotWork<<"\n";
+    std::cout<<"420 coupled ticks total host ms="<<ms<<"\n";
+
 }
