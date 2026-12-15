@@ -6,13 +6,13 @@
 using namespace leviathan;
 using namespace scalevr;
 static Vec cutMomentum(const RigidSwimBody& body,const LocalWater& water,const CutFaceGeometry& g){
-    Vec p=body.body.mass*body.body.velocity;
+    Vec p=body.body.velocity*body.body.mass;
     for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)
         p[a]+=g.dualMass[a][i]*water.velocity[i][a];
     return p;
 }
 static Vec cutAngularMomentum(const RigidSwimBody& body,const LocalWater& water,const CutFaceGeometry& g){
-    Vec L=body.angularMomentum+cross(body.body.position,body.body.mass*body.body.velocity);
+    Vec L=body.angularMomentum+cross(body.body.position,body.body.velocity*body.body.mass);
     const double h=water.cellSize;
     for(int z=0;z<LocalWater::Side;++z)for(int y=0;y<LocalWater::Side;++y)
         for(int x=0;x<LocalWater::Side;++x){
