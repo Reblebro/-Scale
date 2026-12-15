@@ -1,0 +1,20 @@
+name: Leviathan W05 clipped finite impact
+on:
+  push:
+    branches: [leviathan/w5-rotated-feature]
+permissions:
+  contents: read
+concurrency:
+  group: leviathan-w5-rotated-feature
+  cancel-in-progress: true
+jobs:
+  feature:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-clipped-impact-test.cpp -o /tmp/w5-feature && /tmp/w5-feature
+      - run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-clipped-impact-test.cpp -o /tmp/w5-feature-san && /tmp/w5-feature-san
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-finite-face-test.cpp -o /tmp/w5-face && /tmp/w5-face
