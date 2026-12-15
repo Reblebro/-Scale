@@ -32,7 +32,10 @@ static State replay(int hz,double salinity,bool powered,double cn,double initial
             auto h=s.hull;auto w=s.water;MeshHullLoadReport r;
             const Vec p0=s.p();const double e0=s.e();
             PilotCommand command;command.surge=powered?.35:0.;
-            if(!applyMeshHullLoads(h,w,command,profile,r,dt))return OceanClock::TickDecision::Reject;
+            if(!applyMeshHullLoads(h,w,command,profile,r,dt)){
+                std::cerr<<"rejected stage "<<r.rejectedStage<<" tick "<<s.clock.ticks()<<" hz "<<hz<<" salt "<<salinity<<" powered "<<powered<<" cn "<<cn<<" speed "<<initialSpeed<<"\n";
+                return OceanClock::TickDecision::Reject;
+            }
             const Vec p1=h.rigid.body.momentum()+w.momentum();
             s.maxP=std::max(s.maxP,length(p1-p0-r.externalImpulse));
             assert(length(r.externalImpulse)<1e-8&&length(r.externalAngularImpulse)<1e-8);
