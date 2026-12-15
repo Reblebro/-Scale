@@ -1,0 +1,35 @@
+name: Leviathan W5 rigid contact reference
+on:
+  push:
+    branches: [leviathan/w5-rigid-impulse]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Analytic and seeded impulse regressions
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-contact-impulse-test.cpp -o /tmp/w5-impulse && /tmp/w5-impulse
+      - name: Address and undefined behavior sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-contact-impulse-test.cpp -o /tmp/w5-impulse-san && /tmp/w5-impulse-san
+      - name: Existing 3D body dynamics
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-swim3d-test.cpp -o /tmp/w5-swim && /tmp/w5-swim
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /EHsc /O2 /W4 tests\leviathan-contact-impulse-test.cpp /Fe:w5-impulse.exe
+          if errorlevel 1 exit /b 1
+          w5-impulse.exe
