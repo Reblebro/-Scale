@@ -395,23 +395,23 @@ inline WetMeasure measureWetBox(const LabWorld& world,const WetFootprint& wet,co
         }
         if(n){
             const double area=overlap(a,b,block.lo.x,block.hi.x)*overlap(c,d,block.lo.z,block.hi.z);
-            if(ownsFreeSurface&&area>0.&&waterlineOccludesBlock(wet.surface,box.lo.y,box.hi.y)){
-                const auto blocked=roofSurface(roof,std::max(a,box.lo.x),std::min(b,box.hi.x),
-                    std::max(c,box.lo.z),std::min(d,box.hi.z),wet.surface);
+            if(ownsFreeSurface&&area>0.&&waterlineOccludesBlock(wet.surface,block.lo.y,block.hi.y)){
+                const auto blocked=roofSurface(roof,std::max(a,block.lo.x),std::min(b,block.hi.x),
+                    std::max(c,block.lo.z),std::min(d,block.hi.z),wet.surface);
                 out.freeSurfaceArea-=blocked.area;
                 freeSurfaceXMoment-=blocked.xMoment;
                 freeSurfaceZMoment-=blocked.zMoment;
             }
             if(includeFaces)for(int side=0;side<2;++side){
                 const double y=side?cell.hi.y:cell.lo.y;
-                if(y<=wet.surface&&within(y,box.lo.y,box.hi.y)&&area>0){
+                if(y<=wet.surface&&within(y,block.lo.y,block.hi.y)&&area>0){
                     if(includeFaceMoments){
-                        const auto blocked=roofSurface(roof,std::max(a,box.lo.x),std::min(b,box.hi.x),
-                            std::max(c,box.lo.z),std::min(d,box.hi.z),y);
+                        const auto blocked=roofSurface(roof,std::max(a,block.lo.x),std::min(b,block.hi.x),
+                            std::max(c,block.lo.z),std::min(d,block.hi.z),y);
                         out.face[2+side]-=blocked.area;
                         out.faceMoment[2+side]+=Vec{blocked.xMoment,y*blocked.area,blocked.zMoment}*(-1.);
-                    }else out.face[2+side]-=roofArea(roof,std::max(a,box.lo.x),std::min(b,box.hi.x),
-                        std::max(c,box.lo.z),std::min(d,box.hi.z),y);
+                    }else out.face[2+side]-=roofArea(roof,std::max(a,block.lo.x),std::min(b,block.hi.x),
+                        std::max(c,block.lo.z),std::min(d,block.hi.z),y);
                 }
             }
         }
