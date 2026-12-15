@@ -1,0 +1,49 @@
+name: Nexus Lab11 gameplay convergence
+on:
+  push:
+    branches: [physics/nexus-lab11-gameplay-convergence]
+permissions:
+  contents: read
+jobs:
+  gameplay:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Combined gameplay transaction and existing owner witnesses
+        run: |
+          set -euo pipefail
+          for t in leviathan-gameplay-convergence-test leviathan-canonical-hull-test leviathan-terrain-scene-guard-test leviathan-living-water-passenger-test leviathan-living-water-test leviathan-living-water-contact-test leviathan-sentinel-contact-ledger; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t
+            /tmp/$t
+          done
+      - name: Sanitizers
+        run: |
+          set -euo pipefail
+          for t in leviathan-gameplay-convergence-test leviathan-canonical-hull-test leviathan-terrain-scene-guard-test leviathan-living-water-passenger-test; do
+            c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/$t.cpp -o /tmp/$t-san
+            /tmp/$t-san
+          done
+  interactive:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and exercise actual interactive passenger prototype
+        run: |
+          g++ -std=c++20 -O2 -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Wall -Wextra -Werror tools/leviathan-interactive-lab.cpp -o Scale-Leviathan-Lab11.exe
+          python tests/leviathan-interactive-lab-test.py ./Scale-Leviathan-Lab11.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Scale-Leviathan-Lab11-gameplay-${{ matrix.os }}
+          path: Scale-Leviathan-Lab11.exe
+          if-no-files-found: error
