@@ -190,24 +190,28 @@ int main(){
     // centroids. A linear field in the sampled normal coordinate must reproduce
     // exactly after world-to-local offset conversion.
     unsigned sampledAxes=0;
+    double affineSamplerMaxError=0.;
+    constexpr Vec affineGradient{.125,-.0625,.03125};
+    constexpr double affineIntercept=.375;
     for(int axis=0;axis<3;++axis){
         const auto target=findTarget(geometry,water,axis,false);
         assert(target);
-        constexpr double slope=.125,intercept=.375;
         for(int face=0;face<LocalWater::Count;++face){
             water.velocity[face][axis]=0.;
             if(!geometry.faceOpen(axis,face))continue;
             const int x=face%LocalWater::Side;
             const int y=face/LocalWater::Side%LocalWater::Side;
             const int z=face/(LocalWater::Side*LocalWater::Side);
-            const int p[3]={x,y,z};
-            const double faceCoordinate=water.origin[axis]+(p[axis]+1.)*water.cellSize;
-            water.velocity[face][axis]=slope*faceCoordinate+intercept;
+            Vec dofPoint=water.origin+Vec{x+.5,y+.5,z+.5}*water.cellSize;
+            dofPoint[axis]+=.5*water.cellSize;
+            water.velocity[face][axis]=affineIntercept+dot(affineGradient,dofPoint);
         }
         const auto sampled=sampler(target->component,axis,target->side,target->face);
         assert(sampled);
-        near(*sampled,slope*target->localPoint[axis]+intercept,2e-12,
-             "generated-world MAC linear interpolation");
+        const double expected=affineIntercept+dot(affineGradient,target->localPoint);
+        const double error=std::abs(*sampled-expected);
+        affineSamplerMaxError=std::max(affineSamplerMaxError,error);
+        near(*sampled,expected,2e-12,"generated-world MAC 3D affine interpolation");
         ++sampledAxes;
         for(auto& velocity:water.velocity)velocity[axis]=0.;
     }
@@ -356,38 +360,60 @@ int main(){
     int pointVortexFailure=-1;
     double flatVortexDivergence=0.,flatVortexCourant=0.,flatPrimalDivergence=0.;
     double pointVortexDivergence=0.,pointVortexCourant=0.;
-    bool pointVortexRollback=false;
+    bool pointVortexRollback=false,pointVortexAccepted=false;
     int flatActiveDofs=0,flatInternalEdges=0;
     {
         LabWorld flatWorld(true);flatWorld.base.fill(-100.);flatWorld.resources=1000000;
-        const WetFootprint flatWet{-4,4,-10,-2,100.};
+        const WetFootprint flatWet{-5,5,-11,-1,100.};
         LocalWater flatWater(.75,{-4.5,-5.25,-10.5});
         const Vec flatOffset{.25,100.,-.25};
         const auto flatGeometry=measureCutFaceGeometry(flatWorld,flatWet,flatWater,flatOffset);
         assert(flatGeometry.valid&&flatGeometry.matches(flatWorld,flatWet,flatWater,flatOffset));
         MacDualBoundarySampler<CutFaceGeometry> flatSampler{flatWater,flatGeometry};
         const double fullVolume=flatWater.cellSize*flatWater.cellSize*flatWater.cellSize;
-        for(int z=2;z<LocalWater::Side-2&&!flatVortexCandidate;++z)
-            for(int y=2;y<LocalWater::Side-2&&!flatVortexCandidate;++y)
-                for(int x=2;x<LocalWater::Side-2&&!flatVortexCandidate;++x){
-                    const int a=LocalWater::index(x-1,y-1,z);
-                    const int b=LocalWater::index(x,y-1,z);
-                    const int d=LocalWater::index(x-1,y,z);
-                    if(!flatGeometry.faceOpen(0,a)||!flatGeometry.faceOpen(0,d)||
-                       !flatGeometry.faceOpen(1,a)||!flatGeometry.faceOpen(1,b))continue;
-                    const bool full=flatGeometry.dualVolume[0][a]>=fullVolume*(1.-1e-9)&&
-                        flatGeometry.dualVolume[0][d]>=fullVolume*(1.-1e-9)&&
-                        flatGeometry.dualVolume[1][a]>=fullVolume*(1.-1e-9)&&
-                        flatGeometry.dualVolume[1][b]>=fullVolume*(1.-1e-9);
-                    if(!full)continue;
-                    flatVortexCandidate=true;flatVortexX=x;flatVortexY=y;flatVortexZ=z;
-                    constexpr double speed=.05;
-                    flatWater.velocity[a].x=speed;
-                    flatWater.velocity[d].x=-speed;
-                    flatWater.velocity[a].y=-speed;
-                    flatWater.velocity[b].y=speed;
+        const double fullArea=flatWater.cellSize*flatWater.cellSize;
+        assert(flatGeometry.wetCells==LocalWater::Count&&flatGeometry.partialCells==0&&
+               flatGeometry.partialFaces==0&&flatGeometry.freeSurfaceCells==0);
+        const int x=5,y=3,z=5;
+        const int a=LocalWater::index(x-1,y-1,z);
+        const int b=LocalWater::index(x,y-1,z);
+        const int d=LocalWater::index(x-1,y,z);
+        assert(flatGeometry.faceOpen(0,a)&&flatGeometry.faceOpen(0,d)&&
+               flatGeometry.faceOpen(1,a)&&flatGeometry.faceOpen(1,b));
+        for(const auto [component,id]:std::array<std::pair<int,int>,4>{{{0,a},{0,d},{1,a},{1,b}}}){
+            near(flatGeometry.dualVolume[component][id],fullVolume,1e-12,"full support dual volume");
+            near(flatGeometry.apertureArea[component][id],fullArea,1e-12,"full support aperture");
+            for(int normal=0;normal<3;++normal)for(int side=0;side<2;++side)
+                near(flatGeometry.dualBoundaryArea[component][normal][side][id],fullArea,1e-12,
+                     "full support dual patch");
+            for(int normal=0;normal<3;++normal)for(int side=0;side<2;++side){
+                const Vec worldPoint=flatGeometry.dualBoundaryCentroid[component][normal][side][id];
+                const Vec point=worldPoint-flatGeometry.waterToWorld;
+                const Vec q=(point-flatWater.origin)/flatWater.cellSize;
+                int lo[3];double fraction[3];
+                for(int axis=0;axis<3;++axis){
+                    const double g=q[axis]-(axis==normal?1.:.5);
+                    lo[axis]=int(std::floor(g));fraction[axis]=g-lo[axis];
                 }
-        assert(flatVortexCandidate);
+                for(int mask=0;mask<8;++mask){
+                    const double weight=((mask&1)?fraction[0]:1.-fraction[0])*
+                        ((mask&2)?fraction[1]:1.-fraction[1])*
+                        ((mask&4)?fraction[2]:1.-fraction[2]);
+                    if(weight<=1e-12)continue;
+                    const int sx=lo[0]+(mask&1),sy=lo[1]+((mask>>1)&1),
+                              sz=lo[2]+((mask>>2)&1);
+                    assert(sx>=0&&sx<LocalWater::Side&&sy>=0&&sy<LocalWater::Side&&
+                           sz>=0&&sz<LocalWater::Side);
+                    assert(flatGeometry.faceOpen(normal,LocalWater::index(sx,sy,sz)));
+                }
+            }
+        }
+        flatVortexCandidate=true;flatVortexX=x;flatVortexY=y;flatVortexZ=z;
+        constexpr double speed=.05;
+        flatWater.velocity[a].x=speed;
+        flatWater.velocity[d].x=-speed;
+        flatWater.velocity[a].y=-speed;
+        flatWater.velocity[b].y=speed;
         // Independently verify that this four-face streamfunction loop
         // has zero primal MAC divergence before asking the dual operator to
         // consume it. The later dual residual is therefore not a bad input
@@ -406,6 +432,36 @@ int main(){
                 }
         near(flatPrimalDivergence,0.,1e-12,"flat full-cell primal MAC divergence");
         const auto beforeFlatVortex=flatWater.velocity;
+        struct FluxDiagnostic {
+            bool valid{true};double maxDivergence{};int component{-1},face{-1};
+            std::array<double,6> signedFlux{};
+        };
+        const auto diagnoseFlux=[&](const auto& patchSampler){
+            FluxDiagnostic result;
+            for(int component=0;component<3;++component)
+                for(int face=0;face<LocalWater::Count;++face){
+                    if(!flatGeometry.faceOpen(component,face))continue;
+                    const double volume=flatGeometry.dualVolume[component][face];
+                    if(!std::isfinite(volume)||volume<=0.){result.valid=false;return result;}
+                    double net=0.;std::array<double,6> flux{};
+                    for(int normal=0;normal<3;++normal)for(int side=0;side<2;++side){
+                        const double area=flatGeometry.dualBoundaryArea[component][normal][side][face];
+                        if(!std::isfinite(area)||area<0.){result.valid=false;return result;}
+                        if(area==0.)continue;
+                        const auto velocity=patchSampler(component,normal,side,face);
+                        if(!velocity||!std::isfinite(*velocity)){result.valid=false;return result;}
+                        const double signedValue=(side?1.:-1.)*area*(*velocity);
+                        flux[2*normal+side]=signedValue;net+=signedValue;
+                    }
+                    const double divergence=std::abs(net/volume);
+                    if(!std::isfinite(divergence)){result.valid=false;return result;}
+                    if(divergence>result.maxDivergence){
+                        result.maxDivergence=divergence;result.component=component;
+                        result.face=face;result.signedFlux=flux;
+                    }
+                }
+            return result;
+        };
         const auto flatReport=CutCellTransport{}.advance(
             flatWater,flatGeometry,flatSampler,flatWorld,flatWet,flatOffset,Step,.45,1e-8);
         pointVortexFailure=static_cast<int>(flatReport.failure);
@@ -424,6 +480,9 @@ int main(){
             pointVortexRollback=flatWater.velocity==beforeFlatVortex;
             assert(pointVortexRollback);
         }
+        pointVortexAccepted=flatReport.accepted;
+        flatWater.velocity=beforeFlatVortex;
+        const auto pointFluxDiagnostic=diagnoseFlux(flatSampler);
 
         // Compare an area-integrated RT0 reference on the exact same field.
         // A zero-divergence primal MAC field is pointwise solenoidal under this
@@ -450,6 +509,20 @@ int main(){
         flatVortexCourant=rt0Report.maxCourant;
         flatVortexAccepted=rt0Report.accepted;
         flatVortexRollback=!rt0Report.accepted&&flatWater.velocity==rt0Before;
+        flatWater.velocity=rt0Before;
+        const auto rt0FluxDiagnostic=diagnoseFlux(rt0);
+        std::cout<<"FLAT_SUPPORT point_max_div="<<pointFluxDiagnostic.maxDivergence
+            <<" point_max_dof="<<pointFluxDiagnostic.component<<","<<pointFluxDiagnostic.face
+            <<" point_fluxes="<<pointFluxDiagnostic.signedFlux[0]<<","<<pointFluxDiagnostic.signedFlux[1]
+            <<","<<pointFluxDiagnostic.signedFlux[2]<<","<<pointFluxDiagnostic.signedFlux[3]
+            <<","<<pointFluxDiagnostic.signedFlux[4]<<","<<pointFluxDiagnostic.signedFlux[5]
+            <<" rt0_max_div="<<rt0FluxDiagnostic.maxDivergence
+            <<" rt0_max_dof="<<rt0FluxDiagnostic.component<<","<<rt0FluxDiagnostic.face
+            <<" rt0_fluxes="<<rt0FluxDiagnostic.signedFlux[0]<<","<<rt0FluxDiagnostic.signedFlux[1]
+            <<","<<rt0FluxDiagnostic.signedFlux[2]<<","<<rt0FluxDiagnostic.signedFlux[3]
+            <<","<<rt0FluxDiagnostic.signedFlux[4]<<","<<rt0FluxDiagnostic.signedFlux[5]
+            <<" point_accepted="<<(pointVortexAccepted?1:0)
+            <<" rt0_accepted="<<(flatVortexAccepted?1:0)<<" full_support=1"<<std::endl;
     }
 
     // Partial free-surface control: a horizontal closed circulation in a
