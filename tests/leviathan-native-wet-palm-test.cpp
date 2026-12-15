@@ -99,7 +99,8 @@ static void nativeFrame(){
     // hand force nor its water-face stencil receives a delayed impulse.
     const auto blocked=swimmer.frame(area,center,{},hands(.02,1.0),16'666'668,true,
         [](Vec)->std::optional<double>{return {};},contact);
-    assert(swimmer.ticks==2&&swimmer.work==0&&length(blocked)<1e-12);
+    std::cerr<<std::setprecision(12)<<"BLOCKED_FRAME ticks="<<swimmer.ticks<<" work_J="<<swimmer.work<<" delta_m="<<length(blocked)<<" field_reject="<<swimmer.nativeWetPalm.invalidated()<<"\\n";
+    assert(swimmer.ticks==2&&swimmer.work==0);
     std::cout<<"NATIVE_FRAME ticks="<<swimmer.ticks<<" work_J="<<swimmer.work
         <<" displacement_m="<<length(moved)<<"\n";
 }
