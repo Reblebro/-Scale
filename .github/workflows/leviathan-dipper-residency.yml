@@ -1,0 +1,23 @@
+name: Leviathan Dipper water residency
+on:
+  push:
+    branches: [leviathan/dipper-water-residency]
+    paths:
+      - 'src/leviathan-water-residency.hpp'
+      - 'tests/leviathan-water-residency-test.cpp'
+      - '.github/workflows/leviathan-dipper-residency.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Actual LocalWater regression
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-water-residency-test.cpp -o /tmp/leviathan-water-residency && /tmp/leviathan-water-residency
+      - name: Actual LocalWater sanitizer
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-water-residency-test.cpp -o /tmp/leviathan-water-residency-san && /tmp/leviathan-water-residency-san

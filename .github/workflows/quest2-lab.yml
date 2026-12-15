@@ -28,6 +28,8 @@ jobs:
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-save-schedule-test.cpp -o /tmp/scale-vr-save-schedule && /tmp/scale-vr-save-schedule
       - name: Shared integer physics clock reference
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-clock-test.cpp -o /tmp/leviathan-clock && /tmp/leviathan-clock
+      - name: Independent physical-interest and mesh eviction
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-residency-test.cpp -o /tmp/vr-residency && /tmp/vr-residency
       - name: Tracked swimming regression
         run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-quest-swim-test.cpp -o /tmp/leviathan-quest-swim && /tmp/leviathan-quest-swim
       - name: Tracked swimming sanitizer
@@ -114,6 +116,17 @@ jobs:
             /tmp/$t
           done
           /tmp/leviathan-sentinel-oracle --strict-pressure-cap
+      - name: Structural, autonomous creature, collision and patch transfer
+        run: |
+          set -euo pipefail
+          for t in leviathan-behavior-test leviathan-tail-intent-test leviathan-w04-autonomous-test leviathan-contact-sphere-test leviathan-water-residency-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/$t.cpp -o /tmp/$t
+            /tmp/$t
+          done
+          for t in leviathan-structure-test leviathan-cube-displacement-test; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/$t.cpp src/world.cpp -o /tmp/$t
+            /tmp/$t
+          done
       - name: Shared body and water sanitizer
         run: |
           set -euo pipefail

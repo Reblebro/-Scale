@@ -16,6 +16,7 @@
 #include "vr-arena.hpp"
 #include "vr-terrain-upload.hpp"
 #include "vr-stream.hpp"
+#include "vr-residency.hpp"
 #include "vr-chunk-worker.hpp"
 #include "vr-visibility.hpp"
 #include "leviathan-quest-swim.hpp"
@@ -82,6 +83,8 @@ struct Lab {
     GLuint handVao{},handVbo{},selectionVao{},selectionVbo{};
     scalevr::LabWorld world{true};
     scalevr::StreamPlan stream;
+    scalevr::PhysicalResidency physicalResidency;
+    bool physicalHeadKnown=false;
     scalevr::ChunkWorker chunkWorker;
     scalevr::VisibilityCache visibilityCache;
     scalevr::VisibilityPlan visibility;
@@ -162,6 +165,28 @@ struct Lab {
     void evictChunk(int id){freeMesh(chunks[id].terrain);freeMesh(chunks[id].blocks);++streamEvictions;}
     void streamWorld(Vec head,const std::array<XrView,2>& views,double dt){
         if(!scalevr::finite(head))return;
+        // Physics demand remains separate from stereo visibility.
+        Vec ahead=head;
+        if(physicalHeadKnown && std::isfinite(dt) && dt>0){
+            Vec motion=head-streamCenter;
+            if(length(motion)<4*rig.scale){
+                motion=motion*std::min(4.,.25/dt);
+                const double speed=length(motion);
+                if(speed>4*rig.scale)motion=motion*(4*rig.scale/speed);
+                ahead=head+motion;
+            }
+        }
+        physicalHeadKnown=true;
+        std::array<scalevr::PhysicalInterest,4> physical{};
+        std::size_t count=0;
+        physical[count++]=scalevr::sweptInterest(head,head,2*rig.scale,scalevr::PhysicalReason::Player);
+        physical[count++]=scalevr::sweptInterest(head,ahead,2*rig.scale,scalevr::PhysicalReason::Motion);
+        if(arenaMode&&arena.active()){
+            const auto walker=arena.walker();
+            physical[count++]=scalevr::sweptInterest(walker,walker,8.,scalevr::PhysicalReason::Actor);
+        }
+        if(landingDemand)physical[count++]=scalevr::sweptInterest(*landingDemand,*landingDemand,2.,scalevr::PhysicalReason::Landing);
+        physicalResidency.update(std::span<const scalevr::PhysicalInterest>(physical).first(count),dt);
         streamCenter=head;
         stream.radius=scalevr::streamRadius(rig.scale,arenaMode);
         visibilityCache.refresh(world);
@@ -172,9 +197,10 @@ struct Lab {
         const std::array<scalevr::EntityInterest,1> actors{{{arena.walker(),8.}}};
         const auto interests=arenaMode&&arena.active()?std::span<const scalevr::EntityInterest>(actors):std::span<const scalevr::EntityInterest>{};
         visibility.classify(visibilityCache,world,stream,head,viewInterest,interests,landingDemand,dt);
+        stream.observeDemand(visibility.wanted);
         for(int id=0;id<scalevr::ChunkCount;++id)
             if(stream.resident[id]&&visibility.evict(id,stream,head)){
-                evictChunk(id);stream.resident[id]=false;
+                evictChunk(id);stream.resident[id]=false;stream.invalidateRender(id);
             }
         uploadChanges();
         // Emergency near-field only (startup or unexpected physical movement).
@@ -185,14 +211,14 @@ struct Lab {
             }
         // At most one background result upload per rendered stereo frame.
         if(auto result=chunkWorker.poll()){
-            if(result->valid()&&result->generation==world.saveGeneration&&!stream.resident[result->id]&&visibility.wanted[result->id]){
+            if(result->currentDemand(world,stream)){
                 uploadMesh(chunks[result->id].terrain,result->terrain);
                 uploadMesh(chunks[result->id].blocks,result->blocks);
                 stream.resident[result->id]=true;++streamLoads;++streamAsync;
             }else ++streamStale;
         }
         int next=visibility.next(stream,head);
-        if(next>=0)chunkWorker.request(next,world);
+        if(next>=0)chunkWorker.request(next,world,stream.requestEpoch[next]);
         visibleRadius=visibility.radius(stream,head);
     }
     void drawWorld(){
@@ -278,6 +304,8 @@ struct Lab {
             gpu.count,gpu.meanMs(),gpu.peakMs,terrainDirtyEntries,terrainUploadCalls);
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_STREAM resident=%u total=%d loads=%u evictions=%u radius=%.1f visible=%.1f async=%u stale=%u urgent=%u",
             stream.count(),scalevr::ChunkCount,streamLoads,streamEvictions,stream.radius,visibleRadius,streamAsync,streamStale,streamUrgent);
+        __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_RESIDENCY persistent=%u collision=%u render=%u physical_interest=%u",
+            physicalResidency.persistentCount(),physicalResidency.collisionCount(),stream.count(),physicalResidency.requestCount());
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_VISIBILITY occluded=%u offscreen=%u entity_pinned=%u",
             visibility.hiddenCount,visibility.offscreenCount,visibility.entityCount);
         __android_log_print(ANDROID_LOG_INFO,"ScaleQuest","VR_SWIM wet=%d ticks=%u dropped=%u speed=%.3f immersion=%.3f contacts=%u",
@@ -482,7 +510,7 @@ struct Lab {
             const auto dir=scalevr::rotate(hand.orientation,{0,0,-1});
             landingPreview=world.teleportTarget(hand.position,dir,arenaMode?std::max(4.,12*rig.scale):12*rig.scale);
             if(landingPreview&&std::hypot(landingPreview->point.x-worldHead.x,landingPreview->point.z-worldHead.z)<=stream.radius)landingDemand=landingPreview->point;
-            if(landingPreview&&(!stream.readyAround(landingPreview->point,2.0)||
+            if(landingPreview&&(!physicalResidency.collisionReady(landingPreview->point)||!stream.readyAround(landingPreview->point,2.0)||
                 std::hypot(landingPreview->point.x-worldHead.x,landingPreview->point.z-worldHead.z)>visibleRadius*.9||
                 (arenaMode&&!arena.room(landingPreview->point,rig.scale))))landingPreview.reset();
         }

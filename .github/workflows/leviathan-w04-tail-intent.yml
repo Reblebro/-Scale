@@ -1,0 +1,21 @@
+name: Leviathan W04 W08 physical tail intent witness
+on:
+  push:
+    branches: [leviathan/w04-point-tail-intent]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  intent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Existing W08 actuator reference
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-point-tail-test.cpp -o /tmp/tail && /tmp/tail
+      - name: W04 observations into actual torque-producing tail
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-tail-intent-test.cpp -o /tmp/intent && /tmp/intent
+      - name: Sanitize physical intent witness
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-tail-intent-test.cpp -o /tmp/intent-san && /tmp/intent-san

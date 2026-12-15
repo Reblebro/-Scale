@@ -66,3 +66,18 @@ Previous green 4562e31ceeaa9a2e110acd06db35c99f7af3f113, run 49457400921 physics
 | W12 | ae9a82eb48d5bb21137b8cac06dd961ede4e7897 | 49457500148 |
 
 W01 actual C++ and sanitizer run 49457721575: asymmetric torque-free 10 s rotor worst relative energy drift .47181460901 -> .000120076857204 at 120Hz; .0000186728772967 at 240Hz. Semi-implicit free fall error 0.08175/0.040875m; paired point impulse P=0, L=3.10862446895e-15. W06 run 49457542324 host/stereo/ARM64 passed; recorded pulse-hold mismatch .0584461504666m -> 4.83160178538e-11m. W05 real Quest swept construction callback and independent contact impulse contract integrated. W09 anchor/alignment/stop/actuation present, actual consumer pending. W07 exact pressure predecessor independently reproduced by W12; stricter periodic solver and independent tests now in cumulative tree. W08 and W11 exact headless tail/hull mechanism and shared-water control witness included, not native pilot/creature caller. W02 #79 still separate due overlapping native callsites; W03 #77 support/debris adapter and W04 #75 observed-water intent pending consumer integration; W10 body-field rollback and displacement review and Dipper #80 domain relocation pending. Pose rejection is not a complete coupled rollback; periodic field not ocean/free surface. No shared native swimmer/creature/hull scene yet. Last green rollback 4562e31ceeaa9a2e110acd06db35c99f7af3f113. Independent review and final SOQA pending. No graphics, publication, or paid work.
+
+## Integration batch 2
+Last known green 6920bbb17f28cbe2c9ef146fc80f489d476c8b9b exact run 49458110133 physics/stereo/APK SUCCESS, artifact 16842300977 archive digest c1c40af4ae896ce42b29d3337e502301926d491ed9e7bc696926447021b61d78. Exact cumulative W8 wake: off/disconnected 0, source-on 2.90599603725e-6 m/s; P residual 5.11274356957e-10 N s, divergence 9.99463132674e-9 s^-1. W12 416 reference checks + 22 advanced-water checks pass. Periodic water p99 .269423 ms hosted, not device timing.
+
+| Lane | Exact source | Individual run |
+|---|---|---|
+| W02 H1 | 5b55ab6fe9087f0225a6a364566a9995f2aeb763 | 49457688223 |
+| W02 H2 | 837aef1d047b1020a5781b6f651dea03e5db9b29 | 49457790960 |
+| W03 T1–T4 | aaeda3c54fbff6aa1ae8a56700bd8c254de041c8 | 49457804656 |
+| W04 C1–C2 | 040ff142612f2c4e58ddf3615e1247ded1549235 | 49457483467 |
+| W04 C3–C4 | 26a2ebe1903a1462bbbf25b038e12078f3451241 | 49457943609 |
+| W05 CCD | 04f6ed2f372899e32fdb62a7ea82fcb2c0f086e5 | 49457882252 |
+| Dipper patch transfer | c3eb3875076dcdcea1b7d98b5147a0dcd8306f4a | 49457706925 |
+
+Reconciled H1/H2 native quest.cpp with W05 exact construction callback; all other selected implementation blobs exact. W04 retains separately tested behavior witness; duplicate W08 files excluded. W02 finite lab has all collision pages resident; requests are not active physics pages yet. W03 structural adapter remains isolated from live world saves, no dynamic fragment migration. W04 actual PointTail intent + autonomous witness, no native creature caller. W05 sphere CCD single pair; Dipper cell-centred water shift is NOT a staggered pressure/solid-mask remap. W10 #84 dynamic fixed-mask coupled pressure has no observed exact branch CI yet and is not merged; independent verification needed. Cumulative rerun necessary; no stable publication or graphics.
