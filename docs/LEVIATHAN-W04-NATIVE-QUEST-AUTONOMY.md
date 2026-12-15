@@ -37,7 +37,7 @@ The initial behavior energy store is 96 J. The reserved allowance is not charged
 - their sum must fit the pre-tick reservation;
 - unused reservation is refunded only after the outer scene transaction commits;
 - passive drag is coupled to the same water field with zero positive-work budget;
-- the current qualified gait is straight only. A heading request more than 0.25 rad from the measured course is deferred, and its allowance is refunded. No turn actuator is claimed.
+- heading error and measured torso angular velocity map to a bounded desired yaw rate (0.5 s response) and then to `TailIntent::bend`. The existing two-body DynamicTail hinge supplies equal/opposite torque; the torso is never pose-rotated or teleported. The actuator is qualified in both directions for clear lateral waypoints, but full obstacle-course avoidance is not yet accepted.
 
 ## Rendering and diagnostics
 
@@ -53,17 +53,19 @@ The native Quest-path witness executes 240 accepted 120 Hz ticks (2 simulated se
 |---|---:|
 | Accepted autonomy ticks | 240 |
 | Shared-domain / scene-clock ticks | 240 / 240 |
-| Autonomous fish travel | 0.214917841107 m |
-| Actual motor work | 0.106755697704 J |
-| Actual thrust work | 0.202033645424 J |
-| Total measured actuator work | 0.308789343128 J |
-| Reserved allowance | 25.9873263066 J |
-| Refunded allowance | 25.6785369634 J |
-| Remaining behavior energy | 95.6912106569 J |
+| Autonomous fish travel | 0.223460194058 m |
+| Actual motor work | 0.132200652576 J |
+| Actual thrust work | 0.188806944669 J |
+| Total measured actuator work | 0.321007597244 J |
+| Reserved allowance | 25.8768706 J |
+| Refunded allowance | 25.5558630028 J |
+| Remaining behavior energy | 95.6789924028 J |
 | Behavior decisions | 20 |
 | Route probes / terrain cells inspected | 3,832 / 22,992 |
-| Host peak process memory | 5,264 KiB |
-| Host process elapsed time | 0.30 s |
+| Host peak process memory | 5,500 KiB |
+| Host process elapsed time (cruise + both turns) | 4.89 s |
+
+Two additional 10-second lateral waypoint maneuvers use the actual articulated hinge: +X turns the torso +0.73492494976 rad and moves the fish +0.05590095447 m laterally; -X turns it -0.775789998415 rad and moves it -0.116859894158 m. Both directions have zero rejected ticks and zero deferred turns. These are bounded course-steering witnesses, not a full obstacle-course acceptance.
 
 The witness also verifies:
 - no state or energy-memory change during tracking loss and reconnection;
@@ -77,8 +79,7 @@ These are host measurements, not Quest 2 device benchmarks.
 ## Explicit limitations
 
 - One ReefFish actor only; no entity registry, multi-creature scheduling, or handoff.
-- Straight gait only. Turning and obstacle-avoidance maneuvers are deferred until a DynamicTail course actuator passes its own acceptance gate.
-- No moving-terrain remap.
+- The DynamicTail hinge now turns in both directions for clear lateral waypoints. Full obstacle-avoidance course acceptance, moving-terrain remap, and multi-entity interactions remain unverified.
 - The human tracking frame still gates shared scene ticks; loss clears the human hand samples and does not synthesize a stroke.
 - No physical Quest 2 runtime test or on-device thermal/frame-time profile has been performed.
 - This PR is dependent on W07 #199 and Dipper's QuestLab12 #197. It is a draft engineering increment, not a stable-release or merge authorization.
