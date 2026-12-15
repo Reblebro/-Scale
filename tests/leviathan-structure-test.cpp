@@ -44,6 +44,15 @@ int main(){
     require(w.apply({0,{3,10,0},Air})==-FullVolume,"excavate last support");
     auto failed=inspect(w,region,anchors,ready);
     require(failed.components[0].state==State::Unsupported,"support loss detected");
+    // 3D physics residency is independent of render/column residency. Missing
+    // upper occupancy must reject before any transfer from the canonical World.
+    const auto unsupportedRevision=w.revision();
+    auto missingUpper=[](Cell p){return p!=Cell{1,12,0};};
+    require(!inspect(w,region,anchors,missingUpper).ready,
+            "upper-layer collision readiness must be checked");
+    require(!detachOne(w,region,anchors,missingUpper,fragments)&&
+            fragments.empty()&&w.revision()==unsupportedRevision,
+            "unready 3D occupancy preserves every authored block");
     require(inspect(w,{{0,10,0},{4,12,1}},anchors,ready).components[0].state==State::Deferred,"edge truncated graph cannot collapse");
     // Unknown mixed-solid attachment defers, even if the authored neighbors are unsupported.
     require(w.apply({1,Cell{1,11,1}*4,Stone,{},true})==volume(1),"fine attachment");
