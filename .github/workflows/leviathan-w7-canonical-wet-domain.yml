@@ -26,7 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           for test in leviathan-masked-transport leviathan-moving-mask leviathan-pressure-topology vr-water-cells leviathan-living-water; do
-            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc "tests/$test-test.cpp" -o "/tmp/$test"
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Itests/fixtures "tests/$test-test.cpp" -o "/tmp/$test"
             "/tmp/$test"
           done
       - name: Sanitizers
