@@ -5,7 +5,8 @@ using namespace scalevr;
 int main(){
     Box target{{-.5,-.5,-8},{.5,.5,-7}},wall{{-2,-2,-4},{2,2,-3}};
     assert(fullyBehind({0,0,0},target,wall));
-    assert(!fullyBehind({3,0,0},target,wall));
+    assert(fullyBehind({3,0,0},target,wall));
+    assert(!fullyBehind({5,0,0},target,wall));
     assert(!fullyBehind({0,0,0},target,{{-.05,-2,-4},{.05,2,-3}}));
     assert(!fullyBehind({0,0,0},target,{{-2,-2,-12},{2,2,-11}}));
     assert(!fullyBehind({0,0,0},target,target));
