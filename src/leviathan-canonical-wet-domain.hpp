@@ -1,6 +1,6 @@
 #pragma once
 #include "vr-water-cells.hpp"
-#include "leviathan-terrain-water-mask.hpp"
+#include "leviathan-terrain-water-mask-cache.hpp"
 #include "leviathan-stationary-water.hpp"
 
 namespace leviathan {
@@ -31,10 +31,10 @@ private:
     bool ready_{};
     TerrainWaterMask admitted_{};
     scalevr::WetFootprint footprint_{};
-    // World mutation epochs let a fixed domain avoid rebuilding its full
-    // terrain mask every 120Hz tick. Any authoritative edit/load forces a
-    // fresh mask comparison before the next field commit.
-    mutable std::uint64_t saveGeneration_{},loadGeneration_{};
+    // Geometry-only cache validates world identity, relevant terrain pages,
+    // water lattice, transform, density and cell mass before every commit.
+    // It never caches velocity, pressure or transport state.
+    mutable TerrainWaterMaskCache maskCache_;
     SolidWater pressure_;
     static bool shell(int i){
         const int x=i%S,y=i/S%S,z=i/(S*S);
@@ -48,6 +48,9 @@ private:
 public:
     bool ready()const{return ready_;}
     const Mask& excluded()const{return admitted_.solid;}
+    const TerrainWaterMaskCache::Counters& cacheCounters()const{return maskCache_.counters();}
+    std::size_t watchedPageCount()const{return maskCache_.watchedPageCount();}
+    TerrainWaterMaskCache& maskCache(){return maskCache_;}
     MaskedTransport::Account account(const LocalWater& w)const{
         return MaskedTransport::account(w,admitted_.solid,{});
     }
@@ -63,7 +66,7 @@ public:
         out.wet=g.count(Kind::Wet);out.solid=g.count(Kind::Solid);out.dry=g.count(Kind::Dry);
         out.mixed=g.count(Kind::Mixed);out.unavailable=g.count(Kind::Unavailable);
         if(out.unavailable)return out;
-        const auto mask=terrainWaterMask(world,footprint,water,worldOffset);
+        const auto* mask=maskCache_.get(world,footprint,water,worldOffset);
         if(!mask)return out;
         for(int i=0;i<N;++i){
             if(g.cells[i]==Kind::Wet&&shell(i))++out.shellWet;
@@ -81,23 +84,22 @@ public:
            !pressure.setStationaryMask(mask->solid)){
             out.status=Status::NoWetSupport;return out;
         }
-        admitted_=*mask;footprint_=footprint;pressure_=pressure;
-        saveGeneration_=world.saveGeneration;loadGeneration_=world.loadGeneration;ready_=true;
+        admitted_=*mask;footprint_=footprint;pressure_=pressure;ready_=true;
         out.status=Status::Accepted;return out;
     }
     // The caller must keep body/clock/region state on the same outer trial.
-    // W03 recomputes exact current occupancy rather than trusting a stale
-    // save generation; the W10 update is invoked only if that mask matches.
+    // W03 validates exact world/page/lattice identity and rebuilds only when
+    // a relevant page or field key changes. W10 advances only if the exact
+    // admitted mask remains unchanged.
     Report advance(const scalevr::LabWorld& world,LocalWater& water,double dt=Step,
                    double nu=0.,int pressureLimit=192,int graphLimit=192,double tolerance=1e-8)const{
         Report out;
         if(!ready_||!WaterFlow::valid(water)||!std::isfinite(dt)||dt<=0||dt>Step||
            !std::isfinite(nu)||nu<0||pressureLimit<1||pressureLimit>256||graphLimit<1||
            graphLimit>256||!std::isfinite(tolerance)||tolerance<=0)return out;
-        if(world.saveGeneration!=saveGeneration_||world.loadGeneration!=loadGeneration_){
-            const auto mask=terrainWaterMask(world,footprint_,water,admitted_.waterToWorld);
-            if(!mask||!terrainMaskUnchanged(admitted_,*mask)){out.status=Status::GeometryChanged;return out;}
-            saveGeneration_=world.saveGeneration;loadGeneration_=world.loadGeneration;
+        const auto* mask=maskCache_.get(world,footprint_,water,admitted_.waterToWorld);
+        if(!mask||!terrainMaskUnchanged(admitted_,*mask)){
+            out.status=Status::GeometryChanged;return out;
         }
         if(!zeroConstrained(water)){out.status=Status::Boundary;return out;}
         auto w=water;
