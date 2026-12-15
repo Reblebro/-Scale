@@ -108,6 +108,12 @@ static Replay run(unsigned hz){
 static void stageSettlementTest(){
     LabWorld world(true);auto created=CanonicalReef::create(world);check(bool(created),"stage fixture reef");
     auto scene=std::move(*created);Memory accepted{96.};
+    check(dynamicTailWetSupported(scene.animal,scene.animal,scene.water,scene.domain.excluded(),
+        world,scene.footprint,scene.worldOffset()),"full actor wet support helper");
+    auto rotated=scene.animal;
+    check(orientDynamicTail(rotated,{1,0,0})&&dynamicTailWetSupported(scene.animal,rotated,
+        scene.water,scene.domain.excluded(),world,scene.footprint,scene.worldOffset()),
+        "spawn orientation/support helper");
     const Vec center=scene.animal.center();
     auto clear=[](Vec,Vec,double range,double)->std::optional<double>{return range;};
     auto straight=stageDynamicAutonomy(scene.animal,scene.water,scene.domain.excluded(),
