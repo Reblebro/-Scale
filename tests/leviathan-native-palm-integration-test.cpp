@@ -5,7 +5,7 @@ using namespace leviathan;
 using namespace scalevr;
 static TrackedPalms pairHands(){
     return {TrackedPalm{{-.35,-.05,0},{0,0,1},{-.35,-.05,0}},
-            TrackedPalm{{.35,-.25,0},{0,0,1},{.35,-.25,0}}};
+            TrackedPalm{{.65,-.25,0},{0,0,1},{.65,-.25,0}}};
 }
 static bool sameBody(const RigidSwimBody& a,const RigidSwimBody& b){
     return a.body.position==b.body.position&&a.body.velocity==b.body.velocity&&
@@ -20,7 +20,7 @@ int main(){
     TrackedSwimmer actual,expected;
     assert(actual.enableSharedTerrainWater(world,area));
     assert(expected.enableSharedTerrainWater(world,area));
-    const Vec center{-.2,-.45,-5.5};
+    const Vec center{-.5,-.45,-5.5};
     actual.swimmer.rigid.body.position=center;
     expected.swimmer.rigid.body.position=center;
     const auto hands=pairHands();
