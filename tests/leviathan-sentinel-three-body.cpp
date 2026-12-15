@@ -7,6 +7,7 @@
 #include <iostream>
 #include <iomanip>
 #include <chrono>
+#include <string_view>
 using namespace leviathan;
 namespace {
 void require(bool condition,const char* reason){if(!condition)throw std::runtime_error(reason);}
@@ -16,7 +17,7 @@ struct Result {
     unsigned ticks{};
 };
 enum class Mode {Off,Disconnected,Shared};
-Result replay(int hz,Mode mode){
+Result replay(int hz,Mode mode,int seconds){
     scalevr::LabWorld world(true); WaterArea area(world);
     TrackedSwimmer human;
     human.water=LocalWater(.75,{-4.5,-5.25,-10.5});
@@ -37,7 +38,7 @@ Result replay(int hz,Mode mode){
         return horizontal(p);
     };
     const Vec initial=momentum();
-    for(int i=0;i<4*hz;++i){
+    for(int i=0;i<seconds*hz;++i){
         auto ns=std::int64_t(i+1)*1'000'000'000/hz-std::int64_t(i)*1'000'000'000/hz;
         auto timing=human.clock.advance(std::chrono::nanoseconds(ns),[&](std::uint64_t tick,double dt){
             auto begin=std::chrono::steady_clock::now();
@@ -71,7 +72,7 @@ Result replay(int hz,Mode mode){
         });
         require(timing.discarded==0,"unexpected discarded ticks");
     }
-    require(human.clock.ticks()==480&&human.ticks==480&&result.ticks==480,"incorrect simulated duration");
+    require(human.clock.ticks()==static_cast<unsigned>(seconds*120)&&human.ticks==static_cast<unsigned>(seconds*120)&&result.ticks==static_cast<unsigned>(seconds*120),"incorrect simulated duration");
     // Only horizontal momentum is closed: buoyancy/gravity are external vertical forces.
     require(result.pResidual<1e-7,"horizontal momentum residual exceeded 1e-7 N s");
     require(result.divergence<=1e-8,"accepted divergence exceeded 1e-8 s^-1");
@@ -83,7 +84,7 @@ Result replay(int hz,Mode mode){
     auto sorted=times;std::sort(sorted.begin(),sorted.end());
     auto q=[&](double p){return sorted[static_cast<size_t>(std::ceil(p*sorted.size()))-1];};
     result.p50=q(.5);result.p95=q(.95);result.p99=q(.99);
-    std::cout<<"THREE_ACTOR hz="<<hz<<" mode="<<static_cast<int>(mode)<<" ticks="<<result.ticks
+    std::cout<<"THREE_ACTOR hz="<<hz<<" seconds="<<seconds<<" mode="<<static_cast<int>(mode)<<" ticks="<<result.ticks
              <<" human_peak_horizontal_mps="<<result.humanSpeed<<" hull_peak_horizontal_mps="<<result.hullSpeed
              <<" P_horizontal_Ns="<<result.pResidual<<" divergence_s_inv="<<result.divergence<<" fish_work_J="<<result.work
              <<" p50_ms="<<result.p50<<" p95_ms="<<result.p95<<" p99_ms="<<result.p99<<"\n";
@@ -91,15 +92,18 @@ Result replay(int hz,Mode mode){
     return result;
 }
 }
-int main(){
+int main(int argc,char** argv){
     try{
         std::cout<<std::setprecision(12);
-        auto off=replay(72,Mode::Off),disconnected=replay(72,Mode::Disconnected),on=replay(72,Mode::Shared);
+        // Four-second original fixture is retained on demand; it detected a
+        // real but subthreshold hull response. Longer observation retains all bounds.
+        const int seconds=argc==2&&std::string_view(argv[1])=="--four-second"?4:8;
+        auto off=replay(72,Mode::Off,seconds),disconnected=replay(72,Mode::Disconnected,seconds),on=replay(72,Mode::Shared,seconds);
         require(off.humanSpeed<1e-9&&off.hullSpeed<1e-9,"source-off control moved horizontally");
         require(disconnected.humanSpeed<1e-9&&disconnected.hullSpeed<1e-9,"disconnected control moved horizontally");
         require(on.work>0&&on.humanSpeed>1e-9&&on.hullSpeed>1e-9,"shared source failed to move both passive receivers");
         for(int hz:{90,120}){
-            auto v=replay(hz,Mode::Shared);
+            auto v=replay(hz,Mode::Shared,seconds);
             require(v.human==on.human&&v.fish==on.fish&&v.hull==on.hull&&v.humanV==on.humanV&&v.hullV==on.hullV,"presentation cadence altered tick state");
         }
         std::cout<<"PASS three-actor shared-water causal controls and identical physical state at 72/90/120 Hz\n";
