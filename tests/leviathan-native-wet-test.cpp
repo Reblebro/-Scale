@@ -47,6 +47,23 @@ static void reference(){
     std::cout<<"PASS canonical sphere bed clipping, actual construction occlusion and roof diagonal; open_work="
              <<openWork<<" blocked_work="<<blockedWork<<" blocked_immersion="<<blockedWet<<"\n";
 }
+static void membership(){
+    LabWorld world(true);const WaterArea area(world);world.base.fill(area.surface-3.);
+    TrackedSwimmer s;const Vec p{0,area.surface-.7,-6};
+    auto floor=[&](Vec v){return world.height(v);};
+    auto frame=[&](std::int64_t t,double z){return s.frame(area,p,{},hands(z),t,true,
+        floor,SwimConstructionContact{world},&world);};
+    assert(frame(0,-.3)==Vec{}&&s.wet);
+    // The same centre becomes dry or buried after an authoritative terrain
+    // change. No delayed stroke is accumulated while unavailable.
+    world.base.fill(area.surface-.5);
+    assert(frame(8333334,-.2)==Vec{}&&!s.wet&&!s.lastTime);
+    assert(frame(16666668,.3)==Vec{}&&s.terrainTicks==0);
+    world.base.fill(area.surface-3.);
+    assert(frame(25000002,.3)==Vec{}&&s.wet&&s.terrainTicks==0);
+    assert(length(frame(33333336,.3))<1e-6&&s.terrainTicks==1&&s.work==0);
+    std::cout<<"PASS terrain change leaves wet state and re-entry reseeds tracking without false stroke\n";
+}
 static Vec replay(int hz){
     LabWorld world(true);const WaterArea area(world);world.base.fill(area.surface-3.);
     const auto saved=world.encode();
@@ -91,7 +108,7 @@ static void seeded(){
     std::cout<<"PASS actual seeded terrain entry, tracked swimming, crouch and dry exit; ticks="<<s.terrainTicks<<"\n";
 }
 int main(){
-    reference();auto a=replay(72),b=replay(90),c=replay(120);
+    reference();membership();auto a=replay(72),b=replay(90),c=replay(120);
     assert(length(a-c)<.015&&length(b-c)<.015);
     std::cout<<std::setprecision(12)<<"PASS native terrain-aware caller 72/90/120, displacement_m="<<-6-c.z
              <<" cadence_delta_m="<<std::max(length(a-c),length(b-c))<<"\n";
