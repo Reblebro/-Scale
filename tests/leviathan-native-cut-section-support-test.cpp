@@ -128,7 +128,6 @@ int main(){
     // The existing W07 full-cell domain deliberately excludes mixed cells.
     // A velocity written to a positive-volume cut cell is therefore rejected
     // by its stationary transport boundary until W07 consumes cut geometry.
-    const auto cutMask=geometry.zeroVolumeCells();
     int witness=-1;unsigned witnessOpenFaces=0;
     for(int i=0;i<LocalWater::Count&&witness<0;++i){
         if(!(geometry.cellVolume[i]>1e-12&&geometry.cellVolume[i]<h3*(1.-1e-10))||
