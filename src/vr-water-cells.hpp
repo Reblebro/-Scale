@@ -1,7 +1,22 @@
 #pragma once
 #include "vr-wet-clearance.hpp"
 #include "leviathan-physics.hpp"
+#include <cmath>
 namespace scalevr {
+// Canonical world coordinate for a water-grid lattice plane. Apply the
+// integer/half-integer cell offset to the local origin before the world
+// translation so a shared plane is bit-identical on both adjacent cells.
+inline double waterLatticeCoordinate(double localOrigin,double worldOffset,
+                                     double latticeIndex,double cellSize) noexcept {
+    return std::fma(latticeIndex,cellSize,localOrigin)+worldOffset;
+}
+inline Vec waterLatticePoint(Vec localOrigin,Vec worldOffset,
+                             double x,double y,double z,double cellSize) noexcept {
+    return {waterLatticeCoordinate(localOrigin.x,worldOffset.x,x,cellSize),
+            waterLatticeCoordinate(localOrigin.y,worldOffset.y,y,cellSize),
+            waterLatticeCoordinate(localOrigin.z,worldOffset.z,z,cellSize)};
+}
+
 // Geometry evidence only. Mixed cells are not automatically solid, dry,
 // or fluid. No volume/momentum transfer or pressure boundary is implied.
 enum class WaterCellKind : unsigned char {Unavailable,Solid,Dry,Wet,Mixed};
@@ -17,17 +32,21 @@ inline WaterCellGeometry classifyWaterCells(const LabWorld& world,const WetFootp
     using W=leviathan::LocalWater;
     WaterCellGeometry result;
     const double h=water.cellSize;
-    const Vec origin=water.origin+worldOffset;
-    if(!finite(origin)||!finite(worldOffset)||!std::isfinite(h)||h<=0||
+    if(!finite(water.origin)||!finite(worldOffset)||!std::isfinite(h)||h<=0||
        !std::isfinite(wet.surface)||!std::isfinite(wet.minX)||!std::isfinite(wet.maxX)||
        !std::isfinite(wet.minZ)||!std::isfinite(wet.maxZ)||
        wet.minX>=wet.maxX||wet.minZ>=wet.maxZ)return result;
-    for(int a=0;a<3;++a)if(!std::isfinite(origin[a]+W::Side*h)||origin[a]+h<=origin[a])return result;
+    const Vec origin=waterLatticePoint(water.origin,worldOffset,0.,0.,0.,h);
+    const Vec end=waterLatticePoint(water.origin,worldOffset,W::Side,W::Side,W::Side,h);
+    if(!finite(origin)||!finite(end))return result;
+    for(int a=0;a<3;++a)if(end[a]<=origin[a])return result;
     // The horizontal roof and construction candidates are shared by all
     // vertical cells in the column. Evaluate exact clipped linear extrema.
     for(int z=0;z<W::Side;++z)for(int x=0;x<W::Side;++x){
-        const double lx=origin.x+x*h,hx=origin.x+(x+1)*h;
-        const double lz=origin.z+z*h,hz=origin.z+(z+1)*h;
+        const double lx=waterLatticeCoordinate(water.origin.x,worldOffset.x,x,h);
+        const double hx=waterLatticeCoordinate(water.origin.x,worldOffset.x,x+1.,h);
+        const double lz=waterLatticeCoordinate(water.origin.z,worldOffset.z,z,h);
+        const double hz=waterLatticeCoordinate(water.origin.z,worldOffset.z,z+1.,h);
         if(!(hx>lx&&hz>lz)||!LabWorld::interior({lx,0,lz})||!LabWorld::interior({hx,0,hz}))continue;
         const int x0=int(std::floor(lx))+TerrainRadius,x1=int(std::ceil(hx))+TerrainRadius-1;
         const int z0=int(std::floor(lz))+TerrainRadius,z1=int(std::ceil(hz))+TerrainRadius-1;
@@ -52,7 +71,8 @@ inline WaterCellGeometry classifyWaterCells(const LabWorld& world,const WetFootp
         const bool inside=lx>=wet.minX&&hx<=wet.maxX&&lz>=wet.minZ&&hz<=wet.maxZ;
         const bool outside=hx<=wet.minX||lx>=wet.maxX||hz<=wet.minZ||lz>=wet.maxZ;
         for(int y=0;y<W::Side;++y){
-            const double ly=origin.y+y*h,hy=origin.y+(y+1)*h;
+            const double ly=waterLatticeCoordinate(water.origin.y,worldOffset.y,y,h);
+            const double hy=waterLatticeCoordinate(water.origin.y,worldOffset.y,y+1.,h);
             if(!(hy>ly))return {};
             bool allSolid=hy<=low,anySolid=ly<high;
             for(const auto& box:structures){
