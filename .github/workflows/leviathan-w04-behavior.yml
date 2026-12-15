@@ -1,0 +1,21 @@
+name: Leviathan W04 behavior and actuator witness
+on:
+  push:
+    branches: [leviathan/w04-behavior]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  behavior:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Existing exact physics reference
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-physics-test.cpp -o /tmp/physics && /tmp/physics
+      - name: Species behavior using production actuator and shared water
+        run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-behavior-test.cpp -o /tmp/behavior && /tmp/behavior
+      - name: Sanitized behavior witness
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/leviathan-behavior-test.cpp -o /tmp/behavior-san && /tmp/behavior-san
