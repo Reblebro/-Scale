@@ -88,7 +88,7 @@ int main(){
         <<" best_local="<<bestPosition.x<<","<<bestPosition.y<<","<<bestPosition.z
         <<" unsupported_COM_samples="<<bad.missingCenters
         <<" crossing_path_missing_COM_samples="<<path.missingCenters
-        <<" existing_tick_accepted_without_stencil="<<currentlyAccepted
+        <<" rejected_tick_without_stencil="<<!unsupportedAccepted
         <<" ticks="<<swimmer.sharedDomainTicks<<'\n';
     std::cout<<"PASS production COM support gate rejects unsupported tick atomically and accepts supported wet pose\n";
 }
