@@ -22,13 +22,7 @@ struct FaceCoupling {
     };
     // Metadata and stencil only; whole-field validity belongs to the outer
     // accepted tick. This avoids an O(N) scan per limb or hull station.
-    static bool geometry(const LocalWater& w){
-        if(!finite(w.origin)||!std::isfinite(w.cellSize)||w.cellSize<=0||
-           !std::isfinite(w.density)||w.density<=0||!std::isfinite(w.cellMass)||w.cellMass<=0||
-           !std::isfinite(1./w.cellSize)||!std::isfinite(1./w.cellMass))return false;
-        const double m=w.density*w.cellSize*w.cellSize*w.cellSize;
-        return std::isfinite(m)&&m>0&&std::abs(w.cellMass/m-1.)<=8*std::numeric_limits<double>::epsilon();
-    }
+    static bool geometry(const LocalWater& w){return w.validMetadata();}
     static std::optional<Sample> sample(const LocalWater& w,Vec at){
         if(!geometry(w)||!finite(at))return {};
         const Vec q=(at-w.origin)/w.cellSize-Vec{.5,.5,.5};
