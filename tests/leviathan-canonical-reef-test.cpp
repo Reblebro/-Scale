@@ -11,7 +11,7 @@ static bool same(const RigidSwimBody& a,const RigidSwimBody& b){
 static CanonicalReef replay(const scalevr::LabWorld& world,int hz){
     auto s=CanonicalReef::create(world);assert(s);
     const auto start=s->animal.center();
-    const auto p0=s->animal.momentum()+MaskedTransport::account(s->water,s->mask.solid,{}).momentum;
+    const auto p0=s->animal.momentum()+s->domain.account(s->water).momentum;
     // .5 s of active controls, exact elapsed time, no dropped ticks.
     for(int i=0;i<hz/2;++i){
         const auto ns=std::int64_t(i+1)*1000000000/hz-std::int64_t(i)*1000000000/hz;
@@ -20,10 +20,10 @@ static CanonicalReef replay(const scalevr::LabWorld& world,int hz){
         assert(!r.rejected&&r.discarded==0);
     }
     assert(s->clock.ticks()==60&&s->totalWork>0&&length(s->anchorReaction)>0);
-    assert(s->mask.geometryBlocked>0&&s->mask.fluid>0&&s->maxMomentumResidual<1e-8);
+    assert(s->admission.solid>0&&s->admission.admitted>0&&s->maxMomentumResidual<1e-8);
     assert(length(s->animal.center()-start)>1e-4);
     // The sealed boundary is anchored to terrain, so account for its measured reaction.
-    assert(length(s->animal.momentum()+MaskedTransport::account(s->water,s->mask.solid,{}).momentum+s->anchorReaction-p0)<1e-8);
+    assert(length(s->animal.momentum()+s->domain.account(s->water).momentum+s->anchorReaction-p0)<1e-8);
     assert(s->geometryCurrent(world));
     return *s;
 }
@@ -38,7 +38,7 @@ int main(){
     const auto before=s;
     auto r=s.advance(world,8333334ns,{.8,.5},0);
     assert(r.rejected&&s.rejection==ReefReject::Field&&s.clock.ticks()==before.clock.ticks());
-    assert(same(s.animal.torso,before.animal.torso)&&same(s.animal.tail,before.animal.tail)&&s.water.velocity==before.water.velocity&&s.terrain.solidMask()==before.terrain.solidMask()&&s.anchorReaction==before.anchorReaction);
+    assert(same(s.animal.torso,before.animal.torso)&&same(s.animal.tail,before.animal.tail)&&s.water.velocity==before.water.velocity&&s.domain.excluded()==before.domain.excluded()&&s.anchorReaction==before.anchorReaction);
     // Canonical edit in an isolated copy raises terrain into admitted patch.
     auto edited=world;auto p=s.worldCenter();
     p.x=std::round(p.x);p.z=std::round(p.z);
@@ -56,7 +56,7 @@ int main(){
     assert(edited.decode(saved)&&s.geometryCurrent(edited));
     assert(world.encode()==saved);
     const auto w=s.worldCenter();
-    std::cout<<std::setprecision(12)<<"W8_CANONICAL_REEF h_m="<<s.water.cellSize<<" admitted_wet="<<s.mask.fluid<<" excluded_geometry="<<s.mask.geometryBlocked<<" shell="<<s.mask.shell
+    std::cout<<std::setprecision(12)<<"W8_CANONICAL_REEF h_m="<<s.water.cellSize<<" admitted_wet="<<s.admission.admitted<<" actual_solid="<<s.admission.solid<<" mixed="<<s.admission.mixed<<" dry="<<s.admission.dry<<" shell_wet="<<s.admission.shellWet
         <<" world_center="<<w.x<<","<<w.y<<","<<w.z<<" travel_m="<<length(s.animal.center()-start->animal.center())
         <<" ticks="<<s.clock.ticks()<<" work_J="<<s.totalWork<<" divergence_per_s="<<s.last.divergence
         <<" anchor_Ns="<<length(s.anchorReaction)<<" P_residual_Ns="<<s.maxMomentumResidual

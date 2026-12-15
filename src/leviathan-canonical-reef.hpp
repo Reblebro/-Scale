@@ -4,8 +4,7 @@
 #include "leviathan-clock.hpp"
 #include "leviathan-quest-swim.hpp"
 #include "vr-water-cells.hpp"
-#include "leviathan-terrain-water-mask.hpp"
-#include "leviathan-stationary-water.hpp"
+#include "leviathan-canonical-wet-domain.hpp"
 
 namespace leviathan {
 // Bounded, sealed whole-wet voxel domain in real canonical terrain.
@@ -17,8 +16,8 @@ struct ReefReport {double work{},thrust{},divergence{};};
 struct CanonicalReef {
     scalevr::WetFootprint footprint;
     LocalWater water;
-    TerrainWaterMask mask;
-    SolidWater terrain;
+    CanonicalWetDomain domain;
+    CanonicalWetDomain::GeometryReport admission;
     DynamicTail animal;
     OceanClock clock;
     ReefReport last{};
@@ -26,8 +25,8 @@ struct CanonicalReef {
     double totalWork{},maxMomentumResidual{},pressureLoss{};
     Vec anchorReaction{};
     std::uint64_t geometryGeneration{},loadGeneration{};
-    CanonicalReef(scalevr::WetFootprint wet,LocalWater w,Vec center,TerrainWaterMask m):
-        footprint(wet),water(w),mask(m),animal(ReefFish,center){}
+    CanonicalReef(scalevr::WetFootprint wet,LocalWater w,Vec center):
+        footprint(wet),water(w),animal(ReefFish,center){}
     Vec worldOffset()const{return {0,footprint.surface,0};}
     Vec worldCenter()const{return animal.center()+worldOffset();}
     static Box segmentSweep(const RigidSwimBody& a,const RigidSwimBody& b,double len){
@@ -52,14 +51,14 @@ struct CanonicalReef {
             if(!scalevr::wetClearance(world,footprint,{b.lo+worldOffset(),b.hi+worldOffset()}).clear())return false;
             for(unsigned c=0;c<8;++c){
                 const Vec p{c&1?b.hi.x:b.lo.x,c&2?b.hi.y:b.lo.y,c&4?b.hi.z:b.lo.z};
-                if(!FaceCoupling::sample(w,p,mask.solid))return false;
+                if(!FaceCoupling::sample(w,p,domain.excluded()))return false;
             }
         }
         return true;
     }
     bool geometryCurrent(const scalevr::LabWorld& world)const{
         auto current=terrainWaterMask(world,footprint,water,worldOffset());
-        return current&&terrainMaskUnchanged(mask,*current);
+        return current&&current->solid==domain.excluded();
     }
     static std::optional<CanonicalReef> create(const scalevr::LabWorld& world){
         const WaterArea area(world);
@@ -79,12 +78,11 @@ struct CanonicalReef {
                     if(!band.valid||!band.available)continue;
                     const Vec c{x,(band.minY+band.maxY)*.5-wet.surface,z};
                     LocalWater w(h,c-Vec{half,half,half-.06});
-                    auto m=terrainWaterMask(world,wet,w,{0,wet.surface,0});
-                    if(!m||!m->fluid||!m->geometryBlocked)continue;
-                    const auto geometry=scalevr::classifyWaterCells(world,wet,w,{0,wet.surface,0});
-                    if(!geometry.valid||!geometry.count(scalevr::WaterCellKind::Solid))continue;
-                    CanonicalReef scene(wet,w,c,*m);
-                    if(!scene.terrain.setStationaryMask(m->solid)||
+                    CanonicalReef scene(wet,w,c);
+                    scene.admission=scene.domain.initialize(world,wet,w,{0,wet.surface,0});
+                    if(scene.admission.status!=CanonicalWetDomain::Status::Accepted||
+                       !scene.admission.solid||
+                       scene.admission.admitted==scene.admission.wet||
                        !scene.supported(scene.animal,scene.animal,w,world))continue;
                     scene.geometryGeneration=world.saveGeneration;scene.loadGeneration=world.loadGeneration;
                     return scene;
@@ -121,16 +119,18 @@ struct CanonicalReef {
             return ReefReject::Geometry;
         if(!supported(animal,animal,water,world))return ReefReject::Support;
         auto a=animal;auto w=water;
-        const auto before=MaskedTransport::account(w,mask.solid,{});
+        const auto before=domain.account(w);
         const Vec p0=before.momentum+a.momentum();
         const double e0=before.energy+a.energy();
-        const auto r=a.stepWithLoads(w,input,Loads{mask.solid});
+        const auto r=a.stepWithLoads(w,input,Loads{domain.excluded()});
         if(!r.accepted)return ReefReject::Animal;
         if(!supported(animal,a,w,world))return ReefReject::Support;
-        const auto q=advanceStationaryWater(terrain,w,Step,1e-6,limit);
-        if(!q.accepted)return ReefReject::Field;
-        const auto end=MaskedTransport::account(w,mask.solid,{});
-        const double residual=length(end.momentum+a.momentum()+q.anchorImpulse-p0);
+        const auto q=domain.advance(world,w,Step,1e-6,limit);
+        if(q.status==CanonicalWetDomain::Status::GeometryChanged)return ReefReject::Geometry;
+        if(q.status!=CanonicalWetDomain::Status::Accepted||q.advancedSeconds!=Step)return ReefReject::Field;
+        const Vec anchor=q.wallImpulse*(-1.);
+        const auto end=domain.account(w);
+        const double residual=length(end.momentum+a.momentum()+anchor-p0);
         const double work=r.motorWork+r.thrustWork;
         // Static geometry contributes an external reaction, not lost
         // water momentum. Neutral fully submerged segments have zero
@@ -138,12 +138,12 @@ struct CanonicalReef {
         if(!std::isfinite(work)||work<0||!std::isfinite(totalWork+work)||
            !std::isfinite(residual)||residual>1e-8||
            end.energy+a.energy()>e0+work+r.constraintGain+1e-8||
-           !finite(anchorReaction+q.anchorImpulse))return ReefReject::Animal;
+           !finite(anchorReaction+anchor))return ReefReject::Animal;
         for(int i=0;i<LocalWater::Count;++i)for(int c=0;c<3;++c)
-            if(!MaskedTransport::freeFace(mask.solid,i,c)&&w.velocity[i][c]!=0.)return ReefReject::Field;
-        animal=a;water=w;last={work,r.thrustImpulse,q.final.projection.after};totalWork+=work;
-        anchorReaction+=q.anchorImpulse;maxMomentumResidual=std::max(maxMomentumResidual,residual);
-        pressureLoss+=std::max(0.,q.energyBefore-q.energyAfter);
+            if(!MaskedTransport::freeFace(domain.excluded(),i,c)&&w.velocity[i][c]!=0.)return ReefReject::Field;
+        animal=a;water=w;last={work,r.thrustImpulse,q.after.after};totalWork+=work;
+        anchorReaction+=anchor;maxMomentumResidual=std::max(maxMomentumResidual,residual);
+        pressureLoss+=std::max(0.,q.pressureLoss);
         geometryGeneration=world.saveGeneration;loadGeneration=world.loadGeneration;
         return ReefReject::None;
     }

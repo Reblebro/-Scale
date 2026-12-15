@@ -40,7 +40,7 @@ static int reefLab(){
         const auto p=scene->worldCenter(),v=scene->animal.momentum()/ReefFish.mass;
         std::cout<<std::setprecision(12)<<"REEF ticks="<<scene->clock.ticks()<<" cell_m="<<scene->water.cellSize
           <<" pos "<<p.x<<' '<<p.y<<' '<<p.z<<" vel "<<v.x<<' '<<v.y<<' '<<v.z
-          <<" wet_cells="<<scene->mask.fluid<<" geometry_blocked="<<scene->mask.geometryBlocked
+          <<" wet_cells="<<scene->admission.admitted<<" actual_solid="<<scene->admission.solid
           <<" anchor_Ns="<<length(scene->anchorReaction)<<" work_J="<<scene->totalWork<<" divergence="<<scene->last.divergence
           <<" rejection="<<int(scene->rejection)<<"\n";
     };
