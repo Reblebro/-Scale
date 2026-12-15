@@ -28,6 +28,14 @@ inline double canonicalSectionWet(const scalevr::LabWorld& world,Vec worldCenter
     if(!bed||!std::isfinite(*bed)||*bed>=surface)return 0.;
     return std::clamp(sphereWet(worldCenter.y-surface,radius)-sphereWet(worldCenter.y-*bed,radius),0.,1.);
 }
+// Wet state requires a real water column at the tracked body centre.
+// Partial immersion remains valid; the surface hysteresis is owned by
+// WaterArea. A buried or constructed-over centre cannot activate swimming.
+inline bool canonicalWaterColumn(const scalevr::LabWorld& world,Vec center,double surface){
+    if(!finite(center)||!std::isfinite(surface)||swimSectionBlocked(world,center,.01))return false;
+    const auto bed=world.height(center);
+    return bed&&std::isfinite(*bed)&&*bed<surface&&center.y>*bed;
+}
 // Conservative full horizontal proxy envelope for artificial movement;
 // the diagonal of each canonical roof triangle is included in its maximum.
 // A tracked pose already below this envelope is not teleported upward.
