@@ -1,6 +1,6 @@
 #pragma once
 #include "leviathan-point-tail.hpp"
-#include "leviathan-joint.hpp"
+#include "leviathan-hinge-solve.hpp"
 
 namespace leviathan {
 // Two dynamic rigid segments, one physical Y-axis hinge. All lengths, mass,
@@ -8,6 +8,8 @@ namespace leviathan {
 // Tail lift is still a reduced-order axial coefficient, not resolved fin flow.
 struct DynamicTailReport {
     bool accepted{};
+    unsigned sweeps{};
+    double anchorImpulse{},alignmentImpulse{},stopImpulse{},linearResidual{},angularResidual{};
     double angle{},rate{},gap{},tilt{},thrustImpulse{},motorWork{},thrustWork{},
         constraintGain{},constraintChange{};
 };
@@ -81,19 +83,29 @@ struct DynamicTail {
             if(!drive.accepted)return r;
             r.motorWork=drive.positiveWork;
         }
-        // A motor-only velocity is not a feasible hinge velocity: the
-        // anchor also imposes translation and the angular stop can brake.
-        // Split the original six sweeps around the external loads. Measure
-        // propulsion after projection onto the physical hinge, not before.
-        auto account=[&](double d){r.constraintChange+=d;r.constraintGain+=std::max(0.,d);};
+        // The two load stages share one aggregate constraint budget.
+        // The W09 solver checks actual stabilized residuals, not just a
+        // fixed number of row sweeps. No full-budget reissue after thrust.
+        HingeSolve constraints{a.pin,a.alignment,a.stop};
+        constraints.maxSweeps=32;
+        constraints.linearTolerance=1e-5*species.length*species.maxJointRate;
+        constraints.angularTolerance=1e-5*species.maxJointRate;
         auto constrain=[&](){
-            for(int i=0;i<3;++i){
-                const auto p=solveAnchor(a.torso,a.tail,a.pin,dt);
-                const auto h=solveHingeAlignment(a.torso,a.tail,a.alignment,dt);
-                const auto s=solveHingeStop(a.torso,a.tail,a.stop,dt);
-                if(!p.accepted||!h.accepted||!s.accepted)return false;
-                account(p.kineticChange);account(h.kineticChange);account(s.kineticChange);
-            }
+            if(r.sweeps>=64)return false;
+            constraints.maxSweeps=std::min(32u,64-r.sweeps);
+            const auto solved=solveBoundedHinge(a.torso,a.tail,constraints,dt);
+            r.sweeps+=solved.sweeps;
+            r.anchorImpulse+=solved.anchorImpulse;
+            r.alignmentImpulse+=solved.alignmentImpulse;
+            r.stopImpulse+=solved.stopImpulse;
+            r.linearResidual=solved.linearResidual;
+            r.angularResidual=std::max(solved.alignmentResidual,solved.stopResidual);
+            r.constraintGain+=solved.positiveCorrectionWork;
+            r.constraintChange+=solved.kineticChange;
+            if(!solved.accepted())return false;
+            constraints.anchor.maxImpulse=std::max(0.,a.pin.maxImpulse-r.anchorImpulse);
+            constraints.alignment.maxImpulse=std::max(0.,a.alignment.maxImpulse-r.alignmentImpulse);
+            constraints.stop.maxImpulse=std::max(0.,a.stop.maxImpulse-r.stopImpulse);
             return true;
         };
         if(!constrain())return r;

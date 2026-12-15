@@ -4,7 +4,7 @@
 #include <iostream>
 using namespace leviathan;
 static LocalWater pool(){return LocalWater(10.,{-60,-110,-60});}
-struct Summary {double speed{},travel{},yaw{},thrust{},work{},correction{},gap{},angle{},rate{},p{},l{},energyError{};};
+struct Summary {double sweeps{},linearResidual{},angularResidual{},speed{},travel{},yaw{},thrust{},work{},correction{},gap{},angle{},rate{},p{},l{},energyError{};};
 static Summary replay(Species s,double effort,double bend,double dt){
     auto water=pool();DynamicTail a(s,{0,-40,0});
     // Reflection reverses the entire gait, including its oscillatory phase.
@@ -19,7 +19,16 @@ static Summary replay(Species s,double effort,double bend,double dt){
     Summary out;
     for(int i=0;i<int(std::round(2/dt));++i){
         const auto r=a.step(water,{effort,bend},dt);
-        if(!r.accepted){std::cerr<<"W8_REJECT length="<<s.length<<" tick="<<i<<std::endl;std::abort();}
+        if(!r.accepted){std::cerr<<"W8_REJECT length="<<s.length<<" tick="<<i<<" sweeps="<<r.sweeps<<" linear="<<r.linearResidual<<" angular="<<r.angularResidual<<std::endl;std::abort();}
+        out.sweeps=std::max(out.sweeps,double(r.sweeps));
+        out.linearResidual=std::max(out.linearResidual,r.linearResidual);
+        out.angularResidual=std::max(out.angularResidual,r.angularResidual);
+        assert(r.sweeps<=64);
+        assert(r.anchorImpulse<=a.pin.maxImpulse+1e-8*std::max(1.,a.pin.maxImpulse));
+        assert(r.alignmentImpulse<=a.alignment.maxImpulse+1e-8*std::max(1.,a.alignment.maxImpulse));
+        assert(r.stopImpulse<=a.stop.maxImpulse+1e-8*std::max(1.,a.stop.maxImpulse));
+        assert(r.linearResidual<=1e-5*s.length*s.maxJointRate);
+        assert(r.angularResidual<=1e-5*s.maxJointRate);
         out.thrust+=r.thrustImpulse;out.work+=r.motorWork+r.thrustWork;out.correction+=r.constraintGain;
         out.gap=std::max(out.gap,r.gap);out.angle=std::max(out.angle,std::abs(r.angle));
         out.rate=std::max(out.rate,std::abs(r.rate));
@@ -37,6 +46,7 @@ static Summary replay(Species s,double effort,double bend,double dt){
         <<" bend="<<bend<<" travel_m="<<out.travel<<" speed_mps="<<out.speed<<" yaw_rad="<<out.yaw
         <<" thrust_Ns="<<out.thrust<<" work_J="<<out.work<<" correction_gain_J="<<out.correction
         <<" gap_m="<<out.gap<<" angle_rad="<<out.angle<<" rate_radps="<<out.rate
+        <<" max_sweeps="<<out.sweeps<<" linear_residual_mps="<<out.linearResidual<<" angular_residual_radps="<<out.angularResidual
         <<" P_residual_Ns="<<out.p<<" L_residual_Nms="<<out.l<<" energy_upper_error_J="<<out.energyError<<std::endl;
     // Predetermined scaled limits for this planar, fully submerged fixture.
     assert(out.gap<.01*s.length && out.angle<=s.amplitude+.005);
