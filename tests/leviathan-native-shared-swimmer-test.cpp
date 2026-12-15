@@ -21,13 +21,23 @@ int main(){
     Vec center{};bool found=false;double best=std::numeric_limits<double>::infinity();
     for(double z=-9.5;z<=-2.5;z+=.25)for(double x=-3.5;x<=3.5;x+=.25){
         const auto bed=world.height({x,0,z});if(!bed)continue;
-        Vec candidate{x,*bed+.90,z};
+        Vec candidate{x,*bed+.80,z};
         if(!area.immersed(candidate,false)||!canonicalWaterColumn(world,candidate,area.surface)||contact(candidate))continue;
         const double score=x*x+(z+6.)*(z+6.);
         if(score<best){best=score;center=candidate;found=true;}
     }
     assert(found);
     const Vec initial=center;
+    PalmWetAdmission preflight(world,swimmer.sharedFootprint,swimmer.water,swimmer.sharedDomain,swimmer.sharedWorldOffset);
+    for(size_t i=0;i<2;++i){
+        const auto h=palms(-.35)[i]->offset;
+        const Vec p=area.world(area.local(center)+h);
+        const auto a=preflight.inspect(p,p);
+        std::cout<<"PALM_PREFLIGHT index="<<i<<" status="<<int(a.status)
+            <<" wet="<<a.wetFraction<<" geometry="<<a.geometryClear
+            <<" mask="<<a.maskCurrent<<" stencil="<<a.stencilSupported
+            <<" nodes="<<a.possibleStencilNodes<<" y="<<p.y-area.surface<<"\\n";
+    }
     assert(swimmer.frame(area,center,{},palms(-.35),0,true,noFloor,contact,&world)==Vec{});
     for(int i=1;i<=120;++i){
         const auto delta=swimmer.frame(area,center,{},palms(-.35+.005*i),
@@ -35,6 +45,11 @@ int main(){
         assert(leviathan::finite(delta)&&!contact(center+delta));
         center+=delta;
     }
+    std::cout<<"SWIM_DIAG ticks="<<swimmer.clock.ticks()<<" terrain="<<swimmer.terrainTicks
+        <<" domain="<<swimmer.sharedDomainTicks<<" work="<<swimmer.work
+        <<" wet="<<swimmer.wetFraction<<" admitted="<<swimmer.palmAdmitted
+        <<" rejected="<<swimmer.palmRejected<<" invalid="<<swimmer.sharedTerrainInvalid
+        <<" center="<<center.x<<","<<center.y-area.surface<<","<<center.z<<"\\n";
     assert(swimmer.wet&&swimmer.clock.ticks()==120&&swimmer.terrainTicks==120&&
            swimmer.sharedDomainTicks==120&&swimmer.work>0&&swimmer.wetFraction>0&&
            swimmer.palmAdmitted>0&&swimmer.palmRejected==0);
