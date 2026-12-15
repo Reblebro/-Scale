@@ -74,6 +74,14 @@ int main(){try{
     const auto* afterInvalid=cache.get(world,wet,water,{});
     need(afterInvalid&&sameMask(*afterInvalid,baseline),"valid request rebuilds after invalidation");
 
+    // A different LabWorld can have identical epoch arrays but different
+    // immutable base terrain. Pointer identity must prevent cross-world reuse.
+    LabWorld other(true);other.base.fill(-1.75);
+    const auto* otherMask=cache.get(other,wet,water,{});
+    const auto freshOther=terrainWaterMask(other,wet,water,{});
+    need(otherMask&&freshOther&&sameMask(*otherMask,*freshOther)&&
+         !sameMask(*otherMask,baseline),"different world identity forces exact rebuild");
+
     // No geometry cache hit or miss may mutate the live fluid state or save.
     const auto velocity=water.velocity;const auto bytes=world.encode();
     for(int i=0;i<200;++i)need(cache.get(world,wet,water,{}),"repeat cache hit");
