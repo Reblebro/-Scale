@@ -116,10 +116,6 @@ struct Lab {
         const float x0=leviathan::WaterArea::MinX,x1=leviathan::WaterArea::MaxX,z0=leviathan::WaterArea::MinZ,z1=leviathan::WaterArea::MaxZ,y=float(pool.surface);
         auto v=[&](float x,float z){return scalevr::TerrainVertex{x,y,z,.035f,.30f,.43f};};
         uploadMesh(waterMesh,{v(x0,z0),v(x0,z1),v(x1,z1),v(x0,z0),v(x1,z1),v(x1,z0)});
-        if(swim.enableSharedTerrainWater(world,pool))
-            log("VR_SWIM shared canonical terrain-water field ready");
-        else
-            log("VR_SWIM shared terrain-water admission failed; swimming remains fail-closed");
         auto source=leviathan::johnProxy();
         std::array<std::vector<scalevr::TerrainVertex>,16> parts;
         for(auto index:source.indices){auto p=source.vertices[index];float shade=float(.60+.40*std::max(0.,p.normal.y));

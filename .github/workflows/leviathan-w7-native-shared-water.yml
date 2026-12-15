@@ -16,6 +16,10 @@ jobs:
         run: |
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-shared-water-test.cpp -o /tmp/native-shared-water
           /usr/bin/time -f 'whole_process_peak_rss_kib=%M elapsed_s=%e' /tmp/native-shared-water
+      - name: Actual tracked Quest swimmer on shared terrain field
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/leviathan-native-shared-swimmer-test.cpp -o /tmp/shared-swimmer
+          /usr/bin/time -f 'tracked_swimmer_peak_rss_kib=%M elapsed_s=%e' /tmp/shared-swimmer
       - name: Existing native tracked swimming and sealed reef regressions
         run: |
           set -euo pipefail
@@ -27,3 +31,5 @@ jobs:
         run: |
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-shared-water-test.cpp -o /tmp/native-shared-water-san
           /tmp/native-shared-water-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer tests/leviathan-native-shared-swimmer-test.cpp -o /tmp/shared-swimmer-san
+          /tmp/shared-swimmer-san
