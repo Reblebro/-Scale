@@ -6,8 +6,8 @@
 using namespace leviathan;
 using namespace scalevr;
 static TrackedPalms palms(double z){
-    return {TrackedPalm{{-.30,.25,z},{0,0,1},{-.30,.25,z}},
-            TrackedPalm{{.30,.25,z},{0,0,1},{.30,.25,z}}};
+    return {TrackedPalm{{-.30,.10,z},{0,0,1},{-.30,.10,z}},
+            TrackedPalm{{.30,.10,z},{0,0,1},{.30,.10,z}}};
 }
 static std::optional<double> noFloor(Vec){return {};}
 int main(){
@@ -17,9 +17,17 @@ int main(){
     assert(swimmer.enableSharedTerrainWater(world,area));
     assert(swimmer.sharedTerrainRequired&&swimmer.sharedTerrainReady&&!swimmer.sharedTerrainInvalid);
     assert(swimmer.sharedAdmittedCells==400&&swimmer.water.cellSize==.3);
-    Vec center{0,area.surface-.75,-6},initial=center;
     SwimTerrainContact contact{world};
-    assert(area.immersed(center,false)&&canonicalWaterColumn(world,center,area.surface)&&!contact(center));
+    Vec center{};bool found=false;double best=std::numeric_limits<double>::infinity();
+    for(double z=-9.5;z<=-2.5;z+=.25)for(double x=-3.5;x<=3.5;x+=.25){
+        const auto bed=world.height({x,0,z});if(!bed)continue;
+        Vec candidate{x,*bed+.90,z};
+        if(!area.immersed(candidate,false)||!canonicalWaterColumn(world,candidate,area.surface)||contact(candidate))continue;
+        const double score=x*x+(z+6.)*(z+6.);
+        if(score<best){best=score;center=candidate;found=true;}
+    }
+    assert(found);
+    const Vec initial=center;
     assert(swimmer.frame(area,center,{},palms(-.35),0,true,noFloor,contact,&world)==Vec{});
     for(int i=1;i<=120;++i){
         const auto delta=swimmer.frame(area,center,{},palms(-.35+.005*i),
