@@ -26,6 +26,17 @@ int main(){try{
     need(cache.counters().hits==before.hits+1&&cache.counters().rebuilds==before.rebuilds,
          "unchanged tick must not rebuild geometry");
 
+    // A canonical edit in a distant terrain page increments the global
+    // save epoch but cannot change this local field's occupancy. Only pages
+    // touched by the wet grid need to invalidate the cached mask.
+    const auto beforeDistant=cache.counters();
+    need(world.edit({18,0,18},-1,{0,0,0}),"unrelated distant terrain edit");
+    const auto* distant=cache.get(world,wet,water,{});
+    need(distant&&sameMask(*distant,baseline)&&
+         cache.counters().rebuilds==beforeDistant.rebuilds&&
+         cache.counters().hits==beforeDistant.hits+1,
+         "distant page edit must preserve local mask cache hit");
+
     // Cache hit is not permission to reuse a different lattice, transform,
     // density, cell mass or wet footprint.
     auto moved=water;moved.origin.x+=.25;
