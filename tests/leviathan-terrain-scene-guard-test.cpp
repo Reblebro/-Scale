@@ -90,7 +90,7 @@ int main(){
             contactWorld.base[z*scalevr::GridStride+x]=-2.;
     WaterArea contactArea(contactWorld);
     LivingWaterScene contact(contactArea);
-    contact.human.rigid.body.position=contactArea.local({-2.5,-3.5,-8.});
+    contact.human.rigid.body.position=contactArea.local({-2.5,-3.0,-8.});
     contact.animal.rigid.body.position=contactArea.local({2.5,-3.5,-8.});
     contact.hull.rigid.body.position=contactArea.local({0.,-1.349,-4.});
     contact.hull.rigid.body.velocity={0,-1,0};
