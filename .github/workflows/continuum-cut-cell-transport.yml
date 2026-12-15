@@ -1,0 +1,46 @@
+name: Continuum Cut-Cell Dual Transport
+
+on:
+  push:
+    branches:
+      - continuum/cut-cell-dual-transport
+    paths:
+      - "src/leviathan-cut-cell-transport.hpp"
+      - "tests/leviathan-cut-cell-transport-test.cpp"
+      - ".github/workflows/continuum-cut-cell-transport.yml"
+  pull_request:
+    branches:
+      - continuum/cut-cell-pressure-projection-r2
+    paths:
+      - "src/leviathan-cut-cell-transport.hpp"
+      - "tests/leviathan-cut-cell-transport-test.cpp"
+      - ".github/workflows/continuum-cut-cell-transport.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compile and run conservative dual-transport suite
+        run: |
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror \
+            tests/leviathan-cut-cell-transport-test.cpp \
+            -o /tmp/leviathan-cut-cell-transport-test
+          /tmp/leviathan-cut-cell-transport-test
+
+      - name: Compile and run ASan, UBSan and float-cast-overflow suite
+        run: |
+          c++ -std=c++20 -O1 -g -Wall -Wextra -Werror \
+            -fsanitize=address,undefined,float-cast-overflow \
+            -fno-sanitize-recover=all -fno-omit-frame-pointer \
+            tests/leviathan-cut-cell-transport-test.cpp \
+            -o /tmp/leviathan-cut-cell-transport-test-sanitized
+          /tmp/leviathan-cut-cell-transport-test-sanitized
