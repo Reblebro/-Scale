@@ -31,7 +31,12 @@ function Verify-Archive([string]$zipPath,$metadata,[string]$tag,[bool]$preview) 
     if ($metadata.tag_name -cne $tag -or $metadata.draft -or [bool]$metadata.prerelease -ne $preview) {
         throw "Release metadata/channel mismatch for $tag"
     }
-    $asset=@($metadata.assets | Where-Object { $_.name -ceq "Scale-$tag-Windows-x64.zip" })
+    $assetName="Scale-$tag-Windows-x64.zip"
+    if ($Mode -eq 'shipped-candidate' -and $tag -ceq $NewTag -and
+        [IO.Path]::GetFileName($zipPath) -ceq "Scale-$tag-Windows-x64-update.zip") {
+        $assetName="Scale-$tag-Windows-x64-update.zip"
+    }
+    $asset=@($metadata.assets | Where-Object { $_.name -ceq $assetName })
     if ($asset.Count -ne 1 -or $asset[0].state -ne 'uploaded') { throw "Missing Windows package for $tag" }
     if ((Get-Item -LiteralPath $zipPath).Length -ne [long]$asset[0].size -or
         ('sha256:'+(Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()) -cne $asset[0].digest) {

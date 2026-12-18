@@ -3,10 +3,11 @@
 Run an installed or locally built copy without opening your campaign:
 
 ```sh
-./scale-frontier --benchmark-goblins --render-scale 100
+./scale-frontier --benchmark-goblins --benchmark-preset standard
+./scale-frontier --benchmark-goblins --benchmark-preset pace120
 ```
 
-On Windows use `!Scale.exe --benchmark-goblins --render-scale 100`.
+On Windows replace `./scale-frontier` with `!Scale.exe`. The in-game preset is Graphics > 5 PACE 120. It sets an upper limit, reduces rendering load, and disables VSync (which can cause tearing); it does not change game physics. Benchmark presets never change saved settings.
 The test builds a fixed citadel scene in memory, warms the renderer, and
 measures 240 frames. It runs the real guard simulation and renderer. It
 never loads or writes a campaign. The measurement waits for rendering to finish,

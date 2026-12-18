@@ -41,6 +41,11 @@ int main(int argc,char** argv){
     check(oldProfile.motionBlur==0 && oldProfile.depthOfField==0 &&
           oldProfile.saturation==2 && oldProfile.weaponFX==2,
           "v4 profile did not retain neutral defaults");
+    GraphicsOptions pace;pace.backend=2;pace.preset(4);
+    check(pace.fps==4 && pace.vsync==0 && pace.resolution==75 &&
+          pace.detail==GraphicsOptions{}.detail && pace.distance==GraphicsOptions{}.distance &&
+          pace.rays==0 && pace.shadows==1 && pace.motionBlur==0 && pace.backend==2,
+          "PACE 120 must reduce GPU work without overriding renderer or character detail");
     GraphicsOptions ultra;ultra.preset(3);
     check(ultra.motionBlur==0 && ultra.depthOfField==0 && ultra.grain==0,
           "Ultra preset must not force cinematic blur or grain");
@@ -122,6 +127,8 @@ int main(int argc,char** argv){
         check(pixels("grain.ppm")!=base,"film grain setting did not change rendered image");
         r.graphics().preset(3);render("ultra.ppm",1);pixels("ultra.ppm");
         r.graphics().preset(0);render("low.ppm",1);pixels("low.ppm");
+        r.graphics().preset(4);render("pace120.ppm",1);pixels("pace120.ppm");
+        check(r.effectiveRenderScale()==75,"PACE 120 did not apply the actual render scale");
         r.graphics().resolution=25;render("quarter.ppm",1);pixels("quarter.ppm");
         r.graphics().preset(1);render("restored.ppm",1);check(pixels("restored.ppm")==base,"default did not restore baseline");
         r.graphics().preset(3);v.near=.000002;v.far=90;render("log-depth.ppm",2);pixels("log-depth.ppm");
