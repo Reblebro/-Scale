@@ -51,6 +51,7 @@ jobs:
           test "$(grep -c '15 accepted physical ticks, frame drawn' lab.txt)" = 3
           ./scale-frontier --self-test
           timeout 600 xvfb-run -a ./scale-frontier --software --play-test
+          timeout 180 xvfb-run -a ./scale-frontier --software --no-save --verify-witness-recoil
       - name: Rehearse exact Linux picker update and failed-start rollback
         run: |
           set -euo pipefail
@@ -155,6 +156,28 @@ jobs:
             if (!$proc.WaitForExit(600000)) { $proc.Kill(); throw 'Native Windows gameplay timed out' }
             Get-Content "$root/stdout.txt","$root/stderr.txt"
             if ($proc.ExitCode -ne 0) { throw "Native Windows gameplay exited $($proc.ExitCode)" }
+            $info=[Diagnostics.ProcessStartInfo]::new()
+            $info.FileName=$exe
+            $info.Arguments='--no-save --verify-witness-recoil'
+            $info.UseShellExecute=$false
+            $info.RedirectStandardOutput=$true
+            $info.RedirectStandardError=$true
+            $recoil=[Diagnostics.Process]::new()
+            $recoil.StartInfo=$info
+            try {
+              if (!$recoil.Start()) { throw 'Could not start the native recoil acceptance test' }
+              $null=$recoil.Handle
+              $outTask=$recoil.StandardOutput.ReadToEndAsync()
+              $errTask=$recoil.StandardError.ReadToEndAsync()
+              if (!$recoil.WaitForExit(180000)) { $recoil.Kill(); throw 'Native recoil acceptance timed out' }
+              $out=$outTask.GetAwaiter().GetResult()
+              $errTask.GetAwaiter().GetResult() | Write-Host
+              $out | Write-Host
+              if ($recoil.ExitCode -ne 0 -or $out -notlike '*shared mesh and recovery verified*') {
+                throw 'Native Windows recoil acceptance did not pass'
+              }
+            } finally { $recoil.Dispose() }
+
           } finally { Pop-Location }
       - name: Rehearse installed stable Windows update without publishing
         shell: pwsh

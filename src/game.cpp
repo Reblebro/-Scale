@@ -6769,6 +6769,56 @@ void Game::saveMicro(std::ostream& out) const {
     }
 }
 
+void Game::verifyWitnessRecoil(){
+    const auto check=[](bool condition,const char* text){if(!condition)throw std::runtime_error(text);};
+    check(modernWorld && world.seed.has_value(),"Witness recoil test needs a seeded world");
+    readOnly();
+    level=family=-1;zoom=goalZoom=0;precision=0;feet={.5,86.001,.5};
+    world.stream(floorCell(feet),2);
+    for(int x=-15;x<=15;x++)for(int z=-5;z<=24;z++)world.apply({0,{x,85,z},Stone});
+    witness={};witness.active=true;witness.family=family;witness.level=level;
+    witness.feet={.5,86.001,6.5};witness.heading=Pi;witness.crouched=true;
+    witness.sight.observe(camera(),0,1);
+    for(int i=0;i<24;i++)updateWitnessRig(1./60);
+    const auto aimAt=[&](Vec point){const Vec v=point-camera();yaw=std::atan2(v.x,-v.z);pitch=std::atan2(v.y,std::hypot(v.x,v.z));};
+    aimAt(witness.rig.frame.point(witness.rig.pose.neck)+Vec{0,.12,0});
+    check(witnessHit(camera(),viewDirection(yaw,pitch),25)<25,"Live mesh was not hittable");
+    bag[PulseRounds]=6*FullBlock;rifleLoaded=6;armed=true;weapon=PulseRifle;
+    const auto before=bag;const int hp=health;const Vec position=witness.feet;
+    fire();
+    check(bag[PulseRounds]==before[PulseRounds],"Witness failed to refund round");
+    check(std::accumulate(bag.begin(),bag.end(),std::int64_t{})-std::accumulate(before.begin(),before.end(),std::int64_t{})==FullBlock,"Witness reward was not exactly one resource");
+    auto& impact=bolts[(nextBolt+bolts.size()-1)%bolts.size()];
+    check(impact.absorbed && witness.feet==position && health==hp,"Shot harmed or moved the Witness or player");
+    check(impact.impact==pulsefx::Impact::Witness,"Witness collision did not create its distinct visual impact");
+    check(witness.hitRecoil.age==0.,"mesh hit did not initiate Witness recoil");
+    const auto shotRecoil=witness.hitRecoil;
+    const auto restingRig=witness.rig;
+    updateWitnessRig(.065);
+    const auto deflected=witness.rig.pose;
+    const auto deflectedHead=witnessPose()[1].origin;
+    witness.rig=restingRig;
+    witness.hitRecoil={};
+    updateWitnessRig(.065);
+    const auto steady=witness.rig.pose;
+    const Vec offset=witness.rig.frame.vector(deflected.neck-steady.neck);
+    check(length(offset)>.10 && dot(offset,unit(shotRecoil.impulse))>.10,
+          "absorbed round did not move the actual head away from the impact");
+    check(length(deflectedHead-witnessPose()[1].origin-offset*witness.scale)<1e-8,
+          "rendered skull and hit mesh diverged from the recoil pose");
+    for(int i=0;i<2;++i){
+        check(length(steady.legs[i].tip-deflected.legs[i].tip)<1e-8 &&
+              length(steady.arms[i].tip-deflected.arms[i].tip)<1e-8,
+              "head recoil displaced a foot or hand");
+    }
+    witness.hitRecoil=shotRecoil;
+    updateWitnessRig(.34);
+    check(length(witness.hitRecoil.advance(0.))==0. &&
+          witness.feet==position && witness.active,
+          "Witness recoil did not settle without translating the body");
+    std::cout<<"PASS: live Pulse hit moved the Witness head while its hands and feet stayed planted; shared mesh and recovery verified\n";
+}
+
 void Game::verifyHorror(const std::filesystem::path& path){
     const auto check=[](bool condition,const char* text){if(!condition)throw std::runtime_error(text);};
     check(modernWorld && world.seed.has_value(),"Horror test needs a seeded world");

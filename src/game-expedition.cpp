@@ -236,7 +236,7 @@ void Game::fire(){
     const bool reachedWitness=absorbed && stop==intercept && guardStop==intercept;
     if(reachedWitness){
         surface=pulsefx::Impact::Witness;hitNormal=ray*-1;
-        damageWitness(damage);
+        damageWitness(damage,ray);
         const int item=dread::reward(bag,lootState);
         message(item==Air?"Round returned. Material storage full.":std::string("Round returned  |  +1 ")+materialName(item));
     }
@@ -524,8 +524,9 @@ std::optional<Hit> Game::witnessRay(Vec from,Vec dir,double reach){
     return terrain;
 }
 
-void Game::damageWitness(int amount){
+void Game::damageWitness(int amount,Vec direction){
     god::reactToImpact(witness.active,amount,witness.rage,witnessCaution);
+    if(witness.active)witness.hitRecoil.receive(direction,amount);
 }
 
 void Game::updateWitness(double dt){
@@ -1089,6 +1090,17 @@ void Game::updateWitnessRig(double dt){
     }
     witness.rig.update(frame,witness.crouched,witness.climbing,witness.falling && !witness.climbing,
         witness.climbDirection,headroom,dt,scene);
+    // The contact solver retains exclusive ownership of all limb anchors,
+    // body translation and gait. Apply the look-away to the neck and connected
+    // skin only; that same pose drives rendering and triangle interception.
+    const Vec recoil=witness.hitRecoil.advance(dt);
+    const double reach=length(recoil)*witness.scale;
+    if(reach>1e-5*witness.scale && !witness.climbing && !witness.falling &&
+       event.mode!=dread::Mode::Feed){
+        const Vec start=frame.point(witness.rig.pose.neck);
+        if(!witnessRay(start,unit(recoil),reach+.12*witness.scale))
+            witness.rig.pose.neck+=frame.localVector(recoil);
+    }
     witness.groundedPose=std::any_of(witness.rig.limbs.begin(),witness.rig.limbs.end(),
         [](const contact::Limb& limb){return limb.phase==contact::Phase::Stance;});
     refreshWitnessMesh(dt);
