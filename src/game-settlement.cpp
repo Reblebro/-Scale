@@ -897,6 +897,7 @@ void Game::updateGoblinVillage(double dt){
             guard.socialPending=false;guard.socialUntil=0.;
         }
         if(guard.socialUntil>guard.visualClock && guard.fallSpeed<=.2){
+            guard.visitor={};
             const Vec to=player-guard.feet;
             const double wanted=std::atan2(to.x,to.z);
             turn(wanted,7.);
@@ -913,6 +914,19 @@ void Game::updateGoblinVillage(double dt){
             guard.alertAge+=dt;
             if(guard.alertAge>6.0){guard.alert=false;guard.patrolWait=1.+role*.6;}
         }
+        // Neutral visitors passing just outside chest defense get a brief
+        // role-specific glance only if the eyes can actually see them.
+        const bool visitorEligible=!scoutSub.piloting && !fighting && !guard.alert &&
+            civilization::peaceful(armed,guard.health,guard.defending,guard.attackAge) &&
+            guard.suspicion<=.25 && guard.fallSpeed<=.2 &&
+            playerDistance>=goblinperception::VisitorNotice::Near*factor &&
+            playerDistance<goblinperception::VisitorNotice::Far*factor;
+        guard.visitor.update(guard.visualClock,role,visitorEligible,player,[&](){
+            const Vec eyes=guard.feet+Vec{0,1.12*goblinScale(),0};
+            return goblinperception::sees(eyes,camera(),guard.yaw,guard.headTurn,factor,
+                [&](Vec origin,Vec ray,double reach){return bool(witnessRay(origin,ray,reach));});
+        });
+        const bool watchingVisitor=guard.visitor.watching(guard.visualClock);
         const Vec home=guardChest()+Vec{role==1?1.45:role==2?-1.45:0.,0,role==1?1.3:role==2?-1.3:0.}*factor;
         // Stable patrol posts with staggered rests, spanning the courtyard,
         // outer wall, central keep and the chest. All are in the same world.
@@ -959,7 +973,7 @@ void Game::updateGoblinVillage(double dt){
             requested=guard.routeGoal;
         else guard.routeActive=false;
         const Vec focus=fighting?witness.feet:guard.alert?player:
-            guard.suspicion>.25?guard.lastIntruder:requested;
+            guard.suspicion>.25?guard.lastIntruder:watchingVisitor?guard.visitor.lastSeen:requested;
         const double look=std::atan2(focus.x-guard.feet.x,focus.z-guard.feet.z);
         const auto clearStrike=[&](){
             if(!fighting || range>(settlement::attackReach(role)+.3)*factor)return false;
@@ -989,9 +1003,10 @@ void Game::updateGoblinVillage(double dt){
         const double stop=fighting && !retreat && !guard.routeActive &&
             requested.x==witness.feet.x && requested.z==witness.feet.z && clearStrike()?
             (settlement::attackReach(role)-.38)*factor:.65*factor;
-        if(resting || gap<=stop+.1*factor || guard.fallSpeed>.2){
+        if(resting || gap<=stop+.1*factor || guard.fallSpeed>.2 ||
+           guard.visitor.pausing(guard.visualClock)){
             if(fighting)turn(look,4.);
-            const double idleLook=guard.suspicion>.25?
+            const double idleLook=guard.suspicion>.25 || watchingVisitor?
                 std::remainder(look-guard.yaw,2*Pi):
                 resting?.28*std::sin(guard.wanderPhase*.57+role):
                 std::remainder(look-guard.yaw,2*Pi);
@@ -1384,7 +1399,44 @@ void Game::verifyGoblinPatrol(){
     }
     for(int role=0;role<3;role++)if(maximum[role]<1.0*u)
         throw std::runtime_error("Goblin did not wander around the microscopic citadel");
-    std::cout<<"PASS: three tier-eight goblins patrol continuously, steer around solid architecture\n";
+    auto& sentinel=goblin(0);
+    armed=false;
+    sentinel.alert=sentinel.defending=false;
+    sentinel.visitor={};
+    sentinel.patrolWait=2.;
+    sentinel.headTurn=0.;
+    bool clearVisitorFixture=false;
+    const Vec eyes=sentinel.feet+Vec{0,1.12*goblinScale(),0};
+    for(int candidate=0;candidate<16;++candidate){
+        const double direction=candidate*Pi/8.;
+        feet=sentinel.feet+Vec{std::sin(direction),0,std::cos(direction)}*(12.5*u);
+        if(!goblinperception::sees(eyes,camera(),direction,0.,u,
+            [&](Vec origin,Vec ray,double reach){return bool(witnessRay(origin,ray,reach));}))
+            continue;
+        sentinel.yaw=direction-.28;
+        clearVisitorFixture=true;
+        break;
+    }
+    if(!clearVisitorFixture)throw std::runtime_error("No clear line for the native visitor fixture");
+    const Vec visitor=feet;
+    for(int frame=0;frame<18 && !sentinel.visitor.watching(sentinel.visualClock);++frame)
+        updateGoblinVillage(1./60);
+    if(!sentinel.visitor.watching(sentinel.visualClock) ||
+       !sentinel.visitor.pausing(sentinel.visualClock) ||
+       sentinel.alert || sentinel.defending || sentinel.visitor.lastSeen!=visitor ||
+       sentinel.headTurn<.1)
+        throw std::runtime_error("Sentinel did not glance at a visible neutral visitor: watch="+
+            std::to_string(sentinel.visitor.watching(sentinel.visualClock))+" pause="+
+            std::to_string(sentinel.visitor.pausing(sentinel.visualClock))+" alert="+
+            std::to_string(sentinel.alert)+" head="+std::to_string(sentinel.headTurn)+
+            " clock="+std::to_string(sentinel.visualClock)+" fall="+std::to_string(sentinel.fallSpeed));
+    feet=sentinel.feet-(visitor-sentinel.feet);
+    for(int frame=0;frame<45;++frame)updateGoblinVillage(1./60);
+    if(sentinel.visitor.watching(sentinel.visualClock) ||
+       sentinel.visitor.pausing(sentinel.visualClock) || sentinel.alert || sentinel.defending)
+        throw std::runtime_error("Sentinel did not stand down after losing the visitor");
+    std::cout<<"PASS: three tier-eight goblins patrol continuously, steer around solid architecture; "
+        <<"sentinel glances at a visible neutral visitor and stands down after losing sight\n";
 }
 
 void Game::previewFortress(const std::filesystem::path& path){
