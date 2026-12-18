@@ -14,7 +14,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 8
+          # Validate ancestry against the pinned baseline as the preview grows.
+          fetch-depth: 0
           persist-credentials: false
       - name: Bind the preview to the verified physics baseline
         run: git merge-base --is-ancestor 5d23e81f13930b5412dd9f86f151b1c4c24f02ce HEAD
