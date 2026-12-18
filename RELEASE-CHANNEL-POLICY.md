@@ -11,3 +11,24 @@
 - **Explicit preview/tester opt-in:** prerelease ZIPs must be packaged with `--channel preview` for Linux and `-Channel preview` for Windows builds. Their manifest selects the GitHub published releases catalog and allows newer prereleases. Ordinary installations remain stable-only and do not change channels automatically.
 - **First-install guarantee:** generated `world/row-*.bin` data is a game asset, not a save. Actual player saves and profile directories are forbidden in packaged distributions. Existing saved worlds stay in their per-user folder and are never deleted during updates.
 - **Safe menu promotion:** a staged and verified update can trigger one bounded restart from the world-free main menu through the launcher. No running world or open save is replaced.
+
+## Player-updatable release gate
+
+Before announcing a release, rehearse the upgrade from an installed copy of the
+previous public build on native Linux and Windows. Verify that the in-game update
+is discoverable, the verified payload is staged without interrupting gameplay,
+and a safe restart launches the new version into gameplay. Verify save bytes and
+the recovery path on a failed startup. Record the baseline version, tag, asset
+hash, platform, and outcomes. A successful build or downloadable CI artifact is
+not this proof. Announce preview builds only when players already opted into the
+preview channel can update into them in-game.
+
+Prefer a terrain-reuse package when the published baseline and candidate world
+hashes agree; still provide a complete first-install package. Never advertise a
+smaller update as a live result before testing the exact payload.
+
+`tools/rehearse_linux_update.py` isolates the real shipped Linux launchers and
+packages in a temporary installation. Run it with `--baseline`,
+`--baseline-sha256`, `--candidate`, and `--candidate-sha256`. This checks local
+delivery, staging, relaunch, rendering, and save preservation. It does not cover
+the live release feed, menu-driven restart, Windows, or a failed-start rollback.
