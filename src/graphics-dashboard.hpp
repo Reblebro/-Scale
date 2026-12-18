@@ -7,6 +7,8 @@
 
 namespace graphicsui {
 constexpr int Columns=3, Rows=12, Count=Columns*Rows;
+constexpr int Presets=5;
+inline constexpr std::array<const char*,Presets> PresetNames{"1   LOW","2   STANDARD","3   HIGH","4   ULTRA","5   PACE 120"};
 constexpr float Width=1200.f, Height=665.f;
 inline constexpr std::array<int,Count> VisualOrder{{
     // Display and rendering
@@ -108,6 +110,6 @@ inline int column(int option){
 inline Rect preset(Layout l,int index){
     return {l.x+(22+126*index)*l.s,l.y+563*l.s,119*l.s,30*l.s};
 }
-inline Rect reset(Layout l){return {l.x+534*l.s,l.y+563*l.s,152*l.s,30*l.s};}
+inline Rect reset(Layout l){return {l.x+654*l.s,l.y+563*l.s,140*l.s,30*l.s};}
 inline Rect back(Layout l){return {l.x+(Width-158)*l.s,l.y+6*l.s,143*l.s,30*l.s};}
 } // namespace graphicsui

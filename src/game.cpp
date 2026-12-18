@@ -1293,7 +1293,10 @@ void Game::key(int key) {
                 renderer.graphics()=GraphicsOptions{};
                 renderer.graphics().backend=selectedBackend;
             }
-            if(key>=One && key<=Four)renderer.graphics().preset(key-One);
+            if(key>=One && key<One+graphicsui::Presets){
+                renderer.graphics().preset(key-One);
+                if(key==Five)graphicsRow=9; // Point to the editable cap, not a promised FPS.
+            }
         }else{
             if(key==Tab){
                 controlTab=1-controlTab;
@@ -3258,7 +3261,7 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
     if(settingsPage==3){
         const auto layout=graphicsui::frame(width,height);
         if(graphicsui::back(layout).contains(mouseX,mouseY)){key(platform::Escape);return;}
-        for(int p=0;p<4;++p)if(graphicsui::preset(layout,p).contains(mouseX,mouseY)){
+        for(int p=0;p<graphicsui::Presets;++p)if(graphicsui::preset(layout,p).contains(mouseX,mouseY)){
             key(platform::One+p);return;
         }
         if(graphicsui::reset(layout).contains(mouseX,mouseY)){key(platform::Backspace);return;}
@@ -3373,15 +3376,14 @@ void Game::drawSettings(float s){
             renderer.text(box.x+355*k,box.y+7*k+lift,">",
                           selected?accentInk:subduedInk,.75f*k);
         }
-        for(int i=0;i<4;++i){
+        for(int i=0;i<graphicsui::Presets;++i){
             const auto button=graphicsui::preset(dash,i);
             renderer.rect(button.x,button.y,button.w,button.h,
                           button.contains(menuMouseX,menuMouseY)?
                           Color{.12f,.25f,.34f,.95f}:Color{.08f,.13f,.20f,.93f});
             renderer.line(button.x,button.y+button.h-2*k,button.w,1*k,
                           {.44f,.61f,.76f,.72f});
-            const std::array<const char*,4> presets={"1   LOW","2   STANDARD","3   HIGH","4   ULTRA"};
-            renderer.text(button.x+10*k,button.y+6*k,presets[i],quietInk,.66f*k);
+            renderer.text(button.x+10*k,button.y+6*k,graphicsui::PresetNames[i],quietInk,.66f*k);
         }
         const auto reset=graphicsui::reset(dash);
         renderer.rect(reset.x,reset.y,reset.w,reset.h,
@@ -3402,7 +3404,8 @@ void Game::drawSettings(float s){
             status="GPU limit: effective resolution "+std::to_string(renderer.effectiveRenderScale())+"%";
         else if(graphicsRow==18 || renderer.graphics().backend!=renderer.activeBackend())
             status="Rendering API requires restart; DX11/DX12 still experimental";
-        renderer.text(x+730*k,y+568*k,status,subduedInk,.57f*k);
+        const float statusScale=std::min(.57f*k,360*k/std::max(1.f,renderer.textWidth(status)));
+        renderer.text(x+818*k,y+568*k,status,subduedInk,statusScale);
         return;
     }
     if(settingsPage==1){

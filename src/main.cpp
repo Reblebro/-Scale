@@ -444,7 +444,7 @@ int main(int argc,char* argv[]) {
         const auto base=executableDirectory();
         auto data=base/"world",save=defaultSave();
         std::filesystem::path smoke;
-        int renderPercent=100;bool explicitRenderScale=false;
+        int renderPercent=100,benchmarkPreset=-1;bool explicitRenderScale=false;
         bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
         bool windowed=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
         for(int i=1;i<argc;i++) {
@@ -460,6 +460,12 @@ int main(int argc,char* argv[]) {
             else if(arg=="--startup-test")startup=true;
             else if(arg=="--benchmark")benchmark=true;
             else if(arg=="--benchmark-goblins")benchmark=goblinBenchmark=true;
+            else if(arg=="--benchmark-preset" && i+1<argc){
+                const std::string_view value=argv[++i];
+                if(value=="standard")benchmarkPreset=1;
+                else if(value=="pace120")benchmarkPreset=4;
+                else throw std::runtime_error("Benchmark preset must be standard or pace120.");
+            }
             else if(arg=="--renderer" && i+1<argc){
                 requestedBackend=parseBackend(argv[++i]);
                 explicitBackend=true;
@@ -504,6 +510,7 @@ int main(int argc,char* argv[]) {
                     "  --play-test    Exercise the tutorial, shrinking and expedition in a hidden context\n"
                     "  --benchmark    Report frame times in the surface, quarry and Elderbough\n"
                     "  --benchmark-goblins  Measure an active citadel against the 120 FPS frame budget\n"
+                    "  --benchmark-preset standard|pace120  Use an isolated preset for a benchmark\n"
                     "  --render-scale 25-200  Set 3D render resolution without scaling the HUD\n"
                     "  --renderer opengl|vulkan|d3d11|d3d12  Select API (unported APIs run OpenGL fallback)\n"
                     "  --list-renderers  Show available renderer choices and fallbacks\n"
@@ -522,6 +529,7 @@ int main(int argc,char* argv[]) {
                 return 0;
             }else throw std::runtime_error("Unknown option: "+std::string(arg));
         }
+        if(benchmarkPreset>=0 && !benchmark)throw std::runtime_error("--benchmark-preset requires a benchmark.");
         const bool hidden=!smoke.empty() || playTest || scoutPlayTest || patrolTest || startup || benchmark;
         interactive=!hidden && !verify && !installation;
         if(verify){campaignSwimChecks();modelTests(data);terrainStressTests(data);worldLibraryTests();overworldFortressTests(data);return 0;}
@@ -540,6 +548,7 @@ int main(int argc,char* argv[]) {
         const auto graphicsFile=noSave || save.empty()?std::filesystem::path{}:save.parent_path()/"graphics.txt";
         GraphicsOptions savedGraphics;
         if(!hidden && !graphicsFile.empty())savedGraphics.load(graphicsFile);
+        if(benchmarkPreset>=0)savedGraphics.preset(benchmarkPreset);
         if(!explicitBackend)requestedBackend=static_cast<BackendRequest>(savedGraphics.backend);
         if(requestedBackend==BackendRequest::D3D11 || requestedBackend==BackendRequest::D3D12){
             std::cerr<<"!Scale: Direct3D "<<(requestedBackend==BackendRequest::D3D11?"11":"12")

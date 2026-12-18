@@ -1498,6 +1498,9 @@ void GraphicsOptions::preset(int level){
     if(level==0){resolution=70;shadows=1;rays=0;distance=1;detail=1;foliage=1;fps=1;shadowRange=1;shadowFilter=0;weaponFX=1;}
     if(level==2){aa=1;bloom=1;occlusion=1;shadows=3;rays=2;detail=3;anisotropy=3;shadowFilter=2;fps=3;weaponFX=3;}
     if(level==3){resolution=100;aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=3;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;fps=3;weaponFX=3;aoPower=3;aoRadius=3;bloomPower=3;bloomRadius=2;}
+    // Keep normal view distance and character detail at a lower GPU budget.
+    // 120 is a cap, not a claim about the player's display or hardware.
+    if(level==4){resolution=75;shadows=1;rays=0;foliage=1;shadowRange=1;shadowFilter=0;fps=4;vsync=0;}
     // Motion blur is permanently removed; depth of field and grain remain opt-in.
 }
 void GraphicsOptions::load(const std::filesystem::path& file){
