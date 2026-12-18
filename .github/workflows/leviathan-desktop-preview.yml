@@ -158,6 +158,11 @@ jobs:
           Write-Host "Local candidate only: $newHash ($((Get-Item -LiteralPath $new).Length) bytes)"
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/historical_release_acceptance_windows.ps1 -OldTag v0.8.25 -NewTag v0.8.26 -Mode shipped-candidate -OldZip $old -OldMetadata verified/windows-baseline.json -NewZip $new -NewMetadata verified/windows-candidate-fixture.json
           if ($LASTEXITCODE -ne 0) { throw 'Installed Windows upgrade rehearsal failed' }
+      - name: Rehearse discovery and restart from the native Windows picker
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/windows-picker-update.ps1 -OldZip verified/Scale-v0.8.25-Windows-x64.zip -NewZip verified/Scale-v0.8.26-Windows-x64-update.zip -NewMetadata verified/windows-candidate-fixture.json -OpenGlDll installed/opengl32.dll
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows picker update did not pass' }
       - uses: actions/upload-artifact@v4
         with:
           name: leviathan-desktop-windows
