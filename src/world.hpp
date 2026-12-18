@@ -149,6 +149,7 @@ public:
     std::uint64_t treeVersion(Cell tile) const;
     void clearEdits();
     Sample sample(int level,Cell pos) const;
+    bool waterAt(Vec point) const;
     Composition composition(int level,Cell pos) const;
     MatterVolume apply(Edit edit,bool record=true);
     // Saved authored edits are authoritative even when the current base

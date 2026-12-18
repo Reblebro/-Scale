@@ -387,11 +387,12 @@ void Game::wheel(double amount) {
     }
 }
 void Game::movement(double dt,const Motion& controls) {
-    stance(controls.crouch);
+    if(level>=0 || flying)swimming.reset();
+    stance(controls.crouch && !swimming.active);
     if(level>=0){moveMicro(dt,controls);return;}
     Vec planar={std::sin(yaw),0,-std::cos(yaw)};
     Vec right={std::cos(yaw),0,std::sin(yaw)};
-    if(overlapsField(feet,body()))recoverPosition();
+    if(overlapsField(feet,body())){swimming.reset();recoverPosition();}
     const double request=std::lerp(zoom,goalZoom,1-std::exp(-11*dt));
     const double nextZoom=modernWorld?goalZoom:std::abs(request-goalZoom)<0.001?goalZoom:request;
     const auto fits=[&](double value){return !overlapsField(feet,mobility::tierSize(value));};
@@ -402,15 +403,23 @@ void Game::movement(double dt,const Motion& controls) {
     const double scale=body();
     const Vec beforeStep=feet;
     Vec wish=planar*controls.ahead+right*controls.across;
+    const double stepHeight=std::clamp(1.0001/subdivisions(precision),scale*0.32,scale*1.35);
+    const auto sweep=[&](Vec p,double hull,int axis,double distance){
+        return sweepField(p,hull,axis,distance);
+    };
+    if(!flying && campaign_swim::advance(swimming,feet,scale,hullHeight(),dt,wish,
+        controls.rise-(controls.crouch?1.:0.),controls.brisk,stepHeight,
+        [&](Vec p){return world.waterAt(p);},sweep)){
+        grounded=false;previousJump=controls.jump;vertical.reset();
+        smoothInput={};footstepGait.reset();
+        return;
+    }
     if(flying)wish.y=controls.rise;
     moveInput(dt,wish);
     const auto speed=modernWorld?mobility::scaledSpeed:mobility::speed;
     const Vec move=smoothInput*(dt*speed(scale,false,flying,controls.crouch,controls.brisk));
-    const double stepHeight=std::clamp(1.0001/subdivisions(precision),scale*0.32,scale*1.35);
     mobility::advance(feet,scale,move,dt,stepHeight,modernWorld?scale:std::max(scale,0.0018),flying,controls.jump,
-        previousJump,grounded,vertical,[&](Vec p,double hull,int axis,double distance){
-            return sweepField(p,hull,axis,distance);
-        });
+        previousJump,grounded,vertical,sweep);
     const double actual=std::hypot(feet.x-beforeStep.x,feet.z-beforeStep.z);
     if(footstepGait.advance(actual,scale,dt,grounded&&!flying,controls.crouch,controls.brisk)){
         const int tier=std::clamp(precision,0,FineDepth);
@@ -2779,6 +2788,8 @@ void Game::drawHud(){
                 "  /  "+std::to_string(cells)+" CELLS  "+std::to_string(bearing)+" DEG";
         }else territoryLabel="MICRO SURFACE  /  EXPLORING";
     }
+    if(level<0 && !flying && swimming.active)
+        territoryLabel=world.waterAt(camera())?"DIVING":"SWIMMING";
     renderer.text(m+155*s,10*s,territoryLabel,soft,0.78f*s);
     const auto heading=bearing(yaw);
     renderer.text((width-renderer.textWidth(heading,s))*0.5f,6*s,heading,mint,s);
@@ -2792,6 +2803,11 @@ void Game::drawHud(){
     const double heightMeters=level>=0?micro::details(level).cellMeters*innerSize():body();
     renderer.text(px,py,meters(hullHeight()*heightMeters)+" tall",creamInk,0.88f*s);
     if(level>=0)renderer.text(px,py+26*s,micro::details(level).name,soft,0.78f*s);
+    else if(swimming.active && !flying && wantsCapture()){
+        const auto up=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(0)):keyName(platform::Space);
+        const auto down=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(8)):keyName(platform::Q);
+        renderer.text(px,py+26*s,up+" rise  |  "+down+" dive",soft,0.78f*s);
+    }
     if(modernWorld && level>=0 && level!=expedition::Village && fauna[family][level]){
         const auto& encounter=*fauna[family][level];
         const auto& w=encounter.wave;
@@ -3610,6 +3626,7 @@ bool Game::save() {
     return true;
 }
 void Game::load(){
+    swimming.reset();
     if(saveFile.empty())return;
     std::ifstream in(saveFile);
     if(!in){

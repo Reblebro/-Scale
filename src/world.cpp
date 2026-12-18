@@ -554,6 +554,14 @@ const Node* World::edited(Cell pos,int level,int& fallback) const {
     return node;
 }
 
+bool World::waterAt(Vec point) const {
+    // Stop at the actual authoritative leaf, including partial player edits.
+    for(int level=0;level<=FineDepth;++level){
+        const auto part=partition(level,floorCell(point*subdivisions(level)));
+        if(!part.divided)return part.material==Water;
+    }
+    return false;
+}
 Sample World::sample(int level,Cell pos) const {
     int inherited=-1;
     const auto* node=edited(pos,level,inherited);

@@ -1,3 +1,4 @@
+#include "campaign-swim-checks.hpp"
 #include "game.hpp"
 #include "controller.hpp"
 #include "gamepad-menu-nav.hpp"
@@ -369,6 +370,10 @@ std::filesystem::path defaultSave() {
 
 int runLeviathanDesktop(bool smoke);
 int main(int argc,char* argv[]) {
+    if(argc==2 && std::string_view(argv[1])=="--campaign-swim-test"){
+        try {campaignSwimChecks();std::cout<<"PASS campaign swim, surface, shore exit, collision, and cadence\n";return 0;}
+        catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+    }
     if(argc==2 && std::string_view(argv[1])=="--leviathan-lab")return runLeviathanDesktop(false);
     if(argc==2 && std::string_view(argv[1])=="--leviathan-lab-smoke")return runLeviathanDesktop(true);
     if(argc==1){
@@ -483,6 +488,7 @@ int main(int argc,char* argv[]) {
                 std::cout<<"!Scale "<<scaleversion::Current<<"\n  --windowed     Start in a window\n  --software     Use the Mesa software renderer\n  --check-install  Check all bundle files without a display\n  --no-save      Play a temporary session\n"
                     "  --world PATH   Read terrain files from PATH\n  --save PATH    Open this save directly\n"
                     "  --self-test    Verify the game model and fortress geometry\n"
+                    "  --campaign-swim-test  Verify campaign water movement without a display or save\n"
                     "  --verify-goblin-ai  Test goblin roaming and collision in the overworld\n"
                     "  --verify-goblin-animation  Test 20/30 Hz animation and indexed geometry\n"
                     "  --leviathan-lab  Open the experimental desktop physics lab (no save)\n"
@@ -508,7 +514,7 @@ int main(int argc,char* argv[]) {
         }
         const bool hidden=!smoke.empty() || playTest || patrolTest || startup || benchmark;
         interactive=!hidden && !verify && !installation;
-        if(verify){modelTests(data);terrainStressTests(data);worldLibraryTests();overworldFortressTests(data);return 0;}
+        if(verify){campaignSwimChecks();modelTests(data);terrainStressTests(data);worldLibraryTests();overworldFortressTests(data);return 0;}
         // Unsupported native APIs must report accurately even if an asset ZIP
         // is not installed yet. Do not silently label OpenGL as Direct3D.
         // Requested backends are retained as development selections; only
