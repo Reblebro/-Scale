@@ -7,16 +7,25 @@ The lab is separate from campaign saves. It does not write a player save.
 2: Articulated reef fish in the canonical seeded sealed water domain.
 3: Steer the probe through the terrain-admitted water patch.
 
-Arrows: thrust and steering. W/S: raise/lower the sub or probe.
-Space: synthetic swimmer stroke in the reference tank.
-D: reset the reference tank beside the hull. E: attach/detach passenger.
-P: pause/resume. R: reset. Esc: leave.
+Reference tank: swim toward the colored hatch marker to take the helm.
+  Controller: left stick to swim; A/Cross rises, LB/L1 dives.
+  Keyboard: arrow keys swim, W/S rise/dive (Space also rises).
+  B/Circle or E boards only within .3 m of the moving hatch, with less
+  than .25 m/s relative speed. Approach gently; the marker brightens
+  when ready. If you press too early, keep swimming and try again.
+  At the helm: left stick up/down thrusts, left/right turns.
+  A/Cross/LB/L1 or W/S change depth. B/Circle or E leaves the helm
+  at the current moving hatch, then swimming controls are restored.
+  Cyan is the swimmer, gold the hull, green the reef fish. Cyan/gold
+  marks on the left show depth below the surface.
+Scenes: keys 1/2/3 or controller D-pad Left/Up/Right.
+Pause: P or Start. Reset current scene: R or Y/Triangle. Esc: leave.
 
 The colored markers show the accepted physical state from overhead.
 The reference tank has no actual terrain or free-surface dynamics. The
 seeded reef and probe use separate bounded, fully wet domains. These are
 desktop previews of integrated physics, not a replacement for campaign
-physics or Quest controller tracking. This build includes verified shared
+physics, a walkable submarine interior, or Quest controller tracking. This build includes verified shared
 physics source from Lab 12 and its direct NEXUS continuation; later cut-cell
 and full campaign integration are not part of these desktop modes.
 
