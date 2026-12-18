@@ -174,6 +174,7 @@ public:
     void visibleFace(Leaf voxel,int side,const std::function<void(Leaf)>& visible) const;
     std::optional<Hit> ray(Vec origin,Vec direction,int level,double reach) const;
     static Box playerBox(Vec feet,double size,double height=PlayerHeight);
+    bool overlaps(Box area) const;
     bool overlaps(Vec feet,double size,double height=PlayerHeight) const;
     double sweep(Vec feet,double size,int axis,double distance,double height=PlayerHeight) const;
     const auto& edits() const { return changes; }

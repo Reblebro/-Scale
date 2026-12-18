@@ -282,6 +282,7 @@ double Game::timeRate() const {
     return std::pow(0.43,zoom);
 }
 Vec Game::camera() const {
+    if(scoutSub.piloting)return *scoutSub.position+Vec{0,.31,0};
     if(level>=0)return innerFeet+Vec{0,(crouched?0.83:EyeHeight)*innerSize(),0};
     return feet+Vec{0,(crouched?0.83:EyeHeight)*body(),0};
 }
@@ -293,7 +294,7 @@ bool Game::camp() const {return level<0 && std::hypot(feet.x-0.5,feet.z-2)<24 &&
 bool Game::atGenerator() const {return level<0 && legacyRig && built && length(feet-Rig)<7;}
 
 void Game::openCommandWheel(){
-    if(!wantsCapture())return;
+    if(!wantsCapture() || scoutSub.piloting)return;
     commandWheelIndex=-1;commandWheelOpenFlag=true;
 }
 void Game::selectCommandWheel(int index){
@@ -322,7 +323,7 @@ void Game::executeCommandWheel(){
     }
 }
 void Game::beginInspection(){
-    if(!wantsCapture())return;
+    if(!wantsCapture() || scoutSub.piloting)return;
     inspectionRifle=armed && weapon==PulseRifle;
     inspectionMaterial=placement[selected];
     if(!inspectionRifle){
@@ -353,7 +354,7 @@ void Game::look(double x,double y,bool controller) {
     applyAimDelta(yaw,pitch,x*0.0025*speed,-y*0.0025*speed);
 }
 void Game::wheel(double amount) {
-    if(!wantsCapture())return;
+    if(!wantsCapture() || scoutSub.piloting)return;
     if(modernWorld){
         wheelCarry+=amount;
         amount=std::trunc(wheelCarry);
@@ -386,7 +387,70 @@ void Game::wheel(double amount) {
         if(amount>0)descend(false);
     }
 }
+bool Game::scoutClear(Box b) const {
+    return !world.overlaps(b);
+}
+bool Game::scoutPath(Vec from,Vec to) const {
+    const Vec travel=to-from;
+    return !world.ray(from,unit(travel),FineDepth,length(travel));
+}
+bool Game::scoutInteract(){
+    if(level>=0 || flying || !modernWorld || !scoutSub.position)return false;
+    const auto path=[&](Vec a,Vec b){return scoutPath(a,b);};
+    if(scoutSub.piloting){
+        const auto exit=campaign_sub::exitPoint(scoutSub,[&](Vec p){
+            return world.waterAt(p+Vec{0,.87,0}) && !overlapsField(p,1.);
+        },path);
+        if(!exit){
+            message(length(scoutSub.velocity)>.72?"Release thrust before exiting":"Hatch blocked. Move into open water.");
+            return true;
+        }
+        scoutSub.piloting=false;scoutSub.velocity={};feet=*exit;
+        swimming.reset();vertical.reset();grounded=false;
+        message("Hatch open. You are back in the water.");
+        return true;
+    }
+    const auto wet=[&](Vec p){return world.waterAt(p);};
+    const auto clear=[&](Box b){return scoutClear(b);};
+    if(zoom!=0 || !swimming.active || !campaign_sub::canBoard(scoutSub,feet,path) ||
+       !campaign_sub::navigable(*scoutSub.position,wet,clear))return false;
+    scoutSub.boardingFeet=feet;scoutSub.piloting=true;scoutSub.velocity={};
+    swimming.reset();smoothInput={};footstepGait.reset();vertical.reset();
+    crouched=false;feet=*scoutSub.position;grounded=false;
+    target.reset();deviceTarget.reset();gateTarget.reset();
+    message("Scout helm online. Look to steer; release thrust before exiting.");
+    return true;
+}
+void Game::buildScoutMeshes(){
+    Geometry outer,cab;
+    const Color steel{.53f,.65f,.68f},stripe{.99f,.72f,.28f},frame{.31f,.45f,.49f};
+    // Compact two-person scout: bounded by its conservative collision hull.
+    outer.tube({0,0,-1.32},{0,0,1.32},.51,Iron,steel,16);
+    outer.stone({0,0,-1.10},.51,Iron,steel,6,14);
+    outer.stone({0,0,1.10},.51,Iron,steel,6,14);
+    for(double x:{-.65,.65}){
+        outer.tube({x,-.25,-1.05},{x,-.25,1.12},.19,Iron,frame,10);
+        outer.box({x-.19,-.27,-.39},{x+.19,-.09,.42},Copper,stripe);
+    }
+    outer.box({-.26,.42,-.42},{.26,.61,.30},Copper,stripe);
+    outer.box({-.35,-.05,-1.535},{.35,.26,-1.45},Quartz,{.32f,.66f,.76f});
+    scoutHull.upload(outer);
+    cab.box({-.66,-.23,-.99},{.66,-.14,-.62},Iron,frame);
+    for(double x:{-.59,.59})cab.tube({x,-.21,-.89},{x,.62,-.89},.047,Iron,frame,8);
+    cab.tube({-.59,.57,-.89},{.59,.57,-.89},.047,Iron,frame,8);
+    cab.box({-.18,-.134,-.88},{.18,-.104,-.70},Quartz,{.27f,.74f,.70f});
+    scoutHelm.upload(cab);
+}
+
 void Game::movement(double dt,const Motion& controls) {
+    scoutSub.searchCooldown=std::max(0.,scoutSub.searchCooldown-dt);
+    if(scoutSub.piloting){
+        campaign_sub::advance(scoutSub,dt,controls.ahead,controls.across,
+            controls.rise-(controls.crouch?1.:0.),yaw,
+            [&](Vec p){return world.waterAt(p);},[&](Box b){return scoutClear(b);});
+        feet=*scoutSub.position;
+        return;
+    }
     if(level>=0 || flying)swimming.reset();
     stance(controls.crouch && !swimming.active);
     if(level>=0){moveMicro(dt,controls);return;}
@@ -412,6 +476,12 @@ void Game::movement(double dt,const Motion& controls) {
         [&](Vec p){return world.waterAt(p);},sweep)){
         grounded=false;previousJump=controls.jump;vertical.reset();
         smoothInput={};footstepGait.reset();
+        if(modernWorld && zoom==0 && !scoutSub.position && scoutSub.searchCooldown<=0){
+            scoutSub.searchCooldown=1.5;
+            if(campaign_sub::moor(scoutSub,feet,yaw,[&](Vec p){return world.waterAt(p);},
+                [&](Box b){return scoutClear(b);},[&](Vec a,Vec b){return scoutPath(a,b);}))
+                message("A scout sub is moored nearby. Swim to its hatch.");
+        }
         return;
     }
     if(flying)wish.y=controls.rise;
@@ -994,7 +1064,7 @@ void Game::reloadRifle(){
     message("Reloading pulse rifle...");
 }
 void Game::controllerContextAction(){
-    if(!wantsCapture())return;
+    if(!wantsCapture() || scoutSub.piloting)return;
     if(armed && weapon==PulseRifle){reloadRifle();return;}
     // X without an equipped rifle opens a real local crafting workstation.
     if(level>=0){openWorkshop(Workshop::Workbench);return;}
@@ -1255,7 +1325,7 @@ void Game::key(int key) {
             }
             return;
         }
-        if(key==R){level=family=-1;feet={0.5,29,-7.1};yaw=Pi;pitch=-0.16;vertical.reset();zoom=goalZoom=0;precision=0;paused=false;world.stream(floorCell(feet),2);}
+        if(key==R){scoutSub.reset();swimming.reset();level=family=-1;feet={0.5,29,-7.1};yaw=Pi;pitch=-0.16;vertical.reset();zoom=goalZoom=0;precision=0;paused=false;world.stream(floorCell(feet),2);}
         return;
     }
     if(inventory){
@@ -1318,6 +1388,12 @@ void Game::key(int key) {
         return;
     }
     if(map){if(key==M)map=false;return;}
+    if(scoutSub.piloting){
+        if(key==E)scoutInteract();
+        else if(key==F)flashlight=!flashlight;
+        else if(key==M)map=true;
+        return;
+    }
     if(key==T){openCommandWheel();return;}
     if(key==K){beginInspection();return;}
     if(key==Plus)wheel(1);
@@ -1361,6 +1437,7 @@ void Game::key(int key) {
     }
     if(key==B && level>=0){ascend();return;}
     if(key==E){
+        if(scoutInteract())return;
         const int oldFamily=family,oldLevel=level;
         const Vec point=deviceTarget?deviceTarget->v()+Vec{.5,.5,.5}:camera();
         if(interact(true)){if(oldFamily==family && oldLevel==level)noticeWitness(point);return;}
@@ -1480,7 +1557,7 @@ void Game::selectMaterial(int id) {
 }
 
 void Game::button(int button,bool modifier) {
-    if(!wantsCapture())return;
+    if(!wantsCapture() || scoutSub.piloting)return;
     if(button==1){
         if(armed)fire();
         else{
@@ -1546,14 +1623,14 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
             // Streaming a 7x7 forest tile grid adds work without visible benefit.
             world.streamInteractive(floorCell(feet),precision>=6?1:3,
                 length(smoothInput)>.2?unit(smoothInput):Vec{std::sin(yaw),0,-std::cos(yaw)});
-            if(wantsCapture())descend(false);
-            focus();
+            if(wantsCapture() && !scoutSub.piloting)descend(false);
+            if(!scoutSub.piloting)focus();
             if(!crawled && feet.x>=72 && feet.x<=82 && feet.y<20 && feet.z>=20 && feet.z<=29){
                 crawled=true;message("Survey logged: Quartz chamber");
             }
         }else if(level>=0)focus();
-        aiming=armed && controls.aim && !controls.crouch && wantsCapture();
-        if(autoFireEnabled && armed && controls.fire && wantsCapture() &&
+        aiming=!scoutSub.piloting && armed && controls.aim && !controls.crouch && wantsCapture();
+        if(autoFireEnabled && armed && controls.fire && !scoutSub.piloting && wantsCapture() &&
            fireCooldown<=0 && rifleLoaded>0 && rifleReloadRemaining<=0 &&
            bag[PulseRounds]>=FullBlock)fire();
         updateExpedition(dt);
@@ -2528,6 +2605,10 @@ void Game::drawField(){
         }
     }
     renderer.draw(grid);
+    if(scoutSub.position && length(eye-*scoutSub.position)<100.){
+        if(!scoutHull.vertices)buildScoutMeshes();
+        renderer.draw(scoutSub.piloting?scoutHelm:scoutHull,*scoutSub.position,1,-scoutSub.yaw);
+    }
     drawNorth(view);
     drawGoblin(view);
     drawWitness(view);
@@ -2790,6 +2871,7 @@ void Game::drawHud(){
     }
     if(level<0 && !flying && swimming.active)
         territoryLabel=world.waterAt(camera())?"DIVING":"SWIMMING";
+    if(scoutSub.piloting)territoryLabel="SCOUT SUB  /  HELM";
     renderer.text(m+155*s,10*s,territoryLabel,soft,0.78f*s);
     const auto heading=bearing(yaw);
     renderer.text((width-renderer.textWidth(heading,s))*0.5f,6*s,heading,mint,s);
@@ -2803,10 +2885,19 @@ void Game::drawHud(){
     const double heightMeters=level>=0?micro::details(level).cellMeters*innerSize():body();
     renderer.text(px,py,meters(hullHeight()*heightMeters)+" tall",creamInk,0.88f*s);
     if(level>=0)renderer.text(px,py+26*s,micro::details(level).name,soft,0.78f*s);
-    else if(swimming.active && !flying && wantsCapture()){
+    else if(scoutSub.piloting && wantsCapture()){
+        const auto hatch=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):bindings->name(platform::E);
+        const auto up=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(0)):bindings->name(platform::Space);
+        const auto down=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(8)):bindings->name(platform::Q);
+        renderer.text(px,py+26*s,up+" rise  |  "+down+" dive  |  "+hatch+" exit at low speed",mint,0.78f*s);
+    }else if(swimming.active && !flying && wantsCapture()){
         const auto up=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(0)):keyName(platform::Space);
         const auto down=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(8)):keyName(platform::Q);
         renderer.text(px,py+26*s,up+" rise  |  "+down+" dive",soft,0.78f*s);
+        if(scoutSub.position && length(feet-*scoutSub.position)<15.){
+            const auto hatch=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):bindings->name(platform::E);
+            renderer.text(px,py+47*s,"Scout sub "+meters(length(feet-*scoutSub.position))+"  |  "+hatch+" board",mint,0.74f*s);
+        }
     }
     if(modernWorld && level>=0 && level!=expedition::Village && fauna[family][level]){
         const auto& encounter=*fauna[family][level];
@@ -3504,7 +3595,7 @@ void Game::draw(int width,int height) {
     else drawField();
     renderer.drawSky();
     if(objectInspection)drawInspectionObject();
-    else drawWeapon();
+    else if(!scoutSub.piloting)drawWeapon();
     drawHud();
     renderer.finishHud();
 }
@@ -3550,7 +3641,10 @@ bool Game::save() {
     out<<"mode "<<modernWorld<<"\nroll "<<lootState<<" "<<rollCooldown<<"\n";
     const double savedYaw=level>=0?surfaceYaw:yaw;
     const double savedPitch=level>=0?surfacePitch:pitch;
-    out<<"pos "<<feet.x<<" "<<feet.y<<" "<<feet.z<<" "<<savedYaw<<" "<<savedPitch<<" "<<zoom<<"\n";
+    // The scout is session-local. Reload at the boarding point, not at a
+    // submerged seat whose craft will no longer exist.
+    const Vec savedFeet=scoutSub.piloting?scoutSub.boardingFeet:feet;
+    out<<"pos "<<savedFeet.x<<" "<<savedFeet.y<<" "<<savedFeet.z<<" "<<savedYaw<<" "<<savedPitch<<" "<<zoom<<"\n";
     if(world.seed)out<<"seed "<<*world.seed<<"\n";
     out<<"rigmode "<<legacyRig<<"\n";
     out<<"state "<<built<<" 0 "<<wired<<" "<<crawled<<" "<<lesson<<" "<<night<<" "<<playTime<<"\n";
@@ -3626,6 +3720,7 @@ bool Game::save() {
     return true;
 }
 void Game::load(){
+    scoutSub.reset();
     swimming.reset();
     if(saveFile.empty())return;
     std::ifstream in(saveFile);
@@ -4284,6 +4379,63 @@ void Game::previewGraphics(const std::filesystem::path& path){
     }
     renderer.graphics()=previous;
     std::cout<<"PASS: generated trail, high quality day/night rendering and actual graphics menu controls\n";
+}
+
+void Game::verifyCampaignScout(){
+    const auto check=[](bool yes,const char* why){if(!yes)throw std::runtime_error(why);};
+    const auto wet=[&](Vec at){return world.waterAt(at);};
+    const auto clear=[&](Box area){return scoutClear(area);};
+    const auto path=[&](Vec a,Vec b){return scoutPath(a,b);};
+    const auto before=world.revision();
+    const auto start=[&]()->std::optional<Vec>{
+        // Scan the real default seeded campaign, not a fake game texture
+        // or a water volume added for the test.
+        for(Vec center:{Vec{},Vec{96,0,0},Vec{-96,0,0},Vec{0,0,96},Vec{0,0,-96}}){
+            world.stream(floorCell(center+Vec{0,23,0}),2);
+            for(int r=4;r<=44;r+=4)
+                for(int ix=-r;ix<=r;ix+=4)for(int iz=-r;iz<=r;iz+=4){
+                    if(std::max(std::abs(ix),std::abs(iz))!=r)continue;
+                    const Vec p=center+Vec{ix+.5,22.02,iz+.5};
+                    if(!wet(p+Vec{0,1.03,0}) || overlapsField(p,1))continue;
+                    campaign_sub::State probe;
+                    if(campaign_sub::moor(probe,p,0,wet,clear,path))return p;
+                }
+        }
+        return {};
+    }();
+    check(start.has_value(),"no navigable water near the seeded campaign test regions");
+    feet=*start;yaw=0;pitch=0;
+    movement(1./60.,{});
+    check(swimming.active && scoutSub.position.has_value(),"campaign swimmer did not find a scout");
+    const Vec dock=*scoutSub.position;
+    const auto startingSwim=feet;
+    // Swim normally to the interaction radius. Do not teleport to the hatch.
+    for(int i=0;i<500 && !campaign_sub::canBoard(scoutSub,feet,path);++i){
+        const Vec heading=unit(dock-feet);
+        yaw=std::atan2(heading.x,-heading.z);
+        Motion stroke;stroke.ahead=1.;
+        movement(1./60.,stroke);
+    }
+    check(length(feet-startingSwim)>.2&&swimming.active,"failed to swim to scout hull");
+    draw(800,480);
+    check(scoutHull.vertices>0,"scout hull did not upload");
+    controllerInteractOrAscend();
+    check(scoutSub.piloting && !swimming.active,"controller interact did not board from campaign swimming");
+    Motion pilot;pilot.ahead=-.42;pilot.rise=-.4;
+    for(int i=0;i<100;++i)movement(1./60.,pilot);
+    check(length(*scoutSub.position-dock)>.35 && world.waterAt(*scoutSub.position) &&
+          scoutClear(campaign_sub::hull(*scoutSub.position)),"helm did not move the scout in clear water");
+    key(platform::E);
+    check(scoutSub.piloting,"a moving scout permitted unsafe exit");
+    draw(800,480);
+    check(scoutHelm.vertices>0,"scout helm did not upload");
+    for(int i=0;i<150;++i)movement(1./60.,{});
+    controllerInteractOrAscend();
+    movement(1./60.,{});
+    check(!scoutSub.piloting&&swimming.active&&!overlapsField(feet,1.),"controller exit did not return to a safe swim");
+    check(before==world.revision(),"scout gameplay edited the native campaign terrain");
+    std::cout<<"PASS native scout: seeded water at "<<start->x<<","<<start->y<<","<<start->z
+             <<"; swim, draw hull, controller board, pilot, draw helm, guarded exit, swim\n";
 }
 
 void Game::verifyModern(const std::filesystem::path& data){

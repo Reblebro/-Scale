@@ -13,6 +13,7 @@
 #include "expedition.hpp"
 #include "movement.hpp"
 #include "campaign-swim.hpp"
+#include "campaign-sub.hpp"
 #include "controls.hpp"
 #include "gamepad-bindings.hpp"
 #include "settlement.hpp"
@@ -343,6 +344,12 @@ class Game {
     double solarClock=solarcycle::InitialClock;
     mobility::Vertical vertical;
     campaign_swim::State swimming;
+    campaign_sub::State scoutSub;
+    Mesh scoutHull,scoutHelm;
+    bool scoutClear(Box b) const;
+    bool scoutPath(Vec from,Vec to) const;
+    bool scoutInteract();
+    void buildScoutMeshes();
     int precision{},lesson{},recipe{},selected{},picker{},northShopRow{},inventoryFocus{};
     bool grounded{},built{},wired{},crawled{},paused{},crafting{},materials{},electrical{},map{},night{},debug{},northTerminal{};
     bool commandWheelOpenFlag=false,objectInspection=false,inspectionRifle=false;
@@ -460,6 +467,7 @@ class Game {
                           const std::array<Cut,FineDepth>& cuts);
 public:
     void verifyGoblinPatrol();
+    void verifyCampaignScout();
     void previewFortress(const std::filesystem::path& prefix);
     void previewMicroDistrict(const std::filesystem::path& prefix);
     bool flashlight{},inventory{},legacyRig=true;
@@ -484,7 +492,7 @@ public:
     bool commandWheelOpen() const{return commandWheelOpenFlag;}
     bool inspectingObject() const{return objectInspection;}
     bool northTerminalOpen() const{return northTerminal;}
-    bool gyroAimAllowed() const{return gyroAimMode!=0 && armed && !objectInspection && wantsCapture();}
+    bool gyroAimAllowed() const{return !scoutSub.piloting && gyroAimMode!=0 && armed && !objectInspection && wantsCapture();}
     bool gyroAimActive(bool ads) const{return gyroAimAllowed() && (gyroAimMode==2 || ads);}
     bool gyroYawInverted() const{return gyroInvertYaw;}
     bool gyroPitchInverted() const{return gyroInvertPitch;}
