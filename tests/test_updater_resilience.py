@@ -133,6 +133,45 @@ class RetryAndRollbackTests(unittest.TestCase):
             'tag_name': 'v0.7.20', 'draft': False, 'prerelease': False, 'assets': []}, force=True), 'no-compatible-asset')
         self.assertFalse((self.root / '.scale-updates/retry-state.json').exists())
 
+    def obstruct_update_log(self):
+        # Using a directory instead of permissions works even under root in CI.
+        path = self.root / '.scale-updates/update.log'
+        path.parent.mkdir(exist_ok=True)
+        path.unlink(missing_ok=True)
+        path.mkdir()
+        return path
+
+    def test_unwritable_log_does_not_mask_offline_state(self):
+        path = self.obstruct_update_log()
+        def offline():
+            raise OSError('offline')
+        self.assertEqual(u.update(self.root, 'linux', get=offline), 'offline')
+        self.assertEqual(u.update(self.root, 'linux', get=offline), 'retry-backoff')
+        self.assertEqual((path.parent / 'status.txt').read_text().strip(), 'offline')
+        self.assertTrue(path.is_dir())
+
+    def test_unwritable_log_does_not_break_stage_activate_or_confirm(self):
+        path = self.obstruct_update_log()
+        self.stage()
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        self.assertEqual(u.confirm_healthy_launch(self.root, 'linux', 'v0.7.21'),
+                         'confirmed v0.7.21')
+        self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 21))
+        self.assertFalse((path.parent / 'startup-check.txt').exists())
+        self.assertEqual((path.parent / 'status.txt').read_text().strip(), 'installed v0.7.21')
+        self.assertTrue(path.is_dir())
+
+    def test_unwritable_log_does_not_break_rollback(self):
+        self.stage()
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        path = self.obstruct_update_log()
+        self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.21'),
+                         'rolled-back v0.7.21')
+        self.assertFalse((path.parent / 'current.txt').exists())
+        self.assertEqual((path.parent / 'blocked.txt').read_text().strip(), 'v0.7.21')
+        self.assertEqual((path.parent / 'status.txt').read_text().strip(), 'rolled-back v0.7.21')
+        self.assertTrue(path.is_dir())
+
     def test_api_retry_after_is_respected(self):
         def limited():
             raise urllib.error.HTTPError('https://api.github.com/', 429, 'rate limited', {'Retry-After': '150'}, None)

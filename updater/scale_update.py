@@ -536,13 +536,19 @@ def update_status(root: Path, message: str) -> None:
         pass
 
 def log(root: Path, message: str) -> None:
-    folder = state(root)
-    folder.mkdir(exist_ok=True)
-    path = folder / "update.log"
-    if path.exists() and path.stat().st_size > 64000:
-        path.write_text("[log truncated]\n", encoding="utf-8")
-    with path.open("a", encoding="utf-8") as out:
-        out.write(time.strftime("%Y-%m-%d %H:%M:%S") + " " + message + "\n")
+    """Keep diagnostic I/O separate from committed updater outcomes."""
+    try:
+        folder = state(root)
+        folder.mkdir(exist_ok=True)
+        path = folder / "update.log"
+        if path.exists() and path.stat().st_size > 64000:
+            path.write_text("[log truncated]\n", encoding="utf-8")
+        with path.open("a", encoding="utf-8") as out:
+            out.write(time.strftime("%Y-%m-%d %H:%M:%S") + " " + message + "\n")
+    except OSError:
+        # The log may be read-only or unavailable even when updater state is
+        # writable. Do not mask offline, activation, or rollback results.
+        pass
 
 
 def update(root: Path, platform: str, *, get=get_release, fetch=download,
