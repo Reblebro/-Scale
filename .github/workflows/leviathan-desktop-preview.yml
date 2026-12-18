@@ -1,11 +1,11 @@
 name: Leviathan desktop preview
 on:
   push:
-    branches: [release/leviathan-desktop-preview]
+    branches: [release/leviathan-desktop-preview, john/rehearse-installed-update]
 permissions:
   contents: read
 concurrency:
-  group: leviathan-desktop-verified-platform-pair
+  group: leviathan-desktop-verified-platform-pair-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   linux:
@@ -133,6 +133,31 @@ jobs:
             Get-Content "$root/stdout.txt","$root/stderr.txt"
             if ($proc.ExitCode -ne 0) { throw "Native Windows gameplay exited $($proc.ExitCode)" }
           } finally { Pop-Location }
+      - name: Rehearse installed stable Windows update without publishing
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          gh release download v0.8.25 --pattern 'Scale-v0.8.25-Windows-x64.zip' --dir verified
+          if ($LASTEXITCODE -ne 0) { throw 'Published Windows baseline unavailable' }
+          $old='verified/Scale-v0.8.25-Windows-x64.zip'
+          $new='verified/Scale-v0.8.26-Windows-x64-update.zip'
+          $oldHash=(Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($oldHash -cne '802888b982e4476db0f9000b699af15508b3300e5c8b5cd332676654bd653f3f') { throw 'Published Windows baseline digest mismatch' }
+          gh api repos/Reblebro/-Scale/releases/tags/v0.8.25 | Set-Content -LiteralPath verified/windows-baseline.json -Encoding ascii
+          if ($LASTEXITCODE -ne 0) { throw 'Published baseline metadata unavailable' }
+          python package_release.py --input release/Scale-v0.8.26-Windows-x64.zip --output $new --platform windows --version v0.8.26 --kind update --channel stable --reuse-world --world-reference $old
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate could not prove world reuse against the installed Windows baseline' }
+          $newHash=(Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash.ToLowerInvariant()
+          $name=Split-Path $new -Leaf
+          @{tag_name='v0.8.26';draft=$false;prerelease=$false;assets=@(@{
+            name=$name;state='uploaded';size=(Get-Item -LiteralPath $new).Length;digest="sha256:$newHash";
+            browser_download_url="https://github.com/Reblebro/-Scale/releases/download/v0.8.26/$name"
+          })} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath verified/windows-candidate-fixture.json -Encoding ascii
+          Write-Host "Local candidate only: $newHash ($((Get-Item -LiteralPath $new).Length) bytes)"
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/historical_release_acceptance_windows.ps1 -OldTag v0.8.25 -NewTag v0.8.26 -Mode shipped-candidate -OldZip $old -OldMetadata verified/windows-baseline.json -NewZip $new -NewMetadata verified/windows-candidate-fixture.json
+          if ($LASTEXITCODE -ne 0) { throw 'Installed Windows upgrade rehearsal failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: leviathan-desktop-windows

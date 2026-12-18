@@ -76,6 +76,7 @@ def main():
     p.add_argument("--baseline-sha256", required=True, help="Expected official bootstrap digest")
     p.add_argument("--candidate", type=Path, required=True, help="Locally built stable-channel update ZIP")
     p.add_argument("--candidate-sha256", required=True, help="Digest of the exact tested update archive")
+    p.add_argument("--failure-first", action="store_true", help="Exercise actual early boot failure and rollback")
     args = p.parse_args()
     baseline, candidate = (v.resolve() for v in (args.baseline, args.candidate))
     for path, expected in ((baseline, args.baseline_sha256), (candidate, args.candidate_sha256)):
@@ -149,6 +150,20 @@ def main():
             require((fixture / "asset-reads.txt").read_text().splitlines() == ["candidate"],
                     "The small update archive was not read exactly once")
             require(not (state / "current.txt").exists(), "Update activated without relaunch")
+            if args.failure_first:
+                failure_env = dict(env, SDL_VIDEODRIVER="scale-rehearsal-intentional-video-failure")
+                rejected = subprocess.run([launcher, "--software", "--startup-test", "--no-save"],
+                                          env=failure_env, text=True, stdout=subprocess.PIPE,
+                                          stderr=subprocess.STDOUT, timeout=100)
+                require(rejected.returncode != 0, "Startup fault did not fail: " + rejected.stdout)
+                await_state(state / "status.txt", "rolled-back " + tag, "failed candidate rollback")
+                require(not (state / "current.txt").exists() and
+                        (state / "blocked.txt").read_text().strip() == tag,
+                        "Failed version was not quarantined")
+                require(before in launch("--skip-update", "--version"), "Original build did not relaunch")
+                require(sentinel.read_bytes() == original, "Failed launch modified test save")
+                print(f"PASS {tag}: failed startup rolled back to {old_id['version']}, quarantined tag, preserved save")
+                return
             launched = launch("--software", "--startup-test", "--no-save")
             require("!Scale " + tag[1:] in launched and "rendered initial gameplay" in launched,
                     "Staged executable did not launch and render")

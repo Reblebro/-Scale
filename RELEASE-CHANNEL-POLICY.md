@@ -30,5 +30,8 @@ smaller update as a live result before testing the exact payload.
 `tools/rehearse_linux_update.py` isolates the real shipped Linux launchers and
 packages in a temporary installation. Run it with `--baseline`,
 `--baseline-sha256`, `--candidate`, and `--candidate-sha256`. This checks local
-delivery, staging, relaunch, rendering, and save preservation. It does not cover
-the live release feed, menu-driven restart, Windows, or a failed-start rollback.
+delivery, staging, relaunch, rendering, and save preservation. Run it again with
+`--failure-first` to exercise the real launcher rollback and quarantine on an
+early graphics startup failure. This does not test the live feed or menu-driven
+restart. Windows CI rehearses the shipped updater with the exact cached candidate
+bytes; that does not prove its live download or menu restart.
