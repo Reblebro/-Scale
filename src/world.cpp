@@ -1207,7 +1207,10 @@ std::optional<Box> World::solidBounds(Leaf leaf,Box region,double floor) const {
 }
 
 bool World::overlaps(Vec feet,double size,double height) const {
-    const auto player=playerBox(feet,size,height);
+    return overlaps(playerBox(feet,size,height));
+}
+
+bool World::overlaps(Box player) const {
     if(player.lo.x < -2048 || player.hi.x > 2048 || player.lo.z < -2048 ||
         player.hi.z > 2048 || player.lo.y<0 || player.hi.y>96)return true;
     return !visitMatter(player,[&](Leaf leaf){
