@@ -90,11 +90,25 @@ function Invoke-RestMethod {
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($save)) | Out-Null
     [IO.File]::WriteAllText($save,'synthetic player data, unchanged')
     $saveHash=(Get-FileHash -LiteralPath $save -Algorithm SHA256).Hash
-    $stdout=Join-Path $tmp 'launcher-out.txt'
-    $stderr=Join-Path $tmp 'launcher-err.txt'
     $ps=(Get-Command powershell.exe).Source
     $arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$script+'" -Root "'+$root+'" -Launch --windowed'
-    $launcher=Start-Process -FilePath $ps -ArgumentList $arguments -WorkingDirectory $root -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    # Retain the real process handle before it can exit. Windows PowerShell
+    # Start-Process -PassThru can otherwise return a Process without an
+    # observable ExitCode even when the native restart finished successfully.
+    $launchInfo=[Diagnostics.ProcessStartInfo]::new()
+    $launchInfo.FileName=$ps
+    $launchInfo.Arguments=$arguments
+    $launchInfo.WorkingDirectory=$root
+    $launchInfo.UseShellExecute=$false
+    $launchInfo.CreateNoWindow=$true
+    $launchInfo.RedirectStandardOutput=$true
+    $launchInfo.RedirectStandardError=$true
+    $launcher=[Diagnostics.Process]::new()
+    $launcher.StartInfo=$launchInfo
+    if (-not $launcher.Start()) { throw 'Could not start the Windows launcher' }
+    $null=$launcher.Handle
+    $outTask=$launcher.StandardOutput.ReadToEndAsync()
+    $errTask=$launcher.StandardError.ReadToEndAsync()
     $deadline=[DateTime]::UtcNow.AddSeconds(150)
     $sawOld=$false
     while ([DateTime]::UtcNow -lt $deadline -and -not $launcher.HasExited) {
@@ -114,7 +128,8 @@ function Invoke-RestMethod {
     if (([IO.File]::ReadAllText($current)).Trim() -cne $tag) { throw 'Menu did not activate the requested version' }
     Start-Sleep -Milliseconds 1200
     if (-not $candidate.CloseMainWindow()) { throw 'Failed to send a normal close to the candidate window' }
-    if (-not $launcher.WaitForExit(40000) -or $launcher.ExitCode -ne 0) { throw 'Native launcher did not finish cleanly' }
+    if (-not $launcher.WaitForExit(40000)) { throw 'Native launcher did not exit within 40 seconds' }
+    if ($launcher.ExitCode -ne 0) { throw "Native launcher exited with code $($launcher.ExitCode)" }
     $trace=[IO.File]::ReadAllText((Join-Path $state 'update.log'))
     if ([regex]::Matches($trace,'Safe main-menu update restart').Count -ne 1 -or
         $trace -notmatch 'Confirmed startup of v0[.]8[.]26; rollback disarmed' -or
@@ -135,8 +150,8 @@ function Invoke-RestMethod {
         }
         if (-not $launcher.HasExited) { try { $launcher.Kill(); $null=$launcher.WaitForExit(3000) } catch {} }
     }
-    if (Test-Path -LiteralPath (Join-Path $tmp 'launcher-out.txt')) { Get-Content -LiteralPath (Join-Path $tmp 'launcher-out.txt') -Tail 24 }
-    if (Test-Path -LiteralPath (Join-Path $tmp 'launcher-err.txt')) { Get-Content -LiteralPath (Join-Path $tmp 'launcher-err.txt') -Tail 24 }
+    if ($outTask -and $outTask.Wait(2000)) { $outTask.Result -split "`r?`n" | Select-Object -Last 24 }
+    if ($errTask -and $errTask.Wait(2000)) { $errTask.Result -split "`r?`n" | Select-Object -Last 24 }
     if (Test-Path -LiteralPath (Join-Path $state 'update.log')) { Get-Content -LiteralPath (Join-Path $state 'update.log') -Tail 24 }
     foreach ($key in $fixtureVars) { [Environment]::SetEnvironmentVariable($key,$prior[$key],'Process') }
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
