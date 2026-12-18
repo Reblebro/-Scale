@@ -98,5 +98,16 @@ int main(){
         check(!glance.watching(1.8) && !glance.pausing(1.8),"ineligible visitor state not cleared");
         cases+=9;
     }
+    double previousPeak=-1.;
+    for(int hz:{30,60,120}){
+        double b=0.;
+        for(int i=0;i<hz/3;++i)b=goblinperception::braceStep(b,1./hz,true);
+        check(b>.98 && b<1.,"brace did not rise smoothly within the limit");
+        if(previousPeak>=0.)check(std::abs(b-previousPeak)<1e-12,"brace depends on simulation cadence");
+        previousPeak=b;
+        for(int i=0;i<hz/2;++i)b=goblinperception::braceStep(b,1./hz,false);
+        check(b>=0. && b<.02,"brace did not release with lost sight");
+        cases+=3;
+    }
     std::cout<<"PASS: "<<cases<<" civilization scenarios; atomic trade, capped reputation, schedules, combat precedence and directional sight\n";
 }

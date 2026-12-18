@@ -579,7 +579,7 @@ void GoblinRig::compactSkin(){
     for(std::size_t i=0;i<bones.size();++i)append(bones[i].mesh,compactBones[i]);
     append(armament,compactWeapon);
 }
-void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double collapse,double look,double attack,int piece,bool indexed,double turn,double duty,const std::array<Vec,2>* footTargets, Vec impact) const{
+void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double collapse,double look,double attack,int piece,bool indexed,double turn,double duty,const std::array<Vec,2>* footTargets, Vec impact, double brace) const{
     if(bones.empty()){out.points.clear();return;}motion=std::clamp(motion,0.,1.);std::vector<Vec> angles(bones.size());
     const double step=std::sin(phase),breath=std::sin(idle*2.1);
     const double rest=1.-motion,weight=std::sin(idle*.49+role*.8),
@@ -634,6 +634,19 @@ void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double
         angles[l.upper]={-1.12,-.28,.20};angles[l.elbow]={-.46,-.76,.20};angles[l.wrist]={.10,.2,0};
         for(int d=0;d<5;d++)for(int j=0;j<3;j++)angles[l.digit[d][j]].x=.32+.12*j;
     }else if(role==2){const auto& r=sides[1];angles[r.upper].x=.14;angles[r.upper].z=.05;angles[r.elbow].x=.87;angles[r.wrist].x=.55;angles[r.wrist].z=1.10;}
+    if(attack<0. && collapse<=0. && brace>0.){
+        const double b=std::clamp(brace,0.,1.);
+        const auto& left=sides[0];const auto& right=sides[1];
+        if(role==0){ // lead with the free forearm; blade stays in reserve
+            angles[left.upper].x-=.51*b;angles[left.elbow].x-=.43*b;
+            angles[right.upper].x-=.20*b;angles[right.elbow].x-=.24*b;
+        }else if(role==1){ // keep the crossbow shouldered with its existing support IK
+            angles[right.upper].x-=.29*b;angles[right.elbow].x-=.22*b;
+        }else{ // tuck the free forearm and raise the heavier weapon hand
+            angles[left.upper].x-=.39*b;angles[left.elbow].x-=.34*b;
+            angles[right.upper].x-=.46*b;angles[right.elbow].x-=.31*b;
+        }
+    }
     if(attack>=0){
         const double t=std::clamp(attack,0.,1.);
         const double ready=std::sin(Pi*std::clamp(t/.44,0.,1.));
@@ -871,6 +884,25 @@ void goblinAnimationTests(){
             if(same!=(piece>=4))
                 throw std::runtime_error("Goblin hit must move head, torso and arms, but not planted leg geometry");
         }
+        // A defensive animation changes only the arms; do not drag eyes,
+        // torso, or either planted leg around. A swing owns its pose instead.
+        for(int piece=0;piece<6;++piece){
+            Geometry neutral,braced;
+            rig.pose(neutral,.47,.9,1.3,0,.35,-1,piece,false,.2,2,&planted);
+            rig.pose(braced,.47,.9,1.3,0,.35,-1,piece,false,.2,2,&planted,{},1.);
+            if(neutral.points.empty() || braced.points.size()!=neutral.points.size())
+                throw std::runtime_error("Defensive arms changed geometry topology");
+            const bool same=std::memcmp(neutral.points.data(),braced.points.data(),
+                neutral.points.size()*sizeof(Vertex))==0;
+            if(same!=(piece!=2 && piece!=3))
+                throw std::runtime_error("Defensive brace must move the arms alone");
+        }
+        Geometry swing,interrupted;
+        rig.poseIndexed(swing,.47,.9,1.3,.35,.45,.2,2,&planted);
+        rig.poseIndexed(interrupted,.47,.9,1.3,.35,.45,.2,2,&planted,{},1.);
+        if(swing.points.size()!=interrupted.points.size() ||
+           std::memcmp(swing.points.data(),interrupted.points.data(),swing.points.size()*sizeof(Vertex))!=0)
+            throw std::runtime_error("Defensive brace changed a committed attack pose");
         // Test the actual 30 Hz nearby / 20 Hz distance sampling at different
         // gait phases, not a static pose that would hide a frozen-animation bug.
         const int hz=distant?20:30;
@@ -896,7 +928,7 @@ void goblinAnimationTests(){
             <<" -> "<<animated.points.size()<<" vertices ("<<100.*(1.-double(animated.points.size())/original.points.size())
             <<"% less), "<<hz<<" pose samples/second, "<<ms<<" ms/pose.\n";
     }
-    std::cout<<"PASS: indexed goblin geometry identical, 20/30 Hz pose progression, finite vertices, role dyes and directional impacts\n";
+    std::cout<<"PASS: indexed goblin geometry identical, 20/30 Hz pose progression, finite vertices, role dyes, directional impacts and independent defensive arms\n";
 }
 void goblin(Geometry& mesh,bool proxy){GoblinRig rig;rig.build(proxy);rig.pose(mesh,0,0,0);}
 
