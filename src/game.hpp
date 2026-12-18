@@ -171,6 +171,7 @@ class Game {
     std::array<std::array<Vec,dread::Pieces>,3> guardianPieceCenter{};
 
     Geometry goblinPosed;
+    int benchmarkGoblinSubmissions=-1;
     std::array<std::array<Mesh,2>,6> extraGoblinPoses;
     std::array<horizon::PoseSlots<3>,6> goblinPoseCache;
     int goblinSlot() const;
@@ -531,6 +532,7 @@ public:
     void capture(std::filesystem::path path);
     void smoke(std::filesystem::path prefix);
     void benchmark();
+    void benchmarkGoblins();
     void verifyModern(const std::filesystem::path& data);
     void previewWitness(const std::filesystem::path& path);
     void previewGoblin(const std::filesystem::path& path);

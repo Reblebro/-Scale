@@ -446,7 +446,7 @@ int main(int argc,char* argv[]) {
         std::filesystem::path smoke;
         int renderPercent=100;bool explicitRenderScale=false;
         bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
-        bool windowed=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
+        bool windowed=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
         for(int i=1;i<argc;i++) {
             std::string_view arg=argv[i];
             if(arg=="--windowed")windowed=true;
@@ -459,6 +459,7 @@ int main(int argc,char* argv[]) {
             else if(arg=="--check-install")installation=true;
             else if(arg=="--startup-test")startup=true;
             else if(arg=="--benchmark")benchmark=true;
+            else if(arg=="--benchmark-goblins")benchmark=goblinBenchmark=true;
             else if(arg=="--renderer" && i+1<argc){
                 requestedBackend=parseBackend(argv[++i]);
                 explicitBackend=true;
@@ -502,6 +503,7 @@ int main(int argc,char* argv[]) {
                     "  --leviathan-lab  Open the experimental desktop physics lab (no save)\n"
                     "  --play-test    Exercise the tutorial, shrinking and expedition in a hidden context\n"
                     "  --benchmark    Report frame times in the surface, quarry and Elderbough\n"
+                    "  --benchmark-goblins  Measure an active citadel against the 120 FPS frame budget\n"
                     "  --render-scale 25-200  Set 3D render resolution without scaling the HUD\n"
                     "  --renderer opengl|vulkan|d3d11|d3d12  Select API (unported APIs run OpenGL fallback)\n"
                     "  --list-renderers  Show available renderer choices and fallbacks\n"
@@ -587,6 +589,7 @@ int main(int argc,char* argv[]) {
         renderer.activeBackend(zinkActive?1:0);
         // Preserve the player's saved resolution. --render-scale is applied
         // below only when explicitly requested, never on every launch.
+        if(explicitRenderScale)renderer.renderScale(renderPercent);
         SDL_StopTextInput();
         if(hidden){
             if(menuPreview){worldPickerPlayTests(renderer,smoke);return 0;}
@@ -606,6 +609,7 @@ int main(int argc,char* argv[]) {
                 Game scout(renderer,data,{},false,true);
                 scout.verifyCampaignScout();
             }else if(horrorVerify)game.verifyHorror(smoke);
+            else if(goblinBenchmark)game.benchmarkGoblins();
             else if(benchmark)game.benchmark();
             else if(startup){
                 game.readOnly();
@@ -628,7 +632,6 @@ int main(int argc,char* argv[]) {
             return 0;
         }
         const auto sharedControls=save.parent_path()/"controls";
-        if(explicitRenderScale)renderer.renderScale(renderPercent);
         auto appliedGraphics=renderer.graphics();
         SDL_GL_SetSwapInterval(appliedGraphics.vsync);
         const bool selectWorld=!explicitSave && !noSave && !save.empty();

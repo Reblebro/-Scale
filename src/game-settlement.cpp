@@ -1230,6 +1230,7 @@ void Game::drawGoblinVillage(const View& view){
             }
         }
         renderer.draw(mesh,guard.feet,goblinScale(),guard.yaw);
+        if(benchmarkGoblinSubmissions>=0)++benchmarkGoblinSubmissions;
     }
 }
 
