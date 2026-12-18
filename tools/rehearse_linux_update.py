@@ -87,6 +87,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--baseline", type=Path, required=True)
     p.add_argument("--baseline-sha256", required=True, help="Expected official bootstrap digest")
+    p.add_argument("--baseline-channel", choices=("stable","preview"), default="stable")
     p.add_argument("--candidate", type=Path, required=True, help="Locally built stable-channel update ZIP")
     p.add_argument("--candidate-sha256", required=True, help="Digest of the exact tested update archive")
     mode = p.add_mutually_exclusive_group()
@@ -104,9 +105,9 @@ def main():
         require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag), "Not an exact stable version")
         require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", old_id.get("version", "")), "Invalid baseline version")
         require(tuple(map(int, tag[1:].split("."))) > tuple(map(int, old_id["version"][1:].split("."))), "Candidate must be newer")
-        require(old_id["channel"] == new_id["channel"] == "stable" and
+        require(old_id["channel"] == args.baseline_channel and new_id["channel"] == "stable" and
                 old_id["world"] == "bundled" and new_id["world"] == "inherit",
-                "Expected stable bootstrap followed by a terrain-reuse update")
+                "Expected the selected bootstrap channel and a stable terrain-reuse update")
         asset = f"Scale-{tag}-Linux-x64-update.zip"
         with tempfile.TemporaryDirectory(prefix="scale-update-rehearsal-") as tmp:
             work = Path(tmp)
@@ -152,10 +153,13 @@ def main():
                                       check=True).stdout
 
             before = "!Scale " + old_id["version"][1:]
-            require(before in launch("--force-update", "--version"), "Installed game not the clean baseline")
-            await_state(state / "status.txt", "no-compatible-asset", "stable prerelease rejection")
-            require(not (fixture / "asset-reads.txt").exists() and not (state / "pending.txt").exists(),
-                    "Stable installation attempted a prerelease download")
+            if args.baseline_channel == "stable":
+                require(before in launch("--force-update", "--version"), "Installed game not the clean baseline")
+                await_state(state / "status.txt", "no-compatible-asset", "stable prerelease rejection")
+                require(not (fixture / "asset-reads.txt").exists() and not (state / "pending.txt").exists(),
+                        "Stable installation attempted a prerelease download")
+            else:
+                require(before in launch("--skip-update", "--version"), "Installed game not the clean preview baseline")
             cfg["phase"] = "stable"
             cfg["metadata"]["prerelease"] = False
             config.write_text(json.dumps(cfg))
@@ -170,6 +174,7 @@ def main():
                                 "-o", str(event_shim), "-ldl"], check=True, timeout=30)
                 env["LD_PRELOAD"] = str(event_shim)
                 env["SCALE_MENU_PROOF_LOG"] = str(log)
+                env["SCALE_MENU_PROOF_TAG"] = tag
                 # Let the genuine menu checker win instead of the launcher startup
                 # check. Keep local promotion, rollback, and startup receipt enabled.
                 (state / "last-check.txt").unlink(missing_ok=True)
@@ -193,7 +198,7 @@ def main():
                 require((state/"current.txt").read_text().strip() == tag, "Wrong menu activation")
                 copy = data / "scale-frontier-update-backups" / tag / sentinel.name
                 require(sentinel.read_bytes() == copy.read_bytes() == original, "Save was not preserved")
-                print("PASS: actual baseline picker relaunches once into the new picker and preserves save bytes")
+                print(f"PASS: {args.baseline_channel} {old_id['version']} picker relaunches into {tag} once and preserves saves")
                 return
             require(before in launch("--force-update", "--version"), "Update replaced the existing game too early")
             await_state(state / "pending.txt", tag, "local update staging")
@@ -224,7 +229,7 @@ def main():
             copy = data / "scale-frontier-update-backups" / tag / sentinel.name
             require(sentinel.read_bytes() == copy.read_bytes() == original, "Save bytes changed or were not backed up")
             ratio = 100 * candidate.stat().st_size / baseline.stat().st_size
-            print(f"PASS {old_id['version']} -> {tag}: ignored prerelease, staged, relaunched and rendered")
+            print(f"PASS {args.baseline_channel} {old_id['version']} -> {tag}: staged, relaunched and rendered")
             print(f"PASS unchanged save and rollback backup; inherited-world download: {candidate.stat().st_size} bytes ({ratio:.1f}% of bootstrap)")
 
 

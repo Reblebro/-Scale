@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory=$true)][string]$OldZip,
     [Parameter(Mandatory=$true)][string]$NewZip,
     [Parameter(Mandatory=$true)][string]$NewMetadata,
-    [Parameter(Mandatory=$true)][string]$OpenGlDll
+    [Parameter(Mandatory=$true)][string]$OpenGlDll,
+    [ValidateSet("stable","preview")][string]$BaselineChannel="stable"
 )
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -16,15 +17,23 @@ $metadata=(Resolve-Path -LiteralPath $NewMetadata).Path
 $gl=(Resolve-Path -LiteralPath $OpenGlDll).Path
 $release=Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json
 $tag=[string]$release.tag_name
-if ($tag -cne 'v0.8.26' -or $release.draft -or $release.prerelease) { throw 'Not the isolated stable candidate fixture' }
+if ($tag -cnotmatch '^v\d+\.\d+\.\d+$' -or $release.draft -or $release.prerelease) { throw 'Not the isolated stable candidate fixture' }
 $asset=@($release.assets | Where-Object { $_.name -ceq "Scale-$tag-Windows-x64-update.zip" })
 if ($asset.Count -ne 1 -or $asset[0].state -ne 'uploaded' -or
     [long]$asset[0].size -ne (Get-Item -LiteralPath $new).Length -or
     (Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash.ToLowerInvariant() -cne ([string]$asset[0].digest).Substring(7)) {
     throw 'Exact candidate archive was not verified'
 }
-if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant() -cne
-    '802888b982e4476db0f9000b699af15508b3300e5c8b5cd332676654bd653f3f') { throw 'Wrong published baseline bytes' }
+$baseline = @{
+    stable = @{tag='v0.8.25'; sha='802888b982e4476db0f9000b699af15508b3300e5c8b5cd332676654bd653f3f'}
+    preview = @{tag='v0.8.26'; sha='c97d5093e17dd3e2129156ee4eec3cd627151156b1a62d27779a42b4f49ba05a'}
+}[$BaselineChannel]
+if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant() -cne $baseline.sha) {
+    throw 'Wrong published baseline bytes'
+}
+if ([version]$tag.Substring(1) -le [version]$baseline.tag.Substring(1)) {
+    throw 'Candidate is not newer than the installed baseline'
+}
 $tmp=Join-Path ([IO.Path]::GetTempPath()) ('scale-picker-'+[guid]::NewGuid().ToString('N'))
 $root=Join-Path $tmp 'fresh installation'
 $state=Join-Path $root '.scale-updates'
@@ -50,6 +59,8 @@ function Assert-FreshMenu([string]$path) {
 try {
     [IO.Directory]::CreateDirectory($root) | Out-Null
     [IO.Compression.ZipFile]::ExtractToDirectory($old,$root)
+    $id=Get-Content -LiteralPath (Join-Path $root 'scale-update.json') -Raw | ConvertFrom-Json
+    if ($id.version -cne $baseline.tag -or $id.channel -cne $BaselineChannel) { throw 'Wrong baseline manifest' }
     [IO.Directory]::CreateDirectory($state) | Out-Null
     Copy-Item -LiteralPath $new -Destination (Join-Path $state "download-$tag.part")
     $exeHash=(Get-FileHash -LiteralPath $oldExe -Algorithm SHA256).Hash
@@ -63,7 +74,9 @@ try {
 if ($BackgroundCheck -and -not $MenuCheck) { return }
 function Invoke-RestMethod {
     param($Uri,$Headers,$TimeoutSec)
-    if (-not $MenuCheck -or [string]$Uri -cne 'https://api.github.com/repos/Reblebro/-Scale/releases/latest') {
+    if (-not $MenuCheck -or [string]$Uri -cnotin @(
+        'https://api.github.com/repos/Reblebro/-Scale/releases/latest',
+        'https://api.github.com/repos/Reblebro/-Scale/releases?per_page=100')) {
         throw 'Windows picker rehearsal received an unexpected metadata request'
     }
     [IO.File]::AppendAllText((Join-Path $env:SCALE_PICKER_FIXTURE 'menu-lookup.txt'),"picker`n")
@@ -131,8 +144,9 @@ function Invoke-RestMethod {
     if (-not $launcher.WaitForExit(40000)) { throw 'Native launcher did not exit within 40 seconds' }
     if ($launcher.ExitCode -ne 0) { throw "Native launcher exited with code $($launcher.ExitCode)" }
     $trace=[IO.File]::ReadAllText((Join-Path $state 'update.log'))
+    $expectedStartup=[regex]::Escape("Confirmed startup of $tag; rollback disarmed")
     if ([regex]::Matches($trace,'Safe main-menu update restart').Count -ne 1 -or
-        $trace -notmatch 'Confirmed startup of v0[.]8[.]26; rollback disarmed' -or
+        $trace -notmatch $expectedStartup -or
         (Test-Path -LiteralPath (Join-Path $state 'startup-check.txt'))) {
         throw 'Missing one-time restart and startup confirmation'
     }
@@ -142,7 +156,7 @@ function Invoke-RestMethod {
         (Get-FileHash -LiteralPath $oldExe -Algorithm SHA256).Hash -cne $exeHash) {
         throw 'Original player bytes, backup, or original executable changed'
     }
-    Write-Host "PASS: installed Windows world picker discovered $tag; switched once, opened the new picker, confirmed startup and preserved save bytes"
+    Write-Host "PASS: installed Windows $BaselineChannel world picker discovered $tag; switched once, opened the new picker, confirmed startup and preserved save bytes"
 } finally {
     if ($launcher) {
         foreach ($p in @(Get-Process -Name '!Scale' -ErrorAction SilentlyContinue)) {
