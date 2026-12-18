@@ -446,7 +446,7 @@ int main(int argc,char* argv[]) {
         std::filesystem::path smoke;
         int renderPercent=100,benchmarkPreset=-1;bool explicitRenderScale=false;
         bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
-        bool windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
+        bool generatedHorrorTest=false,windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
         for(int i=1;i<argc;i++) {
             std::string_view arg=argv[i];
             if(arg=="--windowed")windowed=true;
@@ -489,6 +489,7 @@ int main(int argc,char* argv[]) {
             else if(arg=="--save" && i+1<argc){save=argv[++i];explicitSave=true;}
             else if(arg=="--smoke" && i+1<argc)smoke=argv[++i];
             else if(arg=="--preview-menu" && i+1<argc){smoke=argv[++i];menuPreview=true;}
+            else if(arg=="--verify-horror-generated")generatedHorrorTest=true;
             else if(arg=="--verify-horror" && i+1<argc){smoke=argv[++i];modernPreview=horrorVerify=true;}
             else if(arg=="--preview-realms" && i+1<argc){smoke=argv[++i];modernPreview=realmPreview=true;}
             else if(arg=="--preview-north" && i+1<argc){smoke=argv[++i];modernPreview=northPreview=true;}
@@ -523,6 +524,7 @@ int main(int argc,char* argv[]) {
                     "  --preview-menu PREFIX  Capture menu scene animation and test world selection\n"
                     "  --preview-realms PREFIX  Render all seven hidden realms in a temporary world\n"
                     "  --preview-graphics PREFIX  Render modern trail and graphics settings test images\n"
+                    "  --verify-horror-generated  Test seeded citadel defense and natural Witness hunt\n"
                     "  --verify-horror PREFIX  Test Witness encounters, rewards and persistence in a temporary world\n"
                     "  --preview-goblin PREFIX  Render the articulated goblin in a temporary world\n"
                     "  --preview-fortress PREFIX  Render the micro fortress and its patrols\n"
@@ -532,7 +534,7 @@ int main(int argc,char* argv[]) {
             }else throw std::runtime_error("Unknown option: "+std::string(arg));
         }
         if(benchmarkPreset>=0 && !benchmark)throw std::runtime_error("--benchmark-preset requires a benchmark.");
-        const bool hidden=!smoke.empty() || playTest || scoutPlayTest || patrolTest || startup || benchmark || witnessRecoilTest;
+        const bool hidden=generatedHorrorTest || !smoke.empty() || playTest || scoutPlayTest || patrolTest || startup || benchmark || witnessRecoilTest;
         interactive=!hidden && !verify && !installation;
         if(verify){campaignSwimChecks();modelTests(data);terrainStressTests(data);worldLibraryTests();overworldFortressTests(data);return 0;}
         // Unsupported native APIs must report accurately even if an asset ZIP
@@ -608,8 +610,9 @@ int main(int argc,char* argv[]) {
                 Game patrol(renderer,data,{},false,true);
                 patrol.verifyGoblinPatrol();return 0;
             }
-            Game game(renderer,data,startup&&!noSave?save:std::filesystem::path{},startup&&!noSave,modernPreview || benchmark || scoutPlayTest || witnessRecoilTest);
+            Game game(renderer,data,startup&&!noSave?save:std::filesystem::path{},startup&&!noSave,modernPreview || benchmark || scoutPlayTest || witnessRecoilTest || generatedHorrorTest);
             if(scoutPlayTest){game.verifyCampaignScout();return 0;}
+            if(generatedHorrorTest){game.verifyHorrorGenerated();return 0;}
             if(witnessRecoilTest){game.verifyWitnessRecoil();return 0;}
             if(playTest){
                 game.verifySession(data);
