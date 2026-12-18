@@ -5439,6 +5439,56 @@ void Game::benchmark(){
     world.stream(floorCell(feet),2);recoverPosition();measure("Shrink traversal",true);
 }
 
+void Game::benchmarkGoblins(){
+    if(!modernWorld || !world.seed)throw std::runtime_error("Goblin benchmark requires seeded terrain");
+    using Clock=std::chrono::steady_clock;
+    readOnly();level=family=-1;witness.active=false;combatEnabled=false;
+    const auto seed=*world.seed;
+    constexpr double budget=1000./120.;
+    constexpr int frames=240;
+    settlement::Territories::installVillage(world,seed,0);
+    territoryReady=true;territoryBuildStage=1;territoryOrder[0]=0;
+    activeGoblinVillage=0;
+    zoom=goalZoom=FineDepth;precision=FineDepth;armed=false;night=false;flashlight=false;
+    solarClock=solarcycle::CycleSeconds*.40;
+    feet=settlement::Fortress::point(18,1.01,17,seed);
+    world.stream(floorCell(feet),2);
+    const auto drawFrame=[&](int i){
+        playTime+=1./120.;
+        const auto npcStart=Clock::now();
+        updateGoblin(1./120.);
+        const auto afterNpc=Clock::now();
+        const Vec focus=goblin().feet+Vec{0,.76*goblinScale(),0}-camera();
+        yaw=std::atan2(focus.x,-focus.z)+std::sin(i*.021)*.055;
+        pitch=std::atan2(focus.y,std::hypot(focus.x,focus.z));
+        draw(1280,720);
+        renderer.settle(); // Wait for actual rendering; don't time submission alone.
+        return std::chrono::duration<double,std::milli>(afterNpc-npcStart).count();
+    };
+    for(int i=0;i<60;++i)drawFrame(i);
+    std::array<double,frames> times{},brains{};
+    int visibleFrames=0,peakSubmitted=0,budgetHits=0;
+    for(int i=0;i<frames;++i){
+        benchmarkGoblinSubmissions=0;
+        const auto start=Clock::now();
+        brains[i]=drawFrame(i+60);
+        times[i]=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+        visibleFrames+=benchmarkGoblinSubmissions>0;
+        peakSubmitted=std::max(peakSubmitted,benchmarkGoblinSubmissions);
+        budgetHits+=times[i]<=budget;
+        benchmarkGoblinSubmissions=-1;
+    }
+    if(visibleFrames==0)throw std::runtime_error("Goblin benchmark invalid: no guard submitted");
+    const double total=std::accumulate(times.begin(),times.end(),0.);
+    std::sort(times.begin(),times.end());std::sort(brains.begin(),brains.end());
+    const auto percentile=[](const auto& v,double p){return v[std::size_t(std::ceil(p*v.size())-1)];};
+    std::cout<<std::fixed<<std::setprecision(3)
+        <<"Goblin citadel: frames="<<frames<<" visible_guard_frames="<<visibleFrames
+        <<" max_guards_submitted="<<peakSubmitted<<" resolution=1280x720 scale_3D="<<renderer.renderScale()
+        <<"% avg_fps="<<frames*1000./total<<" p95_ms="<<percentile(times,.95)<<" p99_ms="<<percentile(times,.99)
+        <<" npc_p95_ms="<<percentile(brains,.95)<<" frames_within_120fps_budget="<<budgetHits<<"/"<<frames<<"\n";
+}
+
 void modelTests(const std::filesystem::path& data){
     auto require=[](bool ok,const char* label){if(!ok)throw std::runtime_error(std::string("Test failed: ")+label);};
     {
