@@ -5451,7 +5451,7 @@ void Game::benchmark(){
     world.stream(floorCell(feet),2);recoverPosition();measure("Shrink traversal",true);
 }
 
-void Game::benchmarkGoblins(){
+void Game::benchmarkGoblins(bool defense){
     if(!modernWorld || !world.seed)throw std::runtime_error("Goblin benchmark requires seeded terrain");
     using Clock=std::chrono::steady_clock;
     readOnly();level=family=-1;witness.active=false;combatEnabled=false;
@@ -5465,6 +5465,35 @@ void Game::benchmarkGoblins(){
     solarClock=solarcycle::CycleSeconds*.40;
     feet=settlement::Fortress::point(18,1.01,17,seed);
     world.stream(floorCell(feet),2);
+    if(defense){
+        // Match the native acceptance scene: real eye ray, completed alarm,
+        // and a Witness just outside melee range. Only benchmark state is edited.
+        const double unit=settlement::Fortress::cell;
+        auto& sentinel=goblin();
+        sentinel.feet=feet;
+        sentinel.attackWait=8.;
+        auto& victim=goblin(2);
+        victim.health=0;
+        victim.fallenToWitness=true;
+        witness={};
+        witness.active=true;witness.level=level;witness.family=family;witness.scale=body();
+        const Vec eyes=sentinel.feet+Vec{0,1.12*goblinScale(),0};
+        bool clear=false;
+        for(int candidate=0;candidate<16;++candidate){
+            const double direction=candidate*Pi/8.;
+            witness.feet=sentinel.feet+Vec{std::sin(direction),0,std::cos(direction)}*(6.3*unit);
+            if(!goblinperception::sees(eyes,witness.feet+Vec{0,1.4*witness.scale,0},direction,0.,unit,
+                [&](Vec from,Vec ray,double reach){return bool(witnessRay(from,ray,reach));}))continue;
+            sentinel.yaw=direction;
+            clear=true;break;
+        }
+        if(!clear)throw std::runtime_error("Goblin defense benchmark has no clear threat sightline");
+        // Put the camera outside the guard, looking toward it, when measurable.
+        feet=sentinel.feet-Vec{std::sin(sentinel.yaw),0,std::cos(sentinel.yaw)}*(4.*unit);
+        combatEnabled=true;
+    }
+    struct FrameCost{double npc,draw,settle;};
+    const auto ms=[](auto elapsed){return std::chrono::duration<double,std::milli>(elapsed).count();};
     const auto drawFrame=[&](int i){
         playTime+=1./120.;
         const auto npcStart=Clock::now();
@@ -5474,31 +5503,40 @@ void Game::benchmarkGoblins(){
         yaw=std::atan2(focus.x,-focus.z)+std::sin(i*.021)*.055;
         pitch=std::atan2(focus.y,std::hypot(focus.x,focus.z));
         draw(1280,720);
+        const auto submitted=Clock::now();
         renderer.settle(); // Wait for actual rendering; don't time submission alone.
-        return std::chrono::duration<double,std::milli>(afterNpc-npcStart).count();
+        return FrameCost{ms(afterNpc-npcStart),ms(submitted-afterNpc),ms(Clock::now()-submitted)};
     };
     for(int i=0;i<60;++i)drawFrame(i);
-    std::array<double,frames> times{},brains{};
-    int visibleFrames=0,peakSubmitted=0,budgetHits=0;
+    std::array<double,frames> times{},brains{},draws{},syncs{};
+    int visibleFrames=0,bracedFrames=0,peakSubmitted=0,budgetHits=0;
     for(int i=0;i<frames;++i){
         benchmarkGoblinSubmissions=0;
+        benchmarkBracedSubmissions=0;
         const auto start=Clock::now();
-        brains[i]=drawFrame(i+60);
-        times[i]=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+        const auto cost=drawFrame(i+60);
+        times[i]=ms(Clock::now()-start);
+        brains[i]=cost.npc;draws[i]=cost.draw;syncs[i]=cost.settle;
+        bracedFrames+=benchmarkBracedSubmissions>0;
         visibleFrames+=benchmarkGoblinSubmissions>0;
         peakSubmitted=std::max(peakSubmitted,benchmarkGoblinSubmissions);
         budgetHits+=times[i]<=budget;
         benchmarkGoblinSubmissions=-1;
     }
     if(visibleFrames==0)throw std::runtime_error("Goblin benchmark invalid: no guard submitted");
+    if(defense && bracedFrames<frames/4)
+        throw std::runtime_error("Goblin defense benchmark invalid: fewer than 60 frames with a submitted guard in a brace");
     const double total=std::accumulate(times.begin(),times.end(),0.);
     std::sort(times.begin(),times.end());std::sort(brains.begin(),brains.end());
+    std::sort(draws.begin(),draws.end());std::sort(syncs.begin(),syncs.end());
     const auto percentile=[](const auto& v,double p){return v[std::size_t(std::ceil(p*v.size())-1)];};
     std::cout<<std::fixed<<std::setprecision(3)
         <<"Goblin citadel: frames="<<frames<<" visible_guard_frames="<<visibleFrames
+        <<" scenario="<<(defense?"defense":"patrol")<<" visible_brace_frames="<<bracedFrames
         <<" max_guards_submitted="<<peakSubmitted<<" resolution=1280x720 scale_3D="<<renderer.renderScale()
         <<"% avg_fps="<<frames*1000./total<<" p95_ms="<<percentile(times,.95)<<" p99_ms="<<percentile(times,.99)
-        <<" npc_p95_ms="<<percentile(brains,.95)<<" frames_within_120fps_budget="<<budgetHits<<"/"<<frames<<"\n";
+        <<" npc_p95_ms="<<percentile(brains,.95)<<" draw_p95_ms="<<percentile(draws,.95)<<" render_wait_p95_ms="<<percentile(syncs,.95)
+        <<" frames_within_120fps_budget="<<budgetHits<<"/"<<frames<<"\n";
 }
 
 void modelTests(const std::filesystem::path& data){
