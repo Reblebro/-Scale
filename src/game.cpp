@@ -394,8 +394,36 @@ bool Game::scoutPath(Vec from,Vec to) const {
     const Vec travel=to-from;
     return !world.ray(from,unit(travel),FineDepth,length(travel));
 }
+void Game::checkRestoredScout(){
+    if(level>=0 || !scoutSub.position || !scoutSub.awaitingWaterCheck)return;
+    const auto p=*scoutSub.position;
+    // Keep the last-known marker while traveling. Do not generate remote
+    // terrain or discard a valid parked craft before its hull tiles load.
+    if(std::hypot(feet.x-p.x,feet.z-p.z)>18.)return;
+    const auto bounds=campaign_sub::hull(p);
+    const auto lo=parent(floorCell(bounds.lo),32),hi=parent(floorCell(bounds.hi),32);
+    for(int z=lo.z;z<=hi.z;++z)for(int x=lo.x;x<=hi.x;++x)
+        if(!world.tileReady(x,z))return;
+    if(!world.waterAt(p) || !scoutClear(bounds)){
+        scoutSub.reset();scoutSub.searchCooldown=1.5;
+        message("Saved scout berth is blocked. Swim into open water to find the scout again.");
+        return;
+    }
+    scoutSub.awaitingWaterCheck=false;
+}
+Vec Game::scoutSaveFeet() const{
+    if(!scoutSub.piloting)return feet;
+    auto parking=scoutSub;
+    parking.velocity={};
+    const auto exit=campaign_sub::exitPoint(parking,[&](Vec p){
+        return world.waterAt(p+Vec{0,.87,0}) && !world.overlaps(p,1.,PlayerHeight);
+    },[&](Vec a,Vec b){return scoutPath(a,b);});
+    return exit.value_or(scoutSub.boardingFeet);
+}
 bool Game::scoutInteract(){
     if(level>=0 || flying || !modernWorld || !scoutSub.position)return false;
+    checkRestoredScout();
+    if(!scoutSub.position || scoutSub.awaitingWaterCheck)return false;
     const auto path=[&](Vec a,Vec b){return scoutPath(a,b);};
     if(scoutSub.piloting){
         const auto exit=campaign_sub::exitPoint(scoutSub,[&](Vec p){
@@ -444,6 +472,7 @@ void Game::buildScoutMeshes(){
 
 void Game::movement(double dt,const Motion& controls) {
     scoutSub.searchCooldown=std::max(0.,scoutSub.searchCooldown-dt);
+    checkRestoredScout();
     if(scoutSub.piloting){
         campaign_sub::advance(scoutSub,dt,controls.ahead,controls.across,
             controls.rise-(controls.crouch?1.:0.),yaw,
@@ -1325,7 +1354,7 @@ void Game::key(int key) {
             }
             return;
         }
-        if(key==R){scoutSub.reset();swimming.reset();level=family=-1;feet={0.5,29,-7.1};yaw=Pi;pitch=-0.16;vertical.reset();zoom=goalZoom=0;precision=0;paused=false;world.stream(floorCell(feet),2);}
+        if(key==R){scoutSub.leave();swimming.reset();level=family=-1;feet={0.5,29,-7.1};yaw=Pi;pitch=-0.16;vertical.reset();zoom=goalZoom=0;precision=0;paused=false;world.stream(floorCell(feet),2);}
         return;
     }
     if(inventory){
@@ -2605,7 +2634,7 @@ void Game::drawField(){
         }
     }
     renderer.draw(grid);
-    if(scoutSub.position && length(eye-*scoutSub.position)<100.){
+    if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(eye-*scoutSub.position)<100.){
         if(!scoutHull.vertices)buildScoutMeshes();
         renderer.draw(scoutSub.piloting?scoutHelm:scoutHull,*scoutSub.position,1,-scoutSub.yaw);
     }
@@ -2805,11 +2834,16 @@ void Game::drawMaterials(float s){
                   menuMuted,.70f*s);
 }
 void Game::drawMap(float s){
-    const float w=390*s,h=414*s,ax=(fieldWidth-w)*0.5f,ay=(fieldHeight-h)*0.5f;
+    const float w=390*s,h=(scoutSub.position?462.f:434.f)*s,ax=(fieldWidth-w)*0.5f,ay=(fieldHeight-h)*0.5f;
     menuFrame(renderer,ax,ay,w,h,s,"Survey Map");
     const float x=ax+18*s,y=ay+48*s,side=w-36*s;
     const auto at=parent(floorCell(feet),32);
-    const double extent=std::clamp(std::max(std::abs(at.x),std::abs(at.z))+6,8,64);
+    int maxTile=std::max(std::abs(at.x),std::abs(at.z));
+    if(scoutSub.position){
+        const auto tile=parent(floorCell(*scoutSub.position),32);
+        maxTile=std::max({maxTile,std::abs(tile.x),std::abs(tile.z)});
+    }
+    const float extent=float(std::clamp(maxTile+6,8,64));
     const float step=side/float(2*extent);
     auto point=[&](Vec pos){return std::pair{x+(float(pos.x)/32+extent)*step,y+(float(pos.z)/32+extent)*step};};
     renderer.rect(x,y,side,side,{0.06f,0.105f,0.135f});
@@ -2820,7 +2854,8 @@ void Game::drawMap(float s){
     for(const auto& [cell,seen]:visited){
         if(!seen || std::abs(cell.x)>=extent || std::abs(cell.z)>=extent)continue;
         auto [px,py]=point(cell.v()*32);
-        renderer.rect(px+1,py+1,step-2,step-2,{0.24f,0.48f,0.37f});
+        const float inset=std::min(1.f,step*.18f);
+        renderer.rect(px+inset,py+inset,step-2*inset,step-2*inset,{0.24f,0.48f,0.37f});
     }
     auto [qx,qy]=point({57,0,24});
     auto [cx,cy]=point({0,0,-7});
@@ -2833,6 +2868,16 @@ void Game::drawMap(float s){
         renderer.rect(ex-2*s,ey-2*s,5*s,5*s,mint);
     }
     renderer.rect(px-2*s,py-2*s,5*s,5*s,white);
+    if(scoutSub.position){
+        constexpr Color scoutInk{.42f,.80f,1.f};
+        const auto [sx,sy]=point(*scoutSub.position);
+        renderer.diamond(std::clamp(sx,x+6*s,x+side-6*s),std::clamp(sy,y+6*s,y+side-6*s),6*s,6*s,scoutInk);
+        const Vec delta=*scoutSub.position-feet;
+        const std::string marker=scoutSub.piloting?"SCOUT SUB  /  ABOARD":
+            std::string(scoutSub.awaitingWaterCheck?"SCOUT LAST SEEN  /  ":"SCOUT SUB  /  ")+
+            meters(std::hypot(delta.x,delta.z))+"  "+bearing(std::atan2(delta.x,-delta.z));
+        renderer.text(ax+17*s,ay+h-47*s,marker,scoutInk,.78f*s);
+    }
     renderer.text(ax+17*s,ay+h-22*s,"Camp / Quarry / Gates / You    Esc close",menuMuted,0.75f*s);
 }
 void Game::drawHud(){
@@ -2894,7 +2939,7 @@ void Game::drawHud(){
         const auto up=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(0)):keyName(platform::Space);
         const auto down=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(8)):keyName(platform::Q);
         renderer.text(px,py+26*s,up+" rise  |  "+down+" dive",soft,0.78f*s);
-        if(scoutSub.position && length(feet-*scoutSub.position)<15.){
+        if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(feet-*scoutSub.position)<15.){
             const auto hatch=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):bindings->name(platform::E);
             renderer.text(px,py+47*s,"Scout sub "+meters(length(feet-*scoutSub.position))+"  |  "+hatch+" board",mint,0.74f*s);
         }
@@ -3641,11 +3686,11 @@ bool Game::save() {
     out<<"mode "<<modernWorld<<"\nroll "<<lootState<<" "<<rollCooldown<<"\n";
     const double savedYaw=level>=0?surfaceYaw:yaw;
     const double savedPitch=level>=0?surfacePitch:pitch;
-    // The scout is session-local. Reload at the boarding point, not at a
-    // submerged seat whose craft will no longer exist.
-    const Vec savedFeet=scoutSub.piloting?scoutSub.boardingFeet:feet;
+    // Players reload outside the stopped craft, never in a moving helm state.
+    const Vec savedFeet=scoutSaveFeet();
     out<<"pos "<<savedFeet.x<<" "<<savedFeet.y<<" "<<savedFeet.z<<" "<<savedYaw<<" "<<savedPitch<<" "<<zoom<<"\n";
     if(world.seed)out<<"seed "<<*world.seed<<"\n";
+    if(modernWorld)campaign_sub::write(out,scoutSub);
     out<<"rigmode "<<legacyRig<<"\n";
     out<<"state "<<built<<" 0 "<<wired<<" "<<crawled<<" "<<lesson<<" "<<night<<" "<<playTime<<"\n";
     out<<"solarclock "<<solarClock<<"\n";
@@ -3770,6 +3815,8 @@ void Game::load(){
                 feet=pos;yaw=std::remainder(h,2*Pi);pitch=std::clamp(p,-1.54,1.54);zoom=goalZoom=std::clamp(z,0.0,mobility::SurfaceZoom);
                 precision=mobility::surfaceDetail(zoom);
             }
+        }else if(key=="scout1"){
+            campaign_sub::read(entry,scoutSub);
         }else if(key=="seed"){
             std::uint64_t value;
             if(entry>>value)world.setSeed(value);
@@ -3985,6 +4032,7 @@ void Game::load(){
         }
     }
     
+    if(!modernWorld)scoutSub.reset();
     std::optional<Cell> north;
     for(const auto& [cell,device]:devices)if(device.id==North &&
         (!north || std::tie(cell.x,cell.y,cell.z)<std::tie(north->x,north->y,north->z)))north=cell;
@@ -4434,6 +4482,41 @@ void Game::verifyCampaignScout(){
     movement(1./60.,{});
     check(!scoutSub.piloting&&swimming.active&&!overlapsField(feet,1.),"controller exit did not return to a safe swim");
     check(before==world.revision(),"scout gameplay edited the native campaign terrain");
+    const auto directory=std::filesystem::temp_directory_path()/
+        ("scale-scout-save-check-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    check(std::filesystem::create_directory(directory),"cannot reserve a disposable scout test save");
+    struct Cleanup { std::filesystem::path path; ~Cleanup(){std::error_code ec;std::filesystem::remove_all(path,ec);} } cleanup{directory};
+    saveFile=directory/"scout-test.save";
+    const Vec parked=*scoutSub.position,swimmer=feet;
+    const double heading=scoutSub.yaw;
+    check(save(),"failed to save a parked scout");
+    scoutSub.reset();
+    load();
+    check(scoutSub.position && length(*scoutSub.position-parked)<1e-7 &&
+        std::abs(scoutSub.yaw-heading)<1e-8 && !scoutSub.piloting && length(feet-swimmer)<1e-7,
+        "parked scout position or player swim position did not survive reload");
+    // A remotely parked scout must not be invalidated before the player
+    // returns to locally loaded water.
+    feet=Vec{0.5,29,-7.1};
+    checkRestoredScout();
+    check(scoutSub.awaitingWaterCheck && scoutSub.position,"distant craft disappeared before its tiles loaded");
+    feet=swimmer;
+    world.stream(floorCell(feet),1);
+    movement(1./60.,{});
+    check(!scoutSub.awaitingWaterCheck && scoutSub.position,"nearby restored hull did not revalidate");
+    key(platform::M);
+    check(map,"Survey Map did not open after scout reload");
+    draw(800,480);
+    key(platform::M);
+    key(platform::E);
+    check(scoutSub.piloting,"keyboard did not board restored scout");
+    const auto safeExit=scoutSaveFeet();
+    check(length(safeExit-*scoutSub.position)>campaign_sub::HullRadius,"helm save wrote the pilot seat as player spawn");
+    check(save(),"failed to save while aboard");
+    load();saveFile.clear();
+    check(scoutSub.position && !scoutSub.piloting && length(*scoutSub.position-parked)<1e-7 &&
+          length(feet-safeExit)<1e-7 && !overlapsField(feet,1.),"helm reload did not separate swimmer and hull");
+    std::cout<<"PASS scout save: parked pose, deferred remote validation, Survey Map, and safe helm reload\n";
     std::cout<<"PASS native scout: seeded water at "<<start->x<<","<<start->y<<","<<start->z
              <<"; swim, draw hull, controller board, pilot, draw helm, guarded exit, swim\n";
 }

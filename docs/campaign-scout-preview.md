@@ -1,7 +1,7 @@
 # Campaign scout submarine (Leviathan desktop preview)
 
-At normal size in a modern campaign, swim into open water. A scout sub moors once
-per session at a nearby navigable location; it is not added to saved terrain.
+At normal size in a modern campaign, swim into open water. A scout sub moors at a nearby navigable location. Its pose is saved with the world, but it does
+not alter the saved terrain.
 In the default preview seed the acceptance route starts in the water around
 X=-100, Z=-4, west of camp. Other seeds may place it in a different pool.
 The HUD shows distance and the binding to board when you are nearby. Swim up
@@ -17,8 +17,13 @@ water first.
 - Steering uses the campaign water/terrain collision, with a conservative hull
   and bounded thrust. It is a scout helm, not the full Leviathan fluid solver,
   the Bathyal walkable submarine, or a docking/customization system.
-- The scout craft has no save record. If you quit at the helm, you reload at
-  the boarding location as a swimmer. Stable worlds use the same save format.
+- Open the **Survey Map** to see the scout's blue diamond, distance and bearing.
+  If it is far from your current area, the map shows its last-known position
+  without loading distant terrain.
+- The scout stays at the position where you saved, including across reloads.
+  If you quit at the helm, the game resumes as a swimmer beside the stopped craft
+  when water and hatch clearance allow, or at your original boarding point as
+  a fallback. The optional scout record does not change the save header.
 
 Regression checks:
 

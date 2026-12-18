@@ -349,6 +349,8 @@ class Game {
     bool scoutClear(Box b) const;
     bool scoutPath(Vec from,Vec to) const;
     bool scoutInteract();
+    void checkRestoredScout();
+    Vec scoutSaveFeet() const;
     void buildScoutMeshes();
     int precision{},lesson{},recipe{},selected{},picker{},northShopRow{},inventoryFocus{};
     bool grounded{},built{},wired{},crawled{},paused{},crafting{},materials{},electrical{},map{},night{},debug{},northTerminal{};
