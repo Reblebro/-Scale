@@ -39,3 +39,9 @@ Windows CI rehearses the shipped updater with exact cached candidate bytes and
 fixture metadata, including the real world picker, clean relaunch, preserved
 save bytes, and separate rollback proof. Neither fixture changes or verifies
 live release delivery.
+
+A candidate must be newer than the installed executable for every cohort in
+scope. A publicly downloadable preview can report the next numeric version
+even when its GitHub tag has a suffix. After the v0.8.26 desktop preview,
+rehearse v0.8.27 against both stable v0.8.25 and that actual preview bootstrap.
+Do not reissue a same-version package and call it an in-game update.

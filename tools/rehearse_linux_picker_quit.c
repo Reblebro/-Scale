@@ -16,7 +16,10 @@ int SDL_PollEvent(void *event) {
         char path[4096];
         ssize_t n=readlink("/proc/self/exe",path,sizeof(path)-1);
         if(n>=0)path[n]=0;
-        v=n>0 && strstr(path,"/.scale-updates/versions/v0.8.26/")!=NULL;
+        const char *tag=getenv("SCALE_MENU_PROOF_TAG");
+        char marker[72];
+        int len=tag ? snprintf(marker,sizeof(marker),"/.scale-updates/versions/%s/",tag) : -1;
+        v=n>0 && len>0 && (size_t)len<sizeof(marker) && strstr(path,marker)!=NULL;
         clock_gettime(CLOCK_MONOTONIC,&start);
         const char *log=getenv("SCALE_MENU_PROOF_LOG");
         if(log){

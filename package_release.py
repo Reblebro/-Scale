@@ -126,7 +126,7 @@ def build(source, output, platform, version, kind, reuse_world, world_reference=
             if platform == 'windows':
                 dst.writestr('Recover-!Scale.cmd', (BASE / 'Recover-!Scale.cmd').read_bytes())
             dst.writestr('scale-update.json',json.dumps({'schema':1,'version':version,'world':'bundled','channel':channel},sort_keys=True))
-            if channel == 'preview' and version == 'v0.8.26':
+            if channel == 'preview' and (BASE / 'Leviathan-Lab.txt').is_file():
                 lab_launcher = 'Play-Leviathan-Lab.sh' if platform == 'linux' else 'Play-Leviathan-Lab.cmd'
                 lab_info = zipfile.ZipInfo(lab_launcher)
                 lab_info.external_attr = (0o100755 if platform == 'linux' else 0o100644) << 16
