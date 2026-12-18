@@ -2,6 +2,7 @@
 #include "campaign-sub.hpp"
 #include "world.hpp"
 #include <stdexcept>
+#include <sstream>
 
 inline void campaignSubChecks(){
     using namespace campaign_sub;
@@ -37,6 +38,24 @@ inline void campaignSubChecks(){
     const auto exit=exitPoint(sub,[&](Vec p){return !basin.overlaps(p,1.)&&wet(p+Vec{0,.87,0});},path);
     check(exit.has_value() && length(*exit-*sub.position)>HullRadius,"no safe egress returned to swimming");
     check(basin.revision()==0,"scout modified world data");
+    std::stringstream saved;
+    saved.precision(16);
+    write(saved,sub);
+    std::string key;saved>>key;
+    State restored;
+    check(key=="scout1"&&read(saved,restored),"could not parse the optional scout record");
+    check(restored.position&&length(*restored.position-*sub.position)<1e-10&&
+        std::abs(restored.yaw-sub.yaw)<1e-10&&!restored.piloting&&
+        restored.velocity==Vec{}&&restored.awaitingWaterCheck,"saved scout leaked helm state");
+    check(!canBoard(restored,*restored.position,path),"unvalidated saved scout was boardable");
+    for(const char* bad:{"0 22 nan 0","0 22 0 inf","2047 22 0 0","0 22 0","0 22 0 0 garbage","0 96 0 1"}){
+        std::istringstream record(bad);
+        State empty;
+        check(!read(record,empty)&&!empty.position,"accepted malformed or out-of-bounds scout record");
+    }
+    std::istringstream duplicate("1 22 1 0");
+    check(!read(duplicate,restored)&&length(*restored.position-*sub.position)<1e-10,
+        "duplicate scout record unexpectedly replaced the first valid position");
 
     World puddle([](Cell c){return c.y==4?int(Water):int(Stone);});
     State absent;

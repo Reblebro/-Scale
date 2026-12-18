@@ -1,5 +1,7 @@
 #pragma once
 #include "math.hpp"
+#include <istream>
+#include <ostream>
 
 // Session-local scout sub using the campaign's actual water and solid
 // queries. This adapter is kinematic; it does not run the Leviathan lab tank.
@@ -11,13 +13,34 @@ struct State {
     std::optional<Vec> position;
     Vec boardingFeet{},velocity{};
     double yaw{},searchCooldown{};
-    bool piloting{};
+    bool piloting{},awaitingWaterCheck{};
+    void leave(){piloting=false;velocity={};}
     void reset(){*this={};}
 };
 inline Box hull(Vec p){
     constexpr Vec pad{HullRadius,HullHalfHeight,HullRadius};
     return {p-pad,p+pad};
 }
+// FRONTIER 7 readers ignore unknown optional lines. Serialize position and
+// heading only: the new session starts with a stopped, unoccupied craft.
+inline bool validRecord(Vec p,double heading){
+    return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&std::isfinite(heading)&&
+        std::abs(p.x)<2048-HullRadius&&std::abs(p.z)<2048-HullRadius&&
+        p.y>=HullHalfHeight&&p.y<=96-HullHalfHeight;
+}
+inline void write(std::ostream& out,const State& s){
+    if(s.position && validRecord(*s.position,s.yaw))
+        out<<"scout1 "<<s.position->x<<" "<<s.position->y<<" "<<s.position->z<<" "<<s.yaw<<"\n";
+}
+inline bool read(std::istream& in,State& s){
+    Vec p;double heading;
+    if(!(in>>p.x>>p.y>>p.z>>heading) || !validRecord(p,heading))return false;
+    in>>std::ws;
+    if(!in.eof() || s.position)return false;
+    s.position=p;s.yaw=std::remainder(heading,2*Pi);s.leave();s.awaitingWaterCheck=true;
+    return true;
+}
+
 template<class Wet,class Clear>
 bool navigable(Vec at,const Wet& wet,const Clear& clear){
     return wet(at)&&clear(hull(at));
@@ -42,7 +65,7 @@ bool moor(State& s,Vec swimmer,double heading,const Wet& wet,const Clear& clear,
 }
 template<class Path>
 bool canBoard(const State& s,Vec swimmer,const Path& path){
-    if(!s.position || s.piloting)return false;
+    if(!s.position || s.piloting || s.awaitingWaterCheck)return false;
     const Vec eye=swimmer+Vec{0,1.05,0};
     return length(*s.position-eye)<=HatchReach&&path(eye,*s.position);
 }

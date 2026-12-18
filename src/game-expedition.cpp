@@ -168,7 +168,7 @@ void Game::updateExpedition(double dt){
         hurtCooldown=0.65;
         if(health>0){message("Delbert took 20 damage");return;}
         health=100;
-        scoutSub.reset();swimming.reset();feet={0.5,29,-7.1};zoom=goalZoom=0;precision=0;
+        scoutSub.leave();swimming.reset();feet={0.5,29,-7.1};zoom=goalZoom=0;precision=0;
         family=level=-1;
         hurtCooldown=0;
         armed=sightOn=flying=false;
