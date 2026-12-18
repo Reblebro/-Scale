@@ -446,7 +446,7 @@ int main(int argc,char* argv[]) {
         std::filesystem::path smoke;
         int renderPercent=100,benchmarkPreset=-1;bool explicitRenderScale=false;
         bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
-        bool generatedHorrorTest=false,windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
+        bool generatedHorrorTest=false,windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,goblinDefenseBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
         for(int i=1;i<argc;i++) {
             std::string_view arg=argv[i];
             if(arg=="--windowed")windowed=true;
@@ -461,6 +461,7 @@ int main(int argc,char* argv[]) {
             else if(arg=="--startup-test")startup=true;
             else if(arg=="--benchmark")benchmark=true;
             else if(arg=="--benchmark-goblins")benchmark=goblinBenchmark=true;
+            else if(arg=="--benchmark-goblin-defense")benchmark=goblinBenchmark=goblinDefenseBenchmark=true;
             else if(arg=="--benchmark-preset" && i+1<argc){
                 const std::string_view value=argv[++i];
                 if(value=="standard")benchmarkPreset=1;
@@ -513,6 +514,7 @@ int main(int argc,char* argv[]) {
                     "  --play-test    Exercise the tutorial, shrinking and expedition in a hidden context\n"
                     "  --benchmark    Report frame times in the surface, quarry and Elderbough\n"
                     "  --benchmark-goblins  Measure an active citadel against the 120 FPS frame budget\n"
+                    "  --benchmark-goblin-defense  Measure citadel rendering with a visible confirmed threat\n"
                     "  --benchmark-preset standard|pace120  Use an isolated preset for a benchmark\n"
                     "  --render-scale 25-200  Set 3D render resolution without scaling the HUD\n"
                     "  --renderer opengl|vulkan|d3d11|d3d12  Select API (unported APIs run OpenGL fallback)\n"
@@ -624,7 +626,7 @@ int main(int argc,char* argv[]) {
                 Game scout(renderer,data,{},false,true);
                 scout.verifyCampaignScout();
             }else if(horrorVerify)game.verifyHorror(smoke);
-            else if(goblinBenchmark)game.benchmarkGoblins();
+            else if(goblinBenchmark)game.benchmarkGoblins(goblinDefenseBenchmark);
             else if(benchmark)game.benchmark();
             else if(startup){
                 game.readOnly();
