@@ -575,7 +575,7 @@ void GoblinRig::compactSkin(){
     for(std::size_t i=0;i<bones.size();++i)append(bones[i].mesh,compactBones[i]);
     append(armament,compactWeapon);
 }
-void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double collapse,double look,double attack,int piece,bool indexed,double turn,double duty,const std::array<Vec,2>* footTargets) const{
+void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double collapse,double look,double attack,int piece,bool indexed,double turn,double duty,const std::array<Vec,2>* footTargets, Vec impact) const{
     if(bones.empty()){out.points.clear();return;}motion=std::clamp(motion,0.,1.);std::vector<Vec> angles(bones.size());
     const double step=std::sin(phase),breath=std::sin(idle*2.1);
     const double rest=1.-motion,weight=std::sin(idle*.49+role*.8),
@@ -642,6 +642,23 @@ void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double
         if(role==0){angles[r.upper].x-=.85*hit;angles[r.elbow].x+=.28*wind-.80*hit;angles[r.wrist].x+=.85*hit;}
         else if(role==2){angles[r.upper].x+=.7*wind-1.10*hit;angles[r.upper].z-=.40*wind+.70*hit;angles[r.elbow].x-=.75*wind;angles[r.wrist].x+=.55*hit;}
         else{angles[r.wrist].x-=.11*hit;angles[chest].x-=.05*hit;}
+    }
+    if(dot(impact,impact)>0.){
+        const double magnitude=length(impact);
+        // Recoil is distributed across spine, head and arms, while the
+        // existing terrain contact targets keep the planted feet owned by IK.
+        angles[spine].x+=.15*impact.z;
+        angles[chest].z-=.21*impact.x;
+        angles[chest].y+=.13*impact.x;
+        angles[neck].x+=.15*impact.z-.19*impact.y;
+        angles[head].z-=.17*impact.x;
+        angles[head].x+=.12*impact.z;
+        for(int i=0;i<2;++i){
+            const auto& side=sides[i];
+            const double struck=std::max(0.,impact.x*(i==0?1.:-1.));
+            angles[side.upper].x-=.18*magnitude+.22*struck;
+            angles[side.elbow].x-=.26*magnitude+.19*struck;
+        }
     }
     if(collapse>0){
         const double t=std::clamp(collapse,0.,1.);
@@ -814,6 +831,30 @@ void goblinAnimationTests(){
             change+=std::abs(v.y-animated.points[k].y);
         }
         if(change<.01)throw std::runtime_error("Goblin ankle IK did not change the animated pose");
+        Geometry impactL,impactR;
+        rig.poseIndexed(impactL,.47,.9,1.3,.35,-1,.2,2,&planted,{-1,0,0});
+        rig.poseIndexed(impactR,.47,.9,1.3,.35,-1,.2,2,&planted,{1,0,0});
+        if(impactL.points.size()!=grounded.points.size() || impactR.points.size()!=grounded.points.size())
+            throw std::runtime_error("Goblin impact changed the skin topology");
+        double recoil=0.,asymmetry=0.;
+        for(std::size_t i=0;i<grounded.points.size();++i){
+            const auto& l=impactL.points[i];const auto& r=impactR.points[i];const auto& g=grounded.points[i];
+            recoil+=std::abs(l.x-g.x)+std::abs(l.y-g.y)+std::abs(l.z-g.z);
+            asymmetry+=std::abs(l.x-r.x)+std::abs(l.y-r.y)+std::abs(l.z-r.z);
+        }
+        if(!(recoil>.01 && asymmetry>.01))
+            throw std::runtime_error("Goblin impact did not produce directional motion");
+        for(int piece=0;piece<6;++piece){
+            Geometry unchanged,moved;
+            rig.pose(unchanged,.47,.9,1.3,0,.35,-1,piece,false,.2,2,&planted);
+            rig.pose(moved,.47,.9,1.3,0,.35,-1,piece,false,.2,2,&planted,{1,0,0});
+            if(unchanged.points.empty() || unchanged.points.size()!=moved.points.size())
+                throw std::runtime_error("Goblin hit limb proof missing matching geometry");
+            const bool same=std::memcmp(unchanged.points.data(),moved.points.data(),
+                unchanged.points.size()*sizeof(Vertex))==0;
+            if(same!=(piece>=4))
+                throw std::runtime_error("Goblin hit must move head, torso and arms, but not planted leg geometry");
+        }
         // Test the actual 30 Hz nearby / 20 Hz distance sampling at different
         // gait phases, not a static pose that would hide a frozen-animation bug.
         const int hz=distant?20:30;
@@ -839,7 +880,7 @@ void goblinAnimationTests(){
             <<" -> "<<animated.points.size()<<" vertices ("<<100.*(1.-double(animated.points.size())/original.points.size())
             <<"% less), "<<hz<<" pose samples/second, "<<ms<<" ms/pose.\n";
     }
-    std::cout<<"PASS: indexed goblin geometry identical, 20/30 Hz pose progression and finite vertices\n";
+    std::cout<<"PASS: indexed goblin geometry identical, 20/30 Hz pose progression, finite vertices and directional impacts\n";
 }
 void goblin(Geometry& mesh,bool proxy){GoblinRig rig;rig.build(proxy);rig.pose(mesh,0,0,0);}
 

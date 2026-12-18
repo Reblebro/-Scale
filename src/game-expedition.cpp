@@ -229,6 +229,7 @@ void Game::fire(){
         auto& guard=guards[guardID];
         guard.health=std::max(0,guard.health-damage);
         if(guard.health==0)guard.beginCollapse();
+        else guard.impact.receive(ray,guard.yaw,guard.visualClock,damage);
         guard.alert=true;
         message(guard.health>0?"The goblin is wounded":"The goblin is down");
     }

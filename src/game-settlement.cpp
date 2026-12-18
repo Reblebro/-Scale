@@ -1222,7 +1222,7 @@ void Game::drawGoblinVillage(const View& view){
                 const auto feet=goblinFootTargets(guard);
                 goblinRigs[i].poseIndexed(goblinPosed,guard.stride,guard.visualMotion,
                     guard.visualClock+role*1.618,guard.headTurn,guard.attackAge,
-                    guard.visualTurn,double(guard.patrolIndex+role*3),&feet);
+                    guard.visualTurn,double(guard.patrolIndex+role*3),&feet,guard.impact.pose(guard.visualClock));
             }
             {
                 horizon::Scope timing(horizon::PoseUpload);
