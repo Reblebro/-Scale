@@ -24,4 +24,28 @@ bool sees(Vec eyes,Vec target,double yaw,double headTurn,double scale,Occluded&&
     if(!(distance>.01*scale))return false;
     return !occluded(eyes,ray/distance,std::max(0.,distance-.16*scale));
 }
+// Optional visitor attention: one short look, not aggro or a chase. Position
+// changes only when a ray actually sees the visitor. No save format changes.
+struct VisitorNotice {
+    static constexpr double Near=10.5,Far=16.;
+    double sampleAt{},rememberUntil{},pauseUntil{};
+    Vec lastSeen{};
+    bool watching(double clock) const{return clock<rememberUntil;}
+    bool pausing(double clock) const{return clock<pauseUntil;}
+    template<class Visible>
+    void update(double clock,int role,bool available,Vec target,Visible&& visible){
+        if(!available){*this={};return;}
+        if(clock<sampleAt)return;
+        role=std::clamp(role,0,2);
+        sampleAt=clock+.12+.04*role;
+        if(!visible())return;
+        const bool acquired=!watching(clock);
+        lastSeen=target;
+        constexpr double patience[]={.60,1.05,.35}; // sentinel, forager, merchant
+        rememberUntil=clock+patience[role];
+        // Only a fresh sighting makes the sentinel pause. Repeated visible
+        // samples can maintain attention but cannot freeze its patrol.
+        if(role==0 && acquired)pauseUntil=clock+.28;
+    }
+};
 }

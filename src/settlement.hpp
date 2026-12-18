@@ -3,6 +3,7 @@
 #include "math.hpp"
 #include "world.hpp"
 #include "natural-world.hpp"
+#include "goblin-perception.hpp"
 
 class Geometry;
 
@@ -781,6 +782,7 @@ struct Guard {
     double visualTurn{}; // filtered turn inertia for articulated torso/neck
     GuardImpact impact;
     double suspicion{};Vec lastIntruder{}; // watch first, attack only after aggression
+    goblinperception::VisitorNotice visitor; // transient, never serialized
     Vec patrolGoal{},routeGoal{};
     double patrolWait{},routeCooldown{},alertAge{},wanderPhase{};
     int patrolIndex{};

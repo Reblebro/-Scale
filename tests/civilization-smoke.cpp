@@ -73,5 +73,30 @@ int main(){
               "occluded target acquired");
         cases+=4;
     }
+    for(int role=0;role<3;++role){
+        goblinperception::VisitorNotice glance;
+        int rayCalls=0;
+        bool see=false;
+        const auto visible=[&](){++rayCalls;return see;};
+        const Vec first{1,0,2},hidden{2,0,1};
+        glance.update(1.,role,true,first,visible);
+        check(!glance.watching(1.),"occluded visitor got noticed");
+        glance.update(1.01,role,true,first,visible);
+        check(rayCalls==1,"neutral glances raycast every frame");
+        see=true;
+        glance.update(1.25,role,true,first,visible);
+        check(glance.watching(1.25) && glance.lastSeen==first,"visible visitor not remembered");
+        check(glance.pausing(1.25)==(role==0),"wrong role paused to look");
+        glance.update(1.50,role,true,first,visible);
+        check(!glance.pausing(1.55),"repeated observation extended the pause");
+        see=false;
+        glance.update(1.75,role,true,hidden,visible);
+        check(glance.lastSeen==first,"loss of visibility tracked unseen visitor");
+        check(glance.watching(2.20)==(role==1),"role-specific patience not respected");
+        check(!glance.watching(2.60),"visitor attention did not expire");
+        glance.update(1.80,role,false,hidden,visible);
+        check(!glance.watching(1.8) && !glance.pausing(1.8),"ineligible visitor state not cleared");
+        cases+=9;
+    }
     std::cout<<"PASS: "<<cases<<" civilization scenarios; atomic trade, capped reputation, schedules, combat precedence and directional sight\n";
 }
