@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: leviathan-desktop-verified-platform-pair
+  group: leviathan-desktop-verified-platform-pair-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   linux:
@@ -51,6 +51,29 @@ jobs:
           test "$(grep -c '15 accepted physical ticks, frame drawn' lab.txt)" = 3
           ./scale-frontier --self-test
           timeout 600 xvfb-run -a ./scale-frontier --software --play-test
+      - name: Rehearse exact Linux picker update and failed-start rollback
+        run: |
+          set -euo pipefail
+          old=verified/Scale-v0.8.25-Linux-x64.zip
+          new=verified/Scale-v0.8.26-Linux-x64-update.zip
+          python3 package_release.py --input raw.zip --output "$new" --platform linux --version v0.8.26 --kind update --channel stable --reuse-world --world-reference "$old"
+          old_sha=47fe20730773c11dffb9ebe54e4bdcd278804fa8013a8812eb5e62ada38f02a3
+          new_sha=$(sha256sum "$new" | cut -d' ' -f1)
+          # Only local candidate bytes are served to the test installations.
+          SDL_VIDEODRIVER=offscreen python3 tools/rehearse_linux_update.py --baseline "$old" --baseline-sha256 "$old_sha" --candidate "$new" --candidate-sha256 "$new_sha" --menu-restart
+          SDL_VIDEODRIVER=offscreen python3 tools/rehearse_linux_update.py --baseline "$old" --baseline-sha256 "$old_sha" --candidate "$new" --candidate-sha256 "$new_sha" --failure-first
+      - name: Retain the tested Linux candidate without publishing
+        run: |
+          set -euo pipefail
+          mkdir -p stable-candidate
+          cp verified/Scale-v0.8.26-Linux-x64-update.zip stable-candidate/
+          python3 package_release.py --input raw.zip --output stable-candidate/Scale-v0.8.26-Linux-x64.zip --platform linux --version v0.8.26 --kind bootstrap --channel stable
+      - uses: actions/upload-artifact@v4
+        with:
+          name: player-update-candidate-linux
+          path: stable-candidate/*.zip
+          if-no-files-found: error
+          compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
           name: leviathan-desktop-linux
@@ -133,6 +156,50 @@ jobs:
             Get-Content "$root/stdout.txt","$root/stderr.txt"
             if ($proc.ExitCode -ne 0) { throw "Native Windows gameplay exited $($proc.ExitCode)" }
           } finally { Pop-Location }
+      - name: Rehearse installed stable Windows update without publishing
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          gh release download v0.8.25 --pattern 'Scale-v0.8.25-Windows-x64.zip' --dir verified
+          if ($LASTEXITCODE -ne 0) { throw 'Published Windows baseline unavailable' }
+          $old='verified/Scale-v0.8.25-Windows-x64.zip'
+          $new='verified/Scale-v0.8.26-Windows-x64-update.zip'
+          $oldHash=(Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($oldHash -cne '802888b982e4476db0f9000b699af15508b3300e5c8b5cd332676654bd653f3f') { throw 'Published Windows baseline digest mismatch' }
+          gh api repos/Reblebro/-Scale/releases/tags/v0.8.25 | Set-Content -LiteralPath verified/windows-baseline.json -Encoding ascii
+          if ($LASTEXITCODE -ne 0) { throw 'Published baseline metadata unavailable' }
+          python package_release.py --input release/Scale-v0.8.26-Windows-x64.zip --output $new --platform windows --version v0.8.26 --kind update --channel stable --reuse-world --world-reference $old
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate could not prove world reuse against the installed Windows baseline' }
+          $newHash=(Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash.ToLowerInvariant()
+          $name=Split-Path $new -Leaf
+          @{tag_name='v0.8.26';draft=$false;prerelease=$false;assets=@(@{
+            name=$name;state='uploaded';size=(Get-Item -LiteralPath $new).Length;digest="sha256:$newHash";
+            browser_download_url="https://github.com/Reblebro/-Scale/releases/download/v0.8.26/$name"
+          })} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath verified/windows-candidate-fixture.json -Encoding ascii
+          Write-Host "Local candidate only: $newHash ($((Get-Item -LiteralPath $new).Length) bytes)"
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/historical_release_acceptance_windows.ps1 -OldTag v0.8.25 -NewTag v0.8.26 -Mode shipped-candidate -OldZip $old -OldMetadata verified/windows-baseline.json -NewZip $new -NewMetadata verified/windows-candidate-fixture.json
+          if ($LASTEXITCODE -ne 0) { throw 'Installed Windows upgrade rehearsal failed' }
+      - name: Rehearse discovery and restart from the native Windows picker
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/windows-picker-update.ps1 -OldZip verified/Scale-v0.8.25-Windows-x64.zip -NewZip verified/Scale-v0.8.26-Windows-x64-update.zip -NewMetadata verified/windows-candidate-fixture.json -OpenGlDll installed/opengl32.dll
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows picker update did not pass' }
+      - name: Retain the tested Windows candidate without publishing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -ItemType Directory -Force stable-candidate | Out-Null
+          Copy-Item -LiteralPath verified/Scale-v0.8.26-Windows-x64-update.zip -Destination stable-candidate/
+          python package_release.py --input release/Scale-v0.8.26-Windows-x64.zip --output stable-candidate/Scale-v0.8.26-Windows-x64.zip --platform windows --version v0.8.26 --kind bootstrap --channel stable
+          if ($LASTEXITCODE -ne 0) { throw 'Stable Windows bootstrap did not pass preflight' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: player-update-candidate-windows
+          path: stable-candidate/*.zip
+          if-no-files-found: error
+          compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
           name: leviathan-desktop-windows
@@ -167,3 +234,45 @@ jobs:
           path: release/SHA256SUMS.txt
           if-no-files-found: error
 
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: player-update-candidate-*
+          path: stable-candidate
+          merge-multiple: true
+      - name: Bind promotion candidates to the tested executables
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, pathlib, zipfile
+          version='v0.8.26'
+          def get_hash(z, member):
+              with z.open(member) as f:
+                  return hashlib.file_digest(f,'sha256').hexdigest()
+          def bind(preview, bootstrap, upgrade, executable):
+              with zipfile.ZipFile(preview) as qp, zipfile.ZipFile(bootstrap) as qb, zipfile.ZipFile(upgrade) as qu:
+                  for z,world in ((qb,'bundled'),(qu,'inherit')):
+                      data=json.loads(z.read('scale-update.json'))
+                      assert data['version']==version and data['channel']=='stable' and data['world']==world
+                      assert z.testzip() is None
+                  assert get_hash(qp,executable)==get_hash(qb,executable)==get_hash(qu,executable)
+                  def asset_names(z):
+                      return {n for n in z.namelist() if n.startswith(('assets/','updater/')) and not n.endswith('/')}
+                  names=asset_names(qp)
+                  assert names==asset_names(qb)==asset_names(qu)
+                  for member in names:
+                      assert get_hash(qp,member)==get_hash(qb,member)==get_hash(qu,member), member
+          out=pathlib.Path('stable-candidate')
+          for platform,exe in (('Linux','scale-frontier'),('Windows','!Scale.exe')):
+              full=f'Scale-{version}-{platform}-x64.zip'
+              small=f'Scale-{version}-{platform}-x64-update.zip'
+              bind(pathlib.Path('release')/full,out/full,out/small,exe)
+          PY
+          (cd stable-candidate && sha256sum Scale-*.zip | tee SHA256SUMS.txt)
+          echo "$GITHUB_SHA" > stable-candidate/COMMIT.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scale-tested-candidates-do-not-publish
+          path: stable-candidate/
+          if-no-files-found: error
+          compression-level: 0
