@@ -847,7 +847,7 @@ void Game::updateGoblinVillage(double dt){
         guard.attackWait=std::max(0.,guard.attackWait-dt);
         guard.routeCooldown=std::max(0.,guard.routeCooldown-dt);
         const double playerDistance=length(player-guard.feet);
-        if(playerDistance>55*factor)continue;
+        if(playerDistance>55*factor){guard.defenseBrace=0.;continue;}
         const auto sweep=[&](Vec p,int axis,double distance){
             if(level>=0)return layer(family,level).sweep(p,goblinScale(),axis,distance,1.44);
             return world.sweep(p,goblinScale(),axis,distance,1.44);
@@ -872,17 +872,27 @@ void Game::updateGoblinVillage(double dt){
         // Curiosity is not aggression. Guards remember motion along the wall
         // and briefly watch "god." without ignoring the first-meal retaliation rule.
         guard.suspicion=std::max(0.,guard.suspicion-dt*.15);
+        bool seesWitness=false;
         if(present && range<14.0*factor && std::abs(enemy.y)<4.5*factor){
             const Vec eyes=guard.feet+Vec{0,1.12*goblinScale(),0};
             const Vec target=witness.feet+Vec{0,1.4*witness.scale,0};
-            if(goblinperception::sees(eyes,target,guard.yaw,guard.headTurn,factor,
+            seesWitness=goblinperception::sees(eyes,target,guard.yaw,guard.headTurn,factor,
                 [&](Vec origin,Vec direction,double reach){
                     return bool(witnessRay(origin,direction,reach));
-                })){
+                });
+            if(seesWitness){
                 guard.suspicion=std::min(1.,guard.suspicion+dt*.75);
                 guard.lastIntruder=witness.feet;
             }
         }
+        // Reuse the actual eye ray above. Arm bracing never reenables
+        // aggression, changes attack reach or spends additional raycasts.
+        // At tiny scales the movement solver's absolute fall tolerance can
+        // exceed a 120 Hz step. The same sweep still reports real floor contact.
+        const bool groundedBrace=down>fall+1e-7*factor || guard.fallSpeed<=.2;
+        const bool visibleDefense=fighting && seesWitness && guard.attackAge<0. &&
+            groundedBrace && range<(role==1?10.5:7.5)*factor;
+        guard.defenseBrace=goblinperception::braceStep(guard.defenseBrace,dt,visibleDefense);
         const auto turn=[&](double wanted,double speed){
             const double delta=std::clamp(std::remainder(wanted-guard.yaw,2*Pi),-dt*speed,dt*speed);
             guard.yaw+=delta;
@@ -1237,7 +1247,7 @@ void Game::drawGoblinVillage(const View& view){
                 const auto feet=goblinFootTargets(guard);
                 goblinRigs[i].poseIndexed(goblinPosed,guard.stride,guard.visualMotion,
                     guard.visualClock+role*1.618,guard.headTurn,guard.attackAge,
-                    guard.visualTurn,double(guard.patrolIndex+role*3),&feet,guard.impact.pose(guard.visualClock));
+                    guard.visualTurn,double(guard.patrolIndex+role*3),&feet,guard.impact.pose(guard.visualClock),guard.defenseBrace);
             }
             {
                 horizon::Scope timing(horizon::PoseUpload);
@@ -1435,6 +1445,54 @@ void Game::verifyGoblinPatrol(){
     if(sentinel.visitor.watching(sentinel.visualClock) ||
        sentinel.visitor.pausing(sentinel.visualClock) || sentinel.alert || sentinel.defending)
         throw std::runtime_error("Sentinel did not stand down after losing the visitor");
+    // A real generated sentinel may brace only when the completed feeding
+    // alarm is active and the Witness is in the current eye cone.
+    feet=visitor;
+    combatEnabled=true;
+    sentinel.feet=settlement::Fortress::point(18,1.01,17,*world.seed);
+    sentinel.fallSpeed=0.;
+    sentinel.attackAge=-1.;sentinel.attackWait=2.;sentinel.headTurn=0.;
+    bool clearThreat=false;
+    const Vec threatEyes=sentinel.feet+Vec{0,1.12*goblinScale(),0};
+    witness={};witness.active=true;witness.family=family;witness.level=level;witness.scale=body();
+    for(int candidate=0;candidate<16;++candidate){
+        const double direction=candidate*Pi/8.;
+        witness.feet=sentinel.feet+Vec{std::sin(direction),0,std::cos(direction)}*(6.3*u);
+        const Vec target=witness.feet+Vec{0,1.4*witness.scale,0};
+        if(!goblinperception::sees(threatEyes,target,direction,0.,u,
+            [&](Vec from,Vec ray,double reach){return bool(witnessRay(from,ray,reach));}))continue;
+        sentinel.yaw=direction;clearThreat=true;break;
+    }
+    if(!clearThreat)throw std::runtime_error("No visible Witness approach in the native brace fixture");
+    const Vec stanceOrigin=sentinel.feet;
+    updateGoblinVillage(1./120);
+    if(sentinel.defenseBrace>1e-8 || sentinel.defending)
+        throw std::runtime_error("Visible but neutral Witness triggered a guard stance");
+    auto& victim=goblin(2);
+    victim.health=0;victim.fallenToWitness=true;
+    sentinel.feet=stanceOrigin;sentinel.fallSpeed=0.;
+    const Vec enemy=witness.feet-sentinel.feet;
+    sentinel.yaw=std::atan2(enemy.x,enemy.z)+Pi;
+    sentinel.headTurn=0.;sentinel.defenseBrace=0.;
+    updateGoblinVillage(1./120);
+    if(!sentinel.defending || sentinel.defenseBrace>1e-8)
+        throw std::runtime_error("A Witness behind the guarding sentinel triggered arm bracing");
+    sentinel.feet=stanceOrigin;sentinel.fallSpeed=0.;
+    sentinel.yaw=std::atan2(enemy.x,enemy.z);sentinel.headTurn=0.;
+    double peak=0.;
+    for(int i=0;i<36;++i){
+        updateGoblinVillage(1./120);peak=std::max(peak,sentinel.defenseBrace);
+    }
+    if(peak<.65 || sentinel.attackAge>=0)
+        throw std::runtime_error("Defending sentinel did not raise its arms at the visible Witness: peak="+
+            std::to_string(peak)+" attack="+std::to_string(sentinel.attackAge)+
+            " fall="+std::to_string(sentinel.fallSpeed)+" distance/localUnit="+
+            std::to_string(length(witness.feet-sentinel.feet)/u));
+    witness.active=false;
+    for(int i=0;i<72;++i)updateGoblinVillage(1./120);
+    if(sentinel.defenseBrace>.02)
+        throw std::runtime_error("Sentinel did not lower its arms after losing the Witness");
+    std::cout<<"PASS: native sentinel only braces at the visible confirmed threat, then relaxes; peak="<<peak<<"\n";
     std::cout<<"PASS: three tier-eight goblins patrol continuously, steer around solid architecture; "
         <<"sentinel glances at a visible neutral visitor and stands down after losing sight\n";
 }

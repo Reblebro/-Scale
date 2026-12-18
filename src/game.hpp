@@ -539,6 +539,7 @@ public:
     void previewGoblin(const std::filesystem::path& path);
     void previewNorth(const std::filesystem::path& path);
     void verifyWitnessRecoil();
+    void verifyHorrorGenerated();
     void verifyHorror(const std::filesystem::path& path);
     void previewRealms(const std::filesystem::path& path);
     void previewModern(const std::filesystem::path& path);

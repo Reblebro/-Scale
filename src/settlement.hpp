@@ -779,7 +779,7 @@ struct Guard {
     int faction=-1,homeland=-1;
     bool ready{},alert{},looted{},fallenToWitness{},defending{};
     double headTurn{},attackAge=-1,attackWait{},fallSpeed{};
-    double visualTurn{}; // filtered turn inertia for articulated torso/neck
+    double visualTurn{},defenseBrace{}; // runtime-only pose weights
     GuardImpact impact;
     double suspicion{};Vec lastIntruder{}; // watch first, attack only after aggression
     goblinperception::VisitorNotice visitor; // transient, never serialized
