@@ -5,6 +5,7 @@
 #include "lantern-art.hpp"
 #include "goblin-city-surface.hpp"
 #include "civilization.hpp"
+#include "goblin-perception.hpp"
 
 double Game::goblinScale() const{
     return settlement::GuardScale*(level<0 && modernWorld?settlement::Fortress::cell:1.0);
@@ -874,9 +875,10 @@ void Game::updateGoblinVillage(double dt){
         if(present && range<14.0*factor && std::abs(enemy.y)<4.5*factor){
             const Vec eyes=guard.feet+Vec{0,1.12*goblinScale(),0};
             const Vec target=witness.feet+Vec{0,1.4*witness.scale,0};
-            const Vec sight=target-eyes;
-            const double distance=length(sight);
-            if(distance>.01*factor && !witnessRay(eyes,sight/distance,std::max(0.,distance-.16*factor))){
+            if(goblinperception::sees(eyes,target,guard.yaw,guard.headTurn,factor,
+                [&](Vec origin,Vec direction,double reach){
+                    return bool(witnessRay(origin,direction,reach));
+                })){
                 guard.suspicion=std::min(1.,guard.suspicion+dt*.75);
                 guard.lastIntruder=witness.feet;
             }

@@ -1,4 +1,5 @@
 #include "../src/civilization.hpp"
+#include "../src/goblin-perception.hpp"
 #include <iostream>
 #include <stdexcept>
 static void check(bool pass,const char* text){if(!pass)throw std::runtime_error(text);}
@@ -37,5 +38,40 @@ int main(){
         check(peaceful(armed,health,defending,attack)==(!armed&&health==110&&!defending&&attack<0),"unsafe peaceful eligibility");
         ++cases;
     }
-    std::cout<<"PASS: "<<cases<<" civilization scenarios; atomic trade, capped reputation, schedules and combat precedence\n";
+    using goblinperception::canSeeDirection;
+    check(canSeeDirection({0.,.3,1.},0.,0.),"forward target unseen");
+    check(!canSeeDirection({0.,0.,-1.},0.,0.),"rear target seen");
+    check(!canSeeDirection({1.,0.,0.},0.,0.),"side target seen without head turn");
+    check(canSeeDirection({1.,0.,0.},0.,.95),"head turn did not expose flank");
+    check(!canSeeDirection({0.,1.,0.},0.,0.),"directly overhead target seen");
+    check(canSeeDirection({0.,0.,1.},2*Pi,0.),"yaw wrap changed visibility");
+    for(double sign:{-1.,1.}){
+        const double at51=sign*51.*Pi/180.,at53=sign*53.*Pi/180.;
+        check(canSeeDirection({std::sin(at51),0.,std::cos(at51)},0.,0.),"inside cone rejected");
+        check(!canSeeDirection({std::sin(at53),0.,std::cos(at53)},0.,0.),"outside cone accepted");
+    }
+    cases+=10;
+    for(double scale:{.02,1.,8.}){
+        const Vec eyes{0.,scale,0.};
+        bool blocked=false;
+        int rays=0;
+        const auto occluded=[&](Vec origin,Vec direction,double reach){
+            ++rays;
+            check(length(origin-eyes)<1e-8,"ray starts outside eye position");
+            check(std::abs(length(direction)-1.)<1e-8,"sight ray is not normalized");
+            check(std::abs(reach-3.84*scale)<1e-8,"sight ray endpoint not scale-aware");
+            return blocked;
+        };
+        check(!goblinperception::sees(eyes,eyes+Vec{0.,0.,-4.*scale},0.,0.,scale,occluded)&&rays==0,
+              "behind-head target unnecessarily raycast");
+        check(!goblinperception::sees(eyes,eyes+Vec{0.,0.,.005*scale},0.,0.,scale,occluded)&&rays==0,
+              "near-zero ray attempted");
+        check(goblinperception::sees(eyes,eyes+Vec{0.,0.,4.*scale},0.,0.,scale,occluded)&&rays==1,
+              "visible target not acquired");
+        blocked=true;
+        check(!goblinperception::sees(eyes,eyes+Vec{0.,0.,4.*scale},0.,0.,scale,occluded)&&rays==2,
+              "occluded target acquired");
+        cases+=4;
+    }
+    std::cout<<"PASS: "<<cases<<" civilization scenarios; atomic trade, capped reputation, schedules, combat precedence and directional sight\n";
 }
