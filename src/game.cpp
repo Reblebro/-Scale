@@ -4742,7 +4742,16 @@ void Game::verifyModern(const std::filesystem::path& data){
     check(rifleLoaded>=2 && bag[PulseRounds]>=2*FullBlock,"guard encounter has two loaded rounds");
     const auto guardShotStart=shotSequence;
     const auto guardAmmoStart=bag[PulseRounds];
-    fire();fire();
+    const int previousGuardDamageLevel=damageLevel;
+    damageLevel=0;
+    check(guard.health==110,"recoil scenario starts with an unwounded guard");
+    fire();
+    check(guard.health==25 && length(guard.impact.pose(guard.visualClock+.045))>.9 &&
+          length(guard.impact.pose(guard.visualClock+.28))==0.,
+          "nonlethal rifle hit starts and recovers directional guard recoil");
+    fire();
+    damageLevel=previousGuardDamageLevel;
+    check(guard.impact.at<0.,"lethal hit clears recoil for the fall animation");
     check(shotSequence==guardShotStart+2 && bag[PulseRounds]==guardAmmoStart-2*FullBlock &&
           guard.health==0,"rifle shots defeat the chest guard");
     armed=false;

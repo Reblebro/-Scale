@@ -752,6 +752,25 @@ inline constexpr double DefenseRange=3.0;
 inline constexpr double attackReach(int role){return role==1?9.0:role==2?2.35:3.0;}
 inline constexpr double attackPeriod(int role){return role==1?1.65:role==2?.86:1.12;}
 inline constexpr bool rareDeer(std::uint32_t hash){return hash%1000<15;}
+struct GuardImpact {
+    // Runtime-only. Transform the impulse once at the hit, then decay the
+    // deformation independently of the guard's gait and position.
+    double at=-1.;
+    Vec local{};
+    void receive(Vec direction,double yaw,double clock,int damage){
+        const double c=std::cos(yaw),s=std::sin(yaw);
+        const Vec impulse=unit(direction)*std::clamp(damage/85.,0.,1.);
+        local={c*impulse.x-s*impulse.z,impulse.y,s*impulse.x+c*impulse.z};
+        at=clock;
+    }
+    Vec pose(double clock) const{
+        const double elapsed=clock-at;
+        constexpr double rise=.045, recovery=.27;
+        if(at<0. || elapsed<0. || elapsed>=recovery)return {};
+        const double t=elapsed<rise?elapsed/rise:(recovery-elapsed)/(recovery-rise);
+        return local*(t*t*(3.-2.*t));
+    }
+};
 struct Guard {
     Vec feet{};
     double yaw{},stride{},blockTime{},visualClock{},visualMotion{};
@@ -760,6 +779,7 @@ struct Guard {
     bool ready{},alert{},looted{},fallenToWitness{},defending{};
     double headTurn{},attackAge=-1,attackWait{},fallSpeed{};
     double visualTurn{}; // filtered turn inertia for articulated torso/neck
+    GuardImpact impact;
     double suspicion{};Vec lastIntruder{}; // watch first, attack only after aggression
     Vec patrolGoal{},routeGoal{};
     double patrolWait{},routeCooldown{},alertAge{},wanderPhase{};
@@ -777,7 +797,7 @@ struct Guard {
     void beginCollapse(){
         deathPhase=stride;deathMotion=visualMotion;deathIdle=visualClock;
         deathLook=headTurn;deathAttack=attackAge;
-        visualClock=visualMotion=0;attackAge=-1;
+        visualClock=visualMotion=0;attackAge=-1;impact={};
     }
 };
 
