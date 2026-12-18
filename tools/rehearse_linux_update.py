@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -27,6 +28,7 @@ import json
 import os
 from pathlib import Path
 import urllib.request
+import time
 
 fixture = Path(os.environ["SCALE_REHEARSAL_FIXTURE"])
 cfg = json.loads((fixture / "scenario.json").read_text())
@@ -39,6 +41,17 @@ def fixture_open(request, *args, **kwargs):
     if url == cfg["catalog"]:
         return io.BytesIO(json.dumps([cfg["metadata"]]).encode())
     if url == cfg["asset_url"] and label == "stable":
+        if os.getenv("SCALE_MENU_PROOF_LOG"):
+            import sys
+            if "--menu-check" not in sys.argv:
+                raise OSError("Only the live picker may fetch this test update")
+            (fixture / "menu-downloaded.txt").write_text("menu-check\n")
+            for _ in range(400):
+                if Path(os.environ["SCALE_MENU_PROOF_LOG"]).is_file():
+                    break
+                time.sleep(.05)
+            else:
+                raise OSError("Baseline game never reached its event loop")
         with (fixture / "asset-reads.txt").open("a") as fd:
             fd.write("candidate\n")
         return open(cfg["asset_path"], "rb")
@@ -76,7 +89,9 @@ def main():
     p.add_argument("--baseline-sha256", required=True, help="Expected official bootstrap digest")
     p.add_argument("--candidate", type=Path, required=True, help="Locally built stable-channel update ZIP")
     p.add_argument("--candidate-sha256", required=True, help="Digest of the exact tested update archive")
-    p.add_argument("--failure-first", action="store_true", help="Exercise actual early boot failure and rollback")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--menu-restart", action="store_true", help="Exercise discovery and safe relaunch from the real picker")
+    mode.add_argument("--failure-first", action="store_true", help="Exercise actual early boot failure and rollback")
     args = p.parse_args()
     baseline, candidate = (v.resolve() for v in (args.baseline, args.candidate))
     for path, expected in ((baseline, args.baseline_sha256), (candidate, args.candidate_sha256)):
@@ -144,6 +159,42 @@ def main():
             cfg["phase"] = "stable"
             cfg["metadata"]["prerelease"] = False
             config.write_text(json.dumps(cfg))
+            if args.menu_restart:
+                log = fixture / "menu-events.log"
+                env.pop("SCALE_DISABLE_UPDATE_CHECKS", None)
+                event_source=Path(__file__).with_name("rehearse_linux_picker_quit.c")
+                event_shim=fixture / "quit-event.so"
+                cc=shutil.which("cc")
+                require(cc, "A C compiler is required for the isolated picker rehearsal")
+                subprocess.run([cc, "-Wall", "-Wextra", "-shared", "-fPIC", str(event_source),
+                                "-o", str(event_shim), "-ldl"], check=True, timeout=30)
+                env["LD_PRELOAD"] = str(event_shim)
+                env["SCALE_MENU_PROOF_LOG"] = str(log)
+                # Let the genuine menu checker win instead of the launcher startup
+                # check. Keep local promotion, rollback, and startup receipt enabled.
+                (state / "last-check.txt").unlink(missing_ok=True)
+                bin_dir = fixture / "bin"
+                bin_dir.mkdir()
+                python_bin = bin_dir / "python3"
+                real_python = shutil.which("python3")
+                require(real_python, "python3 is required")
+                python_bin.write_text(
+                    '#!/bin/sh\nif [ "$#" -eq 3 ] && [ "$2" = "--root" ]; then exit 0; fi\n'
+                    f'exec {shlex.quote(real_python)} "$@"\n'
+                )
+                python_bin.chmod(0o700)
+                env["PATH"] = str(bin_dir) + os.pathsep + env["PATH"]
+                launched = launch("--windowed", "--software")
+                require((fixture / "menu-downloaded.txt").read_text().strip()=="menu-check",
+                        "The live picker did not fetch the update")
+                require(log.read_text().splitlines() == ["baseline-event-loop", "candidate-event-loop"],
+                        "Menu did not relaunch exactly once: " + repr(launched))
+                await_state(state / "status.txt", "installed " + tag, "confirmed menu relaunch")
+                require((state/"current.txt").read_text().strip() == tag, "Wrong menu activation")
+                copy = data / "scale-frontier-update-backups" / tag / sentinel.name
+                require(sentinel.read_bytes() == copy.read_bytes() == original, "Save was not preserved")
+                print("PASS: actual baseline picker relaunches once into the new picker and preserves save bytes")
+                return
             require(before in launch("--force-update", "--version"), "Update replaced the existing game too early")
             await_state(state / "pending.txt", tag, "local update staging")
             await_state(state / "status.txt", "staged " + tag, "verified stage")
