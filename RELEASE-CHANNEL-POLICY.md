@@ -24,8 +24,12 @@ not this proof. Announce preview builds only when players already opted into the
 preview channel can update into them in-game.
 
 Prefer a terrain-reuse package when the published baseline and candidate world
-hashes agree; still provide a complete first-install package. Never advertise a
-smaller update as a live result before testing the exact payload.
+hashes agree; still provide a complete first-install package. When the compact
+asset depends on missing or incomplete local terrain rows, the updated client
+selects the full verified asset for that same release before any payload
+transfer. It keeps separate resume caches and never falls back because an
+archive failed its checksum. Never advertise a smaller update as a live result
+before testing the exact payload.
 
 `tools/rehearse_linux_update.py` isolates the real shipped Linux launchers and
 packages in a temporary installation. Run it with `--baseline`,

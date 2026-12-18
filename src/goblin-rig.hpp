@@ -23,11 +23,11 @@ public:
     void pose(Geometry& out,double phase,double motion,double idle,double collapse=0,
               double look=0,double attack=-1,int piece=-1,bool indexed=false,
               double turn=0,double duty=0,
-              const std::array<Vec,2>* footTargets=nullptr, Vec impact={}) const;
+              const std::array<Vec,2>* footTargets=nullptr, Vec impact={}, double brace=0.) const;
     void poseIndexed(Geometry& out,double phase,double motion,double idle,
                      double look,double attack,double turn,double duty,
-                     const std::array<Vec,2>* footTargets=nullptr, Vec impact={}) const{
-        pose(out,phase,motion,idle,0,look,attack,-1,true,turn,duty,footTargets,impact);
+                     const std::array<Vec,2>* footTargets=nullptr, Vec impact={}, double brace=0.) const{
+        pose(out,phase,motion,idle,0,look,attack,-1,true,turn,duty,footTargets,impact,brace);
     }
     const std::vector<unsigned>& skinIndices() const {return skinElements;}
     std::size_t compactVertexCount() const {

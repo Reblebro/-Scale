@@ -34,16 +34,16 @@ jobs:
           echo '47fe20730773c11dffb9ebe54e4bdcd278804fa8013a8812eb5e62ada38f02a3  verified/Scale-v0.8.25-Linux-x64.zip' | sha256sum -c -
           unzip -q verified/Scale-v0.8.25-Linux-x64.zip -d previous
           bash build.sh
-          test "$(./scale-frontier --version)" = '!Scale 0.8.27'
+          test "$(./scale-frontier --version)" = '!Scale 0.8.28'
           cp scale-frontier previous/
           cp -a assets/. previous/assets/
           (cd previous && zip -q -3 -r ../raw.zip scale-frontier assets world)
-          python3 package_release.py --input raw.zip --output release/Scale-v0.8.27-Linux-x64.zip --platform linux --version v0.8.27 --kind bootstrap --channel preview
-          python3 release_gate.py release/Scale-v0.8.27-Linux-x64.zip --tag v0.8.27 --platform linux
+          python3 package_release.py --input raw.zip --output release/Scale-v0.8.28-Linux-x64.zip --platform linux --version v0.8.28 --kind bootstrap --channel preview
+          python3 release_gate.py release/Scale-v0.8.28-Linux-x64.zip --tag v0.8.28 --platform linux
       - name: Exact archived Linux game and optional lab
         run: |
           set -euo pipefail
-          unzip -q release/Scale-v0.8.27-Linux-x64.zip -d installed
+          unzip -q release/Scale-v0.8.28-Linux-x64.zip -d installed
           mkdir -p "$PWD"/profile/{data,config,cache,tmp}
           export XDG_DATA_HOME="$PWD/profile/data" XDG_CONFIG_HOME="$PWD/profile/config" XDG_CACHE_HOME="$PWD/profile/cache" TMPDIR="$PWD/profile/tmp"
           export SCALE_DISABLE_UPDATE_CHECKS=1 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
@@ -55,14 +55,17 @@ jobs:
           ./scale-frontier --self-test
           timeout 600 xvfb-run -a ./scale-frontier --software --play-test
           timeout 180 xvfb-run -a ./scale-frontier --software --no-save --verify-witness-recoil
+          timeout 180 xvfb-run -a ./scale-frontier --software --no-save --verify-goblin-ai
+          timeout 180 xvfb-run -a ./scale-frontier --software --no-save --verify-goblin-animation
+          timeout 300 xvfb-run -a ./scale-frontier --software --no-save --verify-horror horror-native
       - name: Rehearse exact Linux picker updates from stable and preview, with rollback
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           old=verified/Scale-v0.8.25-Linux-x64.zip
-          new=verified/Scale-v0.8.27-Linux-x64-update.zip
-          python3 package_release.py --input raw.zip --output "$new" --platform linux --version v0.8.27 --kind update --channel stable --reuse-world --world-reference "$old"
+          new=verified/Scale-v0.8.28-Linux-x64-update.zip
+          python3 package_release.py --input raw.zip --output "$new" --platform linux --version v0.8.28 --kind update --channel stable --reuse-world --world-reference "$old"
           old_sha=47fe20730773c11dffb9ebe54e4bdcd278804fa8013a8812eb5e62ada38f02a3
           new_sha=$(sha256sum "$new" | cut -d' ' -f1)
           # Only local candidate bytes are served to the test installations.
@@ -74,8 +77,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p stable-candidate
-          cp verified/Scale-v0.8.27-Linux-x64-update.zip stable-candidate/
-          python3 package_release.py --input raw.zip --output stable-candidate/Scale-v0.8.27-Linux-x64.zip --platform linux --version v0.8.27 --kind bootstrap --channel stable
+          cp verified/Scale-v0.8.28-Linux-x64-update.zip stable-candidate/
+          python3 package_release.py --input raw.zip --output stable-candidate/Scale-v0.8.28-Linux-x64.zip --platform linux --version v0.8.28 --kind bootstrap --channel stable
       - uses: actions/upload-artifact@v4
         with:
           name: player-update-candidate-linux
@@ -85,7 +88,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: leviathan-desktop-linux
-          path: release/Scale-v0.8.27-Linux-x64.zip
+          path: release/Scale-v0.8.28-Linux-x64.zip
           if-no-files-found: error
   windows:
     runs-on: windows-2022
@@ -116,7 +119,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: leviathan-windows-compiled-unpromoted
-          path: release/Scale-v0.8.27-Windows-x64.zip
+          path: release/Scale-v0.8.28-Windows-x64.zip
           if-no-files-found: error
       - name: Exact archived Windows game and optional lab
         shell: pwsh
@@ -130,9 +133,9 @@ jobs:
           New-Item -ItemType Directory -Force $env:LOCALAPPDATA,$env:APPDATA,$env:TEMP | Out-Null
           $env:SCALE_DISABLE_UPDATE_CHECKS='1'
           $env:SDL_AUDIODRIVER='dummy'
-          python release_gate.py release/Scale-v0.8.27-Windows-x64.zip --tag v0.8.27 --platform windows
+          python release_gate.py release/Scale-v0.8.28-Windows-x64.zip --tag v0.8.28 --platform windows
           if ($LASTEXITCODE -ne 0) { throw 'Windows ZIP rejected' }
-          Expand-Archive release/Scale-v0.8.27-Windows-x64.zip -DestinationPath installed
+          Expand-Archive release/Scale-v0.8.28-Windows-x64.zip -DestinationPath installed
           Push-Location installed
           try {
             if (!(Test-Path Play-Leviathan-Lab.cmd)) { throw 'Missing Lab launcher' }
@@ -184,6 +187,23 @@ jobs:
                 throw 'Native Windows recoil acceptance did not pass'
               }
             } finally { $recoil.Dispose() }
+            foreach ($argsLine in @('--no-save --verify-goblin-ai',
+                                    '--no-save --verify-goblin-animation',
+                                    '--no-save --verify-horror horror-native')) {
+              $info.Arguments=$argsLine
+              $check=[Diagnostics.Process]::new()
+              $check.StartInfo=$info
+              try {
+                if (!$check.Start()) { throw "Could not start $argsLine" }
+                $null=$check.Handle
+                $stdout=$check.StandardOutput.ReadToEndAsync()
+                $stderr=$check.StandardError.ReadToEndAsync()
+                if (!$check.WaitForExit(300000)) { $check.Kill(); throw "$argsLine timed out" }
+                $stdout.GetAwaiter().GetResult() | Write-Host
+                $stderr.GetAwaiter().GetResult() | Write-Host
+                if ($check.ExitCode -ne 0) { throw "$argsLine exited $($check.ExitCode)" }
+              } finally { $check.Dispose() }
+            }
 
           } finally { Pop-Location }
       - name: Rehearse installed stable Windows update without publishing
@@ -195,40 +215,40 @@ jobs:
           gh release download v0.8.25 --pattern 'Scale-v0.8.25-Windows-x64.zip' --dir verified
           if ($LASTEXITCODE -ne 0) { throw 'Published Windows baseline unavailable' }
           $old='verified/Scale-v0.8.25-Windows-x64.zip'
-          $new='verified/Scale-v0.8.27-Windows-x64-update.zip'
+          $new='verified/Scale-v0.8.28-Windows-x64-update.zip'
           $oldHash=(Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($oldHash -cne '802888b982e4476db0f9000b699af15508b3300e5c8b5cd332676654bd653f3f') { throw 'Published Windows baseline digest mismatch' }
           gh api repos/Reblebro/-Scale/releases/tags/v0.8.25 | Set-Content -LiteralPath verified/windows-baseline.json -Encoding ascii
           if ($LASTEXITCODE -ne 0) { throw 'Published baseline metadata unavailable' }
-          python package_release.py --input release/Scale-v0.8.27-Windows-x64.zip --output $new --platform windows --version v0.8.27 --kind update --channel stable --reuse-world --world-reference $old
+          python package_release.py --input release/Scale-v0.8.28-Windows-x64.zip --output $new --platform windows --version v0.8.28 --kind update --channel stable --reuse-world --world-reference $old
           if ($LASTEXITCODE -ne 0) { throw 'Candidate could not prove world reuse against the installed Windows baseline' }
           $newHash=(Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash.ToLowerInvariant()
           $name=Split-Path $new -Leaf
-          @{tag_name='v0.8.27';draft=$false;prerelease=$false;assets=@(@{
+          @{tag_name='v0.8.28';draft=$false;prerelease=$false;assets=@(@{
             name=$name;state='uploaded';size=(Get-Item -LiteralPath $new).Length;digest="sha256:$newHash";
-            browser_download_url="https://github.com/Reblebro/-Scale/releases/download/v0.8.27/$name"
+            browser_download_url="https://github.com/Reblebro/-Scale/releases/download/v0.8.28/$name"
           })} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath verified/windows-candidate-fixture.json -Encoding ascii
           Write-Host "Local candidate only: $newHash ($((Get-Item -LiteralPath $new).Length) bytes)"
-          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/historical_release_acceptance_windows.ps1 -OldTag v0.8.25 -NewTag v0.8.27 -Mode shipped-candidate -OldZip $old -OldMetadata verified/windows-baseline.json -NewZip $new -NewMetadata verified/windows-candidate-fixture.json
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/historical_release_acceptance_windows.ps1 -OldTag v0.8.25 -NewTag v0.8.28 -Mode shipped-candidate -OldZip $old -OldMetadata verified/windows-baseline.json -NewZip $new -NewMetadata verified/windows-candidate-fixture.json
           if ($LASTEXITCODE -ne 0) { throw 'Installed Windows upgrade rehearsal failed' }
       - name: Rehearse discovery and restart from both native Windows pickers
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/windows-picker-update.ps1 -OldZip verified/Scale-v0.8.25-Windows-x64.zip -NewZip verified/Scale-v0.8.27-Windows-x64-update.zip -NewMetadata verified/windows-candidate-fixture.json -OpenGlDll installed/opengl32.dll
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/windows-picker-update.ps1 -OldZip verified/Scale-v0.8.25-Windows-x64.zip -NewZip verified/Scale-v0.8.28-Windows-x64-update.zip -NewMetadata verified/windows-candidate-fixture.json -OpenGlDll installed/opengl32.dll
           if ($LASTEXITCODE -ne 0) { throw 'Native Windows picker update did not pass' }
           gh release download v0.8.26-leviathan.1 --pattern 'Scale-v0.8.26-Windows-x64.zip' --dir verified/preview
           if ($LASTEXITCODE -ne 0) { throw 'Published preview Windows baseline unavailable' }
-          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/windows-picker-update.ps1 -OldZip verified/preview/Scale-v0.8.26-Windows-x64.zip -NewZip verified/Scale-v0.8.27-Windows-x64-update.zip -NewMetadata verified/windows-candidate-fixture.json -OpenGlDll installed/opengl32.dll -BaselineChannel preview
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/windows-picker-update.ps1 -OldZip verified/preview/Scale-v0.8.26-Windows-x64.zip -NewZip verified/Scale-v0.8.28-Windows-x64-update.zip -NewMetadata verified/windows-candidate-fixture.json -OpenGlDll installed/opengl32.dll -BaselineChannel preview
           if ($LASTEXITCODE -ne 0) { throw 'Native Windows preview picker did not update into stable' }
       - name: Retain the tested Windows candidate without publishing
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           New-Item -ItemType Directory -Force stable-candidate | Out-Null
-          Copy-Item -LiteralPath verified/Scale-v0.8.27-Windows-x64-update.zip -Destination stable-candidate/
-          python package_release.py --input release/Scale-v0.8.27-Windows-x64.zip --output stable-candidate/Scale-v0.8.27-Windows-x64.zip --platform windows --version v0.8.27 --kind bootstrap --channel stable
+          Copy-Item -LiteralPath verified/Scale-v0.8.28-Windows-x64-update.zip -Destination stable-candidate/
+          python package_release.py --input release/Scale-v0.8.28-Windows-x64.zip --output stable-candidate/Scale-v0.8.28-Windows-x64.zip --platform windows --version v0.8.28 --kind bootstrap --channel stable
           if ($LASTEXITCODE -ne 0) { throw 'Stable Windows bootstrap did not pass preflight' }
       - uses: actions/upload-artifact@v4
         with:
@@ -239,7 +259,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: leviathan-desktop-windows
-          path: release/Scale-v0.8.27-Windows-x64.zip
+          path: release/Scale-v0.8.28-Windows-x64.zip
           if-no-files-found: error
   release-candidate:
     needs: [linux,windows]
@@ -255,11 +275,11 @@ jobs:
         run: |
           set -euo pipefail
           cd release
-          sha256sum Scale-v0.8.27-Linux-x64.zip Scale-v0.8.27-Windows-x64.zip | tee SHA256SUMS.txt
+          sha256sum Scale-v0.8.28-Linux-x64.zip Scale-v0.8.28-Windows-x64.zip | tee SHA256SUMS.txt
           python3 - <<'PY'
           import json, zipfile
           for platform, ext in (('Linux','sh'),('Windows','cmd')):
-              with zipfile.ZipFile(f'Scale-v0.8.27-{platform}-x64.zip') as package:
+              with zipfile.ZipFile(f'Scale-v0.8.28-{platform}-x64.zip') as package:
                   assert package.testzip() is None
                   assert json.loads(package.read('scale-update.json'))['channel']=='preview'
                   assert f'Play-Leviathan-Lab.{ext}' in package.namelist()
@@ -281,7 +301,7 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import hashlib, json, pathlib, zipfile
-          version='v0.8.27'
+          version='v0.8.28'
           def get_hash(z, member):
               with z.open(member) as f:
                   return hashlib.file_digest(f,'sha256').hexdigest()

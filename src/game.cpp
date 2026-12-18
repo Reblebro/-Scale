@@ -6819,56 +6819,108 @@ void Game::verifyWitnessRecoil(){
     std::cout<<"PASS: live Pulse hit moved the Witness head while its hands and feet stayed planted; shared mesh and recovery verified\n";
 }
 
+void Game::verifyHorrorGenerated(){
+    const auto check=[](bool condition,const char* text){if(!condition)throw std::runtime_error(text);};
+    check(modernWorld && world.seed.has_value(),"Generated horror test needs a seeded world");
+    readOnly();
+    const auto seed=*world.seed;
+    // Exercise normal, unmodified starter terrain before using the isolated
+    // collision test platform. No artificial floor or relocated guards.
+    const auto startingGuards=guards;const auto startingBag=bag;
+    const auto priorTerritoryOrder=territoryOrder;
+    const int priorTerritoryStage=territoryBuildStage,priorActiveVillage=activeGoblinVillage;
+    const bool priorTerritoryReady=territoryReady;
+    // Install the same seeded citadel used by the native patrol test, then
+    // enter at its real player scale. No test-authored floor or guard teleports.
+    constexpr double u=settlement::Fortress::cell;
+    settlement::Territories::installVillage(world,seed,0,territoryFocus);
+    territoryReady=true;territoryBuildStage=1;territoryOrder[0]=0;activeGoblinVillage=0;
+    witness.active=false;level=family=-1;zoom=goalZoom=FineDepth;precision=FineDepth;
+    armed=false;
+    feet=settlement::Fortress::point(18,1.01,17,seed);
+    world.stream(floorCell(feet),2);
+    const auto chest=guardChest();
+    std::array<Vec,3> initial{};
+    for(int role=0;role<guardCount();++role){
+        auto& guard=goblin(role);
+        check(guard.ready && !guard.alert && guard.health>0 &&
+              settlement::Territories::near(guard.feet,0,seed,35,territoryFocus),
+              "Seeded citadel did not spawn its own healthy, initially neutral guardian");
+        initial[role]=guard.feet;
+    }
+    for(int frame=0;frame<160;++frame)updateGoblin(.05);
+    for(int role=0;role<guardCount();++role){
+        const auto& guard=goblin(role);
+        const Vec post=chest+Vec{role==1?1.45:role==2?-1.45:0.,0,role==1?1.3:role==2?-1.3:0.}*u;
+        check(guard.alert && guard.health>0 && !guard.defending,
+              "Generated citadel guard did not prepare chest defense without aggression");
+        check(!world.overlaps(guard.feet,goblinScale(),1.44),"Generated guard remained buried in terrain");
+        check(dread::horizontal(guard.feet-post)<dread::horizontal(initial[role]-post)+.05*u,
+              "Generated guard moved away from its own chest-side post");
+    }
+    const double initialGap=dread::horizontal(initial[0]-chest),finalGap=dread::horizontal(goblin().feet-chest);
+    std::cout<<"Generated microscopic citadel: sentinel walked "<<initialGap/u<<" -> "<<finalGap/u
+             <<" local units from chest; all three guards stayed alive and non-aggressive.\n";
+    check(finalGap<2.1*u && finalGap<initialGap-.5*u,
+          "Sentinel did not actually reach its chest on generated terrain");
+    // Micro-scale residents are real, but the Witness does not initiate a
+    // hunt while the player is microscopic. Restore normal player scale for
+    // a separate encounter with the same unmodified generated guard. Candidate
+    // spawns must have real support and an unobstructed ray. No forced hunt.
+    zoom=goalZoom=0;precision=0;
+    if(const auto* roof=world.roof(floorCell(feet)))
+        feet.y=roof->height(feet.x-std::floor(feet.x),feet.z-std::floor(feet.z))+.01;
+    bool naturalHunt=false;
+    const double scale=body();
+    int supportedStarts=0,visibleStarts=0,huntStarts=0;
+    for(int attempt=0;attempt<48 && !naturalHunt;++attempt){
+        const auto readyGuards=guards;const auto readyBag=bag;
+        const Vec home=goblin().feet;
+        const double angle=attempt*2.3999632297;
+        const double radius=3.7+double(attempt%5)*.85;
+        Vec point=home+Vec{std::sin(angle)*radius,0,std::cos(angle)*radius}*scale;
+        const auto* roof=world.roof(floorCell(point));
+        if(!roof)continue;
+        point.y=roof->height(point.x-std::floor(point.x),point.z-std::floor(point.z))+1.3*scale;
+        if(world.overlaps(point,4.15*scale,2.25/4.15))continue;
+        const double drop=world.sweep(point,4.15*scale,1,-2.8*scale,2.25/4.15);
+        if(drop<=-2.799*scale)continue;
+        point.y+=drop+.001*scale;
+        ++supportedStarts;
+        const Vec eye=point+Vec{0,1.77*scale,0};
+        const Vec ray=home+Vec{0,1.25*goblinScale(),0}-eye;
+        if(witnessRay(eye,unit(ray),std::max(0.,length(ray)-.05*scale)))continue;
+        ++visibleStarts;
+        witness={};witness.active=true;witness.crouched=true;witness.family=family;witness.level=level;
+        witness.scale=scale;witness.feet=point;
+        witness.heading=std::atan2(home.x-point.x,home.z-point.z);updateWitnessRig(0);
+        bool beganHunt=false;
+        for(int frame=0;frame<500;++frame){
+            updateGoblin(.05);updateWitness(.05);
+            beganHunt|=witness.horror.mode==dread::Mode::Hunt;
+            if(witness.horror.mode==dread::Mode::Feed && witness.horror.prey.kind==dread::Kind::Goblin){
+                naturalHunt=true;break;
+            }
+        }
+        huntStarts+=beganHunt;
+        guards=readyGuards;bag=readyBag;
+    }
+    std::cout<<"Generated approaches: "<<supportedStarts<<" supported, "<<visibleStarts<<" visible, "<<huntStarts<<" hunts started.\n";
+    check(naturalHunt,"No successful guardian hunt in the unmodified generated citadel");
+    std::cout<<"Generated microscopic citadel: guardian hunt reached feeding without a forced hunt state.\n";
+    guards=startingGuards;bag=startingBag;witness={};learnedVoices.reset();rememberedVoice=-1;
+    territoryReady=priorTerritoryReady;territoryBuildStage=priorTerritoryStage;
+    territoryOrder=priorTerritoryOrder;activeGoblinVillage=priorActiveVillage;
+    zoom=goalZoom=0;precision=0;
+}
+
 void Game::verifyHorror(const std::filesystem::path& path){
     const auto check=[](bool condition,const char* text){if(!condition)throw std::runtime_error(text);};
     check(modernWorld && world.seed.has_value(),"Horror test needs a seeded world");
     // First exercise the actual forest population, not a hand-placed test
     // animal. The real terrain collision must support every resting deer.
     const auto seed=*world.seed;
-    // Exercise normal, unmodified starter terrain before using the isolated
-    // collision test platform. No artificial floor or relocated guards.
-    const auto startingGuards=guards;const auto startingBag=bag;
-    witness.active=false;level=family=-1;zoom=goalZoom=0;precision=0;
-    feet=guardChest()+Vec{-2.8,0,2.0};world.stream(floorCell(feet),2);
-    if(const auto* roof=world.roof(floorCell(feet)))feet.y=roof->height(feet.x-std::floor(feet.x),feet.z-std::floor(feet.z))+.01;
-    std::array<double,3> initialGap{};
-    for(int role=0;role<guardCount();role++)initialGap[role]=dread::horizontal(goblin(role).feet-guardChest());
-    for(int frame=0;frame<160;frame++)updateGoblin(.05);
-    for(int role=0;role<guardCount();role++){
-        const auto& g=goblin(role);
-        check(g.alert && g.health>0,"Generated surface guard did not react to the player");
-        check(!world.overlaps(g.feet,goblinScale(),1.44),"Generated guard remained buried in terrain");
-        check(dread::horizontal(g.feet-guardChest())<initialGap[role]+.05,"Generated guard failed to approach chest");
-    }
-    const double finalGap=dread::horizontal(goblin().feet-guardChest());
-    std::cout<<"Natural starter terrain: primary guard distance "<<initialGap[0]<<" -> "<<finalGap<<"; all three guardians reacted.\n";
-    check(finalGap<2.1 && finalGap<initialGap[0]-.5,"Primary guard did not actually reach its chest on generated terrain");
-    // Real terrain encounter: place the Witness on a supported, unobstructed
-    // approach (no test floor), then let normal hunting and guard AI run.
-    bool naturalHunt=false;
-    for(int attempt=0;attempt<16 && !naturalHunt;attempt++){
-        const auto readyGuards=guards;const auto readyBag=bag;
-        const Vec home=goblin().feet;
-        const double angle=attempt*2.3999632297;
-        Vec point=home+Vec{std::sin(angle)*4.1,0,std::cos(angle)*4.1};
-        const auto* roof=world.roof(floorCell(point));if(!roof)continue;
-        point.y=roof->height(point.x-std::floor(point.x),point.z-std::floor(point.z))+1.3;
-        if(world.overlaps(point,4.15,2.25/4.15))continue;
-        const double drop=world.sweep(point,4.15,1,-2.8,2.25/4.15);if(drop<=-2.799)continue;
-        point.y+=drop+.001;
-        const Vec ray=home+Vec{0,1.25,0}-(point+Vec{0,1.77,0});
-        if(witnessRay(point+Vec{0,1.77,0},unit(ray),length(ray)-.05))continue;
-        witness={};witness.active=true;witness.crouched=true;witness.family=family;witness.level=level;
-        witness.feet=point;witness.heading=std::atan2(home.x-point.x,home.z-point.z);updateWitnessRig(0);
-        for(int frame=0;frame<300;frame++){
-            updateGoblin(.05);updateWitness(.05);
-            if(witness.horror.mode==dread::Mode::Feed && witness.horror.prey.kind==dread::Kind::Goblin){naturalHunt=true;break;}
-        }
-        guards=readyGuards;bag=readyBag;
-    }
-    check(naturalHunt,"No successful guardian hunt on unmodified generated terrain");
-    std::cout<<"Natural starter terrain: guardian hunt reached feeding without a forced hunt state.\n";
-    guards=startingGuards;bag=startingBag;witness={};learnedVoices.reset();rememberedVoice=-1;
+    verifyHorrorGenerated();
     double trail=44;
     while(trail<100 && (!natural::trailLand(0,trail,seed) || !natural::trailLand(0,trail+5,seed)))trail+=2;
     const auto trailPoint=[&](double z){const double x=natural::trailX(0,z,seed);return Vec{x,natural::surfaceHeight(x,z,seed)+.01,z};};
@@ -6921,9 +6973,13 @@ void Game::verifyHorror(const std::filesystem::path& path){
     witness.rage=stressRage;witnessCaution=stressCaution;
     std::cout<<"Immortality: 1000000 gameplay impact events passed.\n";
 
-    impact.age=.10;std::array<Light,8> lights{};flashLight(lights);
+    // Age is absolute since firing. Sample relative to the actual shot's
+    // distance-based flight time, not a fixed frame that can miss the glow.
+    impact.age=impact.flight+pulsefx::ImpactGlow*.25;
+    std::array<Light,8> lights{};flashLight(lights);
     check(lights[0].strength>0,"No impact light during the flash");
-    impact.age=.21;lights={};flashLight(lights);check(lights[0].strength==0,"Impact light persisted");
+    impact.age=impact.flight+pulsefx::ImpactGlow+.001;
+    lights={};flashLight(lights);check(lights[0].strength==0,"Impact light persisted");
     const auto afterHit=bag;
     for(int x=-2;x<=2;x++)for(int y=86;y<=90;y++)world.apply({0,{x,y,3},Stone});
     fire();check(!bolts[(nextBolt+bolts.size()-1)%bolts.size()].absorbed && bag[PulseRounds]==afterHit[PulseRounds]-FullBlock,"Blocked shot awarded a refund");
@@ -6981,11 +7037,28 @@ void Game::verifyHorror(const std::filesystem::path& path){
     // Actual hit geometry is exercised through their timed attack state, not
     // through a synthetic inventory increment.
     const auto savedCrossbow=goblin(1),savedSword=goblin(2);
-    const auto center=witness.feet;
+    const auto fullSizeWitness=witness;
+    const auto fullSizePlayer=feet;
+    const auto previousOrder=territoryOrder;
+    const auto previousStage=territoryBuildStage;
+    const auto previousReady=territoryReady;
+    const auto previousVillage=activeGoblinVillage;
+    // The victim's completed feeding above supplies the real alarm.
+    // Exercise retaliation in the seeded citadel, where the modern surface
+    // defenders can actually reach a Witness and move within their bounds.
+    constexpr double localUnit=settlement::Fortress::cell;
+    territoryReady=true;territoryBuildStage=1;territoryOrder[0]=0;activeGoblinVillage=0;
+    zoom=goalZoom=FineDepth;precision=FineDepth;
+    feet=settlement::Fortress::point(18,1.01,17,seed);
+    world.stream(floorCell(feet),2);
+    const auto center=settlement::Fortress::point(19,1.01,18,seed);
+    witness.feet=center;witness.scale=body();witness.rig={};witness.hitRecoil={};
+    witness.rage=0.;witness.crouched=true;witness.falling=witness.climbing=false;
+    updateWitnessRig(0.);
     auto& crossbow=goblin(1);auto& sword=goblin(2);
-    crossbow={};crossbow.ready=true;crossbow.feet=center+Vec{2.7,0,.7};
-    sword={};sword.ready=true;sword.feet=center+Vec{-1.5,0,.8};
-    crossbow.yaw=std::atan2(-2.7,-.7);sword.yaw=std::atan2(1.5,-.8);
+    crossbow={};crossbow.ready=true;crossbow.feet=center+Vec{4.1,0,.7}*localUnit;
+    sword={};sword.ready=true;sword.feet=center+Vec{-1.5,0,.8}*localUnit;
+    crossbow.yaw=std::atan2(-4.1,-.7);sword.yaw=std::atan2(1.5,-.8);
     const auto beforeGuardHits=bag;
     for(int frame=0;frame<100;frame++){updateGoblin(.05);updateWitnessRig(.05);}
     check(crossbow.defending && sword.defending,"Surviving guardians did not retaliate together");
@@ -6994,6 +7067,10 @@ void Game::verifyHorror(const std::filesystem::path& path){
     check(health==hp,"Guardian strikes harmed the player");
     std::cout<<"Coordinated retaliation: "<<(bag[PulseRounds]-beforeGuardHits[PulseRounds])/FullBlock<<" rounds, no materials; rage="<<witness.rage<<".\n";
     bag=beforeGuardHits;crossbow=savedCrossbow;sword=savedSword;preyGuard=originalGuard;
+    territoryOrder=previousOrder;territoryBuildStage=previousStage;
+    territoryReady=previousReady;activeGoblinVillage=previousVillage;
+    feet=fullSizePlayer;zoom=goalZoom=0;precision=0;
+    witness=fullSizeWitness;updateWitnessRig(0.);
     // Observe a nearby changed location, then inspect it once the player
     // has left. It does not consume any player-built matter.
     witness.horror.cooldown=0;witness.horror.scan=0;

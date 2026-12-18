@@ -48,4 +48,10 @@ struct VisitorNotice {
         if(role==0 && acquired)pauseUntil=clock+.28;
     }
 };
+// Visually prepare for a threat only while the guard can see it. This is
+// an animation envelope, never a damage reduction or aggression decision.
+inline double braceStep(double current,double dt,bool visibleDefense){
+    const double target=visibleDefense?1.:0.;
+    return target+(current-target)*std::exp(-(visibleDefense?12.:8.)*std::max(0.,dt));
+}
 }

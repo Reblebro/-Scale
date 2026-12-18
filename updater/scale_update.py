@@ -141,14 +141,15 @@ def get_release_catalog() -> list:
     return get_release(preview=True)
 
 
-def choose_asset(release: dict, platform: str, allow_prerelease=False) -> tuple[tuple[int, int, int], dict] | None:
+def choose_asset(release: dict, platform: str, allow_prerelease=False, *, full_only=False) -> tuple[tuple[int, int, int], dict] | None:
     if release.get("draft") or release.get("prerelease"):
         if release.get("draft") or not allow_prerelease:
             return None
     latest = version(release["tag_name"])
     # Prefer small update bundles, but permit complete ZIP releases too.
-    legacy_names = (platform_asset(latest, platform, "-update"), platform_asset(latest, platform))
-    expected = tuple(name.removeprefix("!") for name in legacy_names) + legacy_names
+    legacy_names = (platform_asset(latest, platform),) if full_only else (
+        platform_asset(latest, platform, "-update"), platform_asset(latest, platform))
+    expected = tuple(alias for name in legacy_names for alias in (name.removeprefix("!"), name))
     for name in expected:
         for item in release["assets"]:
             if item.get("name") == name and item.get("state", "uploaded") == "uploaded":
@@ -207,6 +208,21 @@ def _asset_channel(catalog, tag: str, asset: dict) -> str:
     if len(channels) != 1:
         raise UpdateError("Missing or ambiguous official release channel")
     return channels.pop()
+
+
+def _full_asset_for(catalog, tag: str, asset: dict, platform: str, preview: bool):
+    """Find a verified full sibling on the same release record, never another channel."""
+    records = catalog if isinstance(catalog, list) else [catalog]
+    rows = [r for r in records if isinstance(r, dict) and r.get("tag_name") == tag
+            and r.get("draft") is False and type(r.get("prerelease")) is bool
+            and asset in r.get("assets", [])]
+    if len(rows) != 1:
+        return None
+    try:
+        selected = choose_asset(rows[0], platform, allow_prerelease=preview, full_only=True)
+    except (TypeError, ValueError, UpdateError):
+        return None
+    return selected[1] if selected else None
 
 
 def _asset_receipt(tag: str, asset: dict, platform: str, channel: str) -> dict:
@@ -514,24 +530,32 @@ def extract(package: Path, destination: Path) -> dict:
     return {"schema": 1, "world": "bundled"}
 
 
+def reusable_world_rows(existing: Path) -> tuple[Path, ...]:
+    """Check for the installed immutable terrain set without opening saves or reading gigs."""
+    source = existing / "world"
+    if not stat.S_ISDIR(source.lstat().st_mode):
+        raise UpdateError("No reusable world folder found")
+    rows = tuple(source / f"row-{i}.bin" for i in range(-64, 64))
+    for row in rows:
+        info = row.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size != 8_388_608:
+            raise UpdateError("Existing world data cannot be reused")
+    return rows
+
+
 def inherit_world(existing: Path, new: Path) -> None:
     """Existing world rows are immutable. Link each into the staged version.
 
     Update ZIPs must explicitly opt in to sharing this world-data format.
     """
-    source, target = existing / "world", new / "world"
+    target = new / "world"
     if target.exists():
         raise UpdateError("Inherit-world bundles must not contain world files")
-    if not source.is_dir() or source.is_symlink():
-        raise UpdateError("No reusable world folder found")
+    rows = reusable_world_rows(existing)
     target.mkdir()
-    # Copy/hardlink only expected immutable terrain rows. Do not import saves.
-    for row in range(-64, 64):
-        filename = f"row-{row}.bin"
-        old = source / filename
-        if not old.is_file() or old.is_symlink() or old.stat().st_size != 8_388_608:
-            raise UpdateError("Existing world data cannot be reused")
-        new_file = target / filename
+    # Link or copy only expected immutable terrain rows. Do not import saves.
+    for old in rows:
+        new_file = target / old.name
         try:
             os.link(old, new_file)
         except OSError:
@@ -761,6 +785,22 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
             versions = folder / "versions"
             versions.mkdir(exist_ok=True)
             new = versions / tag
+            use_full_fallback = False
+            if asset["name"].endswith("-update.zip"):
+                full = _full_asset_for(release, tag, asset, platform, preview)
+                if full is not None:
+                    # An exact previously verified full package stays eligible,
+                    # even if the player restores the old terrain before restart.
+                    saved = _read_asset_receipt(new) if new.is_dir() and not new.is_symlink() else None
+                    use_full_fallback = saved == _asset_receipt(tag, full, platform, channel)
+                    if not use_full_fallback and saved != _asset_receipt(tag, asset, platform, channel):
+                        try:
+                            reusable_world_rows(base)
+                        except (OSError, UpdateError):
+                            use_full_fallback = True
+                    if use_full_fallback:
+                        asset = full
+                        log(root, f"Using the full {tag} package for this installation")
             legacy_cache = False
             if new.is_symlink():
                 raise UpdateError("Unsafe cached update directory")
@@ -772,7 +812,7 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
                 staged = folder / ("stage-" + uuid.uuid4().hex)
                 staged.mkdir()
                 # Stable per-version partial survives restarts and can resume.
-                archive = folder / ("download-" + tag + ".part")
+                archive = folder / ("download-" + tag + (".full.part" if use_full_fallback else ".part"))
                 fetched = False
                 try:
                     print(f"!Scale: downloading {tag} from GitHub Releases...", file=sys.stderr)
@@ -783,6 +823,8 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
                     manifest = extract(archive, staged)
                     if manifest.get("version") != tag:
                         raise UpdateError("Update archive version does not match the release")
+                    if use_full_fallback and manifest["world"] != "bundled":
+                        raise UpdateError("Full fallback must include terrain")
                     if manifest["world"] == "inherit":
                         if manifest.get("world_format") != "terrain-rows-v1":
                             raise UpdateError("Unknown inherited world format")
