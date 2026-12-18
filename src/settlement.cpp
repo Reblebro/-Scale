@@ -269,8 +269,11 @@ namespace {
 constexpr Color olive{.35f,.40f,.19f},warmSkin{.42f,.40f,.22f},innerEar{.43f,.24f,.15f},
     silver{.67f,.63f,.57f},hairDark{.29f,.25f,.22f},leather{.19f,.10f,.064f},
     edgeLeather{.36f,.20f,.10f},bronze{.39f,.25f,.14f},gold{.67f,.42f,.22f},
-    red{.24f,.042f,.032f},redEdge{.48f,.105f,.067f},pants{.19f,.14f,.10f},linen{.52f,.43f,.32f},
+    red{.24f,.042f,.032f},pants{.19f,.14f,.10f},linen{.52f,.43f,.32f},
     amber{1.8f,.66f,.075f},dark{.045f,.030f,.018f};
+// Shared cloth weave with baked role dyes: no additional meshes, texture,
+// shader branch or draw call. Keep the palette readable without glowing.
+constexpr std::array<Color,3> roleCloth{red,Color{.34f,.205f,.066f},Color{.057f,.128f,.244f}};
 constexpr int S=GoblinSkinTexture,H=GoblinHairTexture,L=GoblinLeatherTexture,B=GoblinBronzeTexture,
     C=GoblinClothTexture,A=GoblinAmberTexture,E=GoblinEyeTexture;
 struct Pt {Vec p,n;Color c;double u,v;};
@@ -490,14 +493,15 @@ void GoblinRig::build(bool low,int weaponClass){
     loft(bones[pelvis].mesh,{{.58,.119,.081,0,0},{.65,.135,.090,0,0},{.73,.122,.083,0,0}},C,pants,32,4,.06);
     loft(bones[neck].mesh,{{1.044,.049,.042,0,0},{1.105,.042,.038,0,0},{1.166,.055,.044,0,.007}},S,olive,24,5);
     face(bones[head].mesh,low);
-    // Folded burgundy cowl and long asymmetric embroidered tabard.
-    loft(bones[scarf].mesh,{{.958,.171,.123,0,.008},{1.006,.162,.113,0,.003},{1.055,.124,.083,0,0},{1.09,.062,.051,0,0}},C,red,36,6,.16);
-    surface(bones[scarf].mesh,24,22,C,red,[&](double u,double v){double x=(.5-u)*(.27-.11*v);return Vec{x,1.045-v*.164-.012*std::sin(u*14)*v,.136+.022*std::sin(u*Pi)+.007*std::sin(v*21+u*7)};},false);
+    // Faded role colors share the same fabric, folds, and embroidery.
+    const Color cloth=roleCloth[role];
+    loft(bones[scarf].mesh,{{.958,.171,.123,0,.008},{1.006,.162,.113,0,.003},{1.055,.124,.083,0,0},{1.09,.062,.051,0,0}},C,cloth,36,6,.16);
+    surface(bones[scarf].mesh,24,22,C,cloth,[&](double u,double v){double x=(.5-u)*(.27-.11*v);return Vec{x,1.045-v*.164-.012*std::sin(u*14)*v,.136+.022*std::sin(u*Pi)+.007*std::sin(v*21+u*7)};},false);
     // Two additional overlapping scarf folds, with weathered stitched edges.
     for(int j=0;j<3;j++){Vec a{-.135,1.015-j*.015,.125},b{-.064,1.00-j*.022,.155},c{.045,.94-j*.015,.169},d{.120,1.003-j*.024,.128};
-        sweep(bones[scarf].mesh,a,b,c,d,.009,.004,.58,C,tint(red,1.18+j*.12),12,24);}
+        sweep(bones[scarf].mesh,a,b,c,d,.009,.004,.58,C,tint(cloth,1.18+j*.12),12,24);}
     auto& tab=bones[tabard].mesh;auto fabric=[](double u,double v){return Vec{(.5-u)*(.18-.035*v),.705-v*.30+.013*std::cos(u*23)*v*v,.102+.013*std::sin(u*16+v*4)+.01*v};};
-    surface(tab,24,30,C,red,fabric,false);for(double u:{.04,.96})for(int i=0;i<24;i++)rod(tab,fabric(u,i/24.)+Vec{0,0,.002},fabric(u,(i+1)/24.)+Vec{0,0,.002},.0016,B,gold,6);gear(tab,{0,.505,.121},.028,16);
+    surface(tab,24,30,C,cloth,fabric,false);for(double u:{.04,.96})for(int i=0;i<24;i++)rod(tab,fabric(u,i/24.)+Vec{0,0,.002},fabric(u,(i+1)/24.)+Vec{0,0,.002},.0016,B,gold,6);gear(tab,{0,.505,.121},.028,16);
     auto& waist=bones[pelvis].mesh;for(double y:{.65,.70}){ring(waist,{0,y,0},.143,.099,.033,L,edgeLeather);ring(waist,{0,y-.015,0},.146,.101,.003,B,bronze);buckle(waist,{.034,y,.106},.023,.016);}
     strap(torso,{-.132,1.015,.080},{.115,.79,.093},.022);buckle(torso,{-.018,.91,.115},.019,.014);
     for(double y:{.83,.88,.94}){buckle(torso,{.026,y,.097},.013,.010,8);}
@@ -803,6 +807,18 @@ void goblinAnimationTests(){
     using Clock=std::chrono::steady_clock;
     for(int role=0;role<3;role++)for(int distant=0;distant<2;distant++){
         GoblinRig rig;rig.build(distant!=0,role);
+        // Verify emitted cowl vertices, not just the palette constants.
+        Geometry resting;
+        rig.pose(resting,0.,0.,0.);
+        unsigned accents=0;
+        for(const auto& v:resting.points){
+            if(v.id!=float(GoblinClothTexture) || v.z<.108f || v.y<.92f || v.y>1.11f)continue;
+            const bool match=role==0?v.r>3.f*v.g && v.g>v.b:
+                role==1?v.r>1.4f*v.g && v.r<2.f*v.g && v.g>2.f*v.b:
+                v.b>1.6f*v.g && v.g>1.6f*v.r;
+            accents+=match;
+        }
+        if(accents<50)throw std::runtime_error("Goblin role dye is missing from cowl geometry");
         Geometry original,animated;
         rig.pose(original,.47,.78,1.3,0,.35,-1,-1,false,.2,2);
         rig.poseIndexed(animated,.47,.78,1.3,.35,-1,.2,2);
@@ -880,7 +896,7 @@ void goblinAnimationTests(){
             <<" -> "<<animated.points.size()<<" vertices ("<<100.*(1.-double(animated.points.size())/original.points.size())
             <<"% less), "<<hz<<" pose samples/second, "<<ms<<" ms/pose.\n";
     }
-    std::cout<<"PASS: indexed goblin geometry identical, 20/30 Hz pose progression, finite vertices and directional impacts\n";
+    std::cout<<"PASS: indexed goblin geometry identical, 20/30 Hz pose progression, finite vertices, role dyes and directional impacts\n";
 }
 void goblin(Geometry& mesh,bool proxy){GoblinRig rig;rig.build(proxy);rig.pose(mesh,0,0,0);}
 
