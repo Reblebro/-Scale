@@ -1,0 +1,71 @@
+#pragma once
+#include "math.hpp"
+
+// Kinematic campaign movement, not the Leviathan tank's fluid solver.
+// The campaign owns terrain queries and collision; this owns only transient input response.
+namespace campaign_swim {
+struct State {
+    Vec velocity{}; // in body lengths per second, so changing scale does not inject speed
+    bool active{};
+    void reset(){*this={};}
+};
+
+template<class Wet,class Sweep>
+bool advance(State& state,Vec& feet,double size,double height,double dt,Vec wish,
+             double rise,bool brisk,double stepHeight,const Wet& wet,const Sweep& sweep){
+    const auto wetted=[&](Vec at,double fraction){return wet(at+Vec{0,size*height*fraction,0});};
+    constexpr double enter=.68,remain=.43;
+    if(!wetted(feet,state.active?remain:enter)){state.reset();return false;}
+    state.active=true;
+    wish.y=0;
+    const double magnitude=length(wish);
+    if(magnitude>1.)wish=wish/magnitude;
+    const Vec target=wish*(brisk?3.4:2.35)+Vec{0,std::clamp(rise,-1.,1.)*1.75,0};
+    constexpr double response=7.;
+    const double blend=-std::expm1(-response*dt);
+    Vec delta=(target*dt+(state.velocity-target)*(blend/response))*size;
+    state.velocity=state.velocity+(target-state.velocity)*blend;
+    const double epsilon=std::max(3e-10,size*2e-6);
+    for(int axis:{0,2}){
+        const double wanted=delta[axis];
+        if(std::abs(wanted)<=epsilon)continue;
+        double actual=sweep(feet,size,axis,wanted);
+        // Climb out of a low bank only when moving onto real ground. Don't
+        // turn a wall or underwater obstruction into an automatic swim step.
+        if(std::abs(wanted-actual)>epsilon && rise>=0){
+            Vec upper=feet;
+            const double up=sweep(upper,size,1,stepHeight);
+            if(up>epsilon){
+                upper.y+=up;
+                const double across=sweep(upper,size,axis,wanted);
+                if(std::abs(across)>std::abs(actual)+epsilon){
+                    upper[axis]+=across;
+                    const double probe=up+size*.10;
+                    const double down=sweep(upper,size,1,-probe);
+                    upper.y+=down;
+                    if(down>-probe+epsilon && !wetted(upper,remain)){
+                        feet=upper;continue;
+                    }
+                }
+            }
+        }
+        feet[axis]+=actual;
+        if(std::abs(actual-wanted)>epsilon)state.velocity[axis]=0;
+    }
+    if(!wetted(feet,remain)){
+        state.reset();return true; // one owner of displacement per step
+    }
+    double actual=sweep(feet,size,1,delta.y);
+    if(actual>0 && !wetted(feet+Vec{0,actual,0},remain)){
+        double low=0,high=actual;
+        for(int i=0;i<12;++i){
+            const double middle=(low+high)*.5;
+            if(wetted(feet+Vec{0,middle,0},remain))low=middle;else high=middle;
+        }
+        actual=low;
+    }
+    feet.y+=actual;
+    if(std::abs(actual-delta.y)>epsilon)state.velocity.y=0;
+    return true;
+}
+}

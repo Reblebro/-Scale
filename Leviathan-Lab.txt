@@ -30,3 +30,13 @@ physics source from Lab 12 and its direct NEXUS continuation; later cut-cell
 and full campaign integration are not part of these desktop modes.
 
 Install this preview in its own folder, not over an existing release.
+
+Campaign controller swimming (separate from the lab)
+Enter deep terrain water from the shore in the normal game. Movement stays
+on the left stick; the mapped Jump button rises and the mapped Crouch button
+dives (defaults: A/Cross and right stick click). Keyboard: Space rises, Q
+dives. Use a low bank to get out. The HUD shows when the swimmer or camera
+is in the water. The campaign uses terrain collision and buoyant-style
+movement, not the lab's full fluid loads. The submarine itself remains
+in the lab; the campaign does not yet have a boardable submarine.
+Developer smoke: scale-frontier --campaign-swim-test (no display or save).

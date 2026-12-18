@@ -12,6 +12,7 @@
 #include "micro.hpp"
 #include "expedition.hpp"
 #include "movement.hpp"
+#include "campaign-swim.hpp"
 #include "controls.hpp"
 #include "gamepad-bindings.hpp"
 #include "settlement.hpp"
@@ -341,6 +342,7 @@ class Game {
     double yaw=Pi,pitch=-0.16,zoom{},goalZoom{},playTime{},fileTimer{};
     double solarClock=solarcycle::InitialClock;
     mobility::Vertical vertical;
+    campaign_swim::State swimming;
     int precision{},lesson{},recipe{},selected{},picker{},northShopRow{},inventoryFocus{};
     bool grounded{},built{},wired{},crawled{},paused{},crafting{},materials{},electrical{},map{},night{},debug{},northTerminal{};
     bool commandWheelOpenFlag=false,objectInspection=false,inspectionRifle=false;
