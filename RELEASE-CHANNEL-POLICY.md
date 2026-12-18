@@ -35,5 +35,7 @@ delivery, staging, relaunch, rendering, and save preservation. Run it again with
 early graphics startup failure. Run with `--menu-restart` (requires a C compiler)
 to prove the real Linux world picker discovers the fixture and relaunches once
 without touching saves. These are local transport fixtures, not a live feed test.
-Windows CI rehearses the shipped updater with the exact cached candidate bytes;
-that does not prove its live download or menu restart.
+Windows CI rehearses the shipped updater with exact cached candidate bytes and
+fixture metadata, including the real world picker, clean relaunch, preserved
+save bytes, and separate rollback proof. Neither fixture changes or verifies
+live release delivery.

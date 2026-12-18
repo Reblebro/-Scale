@@ -1,7 +1,7 @@
 name: Leviathan desktop preview
 on:
   push:
-    branches: [release/leviathan-desktop-preview, john/rehearse-installed-update]
+    branches: [release/leviathan-desktop-preview]
 permissions:
   contents: read
 concurrency:
@@ -51,6 +51,17 @@ jobs:
           test "$(grep -c '15 accepted physical ticks, frame drawn' lab.txt)" = 3
           ./scale-frontier --self-test
           timeout 600 xvfb-run -a ./scale-frontier --software --play-test
+      - name: Rehearse exact Linux picker update and failed-start rollback
+        run: |
+          set -euo pipefail
+          old=verified/Scale-v0.8.25-Linux-x64.zip
+          new=verified/Scale-v0.8.26-Linux-x64-update.zip
+          python3 package_release.py --input raw.zip --output "$new" --platform linux --version v0.8.26 --kind update --channel stable --reuse-world --world-reference "$old"
+          old_sha=47fe20730773c11dffb9ebe54e4bdcd278804fa8013a8812eb5e62ada38f02a3
+          new_sha=$(sha256sum "$new" | cut -d' ' -f1)
+          # Only local candidate bytes are served to the test installations.
+          SDL_VIDEODRIVER=offscreen python3 tools/rehearse_linux_update.py --baseline "$old" --baseline-sha256 "$old_sha" --candidate "$new" --candidate-sha256 "$new_sha" --menu-restart
+          SDL_VIDEODRIVER=offscreen python3 tools/rehearse_linux_update.py --baseline "$old" --baseline-sha256 "$old_sha" --candidate "$new" --candidate-sha256 "$new_sha" --failure-first
       - uses: actions/upload-artifact@v4
         with:
           name: leviathan-desktop-linux
