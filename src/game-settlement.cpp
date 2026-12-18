@@ -723,7 +723,7 @@ bool Game::goblinStrike(settlement::Guard& guard,int role){
         if(hit>=limit)continue;
         const auto cap=std::int64_t(999999)*FullBlock;
         bag[PulseRounds]=std::min(cap,bag[PulseRounds]+FullBlock);
-        damageWitness(24);
+        damageWitness(24,dir);
         witness.rage=std::min(1.,witness.rage+.21);witness.stain=std::min(1.,witness.stain+.07);
         auto& bolt=bolts[nextBolt++%bolts.size()];bolt={start,start+dir*hit,0,true,witness.scale,family,level};
         return true;

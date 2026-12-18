@@ -163,7 +163,7 @@ class Game {
     // The Witness has no mortal health or death/respawn state.
     // Tiny, inspectable behavioral memory. No model runtime or network connection.
     double witnessCaution=0, witnessCuriosity=0;
-    void damageWitness(int amount);
+    void damageWitness(int amount,Vec direction={});
     std::array<Mesh,6> goblinModels;
     std::array<Mesh,2> chestModels;
     std::array<settlement::GoblinRig,6> goblinRigs;
@@ -280,6 +280,7 @@ class Game {
         double uprightCooldown=12.0, uprightTime{};
         bool observed{},active{},crouched{},groundedPose{},climbing{},falling{};
         contact::Rig rig;
+        contact::HitRecoil hitRecoil;
     } witness;
     void updateWitness(double dt);
     void drawWitness(const View& view);
@@ -537,6 +538,7 @@ public:
     void previewWitness(const std::filesystem::path& path);
     void previewGoblin(const std::filesystem::path& path);
     void previewNorth(const std::filesystem::path& path);
+    void verifyWitnessRecoil();
     void verifyHorror(const std::filesystem::path& path);
     void previewRealms(const std::filesystem::path& path);
     void previewModern(const std::filesystem::path& path);

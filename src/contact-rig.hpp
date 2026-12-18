@@ -2,6 +2,7 @@
 
 #include "math.hpp"
 #include <optional>
+#include <algorithm>
 
 namespace contact {
 
@@ -55,6 +56,29 @@ struct Limb {
     Vec start{}, tip{}, normal{0,1,0}, bend{}, forward{0,0,1};
     Vec restOffset{};
     double progress{}, duration{}, retry{}, restCrouch{};
+};
+// Collision-confirmed transient deformation. World direction is kept until
+// sampling so a body turn does not redirect an impulse already received.
+struct HitRecoil {
+    double age=1.;
+    Vec impulse{};
+    void receive(Vec direction,int damage){
+        if(damage<=0)return;
+        const double magnitude=length(direction);
+        if(!std::isfinite(magnitude) || magnitude<1e-6)return;
+        direction=direction/magnitude;
+        // A neck twitch, not a launch; keep upward reach shorter than the
+        // horizontal deflection so a crouch stays compatible with low cover.
+        impulse=Vec{direction.x,.42*direction.y,direction.z}*
+            (.28*std::clamp(double(damage)/85.,.45,1.));
+        age=0.;
+    }
+    Vec advance(double dt){
+        constexpr double peak=.065, duration=.34;
+        age=std::min(duration,age+std::max(0.,dt));
+        const double t=age<peak?age/peak:(duration-age)/(duration-peak);
+        return impulse*(t*t*(3.-2.*t));
+    }
 };
 struct Rig {
     Pose pose{};

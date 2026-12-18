@@ -446,7 +446,7 @@ int main(int argc,char* argv[]) {
         std::filesystem::path smoke;
         int renderPercent=100;bool explicitRenderScale=false;
         bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
-        bool windowed=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
+        bool windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
         for(int i=1;i<argc;i++) {
             std::string_view arg=argv[i];
             if(arg=="--windowed")windowed=true;
@@ -454,6 +454,7 @@ int main(int argc,char* argv[]) {
             else if(arg=="--self-test")verify=true;
             else if(arg=="--play-test")playTest=true;
             else if(arg=="--campaign-sub-play-test")scoutPlayTest=true;
+            else if(arg=="--verify-witness-recoil")witnessRecoilTest=true;
             else if(arg=="--verify-goblin-ai")patrolTest=true;
             else if(arg=="--verify-goblin-animation")animationTest=true;
             else if(arg=="--check-install")installation=true;
@@ -498,6 +499,7 @@ int main(int argc,char* argv[]) {
                     "  --campaign-swim-test  Verify campaign water movement without a display or save\n"
                     "  --campaign-sub-test   Verify campaign scout boarding, helm, and egress\n"
                     "  --campaign-sub-play-test  Verify the same route in the native campaign\n"
+                    "  --verify-witness-recoil  Test Witness hit mesh, limb contacts and recovery\n"
                     "  --verify-goblin-ai  Test goblin roaming and collision in the overworld\n"
                     "  --verify-goblin-animation  Test 20/30 Hz animation and indexed geometry\n"
                     "  --leviathan-lab  Open the experimental desktop physics lab (no save)\n"
@@ -522,7 +524,7 @@ int main(int argc,char* argv[]) {
                 return 0;
             }else throw std::runtime_error("Unknown option: "+std::string(arg));
         }
-        const bool hidden=!smoke.empty() || playTest || scoutPlayTest || patrolTest || startup || benchmark;
+        const bool hidden=!smoke.empty() || playTest || scoutPlayTest || patrolTest || startup || benchmark || witnessRecoilTest;
         interactive=!hidden && !verify && !installation;
         if(verify){campaignSwimChecks();modelTests(data);terrainStressTests(data);worldLibraryTests();overworldFortressTests(data);return 0;}
         // Unsupported native APIs must report accurately even if an asset ZIP
@@ -597,8 +599,9 @@ int main(int argc,char* argv[]) {
                 Game patrol(renderer,data,{},false,true);
                 patrol.verifyGoblinPatrol();return 0;
             }
-            Game game(renderer,data,startup&&!noSave?save:std::filesystem::path{},startup&&!noSave,modernPreview || benchmark || scoutPlayTest);
+            Game game(renderer,data,startup&&!noSave?save:std::filesystem::path{},startup&&!noSave,modernPreview || benchmark || scoutPlayTest || witnessRecoilTest);
             if(scoutPlayTest){game.verifyCampaignScout();return 0;}
+            if(witnessRecoilTest){game.verifyWitnessRecoil();return 0;}
             if(playTest){
                 game.verifySession(data);
                 worldPickerPlayTests(renderer);
