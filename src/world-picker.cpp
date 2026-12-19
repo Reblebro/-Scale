@@ -4,6 +4,7 @@
 #include "scale-version.hpp"
 #include "menu-hit-test.hpp"
 #include "atmosphere.hpp"
+#include "god-horror.hpp"
 #include "god-identity.hpp"
 #include "lantern-art.hpp"
 #include "platform.hpp"
@@ -134,7 +135,7 @@ double pickerGroundHeight(double x,double z){
 }
 struct MenuHaunt {
     Vec location{};
-    double heading{},gait{},pitch{},alert{};
+    double heading{},gait{},pitch{},alert{},stare{};
     bool still{};
 };
 // This is a scene-director spline, not the full expedition AI or a game world.
@@ -183,6 +184,7 @@ MenuHaunt pickerHaunt(double time,double attention){
     const double rare=std::fmod(std::max(0.,time),360.0);
     const auto ease=[](double t){t=std::clamp(t,0.,1.);return t*t*(3.-2.*t);};
     h.alert=ease((rare-301.5)/.50)*ease((304.0-rare)/.50);
+    h.stare=rare-301.5;
     (void)attention; // clicks are activity, not a command for eye contact
     h.heading=std::remainder(direction,2*Pi);
     h.gait=h.still?0.:.05*std::sin(time*5.25);
@@ -505,9 +507,13 @@ WorldPicker::WorldPicker(Renderer& draw,const fs::path& original,const fs::path&
     menuVisualReady=true;
     // Keep skull and jaw as independent parts for eye movement and breathing.
     witnessHead(skull,&jaw);
-    // Preserve the same cranial color palette and proportions as gameplay;
+    // Preserve the same cranial color palette, tilt and hinge as gameplay;
     // exaggerated brightness made the old head read like a plastic mask.
     for(auto* geo:{&skull,&jaw})for(auto& vertex:geo->points){
+        const Vec p=godhorror::cranialCant({vertex.x,vertex.y,vertex.z});
+        const Vec n=godhorror::cranialCant({vertex.nx,vertex.ny,vertex.nz});
+        vertex.x=float(p.x);vertex.y=float(p.y);
+        vertex.nx=float(n.x);vertex.ny=float(n.y);
         vertex.r=std::min(1.f,vertex.r*1.01f);
         vertex.g=std::min(1.f,vertex.g*1.00f);
         vertex.b=std::min(1.f,vertex.b*1.01f);
@@ -676,6 +682,9 @@ void WorldPicker::update(double dt){
     angle=std::fmod(angle+step,4096.0);
     attention=std::max(0.,attention-step);
     const auto haunt=pickerHaunt(angle,attention);
+    // Standing watch in the menu holds the same deliberately still posture as
+    // the in-game stare, with the head and jaw still making small catches.
+    menuRig.stillness=godhorror::stillness(haunt.still || haunt.alert>.35,haunt.still?0.:1.);
     menuRig.update({haunt.location,1.0,haunt.heading},true,false,false,{},5.1,
                    step,pickerGroundQueries());
     if(menuVisualReady){
@@ -740,19 +749,24 @@ void WorldPicker::draw(int width,int height){
     renderer.draw(predator,root,monsterScale,haunt.heading);
     const Vec skullCenter=root+pickerTurn(menuVisualPose.neck*monsterScale,haunt.heading);
     const double interestedTurn=std::remainder(-haunt.heading,2*Pi)*haunt.alert;
-    const double gaze=haunt.heading+interestedTurn+.08*std::sin(angle*.36);
-    const double pitch=haunt.pitch+.025*std::sin(angle*.9);
+    const bool watching=haunt.still || haunt.alert>.35;
+    const double gaze=haunt.heading+interestedTurn+.08*std::sin(angle*.36)+
+        godhorror::gazeCatch(angle,watching);
+    const double pitch=haunt.pitch+.025*std::sin(angle*.9)+
+        godhorror::headTilt(angle,watching,haunt.still?0.:1.)+.024*godhorror::lockPulse(haunt.stare);
     const double headScale=monsterScale*1.17;
     renderer.draw(predatorHead,skullCenter,headScale,gaze,nullptr,0,0,0,false,pitch);
-    // Keep the jaw hinged at the same cranial pivot rather than rotating
-    // an entire merged head mesh through the neck.
-    const double jawOpening=.055+.125*haunt.alert+.045*std::pow(.5+.5*std::sin(angle*.77),6.0);
-    const Vec hinge{0,-.039,-.070};
+    // Keep the jaw hinged at the same tilted cranial pivot and off-centre rest
+    // as gameplay. A shallow breath and short catch move it while it watches.
+    const double jawOpening=godhorror::RestGape+.050+.125*haunt.alert+
+        .045*std::pow(.5+.5*std::sin(angle*.77),6.0)+.022*godhorror::catchPulse(angle+.4);
+    const Vec hinge=godhorror::jawHinge();
     const Vec jawOrigin=skullCenter+(pickerLook(hinge,gaze,pitch)-
-        pickerLook(hinge,gaze,pitch-jawOpening))*headScale;
+        pickerLook(hinge,gaze,pitch-jawOpening)+
+        pickerLook({godhorror::RestShift,0,0},gaze,pitch))*headScale;
     renderer.draw(predatorJaw,jawOrigin,headScale,gaze,nullptr,0,0,0,false,pitch-jawOpening);
     for(int i=0;i<2;i++){
-        const Vec socket=witnessSocket(i?1:-1);
+        const Vec socket=godhorror::cranialCant(witnessSocket(i?1:-1));
         const Vec eyeCenter=skullCenter+pickerLook(socket,gaze,pitch)*headScale;
         renderer.draw(predatorEyes[i],eyeCenter,headScale,gaze,nullptr,
                       float(.06+.08*haunt.alert),0,0,false,pitch);

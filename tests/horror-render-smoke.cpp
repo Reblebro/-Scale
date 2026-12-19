@@ -14,15 +14,21 @@ int main(int argc,char** argv){
         assert(std::abs(length({p.nx,p.ny,p.nz})-1)<.001);
         assert(std::abs(p.y)<=.406 && std::abs(p.x)<.33 && std::abs(p.z)<.38);
     }
-    std::size_t bone=0,teeth=0;
+    std::size_t bone=0,teeth=0,skinVerts=0,lids=0;
     double brightest=0,darkest=1;
     for(const auto& v:head.points){
         if(int(v.id)==WitnessBoneTexture){++bone;brightest=std::max(brightest,double(v.r));darkest=std::min(darkest,double(v.r));}
         else if(int(v.id)==WitnessToothTexture)++teeth;
-        else assert(int(v.id)==WitnessSkinTexture && "unexpected skull material");
+        else if(int(v.id)==WitnessSkinTexture)++skinVerts;
+        else if(int(v.id)==WitnessLidTexture)++lids;
+        else assert(false && "unexpected skull material");
     }
-    assert(bone>110000 && teeth>500 && brightest>.60 && darkest<.02);
-    assert(witnessSocket(-1).y>witnessSocket(1).y);
+    // The head now carries torn skin veils, exposed irregular teeth and wet
+    // eyelid/gum tissue alongside the bone. None of these may replace the
+    // dense cranial surface: bone and teeth keep their original prominence.
+    assert(bone>110000 && teeth>500 && skinVerts>1500 && lids>500 && brightest>.60 && darkest<.02);
+    // The left socket sits higher than the right, as in the authored tilt.
+    assert(witnessSocket(-1).y>witnessSocket(1).y+.008);
     std::cout<<"Eye centers "<<witnessSocket(-1).z<<", "<<witnessSocket(1).z<<"\n";
     // Probe the actual triangles, not a texture or a precomputed mask.
     // The eye and mouth must recess physically relative to the brow and chin.
@@ -46,8 +52,12 @@ int main(int argc,char** argv){
         <<"; brow "<<brow<<"; mouth "<<mouth<<"; chin "<<chin<<"\n";
     // Measure the actual eye mesh as well as the recess: a shallow orbit
     // must not be obtained by moving the whole globe outside it.
-    assert(brow-leftDepth>.040 && brow-leftDepth<.085);
-    assert(brow-rightDepth>.040 && brow-rightDepth<.085);
+    // Deeper, unequal orbits: both exceed the old stylised depth range, and
+    // the left eye sits measurably further back in the skull than the right.
+    assert(brow-leftDepth>.085 && brow-leftDepth<.160);
+    assert(brow-rightDepth>.080 && brow-rightDepth<.160);
+    assert(rightDepth-leftDepth>.010);
+    double radii[2]{};
     for(int side:{-1,1}){
         const Vec c=witnessSocket(side);
         const Geometry& eye=side<0?left:right;
@@ -56,6 +66,7 @@ int main(int argc,char** argv){
             r=std::max(r,length({v.x,v.y,v.z}));
             front=std::max(front,double(v.z));
         }
+        radii[side<0?0:1]=r;
         const double floor=faceDepth(c.x,c.y),cap=c.z+front;
         const double upper=faceDepth(c.x,c.y+.051),lower=faceDepth(c.x,c.y-.051);
         const double inner=faceDepth(c.x-side*.064,c.y),outer=faceDepth(c.x+side*.064,c.y);
@@ -66,6 +77,8 @@ int main(int argc,char** argv){
         std::cout<<"Eye "<<side<<": floor "<<floor<<", front cap "<<cap
             <<", upper rim "<<upper<<", outer rim "<<outer<<"\n";
     }
+    // The clouded eye is swollen larger than the shrunken dark eye.
+    assert(radii[0]>radii[1]+.004);
     assert(mouth+.045<chin);
     const double nasalBridge=faceDepth(.008,-.0466),nasalLeft=faceDepth(-.006,-.0466),nasalRight=faceDepth(.022,-.0466);
     std::cout<<"Nasal septum "<<nasalBridge<<"; apertures "<<nasalLeft<<", "<<nasalRight<<"\n";
@@ -81,11 +94,14 @@ int main(int argc,char** argv){
     contact::Rig rig;const contact::Frame frame{{},1,0};
     for(int i=0;i<120;++i)rig.update(frame,true,false,false,{},5.1,1.0/60,ground);
     WitnessSkin skin;skin.build(false);skin.pose(body,rig.pose);
+    std::size_t bodySkin=0;
     for(const auto& p:body.points){
         assert(std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z));
         if(int(p.id)==WitnessMantleTexture)assert(std::abs(length({p.nx,p.ny,p.nz})-1)<.002);
+        if(int(p.id)==WitnessSkinTexture)++bodySkin;
     }
     assert(std::count_if(body.points.begin(),body.points.end(),[](const Vertex& p){return int(p.id)==WitnessMantleTexture;})>1000);
+    assert(bodySkin>1500 && "taut skin strips missing from posed body");
     if(SDL_Init(platform::InitVideo))throw std::runtime_error(SDL_GetError());
     SDL_GL_SetAttribute(17,3);SDL_GL_SetAttribute(18,3);SDL_GL_SetAttribute(21,1);SDL_GL_SetAttribute(6,24);
     auto* w=SDL_CreateWindow("horror test",0,0,960,540,platform::OpenGL|platform::Hidden);
@@ -122,5 +138,5 @@ int main(int argc,char** argv){
         capture({1.3,2.4,5.8},{0,rig.pose.neck.y*.54,0},.40f,"witness-standing.ppm",true,1.8f);
     }
     SDL_GL_DeleteContext(ctx);SDL_DestroyWindow(w);SDL_Quit();
-    std::cout<<"PASS: sculpted face bounds/normals, recessed eyes, contact rig, OpenGL portrait\n";
+    std::cout<<"PASS: sculpted face bounds/normals, deeper asymmetric eyes, skin veils, wet lids, contact rig, OpenGL portrait\n";
 }

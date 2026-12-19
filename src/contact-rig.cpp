@@ -167,9 +167,12 @@ void Rig::update(const Frame& next,bool low,bool climbing,bool falling,Vec climb
     idleClock+=dt;
     idleWeight=mix(idleWeight,(!climbing && !falling && length(velocity)<.24)?1.0:0.0,ease(4,dt));
     // Slow asymmetric breathing interrupted by a short, held muscle spasm.
-    // Keep this in the IK targets so planted fingers/feet don't slide.
-    const double breath=std::sin(idleClock*1.12+std::sin(idleClock*.24)*.9);
-    const double catchPose=std::pow(.5+.5*std::sin(idleClock*.81),26.0);
+    // Keep this in the IK targets so planted fingers/feet don't slide. In the
+    // watch posture nearly all of this stops; the skull and jaw carry the
+    // remaining small catches, so the body reads as uncomfortably held still.
+    const double quiet=1.-.88*std::clamp(stillness,0.,1.);
+    const double breath=quiet*std::sin(idleClock*1.12+std::sin(idleClock*.24)*.9);
+    const double catchPose=quiet*std::pow(.5+.5*std::sin(idleClock*.81),26.0);
     const double lean=idleWeight*(.025*std::sin(idleClock*.43)+.018*catchPose);
     const Vec stride=limited(frame.localVector(velocity)*0.145,0.88);
     Vec wall=unit(frame.localVector({climbDirection.x,0,climbDirection.z}));

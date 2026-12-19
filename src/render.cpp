@@ -529,14 +529,39 @@ void main() {
             faceNormal=materialNormal(surface,normalize(faceNormal),relief,strength*(surfaceQuality==3?1.45:1.));
         }
     }
-    else if(layer==38 || layer==39){
+    else if(layer==38){
         float patina=texture(northSkin,tex*0.38,lodBias).r;
-        if(layer==38)albedo=vec3(0.72,0.75,0.80)*mix(0.58,1.13,patina)*tint;
-        else {
-            float sinew=texture(northSkin,tex*vec2(0.053,0.31),lodBias).r;
-            // Witness skin is ashen and mottled, unlike North's metal.
-            albedo=vec3(.76,.75,.70)*mix(.43,1.24,patina*sinew)*skinTint;
-        }
+        albedo=vec3(0.72,0.75,0.80)*mix(0.58,1.13,patina)*tint;
+    }else if(layer==39){
+        // "god." skin: sallow, livid, dry parchment stretched too thinly over
+        // bone. Broad discoloration and sparse isoline cracks replace the old
+        // uniform sinew tint; there is no high-frequency gore noise.
+        vec3 p=vec3(tex.x*2.3,tex.y*1.5,tex.x*.37+tex.y*.53);
+        float patina=texture(northSkin,tex*0.38,lodBias).r;
+        float broad=texture(geology,p*.55).r;
+        float dermis=texture(geology,p*2.2+vec3(.17,.43,.29)).r;
+        float pores=texture(geology,p*12.0+vec3(.31,.11,.47)).r;
+        float grime=texture(geology,p*.9+vec3(.52,.18,.33)).r;
+        float livid=smoothstep(.60,.83,texture(geology,p*1.25+vec3(.71,.13,.41)).r);
+        float seam=abs(texture(geology,p*vec3(1.9,3.7,2.1)+vec3(.11,.37,.61)).r-.5);
+        float dry=smoothstep(.54,.74,texture(geology,p*.7+vec3(.23,.59,.17)).r);
+        float crack=dry*(1.-smoothstep(0.,.034,seam));
+        albedo=skinTint*(.78+.48*broad+.12*patina)*(.88+.25*dermis);
+        albedo=mix(albedo,albedo*vec3(.86,.68,.62),livid*.42);
+        albedo*=vec3(.80,.82,.74);
+        albedo*=.72+.36*grime;
+        albedo*=1.-.60*crack;
+        albedo*=.92+.15*pores;
+    }else if(layer==69){
+        // Wet tarsal margins, receded gums and other torn membranes.
+        vec3 p=vec3(tex.x*2.8,tex.y*1.3,tex.x*.37+tex.y*.29);
+        float flesh=texture(geology,p*1.8+vec3(.21,.47,.13)).r;
+        float vessel=abs(texture(geology,p*vec3(2.4,4.2,1.9)+vec3(.51,.11,.37)).r-.5);
+        float thread=(1.-smoothstep(0.,.038,vessel))*smoothstep(.42,.72,texture(geology,p*.9).r);
+        float wet=1.-smoothstep(.15,.90,tex.y);
+        albedo=skinTint*(.74+.46*flesh);
+        albedo=mix(albedo,albedo*vec3(.54,.30,.27),thread*.58);
+        albedo*=.72+.42*wet;
     }else if(layer==58 || layer==59 || layer==65 || layer==68){
         albedo=tint;
     }else if(layer>=53 && layer<=57){
@@ -580,15 +605,32 @@ void main() {
         float mottled=texture(geology,vec3(tex,tex.x*.31)*9.).r;
         albedo=tint*(.62+.51*mottled);
     }else if(layer==44){
+        // Black-brown burial cloth with dry weave, grime and a stained, frayed hem.
         vec3 uvw=vec3(tex*vec2(1.6,.85),.37);
         float worn=texture(geology,uvw*.53).r;
         float nap=texture(geology,uvw*vec3(2.7,.24,1)).r;
-        albedo=skinTint*(.58+.30*worn+.23*nap);
+        float grime=texture(geology,uvw*.31+vec3(.41,.27,.63)).r;
+        float fray=smoothstep(.72,1.0,tex.y)*smoothstep(.48,.78,texture(geology,uvw*vec3(1.2,4.6,1.4)).r);
+        float weave=sin(tex.x*310.+tex.y*27.)*sin(tex.y*260.);
+        weave*=1.-smoothstep(.04,.14,max(length(dFdx(tex)),length(dFdy(tex))));
+        albedo=skinTint*(.56+.30*worn+.22*nap+.07*weave);
+        albedo*=vec3(.94,.91,.85)*(.72+.42*grime);
+        albedo*=1.-.34*fray;
     }else if(layer==43){
-        // Smooth interpolation keeps the iris from becoming a polygon mosaic.
-        albedo=skinTint;
+        // Sick, uneven eyes. Vertex colour holds the mottled iris and clouded
+        // cornea; these samples add cataract bloom, dull veins and yellowed sclera.
+        float r=tex.y*3.14159265;
+        vec3 p=vec3(tex.x*4.3,r*1.9,tex.x*.61+tex.y*.37);
+        float cloud=texture(geology,p*2.6+vec3(.17,.29,.41)).r;
+        float front=1.-smoothstep(.42,.92,r);
+        float cataract=smoothstep(.50,.82,cloud)*front;
+        float vein=smoothstep(.66,.86,texture(geology,vec3(tex.x*3.1,r*5.7,tex.y*.7)+vec3(.53,.21,.11)).r);
+        albedo=skinTint*(.82+.26*cloud);
+        albedo=mix(albedo,vec3(.61,.64,.55),cataract*.34);
+        albedo=mix(albedo,albedo*vec3(.62,.30,.25),vein*.30*(1.-front*.6));
+        albedo=mix(albedo,albedo*vec3(1.04,.92,.74),smoothstep(.42,.85,r)*.35);
     }else if(layer==40 || layer==41){
-        // Independent bone material, sampled in head-local coordinates.
+        // Independent bone and enamel materials, sampled in mesh coordinates.
         // Mipmapped volume noise gives dry mineral grain instead of sinew.
         if(layer==40){
             vec3 p=vec3(tex,tex.x*.31-tex.y*.19);
@@ -597,8 +639,10 @@ void main() {
             float pores=texture(geology,p*5.8+vec3(.08,.63,.32)).r;
             float pit=1.0-smoothstep(.19,.44,pores);
             float dirt=smoothstep(.52,.80,weather)*.46;
+            float fissure=smoothstep(.79,.90,texture(geology,p*vec3(2.3,5.6,3.2)+vec3(.27,.51,.13)).r);
             vec3 bone=skinTint*(.57+.55*weather+.24*grain-.14*pit);
             albedo=mix(bone,bone*vec3(.54,.48,.40),dirt);
+            albedo=mix(albedo,bone*vec3(.38,.34,.28),fissure*.55);
             // Very shallow relief, using derivatives and existing mipmaps.
             // This modulates diffuse lighting, not vertex silhouette or gloss.
             vec3 normal=normalize(faceNormal);
@@ -618,7 +662,19 @@ void main() {
                 vec3 relief=normalize(normal-slope);
                 faceNormal=normalize(mix(normal,relief,.85*(1.0-smoothstep(.006,.025,uvStep))));
             }
-        }else albedo=tint*vec3(.95,.90,.83);
+        }else{
+            // Discoloured enamel: amber plaque near the root, grey dead patches
+            // and thin vertical fissures that follow each crown.
+            vec3 p=vec3(tex.x*2.4,tex.y,tex.x*.31+tex.y*.19);
+            float grain=texture(geology,p*3.1+vec3(.13,.31,.57)).r;
+            float plaque=smoothstep(.56,.84,texture(geology,vec3(tex.x*2.0,tex.y*.92,tex.x*.31+tex.y*.19)+vec3(.41,.17,.23)).r);
+            float fissure=abs(texture(geology,vec3(tex.x*3.6,tex.y*1.7,.37)+vec3(.19,.53,.11)).r-.5);
+            float crack=1.-smoothstep(0.,.030,fissure);
+            vec3 enamel=skinTint*(.72+.42*grain);
+            enamel=mix(enamel,enamel*vec3(.56,.45,.29),plaque*(.58+.30*(1.-tex.y)));
+            enamel*=1.-.52*crack*smoothstep(.2,.45,tex.y);
+            albedo=enamel;
+        }
     }else albedo=texture(materials,vec3(tex,float(layer)),lodBias).rgb*tint;
     if(terrainSurface && layer==9)albedo*=tint;
     if(cellGrid>0.0 && !terrainSurface) {
@@ -693,6 +749,41 @@ void main() {
             }
         }
         lit+=vec3(.80,.78,.66)*glint;
+    }
+    if(layer==39){
+        // Dry stretched skin: a faint, broad sheen on raised ridges only.
+        vec3 N=normalize(faceNormal),V=normalize(-surface),H=normalize(V+fieldSun);
+        float sheen=pow(max(0.,dot(N,H)),16.)*ambient*directLight;
+        lit+=vec3(.68,.66,.58)*sheen*.045;
+    }
+    if(layer==41){
+        // Enamel is the one hard, slightly wet surface in the mouth.
+        vec3 N=normalize(faceNormal),V=normalize(-surface),H=normalize(V+fieldSun);
+        float gloss=pow(max(0.,dot(N,H)),52.)*ambient*directLight;
+        lit+=vec3(.88,.84,.72)*gloss*.16;
+        for(int i=0;i<lightCount;i++){
+            vec3 delta=lamps[i].xyz-surface;float d2=dot(delta,delta);
+            if(d2<.0001 || d2>trailRadius*trailRadius)continue;
+            vec3 Hl=normalize(V+delta/sqrt(d2));
+            float spec=pow(max(dot(N,Hl),0.),36.);
+            float power=lamps[i].w<0.?-lamps[i].w*pow(max(0.,1.-d2/(trailRadius*trailRadius)),2.):max(0.,lamps[i].w)/(1.+d2*.4);
+            lit+=vec3(.86,.80,.66)*spec*power*.12;
+        }
+    }
+    if(layer==69){
+        // Wet lids and gum tissue: tight highlights from sun, lantern and torch.
+        vec3 N=normalize(faceNormal),V=normalize(-surface),H=normalize(V+fieldSun);
+        float wetness=.45+.55*(1.-smoothstep(.15,.90,tex.y));
+        float gloss=pow(max(0.,dot(N,H)),64.)*ambient*directLight;
+        lit+=vec3(.90,.84,.76)*gloss*.34*wetness;
+        for(int i=0;i<lightCount;i++){
+            vec3 delta=lamps[i].xyz-surface;float d2=dot(delta,delta);
+            if(d2<.0001 || d2>trailRadius*trailRadius)continue;
+            vec3 Hl=normalize(V+delta/sqrt(d2));
+            float spec=pow(max(dot(N,Hl),0.),58.);
+            float power=lamps[i].w<0.?-lamps[i].w*pow(max(0.,1.-d2/(trailRadius*trailRadius)),2.):max(0.,lamps[i].w)/(1.+d2*.4);
+            lit+=vec3(.94,.82,.70)*spec*power*.22*wetness;
+        }
     }
     if(layer==53 || layer==54 || layer==56 || layer==59){
         vec3 N=normalize(faceNormal),V=normalize(-surface),H=normalize(V+fieldSun);

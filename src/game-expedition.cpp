@@ -2,16 +2,12 @@
 #include "witness-eye-light.hpp"
 #include "deer-art.hpp"
 #include "atmosphere.hpp"
+#include "god-horror.hpp"
 #include "natural-world.hpp"
 #include "rifle-art.hpp"
 
 namespace {
 constexpr double Reach=25;
-Vec cranialCant(Vec p){
-    constexpr double angle=.095;
-    const double c=std::cos(angle),s=std::sin(angle);
-    return {c*p.x-s*p.y,s*p.x+c*p.y,p.z};
-}
 }
 
 void Game::moveInput(double dt,Vec wish){
@@ -208,7 +204,7 @@ void Game::makeExpeditionModels(){
     northScreen.upload(terminal);
     witnessHead(witnessFace.geometry,&witnessJaw.geometry);
     for(auto* part:{&witnessFace,&witnessJaw})for(auto& v:part->geometry.points){
-        const auto p=cranialCant({v.x,v.y,v.z}),n=cranialCant({v.nx,v.ny,v.nz});
+        const auto p=godhorror::cranialCant({v.x,v.y,v.z}),n=godhorror::cranialCant({v.nx,v.ny,v.nz});
         v.x=p.x;v.y=p.y;v.nx=n.x;v.ny=n.y;
     }
     cleanWitnessFace=witnessFace.geometry;cleanWitnessJaw=witnessJaw.geometry;
@@ -932,6 +928,10 @@ void Game::updateWitnessRig(double dt){
         const Vec raised=pick+(nearMouth-pick)*dread::lift(p);
         witness.rig.feedingTarget=raised+(rest-raised)*dread::lowerHand(p);
     }
+    // When it has stopped to watch, suppress almost all idle sway and breath.
+    // The head and jaw still move in short catches, so the stillness reads as
+    // held attention instead of a frozen model.
+    witness.rig.stillness=godhorror::stillness(witness.observed,witness.pace);
     witness.rig.update(frame,witness.crouched,witness.climbing,witness.falling && !witness.climbing,
         witness.climbDirection,headroom,dt,scene);
     witness.groundedPose=std::any_of(witness.rig.limbs.begin(),witness.rig.limbs.end(),
@@ -981,14 +981,16 @@ void Game::refreshWitnessMesh(double dt){
     const Vec ray=target-skull;
     const double bearing=std::atan2(ray.x,ray.z);
     const double elevation=std::atan2(ray.y,std::hypot(ray.x,ray.z));
-    const double yawGoal=witness.heading+std::clamp(std::remainder(bearing-witness.heading,2*Pi),-1.22,1.22);
-    // Asymmetric, infrequent head catches. The eye target is unchanged and
-    // remains aimed at the last visible player position.
-    const double catchMotion=std::pow(.5+.5*std::sin(witness.dreadPhase*1.17),18.0);
-    // A slow downward chin tuck, with abrupt but limited catches; the eyes
-    // keep their target rather than being dragged by the heavier skull.
-    const double still=std::clamp(1.0-witness.pace,0.0,1.0);
-    const double nod=modernWorld?still*(-.085+.045*std::sin(witness.dreadPhase*.39)+.19*catchMotion):0.0;
+    // The eyes fix on the player while the heavier skull is pulled into place
+    // a beat later. A short lock pulse and three uneven catches per clock keep
+    // the stare from becoming a smooth, mechanical turn.
+    const double lock=modernWorld && witness.observed?godhorror::lockPulse(witness.stareTime):0.0;
+    const double snap=modernWorld?godhorror::catchPulse(witness.dreadPhase):0.0;
+    const double gazeCatch=modernWorld?godhorror::gazeCatch(witness.dreadPhase,witness.observed):0.0;
+    const double yawGoal=witness.heading+std::clamp(std::remainder(bearing-witness.heading,2*Pi)+
+        gazeCatch+.028*lock,-1.22,1.22);
+    const double nod=modernWorld?godhorror::headNod(witness.dreadPhase,witness.observed,witness.pace)+
+        godhorror::headTilt(witness.dreadPhase,witness.observed,witness.pace)-.020*lock:0.0;
     const double pitchGoal=std::clamp(elevation+nod+witness.rage*(.17*std::sin(witness.dreadPhase*5.3)+.10*std::sin(witness.dreadPhase*11.7))+(feed && !glance?.16*dread::lift(bite)-.18*std::pow(std::max(0.,std::sin((bite-.57)*Pi*12)),3)*dread::lift(bite)*(1-dread::lowerHand(bite)):0.),-.64,.48);
     if(!witness.gazeReady){
         witness.gazeYaw=yawGoal;witness.gazePitch=pitchGoal;
@@ -998,8 +1000,9 @@ void Game::refreshWitnessMesh(double dt){
         const double delta=std::remainder(goal-angle,2*Pi)*(1-std::exp(-dt*rate));
         return angle+std::clamp(delta,-maxSpeed*dt,maxSpeed*dt);
     };
-    witness.gazeYaw=follow(witness.gazeYaw,yawGoal+witness.rage*.14*std::sin(witness.dreadPhase*7.1),(witness.observed?2.7:4.5)+5*witness.rage,2.4+3*witness.rage);
-    witness.gazePitch=follow(witness.gazePitch,pitchGoal,3.2+5*witness.rage,1.75+3*witness.rage);
+    const double urgency=(modernWorld?20.*snap+11.*lock:0.);
+    witness.gazeYaw=follow(witness.gazeYaw,yawGoal+witness.rage*.14*std::sin(witness.dreadPhase*7.1),(witness.observed?2.7:4.5)+5*witness.rage+urgency,2.4+3*witness.rage+9.*snap+5.*lock);
+    witness.gazePitch=follow(witness.gazePitch,pitchGoal,3.2+5*witness.rage+urgency*.8,1.75+3*witness.rage+8.*snap+4.*lock);
     const double eyeGoal=witness.gazeYaw+std::clamp(std::remainder(bearing-witness.gazeYaw,2*Pi),-0.44,0.44);
     witness.eyeYaw=follow(witness.eyeYaw,eyeGoal,23.0,8.0);
     witness.eyePitch=follow(witness.eyePitch,witness.gazePitch+std::clamp(elevation-witness.gazePitch,-0.31,0.31),20.0,6.0);
@@ -1037,12 +1040,19 @@ void Game::refreshWitnessStains(){
 std::array<Game::WitnessPart,5> Game::witnessPose() const{
     const auto skull=witness.feet+rotatePart(witness.rig.pose.neck,witness.heading)*witness.scale;
     const auto socket=[&](int side){
-        return skull+rotatePart(cranialCant(witnessSocket(side)),witness.gazeYaw,witness.gazePitch)*witness.scale;
+        return skull+rotatePart(godhorror::cranialCant(witnessSocket(side)),witness.gazeYaw,witness.gazePitch)*witness.scale;
     };
-    const double jawPitch=witness.gazePitch+(witness.horror.mode==dread::Mode::Feed?dread::jawAngle(witness.horror.age):(-.12*witness.rage*std::pow(.5+.5*std::sin(witness.dreadPhase*8),6)));
-    const Vec hinge=cranialCant({0,-.039,-.070});
+    // The jaw hangs slack and slightly off-centre at rest. When the creature
+    // watches, a shallow ragged breath and short clenches move it without
+    // turning the mouth into a mechanical hinge.
+    const double jawPitch=witness.gazePitch+(witness.horror.mode==dread::Mode::Feed?
+        dread::jawAngle(witness.horror.age):
+        (-godhorror::RestGape-godhorror::jawGape(witness.dreadPhase,witness.observed,witness.pace)-
+         .12*witness.rage*std::pow(.5+.5*std::sin(witness.dreadPhase*8),6)));
+    const Vec hinge=godhorror::jawHinge();
+    const Vec jawShift=rotatePart(Vec{godhorror::RestShift,0,0},witness.gazeYaw);
     const Vec jawOrigin=skull+(rotatePart(hinge,witness.gazeYaw,witness.gazePitch)-
-        rotatePart(hinge,witness.gazeYaw,jawPitch))*witness.scale;
+        rotatePart(hinge,witness.gazeYaw,jawPitch)+jawShift)*witness.scale;
     return {{{&witnessBody,witness.feet,witness.heading,0},
              {&witnessFace,skull,witness.gazeYaw,witness.gazePitch},
              {&witnessJaw,jawOrigin,witness.gazeYaw,jawPitch},
@@ -1567,7 +1577,7 @@ bool Game::horrorPlan(double dt,bool watched,bool hasLine,Vec eye,Vec head,
             auto& drop=h.droppings[i];
             if(drop.ready || h.age<dread::releaseTime(i))continue;
             const Vec skull=witness.feet+rotatePart(witness.rig.pose.neck,witness.heading)*scale;
-            drop.from=skull+rotatePart(cranialCant({0,-.22,.20}),witness.gazeYaw,witness.gazePitch)*scale;
+            drop.from=skull+rotatePart(godhorror::cranialCant({0,-.22,.20}),witness.gazeYaw,witness.gazePitch)*scale;
             const double a=h.prey.yaw+i*2.39996323;
             Vec landing=drop.from+Vec{.16*std::sin(a)*scale,0,.16*std::cos(a)*scale};
             if(auto hit=witnessRay(landing,{0,-1,0},5*scale)){
@@ -1676,7 +1686,7 @@ void Game::drawHorror(const View& view){
     }
     const int done=dread::eaten(h.age);
     const Vec mouth=witness.rig.frame.point(witness.rig.pose.neck)+
-        rotatePart(cranialCant({0,-.22,.20}),witness.gazeYaw,witness.gazePitch)*witness.scale;
+        rotatePart(godhorror::cranialCant({0,-.22,.20}),witness.gazeYaw,witness.gazePitch)*witness.scale;
     // Each completed bite sheds a short ballistic spray and leaves a small
     // compressed remnant on supported terrain below the mouth.
     for(int i=0;i<=std::min(done,dread::Pieces-1);++i){

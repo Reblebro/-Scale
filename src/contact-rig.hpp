@@ -63,6 +63,8 @@ struct Rig {
     Frame frame{};
     std::array<Limb,4> limbs{}; // left/right foot followed by left/right hand
     double crouch{}, climb{}, roll{}, idleClock{}, idleWeight{};
+    // 0 = normal idle drift, 1 = held, too-still watch posture.
+    double stillness{};
     Vec compensation{}, velocity{}, peekOffset{}; // world-space direction, in body units
     Vec peekBlend{};
     bool feeding{};
