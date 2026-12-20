@@ -3488,9 +3488,22 @@ void Game::drawHud(){
             }
             if(d!=devices.end() && d->second.id==SolarPanel)hit+=night?"  Offline":"  Charging";
         }
-        else if(target){
-            hit=materialName(target->id);
-            if(level<0 && precision>0)hit+="  "+meters(1.0/subdivisions(precision));
+        else{
+            // Interaction prompts replace the terrain caption instead of
+            // drawing a second label on top of it at the reticle.
+            const auto interactButton=[&](){
+                return gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):keyName(platform::E);
+            };
+            if(aimsAtSmallRoad())hit=interactButton()+"  Copy brass rubbing";
+            else if(aimsAtEchoRecorder())hit=interactButton()+"  Recover tide recorder";
+            else if(const auto station=aimedSignalStation()){
+                const bool operating=threads::signalStation(worldThreads)==station;
+                hit=interactButton()+std::string(operating?
+                    (*station==threads::Place::Ridge?"  Restore relay":"  Tune receiver"):"  Inspect signal");
+            }else if(target){
+                hit=materialName(target->id);
+                if(level<0 && precision>0)hit+="  "+meters(1.0/subdivisions(precision));
+            }
         }
         if(!hit.empty()){
             const float tw=renderer.textWidth(hit,0.83f*s);
@@ -3567,26 +3580,6 @@ void Game::drawHud(){
         if(presence<reach)renderer.text(m,59*s,god::OfficialName,amber,0.65f*s);
     }
     if(surveyReady && level<0 && wantsCapture()){
-        if(!deviceTarget && !gateTarget)
-            if(const auto station=aimedSignalStation()){
-                const bool operating=threads::signalStation(worldThreads)==station;
-                const std::string tip=(gamepadConnected?"B / Circle":keyName(platform::E))+
-                    std::string(operating?(*station==threads::Place::Ridge?"  Restore relay":"  Tune receiver"):"  Inspect signal");
-                renderer.text((fieldWidth-renderer.textWidth(tip,.75f*s))*.5f,
-                    fieldHeight*.5f+27*s,tip,creamInk,.75f*s);
-            }
-        if(aimsAtEchoRecorder()){
-            const auto button=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):keyName(platform::E);
-            const std::string tip=button+"  Recover tide recorder";
-            renderer.text((fieldWidth-renderer.textWidth(tip,.75f*s))*.5f,
-                fieldHeight*.5f+27*s,tip,creamInk,.75f*s);
-        }
-        if(!deviceTarget&&!gateTarget&&aimsAtSmallRoad()){
-            const auto button=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):keyName(platform::E);
-            const std::string tip=button+"  Copy brass rubbing";
-            renderer.text((fieldWidth-renderer.textWidth(tip,.75f*s))*.5f,
-                fieldHeight*.5f+27*s,tip,creamInk,.75f*s);
-        }
         const auto guide=routeBearing(worldThreads.tracking);
         if(!guide.empty()){
             const float x=fieldWidth-m-std::min(fieldWidth*.37f,315*s);
