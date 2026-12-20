@@ -51,3 +51,17 @@ SDL_VIDEODRIVER=offscreen ./scale-frontier --software --world /path/to/verified/
 Use the official baseline's verified terrain files for native tests.
 Physical controllers, Windows packaging, installed update compatibility
 of this branch, and a human tester's playthrough are separate gates.
+
+### Coastal current
+
+The campaign's actual water now carries an idle swimmer and a piloted scout.
+Both read the same smooth seed-dependent horizontal flow in world units. Deep
+water has weaker flow; the drift is limited at tiny body scales. Swimming or
+piloting can overcome the current. Terrain still owns collision and wet/dry
+transitions, idle drift cannot climb a bank, and a parked scout never wanders.
+The HUD shows the ambient direction and speed while swimming or piloting.
+
+This is a bounded campaign current, not moving wave collision, a current
+simulation driven by global weather, or the Leviathan fluid solver. No save
+fields or updater feeds change. Use `--campaign-sub-play-test` for the seeded
+native drift, pilot, egress and reload test in addition to the commands above.

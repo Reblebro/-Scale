@@ -1,5 +1,5 @@
 #pragma once
-#include "math.hpp"
+#include "campaign-current.hpp"
 
 // Kinematic campaign movement, not the Leviathan tank's fluid solver.
 // The campaign owns terrain queries and collision; this owns only transient input response.
@@ -10,9 +10,9 @@ struct State {
     void reset(){*this={};}
 };
 
-template<class Wet,class Sweep>
+template<class Wet,class Sweep,class Flow=campaign_water::Still>
 bool advance(State& state,Vec& feet,double size,double height,double dt,Vec wish,
-             double rise,bool brisk,double stepHeight,const Wet& wet,const Sweep& sweep){
+             double rise,bool brisk,double stepHeight,const Wet& wet,const Sweep& sweep,const Flow& flow={}){
     const auto wetted=[&](Vec at,double fraction){return wet(at+Vec{0,size*height*fraction,0});};
     constexpr double enter=.68,remain=.43;
     if(!wetted(feet,state.active?remain:enter)){state.reset();return false;}
@@ -20,7 +20,11 @@ bool advance(State& state,Vec& feet,double size,double height,double dt,Vec wish
     wish.y=0;
     const double magnitude=length(wish);
     if(magnitude>1.)wish=wish/magnitude;
-    const Vec target=wish*(brisk?3.4:2.35)+Vec{0,std::clamp(rise,-1.,1.)*1.75,0};
+    // Keep world-current motion roughly size independent at swimming sizes,
+    // but cap body-relative drift for the tiny scale tiers and their colliders.
+    const Vec drift=campaign_water::bounded(flow(feet+Vec{0,size*height*remain,0}));
+    const Vec target=wish*(brisk?3.4:2.35)+Vec{0,std::clamp(rise,-1.,1.)*1.75,0}+
+        drift/std::max(size,.36);
     constexpr double response=7.;
     const double blend=-std::expm1(-response*dt);
     Vec delta=(target*dt+(state.velocity-target)*(blend/response))*size;
@@ -32,7 +36,7 @@ bool advance(State& state,Vec& feet,double size,double height,double dt,Vec wish
         double actual=sweep(feet,size,axis,wanted);
         // Climb out of a low bank only when moving onto real ground. Don't
         // turn a wall or underwater obstruction into an automatic swim step.
-        if(std::abs(wanted-actual)>epsilon && rise>=0){
+        if(std::abs(wanted-actual)>epsilon && rise>=0 && wish[axis]*wanted>epsilon){
             Vec upper=feet;
             const double up=sweep(upper,size,1,stepHeight);
             if(up>epsilon){

@@ -477,10 +477,11 @@ void Game::buildScoutMeshes(){
 void Game::movement(double dt,const Motion& controls) {
     scoutSub.searchCooldown=std::max(0.,scoutSub.searchCooldown-dt);
     checkRestoredScout();
+    const auto flow=[&](Vec p){return modernWorld&&world.seed?campaign_water::current(p,*world.seed):Vec{};};
     if(scoutSub.piloting){
         campaign_sub::advance(scoutSub,dt,controls.ahead,controls.across,
             controls.rise-(controls.crouch?1.:0.),yaw,
-            [&](Vec p){return world.waterAt(p);},[&](Box b){return scoutClear(b);});
+            [&](Vec p){return world.waterAt(p);},[&](Box b){return scoutClear(b);},flow);
         feet=*scoutSub.position;
         return;
     }
@@ -506,7 +507,7 @@ void Game::movement(double dt,const Motion& controls) {
     };
     if(!flying && campaign_swim::advance(swimming,feet,scale,hullHeight(),dt,wish,
         controls.rise-(controls.crouch?1.:0.),controls.brisk,stepHeight,
-        [&](Vec p){return world.waterAt(p);},sweep)){
+        [&](Vec p){return world.waterAt(p);},sweep,flow)){
         grounded=false;previousJump=controls.jump;vertical.reset();
         smoothInput={};footstepGait.reset();
         if(modernWorld && zoom==0 && !scoutSub.position && scoutSub.searchCooldown<=0){
@@ -3168,6 +3169,14 @@ void Game::drawHud(){
             renderer.text(px,py+47*s,"Scout sub "+meters(length(feet-*scoutSub.position))+"  |  "+hatch+" board",mint,0.74f*s);
         }
     }
+    if(modernWorld && world.seed && level<0 && wantsCapture() && !flying &&
+       (scoutSub.piloting || swimming.active)){
+        const auto p=scoutSub.piloting && scoutSub.position?*scoutSub.position:feet+Vec{0,hullHeight()*body()*.43,0};
+        const Vec flow=campaign_water::current(p,*world.seed);
+        if(length(flow)>.09)
+            renderer.text(px,py+(scoutSub.piloting?47.f:67.f)*s,
+                "Current "+bearing(std::atan2(flow.x,-flow.z))+"  "+number(length(flow),1)+" m/s",soft,.70f*s);
+    }
     if(modernWorld && level>=0 && level!=expedition::Village && fauna[family][level]){
         const auto& encounter=*fauna[family][level];
         const auto& w=encounter.wave;
@@ -4801,6 +4810,11 @@ void Game::verifyCampaignScout(){
     check(scoutHull.vertices>0,"scout hull did not upload");
     controllerInteractOrAscend();
     check(scoutSub.piloting && !swimming.active,"controller interact did not board from campaign swimming");
+    const auto helmStart=*scoutSub.position;
+    for(int i=0;i<60;++i)movement(1./60.,{});
+    check(length(*scoutSub.position-helmStart)>.008 &&
+          std::abs(scoutSub.position->y-helmStart.y)<1e-8 &&
+          length(scoutSub.velocity)<.72,"idle helm did not drift at safe egress speed");
     Motion pilot;pilot.ahead=-.42;pilot.rise=-.4;
     for(int i=0;i<100;++i)movement(1./60.,pilot);
     check(length(*scoutSub.position-dock)>.35 && world.waterAt(*scoutSub.position) &&

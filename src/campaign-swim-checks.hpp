@@ -42,6 +42,35 @@ inline void campaignSwimChecks(){
     for(int i=0;i<120;++i)move(swimmer,p,{.5,0,.2},-.1,1./120.);
     for(int i=0;i<30;++i)move(b,q,{.5,0,.2},-.1,1./30.);
     check(length(p-q)<1e-9,"Unobstructed stroke integration must agree at 30 and 120 Hz.");
+    // A uniform current uses the same exact velocity response as strokes.
+    const auto east=[](Vec){return Vec{.45,0,0};};
+    const auto drift=[&](State& s,Vec& at,double dt,double size,Vec wish={}){
+        return campaign_swim::advance(s,at,size,PlayerHeight,dt,wish,0.,false,size,
+            wet,[&](Vec pos,double body,int axis,double d){return coast.sweep(pos,body,axis,d);},east);
+    };
+    State slow,fast; Vec slowP{.5,3.1,.5},fastP=slowP;
+    for(int i=0;i<30;++i) check(drift(slow,slowP,1./30.,1.),"current left swimmable water");
+    for(int i=0;i<120;++i) check(drift(fast,fastP,1./120.,1.),"current left swimmable water");
+    check(slowP.x>.85 && length(slowP-fastP)<1e-9,"passive drift must agree at 30 and 120 Hz");
+    for(int i=0;i<720;++i)drift(fast,fastP,1./120.,1.);
+    check(fast.active && fastP.y==3.1 && !coast.overlaps(fastP,1.),
+        "idle current must not climb the bank or pierce solids");
+    for(int i=0;i<120;++i)drift(fast,fastP,1./120.,1.,{-1,0,0});
+    check(fastP.x<2.4,"the player must be able to swim against the current");
+    State tiny; Vec micro{.5,3.1,.5};
+    for(int i=0;i<120;++i)drift(tiny,micro,1./120.,.015625);
+    check(micro.x>.5 && micro.x<.55,"microscopic drift must stay bounded in body lengths");
+    check(!drift(fast,land,1./120.,1.)&&land==Vec{5.5,5.01,.5},"current applied to dry feet");
+    for(int x=-2048;x<=2048;x+=97)for(int z=-2048;z<=2048;z+=131){
+        const Vec at{double(x),24,double(z)};
+        const auto a=campaign_water::current(at,62108432),b=campaign_water::current(at+Vec{.001,0,0},62108432);
+        check(a.y==0 && length(a)<=campaign_water::MaxSpeed+1e-12 && length(a-b)<.001 &&
+            length(campaign_water::current({at.x,10,at.z},62108432))<=length(a)+1e-12,
+            "current must be bounded, horizontally continuous and weaker at depth");
+    }
+    const auto validFlow=campaign_water::current({47,24,73},62108432);
+    check(validFlow!=campaign_water::current({47,24,73},62108433),"different seeds should vary the flow field");
+    check(campaign_water::bounded({INFINITY,0,0})==Vec{},"invalid flow must not propagate");
     check(coast.edits().empty() && originalRevision==coast.revision(),"Swimming and water probes must not edit terrain.");
     World refined([](Cell){return int(Air);});
     refined.restoreEdit({1,Cell{1,5,1},Water});
