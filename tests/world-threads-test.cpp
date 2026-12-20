@@ -1,0 +1,73 @@
+#include "../src/world-threads.hpp"
+#include <cassert>
+#include <sstream>
+#include <iostream>
+
+int main(){
+    const std::uint64_t seed=62108432;
+    const auto sites=threads::layout(seed);
+    assert(sites.coast);
+    const auto same=threads::layout(seed);
+    assert(sites.at(threads::Place::Sounding).x==same.at(threads::Place::Sounding).x);
+    const auto other=threads::layout(seed+1);
+    assert(sites.at(threads::Place::Ridge).x!=other.at(threads::Place::Ridge).x ||
+        sites.at(threads::Place::Ridge).z!=other.at(threads::Place::Ridge).z);
+    int coastCount=0;
+    for(std::uint64_t i=0;i<36;++i){
+        const auto s=threads::layout(seed+i);
+        if(!s.coast)continue;
+        ++coastCount;
+        const auto wet=s.at(threads::Place::Sounding),dry=s.at(threads::Place::Shore);
+        assert(natural::surfaceHeight(wet.x,wet.z,seed+i)<wet.y);
+        assert(dry.y>24.5 && std::hypot(wet.x-dry.x,wet.z-dry.z)<145.);
+    }
+    assert(coastCount>=32);
+    lifebloom::Progression wallet;
+    threads::Progress p;
+    const auto contact=[&](threads::Place place,double size,bool diving){
+        return threads::Contact{sites.at(place),size,true,!diving,diving,false};
+    };
+    const auto visit=[&](threads::Place place,double size=1.,bool diving=false){
+        return threads::observe(p,sites,contact(place,size,diving),wallet);
+    };
+    auto air=contact(threads::Place::Ridge,1.,false);
+    air.flying=true;
+    assert(threads::observe(p,sites,air,wallet).moved==0);
+    air.flying=false;air.surface=false;
+    assert(threads::observe(p,sites,air,wallet).moved==0);
+    // Side stories can be finished first, without ever pinning a quest.
+    assert(visit(threads::Place::Glade).moved==4);
+    assert(visit(threads::Place::Notch).moved==0);
+    assert(visit(threads::Place::Notch,.25).moved==4);
+    assert(visit(threads::Place::Glade).paid==4);
+    assert(visit(threads::Place::Glade).paid==0);
+    assert(p.stage[0]==0 && p.stage[2]==3 && wallet.balance()==18);
+    assert(visit(threads::Place::Sounding).moved==0);
+    assert(visit(threads::Place::Sounding,1.,true).moved==2);
+    assert(visit(threads::Place::Shore).moved==2);
+    assert(visit(threads::Place::Camp).paid==2);
+    assert(p.stage[0]==0 && wallet.balance()==36);
+    assert(visit(threads::Place::Ridge).moved==1);
+    assert(visit(threads::Place::Shore).moved==1);
+    assert(visit(threads::Place::Camp).paid==1);
+    assert(wallet.balance()==54);
+    p.tracking=1;
+    std::ostringstream state;threads::write(state,p);
+    std::istringstream in(state.str().substr(std::string_view("world_threads ").size()));
+    threads::Progress copy;
+    assert(threads::read(in,copy) && p.stage==copy.stage && p.paid==copy.paid && p.tracking==copy.tracking);
+    std::istringstream bad("1 1 7 0 1 3");assert(!threads::read(bad,copy) && copy.stage==p.stage);
+    std::istringstream future("2 -1 0 0 0 0");assert(!threads::read(future,copy));
+    std::istringstream extra("1 -1 0 0 0 0 x");assert(!threads::read(extra,copy));
+    // Full wallets leave the payout pending rather than losing or duplicating it.
+    threads::Progress cap; cap.stage[0]=2;
+    lifebloom::Progression full;
+    assert(full.earn(lifebloom::Progression::MaxCredits));
+    auto end=threads::observe(cap,sites,contact(threads::Place::Camp,1.,false),full);
+    assert(end.moved==1 && end.paid==0 && !cap.claimed(0));
+    assert(full.spend(18));
+    assert(threads::observe(cap,sites,contact(threads::Place::Camp,1.,false),full).paid==1);
+    assert(full.balance()==lifebloom::Progression::MaxCredits);
+    assert(threads::observe(cap,sites,contact(threads::Place::Camp,1.,false),full).paid==0);
+    std::cout<<"PASS 36 seeded coast searches, optional route order, wet/ground/scale conditions, save and exact wallet receipts\n";
+}

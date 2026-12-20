@@ -446,7 +446,7 @@ int main(int argc,char* argv[]) {
         std::filesystem::path smoke;
         int renderPercent=100,benchmarkPreset=-1;bool explicitRenderScale=false;
         bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
-        bool generatedHorrorTest=false,windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
+        bool worldThreadTest=false,generatedHorrorTest=false,windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
         for(int i=1;i<argc;i++) {
             std::string_view arg=argv[i];
             if(arg=="--windowed")windowed=true;
@@ -489,6 +489,7 @@ int main(int argc,char* argv[]) {
             else if(arg=="--save" && i+1<argc){save=argv[++i];explicitSave=true;}
             else if(arg=="--smoke" && i+1<argc)smoke=argv[++i];
             else if(arg=="--preview-menu" && i+1<argc){smoke=argv[++i];menuPreview=true;}
+            else if(arg=="--verify-world-threads" && i+1<argc){smoke=argv[++i];modernPreview=worldThreadTest=true;}
             else if(arg=="--verify-horror-generated")generatedHorrorTest=true;
             else if(arg=="--verify-horror" && i+1<argc){smoke=argv[++i];modernPreview=horrorVerify=true;}
             else if(arg=="--preview-realms" && i+1<argc){smoke=argv[++i];modernPreview=realmPreview=true;}
@@ -611,6 +612,7 @@ int main(int argc,char* argv[]) {
                 patrol.verifyGoblinPatrol();return 0;
             }
             Game game(renderer,data,startup&&!noSave?save:std::filesystem::path{},startup&&!noSave,modernPreview || benchmark || scoutPlayTest || witnessRecoilTest || generatedHorrorTest);
+            if(worldThreadTest){game.verifyWorldThreads(data,smoke);return 0;}
             if(scoutPlayTest){game.verifyCampaignScout();return 0;}
             if(generatedHorrorTest){game.verifyHorrorGenerated();return 0;}
             if(witnessRecoilTest){game.verifyWitnessRecoil();return 0;}

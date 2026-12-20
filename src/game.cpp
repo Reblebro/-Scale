@@ -264,6 +264,10 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
         innerZoom=innerGoal=std::clamp(std::round(innerZoom),0.0,6.0);
         precision=surfaceTier();
     }
+    if(modernWorld && world.seed){
+        worldThreadSites=threads::layout(*world.seed);
+        surveyReady=true;
+    }
     world.stream(floorCell(feet),2);
     recoverPosition();
     makeRig();
@@ -1419,11 +1423,27 @@ void Game::key(int key) {
         if(key==M)generator.field=generator.field==0.08?0.32:generator.field==0.32?0:0.08;
         return;
     }
-    if(map){if(key==M)map=false;return;}
+    if(map){
+        if(key==M){map=false;return;}
+        if(surveyReady && (key==Left || key==Right || key==Tab))journalPage=!journalPage;
+        else if(journalPage){
+            if(key==Up)journalRow=std::max(0,journalRow-1);
+            if(key==Down)journalRow=std::min(threads::Count-1,journalRow+1);
+            if(key==Enter || key==Space){
+                if(worldThreads.tracking==journalRow)worldThreads.tracking=-1;
+                else if(worldThreads.stage[journalRow]<threads::stories[journalRow].count &&
+                        (journalRow!=1 || worldThreadSites.coast)){
+                    worldThreads.tracking=journalRow;
+                    map=false;
+                }
+            }
+        }
+        return;
+    }
     if(scoutSub.piloting){
         if(key==E)scoutInteract();
         else if(key==F)flashlight=!flashlight;
-        else if(key==M)map=true;
+        else if(key==M)openSurvey();
         return;
     }
     if(key==T){openCommandWheel();return;}
@@ -1504,7 +1524,7 @@ void Game::key(int key) {
         else if(deviceTarget)toggleSwitch();
         else if(atGenerator())electrical=true;
     }
-    if(key==M && level<0)map=true;
+    if(key==M && level<0)openSurvey();
     if(key==P)setDaytime(night);
 }
 bool Game::interact(bool directKey){
@@ -1666,6 +1686,7 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
            fireCooldown<=0 && rifleLoaded>0 && rifleReloadRemaining<=0 &&
            bag[PulseRounds]>=FullBlock)fire();
         updateExpedition(dt);
+        if(wantsCapture())updateWorldThreads(dt);
         updateMicroDistrict();
         updateGoblin(dt);
         updateNorth(dt);
@@ -2485,6 +2506,12 @@ void Game::drawField(){
     view.torchRange=flashlight?float(25*body()):0;
     flashLight(lamps);
     view.effectTime=playTime;
+    view.submerged=world.waterAt(eye);
+    if(view.submerged){
+        view.skyMode=0;
+        const float light=.30f+.70f*(view.dayCycle?view.daylight:night?0.f:1.f);
+        view.sky={.015f*light,.117f*light,.157f*light};
+    }
     for(const auto& gate:gates)if(gate && length(*gate-eye)<45)view.gateLights[view.gateLightCount++]=*gate+Vec{0,1,0};
     renderer.start(view,fieldWidth,fieldHeight,lamps);
     std::array<Cut,FineDepth> cuts{};
@@ -2836,7 +2863,88 @@ void Game::drawMaterials(float s){
                   "L STICK / D-PAD Move    A / ENTER Select    B / ESC Back",
                   menuMuted,.70f*s);
 }
+void Game::openSurvey(){
+    map=true;
+    journalPage=false;
+    if(worldThreads.tracking>=0)journalRow=worldThreads.tracking;
+}
+
+std::string Game::waypointName(threads::Place site) const{
+    if(site==threads::Place::Shore && !worldThreadSites.coast)return "Inland Signal Post";
+    return std::string(threads::placeNames[std::size_t(site)]);
+}
+
+std::string Game::routeBearing(int id) const{
+    if(!surveyReady || id<0 || id>=threads::Count ||
+       worldThreads.stage[id]>=threads::stories[id].count ||
+       (id==1 && !worldThreadSites.coast))return {};
+    const auto& leg=threads::stories[id].legs[worldThreads.stage[id]];
+    const Vec d=worldThreadSites.at(leg.place)-feet;
+    const double range=std::hypot(d.x,d.z);
+    return waypointName(leg.place)+" / "+meters(range)+" "+bearing(std::atan2(d.x,-d.z));
+}
+
+void Game::updateWorldThreads(double dt){
+    if(!surveyReady || level>=0 || scoutSub.piloting)return;
+    surveyPoll-=std::max(0.,dt);
+    if(surveyPoll>0)return;
+    surveyPoll=.12;
+    const bool diving=swimming.active && world.waterAt(camera());
+    const threads::Contact check{feet,body(),true,grounded&&!swimming.active,diving,flying};
+    const auto advance=threads::observe(worldThreads,worldThreadSites,check,progression);
+    if(!(advance.moved|advance.paid))return;
+    int id=worldThreads.tracking;
+    if(id<0 || !((advance.moved|advance.paid)&(1u<<unsigned(id)))){
+        id=0;while(id<threads::Count && !((advance.moved|advance.paid)&(1u<<unsigned(id))))++id;
+    }
+    if(id==threads::Count)return;
+    const auto& story=threads::stories[id];
+    if(advance.paid&(1u<<unsigned(id))){
+        message(std::string(story.name)+" complete / +"+std::to_string(story.reward)+" Lifebloom");
+        if(worldThreads.tracking==id)worldThreads.tracking=-1;
+    }else if(worldThreads.stage[id]>=story.count){
+        message(std::string(story.name)+" complete / Reward waits for wallet space");
+    }else message(std::string(story.name)+" / Survey logged");
+}
+
+void Game::drawJournal(float s){
+    const float w=std::min(fieldWidth-22*s,610*s),h=367*s,x=(fieldWidth-w)*.5f,y=(fieldHeight-h)*.5f;
+    menuFrame(renderer,x,y,w,h,s,"Field Journal");
+    renderer.text(x+18*s,y+47*s,"FOLLOW ANY THREAD. LEAVE AND RETURN WHEN YOU LIKE.",menuMuted,.68f*s);
+    for(int i=0;i<threads::Count;++i){
+        const auto& story=threads::stories[i];
+        const auto state=worldThreads.stage[i];
+        const float yy=y+(76.f+48.f*i)*s;
+        const bool ready=i!=1||worldThreadSites.coast;
+        const bool pin=worldThreads.tracking==i && state<story.count;
+        renderer.rect(x+16*s,yy,w-32*s,42*s,i==journalRow?Color{.13f,.25f,.29f,.98f}:Color{.08f,.15f,.19f,.98f});
+        renderer.text(x+27*s,yy+4*s,story.name,pin?mint:white,.94f*s);
+        const std::string mark=!ready?"NO SOUNDING CHARTED":state==story.count?"COMPLETE":pin?"TRACKING":
+            std::to_string(state)+"/"+std::to_string(story.count)+" SURVEYS";
+        renderer.text(x+w-27*s-renderer.textWidth(mark,.71f*s),yy+9*s,mark,ready?mint:menuMuted,.71f*s);
+    }
+    const auto& story=threads::stories[journalRow];const int step=worldThreads.stage[journalRow];
+    const float left=x+25*s;
+    renderer.line(left,y+231*s,w-50*s,1,rule);
+    if(step>=story.count){
+        renderer.text(left,y+244*s,story.close,creamInk,.74f*s);
+        renderer.text(left,y+278*s,worldThreads.claimed(journalRow)?"Recorded in your field ledger.":"Earned. Reward waits for wallet space.",mint,.75f*s);
+    }else if(journalRow==1&&!worldThreadSites.coast){
+        renderer.text(left,y+244*s,"No deep water charted near this world's starting region.",creamInk,.75f*s);
+        renderer.text(left,y+278*s,"The other threads remain open.",menuMuted,.75f*s);
+    }else{
+        renderer.text(left,y+244*s,story.hook,creamInk,.73f*s);
+        auto objective=std::string(story.legs[step].objective);
+        if(story.legs[step].place==threads::Place::Shore&&!worldThreadSites.coast)objective="Reach the Inland Signal Post on foot.";
+        renderer.text(left,y+271*s,objective,white,.82f*s);
+        renderer.text(left,y+298*s,routeBearing(journalRow),mint,.78f*s);
+    }
+    const auto nav=gamepadConnected?"D-pad browse / A or Cross track / B or Circle close":"Arrows browse / Enter track / Esc close";
+    renderer.text(left,y+337*s,nav,menuMuted,.68f*s);
+}
+
 void Game::drawMap(float s){
+    if(surveyReady && journalPage){drawJournal(s);return;}
     const float w=390*s,h=(scoutSub.position?462.f:434.f)*s,ax=(fieldWidth-w)*0.5f,ay=(fieldHeight-h)*0.5f;
     menuFrame(renderer,ax,ay,w,h,s,"Survey Map");
     const float x=ax+18*s,y=ay+48*s,side=w-36*s;
@@ -2844,6 +2952,13 @@ void Game::drawMap(float s){
     int maxTile=std::max(std::abs(at.x),std::abs(at.z));
     if(scoutSub.position){
         const auto tile=parent(floorCell(*scoutSub.position),32);
+        maxTile=std::max({maxTile,std::abs(tile.x),std::abs(tile.z)});
+    }
+    const auto pin=worldThreads.tracking;
+    std::optional<Vec> destination;
+    if(!routeBearing(pin).empty()){
+        destination=worldThreadSites.at(threads::stories[pin].legs[worldThreads.stage[pin]].place);
+        const auto tile=parent(floorCell(*destination),32);
         maxTile=std::max({maxTile,std::abs(tile.x),std::abs(tile.z)});
     }
     const float extent=float(std::clamp(maxTile+6,8,64));
@@ -2870,6 +2985,10 @@ void Game::drawMap(float s){
         auto [ex,ey]=point(entrancePoint);
         renderer.rect(ex-2*s,ey-2*s,5*s,5*s,mint);
     }
+    if(destination){
+        const auto [dx,dy]=point(*destination);
+        renderer.diamond(dx,dy,12*s,12*s,{1.f,.83f,.38f});
+    }
     renderer.rect(px-2*s,py-2*s,5*s,5*s,white);
     if(scoutSub.position){
         constexpr Color scoutInk{.42f,.80f,1.f};
@@ -2881,7 +3000,7 @@ void Game::drawMap(float s){
             meters(std::hypot(delta.x,delta.z))+"  "+bearing(std::atan2(delta.x,-delta.z));
         renderer.text(ax+17*s,ay+h-47*s,marker,scoutInk,.78f*s);
     }
-    renderer.text(ax+17*s,ay+h-22*s,"Camp / Quarry / Gates / You    Esc close",menuMuted,0.75f*s);
+    renderer.text(ax+17*s,ay+h-22*s,surveyReady?(gamepadConnected?"D-pad Left / Right: Journal":"Left / Right: Field Journal    Esc: close"):"Camp / Quarry / Gates / You    Esc close",menuMuted,0.75f*s);
 }
 void Game::drawHud(){
     const float width=fieldWidth,height=fieldHeight;
@@ -3062,6 +3181,16 @@ void Game::drawHud(){
         const double reach=20*(level<0?body():innerSize());
         const double presence=witnessHit(camera(),viewDirection(yaw,pitch),reach);
         if(presence<reach)renderer.text(m,59*s,god::OfficialName,amber,0.65f*s);
+    }
+    if(surveyReady && level<0 && wantsCapture()){
+        const auto guide=routeBearing(worldThreads.tracking);
+        if(!guide.empty()){
+            const float x=fieldWidth-m-std::min(fieldWidth*.37f,315*s);
+            renderer.text(x,64*s,threads::stories[worldThreads.tracking].name,creamInk,.79f*s);
+            renderer.text(x,85*s,guide,mint,.70f*s);
+        }else if(worldThreads.paid==0)
+            renderer.text(fieldWidth-m-148*s,64*s,
+                gamepadConnected?"Map / Field Journal":keyName(platform::M)+" Map / Journal",menuMuted,.65f*s);
     }
     if(map)drawMap(s);
     if(crafting)drawCraft(s);
@@ -3703,6 +3832,7 @@ bool Game::save() {
     out<<"rifleloaded "<<rifleLoaded<<"\n";
     wardrobe.write(out);
     progression.write(out);
+    if(modernWorld)threads::write(out,worldThreads);
     out<<"goblinreputation";
     for(int trust:goblinReputation)out<<" "<<std::clamp(trust,0,100);
     out<<"\n";
@@ -3770,6 +3900,7 @@ bool Game::save() {
 void Game::load(){
     scoutSub.reset();
     swimming.reset();
+    worldThreads={};
     if(saveFile.empty())return;
     std::ifstream in(saveFile);
     if(!in){
@@ -3786,7 +3917,7 @@ void Game::load(){
         return;
     }
     progression={}; // historical saves have no Lifebloom economy record
-    bool progressionSeen=false,wardrobeSeen=false;
+    bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false;
     std::size_t read=0;
     bool complete=false;
     while(std::getline(in,line) && read++<600000) {
@@ -3799,6 +3930,12 @@ void Game::load(){
                 readOnly();
             }
             progressionSeen=true;
+        }else if(key=="world_threads"){
+            if(threadsSeen || !threads::read(entry,worldThreads)){
+                message("Quest record is invalid or newer. Original save kept intact.");
+                readOnly();
+            }
+            threadsSeen=true;
         }else if(key=="mode"){
             if(entry>>modernWorld)world.sculptedTerrain=modernWorld;
         }else if(key=="roll"){
@@ -4430,6 +4567,50 @@ void Game::previewGraphics(const std::filesystem::path& path){
     }
     renderer.graphics()=previous;
     std::cout<<"PASS: generated trail, high quality day/night rendering and actual graphics menu controls\n";
+}
+
+void Game::verifyWorldThreads(const std::filesystem::path& data,const std::filesystem::path& output){
+    const auto require=[](bool okay,const char* why){
+        if(!okay)throw std::runtime_error(std::string("World threads: ")+why);
+    };
+    require(surveyReady&&worldThreadSites.coast,"default world has a room for every thread");
+    using namespace platform;
+    const auto travel=[&](threads::Place site,int tier=0,bool water=false){
+        feet=worldThreadSites.at(site);precision=tier;zoom=goalZoom=double(tier);
+        level=-1;flying=false;grounded=!water;swimming.active=water;
+        world.stream(floorCell(feet),1);
+        require(world.waterAt(camera())==water,"survey contact agrees with authoritative water");
+        const Vec saved=feet;
+        updateWorldThreads(.2);
+        require(length(feet-saved)<1e-8,"no teleport while recording a survey");
+    };
+    require(wantsCapture(),"default field is free to move");
+    key(M);key(Right);key(Down);key(Down);key(Enter);
+    require(wantsCapture()&&worldThreads.tracking==2,"map journal tracks a side story without opting into the main");
+    travel(threads::Place::Glade);travel(threads::Place::Notch,1);travel(threads::Place::Glade);
+    require(worldThreads.stage[0]==0&&worldThreads.claimed(2)&&progression.balance()==18,"independent side quest reward");
+    travel(threads::Place::Sounding,0,true);travel(threads::Place::Shore);travel(threads::Place::Camp);
+    require(worldThreads.claimed(1)&&progression.balance()==36,"swim and shore route pays independently");
+    travel(threads::Place::Ridge);travel(threads::Place::Shore);travel(threads::Place::Camp);
+    require(worldThreads.claimed(0)&&progression.balance()==54,"main route and all receipts");
+    travel(threads::Place::Camp);
+    require(progression.balance()==54,"revisiting a site cannot pay again");
+    auto temp=output;temp+=".fixture";
+    if(!std::filesystem::create_directory(temp))throw std::runtime_error("World threads fixture already exists; use a fresh output file");
+    const auto sample=temp/"world.save";
+    saveFile=sample;
+    require(save(),"existing world save transaction writes quest receipts");
+    saveFile.clear();
+    {
+        Game restored(renderer,data,sample,true,true);
+        require(restored.worldThreads.paid==7&&restored.progression.balance()==54,"native save roundtrip preserves receipt and wallet");
+        restored.readOnly();
+    }
+    std::filesystem::remove_all(temp);
+    key(M);key(Right);
+    draw(1280,720);
+    capture(output);
+    std::cout<<"PASS native field journal navigation, land/swim/scale contacts, optional order, save/reload and single payout\n";
 }
 
 void Game::verifyCampaignScout(){

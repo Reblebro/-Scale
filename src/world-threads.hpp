@@ -1,0 +1,139 @@
+#pragma once
+#include "natural-world.hpp"
+#include "lifebloom-progression.hpp"
+#include <array>
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace threads {
+enum class Place { Ridge, Shore, Camp, Sounding, Glade, Notch };
+enum class Way { Walk, Dive, Small };
+struct Leg { Place place; Way way; std::string_view objective; };
+struct Story {
+    std::string_view name, hook, close;
+    std::array<Leg,3> legs;
+    int count, reward;
+};
+inline constexpr std::array stories{
+    Story{"The Long Signal","Three waymarks were meant to carry a warning inland.",
+        "The ridge and the shore agree. The signal was meant for someone inland.",
+        {{{Place::Ridge,Way::Walk,"Walk to the Windwatch Ridge."},
+          {Place::Shore,Way::Walk,"Read the coast from the Shore Station."},
+          {Place::Camp,Way::Walk,"Bring your notes back to Base Camp."}}},3,18},
+    Story{"Where the Tide Keeps It","A survey crew heard a second signal below the water.",
+        "You found where the sound sinks. Leave a note for the next diver.",
+        {{{Place::Sounding,Way::Dive,"Dive at the Echo Sounding."},
+          {Place::Shore,Way::Walk,"Surface and reach the Shore Station on foot."},
+          {Place::Camp,Way::Walk,"Leave your dive record at Base Camp."}}},3,18},
+    Story{"The Small Road","The old trail didn't vanish. It goes where full-size feet never look.",
+        "Two scales, one map. Now you know how the old trail stays hidden.",
+        {{{Place::Glade,Way::Walk,"Find the Needle Glade at normal scale."},
+          {Place::Notch,Way::Small,"Shrink at least one step and walk to the Stone Notch."},
+          {Place::Glade,Way::Walk,"Return to the glade at normal scale."}}},3,18}
+};
+inline constexpr int Count=static_cast<int>(stories.size());
+inline constexpr std::array<std::string_view,6> placeNames={
+    "Windwatch Ridge","Shore Station","Base Camp","Echo Sounding","Needle Glade","Stone Notch"};
+struct Sites {
+    std::array<Vec,6> point{};
+    bool coast{};
+    Vec at(Place p) const {return point[static_cast<std::size_t>(p)];}
+};
+
+inline Sites layout(std::uint64_t seed) {
+    const auto height=[&](double x,double z){return natural::surfaceHeight(x,z,seed);};
+    const auto ground=[&](double x,double z){return Vec{x,height(x,z),z};};
+    // The inner approach is predictable, but the trail's side and distances
+    // vary with the seed. Neither landmarks nor quest state modify terrain.
+    const auto h=natural::hash(0,0,seed,0x78f14u);
+    const double side=h&1?1.:-1.;
+    Sites s;
+    s.point[2]=ground(.5,-7.);
+    s.point[0]=ground(side*(48.+(h>>2)%17)+.5,-42.5-(h>>8)%15);
+    s.point[4]=ground(-side*(13.+(h>>16)%5)+.5,10.5+(h>>21)%6);
+    s.point[5]=ground(s.point[4].x-side*(5.5+(h>>25)%4),s.point[4].z+3.5);
+    s.point[1]=ground(side*49.5,27.5); // inland fallback
+    // Bounded candidate scan on procedural height only: no streaming requests,
+    // file reads, generated props or tile residency changes. Coast is optional.
+    double best=1e30;
+    Vec wet{};
+    for(int z=-768;z<=768;z+=12)for(int x=-768;x<=768;x+=12){
+        const double px=x+.5,pz=z+.5;
+        const double d=px*px+(pz+7)*(pz+7);
+        if(d>=best||d<50.*50.||height(px,pz)>21.45)continue;
+        if(height(px+2,pz)>22.||height(px-2,pz)>22.||
+           height(px,pz+2)>22.||height(px,pz-2)>22.)continue;
+        best=d;wet={px,22.15,pz};
+    }
+    if(best==1e30)return s;
+    double coastDist=1e30;
+    for(int dz=-100;dz<=100;dz+=2)for(int dx=-100;dx<=100;dx+=2){
+        const double d=double(dx*dx+dz*dz);
+        if(d>=coastDist||d<20.)continue;
+        const auto p=ground(wet.x+dx,wet.z+dz);
+        if(p.y<24.65||p.y>27.0||std::abs(height(p.x+1,p.z)-height(p.x-1,p.z))>1.6||
+           std::abs(height(p.x,p.z+1)-height(p.x,p.z-1))>1.6)continue;
+        coastDist=d;s.point[1]=p;
+    }
+    if(coastDist<1e30){s.coast=true;s.point[3]=wet;}
+    return s;
+}
+struct Progress {
+    std::array<int,Count> stage{};
+    unsigned paid{};
+    int tracking=-1;
+    bool claimed(int id) const {return (paid&(1u<<unsigned(id)))!=0;}
+};
+struct Contact {
+    Vec feet;
+    double size=1.;
+    bool surface{},grounded{},diving{},flying{};
+};
+struct Update { unsigned moved{},paid{}; };
+inline bool qualifies(const Leg& leg,Vec p,const Contact& c) {
+    if(!c.surface||c.flying||!std::isfinite(c.feet.x)||!std::isfinite(c.feet.y)||
+       !std::isfinite(c.feet.z)||!std::isfinite(c.size)||c.size<=0.)return false;
+    const double distance=std::hypot(c.feet.x-p.x,c.feet.z-p.z);
+    if(leg.way==Way::Dive)return c.diving&&distance<=4.5&&c.feet.y>=p.y-2.2&&c.feet.y<=p.y+.75;
+    if(!c.grounded||c.diving||std::abs(c.feet.y-p.y)>2.6)return false;
+    if(leg.way==Way::Small)return distance<=2.0&&c.size<=.25&&c.size>=.015625;
+    return distance<=(leg.place==Place::Camp?5.5:3.75)&&c.size>.25;
+}
+inline Update observe(Progress& p,const Sites& sites,const Contact& c,lifebloom::Progression& wallet) {
+    Update result;
+    if(!c.surface||c.flying)return result;
+    for(int id=0;id<Count;++id){
+        if(id==1&&!sites.coast)continue;
+        const auto& story=stories[id];
+        auto& step=p.stage[id];
+        if(step<0||step>story.count)continue;
+        if(step<story.count){
+            const auto& leg=story.legs[step];
+            if(qualifies(leg,sites.at(leg.place),c)){++step;result.moved|=1u<<unsigned(id);}
+        }
+        if(step==story.count&&!p.claimed(id)&&wallet.earn(story.reward)){
+            p.paid|=1u<<unsigned(id);result.paid|=1u<<unsigned(id);
+        }
+    }
+    return result;
+}
+inline void write(std::ostream& out,const Progress& p) {
+    out<<"world_threads 1 "<<p.tracking<<" "<<p.paid;
+    for(int v:p.stage)out<<" "<<v;
+    out<<"\n";
+}
+inline bool read(std::istream& in,Progress& p) {
+    Progress next;
+    int version;
+    if(!(in>>version>>next.tracking>>next.paid)||version!=1||
+       next.tracking< -1||next.tracking>=Count||next.paid>=(1u<<Count))return false;
+    for(int i=0;i<Count;++i){
+        if(!(in>>next.stage[i])||next.stage[i]<0||next.stage[i]>stories[i].count||
+           (next.claimed(i)&&next.stage[i]!=stories[i].count))return false;
+    }
+    std::string surplus;
+    if(in>>surplus)return false;
+    p=next;return true;
+}
+} // namespace threads

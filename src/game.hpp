@@ -14,6 +14,7 @@
 #include "movement.hpp"
 #include "campaign-swim.hpp"
 #include "campaign-sub.hpp"
+#include "world-threads.hpp"
 #include "controls.hpp"
 #include "gamepad-bindings.hpp"
 #include "settlement.hpp"
@@ -460,7 +461,19 @@ class Game {
     void drawMaterials(float scale);
     void drawMachine(float scale) const;
     void selectMaterial(int id);
+    threads::Progress worldThreads;
+    threads::Sites worldThreadSites;
+    bool journalPage{};
+    int journalRow{};
+    double surveyPoll{};
+    bool surveyReady{};
     void drawMap(float scale);
+    void drawJournal(float scale);
+    void updateWorldThreads(double dt);
+    std::string routeBearing(int id) const;
+    std::string waypointName(threads::Place site) const;
+    void openSurvey();
+
     void updateLesson();
     void terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly);
     void finerMesh(const World& matter,DetailMesh& mesh,Bounds area,int level,std::uint64_t revision);
@@ -472,6 +485,7 @@ class Game {
 public:
     void verifyGoblinPatrol();
     void verifyCampaignScout();
+    void verifyWorldThreads(const std::filesystem::path& data,const std::filesystem::path& output);
     void previewFortress(const std::filesystem::path& prefix);
     void previewMicroDistrict(const std::filesystem::path& prefix);
     bool flashlight{},inventory{},legacyRig=true;

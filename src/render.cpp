@@ -224,6 +224,7 @@ std::string withCanopy(const char* shader){
     source.insert(source.find('\n')+1,canopyLighting);
     return source;
 }
+static_assert(Water==14, "campaign water layer in the field shader");
 constexpr const char* fieldVertex=R"GLSL(#version 330 core
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
@@ -283,6 +284,8 @@ uniform int lightCount;
 uniform vec3 gateLights[2];
 uniform int gateLightCount;
 uniform float effectTime;
+uniform vec3 waterEyePhase;
+uniform bool submerged;
 uniform vec3 beamDirection;
 uniform float beamReach;
 #ifdef CLIPPED
@@ -434,12 +437,45 @@ vec3 materialNormal(vec3 p,vec3 normal,float height,float strength){
     return normalize(normal-slope*.75);
 }
 
+// These wave vectors are uploaded with a modulo-2pi eye offset. Working
+// in camera-relative coordinates retains ripples far from the world origin.
+vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
+    vec3 N=geometry;
+    if(abs(geometry.y)>.65){
+        vec3 phases=vec3(dot(surface.xz,vec2(.67,.39)),
+            dot(surface.xz,vec2(-1.37,1.75)),dot(surface.xz,vec2(5.7,2.8)))
+            +waterEyePhase;
+        vec3 fx=vec3(dot(dx,vec2(.67,.39)),dot(dx,vec2(-1.37,1.75)),dot(dx,vec2(5.7,2.8)));
+        vec3 fy=vec3(dot(dy,vec2(.67,.39)),dot(dy,vec2(-1.37,1.75)),dot(dy,vec2(5.7,2.8)));
+        // Remove wave bands that cannot be sampled at the current pixel scale.
+        vec3 filtered=1.-smoothstep(vec3(.45),vec3(2.25),max(abs(fx),abs(fy)));
+        vec3 slopes=cos(phases)*filtered*vec3(.10,.035,.009);
+        vec2 slope=vec2(dot(slopes,vec3(.67,-1.37,5.7)),dot(slopes,vec3(.39,1.75,2.8)));
+        N=normalize(vec3(-slope.x,1.,-slope.y));
+    }
+    float facing=abs(dot(N,eye));
+    float grazing=1.-facing, grazing2=grazing*grazing;
+    float fresnel=.0204+.9796*grazing2*grazing2*grazing;
+    if(submerged){
+        float window=smoothstep(.60,.71,facing);
+        return mix(vec3(.015,.12,.18),vec3(.26,.51,.55),window)*(.36+.64*ambient);
+    }
+    vec3 skyReflection=mix(sky,sky*vec3(.39,.63,.83),smoothstep(0.,.70,abs(reflect(-eye,N).y)));
+    vec3 body=mix(vec3(.009,.058,.087),vec3(.035,.28,.325),clamp(ambient,0.,1.));
+    // A broad glint survives low-quality settings; omit the bright lobe at night.
+    vec3 halfVector=normalize(eye+normalize(fieldSun)+vec3(1e-6));
+    float lit=smoothstep(.02,.27,fieldSun.y)*smoothstep(.32,.65,ambient);
+    float glint=pow(max(0.,dot(N,halfVector)),56.)*lit;
+    return mix(body,skyReflection,fresnel)+sunTint*glint*.55;
+}
+
 void main() {
     // The duplicate reversed leaf triangles previously provided exactly this
     // normal. The canopy shell and all other geometry remain single sided.
     vec3 faceNormal=twoSidedLeaf && !gl_FrontFacing?-n:n;
     // Evaluate before material-dependent branching; use the true receiver plane.
-    vec3 plane=cross(dFdx(surface),dFdy(surface));
+    vec3 surfaceDx=dFdx(surface),surfaceDy=dFdy(surface);
+    vec3 plane=cross(surfaceDx,surfaceDy);
     vec3 geometricNormal=normalize(faceNormal);
     float planeLength=length(plane);
     if(planeLength>1e-20){plane/=planeLength;geometricNormal=dot(plane,geometricNormal)<0.?-plane:plane;}
@@ -452,7 +488,14 @@ void main() {
 #ifdef LOG_DEPTH
     gl_FragDepth=clamp(log2(max(distanceToEye/depthNear,1.0))*depthNormalization,0.0,1.0);
 #endif
-    if(distanceToEye>=fog){pixel=vec4(sky+canopyAir(normalize(surface),45.0),1);return;}
+    if(distanceToEye>=fog){pixel=vec4(sky+(submerged?vec3(0.):canopyAir(normalize(surface),45.0)),1);return;}
+    if(layer==14){ // Material::Water, shared by near, far and clipped terrain
+        float travel=length(surface);
+        vec3 color=waterColor(geometricNormal,-surface/max(travel,.0001),surfaceDx.xz,surfaceDy.xz);
+        float fogAmount=submerged?1.-exp2(-travel*.071):smoothstep(fog*.44,fog,distanceToEye);
+        pixel=vec4(mix(color,sky,fogAmount),1.);
+        return;
+    }
     // Dedicated first-person artwork materials. Only the rifle uses these
     // layers; they do not alter the world atlas or the environmental shaders.
     if(layer==48){pixel=vec4(tint,.14);return;}
@@ -819,7 +862,11 @@ void main() {
     if(emissive<.8 && layer!=58 && layer!=65 && layer!=68)
         graded/=1.+.40*max(0.,peak-.80);
     vec3 color=mix(graded,sky,haze);
-    if(canopyActive){
+    if(submerged){
+        // Red is absorbed faster than green or blue as the sightline lengthens.
+        vec3 transmission=exp2(-length(surface)*vec3(.185,.085,.052));
+        color=mix(sky,color,transmission);
+    }else if(canopyActive){
         float travel=length(surface);
         vec3 air=canopyAir(surface/max(travel,.001),travel);
         color+=air;
@@ -2002,6 +2049,13 @@ void Renderer::configureField(unsigned shader){
     glUniform1f(uni(shader,"trailRadius"),float(natural::TrailLightRadius));
     glUniform1i(uni(shader,"lightCount"),count);
     glUniform1f(uni(shader,"effectTime"),float(std::fmod(view.effectTime,1200.)));
+    glUniform1i(uni(shader,"submerged"),view.submerged?1:0);
+    constexpr double tau=6.28318530717958647692;
+    const double waveTime=std::fmod(view.effectTime,1200.)*(tau/1200.);
+    const auto wavePhase=[&](double x,double z,int cycles){
+        return std::remainder(view.camera.x*x+view.camera.z*z-waveTime*cycles,tau);
+    };
+    uvec(shader,"waterEyePhase",{wavePhase(.67,.39,151),wavePhase(-1.37,1.75,397),wavePhase(5.7,2.8,953)});
     glUniform1i(uni(shader,"gateLightCount"),std::clamp(view.gateLightCount,0,2));
     for(int i=0;i<std::clamp(view.gateLightCount,0,2);i++)uvec(shader,i?"gateLights[1]":"gateLights[0]",view.gateLights[i]-view.camera);
     if(count){

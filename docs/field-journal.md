@@ -1,0 +1,48 @@
+# Field Journal review slice
+
+This review branch starts from the combined 0.8.28 candidate, not the
+published stable feed. It doesn’t change version selection, the updater,
+or existing packages.
+
+Open **Survey Map** (M by default, or the controller command wheel).
+Switch to **Field Journal** with Left/Right. Up/Down selects a story and
+Enter / A / Cross tracks (or untracks) it. A tracked field goal is marked
+on the existing map; the field HUD gives its distance and bearing.
+All three threads can progress in parallel, whether or not pinned. There
+is no main-story prerequisite, timer, teleport, gun requirement, or forced
+camera or movement. Full-size landmarks need grounded movement; visiting
+the right coordinates while flying or in a realm does not count.
+
+- **The Long Signal:** survey a ridge and shore, then assemble the
+  observations at Base Camp.
+- **Where the Tide Keeps It:** reach a real submerged sounding in the
+  generated terrain, get back onto the shore, and file the dive notes.
+- **The Small Road:** find a glade, shrink to survey a nearby notch, and
+  return at normal size.
+
+Each thread pays the same 18 Lifebloom credits on first completion. North
+accepts those credits for cosmetics or ammunition. Existing weapon crafting,
+scout movement, and scaling rules are unchanged. The three threads are the
+first handcrafted objectives placed in seed-dependent terrain, not a
+finished procedural quest generator. The coast search is bounded. If the
+seed has no suitable coast in range the main route gets an inland station,
+and the journal labels the dive thread unavailable.
+
+The journal record is additive to FRONTIER 7 and stored in the same
+world save transaction as the existing credits. Older saves start with
+an empty journal. Bad records keep the original save intact.
+
+## Review checks
+
+```sh
+c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/world-threads-test.cpp -o /tmp/scale-world-threads
+/tmp/scale-world-threads
+./build.sh
+./scale-frontier --campaign-swim-test
+./scale-frontier --campaign-sub-test
+SDL_VIDEODRIVER=offscreen ./scale-frontier --software --world /path/to/verified/world --verify-world-threads /tmp/scale-journal.ppm
+```
+
+Use the official baseline's verified terrain files for native tests.
+Physical controllers, Windows packaging, installed update compatibility
+of this branch, and a human tester's playthrough are separate gates.
