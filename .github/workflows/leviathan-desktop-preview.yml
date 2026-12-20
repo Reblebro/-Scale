@@ -199,8 +199,8 @@ jobs:
                                     '--no-save --verify-horror horror-native',
                                     '--campaign-swim-test',
                                     '--campaign-sub-test',
-                                    '--software --no-save --campaign-sub-play-test',
-                                    '--software --no-save --verify-world-threads field-journal.ppm')) {
+                                    '--renderer opengl --no-save --campaign-sub-play-test',
+                                    '--renderer opengl --no-save --verify-world-threads field-journal.ppm')) {
               $info.Arguments=$argsLine
               $check=[Diagnostics.Process]::new()
               $check.StartInfo=$info
