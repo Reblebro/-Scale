@@ -175,6 +175,7 @@ jobs:
             if ($proc.ExitCode -ne 0) { throw "Native Windows gameplay exited $($proc.ExitCode)" }
             $info=[Diagnostics.ProcessStartInfo]::new()
             $info.FileName=$exe
+            $info.WorkingDirectory=(Split-Path -LiteralPath $exe -Parent)
             $info.Arguments='--no-save --verify-witness-recoil'
             $info.UseShellExecute=$false
             $info.RedirectStandardOutput=$true
@@ -194,13 +195,17 @@ jobs:
                 throw 'Native Windows recoil acceptance did not pass'
               }
             } finally { $recoil.Dispose() }
+            # Use the same absolute path in both processes. PowerShell's provider
+            # location and a .NET process's working directory need not match.
+            $journalProof=Join-Path $root 'field-journal.ppm'
+            $journalArgs='--renderer opengl --no-save --verify-world-threads "' + $journalProof + '"'
             foreach ($argsLine in @('--no-save --verify-goblin-ai',
                                     '--no-save --verify-goblin-animation',
                                     '--no-save --verify-horror horror-native',
                                     '--campaign-swim-test',
                                     '--campaign-sub-test',
                                     '--renderer opengl --no-save --campaign-sub-play-test',
-                                    '--renderer opengl --no-save --verify-world-threads field-journal.ppm')) {
+                                    $journalArgs)) {
               $info.Arguments=$argsLine
               $check=[Diagnostics.Process]::new()
               $check.StartInfo=$info
@@ -218,7 +223,7 @@ jobs:
                   throw 'Windows scout did not reach native campaign acceptance'
                 }
                 if ($argsLine -like '*--verify-world-threads*' -and ($output -notlike '*PASS native field stations*' -or
-                    !(Test-Path -LiteralPath 'field-journal.ppm') -or (Get-Item -LiteralPath 'field-journal.ppm').Length -le 0)) {
+                    !(Test-Path -LiteralPath $journalProof -PathType Leaf) -or (Get-Item -LiteralPath $journalProof).Length -le 0)) {
                   throw 'Windows Field Journal did not complete native acceptance'
                 }
               } finally { $check.Dispose() }
