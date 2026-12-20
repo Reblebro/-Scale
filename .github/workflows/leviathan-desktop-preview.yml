@@ -175,7 +175,7 @@ jobs:
             if ($proc.ExitCode -ne 0) { throw "Native Windows gameplay exited $($proc.ExitCode)" }
             $info=[Diagnostics.ProcessStartInfo]::new()
             $info.FileName=$exe
-            $info.WorkingDirectory=(Split-Path -LiteralPath $exe -Parent)
+            $info.WorkingDirectory=[System.IO.Path]::GetDirectoryName($exe)
             $info.Arguments='--no-save --verify-witness-recoil'
             $info.UseShellExecute=$false
             $info.RedirectStandardOutput=$true
