@@ -29,9 +29,9 @@ inline constexpr std::array stories{
           {Place::Camp,Way::Walk,"Leave your dive record at Base Camp."}}},3,18},
     Story{"The Small Road","The old trail didn't vanish. It goes where full-size feet never look.",
         "Two scales, one map. Now you know how the old trail stays hidden.",
-        {{{Place::Glade,Way::Walk,"Find the Needle Glade at normal scale."},
-          {Place::Notch,Way::Small,"Shrink at least one step and walk to the Stone Notch."},
-          {Place::Glade,Way::Walk,"Return to the glade at normal scale."}}},3,18}
+        {{{Place::Glade,Way::Walk,"Find the old trail marker in Needle Glade."},
+          {Place::Notch,Way::Small,"Shrink, follow the copper trail nails, and read the Stone Notch rubbing."},
+          {Place::Glade,Way::Walk,"Return to the trail marker at normal scale to finish the survey."}}},3,18}
 };
 inline constexpr int Count=static_cast<int>(stories.size());
 inline constexpr std::array<std::string_view,6> placeNames={
@@ -139,7 +139,7 @@ inline Update observe(Progress& p,const Sites& sites,const Contact& c,lifebloom:
         if(step<0||step>story.count)continue;
         if(step<story.count){
             const auto& leg=story.legs[step];
-            const bool interaction=leg.way==Way::Operate || leg.way==Way::Recover;
+            const bool interaction=leg.way==Way::Operate || leg.way==Way::Recover || leg.way==Way::Small;
             const bool trigger=interaction?operated==leg.place:!operated;
             if(trigger&&qualifies(leg,sites.at(leg.place),c)){++step;result.moved|=1u<<unsigned(id);}
         }

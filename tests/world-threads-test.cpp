@@ -22,6 +22,18 @@ int main(){
         assert(dry.y>24.5 && std::hypot(wet.x-dry.x,wet.z-dry.z)<145.);
     }
     assert(coastCount>=32);
+    for(std::uint64_t i=0;i<64;++i){
+        using enum threads::Place;
+        const auto s=threads::layout(seed+i);
+        auto a=s.at(Glade), b=s.at(Notch);
+        double previous=a.y;
+        for(int j=1;j<=12;++j){
+            const auto q=a+(b-a)*(double(j)/12.);
+            const auto y=natural::surfaceHeight(q.x,q.z,seed+i);
+            assert(y>25. && std::abs(y-previous)<.25);
+            previous=y;
+        }
+    }
     lifebloom::Progression wallet;
     threads::Progress p;
     const auto contact=[&](threads::Place place,double size,bool diving){
@@ -38,7 +50,15 @@ int main(){
     // Side stories can be finished first, without ever pinning a quest.
     assert(visit(threads::Place::Glade).moved==4);
     assert(visit(threads::Place::Notch).moved==0);
-    assert(visit(threads::Place::Notch,.25).moved==4);
+    assert(visit(threads::Place::Notch,.25).moved==0);
+    const auto readNotch=[&](double size,bool diving=false){
+        using enum threads::Place;
+        return threads::observe(p,sites,contact(Notch,size,diving),wallet,Notch);
+    };
+    assert(readNotch(1.).moved==0);
+    assert(readNotch(.25,true).moved==0);
+    assert(readNotch(.25).moved==4);
+    assert(readNotch(.25).moved==0);
     assert(visit(threads::Place::Glade).paid==4);
     assert(visit(threads::Place::Glade).paid==0);
     assert(p.stage[0]==0 && p.stage[2]==3 && wallet.balance()==18);
@@ -79,6 +99,13 @@ int main(){
     std::istringstream in(state.str().substr(std::string_view("world_threads ").size()));
     threads::Progress copy;
     assert(threads::read(in,copy) && p.stage==copy.stage && p.paid==copy.paid && p.tracking==copy.tracking);
+    // Older builds had an automatic notch visit. Saved stages remain valid.
+    std::istringstream oldNotch("1 2 0 0 0 2");
+    threads::Progress carried;
+    assert(threads::read(oldNotch,carried) && carried.stage[2]==2);
+    lifebloom::Progression carriedWallet;
+    assert(threads::observe(carried,sites,contact(Glade,1.,false),carriedWallet).paid==4);
+    assert(carriedWallet.balance()==18);
     std::istringstream bad("1 1 7 0 1 3");assert(!threads::read(bad,copy) && copy.stage==p.stage);
     std::istringstream future("2 -1 0 0 0 0");assert(!threads::read(future,copy));
     std::istringstream extra("1 -1 0 0 0 0 x");assert(!threads::read(extra,copy));
@@ -92,5 +119,5 @@ int main(){
     assert(threads::observe(cap,sites,contact(threads::Place::Camp,1.,false),full).paid==1);
     assert(full.balance()==lifebloom::Progression::MaxCredits);
     assert(threads::observe(cap,sites,contact(threads::Place::Camp,1.,false),full).paid==0);
-    std::cout<<"PASS 36 seeded coast searches, optional route order, wet/ground/scale conditions, save and exact wallet receipts\n";
+    std::cout<<"PASS 36 coast searches, 64 dry Small Road routes, optional quest order, explicit interactions, existing saves and exact wallet receipts\n";
 }

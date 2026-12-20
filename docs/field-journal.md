@@ -26,8 +26,13 @@ the right coordinates while flying or in a realm does not count.
   at camp. The recorder can only be taken once, even across a reload.
   Previously logged stages remain valid. The skiff is landmark geometry;
   the seabed, shore, and other terrain retain their existing collision.
-- **The Small Road:** find a glade, shrink to survey a nearby notch, and
-  return at normal size.
+- **The Small Road:** find Needle Glade's cairn and copper trail sign. Shrink
+  once or more, follow five copper trail nails, then aim at the brass plate
+  under the miniature Stone Notch and press **Interact**. Walking past it,
+  reaching in from full size, flying, or aiming through terrain does not
+  record it. Return to the glade at normal size to file the rubbing and get
+  the usual reward. The landmark and nails are scenery, not additional terrain
+  collision. Existing Small Road stages and paid receipts still count.
 
 Each thread pays the same 18 Lifebloom credits on first completion. North
 accepts those credits for cosmetics or ammunition. Existing weapon crafting,

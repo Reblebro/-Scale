@@ -1500,7 +1500,7 @@ void Game::key(int key) {
     }
     if(key==B && level>=0){ascend();return;}
     if(key==E){
-        if(recoverEchoRecorder() || scoutInteract() || useSignalStation())return;
+        if(recoverEchoRecorder() || scoutInteract() || useSignalStation() || readSmallRoad())return;
         const int oldFamily=family,oldLevel=level;
         const Vec point=deviceTarget?deviceTarget->v()+Vec{.5,.5,.5}:camera();
         if(interact(true)){if(oldFamily==family && oldLevel==level)noticeWitness(point);return;}
@@ -2675,7 +2675,7 @@ void Game::drawField(){
         }
     }
     renderer.draw(grid);
-    if(surveyReady){drawSignalStations(eye);drawEchoWreck(eye);drawCoastalFish(eye);}
+    if(surveyReady){drawSignalStations(eye);drawEchoWreck(eye);drawCoastalFish(eye);drawSmallRoad(eye);}
     if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(eye-*scoutSub.position)<100.){
         if(!scoutHull.vertices)buildScoutMeshes();
         renderer.draw(scoutSub.piloting?scoutHelm:scoutHull,*scoutSub.position,1,-scoutSub.yaw);
@@ -3031,6 +3031,91 @@ bool Game::recoverEchoRecorder(){
     const auto step=threads::observe(worldThreads,worldThreadSites,contact,progression,threads::Place::Sounding);
     if(!(step.moved&2u))return false;
     message("Tide recorder recovered. Get ashore with the crew's last log.");
+    return true;
+}
+
+namespace {
+constexpr Vec RubbingLo{-.11,.071,-.075},RubbingHi{.11,.22,.075},RubbingAim{0,.145,0};
+}
+std::optional<Vec> Game::smallRoadGround(Vec at) const{
+    // Never request streaming from rendering. Use the actual sampled terrain
+    // under each prop so it also follows terrain changes rather than floating.
+    const auto c=floorCell(at);
+    const auto tile=parent(c,32);
+    if(!world.tileReady(tile.x,tile.z))return {};
+    const auto* roof=world.roof(c);
+    if(!roof)return {};
+    at.y=roof->height(at.x-c.x,at.z-c.z);
+    if(world.waterAt(at+Vec{0,.12,0}))return {};
+    return at;
+}
+void Game::drawSmallRoad(Vec eye){
+    const Vec from=worldThreadSites.at(threads::Place::Glade);
+    const Vec to=worldThreadSites.at(threads::Place::Notch);
+    if(length(eye-from)>62. && length(eye-to)>62.)return;
+    if(!smallRoadMarker.vertices){
+        Geometry marker,nail,notch,seal;
+        const Color shale{.63f,.67f,.59f},rust{.78f,.55f,.30f},linen{.97f,.84f,.59f};
+        // Tall trail cairn with a copper fork and a torn survey ribbon.
+        marker.stone({0,.19,0},.42,Stone,shale,5,9);
+        marker.stone({-.04,.46,.03},.29,Stone,shale,5,8);
+        marker.stone({.06,.67,-.01},.21,Stone,shale,5,7);
+        marker.tube({.04,.49,0},{.04,1.31,0},.035,Timber);
+        marker.tube({.04,.97,0},{.26,1.21,0},.026,Copper,rust);
+        marker.tube({.04,.97,0},{-.18,1.18,0},.026,Copper,rust);
+        marker.quad({.04,1.21,.014},{.38,1.20,.08},{.31,1.08,.09},{.04,1.09,.014},Timber,linen);
+        // Small nails double as visual breadcrumbs and have no edit/save cost.
+        nail.stone({0,.026,0},.058,Copper,rust,4,7);
+        nail.stone({0,.066,0},.028,Lamp,{.99f,.57f,.29f},4,6);
+        for(double x:{-.24,.24}){
+            notch.stone({x,.13,0},.14,Stone,shale,5,8);
+            notch.stone({x*.94,.27,.014},.108,Stone,shale,5,7);
+            notch.stone({x*.71,.36,.015},.093,Stone,shale,4,8);
+        }
+        notch.tube({-.22,.36,.02},{.18,.40,-.035},.073,Stone,shale);
+        notch.box({-.13,-.045,-.12},{.13,.071,.12},Stone,shale);
+        seal.box(RubbingLo,RubbingHi,BrassTexture,linen);
+        for(double z:{-.077,.077}){
+            seal.tube({-.064,.105,z},{.061,.105,z},.009,Copper,rust);
+            seal.tube({-.038,.145,z},{.053,.145,z},.009,Copper,rust);
+            seal.stone({0,.183,z},.024,Lamp,{.98f,.72f,.34f},4,7);
+        }
+        smallRoadMarker.upload(marker);smallRoadNail.upload(nail);
+        smallRoadNotch.upload(notch);smallRoadSeal.upload(seal);
+    }
+    if(const auto at=smallRoadGround(from))renderer.draw(smallRoadMarker,*at);
+    const Vec across=unit(Vec{from.z-to.z,0,to.x-from.x});
+    for(int i=1;i<=5;++i){
+        const Vec trail=from+(to-from)*(double(i)/6.)+across*std::sin(i*.9)*.48;
+        if(length(eye-trail)<20.)
+            if(const auto at=smallRoadGround(trail))renderer.draw(smallRoadNail,*at,1,0,nullptr,.45f);
+    }
+    if(const auto at=smallRoadGround(to)){
+        renderer.draw(smallRoadNotch,*at);
+        renderer.draw(smallRoadSeal,*at,1,0,nullptr,worldThreads.stage[2]<2?.75f:0.f);
+    }
+}
+bool Game::aimsAtSmallRoad() const{
+    if(!surveyReady||level>=0||flying||scoutSub.piloting||swimming.active||
+       !grounded||worldThreads.stage[2]!=1||body()>.25)return false;
+    const Vec site=worldThreadSites.at(threads::Place::Notch);
+    const threads::Contact contact{feet,body(),true,grounded,false,flying};
+    if(!threads::qualifies(threads::stories[2].legs[1],site,contact))return false;
+    const auto at=smallRoadGround(site);
+    if(!at)return false;
+    const Vec eye=camera(),dir=viewDirection(yaw,pitch);
+    const double reach=.56+1.5*body();
+    const double hit=rayBox(eye,dir,*at+RubbingLo,*at+RubbingHi,reach);
+    return hit<reach&&!world.ray(eye,dir,FineDepth,hit);
+}
+bool Game::readSmallRoad(){
+    if(!aimsAtSmallRoad())return false;
+    focus();
+    if(deviceTarget||gateTarget)return false;
+    const threads::Contact contact{feet,body(),true,grounded,false,flying};
+    const auto step=threads::observe(worldThreads,worldThreadSites,contact,progression,threads::Place::Notch);
+    if(!(step.moved&4u))return false;
+    message("Rubbing copied. The little road was here all along. Bring your notes back to the glade.");
     return true;
 }
 
@@ -3493,6 +3578,12 @@ void Game::drawHud(){
         if(aimsAtEchoRecorder()){
             const auto button=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):keyName(platform::E);
             const std::string tip=button+"  Recover tide recorder";
+            renderer.text((fieldWidth-renderer.textWidth(tip,.75f*s))*.5f,
+                fieldHeight*.5f+27*s,tip,creamInk,.75f*s);
+        }
+        if(!deviceTarget&&!gateTarget&&aimsAtSmallRoad()){
+            const auto button=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):keyName(platform::E);
+            const std::string tip=button+"  Copy brass rubbing";
             renderer.text((fieldWidth-renderer.textWidth(tip,.75f*s))*.5f,
                 fieldHeight*.5f+27*s,tip,creamInk,.75f*s);
         }
@@ -4913,7 +5004,37 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     key(M);
     key(M);key(Right);key(Down);key(Down);key(Enter);
     require(wantsCapture()&&worldThreads.tracking==2,"map journal tracks a side story without opting into the main");
-    travel(threads::Place::Glade);travel(threads::Place::Notch,1);travel(threads::Place::Glade);
+    travel(threads::Place::Glade);travel(threads::Place::Notch,1);
+    require(worldThreads.stage[2]==1&&progression.balance()==0,
+        "walking over the notch is not the same as reading it");
+    const auto notch=smallRoadGround(worldThreadSites.at(threads::Place::Notch));
+    require(bool(notch),"small road landmark is on loaded, dry terrain");
+    bool reachedNotch=false;
+    for(Vec offset:{Vec{0,0,.63},Vec{0,0,-.63},Vec{.63,0,0},Vec{-.63,0,0}}){
+        auto ground=smallRoadGround(*notch+offset);
+        if(!ground)continue;
+        feet=*ground+Vec{0,.015,0};
+        const Vec d=*notch+RubbingAim-camera();
+        yaw=std::atan2(d.x,-d.z);pitch=std::atan2(d.y,std::hypot(d.x,d.z));
+        if(!overlapsField(feet,body())&&aimsAtSmallRoad()){reachedNotch=true;break;}
+    }
+    require(reachedNotch,"the brass rubbing has a clear small-scale approach");
+    const auto notchYaw=yaw;
+    yaw+=3.141592653589793;key(E);yaw=notchYaw;
+    require(worldThreads.stage[2]==1,"facing away cannot read the rubbing");
+    const auto nearNotch=feet;
+    feet+=Vec{0,0,2.5};key(E);feet=nearNotch;
+    require(worldThreads.stage[2]==1,"distant interact cannot read the rubbing");
+    precision=0;zoom=goalZoom=0.;key(E);
+    require(worldThreads.stage[2]==1,"full-size player cannot read the small rubbing");
+    precision=1;zoom=goalZoom=1.;
+    draw(1280,720);
+    auto road=output;road+=".small-road.ppm";capture(road);
+    controllerInteractOrAscend();
+    require(worldThreads.stage[2]==2&&progression.balance()==0,"controller copies rubbing before returning");
+    key(E);
+    require(worldThreads.stage[2]==2,"rubbing cannot be collected again");
+    travel(threads::Place::Glade);
     require(worldThreads.stage[0]==0&&worldThreads.claimed(2)&&progression.balance()==18,"independent side quest reward");
     key(M);key(Right);key(Right);key(Enter);
     require(!fieldKits.installed(fieldkit::Kit::Trail)&&progression.balance()==18,
@@ -5035,7 +5156,7 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     key(M);key(Right);
     draw(1280,720);
     capture(output);
-    std::cout<<"PASS native field stations, wreck and moving shoals, optional stories, workshop purchases and save receipts\n";
+    std::cout<<"PASS native field stations, wreck and moving shoals, optional stories, workshop purchases and save receipts; Small Road rubbing\n";
 }
 
 void Game::verifyCampaignScout(){
