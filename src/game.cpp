@@ -3151,7 +3151,7 @@ void Game::drawFieldWorkshop(float s){
     const float w=std::min(fieldWidth-22*s,610*s),h=330*s,x=(fieldWidth-w)*.5f,y=(fieldHeight-h)*.5f;
     menuFrame(renderer,x,y,w,h,s,"Field Workshop");
     const auto credits=std::to_string(progression.balance())+" LIFEBLOOM";
-    renderer.text(x+w-20*s-renderer.textWidth(credits,.77f*s),y+15*s,credits,menuAccent,.77f*s);
+    renderer.text(x+w-20*s-renderer.textWidth(credits,.77f*s),y+15*s,credits,goldInk,.77f*s);
     renderer.text(x+20*s,y+50*s,"EXPEDITION GEAR / KEEP EVERY KIT YOU INSTALL",menuMuted,.69f*s);
     for(int i=0;i<fieldkit::Count;++i){
         const float yy=y+(77+54*i)*s;
@@ -3160,8 +3160,8 @@ void Game::drawFieldWorkshop(float s){
         renderer.rect(x+17*s,yy,w-34*s,49*s,i==fieldKitRow?Color{.13f,.25f,.29f,.98f}:Color{.08f,.15f,.19f,.98f});
         renderer.text(x+28*s,yy+3*s,plan.name,installed?mint:creamInk,.94f*s);
         const std::string tag=installed?"INSTALLED":"18 LIFEBLOOM";
-        renderer.text(x+w-26*s-renderer.textWidth(tag,.64f*s),yy+8*s,tag,menuAccent,.64f*s);
-        renderer.text(x+28*s,yy+27*s,plan.description,menuInk,.70f*s);
+        renderer.text(x+w-26*s-renderer.textWidth(tag,.64f*s),yy+8*s,tag,installed?mint:goldInk,.64f*s);
+        renderer.text(x+28*s,yy+27*s,plan.description,creamInk,.70f*s);
     }
     std::string hint=fieldKitNotice;
     if(hint.empty()){
