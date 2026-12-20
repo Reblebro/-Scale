@@ -2910,7 +2910,7 @@ void Game::updateWorldThreads(double dt){
 void Game::drawJournal(float s){
     const float w=std::min(fieldWidth-22*s,610*s),h=367*s,x=(fieldWidth-w)*.5f,y=(fieldHeight-h)*.5f;
     menuFrame(renderer,x,y,w,h,s,"Field Journal");
-    renderer.text(x+18*s,y+47*s,"FOLLOW ANY THREAD. LEAVE AND RETURN WHEN YOU LIKE.",menuMuted,.68f*s);
+    renderer.text(x+18*s,y+47*s,"FOLLOW ANY THREAD. RETURN WHEN YOU LIKE.",menuMuted,.68f*s);
     for(int i=0;i<threads::Count;++i){
         const auto& story=threads::stories[i];
         const auto state=worldThreads.stage[i];
@@ -2926,18 +2926,31 @@ void Game::drawJournal(float s){
     const auto& story=threads::stories[journalRow];const int step=worldThreads.stage[journalRow];
     const float left=x+25*s;
     renderer.line(left,y+231*s,w-50*s,1,rule);
+    const auto prose=[&](std::string_view content,float top,Color ink,float size){
+        std::istringstream words{std::string(content)};
+        std::string line,word;
+        const float limit=w-50*s;
+        while(words>>word){
+            const auto next=line.empty()?word:line+" "+word;
+            if(!line.empty()&&renderer.textWidth(next,size*s)>limit){
+                renderer.text(left,y+top*s,line,ink,size*s);
+                line=word;top+=15;
+            }else line=next;
+        }
+        if(!line.empty())renderer.text(left,y+top*s,line,ink,size*s);
+    };
     if(step>=story.count){
-        renderer.text(left,y+244*s,story.close,creamInk,.74f*s);
-        renderer.text(left,y+278*s,worldThreads.claimed(journalRow)?"Recorded in your field ledger.":"Earned. Reward waits for wallet space.",mint,.75f*s);
+        prose(story.close,244,menuInk,.74f);
+        prose(worldThreads.claimed(journalRow)?"Recorded in your field ledger.":"Earned. Reward waits for wallet space.",281,menuAccent,.75f);
     }else if(journalRow==1&&!worldThreadSites.coast){
-        renderer.text(left,y+244*s,"No deep water charted near this world's starting region.",creamInk,.75f*s);
-        renderer.text(left,y+278*s,"The other threads remain open.",menuMuted,.75f*s);
+        prose("No deep water charted near this world's starting region.",244,menuInk,.75f);
+        prose("The other threads remain open.",281,menuMuted,.75f);
     }else{
-        renderer.text(left,y+244*s,story.hook,creamInk,.73f*s);
+        prose(story.hook,244,menuMuted,.73f);
         auto objective=std::string(story.legs[step].objective);
         if(story.legs[step].place==threads::Place::Shore&&!worldThreadSites.coast)objective="Reach the Inland Signal Post on foot.";
-        renderer.text(left,y+271*s,objective,white,.82f*s);
-        renderer.text(left,y+298*s,routeBearing(journalRow),mint,.78f*s);
+        prose(objective,275,menuInk,.79f);
+        prose(routeBearing(journalRow),306,menuAccent,.74f);
     }
     const auto nav=gamepadConnected?"D-pad browse / A or Cross track / B or Circle close":"Arrows browse / Enter track / Esc close";
     renderer.text(left,y+337*s,nav,menuMuted,.68f*s);
