@@ -83,6 +83,7 @@ int main(){
         return threads::observe(p,sites,c,wallet,site);
     };
     assert(activate(Shore,contact(Shore,1.,false)).moved==0);
+    assert(activate(Camp,contact(Camp,1.,false)).moved==0 && !p.warningRaised());
     assert(activate(Ridge,contact(Camp,1.,false)).moved==0);
     assert(activate(Ridge,contact(Ridge,.25,false)).moved==0);
     assert(activate(Ridge,contact(Ridge,1.,true)).moved==0);
@@ -91,8 +92,12 @@ int main(){
     assert(activate(Ridge,contact(Ridge,1.,false)).moved==0);
     assert(visit(Shore).moved==0);
     assert(activate(Shore,contact(Shore,1.,false)).moved==1);
+    assert(threads::signalStation(p)==Camp && !p.warningRaised());
+    assert(visit(Camp).paid==0 && p.stage[0]==2);
+    auto raised=activate(Camp,contact(Camp,1.,false));
+    assert(raised.moved==1 && raised.paid==1 && p.warningRaised());
+    assert(activate(Camp,contact(Camp,1.,false)).paid==0);
     assert(!threads::signalStation(p));
-    assert(visit(threads::Place::Camp).paid==1);
     assert(wallet.balance()==54);
     p.tracking=1;
     std::ostringstream state;threads::write(state,p);
@@ -113,8 +118,8 @@ int main(){
     threads::Progress cap; cap.stage[0]=2;
     lifebloom::Progression full;
     assert(full.earn(lifebloom::Progression::MaxCredits));
-    auto end=threads::observe(cap,sites,contact(threads::Place::Camp,1.,false),full);
-    assert(end.moved==1 && end.paid==0 && !cap.claimed(0));
+    auto end=threads::observe(cap,sites,contact(Camp,1.,false),full,Camp);
+    assert(end.moved==1 && end.paid==0 && !cap.claimed(0) && cap.warningRaised());
     assert(full.spend(18));
     assert(threads::observe(cap,sites,contact(threads::Place::Camp,1.,false),full).paid==1);
     assert(full.balance()==lifebloom::Progression::MaxCredits);

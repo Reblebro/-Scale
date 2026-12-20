@@ -2482,6 +2482,13 @@ void Game::drawField(){
             view.shadowWeight>0 && view.shadowSun.y>.04;
     }
     std::size_t lampCount=0;
+    std::optional<Vec> warning;
+    if(surveyReady && !underground){
+        const auto post=threads::warningPost(worldThreadSites);
+        if(length(eye-post)<85.)warning=surveyGround(post);
+        if(warning && worldThreads.warningRaised() && length(eye-*warning)<29.)
+            lamps[lampCount++]={*warning+Vec{0,2.42,0},float(std::lerp(4.2,.45,view.daylight)),true};
+    }
     if(built&&(night||underground)){
         std::vector<std::pair<double,Cell>> nearby;
         for(const auto& [cell,ratio]:network.lamps){
@@ -2676,6 +2683,7 @@ void Game::drawField(){
     }
     renderer.draw(grid);
     if(surveyReady){drawSignalStations(eye);drawEchoWreck(eye);drawCoastalFish(eye);drawSmallRoad(eye);}
+    if(warning)drawWarningPost(*warning);
     if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(eye-*scoutSub.position)<100.){
         if(!scoutHull.vertices)buildScoutMeshes();
         renderer.draw(scoutSub.piloting?scoutHelm:scoutHull,*scoutSub.position,1,-scoutSub.yaw);
@@ -2887,19 +2895,25 @@ std::string Game::waypointName(threads::Place site) const{
     return std::string(threads::placeNames[std::size_t(site)]);
 }
 
+Vec Game::journalGoal(int story,int stage) const{
+    const auto site=threads::stories[story].legs[stage].place;
+    return story==0 && site==threads::Place::Camp?threads::warningPost(worldThreadSites):worldThreadSites.at(site);
+}
 std::string Game::routeBearing(int id) const{
     if(!surveyReady || id<0 || id>=threads::Count ||
        worldThreads.stage[id]>=threads::stories[id].count ||
        (id==1 && !worldThreadSites.coast))return {};
     const auto& leg=threads::stories[id].legs[worldThreads.stage[id]];
-    const Vec d=worldThreadSites.at(leg.place)-feet;
+    const Vec d=journalGoal(id,worldThreads.stage[id])-feet;
     const double range=std::hypot(d.x,d.z);
-    return waypointName(leg.place)+" / "+meters(range)+" "+bearing(std::atan2(d.x,-d.z));
+    const bool warning=id==0&&leg.place==threads::Place::Camp;
+    return (warning?"Camp Warning Beacon":waypointName(leg.place))+" / "+meters(range)+" "+bearing(std::atan2(d.x,-d.z));
 }
 
 namespace {
 constexpr Vec SignalLo{-.46,.68,-.40},SignalHi{.46,1.30,.40};
 constexpr Vec SignalLens{0,1.19,-.408};
+constexpr Vec WarningLo{-.41,.77,-.34},WarningHi{.41,1.42,.34};
 }
 namespace {
 constexpr Vec EchoLo{-.32,.24,-.23},EchoHi{.32,.68,.23};
@@ -3037,7 +3051,7 @@ bool Game::recoverEchoRecorder(){
 namespace {
 constexpr Vec RubbingLo{-.11,.071,-.075},RubbingHi{.11,.22,.075},RubbingAim{0,.145,0};
 }
-std::optional<Vec> Game::smallRoadGround(Vec at) const{
+std::optional<Vec> Game::surveyGround(Vec at) const{
     // Never request streaming from rendering. Use the actual sampled terrain
     // under each prop so it also follows terrain changes rather than floating.
     const auto c=floorCell(at);
@@ -3083,14 +3097,14 @@ void Game::drawSmallRoad(Vec eye){
         smallRoadMarker.upload(marker);smallRoadNail.upload(nail);
         smallRoadNotch.upload(notch);smallRoadSeal.upload(seal);
     }
-    if(const auto at=smallRoadGround(from))renderer.draw(smallRoadMarker,*at);
+    if(const auto at=surveyGround(from))renderer.draw(smallRoadMarker,*at);
     const Vec across=unit(Vec{from.z-to.z,0,to.x-from.x});
     for(int i=1;i<=5;++i){
         const Vec trail=from+(to-from)*(double(i)/6.)+across*std::sin(i*.9)*.48;
         if(length(eye-trail)<20.)
-            if(const auto at=smallRoadGround(trail))renderer.draw(smallRoadNail,*at,1,0,nullptr,.45f);
+            if(const auto at=surveyGround(trail))renderer.draw(smallRoadNail,*at,1,0,nullptr,.45f);
     }
-    if(const auto at=smallRoadGround(to)){
+    if(const auto at=surveyGround(to)){
         renderer.draw(smallRoadNotch,*at);
         renderer.draw(smallRoadSeal,*at,1,0,nullptr,worldThreads.stage[2]<2?.75f:0.f);
     }
@@ -3101,7 +3115,7 @@ bool Game::aimsAtSmallRoad() const{
     const Vec site=worldThreadSites.at(threads::Place::Notch);
     const threads::Contact contact{feet,body(),true,grounded,false,flying};
     if(!threads::qualifies(threads::stories[2].legs[1],site,contact))return false;
-    const auto at=smallRoadGround(site);
+    const auto at=surveyGround(site);
     if(!at)return false;
     const Vec eye=camera(),dir=viewDirection(yaw,pitch);
     const double reach=.56+1.5*body();
@@ -3164,6 +3178,40 @@ void Game::drawSignalStations(Vec eye){
         renderer.draw(signalLamp,at,1,0,nullptr,live?1.25f:0.f);
     }
 }
+void Game::drawWarningPost(Vec at){
+    if(!warningFrame.vertices){
+        Geometry frame,lens,flag;
+        const Color wood{.68f,.57f,.45f},copper{.78f,.55f,.35f},warn{.92f,.36f,.17f};
+        frame.box({-.47,-.18,-.39},{.47,.13,.39},Stone);
+        for(double x:{-.28,.28}){
+            frame.box({x-.065,.08,-.14},{x+.065,2.10,.14},Timber,wood);
+            frame.tube({x,.35,-.14},{-x,.74,-.14},.026,Iron);
+        }
+        frame.box(WarningLo,WarningHi,Timber,wood);
+        for(double z:{-.35,.35}){
+            frame.box({-.31,.92,z-.01},{.31,1.30,z+.01},Copper,copper);
+            frame.box({-.27,.98,z-.022},{.21,1.23,z+.022},Timber,{.89f,.83f,.68f});
+            for(int i=0;i<3;++i)
+                frame.tube({-.22,1.03+i*.065,z},{.09+i*.04,1.03+i*.065,z},.013,Iron);
+        }
+        frame.box({-.23,2.13,-.23},{.23,2.23,.23},Copper);
+        frame.box({-.27,2.61,-.26},{.27,2.72,.26},Copper);
+        for(double x:{-.184,.184})for(double z:{-.185,.185})
+            frame.tube({x,2.2,z},{x,2.65,z},.017,Iron);
+        frame.tube({0,2.71,0},{0,3.30,0},.038,Iron);
+        lens.stone({0,2.42,0},.188,Lamp,{1.f,.67f,.19f},6,10);
+        for(int i=0;i<7;++i){
+            const double a=i/7.,b=(i+1)/7.;
+            const auto edge=[](double t,double y){return Vec{t*1.28,y+.04*std::sin(t*8.),.065*std::sin(t*7.)};};
+            flag.quad(edge(a,0),edge(b,0),edge(b,-.61*(1.-b)),edge(a,-.61*(1.-a)),Timber,warn);
+        }
+        warningFrame.upload(frame);warningLens.upload(lens);warningFlag.upload(flag);
+    }
+    renderer.draw(warningFrame,at);
+    const bool raised=worldThreads.warningRaised();
+    renderer.draw(warningLens,at,1,0,nullptr,raised?1.6f:0.f);
+    if(raised)renderer.draw(warningFlag,at+Vec{.03,3.24,0},1,.18*std::sin(playTime*1.8));
+}
 std::optional<threads::Place> Game::aimedSignalStation() const{
     if(!surveyReady||level>=0||scoutSub.piloting||swimming.active||flying||!grounded)return {};
     const Vec eye=camera(),dir=viewDirection(yaw,pitch);
@@ -3171,11 +3219,14 @@ std::optional<threads::Place> Game::aimedSignalStation() const{
     constexpr double reach=3.6;
     for(const auto& leg:threads::stories[0].legs){
         if(leg.way!=threads::Way::Operate)continue;
-        const Vec at=worldThreadSites.at(leg.place);
-        if(!threads::qualifies(leg,at,contact))continue;
-        const auto cell=floorCell(at);
+        const auto point=worldThreadSites.at(leg.place);
+        if(!threads::qualifies(leg,point,contact))continue;
+        const bool campPost=leg.place==threads::Place::Camp;
+        const auto at=campPost?surveyGround(threads::warningPost(worldThreadSites)):std::optional{point};
+        if(!at)continue;
+        const auto cell=floorCell(*at);
         if(!world.tileReady(cell.x>>5,cell.z>>5))continue;
-        const double hit=rayBox(eye,dir,at+SignalLo,at+SignalHi,reach);
+        const double hit=rayBox(eye,dir,*at+(campPost?WarningLo:SignalLo),*at+(campPost?WarningHi:SignalHi),reach);
         if(hit>=reach)continue;
         const auto obstruction=world.ray(eye,dir,FineDepth,hit);
         if(!obstruction)return leg.place;
@@ -3191,15 +3242,22 @@ bool Game::useSignalStation(){
     if(threads::signalStation(worldThreads)!=station){
         if(*station==threads::Place::Shore && worldThreads.stage[0]==0)
             message("Receiver: silence. The ridge relay is still offline.");
+        else if(*station==threads::Place::Camp)
+            message(worldThreads.warningRaised()?"Warning posted: keep to high ground after dark.":"No warning logged yet. The shore receiver holds the last transmission.");
         else message("Signal holds steady.");
         return true;
     }
     const threads::Contact contact{feet,body(),true,grounded,false,flying};
     const auto advance=threads::observe(worldThreads,worldThreadSites,contact,progression,station);
-    if(advance.moved&1u)
-        message(*station==threads::Place::Ridge?
+    if(advance.moved&1u){
+        if(*station==threads::Place::Camp){
+            if(worldThreads.tracking==0)worldThreads.tracking=-1;
+            message(advance.paid&1u?"Beacon lit. Keep to high ground after dark. +18 Lifebloom":
+                "Beacon lit. Keep to high ground after dark. Reward waits for wallet space.");
+        }else message(*station==threads::Place::Ridge?
             "Relay online. Its far receiver is waiting.":
-            "Warning decoded: evacuate inland. Bring it to Base Camp.");
+            "Warning decoded: keep to high ground after dark. Raise the beacon at camp.");
+    }
     return true;
 }
 
@@ -3333,7 +3391,7 @@ void Game::drawMap(float s){
     const auto pin=worldThreads.tracking;
     std::optional<Vec> destination;
     if(!routeBearing(pin).empty()){
-        destination=worldThreadSites.at(threads::stories[pin].legs[worldThreads.stage[pin]].place);
+        destination=journalGoal(pin,worldThreads.stage[pin]);
         const auto tile=parent(floorCell(*destination),32);
         maxTile=std::max({maxTile,std::abs(tile.x),std::abs(tile.z)});
     }
@@ -3499,7 +3557,9 @@ void Game::drawHud(){
             else if(const auto station=aimedSignalStation()){
                 const bool operating=threads::signalStation(worldThreads)==station;
                 hit=interactButton()+std::string(operating?
-                    (*station==threads::Place::Ridge?"  Restore relay":"  Tune receiver"):"  Inspect signal");
+                    (*station==threads::Place::Ridge?"  Restore relay":
+                     *station==threads::Place::Camp?"  Raise warning beacon":"  Tune receiver"):
+                     (*station==threads::Place::Camp?"  Read warning board":"  Inspect signal"));
             }else if(target){
                 hit=materialName(target->id);
                 if(level<0 && precision>0)hit+="  "+meters(1.0/subdivisions(precision));
@@ -5000,11 +5060,11 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     travel(threads::Place::Glade);travel(threads::Place::Notch,1);
     require(worldThreads.stage[2]==1&&progression.balance()==0,
         "walking over the notch is not the same as reading it");
-    const auto notch=smallRoadGround(worldThreadSites.at(threads::Place::Notch));
+    const auto notch=surveyGround(worldThreadSites.at(threads::Place::Notch));
     require(bool(notch),"small road landmark is on loaded, dry terrain");
     bool reachedNotch=false;
     for(Vec offset:{Vec{0,0,.63},Vec{0,0,-.63},Vec{.63,0,0},Vec{-.63,0,0}}){
-        auto ground=smallRoadGround(*notch+offset);
+        auto ground=surveyGround(*notch+offset);
         if(!ground)continue;
         feet=*ground+Vec{0,.015,0};
         const Vec d=*notch+RubbingAim-camera();
@@ -5083,7 +5143,10 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     travel(threads::Place::Shore);travel(threads::Place::Camp);
     require(worldThreads.claimed(1)&&progression.balance()==18,"wreck and shore route pays independently");
     const auto faceStation=[&](threads::Place site){
-        const Vec anchor=worldThreadSites.at(site);
+        const auto post=site==threads::Place::Camp?
+            surveyGround(threads::warningPost(worldThreadSites)):std::optional{worldThreadSites.at(site)};
+        require(bool(post),"signal objective has a loaded ground anchor");
+        const Vec anchor=*post;
         bool found=false;
         for(const Vec offset:{Vec{0,0,2.6},Vec{0,0,-2.6},Vec{2.6,0,0},Vec{-2.6,0,0}}){
             feet=anchor+offset;
@@ -5100,6 +5163,9 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     faceStation(threads::Place::Shore);
     key(E);
     require(worldThreads.stage[0]==0,"out-of-order receiver does not skip the relay");
+    travel(threads::Place::Camp);faceStation(threads::Place::Camp);key(E);
+    require(!worldThreads.warningRaised()&&worldThreads.stage[0]==0,
+        "reading the warning board early cannot finish the main story");
     travel(threads::Place::Ridge);
     require(worldThreads.stage[0]==0,"walking over a relay cannot activate it");
     faceStation(threads::Place::Ridge);
@@ -5121,7 +5187,20 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     controllerInteractOrAscend();
     require(worldThreads.stage[0]==2,"controller uses the real receiver interaction");
     travel(threads::Place::Camp);
-    require(worldThreads.claimed(0)&&progression.balance()==36,"main route and all receipts");
+    require(!worldThreads.warningRaised()&&progression.balance()==18,"walking back to camp must not light the beacon");
+    faceStation(threads::Place::Camp);
+    auto darkBeacon=output;darkBeacon+=".beacon-off.ppm";
+    auto liveBeacon=output;liveBeacon+=".beacon-lit.ppm";
+    const auto oldClock=solarClock;
+    solarClock=0.;
+    draw(1280,720);capture(darkBeacon);
+    controllerInteractOrAscend();
+    require(worldThreads.warningRaised()&&worldThreads.claimed(0)&&progression.balance()==36,
+        "controller actually lights the camp beacon and pays one story reward");
+    draw(1280,720);capture(liveBeacon);
+    solarClock=oldClock;
+    key(E);
+    require(progression.balance()==36,"rereading the warning board cannot pay again");
     travel(threads::Place::Camp);
     require(progression.balance()==36,"revisiting a site cannot pay again");
     key(M);key(Right);key(Right);key(Down);key(Enter);key(Up);key(Up);key(Enter);
@@ -5139,7 +5218,7 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     saveFile.clear();
     {
         Game restored(renderer,data,sample,true,true);
-        require(restored.worldThreads.paid==7&&restored.progression.balance()==0&&
+        require(restored.worldThreads.paid==7&&restored.worldThreads.warningRaised()&&restored.progression.balance()==0&&
             restored.fieldKits.installed(fieldkit::Kit::Trail)&&restored.fieldKits.installed(fieldkit::Kit::Fin)&&
             restored.fieldKits.installed(fieldkit::Kit::Scout),
             "native save roundtrip preserves quest receipts, wallet and all kits");
@@ -5149,7 +5228,7 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     key(M);key(Right);
     draw(1280,720);
     capture(output);
-    std::cout<<"PASS native field stations, wreck and moving shoals, optional stories, workshop purchases and save receipts; Small Road rubbing\n";
+    std::cout<<"PASS native field stations, wreck and moving shoals, optional stories, workshop purchases and save receipts; Small Road rubbing and persistent camp warning beacon\n";
 }
 
 void Game::verifyCampaignScout(){

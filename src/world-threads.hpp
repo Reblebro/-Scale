@@ -21,7 +21,7 @@ inline constexpr std::array stories{
         "The warning was for the people inland. Now it can reach them again.",
         {{{Place::Ridge,Way::Operate,"Aim at the Windwatch relay and bring it online."},
           {Place::Shore,Way::Operate,"Tune the receiver at the Shore Station."},
-          {Place::Camp,Way::Walk,"Bring your notes back to Base Camp."}}},3,18},
+          {Place::Camp,Way::Operate,"Raise the warning beacon at Base Camp."}}},3,18},
     Story{"Where the Tide Keeps It","The survey skiff vanished with its tide recorder still aboard.",
         "The skiff sent one last warning. The recovered tide log can guide the next crew.",
         {{{Place::Sounding,Way::Recover,"Dive to the Echo Wreck and recover the tide recorder."},
@@ -42,6 +42,8 @@ struct Sites {
     double wreckBed{};
     Vec at(Place p) const {return point[static_cast<std::size_t>(p)];}
 };
+
+inline Vec warningPost(const Sites& s){return s.at(Place::Camp)+Vec{3,0,0};}
 
 inline Sites layout(std::uint64_t seed) {
     const auto height=[&](double x,double z){return natural::surfaceHeight(x,z,seed);};
@@ -105,6 +107,7 @@ struct Progress {
     std::array<int,Count> stage{};
     unsigned paid{};
     int tracking=-1;
+    bool warningRaised() const {return stage[0]==stories[0].count;}
     bool claimed(int id) const {return (paid&(1u<<unsigned(id)))!=0;}
 };
 struct Contact {
@@ -143,7 +146,7 @@ inline Update observe(Progress& p,const Sites& sites,const Contact& c,lifebloom:
             const bool trigger=interaction?operated==leg.place:!operated;
             if(trigger&&qualifies(leg,sites.at(leg.place),c)){++step;result.moved|=1u<<unsigned(id);}
         }
-        if(!operated&&step==story.count&&!p.claimed(id)&&wallet.earn(story.reward)){
+        if((!operated||(result.moved&(1u<<unsigned(id))))&&step==story.count&&!p.claimed(id)&&wallet.earn(story.reward)){
             p.paid|=1u<<unsigned(id);result.paid|=1u<<unsigned(id);
         }
     }

@@ -15,11 +15,14 @@ the right coordinates while flying or in a realm does not count.
 
 - **The Long Signal:** find the old aerial at Windwatch Ridge, aim at its
   cabinet and press **Interact** (E or B/Circle by default). Tune the second
-  station near the water, then bring the warning to Base Camp. Both stations
-  are in the world even without tracking. The status lights change as each
-  station comes online. Looking away, flying, and being blocked by terrain
-  don't activate a cabinet. No tools or resources are required.
-  A pre-existing journal keeps its current progress.
+  station near the water, then read the warning board beside Base Camp.
+  Interact to raise the warning pennant and light the beacon. The beacon
+  lights the ground around camp at night and remains raised after a reload.
+  The board is visible before the mission and can be read again afterward.
+  All three stations are in the world without tracking. Looking away,
+  flying, and being blocked by terrain don't activate a station. No tools
+  or resources are required. Old completed journals start with the
+  beacon already lit. If the wallet is full, the earned reward waits for space.
 - **Where the Tide Keeps It:** find the wreck of a survey skiff, dive and
   aim at the lit brass tide recorder. Interact while actually underwater
   to recover it, surface at the Shore Station, and file the crew’s last log

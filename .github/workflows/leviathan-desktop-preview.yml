@@ -66,6 +66,9 @@ jobs:
           grep -Fq 'PASS native field stations' journal-native.txt
           test -s field-journal.ppm
           test -s field-journal.ppm.small-road.ppm
+          test -s field-journal.ppm.beacon-off.ppm
+          test -s field-journal.ppm.beacon-lit.ppm
+          ! cmp -s field-journal.ppm.beacon-off.ppm field-journal.ppm.beacon-lit.ppm
       - name: Rehearse exact Linux picker updates from stable and preview, with rollback
         env:
           GH_TOKEN: ${{ github.token }}
@@ -200,6 +203,7 @@ jobs:
             # location and a .NET process's working directory need not match.
             $journalProof=Join-Path $root 'field-journal.ppm'
             $roadProof=$journalProof + '.small-road.ppm'
+            $beaconProof=@(($journalProof + '.beacon-off.ppm'),($journalProof + '.beacon-lit.ppm'))
             $journalArgs='--renderer opengl --no-save --verify-world-threads "' + $journalProof + '"'
             foreach ($argsLine in @('--no-save --verify-goblin-ai',
                                     '--no-save --verify-goblin-animation',
@@ -228,6 +232,16 @@ jobs:
                     !(Test-Path -LiteralPath $journalProof -PathType Leaf) -or (Get-Item -LiteralPath $journalProof).Length -le 0 -or
                     !(Test-Path -LiteralPath $roadProof -PathType Leaf) -or (Get-Item -LiteralPath $roadProof).Length -le 0)) {
                   throw 'Windows Field Journal did not complete native acceptance'
+                }
+                if ($argsLine -like '*--verify-world-threads*') {
+                  foreach ($proof in $beaconProof) {
+                    if (!(Test-Path -LiteralPath $proof -PathType Leaf) -or (Get-Item -LiteralPath $proof).Length -le 0) {
+                      throw 'Windows Camp Warning Beacon proof screenshot is missing'
+                    }
+                  }
+                  if ((Get-FileHash -LiteralPath $beaconProof[0]).Hash -eq (Get-FileHash -LiteralPath $beaconProof[1]).Hash) {
+                    throw 'Windows Camp Warning Beacon proof images are identical'
+                  }
                 }
               } finally { $check.Dispose() }
             }
