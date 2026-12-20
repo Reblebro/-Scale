@@ -467,7 +467,10 @@ class Game {
     int journalRow{};
     double surveyPoll{};
     bool surveyReady{};
-    Mesh signalTower,signalReceiver,signalLamp;
+    Mesh signalTower,signalReceiver,signalLamp,echoWreck,echoRecorder,echoRecorderGlow;
+    void drawEchoWreck(Vec eye);
+    bool aimsAtEchoRecorder() const;
+    bool recoverEchoRecorder();
     void drawSignalStations(Vec eye);
     std::optional<threads::Place> aimedSignalStation() const;
     bool useSignalStation();

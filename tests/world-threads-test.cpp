@@ -18,7 +18,7 @@ int main(){
         if(!s.coast)continue;
         ++coastCount;
         const auto wet=s.at(threads::Place::Sounding),dry=s.at(threads::Place::Shore);
-        assert(natural::surfaceHeight(wet.x,wet.z,seed+i)<wet.y);
+        assert(natural::surfaceHeight(wet.x,wet.z,seed+i)==s.wreckBed && s.wreckBed<wet.y && s.wreckBed>=17.5);
         assert(dry.y>24.5 && std::hypot(wet.x-dry.x,wet.z-dry.z)<145.);
     }
     assert(coastCount>=32);
@@ -43,7 +43,16 @@ int main(){
     assert(visit(threads::Place::Glade).paid==0);
     assert(p.stage[0]==0 && p.stage[2]==3 && wallet.balance()==18);
     assert(visit(threads::Place::Sounding).moved==0);
-    assert(visit(threads::Place::Sounding,1.,true).moved==2);
+    const auto recover=[&](threads::Contact c){
+        return threads::observe(p,sites,c,wallet,threads::Place::Sounding);
+    };
+    assert(visit(threads::Place::Sounding,1.,true).moved==0);
+    assert(recover(contact(threads::Place::Sounding,1.,false)).moved==0);
+    assert(recover(contact(threads::Place::Sounding,.25,true)).moved==0);
+    auto distant=contact(threads::Place::Sounding,1.,true);distant.feet.x+=4;
+    assert(recover(distant).moved==0);
+    assert(recover(contact(threads::Place::Sounding,1.,true)).moved==2);
+    assert(recover(contact(threads::Place::Sounding,1.,true)).moved==0);
     assert(visit(threads::Place::Shore).moved==2);
     assert(visit(threads::Place::Camp).paid==2);
     assert(p.stage[0]==0 && wallet.balance()==36);

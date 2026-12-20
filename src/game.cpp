@@ -1490,7 +1490,7 @@ void Game::key(int key) {
     }
     if(key==B && level>=0){ascend();return;}
     if(key==E){
-        if(scoutInteract() || useSignalStation())return;
+        if(recoverEchoRecorder() || scoutInteract() || useSignalStation())return;
         const int oldFamily=family,oldLevel=level;
         const Vec point=deviceTarget?deviceTarget->v()+Vec{.5,.5,.5}:camera();
         if(interact(true)){if(oldFamily==family && oldLevel==level)noticeWitness(point);return;}
@@ -2665,7 +2665,7 @@ void Game::drawField(){
         }
     }
     renderer.draw(grid);
-    if(surveyReady)drawSignalStations(eye);
+    if(surveyReady){drawSignalStations(eye);drawEchoWreck(eye);}
     if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(eye-*scoutSub.position)<100.){
         if(!scoutHull.vertices)buildScoutMeshes();
         renderer.draw(scoutSub.piloting?scoutHelm:scoutHull,*scoutSub.position,1,-scoutSub.yaw);
@@ -2890,6 +2890,80 @@ namespace {
 constexpr Vec SignalLo{-.46,.68,-.40},SignalHi{.46,1.30,.40};
 constexpr Vec SignalLens{0,1.19,-.408};
 }
+namespace {
+constexpr Vec EchoLo{-.32,.24,-.23},EchoHi{.32,.68,.23};
+constexpr Vec EchoCenter{0,.46,0};
+}
+void Game::drawEchoWreck(Vec eye){
+    if(!worldThreadSites.coast)return;
+    const Vec at=worldThreadSites.at(threads::Place::Sounding);
+    const auto tile=parent(floorCell(at),32);
+    if(length(eye-at)>52. || !world.tileReady(tile.x,tile.z))return;
+    if(!echoWreck.vertices){
+        // A broken survey skiff: visible keel, sprung ribs, torn plating
+        // and a recorder on the floating end of the old signal cable.
+        Geometry hull,recorder,beacon;
+        const double floor=worldThreadSites.wreckBed-at.y;
+        const Color steel{.65f,.79f,.76f}, iron{.58f,.55f,.47f};
+        const Color rust{.73f,.48f,.26f},brass{1.0f,.78f,.46f};
+        hull.tube({0,floor+.14,-1.65},{0,floor+.19,1.62},.105,Iron,iron);
+        const auto rib=[&](int i,double side){
+            constexpr std::array<double,5> widths{.27,.76,.88,.69,.23};
+            return Vec{side*widths[i],floor+.49+.095*i,1.6-.79*i};
+        };
+        for(int i=0;i<5;++i){
+            const Vec p{0,floor+.145,1.6-.79*i};
+            for(double edge:{-1.,1.})hull.tube(p,rib(i,edge),.055,Iron,rust);
+            if(i==4)continue;
+            for(double edge:{-1.,1.}){
+                if(edge>0 && (i==1||i==2))continue; // a split open side
+                const Vec a=rib(i,edge),b=rib(i+1,edge);
+                hull.tube(a,b,.050,Iron,steel);
+                hull.quad(a,b,{0,floor+.15,b.z},{0,floor+.15,a.z},Steel,steel);
+            }
+        }
+        hull.box({-.42,floor+.19,.50},{.39,floor+.29,1.06},Timber);
+        hull.tube({-.45,floor+.27,-.55},{.58,floor+.88,.09},.064,Copper,rust);
+        hull.tube({-.46,floor+.27,-.55},{-.57,-.25,-.35},.022,Iron,iron);
+        hull.tube({-.57,-.25,-.35},{-.19,.28,0},.022,Iron,iron);
+        hull.tube({.17,.17,0},{.17,.31,0},.036,Iron,iron);
+        hull.stone({.17,.16,0},.13,Copper,brass,4,8);
+        recorder.box(EchoLo,EchoHi,BrassTexture,brass);
+        for(double x:{-.24,.24})
+            recorder.box({x-.035,.23,-.241},{x+.035,.69,.241},Iron,{.82f,.75f,.66f});
+        recorder.tube({-.21,.68,0},{-.21,.87,0},.027,Iron,iron);
+        for(double z:{-.235,.235})
+            beacon.stone({0,.48,z},.066,Lamp,{.40f,.95f,.84f},4,8);
+        echoWreck.upload(hull);echoRecorder.upload(recorder);echoRecorderGlow.upload(beacon);
+    }
+    renderer.draw(echoWreck,at);
+    if(worldThreads.stage[1]==0 && world.waterAt(at+EchoCenter)){
+        renderer.draw(echoRecorder,at);
+        renderer.draw(echoRecorderGlow,at,1,0,nullptr,1.10f);
+    }
+}
+bool Game::aimsAtEchoRecorder() const{
+    if(!surveyReady||!worldThreadSites.coast||level>=0||flying||scoutSub.piloting||
+       !swimming.active||worldThreads.stage[1]!=0||body()<=.25)return false;
+    const auto at=worldThreadSites.at(threads::Place::Sounding);
+    if(std::abs(feet.x-at.x)>3. || std::abs(feet.z-at.z)>3.)return false;
+    const Vec eye=camera(),dir=viewDirection(yaw,pitch);
+    const auto tile=parent(floorCell(at),32);
+    if(!world.tileReady(tile.x,tile.z)||!world.waterAt(eye)||!world.waterAt(at+EchoCenter))return false;
+    const threads::Contact c{feet,body(),true,false,true,flying};
+    if(!threads::qualifies(threads::stories[1].legs[0],at,c))return false;
+    const double hit=rayBox(eye,dir,at+EchoLo,at+EchoHi,2.8);
+    return hit<2.8&&!world.ray(eye,dir,FineDepth,hit);
+}
+bool Game::recoverEchoRecorder(){
+    if(!aimsAtEchoRecorder())return false;
+    const threads::Contact contact{feet,body(),true,false,true,false};
+    const auto step=threads::observe(worldThreads,worldThreadSites,contact,progression,threads::Place::Sounding);
+    if(!(step.moved&2u))return false;
+    message("Tide recorder recovered. Get ashore with the crew's last log.");
+    return true;
+}
+
 void Game::drawSignalStations(Vec eye){
     for(auto site:{threads::Place::Ridge,threads::Place::Shore}){
         const Vec at=worldThreadSites.at(site);
@@ -3302,6 +3376,12 @@ void Game::drawHud(){
                 renderer.text((fieldWidth-renderer.textWidth(tip,.75f*s))*.5f,
                     fieldHeight*.5f+27*s,tip,creamInk,.75f*s);
             }
+        if(aimsAtEchoRecorder()){
+            const auto button=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):keyName(platform::E);
+            const std::string tip=button+"  Recover tide recorder";
+            renderer.text((fieldWidth-renderer.textWidth(tip,.75f*s))*.5f,
+                fieldHeight*.5f+27*s,tip,creamInk,.75f*s);
+        }
         const auto guide=routeBearing(worldThreads.tracking);
         if(!guide.empty()){
             const float x=fieldWidth-m-std::min(fieldWidth*.37f,315*s);
@@ -4708,8 +4788,32 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     require(wantsCapture()&&worldThreads.tracking==2,"map journal tracks a side story without opting into the main");
     travel(threads::Place::Glade);travel(threads::Place::Notch,1);travel(threads::Place::Glade);
     require(worldThreads.stage[0]==0&&worldThreads.claimed(2)&&progression.balance()==18,"independent side quest reward");
-    travel(threads::Place::Sounding,0,true);travel(threads::Place::Shore);travel(threads::Place::Camp);
-    require(worldThreads.claimed(1)&&progression.balance()==36,"swim and shore route pays independently");
+    travel(threads::Place::Sounding,0,true);
+    require(worldThreads.stage[1]==0,"swimming over the wreck does not recover the recorder");
+    const Vec wreck=worldThreadSites.at(threads::Place::Sounding);
+    bool reachable=false;
+    for(const Vec offset:{Vec{0,-.3,1.8},Vec{0,-.3,-1.8},Vec{1.8,-.3,0},Vec{-1.8,-.3,0}}){
+        feet=wreck+offset;
+        const Vec d=wreck+EchoCenter-camera();
+        yaw=std::atan2(d.x,-d.z);pitch=std::atan2(d.y,std::hypot(d.x,d.z));
+        if(!overlapsField(feet,body())&&aimsAtEchoRecorder()){reachable=true;break;}
+    }
+    require(reachable,"actual wreck has an unobstructed swim approach");
+    const auto oldAim=yaw;
+    yaw+=Pi;key(E);yaw=oldAim;
+    require(worldThreads.stage[1]==0,"cannot salvage while looking away");
+    const Vec pose=feet;
+    feet.y=24.6;key(E);feet=pose;
+    require(worldThreads.stage[1]==0,"dry camera cannot salvage");
+    draw(1280,720);
+    require(echoRecorder.vertices>0&&echoWreck.vertices>0,"native wreck and recorder meshes rendered");
+    auto wreckImage=output;wreckImage+=".wreck.ppm";capture(wreckImage);
+    controllerInteractOrAscend();
+    require(worldThreads.stage[1]==1&&!aimsAtEchoRecorder(),"controller recovers recorder once");
+    key(E);
+    require(worldThreads.stage[1]==1&&progression.balance()==18,"salvage cannot repeat or pay before returning");
+    travel(threads::Place::Shore);travel(threads::Place::Camp);
+    require(worldThreads.claimed(1)&&progression.balance()==36,"wreck and shore route pays independently");
     const auto faceStation=[&](threads::Place site){
         const Vec anchor=worldThreadSites.at(site);
         bool found=false;
@@ -4767,7 +4871,7 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     key(M);key(Right);
     draw(1280,720);
     capture(output);
-    std::cout<<"PASS native signal station keyboard/controller interactions, optional order, land/swim/scale contacts, save/reload and single payout\n";
+    std::cout<<"PASS native field stations and wreck salvage, keyboard/controller, optional routes, live meshes, and exact save receipts\n";
 }
 
 void Game::verifyCampaignScout(){

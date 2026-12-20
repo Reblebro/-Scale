@@ -20,8 +20,12 @@ the right coordinates while flying or in a realm does not count.
   station comes online. Looking away, flying, and being blocked by terrain
   don't activate a cabinet. No tools or resources are required.
   A pre-existing journal keeps its current progress.
-- **Where the Tide Keeps It:** reach a real submerged sounding in the
-  generated terrain, get back onto the shore, and file the dive notes.
+- **Where the Tide Keeps It:** find the wreck of a survey skiff, dive and
+  aim at the lit brass tide recorder. Interact while actually underwater
+  to recover it, surface at the Shore Station, and file the crew’s last log
+  at camp. The recorder can only be taken once, even across a reload.
+  Previously logged stages remain valid. The skiff is landmark geometry;
+  the seabed, shore, and other terrain retain their existing collision.
 - **The Small Road:** find a glade, shrink to survey a nearby notch, and
   return at normal size.
 

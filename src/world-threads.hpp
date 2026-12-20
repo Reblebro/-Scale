@@ -9,7 +9,7 @@
 
 namespace threads {
 enum class Place { Ridge, Shore, Camp, Sounding, Glade, Notch };
-enum class Way { Walk, Dive, Small, Operate };
+enum class Way { Walk, Recover, Small, Operate };
 struct Leg { Place place; Way way; std::string_view objective; };
 struct Story {
     std::string_view name, hook, close;
@@ -22,9 +22,9 @@ inline constexpr std::array stories{
         {{{Place::Ridge,Way::Operate,"Aim at the Windwatch relay and bring it online."},
           {Place::Shore,Way::Operate,"Tune the receiver at the Shore Station."},
           {Place::Camp,Way::Walk,"Bring your notes back to Base Camp."}}},3,18},
-    Story{"Where the Tide Keeps It","A survey crew heard a second signal below the water.",
-        "You found where the sound sinks. Leave a note for the next diver.",
-        {{{Place::Sounding,Way::Dive,"Dive at the Echo Sounding."},
+    Story{"Where the Tide Keeps It","The survey skiff vanished with its tide recorder still aboard.",
+        "The skiff sent one last warning. The recovered tide log can guide the next crew.",
+        {{{Place::Sounding,Way::Recover,"Dive to the Echo Wreck and recover the tide recorder."},
           {Place::Shore,Way::Walk,"Surface and reach the Shore Station on foot."},
           {Place::Camp,Way::Walk,"Leave your dive record at Base Camp."}}},3,18},
     Story{"The Small Road","The old trail didn't vanish. It goes where full-size feet never look.",
@@ -35,10 +35,11 @@ inline constexpr std::array stories{
 };
 inline constexpr int Count=static_cast<int>(stories.size());
 inline constexpr std::array<std::string_view,6> placeNames={
-    "Windwatch Ridge","Shore Station","Base Camp","Echo Sounding","Needle Glade","Stone Notch"};
+    "Windwatch Ridge","Shore Station","Base Camp","Echo Wreck","Needle Glade","Stone Notch"};
 struct Sites {
     std::array<Vec,6> point{};
     bool coast{};
+    double wreckBed{};
     Vec at(Place p) const {return point[static_cast<std::size_t>(p)];}
 };
 
@@ -80,10 +81,12 @@ inline Sites layout(std::uint64_t seed) {
     for(int z=-768;z<=768;z+=12)for(int x=-768;x<=768;x+=12){
         const double px=x+.5,pz=z+.5;
         const double d=px*px+(pz+7)*(pz+7);
-        if(d>=best||d<50.*50.||height(px,pz)>21.45)continue;
+        if(d>=best||d<50.*50.)continue;
+        const double bed=height(px,pz);
+        if(bed<17.5||bed>21.45)continue;
         if(height(px+2,pz)>22.||height(px-2,pz)>22.||
            height(px,pz+2)>22.||height(px,pz-2)>22.)continue;
-        best=d;wet={px,22.15,pz};
+        best=d;wet={px,22.15,pz};s.wreckBed=bed;
     }
     if(best==1e30)return s;
     double coastDist=1e30;
@@ -114,7 +117,7 @@ inline bool qualifies(const Leg& leg,Vec p,const Contact& c) {
     if(!c.surface||c.flying||!std::isfinite(c.feet.x)||!std::isfinite(c.feet.y)||
        !std::isfinite(c.feet.z)||!std::isfinite(c.size)||c.size<=0.)return false;
     const double distance=std::hypot(c.feet.x-p.x,c.feet.z-p.z);
-    if(leg.way==Way::Dive)return c.diving&&distance<=4.5&&c.feet.y>=p.y-2.2&&c.feet.y<=p.y+.75;
+    if(leg.way==Way::Recover)return c.diving&&c.size>.25&&distance<=3.0&&c.feet.y>=p.y-2.3&&c.feet.y<=p.y+.75;
     if(!c.grounded||c.diving||std::abs(c.feet.y-p.y)>2.6)return false;
     if(leg.way==Way::Small)return distance<=2.0&&c.size<=.25&&c.size>=.015625;
     return distance<=(leg.place==Place::Camp?5.5:3.75)&&c.size>.25;
@@ -130,16 +133,17 @@ inline Update observe(Progress& p,const Sites& sites,const Contact& c,lifebloom:
     Update result;
     if(!c.surface||c.flying)return result;
     for(int id=0;id<Count;++id){
-        if((operated&&id!=0)||(id==1&&!sites.coast))continue;
+        if(id==1&&!sites.coast)continue;
         const auto& story=stories[id];
         auto& step=p.stage[id];
         if(step<0||step>story.count)continue;
         if(step<story.count){
             const auto& leg=story.legs[step];
-            const bool trigger=leg.way==Way::Operate?operated==leg.place:!operated;
+            const bool interaction=leg.way==Way::Operate || leg.way==Way::Recover;
+            const bool trigger=interaction?operated==leg.place:!operated;
             if(trigger&&qualifies(leg,sites.at(leg.place),c)){++step;result.moved|=1u<<unsigned(id);}
         }
-        if(step==story.count&&!p.claimed(id)&&wallet.earn(story.reward)){
+        if(!operated&&step==story.count&&!p.claimed(id)&&wallet.earn(story.reward)){
             p.paid|=1u<<unsigned(id);result.paid|=1u<<unsigned(id);
         }
     }
