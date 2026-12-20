@@ -467,6 +467,10 @@ class Game {
     int journalRow{};
     double surveyPoll{};
     bool surveyReady{};
+    Mesh signalTower,signalReceiver,signalLamp;
+    void drawSignalStations(Vec eye);
+    std::optional<threads::Place> aimedSignalStation() const;
+    bool useSignalStation();
     void drawMap(float scale);
     void drawJournal(float scale);
     void updateWorldThreads(double dt);

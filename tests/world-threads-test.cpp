@@ -47,8 +47,22 @@ int main(){
     assert(visit(threads::Place::Shore).moved==2);
     assert(visit(threads::Place::Camp).paid==2);
     assert(p.stage[0]==0 && wallet.balance()==36);
-    assert(visit(threads::Place::Ridge).moved==1);
-    assert(visit(threads::Place::Shore).moved==1);
+    using enum threads::Place;
+    assert(threads::signalStation(p)==Ridge);
+    assert(visit(Ridge).moved==0 && visit(Shore).moved==0);
+    const auto activate=[&](threads::Place site,threads::Contact c){
+        return threads::observe(p,sites,c,wallet,site);
+    };
+    assert(activate(Shore,contact(Shore,1.,false)).moved==0);
+    assert(activate(Ridge,contact(Camp,1.,false)).moved==0);
+    assert(activate(Ridge,contact(Ridge,.25,false)).moved==0);
+    assert(activate(Ridge,contact(Ridge,1.,true)).moved==0);
+    assert(activate(Ridge,contact(Ridge,1.,false)).moved==1);
+    assert(threads::signalStation(p)==Shore);
+    assert(activate(Ridge,contact(Ridge,1.,false)).moved==0);
+    assert(visit(Shore).moved==0);
+    assert(activate(Shore,contact(Shore,1.,false)).moved==1);
+    assert(!threads::signalStation(p));
     assert(visit(threads::Place::Camp).paid==1);
     assert(wallet.balance()==54);
     p.tracking=1;

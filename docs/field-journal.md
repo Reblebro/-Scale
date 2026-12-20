@@ -13,8 +13,13 @@ is no main-story prerequisite, timer, teleport, gun requirement, or forced
 camera or movement. Full-size landmarks need grounded movement; visiting
 the right coordinates while flying or in a realm does not count.
 
-- **The Long Signal:** survey a ridge and shore, then assemble the
-  observations at Base Camp.
+- **The Long Signal:** find the old aerial at Windwatch Ridge, aim at its
+  cabinet and press **Interact** (E or B/Circle by default). Tune the second
+  station near the water, then bring the warning to Base Camp. Both stations
+  are in the world even without tracking. The status lights change as each
+  station comes online. Looking away, flying, and being blocked by terrain
+  don't activate a cabinet. No tools or resources are required.
+  A pre-existing journal keeps its current progress.
 - **Where the Tide Keeps It:** reach a real submerged sounding in the
   generated terrain, get back onto the shore, and file the dive notes.
 - **The Small Road:** find a glade, shrink to survey a nearby notch, and

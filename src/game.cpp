@@ -1489,7 +1489,7 @@ void Game::key(int key) {
     }
     if(key==B && level>=0){ascend();return;}
     if(key==E){
-        if(scoutInteract())return;
+        if(scoutInteract() || useSignalStation())return;
         const int oldFamily=family,oldLevel=level;
         const Vec point=deviceTarget?deviceTarget->v()+Vec{.5,.5,.5}:camera();
         if(interact(true)){if(oldFamily==family && oldLevel==level)noticeWitness(point);return;}
@@ -2664,6 +2664,7 @@ void Game::drawField(){
         }
     }
     renderer.draw(grid);
+    if(surveyReady)drawSignalStations(eye);
     if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(eye-*scoutSub.position)<100.){
         if(!scoutHull.vertices)buildScoutMeshes();
         renderer.draw(scoutSub.piloting?scoutHelm:scoutHull,*scoutSub.position,1,-scoutSub.yaw);
@@ -2884,6 +2885,94 @@ std::string Game::routeBearing(int id) const{
     return waypointName(leg.place)+" / "+meters(range)+" "+bearing(std::atan2(d.x,-d.z));
 }
 
+namespace {
+constexpr Vec SignalLo{-.46,.68,-.40},SignalHi{.46,1.30,.40};
+constexpr Vec SignalLens{0,1.19,-.408};
+}
+void Game::drawSignalStations(Vec eye){
+    for(auto site:{threads::Place::Ridge,threads::Place::Shore}){
+        const Vec at=worldThreadSites.at(site);
+        const auto cell=floorCell(at);
+        if(length(eye-at)>100 || !world.tileReady(cell.x>>5,cell.z>>5))continue;
+        auto& mesh=site==threads::Place::Ridge?signalTower:signalReceiver;
+        if(!mesh.vertices){
+            Geometry frame;
+            frame.box({-.53,-.40,-.44},{.53,.14,.44},Stone,{.66f,.72f,.73f});
+            for(double x:{-.35,.35}){
+                frame.tube({x,.10,-.29},{x,1.29,-.29},.052,Iron);
+                frame.tube({x,.10,.29},{x,1.29,.29},.052,Iron);
+                frame.tube({x,.21,-.29},{x,.83,.29},.027,Iron);
+            }
+            frame.box(SignalLo,SignalHi,Steel,{.43f,.63f,.60f});
+            frame.box({-.47,1.27,-.42},{.47,1.35,.42},Copper,{.65f,.55f,.41f});
+            for(double x:{-.29,.29})for(double z:{-.40,.40}){
+                const double side=z>0?1.:-1.;
+                frame.box({x-.10,.87,z-.018},{x+.10,1.14,z+.018},Iron);
+                for(double y:{.92,.99,1.06})frame.tube({x-.07,y,z+side*.024},{x+.07,y,z+side*.024},.014,Copper);
+            }
+            frame.tube({0,1.30,.11},{0,site==threads::Place::Ridge?3.60:2.05,.11},.046,Iron);
+            if(site==threads::Place::Ridge){
+                for(double y:{2.13,2.55,2.97}){
+                    const double span=.59-(y-2.13)*.29;
+                    frame.tube({-span,y,.11},{span,y,.11},.038,Copper);
+                    frame.tube({0,y,-span},{0,y,span+.14},.024,Iron);
+                }
+                frame.tube({-.68,.12,.55},{0,2.51,.11},.014,Iron);
+                frame.tube({.68,.12,-.51},{0,2.51,.11},.014,Iron);
+            }else for(int i=-2;i<=2;++i)
+                frame.tube({i*.11,1.58,.08},{i*.17,1.87,-.32},.022,Copper);
+            mesh.upload(frame);
+        }
+        if(!signalLamp.vertices){
+            Geometry lens;
+            for(double z:{SignalLens.z,-SignalLens.z})
+                lens.stone({0,SignalLens.y,z},.061,Lamp,{.39f,.90f,.73f},4,8);
+            signalLamp.upload(lens);
+        }
+        renderer.draw(mesh,at);
+        const bool live=worldThreads.stage[0]>(site==threads::Place::Ridge?0:1);
+        renderer.draw(signalLamp,at,1,0,nullptr,live?1.25f:0.f);
+    }
+}
+std::optional<threads::Place> Game::aimedSignalStation() const{
+    if(!surveyReady||level>=0||scoutSub.piloting||swimming.active||flying||!grounded)return {};
+    const Vec eye=camera(),dir=viewDirection(yaw,pitch);
+    const threads::Contact contact{feet,body(),true,grounded,false,flying};
+    constexpr double reach=3.6;
+    for(const auto& leg:threads::stories[0].legs){
+        if(leg.way!=threads::Way::Operate)continue;
+        const Vec at=worldThreadSites.at(leg.place);
+        if(!threads::qualifies(leg,at,contact))continue;
+        const auto cell=floorCell(at);
+        if(!world.tileReady(cell.x>>5,cell.z>>5))continue;
+        const double hit=rayBox(eye,dir,at+SignalLo,at+SignalHi,reach);
+        if(hit>=reach)continue;
+        const auto obstruction=world.ray(eye,dir,FineDepth,hit);
+        if(!obstruction)return leg.place;
+    }
+    return {};
+}
+bool Game::useSignalStation(){
+    // Normal tools, furniture, portals, and the scout keep their own input.
+    const auto station=aimedSignalStation();
+    if(!station)return false;
+    focus();
+    if(deviceTarget || gateTarget)return false;
+    if(threads::signalStation(worldThreads)!=station){
+        if(*station==threads::Place::Shore && worldThreads.stage[0]==0)
+            message("Receiver: silence. The ridge relay is still offline.");
+        else message("Signal holds steady.");
+        return true;
+    }
+    const threads::Contact contact{feet,body(),true,grounded,false,flying};
+    const auto advance=threads::observe(worldThreads,worldThreadSites,contact,progression,station);
+    if(advance.moved&1u)
+        message(*station==threads::Place::Ridge?
+            "Relay online. Its far receiver is waiting.":
+            "Warning decoded: evacuate inland. Bring it to Base Camp.");
+    return true;
+}
+
 void Game::updateWorldThreads(double dt){
     if(!surveyReady || level>=0 || scoutSub.piloting)return;
     surveyPoll-=std::max(0.,dt);
@@ -2920,7 +3009,7 @@ void Game::drawJournal(float s){
         renderer.rect(x+16*s,yy,w-32*s,42*s,i==journalRow?Color{.13f,.25f,.29f,.98f}:Color{.08f,.15f,.19f,.98f});
         renderer.text(x+27*s,yy+4*s,story.name,pin?mint:white,.94f*s);
         const std::string mark=!ready?"NO SOUNDING CHARTED":state==story.count?"COMPLETE":pin?"TRACKING":
-            std::to_string(state)+"/"+std::to_string(story.count)+" SURVEYS";
+            std::to_string(state)+"/"+std::to_string(story.count)+" STEPS";
         renderer.text(x+w-27*s-renderer.textWidth(mark,.71f*s),yy+9*s,mark,ready?mint:menuMuted,.71f*s);
     }
     const auto& story=threads::stories[journalRow];const int step=worldThreads.stage[journalRow];
@@ -2948,7 +3037,7 @@ void Game::drawJournal(float s){
     }else{
         prose(story.hook,244,menuMuted,.73f);
         auto objective=std::string(story.legs[step].objective);
-        if(story.legs[step].place==threads::Place::Shore&&!worldThreadSites.coast)objective="Reach the Inland Signal Post on foot.";
+        if(story.legs[step].place==threads::Place::Shore&&!worldThreadSites.coast)objective=journalRow==0?"Tune the receiver at the Inland Signal Post.":objective;
         prose(objective,275,menuInk,.79f);
         prose(routeBearing(journalRow),306,menuAccent,.74f);
     }
@@ -3196,6 +3285,14 @@ void Game::drawHud(){
         if(presence<reach)renderer.text(m,59*s,god::OfficialName,amber,0.65f*s);
     }
     if(surveyReady && level<0 && wantsCapture()){
+        if(!deviceTarget && !gateTarget)
+            if(const auto station=aimedSignalStation()){
+                const bool operating=threads::signalStation(worldThreads)==station;
+                const std::string tip=(gamepadConnected?"B / Circle":keyName(platform::E))+
+                    std::string(operating?(*station==threads::Place::Ridge?"  Restore relay":"  Tune receiver"):"  Inspect signal");
+                renderer.text((fieldWidth-renderer.textWidth(tip,.75f*s))*.5f,
+                    fieldHeight*.5f+27*s,tip,creamInk,.75f*s);
+            }
         const auto guide=routeBearing(worldThreads.tracking);
         if(!guide.empty()){
             const float x=fieldWidth-m-std::min(fieldWidth*.37f,315*s);
@@ -4604,7 +4701,45 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     require(worldThreads.stage[0]==0&&worldThreads.claimed(2)&&progression.balance()==18,"independent side quest reward");
     travel(threads::Place::Sounding,0,true);travel(threads::Place::Shore);travel(threads::Place::Camp);
     require(worldThreads.claimed(1)&&progression.balance()==36,"swim and shore route pays independently");
-    travel(threads::Place::Ridge);travel(threads::Place::Shore);travel(threads::Place::Camp);
+    const auto faceStation=[&](threads::Place site){
+        const Vec anchor=worldThreadSites.at(site);
+        bool found=false;
+        for(const Vec offset:{Vec{0,0,2.6},Vec{0,0,-2.6},Vec{2.6,0,0},Vec{-2.6,0,0}}){
+            feet=anchor+offset;
+            const auto cell=floorCell(feet);
+            if(const auto* roof=world.roof(cell))
+                feet.y=roof->height(feet.x-cell.x,feet.z-cell.z)+.04;
+            const Vec d=anchor+Vec{0,1.05,0}-camera();
+            yaw=std::atan2(d.x,-d.z);pitch=std::atan2(d.y,std::hypot(d.x,d.z));
+            if(aimedSignalStation()==site){found=true;break;}
+        }
+        require(found,"station has a dry, unobstructed nearby approach");
+    };
+    travel(threads::Place::Shore);
+    faceStation(threads::Place::Shore);
+    key(E);
+    require(worldThreads.stage[0]==0,"out-of-order receiver does not skip the relay");
+    travel(threads::Place::Ridge);
+    require(worldThreads.stage[0]==0,"walking over a relay cannot activate it");
+    faceStation(threads::Place::Ridge);
+    const auto facing=yaw;
+    yaw+=3.141592653589793;
+    key(E);
+    require(worldThreads.stage[0]==0,"interact misses when facing away");
+    yaw=facing;
+    const Vec stand=feet;
+    grounded=false;key(E);grounded=true;
+    require(worldThreads.stage[0]==0,"airborne interact cannot activate station");
+    feet+=Vec{0,0,15};key(E);feet=stand;
+    require(worldThreads.stage[0]==0,"out of range interact cannot activate station");
+    key(E);key(E);
+    require(worldThreads.stage[0]==1,"keyboard powers relay exactly once");
+    draw(1280,720);
+    auto relay=output;relay+=".relay.ppm";capture(relay);
+    travel(threads::Place::Shore);faceStation(threads::Place::Shore);
+    controllerInteractOrAscend();
+    require(worldThreads.stage[0]==2,"controller uses the real receiver interaction");
+    travel(threads::Place::Camp);
     require(worldThreads.claimed(0)&&progression.balance()==54,"main route and all receipts");
     travel(threads::Place::Camp);
     require(progression.balance()==54,"revisiting a site cannot pay again");
@@ -4623,7 +4758,7 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     key(M);key(Right);
     draw(1280,720);
     capture(output);
-    std::cout<<"PASS native field journal navigation, land/swim/scale contacts, optional order, save/reload and single payout\n";
+    std::cout<<"PASS native signal station keyboard/controller interactions, optional order, land/swim/scale contacts, save/reload and single payout\n";
 }
 
 void Game::verifyCampaignScout(){

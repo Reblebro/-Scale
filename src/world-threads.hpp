@@ -3,12 +3,13 @@
 #include "lifebloom-progression.hpp"
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
 namespace threads {
 enum class Place { Ridge, Shore, Camp, Sounding, Glade, Notch };
-enum class Way { Walk, Dive, Small };
+enum class Way { Walk, Dive, Small, Operate };
 struct Leg { Place place; Way way; std::string_view objective; };
 struct Story {
     std::string_view name, hook, close;
@@ -16,10 +17,10 @@ struct Story {
     int count, reward;
 };
 inline constexpr std::array stories{
-    Story{"The Long Signal","Three waymarks were meant to carry a warning inland.",
-        "The ridge and the shore agree. The signal was meant for someone inland.",
-        {{{Place::Ridge,Way::Walk,"Walk to the Windwatch Ridge."},
-          {Place::Shore,Way::Walk,"Read the coast from the Shore Station."},
+    Story{"The Long Signal","The last keeper left two stations tuned to the same signal.",
+        "The warning was for the people inland. Now it can reach them again.",
+        {{{Place::Ridge,Way::Operate,"Aim at the Windwatch relay and bring it online."},
+          {Place::Shore,Way::Operate,"Tune the receiver at the Shore Station."},
           {Place::Camp,Way::Walk,"Bring your notes back to Base Camp."}}},3,18},
     Story{"Where the Tide Keeps It","A survey crew heard a second signal below the water.",
         "You found where the sound sinks. Leave a note for the next diver.",
@@ -53,7 +54,25 @@ inline Sites layout(std::uint64_t seed) {
     s.point[0]=ground(side*(48.+(h>>2)%17)+.5,-42.5-(h>>8)%15);
     s.point[4]=ground(-side*(13.+(h>>16)%5)+.5,10.5+(h>>21)%6);
     s.point[5]=ground(s.point[4].x-side*(5.5+(h>>25)%4),s.point[4].z+3.5);
-    s.point[1]=ground(side*49.5,27.5); // inland fallback
+    // Pick firm, dry ground for controls, including a fallback inland
+    // receiver. The selection is stable across streams and save loads.
+    const auto station=[&](Vec preferred){
+        Vec chosen=preferred;
+        double best=1e30;
+        for(int dz=-18;dz<=18;++dz)for(int dx=-18;dx<=18;++dx){
+            const double d=double(dx*dx+dz*dz);
+            if(d>=best)continue;
+            const auto p=ground(preferred.x+dx,preferred.z+dz);
+            if(p.y<24.8)continue;
+            bool firm=true;
+            for(auto offset:{Vec{1,0,0},Vec{-1,0,0},Vec{0,0,1},Vec{0,0,-1}})
+                firm &= std::abs(height(p.x+offset.x,p.z+offset.z)-p.y)<.65;
+            if(firm){chosen=p;best=d;}
+        }
+        return chosen;
+    };
+    s.point[0]=station(s.point[0]);
+    s.point[1]=station(ground(side*49.5,27.5)); // inland fallback
     // Bounded candidate scan on procedural height only: no streaming requests,
     // file reads, generated props or tile residency changes. Coast is optional.
     double best=1e30;
@@ -100,17 +119,25 @@ inline bool qualifies(const Leg& leg,Vec p,const Contact& c) {
     if(leg.way==Way::Small)return distance<=2.0&&c.size<=.25&&c.size>=.015625;
     return distance<=(leg.place==Place::Camp?5.5:3.75)&&c.size>.25;
 }
-inline Update observe(Progress& p,const Sites& sites,const Contact& c,lifebloom::Progression& wallet) {
+inline std::optional<Place> signalStation(const Progress& p){
+    const int step=p.stage[0];
+    if(step<0||step>=stories[0].count)return {};
+    const auto& leg=stories[0].legs[step];
+    return leg.way==Way::Operate?std::optional{leg.place}:std::nullopt;
+}
+inline Update observe(Progress& p,const Sites& sites,const Contact& c,lifebloom::Progression& wallet,
+                      std::optional<Place> operated={}) {
     Update result;
     if(!c.surface||c.flying)return result;
     for(int id=0;id<Count;++id){
-        if(id==1&&!sites.coast)continue;
+        if((operated&&id!=0)||(id==1&&!sites.coast))continue;
         const auto& story=stories[id];
         auto& step=p.stage[id];
         if(step<0||step>story.count)continue;
         if(step<story.count){
             const auto& leg=story.legs[step];
-            if(qualifies(leg,sites.at(leg.place),c)){++step;result.moved|=1u<<unsigned(id);}
+            const bool trigger=leg.way==Way::Operate?operated==leg.place:!operated;
+            if(trigger&&qualifies(leg,sites.at(leg.place),c)){++step;result.moved|=1u<<unsigned(id);}
         }
         if(step==story.count&&!p.claimed(id)&&wallet.earn(story.reward)){
             p.paid|=1u<<unsigned(id);result.paid|=1u<<unsigned(id);
