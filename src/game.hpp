@@ -15,6 +15,7 @@
 #include "campaign-swim.hpp"
 #include "campaign-sub.hpp"
 #include "world-threads.hpp"
+#include "field-kits.hpp"
 #include "controls.hpp"
 #include "gamepad-bindings.hpp"
 #include "settlement.hpp"
@@ -463,7 +464,14 @@ class Game {
     void selectMaterial(int id);
     threads::Progress worldThreads;
     threads::Sites worldThreadSites;
-    bool journalPage{};
+    fieldkit::Locker fieldKits;
+    enum class SurveyPage { Map, Journal, Workshop };
+    SurveyPage surveyPage=SurveyPage::Map;
+    int fieldKitRow{};
+    std::string fieldKitNotice;
+    bool fieldKitService() const;
+    void buyFieldKit();
+    void drawFieldWorkshop(float scale);
     int journalRow{};
     double surveyPoll{};
     bool surveyReady{};

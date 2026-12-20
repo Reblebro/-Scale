@@ -71,6 +71,15 @@ inline void campaignSwimChecks(){
     const auto validFlow=campaign_water::current({47,24,73},62108432);
     check(validFlow!=campaign_water::current({47,24,73},62108433),"different seeds should vary the flow field");
     check(campaign_water::bounded({INFINITY,0,0})==Vec{},"invalid flow must not propagate");
+    State stockFin,betterFin;
+    Vec stockPath{.5,3.25,.5},betterPath=stockPath;
+    const auto swimThrust=[&](State& s,Vec& p,double power,Vec dir){
+        return campaign_swim::advance(s,p,1.,PlayerHeight,1./120.,dir,0.,false,1.,
+            wet,[&](Vec at,double size,int axis,double d){return coast.sweep(at,size,axis,d);},east,power);
+    };
+    for(int i=0;i<120;++i){swimThrust(stockFin,stockPath,1.,{0,0,-1});swimThrust(betterFin,betterPath,1.25,{0,0,-1});}
+    check(betterPath.z<stockPath.z-.45&&std::abs(betterPath.x-stockPath.x)<1e-10,
+        "fins boost real stroke, not shared current drift");
     check(coast.edits().empty() && originalRevision==coast.revision(),"Swimming and water probes must not edit terrain.");
     World refined([](Cell){return int(Air);});
     refined.restoreEdit({1,Cell{1,5,1},Water});

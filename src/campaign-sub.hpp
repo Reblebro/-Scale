@@ -81,7 +81,7 @@ std::optional<Vec> exitPoint(const State& s,const Valid& valid,const Path& path)
     return {};
 }
 template<class Wet,class Clear,class Flow=campaign_water::Still>
-void advance(State& s,double dt,double surge,double sway,double rise,double lookYaw,const Wet& wet,const Clear& clear,const Flow& flow={}){
+void advance(State& s,double dt,double surge,double sway,double rise,double lookYaw,const Wet& wet,const Clear& clear,const Flow& flow={},double propellerPower=1.){
     if(!s.piloting || !s.position || !std::isfinite(dt) || dt<=0 || !std::isfinite(surge) ||
        !std::isfinite(sway) || !std::isfinite(rise) || !std::isfinite(lookYaw))return;
     dt=std::min(dt,1./30.);
@@ -90,7 +90,7 @@ void advance(State& s,double dt,double surge,double sway,double rise,double look
     Vec planar=nose(s.yaw)*std::clamp(surge,-1.,1.)+starboard(s.yaw)*std::clamp(sway,-1.,1.);
     if(length(planar)>1.)planar=unit(planar);
     if(!navigable(*s.position,wet,clear)){s.velocity={};return;}
-    const Vec desired=planar*4.6+Vec{0,1.75*std::clamp(rise,-1.,1.),0}+
+    const Vec desired=planar*(4.6*std::clamp(propellerPower,1.,1.20))+Vec{0,1.75*std::clamp(rise,-1.,1.),0}+
         campaign_water::bounded(flow(*s.position))*.65;
     constexpr double response=3.8;
     const double blend=-std::expm1(-response*dt);

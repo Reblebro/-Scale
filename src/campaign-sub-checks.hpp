@@ -52,6 +52,16 @@ inline void campaignSubChecks(){
         "current pushed the scout through a solid wall");
     for(int i=0;i<120;++i)advance(drifting,1./120.,0,-.4,0,0,wet,clear,tide);
     check(drifting.position->x<5.25,"scout thrust could not overcome passive flow");
+    State baseline,upgraded;
+    baseline.position=upgraded.position=Vec{0,4,-8};
+    baseline.piloting=upgraded.piloting=true;
+    for(int i=0;i<120;++i){
+        advance(baseline,1./120.,1,0,0,0,wet,clear,tide,1.);
+        advance(upgraded,1./120.,1,0,0,0,wet,clear,tide,1.20);
+    }
+    check(upgraded.position->z<baseline.position->z-.55&&
+          std::abs(upgraded.position->x-baseline.position->x)<1e-10,
+        "impeller must boost hull thrust without changing the current");
     check(basin.revision()==0,"scout modified world data");
     std::stringstream saved;
     saved.precision(16);

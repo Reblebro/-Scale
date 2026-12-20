@@ -12,7 +12,7 @@ struct State {
 
 template<class Wet,class Sweep,class Flow=campaign_water::Still>
 bool advance(State& state,Vec& feet,double size,double height,double dt,Vec wish,
-             double rise,bool brisk,double stepHeight,const Wet& wet,const Sweep& sweep,const Flow& flow={}){
+             double rise,bool brisk,double stepHeight,const Wet& wet,const Sweep& sweep,const Flow& flow={},double finPower=1.){
     const auto wetted=[&](Vec at,double fraction){return wet(at+Vec{0,size*height*fraction,0});};
     constexpr double enter=.68,remain=.43;
     if(!wetted(feet,state.active?remain:enter)){state.reset();return false;}
@@ -23,7 +23,7 @@ bool advance(State& state,Vec& feet,double size,double height,double dt,Vec wish
     // Keep world-current motion roughly size independent at swimming sizes,
     // but cap body-relative drift for the tiny scale tiers and their colliders.
     const Vec drift=campaign_water::bounded(flow(feet+Vec{0,size*height*remain,0}));
-    const Vec target=wish*(brisk?3.4:2.35)+Vec{0,std::clamp(rise,-1.,1.)*1.75,0}+
+    const Vec target=wish*((brisk?3.4:2.35)*std::clamp(finPower,1.,1.25))+Vec{0,std::clamp(rise,-1.,1.)*1.75,0}+
         drift/std::max(size,.36);
     constexpr double response=7.;
     const double blend=-std::expm1(-response*dt);

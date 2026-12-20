@@ -481,7 +481,7 @@ void Game::movement(double dt,const Motion& controls) {
     if(scoutSub.piloting){
         campaign_sub::advance(scoutSub,dt,controls.ahead,controls.across,
             controls.rise-(controls.crouch?1.:0.),yaw,
-            [&](Vec p){return world.waterAt(p);},[&](Box b){return scoutClear(b);},flow);
+            [&](Vec p){return world.waterAt(p);},[&](Box b){return scoutClear(b);},flow,fieldKits.boost(fieldkit::Kit::Scout));
         feet=*scoutSub.position;
         return;
     }
@@ -507,7 +507,7 @@ void Game::movement(double dt,const Motion& controls) {
     };
     if(!flying && campaign_swim::advance(swimming,feet,scale,hullHeight(),dt,wish,
         controls.rise-(controls.crouch?1.:0.),controls.brisk,stepHeight,
-        [&](Vec p){return world.waterAt(p);},sweep,flow)){
+        [&](Vec p){return world.waterAt(p);},sweep,flow,scale==1.?fieldKits.boost(fieldkit::Kit::Fin):1.)){
         grounded=false;previousJump=controls.jump;vertical.reset();
         smoothInput={};footstepGait.reset();
         if(modernWorld && zoom==0 && !scoutSub.position && scoutSub.searchCooldown<=0){
@@ -521,7 +521,8 @@ void Game::movement(double dt,const Motion& controls) {
     if(flying)wish.y=controls.rise;
     moveInput(dt,wish);
     const auto speed=modernWorld?mobility::scaledSpeed:mobility::speed;
-    const Vec move=smoothInput*(dt*speed(scale,false,flying,controls.crouch,controls.brisk));
+    const double kitSpeed=fieldkit::trailMultiplier(fieldKits,scale,grounded,flying,controls.crouch,controls.brisk);
+    const Vec move=smoothInput*(dt*speed(scale,false,flying,controls.crouch,controls.brisk)*kitSpeed);
     mobility::advance(feet,scale,move,dt,stepHeight,modernWorld?scale:std::max(scale,0.0018),flying,controls.jump,
         previousJump,grounded,vertical,sweep);
     const double actual=std::hypot(feet.x-beforeStep.x,feet.z-beforeStep.z);
@@ -1426,8 +1427,17 @@ void Game::key(int key) {
     }
     if(map){
         if(key==M){map=false;return;}
-        if(surveyReady && (key==Left || key==Right || key==Tab))journalPage=!journalPage;
-        else if(journalPage){
+        if(surveyReady && (key==Left || key==Right || key==Tab)){
+            const int page=int(surveyPage);
+            surveyPage=SurveyPage(key==Tab?(page+1)%3:page==0?1:std::clamp(page+(key==Right?1:-1),0,2));
+            fieldKitNotice.clear();
+        }else if(surveyPage==SurveyPage::Workshop){
+            if(key==Up || key==Down){
+                fieldKitRow=std::clamp(fieldKitRow+(key==Up?-1:1),0,fieldkit::Count-1);
+                fieldKitNotice.clear();
+            }
+            if(key==Enter)buyFieldKit();
+        }else if(surveyPage==SurveyPage::Journal){
             if(key==Up)journalRow=std::max(0,journalRow-1);
             if(key==Down)journalRow=std::min(threads::Count-1,journalRow+1);
             if(key==Enter || key==Space){
@@ -2867,7 +2877,8 @@ void Game::drawMaterials(float s){
 }
 void Game::openSurvey(){
     map=true;
-    journalPage=false;
+    surveyPage=SurveyPage::Map;
+    fieldKitNotice.clear();
     if(worldThreads.tracking>=0)journalRow=worldThreads.tracking;
 }
 
@@ -3116,12 +3127,56 @@ void Game::drawJournal(float s){
         prose(objective,275,menuInk,.79f);
         prose(routeBearing(journalRow),306,menuAccent,.74f);
     }
-    const auto nav=gamepadConnected?"D-pad browse / A or Cross track / B or Circle close":"Arrows browse / Enter track / Esc close";
+    const auto nav=gamepadConnected?"D-pad browse / A track / Right workshop / B close":"Up-Down browse / Enter track / Right workshop / Esc close";
     renderer.text(left,y+337*s,nav,menuMuted,.68f*s);
 }
 
+bool Game::fieldKitService() const{
+    if(!surveyReady||level>=0||swimming.active||scoutSub.piloting||flying||!grounded||body()!=1.)return false;
+    const Vec at=worldThreadSites.at(threads::Place::Camp);
+    return std::hypot(feet.x-at.x,feet.z-at.z)<=6. && std::abs(feet.y-at.y)<=2.6;
+}
+void Game::buyFieldKit(){
+    using enum fieldkit::Purchase;
+    switch(fieldKits.buy(fieldkit::Kit(fieldKitRow),fieldKitService(),worldThreads.paid!=0,progression)){
+        case Installed:fieldKitNotice="Installed. No need to equip it.";break;
+        case CampOnly:fieldKitNotice="Install at Base Camp, on foot at full scale.";break;
+        case NeedsStory:fieldKitNotice="Complete any Field Journal story first.";break;
+        case NeedsCredits:fieldKitNotice="Not enough Lifebloom. Nothing was spent.";break;
+        case AlreadyInstalled:fieldKitNotice="Already installed. Nothing was spent.";break;
+        default:break;
+    }
+}
+void Game::drawFieldWorkshop(float s){
+    const float w=std::min(fieldWidth-22*s,610*s),h=330*s,x=(fieldWidth-w)*.5f,y=(fieldHeight-h)*.5f;
+    menuFrame(renderer,x,y,w,h,s,"Field Workshop");
+    const auto credits=std::to_string(progression.balance())+" LIFEBLOOM";
+    renderer.text(x+w-20*s-renderer.textWidth(credits,.77f*s),y+15*s,credits,menuAccent,.77f*s);
+    renderer.text(x+20*s,y+50*s,"EXPEDITION GEAR / KEEP EVERY KIT YOU INSTALL",menuMuted,.69f*s);
+    for(int i=0;i<fieldkit::Count;++i){
+        const float yy=y+(77+54*i)*s;
+        const auto& plan=fieldkit::Plans[i];
+        const auto installed=fieldKits.installed(fieldkit::Kit(i));
+        renderer.rect(x+17*s,yy,w-34*s,49*s,i==fieldKitRow?Color{.13f,.25f,.29f,.98f}:Color{.08f,.15f,.19f,.98f});
+        renderer.text(x+28*s,yy+3*s,plan.name,installed?mint:creamInk,.94f*s);
+        const std::string tag=installed?"INSTALLED":"18 LIFEBLOOM";
+        renderer.text(x+w-26*s-renderer.textWidth(tag,.64f*s),yy+8*s,tag,menuAccent,.64f*s);
+        renderer.text(x+28*s,yy+27*s,plan.description,menuInk,.70f*s);
+    }
+    std::string hint=fieldKitNotice;
+    if(hint.empty()){
+        if(!fieldKitService())hint="Browse anywhere. Install at Base Camp.";
+        else if(worldThreads.paid==0)hint="Complete any Field Journal story to unlock installation.";
+        else hint=gamepadConnected?"A or Cross installs the selected kit":"Enter installs the selected kit";
+    }
+    renderer.text(x+24*s,y+257*s,hint,menuAccent,.78f*s);
+    renderer.line(x+22*s,y+286*s,w-44*s,1,rule);
+    renderer.text(x+24*s,y+299*s,gamepadConnected?"D-pad left: Journal / B or Circle: close":"Left: Journal / Esc: close",menuMuted,.70f*s);
+}
+
 void Game::drawMap(float s){
-    if(surveyReady && journalPage){drawJournal(s);return;}
+    if(surveyReady && surveyPage==SurveyPage::Journal){drawJournal(s);return;}
+    if(surveyReady && surveyPage==SurveyPage::Workshop){drawFieldWorkshop(s);return;}
     const float w=390*s,h=(scoutSub.position?462.f:434.f)*s,ax=(fieldWidth-w)*0.5f,ay=(fieldHeight-h)*0.5f;
     menuFrame(renderer,ax,ay,w,h,s,"Survey Map");
     const float x=ax+18*s,y=ay+48*s,side=w-36*s;
@@ -4031,7 +4086,7 @@ bool Game::save() {
     out<<"rifleloaded "<<rifleLoaded<<"\n";
     wardrobe.write(out);
     progression.write(out);
-    if(modernWorld)threads::write(out,worldThreads);
+    if(modernWorld){threads::write(out,worldThreads);fieldKits.write(out);}
     out<<"goblinreputation";
     for(int trust:goblinReputation)out<<" "<<std::clamp(trust,0,100);
     out<<"\n";
@@ -4100,6 +4155,7 @@ void Game::load(){
     scoutSub.reset();
     swimming.reset();
     worldThreads={};
+    fieldKits={};
     if(saveFile.empty())return;
     std::ifstream in(saveFile);
     if(!in){
@@ -4116,7 +4172,7 @@ void Game::load(){
         return;
     }
     progression={}; // historical saves have no Lifebloom economy record
-    bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false;
+    bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false;
     std::size_t read=0;
     bool complete=false;
     while(std::getline(in,line) && read++<600000) {
@@ -4135,6 +4191,12 @@ void Game::load(){
                 readOnly();
             }
             threadsSeen=true;
+        }else if(key=="field_kits"){
+            if(kitsSeen||!fieldKits.read(entry)){
+                message("Field kit record is invalid or newer. Original save kept intact.");
+                readOnly();
+            }
+            kitsSeen=true;
         }else if(key=="mode"){
             if(entry>>modernWorld)world.sculptedTerrain=modernWorld;
         }else if(key=="roll"){
@@ -4784,10 +4846,24 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         require(length(feet-saved)<1e-8,"no teleport while recording a survey");
     };
     require(wantsCapture(),"default field is free to move");
+    travel(threads::Place::Camp);
+    key(M);key(Right);key(Right);key(Enter);
+    require(surveyPage==SurveyPage::Workshop&&!fieldKits.installed(fieldkit::Kit::Trail)&&progression.balance()==0,
+        "workshop opens but cannot spend before a story");
+    key(M);
     key(M);key(Right);key(Down);key(Down);key(Enter);
     require(wantsCapture()&&worldThreads.tracking==2,"map journal tracks a side story without opting into the main");
     travel(threads::Place::Glade);travel(threads::Place::Notch,1);travel(threads::Place::Glade);
     require(worldThreads.stage[0]==0&&worldThreads.claimed(2)&&progression.balance()==18,"independent side quest reward");
+    key(M);key(Right);key(Right);key(Enter);
+    require(!fieldKits.installed(fieldkit::Kit::Trail)&&progression.balance()==18,
+        "remote workshop preview must not spend");
+    key(M);
+    travel(threads::Place::Camp);
+    key(M);key(Right);key(Right);key(Down);key(Enter);key(Enter);
+    require(fieldKits.installed(fieldkit::Kit::Fin)&&!fieldKits.installed(fieldkit::Kit::Trail)&&progression.balance()==0,
+        "side quest can buy a chosen kit before the main quest, without double spending");
+    key(M);
     travel(threads::Place::Sounding,0,true);
     require(worldThreads.stage[1]==0,"swimming over the wreck does not recover the recorder");
     const Vec wreck=worldThreadSites.at(threads::Place::Sounding);
@@ -4811,9 +4887,9 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     controllerInteractOrAscend();
     require(worldThreads.stage[1]==1&&!aimsAtEchoRecorder(),"controller recovers recorder once");
     key(E);
-    require(worldThreads.stage[1]==1&&progression.balance()==18,"salvage cannot repeat or pay before returning");
+    require(worldThreads.stage[1]==1&&progression.balance()==0,"salvage cannot repeat or pay before returning");
     travel(threads::Place::Shore);travel(threads::Place::Camp);
-    require(worldThreads.claimed(1)&&progression.balance()==36,"wreck and shore route pays independently");
+    require(worldThreads.claimed(1)&&progression.balance()==18,"wreck and shore route pays independently");
     const auto faceStation=[&](threads::Place site){
         const Vec anchor=worldThreadSites.at(site);
         bool found=false;
@@ -4853,9 +4929,16 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     controllerInteractOrAscend();
     require(worldThreads.stage[0]==2,"controller uses the real receiver interaction");
     travel(threads::Place::Camp);
-    require(worldThreads.claimed(0)&&progression.balance()==54,"main route and all receipts");
+    require(worldThreads.claimed(0)&&progression.balance()==36,"main route and all receipts");
     travel(threads::Place::Camp);
-    require(progression.balance()==54,"revisiting a site cannot pay again");
+    require(progression.balance()==36,"revisiting a site cannot pay again");
+    key(M);key(Right);key(Right);key(Down);key(Enter);key(Up);key(Up);key(Enter);
+    require(fieldKits.installed(fieldkit::Kit::Scout)&&fieldKits.installed(fieldkit::Kit::Trail)&&progression.balance()==0,
+        "remaining stories fund scout and trail gear");
+    draw(1280,720);
+    auto workshop=output;workshop+=".workshop.ppm";capture(workshop);
+    key(Escape);
+    require(wantsCapture(),"workshop closes without holding movement");
     auto temp=output;temp+=".fixture";
     if(!std::filesystem::create_directory(temp))throw std::runtime_error("World threads fixture already exists; use a fresh output file");
     const auto sample=temp/"world.save";
@@ -4864,14 +4947,17 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     saveFile.clear();
     {
         Game restored(renderer,data,sample,true,true);
-        require(restored.worldThreads.paid==7&&restored.progression.balance()==54,"native save roundtrip preserves receipt and wallet");
+        require(restored.worldThreads.paid==7&&restored.progression.balance()==0&&
+            restored.fieldKits.installed(fieldkit::Kit::Trail)&&restored.fieldKits.installed(fieldkit::Kit::Fin)&&
+            restored.fieldKits.installed(fieldkit::Kit::Scout),
+            "native save roundtrip preserves quest receipts, wallet and all kits");
         restored.readOnly();
     }
     std::filesystem::remove_all(temp);
     key(M);key(Right);
     draw(1280,720);
     capture(output);
-    std::cout<<"PASS native field stations and wreck salvage, keyboard/controller, optional routes, live meshes, and exact save receipts\n";
+    std::cout<<"PASS native field stations and wreck, optional story order, workshop purchases, no double charge, and exact save receipts\n";
 }
 
 void Game::verifyCampaignScout(){

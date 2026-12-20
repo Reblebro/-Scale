@@ -5,7 +5,7 @@ published stable feed. It doesn’t change version selection, the updater,
 or existing packages.
 
 Open **Survey Map** (M by default, or the controller command wheel).
-Switch to **Field Journal** with Left/Right. Up/Down selects a story and
+Switch to **Field Journal** with Right; Left returns to the map. Up/Down selects a story and
 Enter / A / Cross tracks (or untracks) it. A tracked field goal is marked
 on the existing map; the field HUD gives its distance and bearing.
 All three threads can progress in parallel, whether or not pinned. There
@@ -69,3 +69,23 @@ This is a bounded campaign current, not moving wave collision, a current
 simulation driven by global weather, or the Leviathan fluid solver. No save
 fields or updater feeds change. Use `--campaign-sub-play-test` for the seeded
 native drift, pilot, egress and reload test in addition to the commands above.
+
+### The Field Workshop
+
+From Survey Map, press Right to open the Field Journal, then Right again
+for Field Workshop. Up/Down browses and Enter / A / Cross installs the
+selected kit; Escape / B / Circle closes. You can browse from anywhere.
+Installation needs one completed journal story, 18 Lifebloom, and being
+on foot at full scale within 6 metres of Base Camp. No main-story lock:
+
+- **Trail Cleats**: +18% full-scale grounded sprint speed.
+- **Current Fins**: +25% horizontal swimming thrust at full scale;
+  ascending, diving, current drift, and small-scale movement are unchanged.
+- **Scout Impeller**: +20% horizontal thrust while piloting, without
+  changing buoyancy, the current, or the protected exit speed.
+
+Any story can pay for any one kit. Choose what to buy or keep the credits
+for other Lifebloom purchases. Installed gear is always active where
+applicable. A kit can be bought only once. Its receipt and the debit are
+stored in the same existing world-save transaction. Older saves have no
+installed kits; damaged or unknown kit records leave the original intact.
