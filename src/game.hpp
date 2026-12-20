@@ -16,6 +16,7 @@
 #include "campaign-sub.hpp"
 #include "world-threads.hpp"
 #include "field-kits.hpp"
+#include "coastal-shoal.hpp"
 #include "controls.hpp"
 #include "gamepad-bindings.hpp"
 #include "settlement.hpp"
@@ -476,6 +477,12 @@ class Game {
     double surveyPoll{};
     bool surveyReady{};
     Mesh signalTower,signalReceiver,signalLamp,echoWreck,echoRecorder,echoRecorderGlow;
+    coastfish::Shoal echoShoal;
+    Mesh coastalFish;
+    Geometry coastalFishGeometry;
+    unsigned fishMeshRevision{};
+    void advanceCoastalFish(double dt);
+    void drawCoastalFish(Vec eye);
     void drawEchoWreck(Vec eye);
     bool aimsAtEchoRecorder() const;
     bool recoverEchoRecorder();

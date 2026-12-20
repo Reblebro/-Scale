@@ -1,0 +1,111 @@
+#pragma once
+#include "campaign-current.hpp"
+#include <array>
+#include <cstddef>
+
+namespace coastfish {
+inline constexpr std::size_t Count=20;
+inline constexpr double Step=1./30.,ActiveRange=42.;
+struct Fish{
+    Vec position{},velocity{},heading{1,0,0};
+    double phase{},length{};
+    bool live{},amber{};
+};
+struct Shoal{
+    std::array<Fish,Count> fish{};
+    double elapsed{},pending{};
+    unsigned revision{},phaseTick{};
+    bool initialized{};
+    void reset(){*this={};}
+};
+inline Vec limit(Vec v,double maximum){
+    const auto n=length(v);
+    return n>maximum?v*(maximum/n):v;
+}
+template<class Wet>
+bool clear(Vec p,Vec heading,double size,const Wet& wet){
+    const Vec side=unit(Vec{-heading.z,0,heading.x});
+    const double half=size*.48;
+    return wet(p)&&wet(p+heading*half)&&wet(p-heading*half)&&
+        wet(p+side*size*.16)&&wet(p-side*size*.16)&&
+        wet(p+Vec{0,size*.19,0})&&wet(p-Vec{0,size*.19,0});
+}
+template<class Wet>
+void seed(Shoal& s,Vec reef,std::uint64_t key,const Wet& wet){
+    s.initialized=true;
+    const double phi=double(key&1023)*Pi/512.;
+    for(std::size_t i=0;i<Count;++i){
+        auto& f=s.fish[i];
+        f.amber=i>=12;
+        f.length=(f.amber?.47:.26)+double(i%4)*.029;
+        f.phase=std::fmod(phi+i*2.39996323,2*Pi);
+        for(int probe=0;probe<9;++probe){
+            const double a=f.phase+probe*.73,r=.9+double((i+probe)%6)*.67;
+            const Vec at=reef+Vec{std::cos(a)*r,.55-double((i+probe)%4)*.22,std::sin(a)*r};
+            const Vec direction{-std::sin(a),0,std::cos(a)};
+            if(!clear(at,direction,f.length,wet))continue;
+            f.position=at;f.heading=direction;f.velocity=direction*.4;f.live=true;
+            break;
+        }
+    }
+    ++s.revision;
+}
+template<class Wet>
+void advance(Shoal& s,Vec reef,Vec observer,double dt,std::uint64_t key,const Wet& wet){
+    if(!std::isfinite(dt)||dt<=0||length(observer-reef)>ActiveRange)return;
+    if(!s.initialized)seed(s,reef,key,wet);
+    if(!std::any_of(s.fish.begin(),s.fish.end(),[](const auto& f){return f.live;})){
+        s.pending+=std::min(dt,Step);
+        if(s.pending>=2.){s.pending=0.;seed(s,reef,key,wet);}
+        return;
+    }
+    s.pending+=std::min(dt,Step*3);
+    while(s.pending+1e-12>=Step){
+        s.pending=std::max(0.,s.pending-Step);
+        s.elapsed=std::fmod(s.elapsed+Step,120.);
+        s.phaseTick=(s.phaseTick+1u)%3600u;
+        for(std::size_t i=0;i<Count;++i){
+            auto& f=s.fish[i];
+            if(!f.live)continue;
+            if(!wet(f.position)){
+                f.live=false;continue; // obey changes to the authoritative terrain
+            }
+            const double beat=2.*Pi*s.elapsed/120.;
+            const double orbit=beat*(f.amber?2.:4.)+(f.amber?2.5:0.)+f.phase*.27;
+            const Vec center=reef+Vec{std::cos(orbit)*(f.amber?3.6:2.6),
+                (f.amber?.1:.58)+std::sin(beat*3.+f.phase)*.29,std::sin(orbit)*(f.amber?3.6:2.6)};
+            Vec target=center+Vec{std::cos(f.phase),0.,std::sin(f.phase)}*.76;
+            Vec flee=f.position-observer;
+            flee.y*=.7;
+            const double range=length(flee),alert=f.amber?2.1:2.65;
+            if(range<alert && range>.001)target+=flee*((alert-range)*1.80/range);
+            // Short-range spacing so neighbours fan out rather than stack
+            // in the same orbit. This is bounded by the fixed 20-fish budget.
+            for(std::size_t j=0;j<Count;++j){
+                if(j==i||!s.fish[j].live)continue;
+                const Vec d=f.position-s.fish[j].position;
+                const double r=dot(d,d);
+                if(r>.00001&&r<.22)target+=d*(.12*(.22-r)/r);
+            }
+            Vec want=limit((target-f.position)*1.25,f.amber?1.30:1.65);
+            want+=campaign_water::current(f.position,key)*.56;
+            const Vec v=limit(f.velocity+(want-f.velocity)*.16,2.);
+            bool moved=false;
+            const double parity=i%2?1.:-1.;
+            for(const Vec choice:{v,Vec{v.z*parity,.10,-v.x*parity},Vec{-v.z*parity,-.10,v.x*parity},v*-.42}){
+                if(length(choice)<.001)continue;
+                const Vec flat=unit(Vec{choice.x,0,choice.z});
+                const Vec direction=length(flat)>.01?flat:f.heading;
+                const Vec end=f.position+choice*Step;
+                if(!wet(f.position+choice*(Step*.5))||!clear(end,direction,f.length,wet))continue;
+                f.position=end;f.velocity=choice;
+                const Vec facing=unit(f.heading*.8+direction*.2);
+                f.heading=length(facing)>.001?facing:direction;
+                moved=true;break;
+            }
+            if(!moved)f.velocity={};
+        }
+        ++s.revision;
+    }
+}
+}

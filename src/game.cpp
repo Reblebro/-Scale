@@ -1697,7 +1697,7 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
            fireCooldown<=0 && rifleLoaded>0 && rifleReloadRemaining<=0 &&
            bag[PulseRounds]>=FullBlock)fire();
         updateExpedition(dt);
-        if(wantsCapture())updateWorldThreads(dt);
+        if(wantsCapture()){updateWorldThreads(dt);advanceCoastalFish(dt);}
         updateMicroDistrict();
         updateGoblin(dt);
         updateNorth(dt);
@@ -2675,7 +2675,7 @@ void Game::drawField(){
         }
     }
     renderer.draw(grid);
-    if(surveyReady){drawSignalStations(eye);drawEchoWreck(eye);}
+    if(surveyReady){drawSignalStations(eye);drawEchoWreck(eye);drawCoastalFish(eye);}
     if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(eye-*scoutSub.position)<100.){
         if(!scoutHull.vertices)buildScoutMeshes();
         renderer.draw(scoutSub.piloting?scoutHelm:scoutHull,*scoutSub.position,1,-scoutSub.yaw);
@@ -2905,6 +2905,65 @@ namespace {
 constexpr Vec EchoLo{-.32,.24,-.23},EchoHi{.32,.68,.23};
 constexpr Vec EchoCenter{0,.46,0};
 }
+void Game::advanceCoastalFish(double dt){
+    if(!surveyReady||!worldThreadSites.coast||!world.seed||level>=0)return;
+    const auto reef=worldThreadSites.at(threads::Place::Sounding);
+    const Vec eye=camera();
+    if(length(eye-reef)>coastfish::ActiveRange)return;
+    const auto wet=[&](Vec p){
+        const auto t=parent(floorCell(p),32);
+        return world.tileReady(t.x,t.z)&&world.waterAt(p);
+    };
+    coastfish::advance(echoShoal,reef,eye,dt,*world.seed,wet);
+}
+void Game::drawCoastalFish(Vec eye){
+    if(!worldThreadSites.coast||!echoShoal.initialized)return;
+    const Vec reef=worldThreadSites.at(threads::Place::Sounding);
+    if(length(eye-reef)>coastfish::ActiveRange||!world.waterAt(eye))return;
+    if(fishMeshRevision!=echoShoal.revision){
+        coastalFishGeometry.points.clear();
+        auto& g=coastalFishGeometry;
+        g.points.reserve(6000);
+        constexpr std::array<double,4> bodyX{-.34,-.18,.12,.40};
+        constexpr std::array<double,4> radii{.025,.115,.15,.042};
+        constexpr int Sides=6;
+        for(const auto& f:echoShoal.fish){
+            if(!f.live)continue;
+            const Vec origin=f.position-reef,side{-f.heading.z,0,f.heading.x},up{0,1,0};
+            const double pace=2.*Pi*double(echoShoal.phaseTick)/3600.;
+            const double beat=std::sin(pace*(f.amber?361.:573.)+f.phase);
+            const auto p=[&](double x,double y,double z){
+                const double weight=std::clamp((-.04-x)*2.0,0.,1.);
+                return origin+(f.heading*x+up*y+side*(z+.163*weight*weight*beat))*f.length;
+            };
+            const auto flank=f.amber?Color{1.03f,.63f,.23f}:Color{.48f,1.00f,1.13f};
+            const auto back=f.amber?Color{.58f,.33f,.12f}:Color{.21f,.45f,.53f};
+            const Color belly{.80f,.92f,.85f},eyeTint{.13f,.20f,.17f};
+            const auto crossSection=[&](int ring,int n){
+                const double a=2.*Pi*n/Sides;
+                const double tall=f.amber?1.31:1.;
+                return p(bodyX[ring],std::cos(a)*radii[ring]*tall,std::sin(a)*radii[ring]*.64);
+            };
+            for(int ring=0;ring<3;++ring)for(int k=0;k<Sides;++k)
+                g.quad(crossSection(ring,k),crossSection(ring+1,k),crossSection(ring+1,k+1),crossSection(ring,k+1),
+                    Quartz,k==2||k==3?belly:k==0||k==5?back:flank);
+            for(int k=0;k<Sides;++k)
+                g.triangle(crossSection(3,k),p(.50,0,0),crossSection(3,k+1),Quartz,flank);
+            const Vec root=p(-.32,0,0),tip=p(-.55,0,0);
+            g.triangle(root,p(-.67,.18,0),tip,Quartz,flank);
+            g.triangle(root,tip,p(-.67,-.15,0),Quartz,flank);
+            g.triangle(p(.16,.125,0),p(-.11,.26,0),p(-.22,.075,0),Quartz,back);
+            for(double z:{-1.,1.}){
+                g.triangle(p(.14,-.04,z*.071),p(-.14,-.12,z*.23),p(-.03,-.10,z*.063),Quartz,flank);
+                g.stone(p(.32,.041,z*.047),f.length*.025,Coal,eyeTint,3,5);
+            }
+        }
+        coastalFish.upload(g,true);
+        fishMeshRevision=echoShoal.revision;
+    }
+    renderer.draw(coastalFish,reef);
+}
+
 void Game::drawEchoWreck(Vec eye){
     if(!worldThreadSites.coast)return;
     const Vec at=worldThreadSites.at(threads::Place::Sounding);
@@ -4156,6 +4215,7 @@ void Game::load(){
     swimming.reset();
     worldThreads={};
     fieldKits={};
+    echoShoal.reset();fishMeshRevision=0;coastalFish.clear();
     if(saveFile.empty())return;
     std::ifstream in(saveFile);
     if(!in){
@@ -4875,6 +4935,23 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         if(!overlapsField(feet,body())&&aimsAtEchoRecorder()){reachable=true;break;}
     }
     require(reachable,"actual wreck has an unobstructed swim approach");
+    const auto original=world.revision();
+    advanceCoastalFish(1./60.);
+    const auto living=[](const auto& f){return f.live;};
+    require(std::count_if(echoShoal.fish.begin(),echoShoal.fish.end(),living)>=10,
+        "reef populations spawn in the actual seeded coast");
+    const auto first=echoShoal.fish;
+    for(int i=0;i<90;++i)advanceCoastalFish(1./60.);
+    int drifted=0,amber=0;
+    for(std::size_t i=0;i<echoShoal.fish.size();++i){
+        const auto& f=echoShoal.fish[i];
+        if(!f.live)continue;
+        require(world.waterAt(f.position),"shoal fish left the real water volume");
+        amber+=f.amber;
+        if(length(f.position-first[i].position)>.05)++drifted;
+    }
+    require(drifted>=8&&amber>=3&&world.revision()==original,
+        "two schools swim natively without editing terrain");
     const auto oldAim=yaw;
     yaw+=Pi;key(E);yaw=oldAim;
     require(worldThreads.stage[1]==0,"cannot salvage while looking away");
@@ -4882,7 +4959,8 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     feet.y=24.6;key(E);feet=pose;
     require(worldThreads.stage[1]==0,"dry camera cannot salvage");
     draw(1280,720);
-    require(echoRecorder.vertices>0&&echoWreck.vertices>0,"native wreck and recorder meshes rendered");
+    require(echoRecorder.vertices>0&&echoWreck.vertices>0&&coastalFish.vertices>0,
+        "native wreck, recorder and animated shoal meshes rendered");
     auto wreckImage=output;wreckImage+=".wreck.ppm";capture(wreckImage);
     controllerInteractOrAscend();
     require(worldThreads.stage[1]==1&&!aimsAtEchoRecorder(),"controller recovers recorder once");
@@ -4957,7 +5035,7 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     key(M);key(Right);
     draw(1280,720);
     capture(output);
-    std::cout<<"PASS native field stations and wreck, optional story order, workshop purchases, no double charge, and exact save receipts\n";
+    std::cout<<"PASS native field stations, wreck and moving shoals, optional stories, workshop purchases and save receipts\n";
 }
 
 void Game::verifyCampaignScout(){

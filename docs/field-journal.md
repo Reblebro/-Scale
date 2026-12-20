@@ -89,3 +89,23 @@ for other Lifebloom purchases. Installed gear is always active where
 applicable. A kit can be bought only once. Its receipt and the debit are
 stored in the same existing world-save transaction. Older saves have no
 installed kits; damaged or unknown kit records leave the original intact.
+
+### Echo Wreck wildlife
+
+Two coastal species live around the wreck: small blue glassfin and larger
+amber fish that swim lower and scatter at a shorter distance. The schools
+turn away from the swimmer or scout, follow the campaign’s ambient current,
+and check actual water and terrain around each fish before moving. Tails,
+fins, and body rings bend together on the swimming beat. Nothing spawns in
+dry columns or edits terrain.
+
+There is no tracking, reward, fishing requirement, or new save data. The
+simulation runs in a bounded 42 metre neighbourhood with up to twenty fish
+and a fixed 30 Hz update. One batched mesh is used for nearby submerged views.
+Outside the area no fish update or draw is needed. These are local wildlife
+schools, not a fish population for every ocean biome.
+
+```sh
+c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/coastal-shoal-test.cpp -o /tmp/scale-shoal
+/tmp/scale-shoal
+```
