@@ -236,6 +236,82 @@ class RetryAndRollbackTests(unittest.TestCase):
         self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.22'), 'rolled-back v0.7.22')
         self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 21))
 
+    def test_wrong_shape_base_manifest_does_not_hide_active_install(self):
+        self.stage()
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        for wrong_shape in ('[]', '"legacy"', 'null', '{"schema":1,"version":42}'):
+            with self.subTest(manifest=wrong_shape):
+                (self.root / 'scale-update.json').write_text(wrong_shape)
+                self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 21))
+                self.assertEqual(u.release_channel(self.root, u.installed(self.root, 'linux')[0]), 'stable')
+
+    def test_rolled_back_build_cannot_reactivate_from_leftover_pending_marker(self):
+        self.stage()
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        folder = self.root / '.scale-updates'
+        (folder / 'pending.txt').write_text('v0.7.21\n', encoding='ascii')
+        self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.21'), 'rolled-back v0.7.21')
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'blocked-release')
+        self.assertEqual(u.installed(self.root, 'linux')[0], self.root)
+        self.assertFalse((folder / 'pending.txt').exists())
+        self.stage('v0.7.22')
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.22')
+
+    def test_rollback_committed_pointer_survives_receipt_cleanup_and_log_errors(self):
+        self.stage()
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        self.stage('v0.7.22')
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.22')
+        folder = self.root / '.scale-updates'
+        unlink, write = Path.unlink, u._atomic_state_text
+
+        def reject_receipt_unlink(path, *args, **kwargs):
+            if path == folder / 'startup-check.txt':
+                raise OSError('simulated receipt cleanup failure')
+            return unlink(path, *args, **kwargs)
+
+        def write_then_fail_sync(path, data):
+            write(path, data)
+            if path == folder / 'current.txt':
+                raise OSError('simulated post-rename directory flush failure')
+
+        def fail_before_pointer_rename(path, data):
+            if path == folder / 'current.txt':
+                raise OSError('simulated write failure before rename')
+            write(path, data)
+
+        with patch.object(u, '_atomic_state_text', side_effect=fail_before_pointer_rename):
+            self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.22'), 'rollback-write-failed')
+        self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 22))
+        self.assertEqual((folder / 'startup-check.txt').read_text().strip(), 'v0.7.22')
+        self.assertFalse((folder / 'blocked.txt').exists())
+
+        with patch.object(Path, 'unlink', reject_receipt_unlink), \
+             patch.object(u, '_atomic_state_text', side_effect=write_then_fail_sync), \
+             patch.object(u, 'log', side_effect=OSError('simulated log failure')):
+            self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.22'), 'rolled-back v0.7.22')
+        self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 21))
+        self.assertEqual((folder / 'blocked.txt').read_text().strip(), 'v0.7.22')
+        self.assertEqual((folder / 'status.txt').read_text().strip(), 'rolled-back v0.7.22')
+        self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.22'), 'version-changed')
+
+    def test_corrupt_recovery_markers_prevent_recovery_without_crashing(self):
+        self.stage()
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        folder = self.root / '.scale-updates'
+        receipt = folder / 'startup-check.txt'
+        previous = folder / 'previous.txt'
+        receipt.write_bytes(b'v0.7.\xff\n')
+        self.assertEqual(u.confirm_healthy_launch(self.root, 'linux', 'v0.7.21'), 'invalid-recovery-state')
+        self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.21'), 'invalid-recovery-state')
+        receipt.write_text('v0.7.21\n', encoding='ascii')
+        previous.write_bytes(b' ' * 66 + b'root\n')
+        self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.21'), 'invalid-recovery-state')
+        self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 21))
+        self.assertEqual(receipt.read_text().strip(), 'v0.7.21')
+        self.assertFalse((folder / 'blocked.txt').exists())
+        self.assertEqual(u.confirm_healthy_launch(self.root, 'linux', 'v0.7.21'), 'confirmed v0.7.21')
+
     def test_linux_launcher_rolls_back_quick_failure(self):
         self.stage()
         self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
@@ -253,6 +329,16 @@ class RetryAndRollbackTests(unittest.TestCase):
         self.assertEqual(result.returncode, 37)
         self.assertFalse((self.root/'.scale-updates/current.txt').exists())
         self.assertEqual((self.root/'.scale-updates/blocked.txt').read_text().strip(), 'v0.7.21')
+        # Imitate a failed pending-marker cleanup. SteamAppId keeps the
+        # separate network checker offline while direct activation still runs.
+        (self.root/'.scale-updates/pending.txt').write_text('v0.7.21\n')
+        result = subprocess.run([str(launcher)], cwd=self.root, timeout=8,
+                                capture_output=True, text=True,
+                                env={**os.environ, 'SteamAppId': 'test-fixture'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'old')
+        self.assertFalse((self.root/'.scale-updates/current.txt').exists())
+        self.assertFalse((self.root/'.scale-updates/pending.txt').exists())
 
 
 if __name__ == '__main__':

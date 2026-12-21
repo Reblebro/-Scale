@@ -141,6 +141,13 @@ This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-
 108. A damaged pending-update marker no longer aborts offline activation or repeatedly poisons startup; the bad marker is cleared without quarantining a release.
 109. Once Linux has switched the active install pointer, cleanup or directory sync errors no longer misreport activation as failed or quarantine the active version. The exact startup rollback receipt is preserved.
 
+## Sixth tranche: Linux rollback and manifest recovery
+
+110. A failed build is not reactivated on the next launch when a stale pending marker survived cleanup. A separately staged newer version still activates.
+111. Rollback distinguishes a failed pointer write from sync failure after the pointer switched, and still records quarantine and rollback status if receipt cleanup or logging fails.
+112. Startup recovery and confirmation reject corrupt, oversized, or non-ASCII marker data without crashing or modifying the active version.
+113. Linux still locates a valid installation and resolves its channel when the bootstrap manifest is valid JSON but has the wrong structure or version type.
+
 ## Native benchmark
 
 Same ThinkPad, 240-frame citadel benchmark with three guards, 1280 × 720 drawable and 75% render scale. Before and after runs used the same content and native renderer. The comparison was made at the terrain-proxy change, before incorporating the rest of this pass.

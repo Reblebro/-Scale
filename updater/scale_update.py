@@ -74,6 +74,14 @@ def state(root: Path) -> Path:
     return root / ".scale-updates"
 
 
+def _read_version_marker(path: Path) -> str:
+    with path.open("rb") as marker:
+        raw = marker.read(65)
+    if len(raw) > 64:
+        raise UpdateError(f"{path.name} version marker is too long")
+    return raw.decode("ascii").strip()
+
+
 def installed(root: Path, platform: str) -> tuple[Path, tuple[int, int, int]]:
     """Return the newest trusted local executable, never a downgrade."""
     root_version = (0, 7, 0)  # Only the legacy bootstrap has no manifest.
@@ -81,14 +89,14 @@ def installed(root: Path, platform: str) -> tuple[Path, tuple[int, int, int]]:
         metadata = root / "scale-update.json"
         if metadata.is_file() and not metadata.is_symlink():
             v = json.loads(metadata.read_text(encoding="utf-8"))
-            if v.get("schema") == 1:
+            if isinstance(v, dict) and v.get("schema") == 1 and isinstance(v.get("version"), str):
                 root_version = version(v["version"])
     except (OSError, ValueError, KeyError, UnicodeError, UpdateError):
         pass
     pointer = state(root) / "current.txt"
     if pointer.is_file() and not pointer.is_symlink():
         try:
-            tag = pointer.read_text(encoding="ascii").strip()
+            tag = _read_version_marker(pointer)
             v = version(tag)
             if tag == version_name(v) and v > root_version:
                 candidate = state(root) / "versions" / tag
@@ -106,7 +114,8 @@ def release_channel(root: Path, active: Path) -> str:
         try:
             if manifest.is_file() and not manifest.is_symlink():
                 data = json.loads(manifest.read_text(encoding="utf-8"))
-                if data.get("schema") == 1 and data.get("channel") in ("stable", "preview"):
+                if (isinstance(data, dict) and data.get("schema") == 1
+                        and data.get("channel") in ("stable", "preview")):
                     return data["channel"]
         except (OSError, ValueError, UnicodeError):
             pass
@@ -780,7 +789,7 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
             if channel == "preview" and not preview:
                 raise UpdateError("Stable channel refused a prerelease")
             blocked = folder / "blocked.txt"
-            if blocked.is_file() and not blocked.is_symlink() and blocked.read_text(encoding="ascii").strip() == tag:
+            if blocked.is_file() and not blocked.is_symlink() and _read_version_marker(blocked) == tag:
                 update_status(root, "blocked-release")
                 return "blocked-release"
             versions = folder / "versions"
@@ -925,11 +934,7 @@ def activate_pending(root: Path, platform: str, *, validator=basic_validate) -> 
         pointer = folder / "current.txt"
         receipt = folder / "startup-check.txt"
         try:
-            with pending.open("r", encoding="ascii") as marker:
-                raw_tag = marker.read(65)
-            if len(raw_tag) > 64:
-                raise UpdateError("Pending version marker is too long")
-            tag = raw_tag.strip()
+            tag = _read_version_marker(pending)
             target = version(tag)
             if version_name(target) != tag:
                 raise UpdateError("Noncanonical pending version")
@@ -938,6 +943,20 @@ def activate_pending(root: Path, platform: str, *, validator=basic_validate) -> 
                 with suppress(OSError):
                     pending.unlink(missing_ok=True)
                 return "already-current"
+            # Activation is offline and cannot rely on the download check:
+            # an interrupted cleanup can leave this marker after a rollback.
+            blocked = folder / "blocked.txt"
+            if not blocked.is_symlink() and blocked.is_file():
+                try:
+                    is_blocked = _read_version_marker(blocked) == tag
+                except (OSError, UnicodeError, UpdateError):
+                    update_status(root, "invalid-recovery-state")
+                    return "invalid-recovery-state"
+                if is_blocked:
+                    with suppress(OSError):
+                        pending.unlink(missing_ok=True)
+                    update_status(root, "blocked-release")
+                    return "blocked-release"
             checked_tag = tag
             candidate = folder / "versions" / tag
             manifest_path = candidate / "scale-update.json"
@@ -1025,12 +1044,15 @@ def rollback_failed_launch(root: Path, platform: str, failed_tag: str) -> str:
         previous_file = folder / "previous.txt"
         if not pointer.is_file() or not previous_file.is_file() or pointer.is_symlink() or previous_file.is_symlink():
             return "no-rollback-target"
-        if pointer.read_text(encoding="ascii").strip() != failed_tag:
-            return "version-changed"
         receipt = folder / "startup-check.txt"
-        if not receipt.is_file() or receipt.is_symlink() or receipt.read_text(encoding="ascii").strip() != failed_tag:
-            return "startup-already-confirmed"
-        old_tag = previous_file.read_text(encoding="ascii").strip()
+        try:
+            if _read_version_marker(pointer) != failed_tag:
+                return "version-changed"
+            if not receipt.is_file() or receipt.is_symlink() or _read_version_marker(receipt) != failed_tag:
+                return "startup-already-confirmed"
+            old_tag = _read_version_marker(previous_file)
+        except (OSError, UnicodeError, UpdateError):
+            return "invalid-recovery-state"
         if old_tag == "root":
             previous_game = root
         else:
@@ -1045,11 +1067,27 @@ def rollback_failed_launch(root: Path, platform: str, failed_tag: str) -> str:
         if old_tag == "root":
             pointer.unlink()
         else:
-            _atomic_state_text(pointer, old_tag + "\n")
-        receipt.unlink(missing_ok=True)
-        (folder / "blocked.txt").write_text(failed_tag + "\n", encoding="ascii")
+            try:
+                _atomic_state_text(pointer, old_tag + "\n")
+            except OSError:
+                # Rename may have committed before directory sync failed.
+                # A pre-rename failure must not disarm the startup receipt.
+                try:
+                    committed = not pointer.is_symlink() and _read_version_marker(pointer) == old_tag
+                except (OSError, UnicodeError, UpdateError):
+                    committed = False
+                if not committed:
+                    return "rollback-write-failed"
+        # These are independent post-commit steps: one failed filesystem
+        # operation should not stop another or change the rollback result.
+        blocked = folder / "blocked.txt"
+        with suppress(OSError):
+            _atomic_state_text(blocked, failed_tag + "\n")
+        with suppress(OSError):
+            receipt.unlink(missing_ok=True)
         update_status(root, f"rolled-back {failed_tag}")
-        log(root, f"Quick startup failure; reverted {failed_tag} to {old_tag}")
+        with suppress(OSError):
+            log(root, f"Quick startup failure; reverted {failed_tag} to {old_tag}")
         return f"rolled-back {failed_tag}"
 
 def confirm_healthy_launch(root: Path, platform: str, launched_tag: str) -> str:
@@ -1076,11 +1114,15 @@ def confirm_healthy_launch(root: Path, platform: str, launched_tag: str) -> str:
         pointer = folder / "current.txt"
         if not receipt.is_file() or receipt.is_symlink() or not pointer.is_file() or pointer.is_symlink():
             return "no-pending-startup-check"
-        if receipt.read_text(encoding="ascii").strip() != launched_tag or pointer.read_text(encoding="ascii").strip() != launched_tag:
-            return "version-changed"
+        try:
+            if _read_version_marker(receipt) != launched_tag or _read_version_marker(pointer) != launched_tag:
+                return "version-changed"
+        except (OSError, UnicodeError, UpdateError):
+            return "invalid-recovery-state"
         receipt.unlink()
         update_status(root, f"installed {launched_tag}")
-        log(root, f"Confirmed startup of {launched_tag}; rollback disarmed")
+        with suppress(OSError):
+            log(root, f"Confirmed startup of {launched_tag}; rollback disarmed")
         return f"confirmed {launched_tag}"
 
 
