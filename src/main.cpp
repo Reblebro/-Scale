@@ -55,6 +55,21 @@ std::filesystem::path executableDirectory(){
     return std::filesystem::canonical("/proc/self/exe").parent_path();
 #endif
 }
+std::filesystem::path updaterRoot(std::filesystem::path root) {
+    if(root.parent_path().filename()=="versions" &&
+       root.parent_path().parent_path().filename()==".scale-updates")
+        return root.parent_path().parent_path().parent_path();
+    return root;
+}
+bool steamDepotManaged(const std::filesystem::path& root) {
+    const char* depot=std::getenv("SCALE_STEAM_DEPOT");
+    if(depot && std::string_view(depot)=="1")return true;
+    for(const char* marker: {"steam_appid.txt","steam_api64.dll","libsteam_api.so"}) {
+        std::error_code error;
+        if(std::filesystem::is_regular_file(root/marker,error))return true;
+    }
+    return false;
+}
 // Normal double-click startup is update-aware on both platforms, even when
 // the player opens the executable instead of the Play-!Scale launcher.
 // Test/diagnostic CLI invocations keep working directly with no network.
@@ -62,12 +77,9 @@ std::filesystem::path executableDirectory(){
 // that marker prevents recursion and keeps all activation outside the game.
 int delegateDefaultLaunchToUpdater(int argc) {
     if(argc!=1 || std::getenv("SCALE_UPDATER_LAUNCHER") ||
-       std::getenv("SCALE_DISABLE_UPDATE_CHECKS") ||
-       std::getenv("SteamAppId") || std::getenv("SteamGameId"))return -1;
-    auto root=executableDirectory();
-    if(root.parent_path().filename()=="versions" &&
-       root.parent_path().parent_path().filename()==".scale-updates")
-        root=root.parent_path().parent_path().parent_path();
+       std::getenv("SCALE_DISABLE_UPDATE_CHECKS"))return -1;
+    const auto root=updaterRoot(executableDirectory());
+    if(steamDepotManaged(root))return -1;
 #ifdef _WIN32
     const auto script=root/"updater"/"Scale-Updater.ps1";
     if(!std::filesystem::is_regular_file(script))return -1;
@@ -100,12 +112,8 @@ int delegateDefaultLaunchToUpdater(int argc) {
 // published STABLE releases. It must never activate a new executable or
 // snapshot saves while this process is running (including at the menu).
 void checkStableReleasesAtMenu(const std::filesystem::path& executableBase) {
-    if(std::getenv("SCALE_DISABLE_UPDATE_CHECKS") || std::getenv("SteamAppId") ||
-       std::getenv("SteamGameId"))return;
-    auto root=executableBase;
-    if(root.parent_path().filename()=="versions" &&
-       root.parent_path().parent_path().filename()==".scale-updates")
-        root=root.parent_path().parent_path().parent_path();
+    const auto root=updaterRoot(executableBase);
+    if(std::getenv("SCALE_DISABLE_UPDATE_CHECKS") || steamDepotManaged(root))return;
 #ifdef _WIN32
     auto script=executableBase/"updater"/"Scale-Updater.ps1";
     if(!std::filesystem::exists(script))script=root/"updater"/"Scale-Updater.ps1";
@@ -150,12 +158,9 @@ bool stagedUpdateAtMenu(const std::filesystem::path& executableBase){
     const char* restarted=std::getenv("SCALE_UPDATE_RESTARTED");
     if(!std::getenv("SCALE_UPDATER_LAUNCHER") ||
        std::getenv("SCALE_DISABLE_UPDATE_CHECKS") ||
-       (restarted && std::string_view(restarted)=="1") ||
-       std::getenv("SteamAppId") || std::getenv("SteamGameId"))return false;
-    auto root=executableBase;
-    if(root.parent_path().filename()=="versions" &&
-       root.parent_path().parent_path().filename()==".scale-updates")
-        root=root.parent_path().parent_path().parent_path();
+       (restarted && std::string_view(restarted)=="1"))return false;
+    const auto root=updaterRoot(executableBase);
+    if(steamDepotManaged(root))return false;
     std::ifstream pending(root/".scale-updates"/"pending.txt");
     std::string tag;
     if(!(pending>>tag) || tag.size()>40 || tag.size()<6 ||

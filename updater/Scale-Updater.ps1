@@ -42,6 +42,11 @@ function Parse-Version([string]$s) {
     if ($s -notmatch '^v?(\d+)\.(\d+)\.(\d+)$') { throw "Invalid version: $s" }
     return [version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
 }
+function Test-ExactAssetPath([uri]$uri, [string]$tag, [string]$name) {
+    $prefix = "/Reblebro/-Scale/releases/download/$tag/"
+    return ($uri.AbsolutePath -ceq ($prefix + $name) -or
+            $uri.AbsolutePath -ceq ($prefix + $name.Replace('!','%21')))
+}
 function Game-Exe([string]$folder) { return (Join-Path $folder '!Scale.exe') }
 function Current-Game {
     $existing = $Root
@@ -442,7 +447,7 @@ function Find-WindowsReleaseAsset($catalog, [bool]$allowPreview, [bool]$fullOnly
             try {
                 $uri=[uri]$matching[0].browser_download_url
                 if ($uri.Scheme -ne 'https' -or $uri.Host -cne 'github.com' -or
-                    $uri.AbsolutePath -cne ("/Reblebro/-Scale/releases/download/$tag/" + $wanted) -or
+                    -not (Test-ExactAssetPath $uri $tag $wanted) -or
                     $uri.Query -or $uri.Fragment -or $uri.UserInfo -or $uri.Port -notin @(443,-1)) { continue }
             } catch { continue }
             if (-not $best -or $ver -gt $best.Version) {
@@ -478,8 +483,16 @@ function Repair-KnownLegacyUpdater([string]$folder,[string]$tag) {
     } finally { if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force } }
 }
 
+function Test-SteamDepot {
+    if ($env:SCALE_STEAM_DEPOT -ceq '1') { return $true }
+    foreach ($marker in @('steam_appid.txt','steam_api64.dll','libsteam_api.so')) {
+        if (Test-Path -LiteralPath (Join-Path $Root $marker) -PathType Leaf) { return $true }
+    }
+    return $false
+}
+
 function Check-Update {
-    if ($env:SteamAppId -or $env:SteamGameId) { return 'steam-managed' }
+    if (Test-SteamDepot) { return 'steam-managed' }
     [IO.Directory]::CreateDirectory($State) | Out-Null
     # Keep an exclusive OS file handle for the whole transaction.
     # Windows releases the lock automatically if the updater is terminated.
@@ -599,7 +612,7 @@ function Check-Update {
         }
         $link = [uri]$asset.browser_download_url
         if ($link.Scheme -ne 'https' -or $link.Host -ne 'github.com' -or
-            $link.AbsolutePath -cne ("/Reblebro/-Scale/releases/download/$tag/" + [string]$asset.name) -or
+            -not (Test-ExactAssetPath $link $tag ([string]$asset.name)) -or
             $link.Query -or $link.Fragment -or $link.UserInfo -or $link.Port -notin @(443,-1)) {
             throw 'Unexpected GitHub asset URL'
         }
@@ -703,6 +716,7 @@ function Get-DirectBootstrapProcessId {
 }
 
 function Promote-Pending {
+    if (Test-SteamDepot) { return 'steam-managed' }
     # Called synchronously before launching any world, never by the updater worker.
     $pending = Join-Path $State 'pending.txt'
     if (-not (Test-Path -LiteralPath $pending -PathType Leaf)) { return 'no-pending' }

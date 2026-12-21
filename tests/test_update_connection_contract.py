@@ -12,7 +12,8 @@ class GitHubConnectionContract(unittest.TestCase):
         self.assertGreaterEqual(source.count('checkStableReleasesAtMenu(base);'), 2)
         self.assertIn('"--menu-check"', source)
         self.assertIn('-BackgroundCheck -MenuCheck', source)
-        self.assertIn('std::getenv("SteamAppId")', source)
+        self.assertIn('steamDepotManaged(root)', source)
+        self.assertNotIn('std::getenv("SteamAppId")', source)
         self.assertIn('std::getenv("SCALE_DISABLE_UPDATE_CHECKS")', source)
 
     def test_both_update_engines_use_official_stable_latest_endpoint(self):

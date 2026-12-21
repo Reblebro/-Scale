@@ -165,8 +165,9 @@ def choose_asset(release: dict, platform: str, allow_prerelease=False, *, full_o
             if item.get("name") == name and item.get("state", "uploaded") == "uploaded":
                 link = item.get("browser_download_url", "")
                 parsed = urllib.parse.urlsplit(link)
-                expected_path = f"/{OWNER}/{REPO}/releases/download/{version_name(latest)}/{name}"
-                if parsed.scheme != "https" or parsed.hostname != "github.com" or parsed.path != expected_path:
+                prefix = f"/{OWNER}/{REPO}/releases/download/{version_name(latest)}/"
+                exact_paths = {prefix + name, prefix + name.replace("!", "%21")}
+                if parsed.scheme != "https" or parsed.hostname != "github.com" or parsed.path not in exact_paths:
                     raise UpdateError("Unexpected release asset host or path")
                 # Reject userinfo, alternate port, query redirects, and URL fragments.
                 if parsed.username or parsed.password or parsed.port not in (None, 443) or parsed.query or parsed.fragment:
@@ -702,15 +703,23 @@ def log(root: Path, message: str) -> None:
         out.write(time.strftime("%Y-%m-%d %H:%M:%S") + " " + message + "\n")
 
 
+def steam_depot_managed(root: Path) -> bool:
+    """Steam shortcut variables describe the launcher, not ownership."""
+    return os.getenv("SCALE_STEAM_DEPOT") == "1" or any(
+        (root / name).is_file()
+        for name in ("steam_appid.txt", "steam_api64.dll", "libsteam_api.so")
+    )
+
+
 def update(root: Path, platform: str, *, get=get_release, fetch=download,
            validator=basic_validate, force=False, menu_check=False,
            get_catalog=get_release_catalog) -> str:
     """Try one update. Return a status string; never block the existing game on failure."""
     root = root.resolve()
+    if steam_depot_managed(root):
+        return "steam-managed"
     folder = state(root)
     folder.mkdir(exist_ok=True)
-    if os.getenv("SteamAppId") or os.getenv("SteamGameId"):
-        return "steam-managed"
     # OS-owned advisory lock: safely released even if a game/update process crashes.
     lock_file = (folder / "update.lock").open("a+b")
     try:
@@ -915,6 +924,8 @@ def activate_pending(root: Path, platform: str, *, validator=basic_validate) -> 
     and quarantine this exact bad version so it cannot strand the player.
     """
     root = root.resolve()
+    if steam_depot_managed(root):
+        return "steam-managed"
     folder = state(root)
     pending = folder / "pending.txt"
     if not pending.is_file() or pending.is_symlink():

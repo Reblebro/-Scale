@@ -298,9 +298,27 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(path,self.root)
         self.assertEqual(v,(0,7,0))
 
-    def test_steam_skipped(self):
-        with patch.dict(os.environ, {'SteamAppId':'9999'}):
-            self.assertEqual(u.update(self.root,'linux',get=lambda:None),'steam-managed')
+    def test_non_steam_shortcut_checks_release(self):
+        with patch.dict(os.environ, {'SteamAppId':'9999', 'SteamGameId':'123456', 'SCALE_STEAM_DEPOT':'0'}):
+            def get():
+                return {'tag_name':'v0.8.25','draft':False,'prerelease':False,'assets':[]}
+            fetch = __import__('unittest').mock.Mock(side_effect=get)
+            self.assertEqual(u.update(self.root,'linux',get=fetch,get_catalog=lambda:[],force=True),'no-compatible-asset')
+            fetch.assert_called_once_with()
+
+    def test_depot_markers_skip_checks_and_pending_activation(self):
+        for marker in ('steam_appid.txt','steam_api64.dll','libsteam_api.so'):
+            with self.subTest(marker=marker):
+                path = self.root / marker
+                path.touch()
+                try:
+                    self.assertEqual(u.update(self.root,'linux',get=lambda:self.fail('download attempted')),'steam-managed')
+                    self.assertEqual(u.activate_pending(self.root,'linux'),'steam-managed')
+                finally:
+                    path.unlink()
+        with patch.dict(os.environ, {'SCALE_STEAM_DEPOT':'1'}):
+            self.assertEqual(u.update(self.root,'linux',get=lambda:self.fail('download attempted')),'steam-managed')
+            self.assertEqual(u.activate_pending(self.root,'linux'),'steam-managed')
 
     def test_only_stable_releases_are_eligible(self):
         release,asset=make_asset(self.zip,tag='v0.8.1')

@@ -129,9 +129,12 @@ def _eligible_stable_asset(release: dict, platform: str) -> dict | None:
                 continue
             from urllib.parse import urlsplit
             uri = urlsplit(asset.get('browser_download_url', ''))
+            prefix = f'/{OWNER_REPO}/releases/download/{tag}/'
+            # Only the exclamation mark in the known filename has two spellings.
+            expected_paths = {prefix + name, prefix + name.replace('!', '%21')}
             if (uri.scheme != 'https' or uri.hostname != 'github.com' or uri.port not in (None, 443)
                     or uri.username or uri.password or uri.query or uri.fragment
-                    or uri.path != f'/{OWNER_REPO}/releases/download/{tag}/{name}'):
+                    or uri.path not in expected_paths):
                 raise InstallError('Unexpected release download URL')
             if (not isinstance(asset.get('size'), int) or not 0 < asset['size'] <= MAX_ARCHIVE
                     or not re.fullmatch(r'sha256:[a-fA-F0-9]{64}', str(asset.get('digest', '')))):
