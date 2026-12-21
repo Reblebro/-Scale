@@ -6,6 +6,7 @@ ROOT=Path(__file__).resolve().parents[1]
 SOURCE=r"""
 #include "sprint-control.hpp"
 #include <cassert>
+#include <limits>
 int main(){
     input::SprintLatch sprint;
     assert(!sprint.latched());
@@ -27,9 +28,18 @@ int main(){
     assert(sprint.update(true,1.0,true,.016)); // deliberate press re-arms
     assert(!sprint.update(false,1.0,false,.016)); // pause/menu cancels
     assert(!sprint.latched());
+    assert(!sprint.update(true,1.0,true,.016)); // already-down key cannot rearm after pause
+    assert(!sprint.update(false,1.0,true,.016)); // full release first
     assert(sprint.update(true,1.0,true,.016));
     assert(!sprint.update(true,1.0,false,.016)); // focus loss cancels
-    assert(sprint.update(true,1.0,true,.016)); // new session press
+    assert(!sprint.update(true,1.0,true,.016));
+    assert(!sprint.update(false,1.0,true,.016));
+    assert(sprint.update(true,1.0,true,.016)); // real new press
+    assert(!sprint.update(false,0.0,true,.07));
+    assert(!sprint.update(false,0.0,true,std::numeric_limits<double>::quiet_NaN()));
+    assert(sprint.latched());
+    assert(!sprint.update(false,0.0,true,.07));
+    assert(!sprint.latched()); // bad frame never poisons the stop timer
 }
 """
 class SprintLatchTests(unittest.TestCase):
