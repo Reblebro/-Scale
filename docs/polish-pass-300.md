@@ -183,6 +183,8 @@ This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-
 
 127. The scout chooses a reachable shallow berth behind the swimmer over a deep forward pocket. When the rear route is obstructed, it still finds the safe deeper berth.
 
+128. If the stable Windows endpoint advertises a draft or prerelease, the picker displays “NO STABLE RELEASE” instead of staying stuck on “CHECKING GITHUB.” It caches the rejection briefly without staging anything.
+
 ## Native benchmark
 
 Same ThinkPad, 240-frame citadel benchmark with three guards, 1280 × 720 drawable and 75% render scale. Before and after runs used the same content and native renderer. The comparison was made at the terrain-proxy change, before incorporating the rest of this pass.

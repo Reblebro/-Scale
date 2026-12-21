@@ -524,7 +524,9 @@ function Check-Update {
         # bypass the blocked-release check, and a broken newest preview
         # must not conceal an older, valid Windows package.
         if ($channel -ne 'preview' -and ($release.draft -or $release.prerelease)) {
+            [IO.File]::WriteAllText($last,[string]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()))
             Clear-Retry-State
+            Set-UpdateStatus 'no-stable-release'
             return 'no-stable-release'
         }
         $compatible=Find-WindowsCompatibleRelease $release ($channel -eq 'preview')

@@ -354,6 +354,22 @@ exit $code
             [IO.File]::WriteAllText($baseManifest,('{"schema":1,"version":"'+$OldTag+'","channel":"stable"}'))
             [IO.File]::WriteAllText($activeManifest,('{"schema":1,"version":"'+$NewTag+'","channel":"preview"}'))
             Assert-Outcome (Update-Channel) 'stable'
+            $priorFixture=$script:MetadataFixture
+            $priorForce=$Force
+            try {
+                $script:MetadataFixture=[pscustomobject]@{draft=$false;prerelease=$true;tag_name='v9.9.9-preview';assets=@()}
+                Remove-Item -LiteralPath (Join-Path $State 'last-check.txt') -Force -ErrorAction SilentlyContinue
+                $Force=$true
+                Assert-Outcome (Check-Update) 'no-stable-release'
+                Assert-Outcome ([IO.File]::ReadAllText((Join-Path $State 'status.txt')).Trim()) 'no-stable-release'
+                if (Test-Path -LiteralPath (Join-Path $State 'pending.txt')) { throw 'Rejected preview was staged' }
+                $Force=$false
+                Assert-Outcome (Check-Update) 'check-cached'
+                Write-Host 'PASS: Windows stable preview rejection is visible and briefly cached'
+            } finally {
+                $script:MetadataFixture=$priorFixture
+                $Force=$priorForce
+            }
             [IO.File]::WriteAllText($baseManifest,('{"schema":1,"version":"'+$OldTag+'"}'))
             Assert-Outcome (Update-Channel) 'preview'
         } finally {
