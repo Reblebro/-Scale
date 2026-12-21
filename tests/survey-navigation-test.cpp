@@ -2,6 +2,7 @@
 #include <cassert>
 #include <iostream>
 #include <limits>
+#include <sstream>
 int main(){
     using enum survey_nav::Turn;
     assert(survey_nav::steer({0,0,-13},0).turn==Ahead);
@@ -65,5 +66,24 @@ int main(){
     const auto extremeChart=survey_nav::Chart::around(extremePlayer,huge);
     const auto extremeRoute=extremeChart.route(extremePlayer,extremeDestination,.02);
     assert(!extremeRoute.inside&&std::isfinite(extremeRoute.x)&&std::isfinite(extremeRoute.z));
+    for(auto p:{Vec{0,0,0},Vec{13.5,0,-90},Vec{4096,0,-8128}}){
+        const auto chart=survey_nav::Chart::around(p,64.);
+        const auto marker=chart.locate(p);
+        const auto point=chart.groundAt(marker.x,marker.z);
+        assert(marker.inside&&point&&length(*point-p)<1e-8);
+    }
+    assert(!far.groundAt(-1,.5)&&!far.groundAt(.5,1.01)&&!far.groundAt(nan,.5));
+    survey_nav::Waypoint pin;
+    assert(pin.set({-12.75,70.,123.25})&&pin.point->y==0.);
+    assert(!pin.set({inf,0,0})&&pin.point->x==-12.75);
+    std::ostringstream serialized;
+    pin.write(serialized);
+    assert(serialized.str()=="survey_waypoint 1 -12.75 123.25\n");
+    for(const auto invalid:{"1 1000001 0","1 0 0 z","1 0","2 -5 4"}){
+        std::istringstream bad(invalid);
+        assert(!pin.read(bad)&&pin.point->x==-12.75);
+    }
+    std::istringstream good("1 1.5 -2.5");
+    assert(pin.read(good)&&pin.point->x==1.5&&pin.point->z==-2.5);
     std::cout<<"PASS north-up chart, distant map recentering, clamped markers and relative heading\n";
 }

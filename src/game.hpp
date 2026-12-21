@@ -1,5 +1,6 @@
 #pragma once
 #include "field-panel.hpp"
+#include "survey-navigation.hpp"
 #include "resonance.hpp"
 #include "daylight.hpp"
 #include "player-identity.hpp"
@@ -474,6 +475,13 @@ class Game {
     keel_survey::Log keelSurvey;
     using SurveyPage=field_ui::Page;
     SurveyPage surveyPage=SurveyPage::Map;
+    survey_nav::Waypoint personalWaypoint;
+    int surveyMapAction{};
+    bool waypointPicking{};
+    double waypointX=.5,waypointZ=.5;
+    survey_nav::Chart surveyChart() const;
+    void chooseSurveyAction(int action);
+    void commitSurveyWaypoint(double x,double z);
     int fieldKitRow{};
     std::string fieldKitNotice;
     bool fieldKitService() const;

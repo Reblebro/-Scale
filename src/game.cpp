@@ -1,7 +1,6 @@
 #include "scale-version.hpp"
 #include "game.hpp"
 #include "campaign-save.hpp"
-#include "survey-navigation.hpp"
 #include "terrain-view-budget.hpp"
 #include "homestead.hpp"
 #include "graphics-dashboard.hpp"
@@ -1347,6 +1346,16 @@ void Game::key(int key) {
         }
         return;
     }
+    if(map&&waypointPicking){
+        if(key==platform::Escape){waypointPicking=false;return;}
+        if(key==platform::M){waypointPicking=false;map=false;return;}
+        if(key==platform::Left)waypointX=std::max(0.,waypointX-.025);
+        if(key==platform::Right)waypointX=std::min(1.,waypointX+.025);
+        if(key==platform::Up)waypointZ=std::max(0.,waypointZ-.025);
+        if(key==platform::Down)waypointZ=std::min(1.,waypointZ+.025);
+        if(key==platform::Enter||key==platform::Space)commitSurveyWaypoint(waypointX,waypointZ);
+        return;
+    }
     if(key==platform::Escape) {
         if(machineConsole){machineConsole.reset();}
         else if(inventory){inventory=false;}
@@ -1452,7 +1461,17 @@ void Game::key(int key) {
             }
             if(key==Enter || key==Space)buyFieldKit();
         }else if(surveyPage==SurveyPage::Map){
-            if(key==Enter||key==Space)toggleScoutReturn();
+            if(!surveyReady)return;
+            if(key==Up||key==Down){
+                const auto enabled=[&](int choice){return choice==1||
+                    (choice==0&&scoutSub.position&&!scoutSub.piloting)||
+                    (choice==2&&personalWaypoint.point);};
+                for(int i=0;i<3;++i){
+                    surveyMapAction=(surveyMapAction+(key==Down?1:2))%3;
+                    if(enabled(surveyMapAction))break;
+                }
+            }
+            if(key==Enter||key==Space)chooseSurveyAction(surveyMapAction);
         }else if(surveyPage==SurveyPage::Journal){
             if(key==Up)journalRow=std::max(0,journalRow-1);
             if(key==Down)journalRow=std::min(threads::Count-1,journalRow+1);
@@ -2977,11 +2996,13 @@ void Game::returnToCamp(){
 void Game::openSurvey(){
     map=true;
     setSurveyPage(SurveyPage::Map);
+    surveyMapAction=scoutSub.position&&!scoutSub.piloting?0:1;
     if(worldThreads.tracking>=0)journalRow=worldThreads.tracking;
     else if(keelRoutePinned())journalRow=1;
 }
 void Game::setSurveyPage(SurveyPage page){
     surveyPage=page;
+    waypointPicking=false;
     fieldKitNotice.clear();
 }
 bool Game::journalCanTrack(int row) const{
@@ -3000,15 +3021,64 @@ void Game::toggleJournalTrack(){
     worldThreads.tracking=journalRow;
     map=false;
 }
+survey_nav::Chart Game::surveyChart() const{
+    const auto at=parent(floorCell(feet),32);
+    int extent=std::max(std::abs(at.x),std::abs(at.z));
+    const auto include=[&](Vec v){
+        const auto tile=parent(floorCell(v),32);
+        extent=std::max({extent,std::abs(tile.x),std::abs(tile.z)});
+    };
+    if(scoutSub.position)include(*scoutSub.position);
+    const int pin=worldThreads.tracking;
+    if(!routeBearing(pin).empty())include(journalGoal(pin,worldThreads.stage[pin]));
+    else if(keelRoutePinned())include(*keelSurveyGoal());
+    return survey_nav::Chart::around(feet,extent);
+}
+void Game::chooseSurveyAction(int action){
+    if(!surveyReady||!map||surveyPage!=SurveyPage::Map)return;
+    if(action==0){toggleScoutReturn();return;}
+    if(action==2){
+        personalWaypoint.point.reset();
+        surveyMapAction=1;
+        return;
+    }
+    if(action!=1)return;
+    const auto chart=surveyChart();
+    const auto cursor=chart.locate(personalWaypoint.point.value_or(feet));
+    waypointX=cursor.x;waypointZ=cursor.z;
+    waypointPicking=true;
+}
+void Game::commitSurveyWaypoint(double x,double z){
+    const auto point=surveyChart().groundAt(x,z);
+    if(!point||!personalWaypoint.set(*point)){
+        message("That waypoint is outside the supported map.");
+        return;
+    }
+    waypointPicking=false;
+    surveyMapAction=1;
+    map=false;
+    message("Personal waypoint set. Your quest and scout pins are unchanged.");
+}
 void Game::surveyClick(float mouseX,float mouseY,int width,int height){
     const auto view=field_ui::panel(surveyPage,width,height,bool(scoutSub.position),surveyReady);
     if(!surveyReady)return;
+    if(waypointPicking){
+        const auto plot=view.chart(true);
+        if(plot.contains(mouseX,mouseY))
+            commitSurveyWaypoint(std::clamp(double((mouseX-plot.x)/plot.w),0.,1.),
+                                 std::clamp(double((mouseY-plot.y)/plot.h),0.,1.));
+        else if(view.waypointButton(1).contains(mouseX,mouseY))waypointPicking=false;
+        else if(view.close().contains(mouseX,mouseY)){waypointPicking=false;map=false;}
+        return;
+    }
     if(view.close().contains(mouseX,mouseY)){map=false;return;}
     for(int i=0;i<int(field_ui::names.size());++i){
         if(view.tab(i).contains(mouseX,mouseY)){setSurveyPage(SurveyPage(i));return;}
     }
     if(surveyPage==SurveyPage::Map){
-        if(scoutSub.position&&view.scoutButton().contains(mouseX,mouseY))toggleScoutReturn();
+        if(scoutSub.position&&view.scoutButton().contains(mouseX,mouseY))chooseSurveyAction(0);
+        else if(view.waypointButton(0).contains(mouseX,mouseY))chooseSurveyAction(1);
+        else if(personalWaypoint.point&&view.waypointButton(1).contains(mouseX,mouseY))chooseSurveyAction(2);
         return;
     }
     const bool journal=surveyPage==SurveyPage::Journal;
@@ -3770,26 +3840,13 @@ void Game::drawMap(float s){
     s=view.s;
     menuFrame(renderer,ax,ay,w,h,s,"Survey Map");
     if(surveyReady)drawSurveyTabs(view);
-    const float x=ax+18*s,y=ay+(surveyReady?91.f:51.f)*s,side=w-36*s;
-    const auto at=parent(floorCell(feet),32);
-    int maxTile=std::max(std::abs(at.x),std::abs(at.z));
-    if(scoutSub.position){
-        const auto tile=parent(floorCell(*scoutSub.position),32);
-        maxTile=std::max({maxTile,std::abs(tile.x),std::abs(tile.z)});
-    }
+    const auto plot=view.chart(surveyReady);
+    const float x=plot.x,y=plot.y,side=plot.w;
     const auto pin=worldThreads.tracking;
     std::optional<Vec> destination;
-    if(!routeBearing(pin).empty()){
-        destination=journalGoal(pin,worldThreads.stage[pin]);
-        const auto tile=parent(floorCell(*destination),32);
-        maxTile=std::max({maxTile,std::abs(tile.x),std::abs(tile.z)});
-    }
-    if(!destination&&keelRoutePinned()){
-        destination=keelSurveyGoal();
-        const auto tile=parent(floorCell(*destination),32);
-        maxTile=std::max({maxTile,std::abs(tile.x),std::abs(tile.z)});
-    }
-    const auto chart=survey_nav::Chart::around(feet,maxTile);
+    if(!routeBearing(pin).empty())destination=journalGoal(pin,worldThreads.stage[pin]);
+    else if(keelRoutePinned())destination=keelSurveyGoal();
+    const auto chart=surveyChart();
     const float step=side/float(2*chart.half);
     const auto point=[&](survey_nav::Marker marker){
         return std::pair{x+float(marker.x)*side,y+float(marker.z)*side};
@@ -3844,14 +3901,44 @@ void Game::drawMap(float s){
             scoutSub.awaitingWaterCheck?"SCOUT LAST SEEN":"SCOUT SUB";
         if(!scoutSub.piloting&&range>.30)label+=" / "+meters(range)+" "+bearing(std::atan2(delta.x,-delta.z));
         if(!marker.inside)label+=" / OFF MAP";
-        surveyLine(renderer,{ax+17*s,ay+h-47*s,(surveyReady?w-196*s:w-34*s),19*s},label,scoutInk,.76f*s);
+        surveyLine(renderer,{ax+17*s,ay+h-(surveyReady?91.f:47.f)*s,(surveyReady?w-196*s:w-34*s),19*s},label,scoutInk,.76f*s);
         if(surveyReady){
             const auto action=view.scoutButton();
             surveyButton(renderer,action,s,scoutReturnTracked?"Hide scout beacon":"Track scout sub",
-                scoutReturnTracked,action.contains(menuMouseX,menuMouseY),!scoutSub.piloting);
+                surveyMapAction==0&&!waypointPicking,action.contains(menuMouseX,menuMouseY),!scoutSub.piloting&&!waypointPicking);
         }
     }
-    const auto legend=surveyReady?"WHITE: YOU / GOLD: ROUTE / MINT: GATE":"Camp / Quarry / Gates / You / Esc closes";
+    if(surveyReady){
+        constexpr Color plum{1.f,.59f,.94f};
+        if(personalWaypoint.point){
+            const auto m=chart.route(feet,*personalWaypoint.point,margin);
+            const auto [px,pz]=point(m);
+            // Open cross remains distinct from gold/blue diamonds if pins overlap.
+            renderer.line(px-7*s,pz-1*s,14*s,2*s,plum);
+            renderer.line(px-1*s,pz-7*s,2*s,14*s,plum);
+            if(!m.inside)renderer.text(x+8*s,y+19*s,"PINK MARK: WAYPOINT OFF MAP",plum,.58f*s);
+        }
+        const auto place=view.waypointButton(0),clear=view.waypointButton(1);
+        if(waypointPicking){
+            const auto [px,pz]=point({waypointX,waypointZ,true});
+            renderer.line(px-7*s,pz-1*s,14*s,2*s,white);
+            renderer.line(px-1*s,pz-7*s,2*s,14*s,white);
+            surveyLine(renderer,place,"CLICK THE MAP",plum,.77f*s);
+            surveyButton(renderer,clear,s,"Cancel",true,clear.contains(menuMouseX,menuMouseY));
+            surveyLine(renderer,view.at(19,h/s-43,400,16),gamepadConnected?
+                "D-pad: move cursor / Confirm: place / Cancel: back":
+                "Arrows: move cursor / Enter: place / Esc: back",creamInk,.70f*s);
+        }else{
+            surveyButton(renderer,place,s,personalWaypoint.point?"Move waypoint":"Place waypoint",
+                         surveyMapAction==1,place.contains(menuMouseX,menuMouseY));
+            surveyButton(renderer,clear,s,"Clear waypoint",surveyMapAction==2,
+                         clear.contains(menuMouseX,menuMouseY),bool(personalWaypoint.point));
+            surveyLine(renderer,view.at(19,h/s-43,400,16),gamepadConnected?
+                "D-pad up/down: choose / Confirm: use":
+                "Up/down: choose / Enter: use",menuMuted,.70f*s);
+        }
+    }
+    const auto legend=surveyReady?"WHITE: YOU / GOLD: STORY / PINK: WAYPOINT / MINT: GATE":"Camp / Quarry / Gates / You / Esc closes";
     surveyLine(renderer,{ax+18*s,ay+h-24*s,w-36*s,16*s},legend,menuInk,.67f*s);
 }
 void Game::drawHud(){
@@ -4087,18 +4174,19 @@ void Game::drawHud(){
         auto guide=routeBearing(worldThreads.tracking);
         const bool originalRoute=!guide.empty();
         const auto keelGoal=keelRoutePinned()?keelSurveyGoal():std::nullopt;
-        if(originalRoute||keelGoal){
+        const bool personal=bool(personalWaypoint.point);
+        if(originalRoute||keelGoal||personal){
             const float x=fieldWidth-m-std::min(fieldWidth*.37f,315*s);
             const int id=worldThreads.tracking;
             const int stage=originalRoute?worldThreads.stage[id]:0;
-            const Vec target=originalRoute?journalGoal(id,stage):*keelGoal;
-            const bool dive=originalRoute?threads::stories[id].legs[stage].way==threads::Way::Recover:
-                keelSurvey.stage()==keel_survey::Stage::Dive;
-            const std::string_view title=originalRoute?threads::stories[id].name:"Keel Survey";
+            const Vec target=personal?*personalWaypoint.point:originalRoute?journalGoal(id,stage):*keelGoal;
+            const bool dive=!personal&&(originalRoute?threads::stories[id].legs[stage].way==threads::Way::Recover:
+                keelSurvey.stage()==keel_survey::Stage::Dive);
+            const std::string_view title=personal?"Personal waypoint":originalRoute?threads::stories[id].name:"Keel Survey";
             const Vec delta=target-feet;
-            if(!originalRoute){
+            if(personal||!originalRoute){
                 const auto range=std::hypot(delta.x,delta.z);
-                guide=dive?"Echo Wreck":"Camp Chart Desk";
+                guide=personal?"YOUR MARK":dive?"Echo Wreck":"Camp Chart Desk";
                 if(range>.30)guide+=" / "+meters(range)+" "+bearing(std::atan2(delta.x,-delta.z));
             }
             const auto steering=survey_nav::steer(delta,yaw);
@@ -4133,7 +4221,7 @@ void Game::drawHud(){
                 renderer.textWidth(guide,.70f*s),renderer.textWidth(hint,.68f*s)});
             renderer.rect(x-8*s,58*s,labelWidth+16*s,62*s,{.032f,.062f,.079f,.85f});
             renderer.text(x,64*s,title,creamInk,.79f*s);
-            renderer.text(x,85*s,guide,mint,.70f*s);
+            renderer.text(x,85*s,guide,personal?Color{1.f,.59f,.94f}:mint,.70f*s);
             renderer.text(x,103*s,hint,creamInk,.68f*s);
         }else if(!worldThreads.anyComplete())
             renderer.text(fieldWidth-m-148*s,64*s,
@@ -4792,7 +4880,7 @@ bool Game::save(bool durable) try {
     out<<"rifleloaded "<<rifleLoaded<<"\n";
     wardrobe.write(out);
     progression.write(out);
-    if(modernWorld){threads::write(out,worldThreads);fieldKits.write(out);keelSurvey.write(out);}
+    if(modernWorld){threads::write(out,worldThreads);fieldKits.write(out);keelSurvey.write(out);personalWaypoint.write(out);}
     out<<"goblinreputation";
     for(int trust:goblinReputation)out<<" "<<std::clamp(trust,0,100);
     out<<"\n";
@@ -4867,6 +4955,7 @@ void Game::load(){
     scoutReturnTracked=false;
     swimming.reset();
     worldThreads={};
+    personalWaypoint={};waypointPicking=false;
     fieldKits={};
     keelSurvey={};
     echoShoal.reset();fishMeshRevision=0;coastalFish.clear();
@@ -4890,7 +4979,7 @@ void Game::load(){
         return;
     }
     progression={}; // historical saves have no Lifebloom economy record
-    bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false,keelSeen=false;
+    bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false,keelSeen=false,waypointSeen=false;
     bool complete=false,positionSeen=false,scoutSeen=false,seedSeen=false;
     bool modeSeen=false,rollSeen=false,lessonSeen=false,realmSeen=false,reputationSeen=false;
     std::bitset<ItemLimit> savedStacks;
@@ -4916,6 +5005,10 @@ void Game::load(){
                 keepDamaged("Quest record is invalid or newer. Original save kept intact.");
             }
             threadsSeen=true;
+        }else if(key=="survey_waypoint"){
+            if(waypointSeen||!personalWaypoint.read(entry))
+                keepDamaged("Personal waypoint is invalid. Original save kept intact.");
+            waypointSeen=true;
         }else if(key=="field_kits"){
             if(kitsSeen||!fieldKits.read(entry)){
                 keepDamaged("Field kit record is invalid or newer. Original save kept intact.");
@@ -5679,7 +5772,23 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     const auto click=[&](menuui::Rect box){
         settingsClick(box.x+box.w*.5f,box.y+box.h*.5f,layoutWidth,layoutHeight);
     };
-    key(M);key(Left);
+    key(M);key(Enter);
+    require(map&&waypointPicking&&!personalWaypoint.point,"controller confirm opens waypoint cursor");
+    key(Right);key(Up);
+    key(platform::Escape);
+    require(map&&!waypointPicking&&!personalWaypoint.point,"cancel does not leave a waypoint");
+    const auto compass=field_ui::panel(SurveyPage::Map,layoutWidth,layoutHeight);
+    const auto plot=compass.chart(true);
+    click(compass.waypointButton(0));
+    require(waypointPicking,"mouse invokes the same waypoint cursor");
+    const auto expected=surveyChart().groundAt(.75,.25);
+    settingsClick(plot.x+plot.w*.75f,plot.y+plot.h*.25f,layoutWidth,layoutHeight);
+    require(!map&&!waypointPicking&&personalWaypoint.point&&expected&&
+        length(*personalWaypoint.point-*expected)<.001&&worldThreads.tracking==-1,
+        "map click pins real coordinates and leaves the quest selection alone");
+    key(M);key(Down);key(Enter);
+    require(map&&!personalWaypoint.point,"controller map action clears only the waypoint");
+    key(Left);
     require(map&&surveyPage==SurveyPage::Map,"left at first tab stays on the Map");
     const auto mapLayout=field_ui::panel(SurveyPage::Map,layoutWidth,layoutHeight);
     click(mapLayout.tab(1));
@@ -6005,6 +6114,13 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     draw(1280,720);
     auto litRefuge=output;litRefuge+=".cedar-lit.ppm";capture(litRefuge);
     solarClock=earlierLight;
+    key(M);key(Enter);key(Right);key(Up);key(Enter);
+    require(!map&&personalWaypoint.point,"controller moves and places the map cursor");
+    const auto savedWaypoint=*personalWaypoint.point;
+    key(M);
+    draw(1280,720);
+    auto waypointImage=output;waypointImage+=".waypoint.ppm";capture(waypointImage);
+    key(M);
     auto temp=output;temp+=".fixture";
     if(!std::filesystem::create_directory(temp))throw std::runtime_error("World threads fixture already exists; use a fresh output file");
     const auto sample=temp/"world.save";
@@ -6022,6 +6138,9 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
             restored.fieldKits.installed(fieldkit::Kit::Scout),
             "native save roundtrip preserves quest receipts, wallet and all kits");
         std::cout<<"PASS Cedar Refuge: native cache and lantern, optional route, permanent light and one-time reward after reload\n";
+        require(restored.personalWaypoint.point&&*restored.personalWaypoint.point==savedWaypoint,
+            "personal waypoint coordinates survive the native save transaction");
+        std::cout<<"PASS personal waypoint: mouse and controller placement, cancel, clear and world save reload\n";
         require(!threads::observe(restored.worldThreads,restored.worldThreadSites,
             {feet,1.,true,true,false,false},restored.progression).paid&&
             restored.progression.balance()==24,"refuge reward cannot be paid again after reload");

@@ -28,10 +28,17 @@ int main(){
                 assert(!view.close().contains(tab.x+tab.w*.5f,tab.y+tab.h*.5f));
                 for(int j=0;j<i;++j)assert(!view.tab(j).contains(tab.x+tab.w*.5f,tab.y+tab.h*.5f));
             }
-            if(page==Map)continue;
+            if(page==Map){
+                const auto plot=view.chart(true),place=view.waypointButton(0),clear=view.waypointButton(1),
+                    scout=view.scoutButton();
+                for(const auto r:{plot,place,clear,scout})assert(inside(r,view.frame));
+                assert(plot.y+plot.h<scout.y&&scout.y+scout.h<=place.y+.01f);
+                assert(place.x+place.w<clear.x);
+                continue;
+            }
             const auto action=view.button(page);
             assert(inside(action,view.frame));
-            for(int i=0;i<3;++i){
+            for(int i=0;i<(page==Journal?4:3);++i){
                 const auto row=view.row(i,page);
                 assert(inside(row,view.frame));
                 assert(row.y+row.h<action.y);

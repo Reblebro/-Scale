@@ -20,7 +20,13 @@ struct Panel {
     }
     Rect tab(int n) const {return at(16+104*n,53,96,26);}
     Rect close() const {return at(frame.w/s-92,53,76,26);}
-    Rect scoutButton() const {return at(frame.w/s-161,frame.h/s-53,144,25);}
+    Rect scoutButton() const {return at(frame.w/s-161,frame.h/s-97,144,25);}
+    Rect chart(bool tabs) const {
+        return at(18,tabs?91.f:51.f,frame.w/s-36,frame.w/s-36);
+    }
+    Rect waypointButton(int column) const {
+        return at(18+136*column,frame.h/s-72,125,25);
+    }
     Rect row(int n,Page page) const{
         return page==Page::Journal?at(18,109+n*47,frame.w/s-36,42):
              at(18,109+n*56,frame.w/s-36,51);
@@ -31,7 +37,7 @@ struct Panel {
 };
 inline Panel panel(Page page,int width,int height,bool scout=false,bool tabs=true){
     const float w=page==Page::Map?438.f:606.f;
-    const float h=page==Page::Map?(tabs?(scout?554.f:532.f):(scout?484.f:462.f)):
+    const float h=page==Page::Map?(tabs?(scout?617.f:592.f):(scout?484.f:462.f)):
         page==Page::Journal?458.f:379.f;
     const float s=std::max(.0001f,std::min({2.2f,width/1280.f,height/720.f,
                      float(std::max(1,width-12))/(w+10),float(std::max(1,height-12))/(h+12)}));

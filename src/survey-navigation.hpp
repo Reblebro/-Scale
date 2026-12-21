@@ -2,6 +2,9 @@
 #include "math.hpp"
 #include <algorithm>
 #include <cmath>
+#include <istream>
+#include <ostream>
+#include <optional>
 
 namespace survey_nav {
 enum class Turn { Ahead, Left, Right, Around, Here };
@@ -47,6 +50,12 @@ struct Chart {
         return {std::clamp(x,m,1.-m),std::clamp(z,m,1.-m),
                 x>=m&&x<=1.-m&&z>=m&&z<=1.-m};
     }
+    std::optional<Vec> groundAt(double x,double z) const{
+        if(!std::isfinite(x)||!std::isfinite(z)||x<0.||z<0.||x>1.||z>1.)
+            return {};
+        return Vec{32.*(centerX+(x-.5)*2.*half),0.,
+                   32.*(centerZ+(z-.5)*2.*half)};
+    }
     Marker route(Vec from,Vec destination,double margin) const{
         margin=safeMargin(margin);
         if(!std::isfinite(from.x)||!std::isfinite(from.z)||
@@ -67,6 +76,25 @@ struct Chart {
         if(dz<0.)scale=std::min(scale,(margin-origin.z)/dz);
         return {std::clamp(origin.x+scale*dx,margin,1.-margin),
                 std::clamp(origin.z+scale*dz,margin,1.-margin),false};
+    }
+};
+struct Waypoint {
+    std::optional<Vec> point;
+    static constexpr double Limit=1'000'000.;
+    bool set(Vec p){
+        if(!std::isfinite(p.x)||!std::isfinite(p.z)||std::abs(p.x)>Limit||std::abs(p.z)>Limit)return false;
+        point=Vec{p.x,0.,p.z};
+        return true;
+    }
+    void write(std::ostream& out) const{
+        if(point)out<<"survey_waypoint 1 "<<point->x<<" "<<point->z<<'\n';
+    }
+    bool read(std::istream& in){
+        int version{};
+        Vec next{};
+        if(!(in>>version>>next.x>>next.z)||version!=1)return false;
+        in>>std::ws;
+        return in.eof()&&!in.bad()&&set(next);
     }
 };
 }
