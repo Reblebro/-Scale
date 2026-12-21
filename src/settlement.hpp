@@ -8,6 +8,7 @@
 class Geometry;
 
 namespace settlement {
+inline constexpr double GuardScale=1.45;
 // Full decorative micro-fortress meshes belong to the finest world tier.
 // At the next larger tier, the coarse world is a different LOD: showing
 // tiny battlements and banners there creates ghost-like fragments.
@@ -304,11 +305,23 @@ struct Fortress {
         for(int y=1;y<=3;++y)if(material(x,y,z)!=Air)return false;
         return true;
     }
+    static bool walkablePatrolPoint(double x,double z){
+        // Same horizontal footprint as World::playerBox at the guard's scale.
+        constexpr double radius=GuardScale*.24;
+        for(int cx=int(std::floor(x-radius));cx<=int(std::floor(x+radius));++cx)
+            for(int cz=int(std::floor(z-radius));cz<=int(std::floor(z+radius));++cz)
+                if(!walkableCityCell(cx,cz))return false;
+        return true;
+    }
     static Vec patrolTarget(Vec requested,Vec anchor){
         const Vec q=(requested-anchor)/cell;
         const int x=int(std::floor(q.x)),z=int(std::floor(q.z));
         if(x<2 || x>=width-2 || z<2 || z>=depth-2 ||
-           walkableCityCell(x,z))return requested;
+           walkablePatrolPoint(q.x,q.z))return requested;
+        // Two authored goals lie on boundaries: their open own cell was not
+        // enough when the guard's body also touched the neighboring wall.
+        if(walkableCityCell(x,z))
+            return {anchor.x+(x+.5)*cell,requested.y,anchor.z+(z+.5)*cell};
         // Deterministic, bounded correction keeps old patrol routes playable
         // as city blocks are added. This executes only when choosing a NEW
         // patrol goal, never on every rendered frame.
@@ -747,7 +760,6 @@ struct Territories {
                                  std::size_t& cursor,std::size_t maxCells);
 };
 
-inline constexpr double GuardScale=1.45;
 inline constexpr int GuardClasses=3;
 inline constexpr double DefenseRange=3.0;
 inline constexpr double attackReach(int role){return role==1?9.0:role==2?2.35:3.0;}

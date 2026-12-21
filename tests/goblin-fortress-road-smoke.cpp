@@ -248,16 +248,26 @@ int main(){
     }};
     const std::uint64_t patrolSeed=62108432;
     const Vec citadelOrigin=Fortress::origin(patrolSeed);
-    int redirected=0;
+    int redirected=0,centered=0;
     for(const Vec shift:patrolPosts){
         const Vec wanted=citadelOrigin+Vec{20+shift.x,1,17+shift.z}*cell;
         const Vec safe=Fortress::patrolTarget(wanted,citadelOrigin);
         const Vec local=(safe-citadelOrigin)/cell;
         assert(Fortress::walkableCityCell(int(std::floor(local.x)),
                                           int(std::floor(local.z))));
+        assert(Fortress::walkablePatrolPoint(local.x,local.z));
+        assert(safe.y==wanted.y);
+        const Vec original=(wanted-citadelOrigin)/cell;
+        if(Fortress::walkableCityCell(int(std::floor(original.x)),int(std::floor(original.z))) &&
+           !Fortress::walkablePatrolPoint(original.x,original.z)){
+            assert(std::abs(std::fmod(local.x,1.)-.5)<1e-6);
+            assert(std::abs(std::fmod(local.z,1.)-.5)<1e-6);
+            ++centered;
+        }
         if(std::hypot(safe.x-wanted.x,safe.z-wanted.z)>.01*cell)++redirected;
     }
     assert(redirected>=1); // keep wall at (25,14) cannot be a patrol goal
+    assert(centered>=2); // two authored boundary goals touched adjacent masonry
     // Existing two house interiors remain accessible through real doors.
     for(const auto& house:Fortress::cityHouses){
         const Vec desired=Fortress::point(house.x+house.width/2.,1,
