@@ -1509,7 +1509,7 @@ void Game::key(int key) {
     }
     if(key==B && level>=0){ascend();return;}
     if(key==E){
-        if(recoverKeelPlate() || recoverEchoRecorder() || scoutInteract() || useSignalStation() || useTideDesk() || readSmallRoad())return;
+        if(recoverKeelPlate() || recoverEchoRecorder() || scoutInteract() || useSignalStation() || useTideDesk() || readSmallRoad() || useRefuge())return;
         const int oldFamily=family,oldLevel=level;
         const Vec point=deviceTarget?deviceTarget->v()+Vec{.5,.5,.5}:camera();
         if(interact(true)){if(oldFamily==family && oldLevel==level)noticeWitness(point);return;}
@@ -2525,6 +2525,12 @@ void Game::drawField(){
         if(length(eye-post)<85.)warning=surveyGround(post);
         if(warning && worldThreads.warningRaised() && length(eye-*warning)<29.)
             lamps[lampCount++]={*warning+Vec{0,2.42,0},float(std::lerp(4.2,.45,view.daylight)),true};
+        if(worldThreadSites.refuge&&worldThreads.stage[3]==3){
+            const auto point=worldThreadSites.at(threads::Place::Refuge);
+            if(length(eye-point)<24.)
+                if(const auto at=surveyGround(point))
+                    lamps[lampCount++]={*at+Vec{0,1.00,0},float(std::lerp(2.5,.35,view.daylight)),true};
+        }
     }
     if(built&&(night||underground)){
         std::vector<std::pair<double,Cell>> nearby;
@@ -2730,7 +2736,7 @@ void Game::drawField(){
         }
     }
     renderer.draw(grid);
-    if(surveyReady){drawSignalStations(eye);drawTideDesk(eye);drawEchoWreck(eye);drawCoastalFish(eye);drawSmallRoad(eye);}
+    if(surveyReady){drawSignalStations(eye);drawTideDesk(eye);drawEchoWreck(eye);drawCoastalFish(eye);drawSmallRoad(eye);drawRefuge(eye);}
     if(warning)drawWarningPost(*warning);
     if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(eye-*scoutSub.position)<100.){
         if(!scoutHull.vertices)buildScoutMeshes();
@@ -2980,7 +2986,7 @@ void Game::setSurveyPage(SurveyPage page){
 }
 bool Game::journalCanTrack(int row) const{
     return surveyReady&&row>=0&&row<threads::Count&&
-        (row!=1||worldThreadSites.coast)&&worldThreads.stage[row]<threads::stories[row].count;
+        (row!=1||worldThreadSites.coast)&&(row!=3||worldThreadSites.refuge)&&worldThreads.stage[row]<threads::stories[row].count;
 }
 void Game::toggleJournalTrack(){
     if(journalRow==1&&keelSurveyGoal()){
@@ -3030,7 +3036,7 @@ Vec Game::journalGoal(int story,int stage) const{
 std::string Game::routeBearing(int id) const{
     if(!surveyReady || id<0 || id>=threads::Count ||
        worldThreads.stage[id]>=threads::stories[id].count ||
-       (id==1 && !worldThreadSites.coast))return {};
+       (id==1 && !worldThreadSites.coast)||(id==3 && !worldThreadSites.refuge))return {};
     const auto& leg=threads::stories[id].legs[worldThreads.stage[id]];
     const Vec d=journalGoal(id,worldThreads.stage[id])-feet;
     const double range=std::hypot(d.x,d.z);
@@ -3372,6 +3378,89 @@ bool Game::readSmallRoad(){
     return true;
 }
 
+namespace {
+constexpr Vec RefugeLo{-.42,.56,-.31},RefugeHi{.42,1.46,.31};
+constexpr Vec CrownLo{-.42,.17,-.36},CrownHi{.42,.72,.36};
+}
+void Game::drawRefuge(Vec eye){
+    if(!worldThreadSites.refuge)return;
+    for(const auto site:{threads::Place::Refuge,threads::Place::Crown}){
+        const Vec point=worldThreadSites.at(site);
+        if(length(eye-point)>62.)continue;
+        const auto at=surveyGround(point);
+        if(!at)continue;
+        if(site==threads::Place::Refuge){
+            if(!refugeFrame.vertices){
+                Geometry frame,lens;
+                const Color cedar{.51f,.34f,.22f},bronze{.77f,.53f,.27f},
+                    tile{.31f,.42f,.43f};
+                frame.box({-.63,-.15,-.41},{.63,.11,.41},Stone,tile);
+                for(double x:{-.42,.42})for(double z:{-.25,.25}){
+                    frame.tube({x,.11,z},{x,1.62,z},.053,Timber,cedar);
+                    frame.tube({x,.82,z},{x*.48,1.52,z},.029,Timber,cedar);
+                }
+                frame.box({-.39,.58,-.28},{.39,.70,.28},Timber,cedar);
+                frame.box({-.40,1.32,-.30},{.40,1.43,.30},Copper,bronze);
+                frame.tube({-.61,1.56,0},{.61,1.56,0},.039,Timber,cedar);
+                for(double z:{-.48,.48})
+                    frame.quad({-.68,1.55,z},{.68,1.55,z},{.68,1.92,0},{-.68,1.92,0},Stone,tile);
+                for(double y:{.71,1.28})frame.stone({0,y,0},.19,Copper,bronze,4,9);
+                lens.stone({0,1.00,0},.20,Lamp,{1.f,.66f,.30f},7,14);
+                for(double x:{-.14,.14})for(double z:{-.14,.14})
+                    lens.tube({x,.77,z},{x,1.24,z},.014,Copper,bronze);
+                refugeFrame.upload(frame);refugeLens.upload(lens);
+            }
+            renderer.draw(refugeFrame,*at);
+            if(worldThreads.stage[3]==3)renderer.draw(refugeLens,*at,1,0,nullptr,1.45f);
+        }else{
+            if(!crownCache.vertices){
+                Geometry cairn;
+                const Color shale{.53f,.62f,.68f},brass{.84f,.62f,.34f};
+                cairn.stone({0,.14,0},.48,Stone,shale,5,8);
+                cairn.stone({.10,.35,.07},.30,Stone,shale,5,8);
+                cairn.box({-.28,.32,-.24},{.28,.56,.24},Copper,brass);
+                for(double x:{-.19,.19})
+                    cairn.tube({x,.57,-.225},{x,.57,.225},.021,Iron);
+                cairn.tube({-.48,.21,.23},{-.48,1.38,.23},.033,Timber);
+                cairn.quad({-.48,1.35,.23},{-.09,1.24,.26},{-.17,1.11,.27},{-.48,1.12,.23},
+                    Timber,{.44f,.70f,.74f});
+                crownCache.upload(cairn);
+            }
+            renderer.draw(crownCache,*at);
+        }
+    }
+}
+std::optional<threads::Place> Game::aimedRefuge() const{
+    if(!surveyReady||!worldThreadSites.refuge||level>=0||scoutSub.piloting||
+       swimming.active||flying||!grounded||body()<=.25)return {};
+    const auto state=worldThreads.stage[3];
+    const auto site=state==1?threads::Place::Crown:threads::Place::Refuge;
+    const auto point=worldThreadSites.at(site);
+    const auto at=surveyGround(point);
+    if(!at||std::hypot(feet.x-at->x,feet.z-at->z)>3.75||std::abs(feet.y-at->y)>2.6)return {};
+    const auto dir=viewDirection(yaw,pitch),eye=camera();
+    const bool crown=site==threads::Place::Crown;
+    const double hit=rayBox(eye,dir,*at+(crown?CrownLo:RefugeLo),*at+(crown?CrownHi:RefugeHi),3.4);
+    if(hit>=3.4||world.ray(eye,dir,FineDepth,hit))return {};
+    return site;
+}
+bool Game::useRefuge(){
+    const auto site=aimedRefuge();
+    if(!site)return false;
+    focus();
+    if(deviceTarget||gateTarget)return false;
+    const threads::Contact contact{feet,body(),true,grounded,false,flying};
+    const auto change=threads::observe(worldThreads,worldThreadSites,contact,progression,site);
+    if(change.moved&8u){
+        if(*site==threads::Place::Crown)
+            message("The keeper's lens is intact. Carry it back to Cedar Refuge.");
+        else message(change.paid&8u?"Cedar Refuge lit. +24 Lifebloom":
+            "Cedar Refuge lit. Reward waits for wallet space.");
+    }else message(worldThreads.stage[3]==3?"The lantern still burns. The road is yours.":
+        "A cold lantern. Its keeper took the lens to Glass Crown.");
+    return true;
+}
+
 void Game::drawSignalStations(Vec eye){
     for(auto site:{threads::Place::Ridge,threads::Place::Shore}){
         const Vec at=worldThreadSites.at(site);
@@ -3558,7 +3647,7 @@ void Game::drawJournal(float){
         const auto& story=threads::stories[i];
         const int state=worldThreads.stage[i];
         const auto row=view.row(i,SurveyPage::Journal);
-        const bool ready=i!=1||worldThreadSites.coast;
+        const bool ready=i==3?worldThreadSites.refuge:i!=1||worldThreadSites.coast;
         const bool keelRow=i==1&&bool(keelSurveyGoal());
         const bool pin=(worldThreads.tracking==i && state<story.count)||(keelRow&&keelRoutePinned());
         const bool focused=i==journalRow;
@@ -3567,7 +3656,7 @@ void Game::drawJournal(float){
             hovered?Color{.17f,.20f,.29f,.98f}:Color{.08f,.15f,.19f,.98f});
         if(focused)renderer.rect(row.x,row.y,3*s,row.h,mint);
         const std::string mark=keelRow?(pin?"KEEL TRACKED":"KEEL SURVEY"):
-            !ready?"NO COAST":state==story.count?
+            !ready?(i==3?"NO SITE":"NO COAST"):state==story.count?
             (worldThreads.claimed(i)?"COMPLETE":"REWARD PENDING"):pin?"TRACKED":"AVAILABLE";
         surveyLine(renderer,{row.x+12*s,row.y+5*s,row.w*.61f,18*s},story.name,pin?mint:creamInk,.91f*s);
         const float markScale=std::min(.67f*s,row.w*.30f/renderer.textWidth(mark,1.f));
@@ -3579,9 +3668,9 @@ void Game::drawJournal(float){
     }
     const auto& story=threads::stories[journalRow];
     const int step=worldThreads.stage[journalRow];
-    renderer.line(x+19*s,y+253*s,w-38*s,1,rule);
+    renderer.line(x+19*s,y+300*s,w-38*s,1,rule);
     const auto line=[&](std::string_view text,float top,Color ink,float size){
-        surveyLine(renderer,view.at(23,top,560,20),text,ink,size*s);
+        surveyLine(renderer,view.at(23,top+47,560,20),text,ink,size*s);
     };
     const bool keelPage=journalRow==1&&bool(keelSurveyGoal());
     if(keelPage){
@@ -3595,6 +3684,9 @@ void Game::drawJournal(float){
         line(story.close,265,menuInk,.77f);
         line(worldThreads.claimed(journalRow)?"Reward received.":"Completed. Reward waits for wallet space.",
              293,menuAccent,.77f);
+    }else if(journalRow==3&&!worldThreadSites.refuge){
+        line("No dry refuge and cairn pair was charted in this starting region.",265,menuInk,.77f);
+        line("Explore freely or choose another story.",293,menuAccent,.77f);
     }else if(journalRow==1&&!worldThreadSites.coast){
         line("No suitable coast was charted near this world’s starting region.",265,menuInk,.77f);
         line("The other stories are still available.",293,menuAccent,.77f);
@@ -3610,7 +3702,7 @@ void Game::drawJournal(float){
     const auto action=view.button(SurveyPage::Journal);
     surveyButton(renderer,action,s,pinned?"Stop tracking":"Track route",pinned,
                  action.contains(menuMouseX,menuMouseY),keelPage||pinned||journalCanTrack(journalRow));
-    surveyLine(renderer,view.at(22,358,374,25),gamepadConnected?
+    surveyLine(renderer,view.at(22,405,374,25),gamepadConnected?
         "D-pad: browse / A or Cross: track / B: close":"Arrows: browse / Enter: track / Esc: close",menuInk,.65f*s);
 }
 
@@ -3725,6 +3817,11 @@ void Game::drawMap(float s){
     };
     landmark({0,0,-7},amber);
     landmark({57,0,24},{.76f,.59f,.84f});
+    if(surveyReady&&worldThreadSites.refuge&&worldThreads.stage[3]>0){
+        landmark(worldThreadSites.at(threads::Place::Refuge),{.93f,.59f,.27f});
+        if(worldThreads.stage[3]>1)
+            landmark(worldThreadSites.at(threads::Place::Crown),{.47f,.75f,.78f});
+    }
     for(const auto& gate:gates)if(gate)landmark(*gate,mint);
     renderer.text(x+side-20*s,y+8*s,"N",menuMuted,.70f*s);
     if(destination){
@@ -3896,6 +3993,9 @@ void Game::drawHud(){
                 keelSurvey.stage()==keel_survey::Stage::Return?"  File keel plate":
                 worldThreads.tideLogFiled()?(keelSurvey.stage()==keel_survey::Stage::Offer?"  Take Keel Survey":"  Read crew log"):
                 worldThreads.stage[1]==2?"  File tide recorder":"  Inspect chart desk");
+            else if(const auto refuge=aimedRefuge())
+                hit=interactButton()+std::string(*refuge==threads::Place::Crown?"  Recover keeper's lens":
+                    worldThreads.stage[3]==2?"  Fit keeper's lens":"  Inspect wayside lantern");
             else if(const auto station=aimedSignalStation()){
                 const bool operating=threads::signalStation(worldThreads)==station;
                 hit=interactButton()+std::string(operating?
@@ -5846,6 +5946,65 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     auto workshop=output;workshop+=".workshop.ppm";capture(workshop);
     key(platform::Escape);
     require(wantsCapture(),"workshop closes without holding movement");
+    // Exercise the new land loop using actual rendered props, ray targeting,
+    // keyboard and controller interaction. Movement setup is a test fixture.
+    require(worldThreadSites.refuge,"default terrain has a dry refuge and crown");
+    key(M);key(Right);
+    click(field_ui::panel(SurveyPage::Journal,1280,720).row(3,SurveyPage::Journal));
+    require(map&&journalRow==3,"fourth story is selectable");
+    key(Enter);
+    require(!map&&worldThreads.tracking==3,"fourth story pin uses the standard journal action");
+    travel(threads::Place::Crown);
+    key(E);
+    require(worldThreads.stage[3]==0,"walking over the cache out of order does not recover the lens");
+    travel(threads::Place::Refuge);
+    require(worldThreads.stage[3]==1&&progression.balance()==0,
+        "walking to Cedar Refuge discovers the lantern without paying");
+    const auto faceRefuge=[&](threads::Place site,double height){
+        const auto point=surveyGround(worldThreadSites.at(site));
+        require(bool(point),"wayside object is on loaded dry terrain");
+        for(double radius:{2.2,1.6,1.1,2.65,3.0})for(int k=0;k<16;++k){
+            const double angle=k*Pi/8;
+            const Vec offset{radius*std::sin(angle),0,radius*std::cos(angle)};
+            feet=*point+offset;
+            const auto cell=floorCell(feet);
+            if(const auto* roof=world.roof(cell))
+                feet.y=roof->height(feet.x-cell.x,feet.z-cell.z)+1.4;
+            if(overlapsField(feet,body()))continue;
+            // Settle the whole body on the slope, not just the center toe.
+            const auto drop=sweepField(feet,body(),1,-2.1,PlayerHeight);
+            if(drop<=-2.1)continue;
+            feet.y+=drop+.003;
+            const Vec d=*point+Vec{0,height,0}-camera();
+            yaw=std::atan2(d.x,-d.z);pitch=std::atan2(d.y,std::hypot(d.x,d.z));
+            if(!overlapsField(feet,body())&&aimedRefuge()==site)return;
+        }
+        require(false,"there is a clear nearby route to the physical interaction");
+    };
+    travel(threads::Place::Crown);
+    faceRefuge(threads::Place::Crown,.49);
+    yaw+=Pi;key(E);yaw-=Pi;
+    require(worldThreads.stage[3]==1,"turning away blocks the cache interaction");
+    draw(1280,720);
+    require(crownCache.vertices>0,"crown cache rendered natively");
+    auto crownImage=output;crownImage+=".glass-crown.ppm";capture(crownImage);
+    controllerInteractOrAscend();key(E);
+    require(worldThreads.stage[3]==2&&progression.balance()==0,"controller recovers the lens once");
+    travel(threads::Place::Refuge);
+    require(worldThreads.stage[3]==2,"walking through with the lens does not auto-fit it");
+    faceRefuge(threads::Place::Refuge,1.05);
+    const auto earlierLight=solarClock;solarClock=0.;
+    draw(1280,720);
+    require(refugeFrame.vertices>0,"refuge frame rendered natively");
+    auto darkRefuge=output;darkRefuge+=".cedar-dark.ppm";capture(darkRefuge);
+    grounded=false;key(E);grounded=true;
+    require(worldThreads.stage[3]==2,"airborne interact cannot fit the lens");
+    key(E);key(E);
+    require(worldThreads.claimed(3)&&worldThreads.tracking==-1&&progression.balance()==24,
+        "physical hand-in clears the route and rewards exactly once");
+    draw(1280,720);
+    auto litRefuge=output;litRefuge+=".cedar-lit.ppm";capture(litRefuge);
+    solarClock=earlierLight;
     auto temp=output;temp+=".fixture";
     if(!std::filesystem::create_directory(temp))throw std::runtime_error("World threads fixture already exists; use a fresh output file");
     const auto sample=temp/"world.save";
@@ -5854,13 +6013,18 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     saveFile.clear();
     {
         Game restored(renderer,data,sample,true,true);
-        require(restored.worldThreads.paid==7&&restored.worldThreads.warningRaised()&&
-            restored.worldThreads.tideLogFiled()&&restored.progression.balance()==0&&
+        require(restored.worldThreads.paid==15&&restored.worldThreads.warningRaised()&&
+            restored.worldThreads.stage[3]==3&&
+            restored.worldThreads.tideLogFiled()&&restored.progression.balance()==24&&
             restored.keelSurvey.stage()==keel_survey::Stage::Calibrated&&
             restored.keelSurvey.swimPower(1.25,1.)==keel_survey::Log::MaxSwimPower&&
             restored.fieldKits.installed(fieldkit::Kit::Trail)&&restored.fieldKits.installed(fieldkit::Kit::Fin)&&
             restored.fieldKits.installed(fieldkit::Kit::Scout),
             "native save roundtrip preserves quest receipts, wallet and all kits");
+        std::cout<<"PASS Cedar Refuge: native cache and lantern, optional route, permanent light and one-time reward after reload\n";
+        require(!threads::observe(restored.worldThreads,restored.worldThreadSites,
+            {feet,1.,true,true,false,false},restored.progression).paid&&
+            restored.progression.balance()==24,"refuge reward cannot be paid again after reload");
         restored.readOnly();
     }
     {

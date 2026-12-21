@@ -14,16 +14,25 @@ int main(){
     const auto other=threads::layout(seed+1);
     assert(sites.at(threads::Place::Ridge).x!=other.at(threads::Place::Ridge).x ||
         sites.at(threads::Place::Ridge).z!=other.at(threads::Place::Ridge).z);
-    int coastCount=0;
+    int coastCount=0, refugeCount=0;
     for(std::uint64_t i=0;i<36;++i){
         const auto s=threads::layout(seed+i);
+        if(s.refuge){
+            ++refugeCount;
+            using enum threads::Place;
+            const auto a=s.at(Refuge),b=s.at(Crown);
+            assert(a.y>=25.25 && b.y>=25.25 && std::hypot(a.x-b.x,a.z-b.z)>=16.);
+            threads::detail::TimberAt trees(seed+i);
+            assert(!trees.blocks(a+Vec{0,1.05,0})&&!trees.blocks(b+Vec{0,1.05,0}));
+        }
         if(!s.coast)continue;
         ++coastCount;
         const auto wet=s.at(threads::Place::Sounding),dry=s.at(threads::Place::Shore);
         assert(natural::surfaceHeight(wet.x,wet.z,seed+i)==s.wreckBed && s.wreckBed<wet.y && s.wreckBed>=17.5);
         assert(dry.y>24.5 && std::hypot(wet.x-dry.x,wet.z-dry.z)<145.);
     }
-    assert(coastCount>=32);
+    assert(coastCount>=32 && refugeCount>=32);
+    assert(sites.refuge&&same.at(threads::Place::Refuge)==sites.at(threads::Place::Refuge));
     // These seeds put the previous head-height cabinet anchor inside timber;
     // a stable quest location must be discoverable rather than hide in a trunk.
     for(const auto blockedSeed:{62108437u,62108440u,62108448u,62108456u,62108463u,62108470u,62108473u,62108531u}){
@@ -204,6 +213,28 @@ int main(){
     std::ostringstream canonical;
     threads::write(canonical,pending);
     assert(canonical.str()=="world_threads 1 0 2 0 3 0\n");
+    // The land story neither needs a coast nor a completed main mission.
+    auto land=sites;land.coast=false;
+    threads::Progress refuge;
+    lifebloom::Progression trailWallet;
+    const auto handle=[&](Place site,std::optional<Place> object={}){
+        return threads::observe(refuge,land,contact(site,1.,false),trailWallet,object);
+    };
+    assert(!handle(Crown,Crown).moved);
+    assert(handle(Refuge).moved==8 && refuge.stage[0]==0);
+    assert(!handle(Crown).moved && handle(Crown,Crown).moved==8);
+    assert(!handle(Refuge).moved && handle(Refuge,Refuge).paid==8);
+    assert(!handle(Refuge,Refuge).paid && trailWallet.balance()==24);
+    std::ostringstream state2;
+    threads::write(state2,refuge);
+    assert(state2.str()=="world_threads 2 -1 8 0 0 0 3\n");
+    std::istringstream saved(state2.str().substr(std::string_view("world_threads ").size()));
+    threads::Progress restored;
+    assert(threads::read(saved,restored)&&restored.claimed(3)&&restored.stage[3]==3);
+    std::istringstream falseReceipt("2 -1 8 0 0 0 2");
+    assert(!threads::read(falseReceipt,restored) && restored.stage[3]==3);
+    land.refuge=false;refuge={};
+    assert(!handle(Refuge).moved);
     const double nan=std::numeric_limits<double>::quiet_NaN();
     auto invalid=sites;
     invalid.point[static_cast<std::size_t>(Ridge)].y=nan;

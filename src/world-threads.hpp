@@ -9,7 +9,7 @@
 #include <string_view>
 
 namespace threads {
-enum class Place { Ridge, Shore, Camp, Sounding, Glade, Notch, TideDesk };
+enum class Place { Ridge, Shore, Camp, Sounding, Glade, Notch, TideDesk, Refuge, Crown };
 enum class Way { Walk, Recover, Small, Operate };
 struct Leg { Place place; Way way; std::string_view objective; bool normalSize{}; };
 struct Story {
@@ -32,14 +32,19 @@ inline constexpr std::array stories{
         "Two scales, one map. Now you know how the old trail stays hidden.",
         {{{Place::Glade,Way::Walk,"Find the old trail marker in Needle Glade."},
           {Place::Notch,Way::Small,"Shrink, follow the copper trail nails, and read the Stone Notch rubbing."},
-          {Place::Glade,Way::Walk,"Return to the trail marker at normal scale to finish the survey.",true}}},3,18}
+          {Place::Glade,Way::Walk,"Return to the trail marker at normal scale to finish the survey.",true}}},3,18},
+    Story{"A Light for the Lost","A shuttered wayside lantern. Its keeper left for Glass Crown and never came back.",
+        "The lantern burns again. If anyone is still walking these hills, they have a light to steer by.",
+        {{{Place::Refuge,Way::Walk,"Find the shuttered lantern at Cedar Refuge."},
+          {Place::Crown,Way::Operate,"Recover the keeper's lens from the Glass Crown cairn."},
+          {Place::Refuge,Way::Operate,"Fit the lens into the lantern at Cedar Refuge."}}},3,24}
 };
 inline constexpr int Count=static_cast<int>(stories.size());
-inline constexpr std::array<std::string_view,7> placeNames={
-    "Windwatch Ridge","Shore Station","Base Camp","Echo Wreck","Needle Glade","Stone Notch","Camp Chart Desk"};
+inline constexpr std::array<std::string_view,9> placeNames={
+    "Windwatch Ridge","Shore Station","Base Camp","Echo Wreck","Needle Glade","Stone Notch","Camp Chart Desk","Cedar Refuge","Glass Crown"};
 struct Sites {
-    std::array<Vec,7> point{};
-    bool coast{};
+    std::array<Vec,9> point{};
+    bool coast{},refuge{};
     double wreckBed{};
     Vec at(Place p) const {return point[static_cast<std::size_t>(p)];}
 };
@@ -180,6 +185,34 @@ inline Sites layout(std::uint64_t seed) {
     };
     s.point[0]=station(s.point[0]);
     s.point[1]=station(ground(side*49.5,27.5)); // inland fallback
+    // Place this independent land route on the opposite side from the
+    // Windwatch relay. No authored voxels, extra streaming or terrain edits.
+    const auto safe=[&](Vec p){
+        if(p.y<25.25||!detail::firmGround(p,height,.58))return false;
+        for(Vec d:{Vec{},Vec{2,0,0},Vec{-2,0,0},Vec{0,0,2},Vec{0,0,-2}}){
+            const Vec g=ground(p.x+d.x,p.z+d.z);
+            if(g.y<24.8||std::abs(g.y-p.y)>1.05||!cabinetClear(g))return false;
+        }
+        return true;
+    };
+    const auto landmark=[&](Vec preferred)->std::optional<Vec>{
+        // Check closest offsets first, so ordinary seeds cost a short scan.
+        for(int ring=0;ring<=14;++ring)
+            for(int dz=-ring;dz<=ring;++dz)for(int dx=-ring;dx<=ring;++dx){
+                if(std::max(std::abs(dx),std::abs(dz))!=ring)continue;
+                const Vec p=ground(preferred.x+dx,preferred.z+dz);
+                if(safe(p))return p;
+            }
+        return {};
+    };
+    const auto landSeed=natural::hash(0,0,seed,0x71c4fu);
+    const auto refuge=landmark(ground(-side*(27.5+(landSeed>>3)%5),-19.5));
+    const auto crown=landmark(ground(-side*(51.5+(landSeed>>14)%8),-45.5));
+    if(refuge&&crown&&std::hypot(refuge->x-crown->x,refuge->z-crown->z)>=16.){
+        s.refuge=true;
+        s.point[std::size_t(Place::Refuge)]=*refuge;
+        s.point[std::size_t(Place::Crown)]=*crown;
+    }
     if(const auto coast=detail::findCoast(height,cabinetClear)){
         s.coast=true;
         s.point[3]=coast->wreck;
@@ -234,7 +267,7 @@ inline Update observe(Progress& p,const Sites& sites,const Contact& c,lifebloom:
     Update result;
     if(!c.surface||c.flying)return result;
     for(int id=0;id<Count;++id){
-        const bool hasSite=id!=1||sites.coast;
+        const bool hasSite=id==3?sites.refuge:id!=1||sites.coast;
         const auto& story=stories[id];
         auto& step=p.stage[id];
         if(step<0||step>story.count)continue;
@@ -252,16 +285,18 @@ inline Update observe(Progress& p,const Sites& sites,const Contact& c,lifebloom:
     return result;
 }
 inline void write(std::ostream& out,const Progress& p) {
-    out<<"world_threads 1 "<<p.tracking<<" "<<p.paid;
-    for(int v:p.stage)out<<" "<<v;
+    const bool extended=p.stage[3]!=0||p.claimed(3)||p.tracking==3;
+    out<<"world_threads "<<(extended?2:1)<<" "<<p.tracking<<" "<<p.paid;
+    for(int i=0;i<(extended?Count:3);++i)out<<" "<<p.stage[i];
     out<<"\n";
 }
 inline bool read(std::istream& in,Progress& p) {
     Progress next;
     int version;
-    if(!(in>>version>>next.tracking>>next.paid)||version!=1||
-       next.tracking< -1||next.tracking>=Count||next.paid>=(1u<<Count))return false;
-    for(int i=0;i<Count;++i){
+    if(!(in>>version>>next.tracking>>next.paid)||(version!=1&&version!=2))return false;
+    const int count=version==1?3:Count;
+    if(next.tracking< -1||next.tracking>=count||next.paid>=(1u<<count))return false;
+    for(int i=0;i<count;++i){
         if(!(in>>next.stage[i])||next.stage[i]<0||next.stage[i]>stories[i].count||
            (next.claimed(i)&&next.stage[i]!=stories[i].count))return false;
     }

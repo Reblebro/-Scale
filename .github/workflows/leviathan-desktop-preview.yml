@@ -69,6 +69,11 @@ jobs:
           test -s field-journal.ppm.beacon-off.ppm
           test -s field-journal.ppm.beacon-lit.ppm
           ! cmp -s field-journal.ppm.beacon-off.ppm field-journal.ppm.beacon-lit.ppm
+          grep -Fq 'PASS Cedar Refuge:' journal-native.txt
+          test -s field-journal.ppm.glass-crown.ppm
+          test -s field-journal.ppm.cedar-dark.ppm
+          test -s field-journal.ppm.cedar-lit.ppm
+          ! cmp -s field-journal.ppm.cedar-dark.ppm field-journal.ppm.cedar-lit.ppm
       - name: Rehearse exact Linux picker updates from stable and preview, with rollback
         env:
           GH_TOKEN: ${{ github.token }}
@@ -234,6 +239,16 @@ jobs:
                   throw 'Windows Field Journal did not complete native acceptance'
                 }
                 if ($argsLine -like '*--verify-world-threads*') {
+                  if ($output -notlike '*PASS Cedar Refuge:*') { throw 'Windows Cedar Refuge gameplay proof missing' }
+                  $refugeProof=@("$journalProof.glass-crown.ppm","$journalProof.cedar-dark.ppm","$journalProof.cedar-lit.ppm")
+                  foreach ($proof in $refugeProof) {
+                    if (!(Test-Path -LiteralPath $proof -PathType Leaf) -or (Get-Item -LiteralPath $proof).Length -le 0) {
+                      throw 'Windows Cedar Refuge proof screenshot is missing'
+                    }
+                  }
+                  if ((Get-FileHash -LiteralPath $refugeProof[1]).Hash -eq (Get-FileHash -LiteralPath $refugeProof[2]).Hash) {
+                    throw 'Windows Cedar Refuge lantern proof images are identical'
+                  }
                   foreach ($proof in $beaconProof) {
                     if (!(Test-Path -LiteralPath $proof -PathType Leaf) -or (Get-Item -LiteralPath $proof).Length -le 0) {
                       throw 'Windows Camp Warning Beacon proof screenshot is missing'

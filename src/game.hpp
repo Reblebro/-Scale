@@ -485,6 +485,7 @@ class Game {
     Mesh signalTower,signalReceiver,signalLamp,echoWreck,echoRecorder,echoRecorderGlow,keelPlate;
     Mesh warningFrame,warningLens,warningFlag,tideDesk,tideLog;
     Mesh smallRoadMarker,smallRoadNail,smallRoadNotch,smallRoadSeal;
+    Mesh refugeFrame,refugeLens,crownCache;
     coastfish::Shoal echoShoal;
     Mesh coastalFish;
     Geometry coastalFishGeometry;
@@ -506,6 +507,9 @@ class Game {
     void drawSmallRoad(Vec eye);
     bool aimsAtSmallRoad() const;
     bool readSmallRoad();
+    void drawRefuge(Vec eye);
+    std::optional<threads::Place> aimedRefuge() const;
+    bool useRefuge();
     void drawSignalStations(Vec eye);
     void drawWarningPost(Vec at);
     Vec journalGoal(int story,int stage) const;
