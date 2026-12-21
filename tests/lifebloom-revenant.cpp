@@ -134,6 +134,37 @@ int main(){
     check(!emptyRing.beginWave(trapped,isolated)&&!emptyRing.wave.active&&
           emptyRing.wave.number==1&&emptyRing.wave.wait==2.,
           "empty spawn ring defers without an active phantom encounter");
+    expedition::Wildlife interrupted;
+    interrupted.wave.enable(false);
+    interrupted.wave.begin(isolated.x,isolated.z);
+    interrupted.wave.killed();
+    interrupted.defeated.set();
+    interrupted.defeated.reset(0);
+    interrupted.restoredWaveMobs[0]=hovering;
+    interrupted.prepare(trapped);
+    check(!interrupted.wave.active&&interrupted.wave.number==1&&interrupted.wave.kills==0&&
+          interrupted.wave.wait==2.,"invalidated last survivor retries the same wave instead of awarding a partial clear");
+    expedition::Wildlife earned;
+    earned.wave.enable(false);
+    earned.wave.begin(isolated.x,isolated.z);
+    earned.wave.killed();
+    earned.defeated.set();
+    earned.prepare(trapped);
+    check(earned.wave.active&&earned.wave.kills==1&&earned.defeated.all(),
+          "actual clear still has a payable receipt after the terrain changes");
+
+    micro::Area flooded(0,0,62108432,true);
+    const Cell pool=requested;
+    for(int y=1;y<pool.y;++y)flooded.set({pool.x,y,pool.z},Water,true);
+    for(int y=pool.y;y<=pool.y+1;++y)flooded.set({pool.x,y,pool.z},Air,true);
+    const Vec poolFeet=pool.v()+Vec{.5,.02,.5};
+    check(flooded.at(pool+Cell{0,-1,0})==Water&&!flooded.overlaps(poolFeet,.62)&&
+          flooded.sweep(poolFeet,.62,1,-1.95)<=-1.949,"non-solid flooded anchor fixture");
+    expedition::Wildlife onWater;
+    onWater.wave.enable(false);
+    check(onWater.beginWave(flooded,pool),"valid adjacent shore begins the wave");
+    check(onWater.wave.anchorX!=pool.x||onWater.wave.anchorZ!=pool.z,
+          "open water is not accepted as an encounter foothold");
     std::cout<<"PASS: "<<tested<<" hidden-realm spawn and combat fixtures\n";
 #endif
 }

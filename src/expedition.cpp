@@ -51,7 +51,8 @@ void Wildlife::survey(const micro::Area& area){
     for(int z=1;z<Depth-1;z++)for(int x=1;x<Width-1;x++){
         for(int h=2;h<=11;h++){
             const Cell floor{x,h-1,z};
-            if(area.at(floor) && !furniture(area.at(floor)) &&
+            const auto support=area.at(floor);
+            if(support!=Air && support!=Water && !furniture(support) &&
                 (area.at({x,h,z})==Air || area.at({x,h,z})==OpenDoor) && !area.at({x,h+1,z})){
                 ground[index(x,z)]=h;
                 break;
@@ -88,6 +89,8 @@ void Wildlife::prepare(const micro::Area& area){
     if(initialized)return;
     initialized=true;
     const bool waves=wave.enabled && wave.active && wave.anchorX>=0;
+    bool shouldHaveLiving=false;
+    if(waves)for(int i=0;i<wave.population();++i)shouldHaveLiving|=!defeated[i];
     route(waves?Cell{wave.anchorX,0,wave.anchorZ}:floorCell(micro::Arrival+Vec{0,0,5}));
     std::vector<Cell> candidates;
     for(int z=12;z<Depth-5;z++)for(int x=3;x<Width-3;x++){
@@ -156,6 +159,13 @@ void Wildlife::prepare(const micro::Area& area){
         if(!placed){defeated.set(i);continue;}
     }
     restoredWaveMobs={};
+    if(shouldHaveLiving&&defeated.all()){
+        // Terrain can invalidate every live slot during loading. Do not
+        // turn a partial clear into a payable receipt. Retry this same
+        // wave after the player reaches a workable area.
+        wave.active=false;wave.kills=0;wave.wait=2.;
+        wave.anchorX=wave.anchorZ=-1;
+    }
     for(std::size_t i=0;i<elves.size();i++){
         const int x=20+int(i%2)*8,z=13+int(i/2)*10;
         const int h=ground[index(x,z)];
@@ -197,14 +207,7 @@ bool Wildlife::beginWave(const micro::Area& area,Cell anchor){
     wave.begin(anchor.x,anchor.z);
     defeated.reset();enemies={};restoredWaveMobs={};initialized=false;
     prepare(area);
-    if(defeated.all()){
-        // A tiny disconnected ledge can be walkable without having a
-        // reachable spawn ring. Don't announce or record an empty wave.
-        wave.finish();
-        wave.wait=2.;
-        return false;
-    }
-    return true;
+    return wave.active;
 }
 int Wildlife::advance(const micro::Area& area,Vec player,double size,double dt,std::optional<Vec> predator){
     prepare(area);
