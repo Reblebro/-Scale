@@ -12,7 +12,7 @@ struct Plan {
 };
 inline constexpr std::array Plans{
     Plan{"Trail Cleats","Grounded sprint: +18% speed at full scale.",1.18},
-    Plan{"Current Fins","Swim: +25% thrust at full scale. Drift is unchanged.",1.25},
+    Plan{"Current Fins","Swim: +25% horizontal thrust at full scale.",1.25},
     Plan{"Scout Impeller","Piloted scout: +20% horizontal thrust.",1.20}
 };
 inline constexpr int Count=static_cast<int>(Plans.size()),Cost=18;

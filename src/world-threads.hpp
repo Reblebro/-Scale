@@ -10,7 +10,7 @@
 namespace threads {
 enum class Place { Ridge, Shore, Camp, Sounding, Glade, Notch, TideDesk };
 enum class Way { Walk, Recover, Small, Operate };
-struct Leg { Place place; Way way; std::string_view objective; };
+struct Leg { Place place; Way way; std::string_view objective; bool normalSize{}; };
 struct Story {
     std::string_view name, hook, close;
     std::array<Leg,3> legs;
@@ -31,7 +31,7 @@ inline constexpr std::array stories{
         "Two scales, one map. Now you know how the old trail stays hidden.",
         {{{Place::Glade,Way::Walk,"Find the old trail marker in Needle Glade."},
           {Place::Notch,Way::Small,"Shrink, follow the copper trail nails, and read the Stone Notch rubbing."},
-          {Place::Glade,Way::Walk,"Return to the trail marker at normal scale to finish the survey."}}},3,18}
+          {Place::Glade,Way::Walk,"Return to the trail marker at normal scale to finish the survey.",true}}},3,18}
 };
 inline constexpr int Count=static_cast<int>(stories.size());
 inline constexpr std::array<std::string_view,7> placeNames={
@@ -110,7 +110,10 @@ struct Progress {
     int tracking=-1;
     bool tideLogFiled() const {return stage[1]==stories[1].count;}
     bool warningRaised() const {return stage[0]==stories[0].count;}
-    bool claimed(int id) const {return (paid&(1u<<unsigned(id)))!=0;}
+    bool claimed(int id) const {return id>=0&&id<Count&&(paid&(1u<<unsigned(id)))!=0;}
+    void clearFinishedPin(){
+        if(tracking>=0&&tracking<Count&&stage[tracking]==stories[tracking].count)tracking=-1;
+    }
 };
 struct Contact {
     Vec feet;
@@ -120,7 +123,9 @@ struct Contact {
 struct Update { unsigned moved{},paid{}; };
 inline bool qualifies(const Leg& leg,Vec p,const Contact& c) {
     if(!c.surface||c.flying||!std::isfinite(c.feet.x)||!std::isfinite(c.feet.y)||
-       !std::isfinite(c.feet.z)||!std::isfinite(c.size)||c.size<=0.)return false;
+       !std::isfinite(c.feet.z)||!std::isfinite(c.size)||c.size<=0.||
+       !std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))return false;
+    if(leg.normalSize&&c.size!=1.)return false;
     const double distance=std::hypot(c.feet.x-p.x,c.feet.z-p.z);
     if(leg.way==Way::Recover)return c.diving&&c.size>.25&&distance<=3.0&&c.feet.y>=p.y-2.3&&c.feet.y<=p.y+.75;
     if(!c.grounded||c.diving||std::abs(c.feet.y-p.y)>2.6)return false;
@@ -152,6 +157,7 @@ inline Update observe(Progress& p,const Sites& sites,const Contact& c,lifebloom:
             p.paid|=1u<<unsigned(id);result.paid|=1u<<unsigned(id);
         }
     }
+    p.clearFinishedPin();
     return result;
 }
 inline void write(std::ostream& out,const Progress& p) {
@@ -170,6 +176,7 @@ inline bool read(std::istream& in,Progress& p) {
     }
     std::string surplus;
     if(in>>surplus)return false;
+    next.clearFinishedPin();
     p=next;return true;
 }
 } // namespace threads

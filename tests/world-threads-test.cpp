@@ -2,6 +2,7 @@
 #include <cassert>
 #include <sstream>
 #include <iostream>
+#include <limits>
 
 int main(){
     const std::uint64_t seed=62108432;
@@ -59,6 +60,7 @@ int main(){
     assert(readNotch(.25,true).moved==0);
     assert(readNotch(.25).moved==4);
     assert(readNotch(.25).moved==0);
+    assert(visit(threads::Place::Glade,.5).moved==0);
     assert(visit(threads::Place::Glade).paid==4);
     assert(visit(threads::Place::Glade).paid==0);
     assert(p.stage[0]==0 && p.stage[2]==3 && wallet.balance()==18);
@@ -105,15 +107,18 @@ int main(){
     assert(activate(Camp,contact(Camp,1.,false)).paid==0);
     assert(!threads::signalStation(p));
     assert(wallet.balance()==54);
+    // Pin a still-active story separately from the completed journey above.
+    p.stage[1]=2;
+    p.paid&=~2u;
     p.tracking=1;
     std::ostringstream state;threads::write(state,p);
     std::istringstream in(state.str().substr(std::string_view("world_threads ").size()));
     threads::Progress copy;
     assert(threads::read(in,copy) && p.stage==copy.stage && p.paid==copy.paid && p.tracking==copy.tracking);
     // Old completed tide logs still display at the chart desk without a second payout.
-    std::istringstream oldLog("1 -1 2 0 3 0");
+    std::istringstream oldLog("1 1 2 0 3 0");
     threads::Progress filed;
-    assert(threads::read(oldLog,filed)&&filed.tideLogFiled()&&filed.claimed(1));
+    assert(threads::read(oldLog,filed)&&filed.tideLogFiled()&&filed.claimed(1)&&filed.tracking==-1);
     // Older builds had an automatic notch visit. Saved stages remain valid.
     std::istringstream oldNotch("1 2 0 0 0 2");
     threads::Progress carried;
@@ -125,11 +130,11 @@ int main(){
     std::istringstream future("2 -1 0 0 0 0");assert(!threads::read(future,copy));
     std::istringstream extra("1 -1 0 0 0 0 x");assert(!threads::read(extra,copy));
     // Full wallets leave the payout pending rather than losing or duplicating it.
-    threads::Progress cap; cap.stage[0]=2;
+    threads::Progress cap; cap.stage[0]=2;cap.tracking=0;
     lifebloom::Progression full;
     assert(full.earn(lifebloom::Progression::MaxCredits));
     auto end=threads::observe(cap,sites,contact(Camp,1.,false),full,Camp);
-    assert(end.moved==1 && end.paid==0 && !cap.claimed(0) && cap.warningRaised());
+    assert(end.moved==1 && end.paid==0 && !cap.claimed(0) && cap.warningRaised() && cap.tracking==-1);
     assert(full.spend(18));
     assert(threads::observe(cap,sites,contact(threads::Place::Camp,1.,false),full).paid==1);
     assert(full.balance()==lifebloom::Progression::MaxCredits);
@@ -144,5 +149,12 @@ int main(){
     assert(purse.spend(18));
     assert(threads::observe(concurrent,sites,contact(Camp,1.,false),purse).paid==2);
     assert(threads::observe(concurrent,sites,contact(Camp,1.,false),purse).paid==0);
+    const double nan=std::numeric_limits<double>::quiet_NaN();
+    auto invalid=sites;
+    invalid.point[static_cast<std::size_t>(Ridge)].y=nan;
+    threads::Progress unavailable;
+    lifebloom::Progression fresh;
+    assert(!threads::observe(unavailable,invalid,contact(Ridge,1.,false),fresh,Ridge).moved);
+    assert(!p.claimed(-1)&&!p.claimed(99));
     std::cout<<"PASS 36 coast searches, 64 dry Small Road routes, optional quest order, explicit interactions, existing saves and exact wallet receipts\n";
 }
