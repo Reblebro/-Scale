@@ -3623,7 +3623,7 @@ void Game::drawMap(float s){
 }
 void Game::drawHud(){
     const float width=fieldWidth,height=fieldHeight;
-    const float s=std::clamp(std::min(width/1280.0f,height/720.0f),0.63f,2.2f);
+    const float s=menuui::scale(int(width),int(height));
     const float m=24*s;
     renderer.rect(0,0,width,43*s,{0.032f,0.065f,0.081f,0.94f});
     renderer.line(0,42*s,width,1,rule);
@@ -3959,7 +3959,7 @@ void Game::bindGamepadInput(int physical){
 void Game::settingsClick(float mouseX,float mouseY,int width,int height){
     menuHover(mouseX,mouseY);
     if(bindingCapture || gamepadBindingCapture)return; // Capture owns input.
-    const float s=std::clamp(std::min(width/1280.0f,height/720.0f),0.63f,2.2f);
+    const float s=menuui::scale(int(width),int(height));
     const auto hit=[&](float x,float y,float w,float h){
         return mouseX>=x && mouseX<x+w && mouseY>=y && mouseY<y+h;
     };
@@ -5522,6 +5522,12 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     key(M);key(Right);
     draw(1280,720);
     capture(output);
+    draw(320,180);
+    auto compact=output;compact+=".compact.ppm";capture(compact);
+    const auto compactLayout=field_ui::panel(SurveyPage::Journal,320,180);
+    const auto compactClose=compactLayout.close();
+    settingsClick(compactClose.x+compactClose.w*.5f,compactClose.y+compactClose.h*.5f,320,180);
+    require(wantsCapture(),"compact journal close button agrees with drawable scale");
     std::cout<<"PASS native field stations, wreck and moving shoals, optional stories, workshop purchases and save receipts; Small Road rubbing persistent camp warning beacon and chart desk log\n";
 }
 
