@@ -829,6 +829,18 @@ function Recover-From-FailedStartup([string]$gameDirectory,[switch]$Explicit) {
     finally { $lockStream.Dispose() }
 }
 
+function Test-UnconfirmedStartup([string]$gameDirectory) {
+    if ($gameDirectory -eq $Root) { return $false }
+    $tag=Split-Path -Leaf $gameDirectory
+    if ($tag -cnotmatch '^v\d+\.\d+\.\d+$') { return $false }
+    $receipt=Join-Path $State 'startup-check.txt'
+    try {
+        if (-not (Test-Path -LiteralPath $receipt -PathType Leaf) -or
+            ([IO.FileInfo]::new($receipt)).Length -gt 64) { return $false }
+        return ([IO.File]::ReadAllText($receipt)).Trim() -ceq $tag
+    } catch { return $false }
+}
+
 function Confirm-HealthyStartup([string]$gameDirectory) {
     if ($gameDirectory -eq $Root) { return }
     $tag=Split-Path -Leaf $gameDirectory
@@ -954,7 +966,9 @@ if ($Launch) {
     $selected = Current-Game
     $game = Game-Exe $selected.Directory
     if (-not (Test-Path -LiteralPath $game -PathType Leaf)) { throw 'No runnable game found' }
-    if (-not $SkipUpdate -and -not $env:SCALE_DISABLE_UPDATE_CHECKS -and $launchAttempt -eq 0) {
+    # First-launch confirmation/rollback must not contend with our own fetch.
+    if (-not $SkipUpdate -and -not $env:SCALE_DISABLE_UPDATE_CHECKS -and $launchAttempt -eq 0 -and
+        -not (Test-UnconfirmedStartup $selected.Directory)) {
         try {
             # File paths on Windows cannot contain literal double quotes.
             $workerArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',

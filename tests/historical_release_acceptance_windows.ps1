@@ -360,8 +360,40 @@ exit $code
             [IO.File]::WriteAllBytes($baseManifest,$baseBytes)
             [IO.File]::WriteAllBytes($activeManifest,$activeBytes)
         }
-        Recover-From-FailedStartup $candidateDirectory -Explicit
+        # Run the shipped candidate launcher without skipping updates.
+        # If it starts a checker before the first launch is confirmed, model
+        # that checker holding the real update lock until the game exits.
+        $receiptFile=Join-Path $State 'startup-check.txt'
+        [IO.File]::WriteAllText($receiptFile,"$NewTag`n")
+        $priorCheck=$env:SCALE_DISABLE_UPDATE_CHECKS
+        $startupRace=[pscustomobject]@{ Lock=$null; Started=$false }
+        try {
+            Remove-Item Env:SCALE_DISABLE_UPDATE_CHECKS -ErrorAction SilentlyContinue
+            $code=& {
+                function Start-Process {
+                    param($FilePath,$ArgumentList,$WindowStyle)
+                    if ($FilePath -cne 'powershell.exe' -or '-BackgroundCheck' -cnotin $ArgumentList) {
+                        throw "Unexpected test subprocess: $FilePath"
+                    }
+                    $startupRace.Started=$true
+                    $startupRace.Lock=[IO.File]::Open((Join-Path $State 'update.lock'),
+                        [IO.FileMode]::OpenOrCreate,[IO.FileAccess]::Write,[IO.FileShare]::None)
+                }
+                # An unknown argument makes the real game fail before opening
+                # a window or save. Keep its diagnostic separate from the code.
+                & $candidateUpdater -Root $root -Launch -Delegated -GameArguments '--qa-invalid-first-start' 2>&1 |
+                    ForEach-Object { Write-Host $_ }
+                $LASTEXITCODE
+            }
+        } finally {
+            $env:SCALE_DISABLE_UPDATE_CHECKS=$priorCheck
+            if ($startupRace.Lock) { $startupRace.Lock.Dispose() }
+        }
+        if ($code -eq 0 -or $startupRace.Started) { throw 'First Windows launch raced its own background updater' }
+        if (Test-Path -LiteralPath $receiptFile) { throw 'Failed startup receipt was not cleared after rollback' }
         Assert-Outcome (Current-Game).Directory $root
+        Assert-Outcome ([IO.File]::ReadAllText((Join-Path $State 'blocked.txt')).Trim()) $NewTag
+        Write-Host 'PASS: Windows first launch rolls back without racing its own background fetch'
         $staleMarker=Join-Path $State 'pending.txt'
         [IO.File]::WriteAllText($staleMarker,"$NewTag`n")
         $answer=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $candidateUpdater -Root $root -Launch -Delegated -GameArguments '--version' 2>&1

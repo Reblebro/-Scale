@@ -1,4 +1,4 @@
-# !Scale polish pass: 121/300 distinct fixes
+# !Scale polish pass: 122/300 distinct fixes
 
 This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-Scale/blob/a879cd6cb8fb9d940b7dbf2d408b2696c069abc9/docs/polish-pass.md). The count is a mix of player-facing bugs and measurable engineering improvements. It does not count tests, documentation, instrumentation, or different reproductions of the same problem. These changes are for review, not a release.
 
@@ -167,6 +167,10 @@ This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-
 ## Tenth tranche: controller handoff
 
 121. Releasing the D-pad in a menu cannot promote sub-threshold analog stick input into an auto-repeat. A deliberately held stick in the same direction still takes over without a duplicate step.
+
+## Eleventh tranche: Windows first-launch recovery
+
+122. The Windows launcher also skips its own background check while the selected version has an unconfirmed first launch, preventing its worker from taking the lock needed for rollback.
 
 ## Native benchmark
 
