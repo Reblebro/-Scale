@@ -105,6 +105,10 @@ struct Bindings {
             }else if(!validPhysical(code))return;
             incoming.mapping[actions[i].role]=code;
         }
+        // The versioned format has exactly one binding per action. Reject
+        // a trailing token (including a suffix parsed after the final number).
+        input>>std::ws;
+        if(input.bad() || !input.eof())return;
         for(std::size_t i=0;i<actions.size();i++)
             for(std::size_t j=i+1;j<actions.size();j++)
                 if(incoming.mapping[actions[i].role]==incoming.mapping[actions[j].role])

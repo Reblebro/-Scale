@@ -40,6 +40,19 @@ int main(){
         std::string version;saved>>version;
         assert(version=="SCALE-GAMEPAD-1");
     }
+    // A future or damaged file with extra data isn't a v1 mapping.
+    for(const auto* tail:{" next-field","suffix"}){
+        std::ofstream invalid(path);
+        invalid<<"SCALE-GAMEPAD-1\n";
+        for(std::size_t i=0;i<gamepad::actions.size();++i){
+            if(i)invalid<<' ';
+            invalid<<defaults.mapping[gamepad::actions[i].role];
+        }
+        invalid<<tail<<'\n';
+        invalid.close();
+        Bindings rejected(path);
+        assert(rejected.physical(0)==0 && rejected.physical(15)==104);
+    }
     // Bad input must not partially replace safe defaults.
     {
         std::ofstream invalid(path);

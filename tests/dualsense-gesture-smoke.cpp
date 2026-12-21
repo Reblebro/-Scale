@@ -144,6 +144,13 @@ int main(){
     axes[5]=26000;frame();
     assert(pad.gameplayHeld(Controller::Fire));
     axes[5]=0;buttons[0]=0;frame();
+    // Pressure jitter around actuation is not a second trigger edge.
+    axes[5]=13800;frame();assert(pad.pressed(Controller::Fire));
+    axes[5]=12500;frame();assert(pad.held(Controller::Fire));
+    axes[5]=13750;frame();assert(!pad.pressed(Controller::Fire));
+    axes[5]=11400;frame();assert(!pad.held(Controller::Fire));
+    axes[5]=13800;frame();assert(pad.pressed(Controller::Fire));
+    axes[5]=0;frame();
     // Device removal can precede SDL's hotplug callback. Never leave a
     // stale button, stick movement or touch capability active meanwhile.
     buttons[0]=1;axes[0]=24576;frame();
@@ -351,6 +358,34 @@ int main(){
     pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.5f,.5f));
     pad.sample(true,true);
     assert(!pad.touchpadClicked());
+    // Some controllers report the last coordinate only on the Lift packet.
+    // Returning to the neutral area before lifting must cancel the command.
+    openAtCenter();
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.18f,.5f));
+    pad.sample(true,true);assert(pad.commandWheelDirection()==3);
+    fingers[0].down=false;pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.5f,.5f));
+    pad.sample(true,true);
+    assert(pad.commandWheelReleased()&&pad.commandWheelDirection()==-1);
+    // A malformed packet must explicitly cancel, not strand the held wheel.
+    openAtCenter();pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,
+                         std::numeric_limits<float>::quiet_NaN(),.5f));
+    pad.sample(true,true);
+    assert(pad.commandWheelReleased()&&!pad.commandWheelHeld());
+    assert(pad.commandWheelDirection()==-1);
+    empty();
+    // A first finger observed by polling is still counted when an event
+    // reports a second finger. That extra contact cancels the wheel.
+    fingers[0]={true,.5f,.5f};
+    for(int i=0;i<5;++i){frame();pad.updateTouchHold(.08);}
+    assert(pad.commandWheelHeld());
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadDown,42,1,.75f,.5f));
+    pad.sample(true,true);
+    assert(pad.commandWheelReleased()&&pad.commandWheelDirection()==-1);
+    empty();
     // Existing fast swipes remain one-shot and never open the wheel.
     fingers[0]={true,.5f,.8f};
     pad.beginFrame();
@@ -391,6 +426,21 @@ int main(){
     assert(pad.capturePhysical(true)==2);
     buttons[2]=0;pad.sample(true,false,true);
     assert(pad.capturePhysical(false)==-1);
+    // A two-button chord cannot silently assign the lowest SDL code, and
+    // lifting just one button cannot make the other become a new candidate.
+    assert(pad.capturePhysical(true)==-1);
+    assert(pad.capturePhysical(true)==-1);
+    buttons[2]=buttons[3]=1;frame(true,false);
+    assert(pad.capturePhysical(true)==-1);
+    buttons[2]=0;frame(true,false);
+    assert(pad.capturePhysical(true)==-1);
+    buttons[2]=1;frame(true,false);
+    assert(pad.capturePhysical(true)==-1);
+    buttons[2]=buttons[3]=0;frame(true,false);
+    assert(pad.capturePhysical(true)==-1);
+    buttons[3]=1;frame(true,false);
+    assert(pad.capturePhysical(true)==3);
+    buttons[3]=0;pad.sample(true,false,true);
     // Reserved Start cannot be captured even after neutral arming.
     assert(pad.capturePhysical(true)==-1);
     pad.sample(true,false,true);

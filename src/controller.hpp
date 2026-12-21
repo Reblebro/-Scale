@@ -190,6 +190,9 @@ private:
         }
     }
     void sampleTouch(){
+        // The snapshot is authoritative on a frame with no touch events.
+        // Synchronize the per-finger event cache as well as the centroid.
+        streamedFingers.fill({});
         int contacts=0;
         float x=0,y=0;
         if(SDL_GameControllerGetNumTouchpads(pad)>0){
@@ -199,8 +202,10 @@ private:
                 float px=0,py=0,pressure=0;
                 if(SDL_GameControllerGetTouchpadFinger(pad,0,i,&state,&px,&py,&pressure)==0 &&
                    state && std::isfinite(px) && std::isfinite(py)){
-                    x+=std::clamp(px,0.f,1.f);
-                    y+=std::clamp(py,0.f,1.f);
+                    auto& contact=streamedFingers[std::size_t(i)];
+                    contact={true,std::clamp(px,0.f,1.f),std::clamp(py,0.f,1.f)};
+                    x+=contact.x;
+                    y+=contact.y;
                     ++contacts;
                 }
             }
@@ -287,14 +292,23 @@ public:
     void touchEvent(const SDL_ControllerTouchpadEvent& event){
         if(!ownsEvent(event.which) || event.touchpad!=0 ||
            event.finger<0 || event.finger>=int(streamedFingers.size()))return;
-        if(!std::isfinite(event.x) || !std::isfinite(event.y)){
-            resetTouch(true);return;
-        }
         sawTouchEvent=true;
+        if(!std::isfinite(event.x) || !std::isfinite(event.y)){
+            const bool cancel=commandHeld||commandReleased;
+            resetTouch(true);
+            commandReleased=cancel;
+            return;
+        }
         auto& contact=streamedFingers[std::size_t(event.finger)];
-        contact.active=event.type!=platform::ControllerTouchpadUp;
-        contact.x=std::clamp(event.x,0.f,1.f);
-        contact.y=std::clamp(event.y,0.f,1.f);
+        const bool lifted=event.type==platform::ControllerTouchpadUp;
+        const float xPos=std::clamp(event.x,0.f,1.f),yPos=std::clamp(event.y,0.f,1.f);
+        // A driver can deliver a final position only on Lift. Honor it
+        // before zero-contact release executes the current wheel selection.
+        if(lifted && commandHeld && touchCount==1 && contact.active)
+            chooseCommand(xPos,yPos);
+        contact.active=!lifted;
+        contact.x=xPos;
+        contact.y=yPos;
         int count=0;float x=0,y=0;
         for(const auto& finger:streamedFingers)if(finger.active){
             ++count;x+=finger.x;y+=finger.y;
@@ -321,7 +335,10 @@ public:
             releaseEventAwaitingPolledState=false;return;}
         for(int i=0;i<15;++i)rawCurrent[i]=SDL_GameControllerGetButton(pad,i)!=0;
         rawCurrent[20]=SDL_GameControllerGetButton(pad,20)!=0;
-        rawCurrent[21]=axis(4)>.28;rawCurrent[22]=axis(5)>.28;
+        // Two thresholds prevent noisy trigger values from generating
+        // multiple digital presses when resting near the actuation point.
+        rawCurrent[21]=axis(4)>(rawPrevious[21]?.23:.28);
+        rawCurrent[22]=axis(5)>(rawPrevious[22]?.23:.28);
         // Game actions read logical roles, not hard-coded physical buttons.
         // Start and touchpad click remain dedicated recovery/gesture inputs.
         for(const auto& action:gamepad::actions){
@@ -377,25 +394,24 @@ public:
             captureActive=true;captureNeutral=false;
             return -1;
         }
-        bool neutral=true;
-        for(int code=0;code<int(rawCurrent.size());++code)
-            if(gamepad::validPhysical(code==21?gamepad::TriggerLeft:
-                                       code==22?gamepad::TriggerRight:code) &&
-               rawCurrent[code])neutral=false;
-        if(!captureNeutral){
-            if(neutral)captureNeutral=true;
-            return -1;
-        }
+        int heldCount=0, candidate=-1;
         for(int code=0;code<int(rawCurrent.size());++code){
             const int physical=code==21?gamepad::TriggerLeft:
                                code==22?gamepad::TriggerRight:code;
-            if(gamepad::validPhysical(physical) &&
-               rawCurrent[code] && !rawPrevious[code]){
-                captureActive=captureNeutral=false;
-                return physical;
-            }
+            if(!gamepad::validPhysical(physical)||!rawCurrent[code])continue;
+            ++heldCount;
+            if(!rawPrevious[code])candidate=physical;
         }
-        return -1;
+        if(heldCount>1){
+            captureNeutral=false; // don't make the lowest SDL code win a chord
+            return -1;
+        }
+        if(!captureNeutral){
+            if(heldCount==0)captureNeutral=true;
+            return -1;
+        }
+        if(candidate!=-1)captureActive=captureNeutral=false;
+        return candidate;
     }
     bool held(Button button) const{return current[button];}
     bool gameplayHeld(Button button) const{
