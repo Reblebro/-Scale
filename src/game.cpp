@@ -4658,7 +4658,7 @@ void Game::load(){
     progression={}; // historical saves have no Lifebloom economy record
     bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false;
     bool complete=false,positionSeen=false,scoutSeen=false,seedSeen=false;
-    bool modeSeen=false,lessonSeen=false,realmSeen=false;
+    bool modeSeen=false,lessonSeen=false,realmSeen=false,reputationSeen=false;
     std::bitset<ItemLimit> savedStacks;
     std::bitset<micro::Count> savedRopes;
     while(std::getline(in,line)) {
@@ -4758,12 +4758,14 @@ void Game::load(){
             }
             wardrobeSeen=true;
         }else if(key=="rifleloaded"){
-            int loaded;if(entry>>loaded)rifleLoaded=std::clamp(loaded,0,magazineCapacity());
+            int loaded;if(entry>>loaded)rifleLoaded=std::max(0,loaded); // Clamp after reading upgrades and supplies.
         }else if(key=="goblinreputation"){
             auto loaded=goblinReputation;
             bool valid=true;
             for(auto& trust:loaded)if(!(entry>>trust) || trust<0 || trust>100){valid=false;break;}
-            if(valid)goblinReputation=loaded;
+            if(!reputationSeen && valid && campaign_save::atEnd(entry))goblinReputation=loaded;
+            else keepDamaged("Faction reputation is invalid. Original save kept intact.");
+            reputationSeen=true;
         }else if(key=="goblin"){
             int index,health,alert,looted;
             Vec point;
@@ -4952,6 +4954,14 @@ void Game::load(){
         }
     }
     
+    // Every parent of a saved nested realm has a recorded return point.
+    // If it is missing, allow an escape via the parent entrance without
+    // writing invented return data back to the campaign.
+    for(int depth=0;depth<level;++depth)if(!savedRopes.test(depth)){
+        rope[depth]={micro::Arrival,0,0,0};
+        keepDamaged("A realm return point is missing. Original save kept intact.");
+    }
+
     if(!modernWorld)scoutSub.reset();
     std::optional<Cell> north;
     for(const auto& [cell,device]:devices)if(device.id==North &&
@@ -5648,6 +5658,60 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         require(!portable.saveFile.empty()&&portable.bag[Dirt]==999999LL*FullBlock,
             "Windows newlines and above-cap stored inventory survive loading");
         portable.readOnly();
+    }
+    {
+        bool missingReturnProtected=false, completeReturnNormal=false, upgradedMagazineRestored=false,
+            invalidReputationProtected=false;
+        {
+            const std::string damaged="FRONTIER 7\nmode 1\nmicro 0 1 24.5 5.01 5 0 0 0\nend\n";
+            {std::ofstream fixture(sample,std::ios::binary);fixture<<damaged;}
+            {
+                Game recovered(renderer,data,sample,true,true);
+                missingReturnProtected=recovered.saveRecovery&&recovered.saveFile.empty()&&recovered.level==1;
+                recovered.ascend();
+                missingReturnProtected=missingReturnProtected&&recovered.level==0&&
+                    !recovered.layer(0,0).overlaps(recovered.innerFeet,recovered.innerSize(),recovered.hullHeight());
+            }
+            std::ifstream fixture(sample,std::ios::binary);
+            missingReturnProtected=missingReturnProtected&&
+                std::string(std::istreambuf_iterator<char>(fixture),{})==damaged;
+        }
+        {
+            {std::ofstream fixture(sample);fixture<<"FRONTIER 7\nmode 1\n"
+                <<"micro 0 1 24.5 5.01 5 0 0 0\nrope 0 24.5 5.01 5 0 0 0\nend\n";}
+            Game complete(renderer,data,sample,true,true);
+            completeReturnNormal=!complete.saveRecovery&&!complete.saveFile.empty()&&complete.level==1;
+            complete.readOnly();
+        }
+        {
+            {std::ofstream fixture(sample);fixture<<"FRONTIER 7\nmode 1\n"
+                <<"rifleloaded 22\nriflemods 3 1 0\nbag "<<int(PulseRounds)<<" "<<30LL*FullBlock<<"\nend\n";}
+            Game restored(renderer,data,sample,true,true);
+            upgradedMagazineRestored=!restored.saveRecovery&&restored.magazineCapacity()==24&&restored.rifleLoaded==22;
+            restored.readOnly();
+        }
+        {
+            std::ostringstream record;
+            record<<"FRONTIER 7\nmode 1\ngoblinreputation";
+            for(std::size_t faction=0;faction<goblinReputation.size();++faction)record<<" 42";
+            record<<"\ngoblinreputation 41 broken\nend\n";
+            const std::string damaged=record.str();
+            {std::ofstream fixture(sample,std::ios::binary);fixture<<damaged;}
+            {
+                Game recovered(renderer,data,sample,true,true);
+                invalidReputationProtected=recovered.saveRecovery&&recovered.saveFile.empty()&&
+                    std::all_of(recovered.goblinReputation.begin(),recovered.goblinReputation.end(),
+                                [](int trust){return trust==42;});
+            }
+            std::ifstream fixture(sample,std::ios::binary);
+            invalidReputationProtected=invalidReputationProtected&&
+                std::string(std::istreambuf_iterator<char>(fixture),{})==damaged;
+        }
+        std::cout<<"Campaign recoveries: missing realm return "<<missingReturnProtected
+                 <<", complete realm return "<<completeReturnNormal<<", upgraded magazine "<<upgradedMagazineRestored
+                 <<", invalid faction reputation "<<invalidReputationProtected<<'\n';
+        require(missingReturnProtected&&completeReturnNormal&&upgradedMagazineRestored&&invalidReputationProtected,
+                "native realm, upgraded ammo and faction-state recovery");
     }
     bool recoveryCaptured=false;
     for(const auto damaged:{
