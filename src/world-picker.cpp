@@ -764,10 +764,9 @@ void WorldPicker::key(int code){
         }
         return;
     }
-    if(code==Up || code==W)move(-1);
-    if(code==Down || code==S)move(1);
-    if(code==Home)move(-MaxSlots-1);
-    if(code==End)move(MaxSlots+1);
+    const int delta=code==Up||code==W?-1:code==Down||code==S?1:
+        code==Home?-MaxSlots-1:code==End?MaxSlots+1:0;
+    if(delta){wheelSteps=0.;move(delta);}
     if(code==N)setEditing(true);
 }
 void WorldPicker::text(std::string_view input){
@@ -839,7 +838,7 @@ void WorldPicker::click(float x,float y,int width,int height){
         const Area area{l.x+20*s,l.rowY+row*l.rowH+lift,l.w-40*s,l.rowH-5*s};
         if(!area.contains(x,y))continue;
         if(cursor==index)activate();
-        else{cursor=index;notice.clear();attention=2.3;}
+        else{cursor=index;wheelSteps=0.;notice.clear();attention=2.3;}
         return;
     }
 }
@@ -1398,6 +1397,22 @@ void worldPickerPlayTests(Renderer& renderer,const fs::path& preview){
     scrolling.click(l.x+35*l.s,l.rowY-2*l.s,1280,720);
     if(scrolling.selection()!=std::optional(one.save))
         throw std::runtime_error("Visible raised world card did not receive a click");
+    // A deliberate row change starts a new scroll gesture. A remainder
+    // left on the previous row must not move the newly selected world.
+    WorldPicker changedByKey(renderer,polishSave,one.save);
+    changedByKey.wheel(-.75);
+    changedByKey.key(platform::Down);
+    changedByKey.wheel(-.25);
+    changedByKey.key(platform::Enter);
+    const bool keyboardSelection=changedByKey.selection()==std::optional(two.save);
+    WorldPicker changedByMouse(renderer,polishSave,one.save);
+    changedByMouse.wheel(-.75);
+    changedByMouse.click(l.x+35*l.s,l.rowY+l.rowH+10*l.s,1280,720);
+    changedByMouse.wheel(-.25);
+    changedByMouse.key(platform::Enter);
+    const bool mouseSelection=changedByMouse.selection()==std::optional(two.save);
+    if(!keyboardSelection||!mouseSelection)
+        throw std::runtime_error("Earlier trackpad carry moved a newly selected world");
     WorldPicker creator(renderer,polishSave);
     creator.key(platform::N);creator.text("Seeded");
     creator.key(platform::Down);creator.text("-42");creator.key(platform::Enter);
