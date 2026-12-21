@@ -108,7 +108,11 @@ amber fish that swim lower and scatter at a shorter distance. The schools
 turn away from the swimmer or scout, follow the campaign’s ambient current,
 and check actual water and terrain around each fish before moving. Tails,
 fins, and body rings bend together on the swimming beat. Nothing spawns in
-dry columns or edits terrain.
+dry columns or edits terrain. The schools do not react to a player on dry
+land. If a chunk unloads or a terrain change displaces part of a school,
+missing fish look for safe wet habitat on staggered intervals; fish already
+swimming keep their positions, and returning fish avoid appearing beside a
+swimmer.
 
 There is no tracking, reward, fishing requirement, or new save data. The
 simulation runs in a bounded 42 metre neighbourhood with up to twenty fish

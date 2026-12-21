@@ -38,5 +38,45 @@ int main(){
     assert(length(s.fish[0].position-distant.fish[0].position)>.02);
     coastfish::advance(s,reef,observer,2.,key,dry);
     for(const auto& f:s.fish)assert(!f.live);
-    std::cout<<"PASS two shoals, 30/120 Hz equivalence, wet boundaries, swimmer avoidance, and distance budget\n";
+    // A dry gap cannot alert fish. Make a thin dry pocket around the
+    // observer without changing the space any fish can occupy.
+    coastfish::Shoal calm, dryNearby;
+    const auto wide=[](Vec p){return p.y>0 && p.y<4 && std::abs(p.x)<8 && std::abs(p.z)<8;};
+    coastfish::advance(calm,reef,observer,1./30.,key,wide);
+    dryNearby=calm;
+    Vec dryBank=calm.fish[0].position+Vec{0,1.25,0};
+    const auto bank=[&](Vec p){return wide(p)&&length(p-dryBank)>.05;};
+    assert(!bank(dryBank)&&bank(calm.fish[0].position));
+    coastfish::advance(calm,reef,observer,1./30.,key,bank);
+    coastfish::advance(dryNearby,reef,dryBank,1./30.,key,bank);
+    for(std::size_t i=0;i<calm.fish.size();++i)
+        assert(calm.fish[i].position==dryNearby.fish[i].position);
+
+    // Temporarily lose exactly one fish to a dry pocket. It must return to
+    // safe water without reseeding all of the survivors.
+    coastfish::Shoal recovering, uncut;
+    coastfish::advance(recovering,reef,observer,1./30.,key,wide);
+    uncut=recovering;
+    const Vec hole=recovering.fish[0].position;
+    const auto edit=[&](Vec p){return wide(p)&&length(p-hole)>.001;};
+    coastfish::advance(recovering,reef,observer,1./30.,key,edit);
+    assert(!recovering.fish[0].live&&recovering.fish[1].live);
+    coastfish::advance(uncut,reef,observer,1./30.,key,wide);
+    for(int i=0;i<90;++i){
+        coastfish::advance(recovering,reef,observer,1./30.,key,wide);
+        coastfish::advance(uncut,reef,observer,1./30.,key,wide);
+    }
+    assert(recovering.fish[0].live&&wide(recovering.fish[0].position));
+    assert(recovering.phaseTick==uncut.phaseTick);
+    for(const auto& f:recovering.fish)
+        if(f.live)assert(coastfish::clear(f.position,f.heading,f.length,wide));
+
+    // If every probe is dry, retries are staggered and don't invalidate the
+    // rendered mesh repeatedly; reloaded water can repopulate it.
+    const auto revision=none.revision;
+    for(int i=0;i<100;++i)coastfish::advance(none,reef,observer,1./30.,key,dry);
+    assert(none.revision==revision);
+    for(int i=0;i<90;++i)coastfish::advance(none,reef,observer,1./30.,key,wide);
+    for(const auto& f:none.fish)assert(f.live&&wide(f.position));
+    std::cout<<"PASS two shoals, 30/120 Hz equivalence, wet boundaries, wet-only swimmer avoidance, staggered recovery, and distance budget\n";
 }
