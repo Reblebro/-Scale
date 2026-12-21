@@ -4659,6 +4659,10 @@ void Game::load(){
     progression={}; // historical saves have no Lifebloom economy record
     bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false;
     bool complete=false,positionSeen=false,scoutSeen=false,seedSeen=false;
+    bool modeSeen=false,lessonSeen=false,realmSeen=false;
+    std::bitset<ItemLimit> savedStacks;
+    std::bitset<micro::Count> savedRopes;
+    const auto keepDamaged=[&](const char* reason){message(reason);readOnly();};
     while(std::getline(in,line)) {
         std::istringstream entry(line);
         entry.imbue(std::locale::classic());
@@ -4686,7 +4690,11 @@ void Game::load(){
             }
             kitsSeen=true;
         }else if(key=="mode"){
-            if(entry>>modernWorld)world.sculptedTerrain=modernWorld;
+            bool sculpted;
+            if(!modeSeen && (entry>>sculpted) && campaign_save::atEnd(entry)){
+                modernWorld=sculpted;world.sculptedTerrain=sculpted;
+            }else keepDamaged("World terrain mode is invalid. Original save kept intact.");
+            modeSeen=true;
         }else if(key=="roll"){
             double wait;
             if(entry>>lootState>>wait && std::isfinite(wait))rollCooldown=std::clamp(wait,0.0,2.0);
@@ -4730,9 +4738,11 @@ void Game::load(){
             entry>>legacyRig;
         }else if(key=="state"){
             int b,i,w,c,l,n;double t;
-            if(entry>>b>>i>>w>>c>>l>>n>>t && std::isfinite(t)){
+            if(!lessonSeen && (entry>>b>>i>>w>>c>>l>>n>>t) && std::isfinite(t) &&
+                campaign_save::atEnd(entry)){
                 built=b;wired=w&&b;crawled=c;lesson=std::clamp(l,0,7);night=n;playTime=std::max(0.0,t);
-            }
+            }else keepDamaged("Campaign progress record is invalid. Original save kept intact.");
+            lessonSeen=true;
         }else if(key=="solarclock"){
             double value;if(entry>>value && std::isfinite(value))solarClock=solarcycle::wrap(value);
         }else if(key=="delbert"){
@@ -4840,25 +4850,31 @@ void Game::load(){
             int value;if(entry>>value)flying=value!=0;
         }else if(key=="micro"){
             int room,depth;Vec p;double h,t,z;
-            if(entry>>room>>depth>>p.x>>p.y>>p.z>>h>>t>>z && room>=0 && room<2 &&
+            if(!realmSeen && (entry>>room>>depth>>p.x>>p.y>>p.z>>h>>t>>z) && room>=0 && room<2 &&
                 depth>=0 && depth<micro::Count && p.x>=0 && p.x<micro::Width &&
                 p.y>=0 && p.y<micro::Height && p.z>=0 && p.z<micro::Depth &&
-                std::isfinite(h) && std::isfinite(t) && std::isfinite(z)){
+                std::isfinite(h) && std::isfinite(t) && std::isfinite(z) && campaign_save::atEnd(entry)){
                 surfaceYaw=yaw;surfacePitch=pitch;
                 family=room;level=depth;innerFeet=p;yaw=h;pitch=std::clamp(t,-1.54,1.54);
                 innerZoom=innerGoal=std::clamp(z,0.0,mobility::RealmZoom);
                 layer(room,depth);
-            }
+            }else keepDamaged("Realm position is invalid. Original save kept intact.");
+            realmSeen=true;
         }else if(key=="rope"){
             int depth;DepthPoint point;
             if(entry>>depth>>point.feet.x>>point.feet.y>>point.feet.z>>point.yaw>>point.pitch>>point.zoom &&
                 depth>=0 && depth<micro::Count && point.feet.x>=0 && point.feet.x<micro::Width &&
                 point.feet.y>=0 && point.feet.y<micro::Height && point.feet.z>=0 && point.feet.z<micro::Depth &&
-                std::isfinite(point.pitch) && std::isfinite(point.yaw) && std::isfinite(point.zoom))rope[depth]=point;
+                std::isfinite(point.pitch) && std::isfinite(point.yaw) && std::isfinite(point.zoom) &&
+                !savedRopes.test(depth) && campaign_save::atEnd(entry)){
+                rope[depth]=point;savedRopes.set(depth);
+            }else keepDamaged("A realm return point is invalid. Original save kept intact.");
         }else if(key=="tiny"){
             int room,depth,id;Cell cell;
             if(entry>>room>>depth>>cell.x>>cell.y>>cell.z>>id && room>=0 && room<2 && depth>=0 && depth<micro::Count &&
-                micro::within(cell) && (terrainEditsAllowed(id) || furniture(id)))layer(room,depth).set(cell,id);
+                micro::within(cell) && (terrainEditsAllowed(id) || furniture(id)) && campaign_save::atEnd(entry))
+                layer(room,depth).set(cell,id);
+            else keepDamaged("A realm block edit is invalid. Original save kept intact.");
         }else if(key=="tinyfine" || key=="tinyarch"){
             int room,depth;
             Edit edit{};
@@ -4866,6 +4882,7 @@ void Game::load(){
                 readTerrainEdit(entry,edit) && edit.level>=(key=="tinyarch"?0:1) && edit.level<=FineDepth)
                 layer(room,depth).setDetail(edit.level,edit.position,edit.id,true,edit.surface,
                     edit.architectural || key=="tinyarch");
+            else keepDamaged("A fine realm edit is invalid. Original save kept intact.");
         }else if(key=="hotbar"){
             int id;
             if(entry>>id){
@@ -4903,8 +4920,10 @@ void Game::load(){
             }
         }else if(key=="bag") {
             int id;std::int64_t units;
-            if(entry>>id>>units && id>0 && id<ItemLimit && units>=0)
-                bag[id]=campaign_save::inventoryUnits(units);
+            if(entry>>id>>units && id>0 && id<ItemLimit && units>=0 &&
+                !savedStacks.test(id) && campaign_save::atEnd(entry)){
+                bag[id]=campaign_save::inventoryUnits(units);savedStacks.set(id);
+            }else keepDamaged("Inventory data is invalid. Original save kept intact.");
         }else if(key=="edit" || key=="arch") {
             Edit edit{};
             if(readTerrainEdit(entry,edit)){
@@ -5646,7 +5665,14 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
             "FRONTIER 7\nmode 1\nseed -1\nend\n",
             "FRONTIER 7\nmode 1\nedit broken\nend\n",
             "FRONTIER 7\nmode 1\nend extra\n",
-            "FRONTIER 7\nmode 1\nend\nbag 1 16777216\n"}){
+            "FRONTIER 7\nmode 1\nend\nbag 1 16777216\n",
+            "FRONTIER 7\nmode 1\nmode 0\nend\n",
+            "FRONTIER 7\nmode 1\nstate 1 0 incomplete\nend\n",
+            "FRONTIER 7\nmode 1\nmicro 0 1 nowhere\nend\n",
+            "FRONTIER 7\nmode 1\nrope 0 2 2 2 0 0 0\nrope 0 4 2 4 0 0 0\nend\n",
+            "FRONTIER 7\nmode 1\ntiny 0 0 2 2 2 broken\nend\n",
+            "FRONTIER 7\nmode 1\ntinyarch 0 0 1 broken\nend\n",
+            "FRONTIER 7\nmode 1\nbag 2 16777216\nbag 2 0\nend\n"}){
         {std::ofstream fixture(sample);fixture<<damaged;}
         {Game recovered(renderer,data,sample,true,true);
          require(recovered.saveFile.empty(),"damaged save opened read-only");}
