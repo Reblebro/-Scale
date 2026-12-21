@@ -144,5 +144,30 @@ int main(){
     assert(corner&&length(*corner-stored)>=3.15&&diagonal(*corner));
     const auto blockedDiagonal=[&](Vec,Vec){return false;};
     assert(!exitPoint(shelf,diagonal,blockedDiagonal));
+    // A growth step inherits world velocity, not an instant size-factor
+    // boost; shrinking the reverse transition must cap body-relative carry.
+    campaign_swim::State grown, unchanged;
+    grown.active=unchanged.active=true;
+    grown.previousSize=unchanged.previousSize=.0625;
+    grown.velocity=unchanged.velocity={2.,1.,0};
+    Vec grownAt{0,8,0}, microAt=grownAt;
+    assert(campaign_swim::advance(grown,grownAt,1.,1.5,1./120.,{},0.,false,1.,wet,sweep));
+    assert(campaign_swim::advance(unchanged,microAt,.0625,1.5,1./120.,{},0.,false,.0625,wet,sweep));
+    assert(grownAt.x>0&&length(grownAt-microAt)<1.e-12);
+    campaign_swim::State shrunk;
+    shrunk.active=true;shrunk.previousSize=1.;shrunk.velocity={3.,1.70,0};
+    Vec shrunkAt{0,8,0};
+    assert(campaign_swim::advance(shrunk,shrunkAt,.015625,1.5,1./120.,{},0.,false,.015625,wet,sweep));
+    assert(shrunkAt.x>0&&shrunkAt.x<.0006&&shrunk.velocity.y<=1.75);
+
+    // An open berth directly behind one shoulder used to be skipped by
+    // the gap between the lateral and directly-rear search directions.
+    const auto trench=[](Vec p){
+        const auto h=std::atan2(p.x,-p.z);
+        return h>2.18&&h<2.30&&std::hypot(p.x,p.z)<4.2&&p.y<8.;
+    };
+    State rear;
+    assert(moor(rear,{0,5,0},0.,trench,clear,path));
+    assert(rear.position&&rear.position->x>2.&&rear.position->z>2.&&trench(*rear.position));
     std::cout<<"PASS isolated swimmer input, flow, scout boundary, recording, and turn cadence\n";
 }

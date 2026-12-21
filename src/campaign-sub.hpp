@@ -65,9 +65,9 @@ bool moor(State& s,Vec swimmer,double heading,const Wet& wet,const Clear& clear,
     heading=std::remainder(heading,2*Pi);
     const Vec forward=nose(heading),right=starboard(heading),start=swimmer+Vec{0,.83,0};
     // Bounded local search, never carve terrain or move a previously placed craft.
-    const auto search=[&](const auto& offsets){
+    const auto search=[&](const auto& angles,const auto& offsets){
         for(double distance:{4.,6.,8.,11.}){
-            for(double angle:{0.,.70,-.70,1.35,-1.35,Pi}){
+            for(double angle:angles){
                 const Vec dir=forward*std::cos(angle)+right*std::sin(angle);
                 for(double dy:offsets){
                     const Vec p=start+dir*distance+Vec{0,dy,0};
@@ -81,7 +81,12 @@ bool moor(State& s,Vec swimmer,double heading,const Wet& wet,const Clear& clear,
     };
     // Keep the usual near-surface berth. Only look deeper when no shallow
     // candidate works, such as under a shallow overhang.
-    return search(std::array{.12,-.44,-1.0})||search(std::array{-1.60,-2.30});
+    const auto headings=std::array{0.,.70,-.70,1.35,-1.35,Pi};
+    const auto shallow=std::array{.12,-.44,-1.0};
+    const auto deep=std::array{-1.60,-2.30};
+    const auto rearQuarter=std::array{2.24,-2.24};
+    return search(headings,shallow)||search(headings,deep)||
+        search(rearQuarter,shallow)||search(rearQuarter,deep);
 }
 template<class Path>
 bool canBoard(const State& s,Vec swimmer,const Path& path){

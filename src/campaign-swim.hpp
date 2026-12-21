@@ -5,8 +5,9 @@
 // The campaign owns terrain queries and collision; this owns only transient input response.
 namespace campaign_swim {
 struct State {
-    Vec velocity{}; // in body lengths per second, so changing scale does not inject speed
+    Vec velocity{}; // body lengths per second at previousSize
     bool active{};
+    double previousSize{};
     void reset(){*this={};}
 };
 
@@ -38,7 +39,23 @@ bool advance(State& state,Vec& feet,double size,double height,double dt,Vec wish
     // Keep world-current motion roughly size independent at swimming sizes,
     // but cap body-relative drift for the tiny scale tiers and their colliders.
     const Vec drift=campaign_water::bounded(flow(feet+Vec{0,size*height*remain,0}));
-    const Vec target=wish*((brisk?3.4:2.35)*std::clamp(finPower,1.,1.25))+Vec{0,std::clamp(rise,-1.,1.)*1.75,0}+
+    const double strokeSpeed=(brisk?3.4:2.35)*std::clamp(finPower,1.,1.25);
+    if(state.previousSize>0.&&state.previousSize!=size){
+        const double scale=state.previousSize/size;
+        // Growing must not multiply inherited world-space velocity. Shrinking
+        // keeps direction but caps inherited speed so a tiny swimmer cannot
+        // cross multiple body lengths before thrust has time to respond.
+        const double lateral=std::hypot(state.velocity.x,state.velocity.z);
+        if(lateral>0.){
+            const double limit=strokeSpeed+campaign_water::MaxSpeed/std::max(size,.36);
+            const double rescaled=std::min(lateral*scale,limit);
+            state.velocity.x=(state.velocity.x/lateral)*rescaled;
+            state.velocity.z=(state.velocity.z/lateral)*rescaled;
+        }
+        if(state.velocity.y!=0.)state.velocity.y=std::clamp(state.velocity.y*scale,-1.75,1.75);
+    }
+    state.previousSize=size;
+    const Vec target=wish*strokeSpeed+Vec{0,std::clamp(rise,-1.,1.)*1.75,0}+
         drift/std::max(size,.36);
     constexpr double response=7.;
     const double blend=-std::expm1(-response*dt);

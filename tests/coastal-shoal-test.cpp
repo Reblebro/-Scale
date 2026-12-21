@@ -96,5 +96,18 @@ int main(){
     assert(none.revision==revision);
     for(int i=0;i<90;++i)coastfish::advance(none,reef,observer,1./30.,key,wide);
     for(const auto& f:none.fish)assert(f.live&&wide(f.position));
+    // A returning fish may have a legal wet anchor and still be blocked
+    // by a fish already there. Wait rather than spawn the hulls intersecting.
+    coastfish::Shoal occupied;
+    const Vec anchor=reef+Vec{.9,.55,0};
+    occupied.fish[0].length=occupied.fish[1].length=.26;
+    occupied.fish[1].position=anchor;
+    occupied.fish[1].live=true;
+    const auto smallPocket=[&](Vec p){return length(p-anchor)<.17;};
+    assert(!coastfish::findHabitat(occupied,0,reef,smallPocket));
+    assert(!occupied.fish[0].live&&occupied.fish[1].position==anchor);
+    occupied.fish[1].live=false;
+    assert(coastfish::findHabitat(occupied,0,reef,smallPocket));
+    assert(occupied.fish[0].position==anchor);
     std::cout<<"PASS two shoals, 30/120 Hz equivalence, wet boundaries, wet-only swimmer avoidance, staggered recovery, and distance budget\n";
 }

@@ -31,12 +31,21 @@ bool clear(Vec p,Vec heading,double size,const Wet& wet){
         wet(p+Vec{0,size*.19,0})&&wet(p-Vec{0,size*.19,0});
 }
 template<class Wet>
-bool findHabitat(Fish& f,std::size_t i,Vec reef,const Wet& wet,const Vec* swimmer=nullptr){
+bool findHabitat(Shoal& s,std::size_t i,Vec reef,const Wet& wet,const Vec* swimmer=nullptr){
+    auto& f=s.fish[i];
     for(int probe=0;probe<9;++probe){
         const double a=f.phase+probe*.73,r=.9+double((i+probe)%6)*.67;
         const Vec at=reef+Vec{std::cos(a)*r,.55-double((i+probe)%4)*.22,std::sin(a)*r};
         const Vec direction{-std::sin(a),0,std::cos(a)};
-        if((swimmer&&length(at-*swimmer)<2.8)||!clear(at,direction,f.length,wet))continue;
+        if(swimmer&&length(at-*swimmer)<2.8)continue;
+        bool occupied=false;
+        for(std::size_t j=0;j<Count;++j){
+            if(j==i||!s.fish[j].live)continue;
+            const Vec d=at-s.fish[j].position;
+            const double gap=(f.length+s.fish[j].length)*.5;
+            if(dot(d,d)<gap*gap){occupied=true;break;}
+        }
+        if(occupied||!clear(at,direction,f.length,wet))continue;
         f.position=at;f.heading=direction;f.velocity=direction*.4;f.live=true;
         return true;
     }
@@ -51,7 +60,7 @@ void seed(Shoal& s,Vec reef,std::uint64_t key,const Wet& wet){
         f.amber=i>=12;
         f.length=(f.amber?.47:.26)+double(i%4)*.029;
         f.phase=std::fmod(phi+i*2.39996323,2*Pi);
-        findHabitat(f,i,reef,wet);
+        findHabitat(s,i,reef,wet);
     }
     ++s.revision;
 }
@@ -77,7 +86,7 @@ void advance(Shoal& s,Vec reef,Vec observer,double dt,std::uint64_t key,const We
                 // One bounded habitat retry per tick. Partial losses no longer
                 // permanently shrink a school after a chunk unload or edit.
                 if(s.phaseTick%90u==(i*13u)%90u)
-                    redraw|=findHabitat(f,i,reef,wet,swimmer);
+                    redraw|=findHabitat(s,i,reef,wet,swimmer);
                 continue;
             }
             redraw=true;
