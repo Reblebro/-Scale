@@ -87,8 +87,8 @@ bool moor(State& s,Vec swimmer,double heading,const Wet& wet,const Clear& clear,
     const auto shallow=std::array{.12,-.44,-1.0};
     const auto deep=std::array{-1.60,-2.30};
     const auto rearQuarter=std::array{2.24,-2.24};
-    return search(headings,shallow)||search(headings,deep)||
-        search(rearQuarter,shallow)||search(rearQuarter,deep);
+    return search(headings,shallow)||search(rearQuarter,shallow)||
+        search(headings,deep)||search(rearQuarter,deep);
 }
 template<class Path>
 bool canBoard(const State& s,Vec swimmer,const Path& path){

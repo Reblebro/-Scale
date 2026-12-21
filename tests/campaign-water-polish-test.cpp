@@ -169,6 +169,19 @@ int main(){
     State rear;
     assert(moor(rear,{0,5,0},0.,trench,clear,path));
     assert(rear.position&&rear.position->x>2.&&rear.position->z>2.&&trench(*rear.position));
+    // A usable surface berth behind the swimmer wins over a deeper
+    // forward pocket. A blocked path still allows the deeper fallback.
+    const auto mixedBerths=[&](Vec p){
+        const auto heading=std::atan2(p.x,-p.z);
+        return (heading>2.18&&heading<2.30&&p.y>5.3&&p.y<6.1) ||
+               (std::abs(heading)<.1&&p.y>2.9&&p.y<4.3);
+    };
+    State shallowRear, blockedRear;
+    assert(moor(shallowRear,{0,5,0},0.,mixedBerths,clear,path));
+    assert(shallowRear.position&&shallowRear.position->y>5.5&&shallowRear.position->z>0.);
+    const auto blockRear=[](Vec,Vec p){return p.z<=0.;};
+    assert(moor(blockedRear,{0,5,0},0.,mixedBerths,clear,blockRear));
+    assert(blockedRear.position&&blockedRear.position->y<4.3&&blockedRear.position->z<0.);
     // Board/exit from the hatch position that actually appears on top of
     // the mesh, not an unobstructed line to the middle of the hull.
     State hatchOnly;

@@ -181,6 +181,8 @@ This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-
 
 126. A quick controller sprint tap between two input polls now activates the sprint latch. It remains off when entering a menu or after focus loss until a new gameplay input.
 
+127. The scout chooses a reachable shallow berth behind the swimmer over a deep forward pocket. When the rear route is obstructed, it still finds the safe deeper berth.
+
 ## Native benchmark
 
 Same ThinkPad, 240-frame citadel benchmark with three guards, 1280 × 720 drawable and 75% render scale. Before and after runs used the same content and native renderer. The comparison was made at the terrain-proxy change, before incorporating the rest of this pass.
