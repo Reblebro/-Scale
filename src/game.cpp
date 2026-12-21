@@ -4661,6 +4661,7 @@ void Game::load(){
     bool modeSeen=false,lessonSeen=false,realmSeen=false,reputationSeen=false;
     std::bitset<ItemLimit> savedStacks;
     std::bitset<micro::Count> savedRopes;
+    std::bitset<std::tuple_size_v<decltype(guards)>> savedGuards;
     while(std::getline(in,line)) {
         std::istringstream entry(line);
         entry.imbue(std::locale::classic());
@@ -4767,15 +4768,19 @@ void Game::load(){
             else keepDamaged("Faction reputation is invalid. Original save kept intact.");
             reputationSeen=true;
         }else if(key=="goblin"){
-            int index,health,alert,looted;
+            int index,health,alert,looted,killed=0;
             Vec point;
-            if(entry>>index>>point.x>>point.y>>point.z>>health>>alert>>looted &&
-                index>=0 && index<int(guards.size()) && std::abs(point.x)<2048 && std::abs(point.z)<2048 &&
-                point.y>0 && point.y<95 && health>=0 && health<=110){
+            if((entry>>index>>point.x>>point.y>>point.z>>health>>alert>>looted) &&
+                index>=0 && index<int(guards.size()) && !savedGuards.test(index) &&
+                std::abs(point.x)<2048 && std::abs(point.z)<2048 && point.y>0 && point.y<95 &&
+                health>=0 && health<=110 && (alert==0 || alert==1) && (looted==0 || looted==1) &&
+                (campaign_save::atEnd(entry) || ((entry>>killed) && (killed==0 || killed==1) &&
+                                               campaign_save::atEnd(entry)))){
                 auto& guard=guards[index];guard.ready=true;guard.feet=point;guard.health=health;
-                guard.alert=alert!=0;guard.looted=looted!=0;int killed=0;if(entry>>killed)guard.fallenToWitness=killed!=0 && health==0;
+                guard.alert=alert!=0;guard.looted=looted!=0;guard.fallenToWitness=killed!=0 && health==0;
                 if(health==0)guard.visualClock=dread::FallDuration;
-            }
+                savedGuards.set(index);
+            }else keepDamaged("A goblin record is invalid. Original save kept intact.");
         }else if(key=="gate"){
             int index,present;Vec anchor;
             if(entry>>index>>present && index>=0 && index<int(gates.size())){
@@ -5712,6 +5717,31 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
                  <<", invalid faction reputation "<<invalidReputationProtected<<'\n';
         require(missingReturnProtected&&completeReturnNormal&&upgradedMagazineRestored&&invalidReputationProtected,
                 "native realm, upgraded ammo and faction-state recovery");
+    }
+    {
+        const std::string valid="FRONTIER 7\nmode 0\ngoblin 0 40 29 40 0 1 1\nend\n";
+        const std::string duplicate="FRONTIER 7\nmode 0\ngoblin 0 40 29 40 0 1 1 1\n"
+            "goblin 0 60 29 60 110 0 0 0\nend\n";
+        const std::string malformed="FRONTIER 7\nmode 0\ngoblin 0 40 29 40 0 1 1 broken\nend\n";
+        const auto verifyGuard=[&](const std::string& save,bool protect,bool expectGuard,bool witness){
+            {std::ofstream fixture(sample,std::ios::binary);fixture<<save;}
+            bool passed;
+            {
+                Game loaded(renderer,data,sample,true,true);
+                const auto& guard=loaded.guards[0];
+                passed=loaded.saveRecovery==protect&&loaded.saveFile.empty()==protect&&guard.ready==expectGuard&&
+                    (!expectGuard||(guard.health==0&&guard.looted&&guard.fallenToWitness==witness));
+                if(!protect)loaded.readOnly();
+            }
+            std::ifstream fixture(sample,std::ios::binary);
+            return passed&&std::string(std::istreambuf_iterator<char>(fixture),{})==save;
+        };
+        const bool validSaved=verifyGuard(valid,false,true,false);
+        const bool duplicateSaved=verifyGuard(duplicate,true,true,true);
+        const bool malformedSaved=verifyGuard(malformed,true,false,false);
+        std::cout<<"Goblin restore: legacy flags "<<validSaved<<", duplicate record "<<duplicateSaved
+                 <<", damaged final flag "<<malformedSaved<<'\n';
+        require(validSaved&&duplicateSaved&&malformedSaved,"goblin restore preserves looted guards and damaged saves");
     }
     bool recoveryCaptured=false;
     for(const auto damaged:{
