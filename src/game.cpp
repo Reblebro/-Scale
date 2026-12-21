@@ -2962,6 +2962,7 @@ void Game::openSurvey(){
     map=true;
     setSurveyPage(SurveyPage::Map);
     if(worldThreads.tracking>=0)journalRow=worldThreads.tracking;
+    else if(keelRoutePinned())journalRow=1;
 }
 void Game::setSurveyPage(SurveyPage page){
     surveyPage=page;
@@ -2972,6 +2973,12 @@ bool Game::journalCanTrack(int row) const{
         (row!=1||worldThreadSites.coast)&&worldThreads.stage[row]<threads::stories[row].count;
 }
 void Game::toggleJournalTrack(){
+    if(journalRow==1&&keelSurveyGoal()){
+        const bool show=!keelRoutePinned();
+        keelSurvey.track(show);
+        if(show){worldThreads.tracking=-1;map=false;}
+        return;
+    }
     if(worldThreads.tracking==journalRow){worldThreads.tracking=-1;return;}
     if(!journalCanTrack(journalRow))return;
     worldThreads.tracking=journalRow;
@@ -3185,6 +3192,9 @@ std::optional<Vec> Game::keelSurveyGoal() const{
     if(keelSurvey.stage()==Dive)return keelPlateAt();
     if(keelSurvey.stage()==Return)return worldThreadSites.at(threads::Place::TideDesk);
     return {};
+}
+bool Game::keelRoutePinned() const{
+    return keelSurvey.tracked()&&bool(keelSurveyGoal())&&routeBearing(worldThreads.tracking).empty();
 }
 bool Game::aimsAtKeelPlate() const{
     if(!keelSurveyGoal()||keelSurvey.stage()!=keel_survey::Stage::Dive||level>=0||
@@ -3536,13 +3546,15 @@ void Game::drawJournal(float){
         const int state=worldThreads.stage[i];
         const auto row=view.row(i,SurveyPage::Journal);
         const bool ready=i!=1||worldThreadSites.coast;
-        const bool pin=worldThreads.tracking==i && state<story.count;
+        const bool keelRow=i==1&&bool(keelSurveyGoal());
+        const bool pin=(worldThreads.tracking==i && state<story.count)||(keelRow&&keelRoutePinned());
         const bool focused=i==journalRow;
         const bool hovered=row.contains(menuMouseX,menuMouseY);
         renderer.rect(row.x,row.y,row.w,row.h,focused?Color{.13f,.25f,.29f,.98f}:
             hovered?Color{.17f,.20f,.29f,.98f}:Color{.08f,.15f,.19f,.98f});
         if(focused)renderer.rect(row.x,row.y,3*s,row.h,mint);
-        const std::string mark=!ready?"NO COAST":state==story.count?
+        const std::string mark=keelRow?(pin?"KEEL TRACKED":"KEEL SURVEY"):
+            !ready?"NO COAST":state==story.count?
             (worldThreads.claimed(i)?"COMPLETE":"REWARD PENDING"):pin?"TRACKED":"AVAILABLE";
         surveyLine(renderer,{row.x+12*s,row.y+5*s,row.w*.61f,18*s},story.name,pin?mint:creamInk,.91f*s);
         const float markScale=std::min(.67f*s,row.w*.30f/renderer.textWidth(mark,1.f));
@@ -3558,7 +3570,15 @@ void Game::drawJournal(float){
     const auto line=[&](std::string_view text,float top,Color ink,float size){
         surveyLine(renderer,view.at(23,top,560,20),text,ink,size*s);
     };
-    if(step>=story.count){
+    const bool keelPage=journalRow==1&&bool(keelSurveyGoal());
+    if(keelPage){
+        const bool collecting=keelSurvey.stage()==keel_survey::Stage::Dive;
+        line("KEEL SURVEY / OPTIONAL FOLLOW-UP",265,menuAccent,.74f);
+        line(collecting?"Recover the bronze plate beside the wreck's split rail.":
+             "Bring the bronze plate back to the camp Chart Desk.",289,menuInk,.80f);
+        line(keelRoutePinned()?"Route is visible on the map and HUD.":
+             "Route hidden. You can keep exploring; your progress is saved.",314,menuMuted,.72f);
+    }else if(step>=story.count){
         line(story.close,265,menuInk,.77f);
         line(worldThreads.claimed(journalRow)?"Reward received.":"Completed. Reward waits for wallet space.",
              293,menuAccent,.77f);
@@ -3573,10 +3593,10 @@ void Game::drawJournal(float){
         line(objective,288,menuInk,.83f);
         line(routeBearing(journalRow),314,menuAccent,.77f);
     }
-    const bool pinned=worldThreads.tracking==journalRow;
+    const bool pinned=keelPage?keelRoutePinned():worldThreads.tracking==journalRow;
     const auto action=view.button(SurveyPage::Journal);
     surveyButton(renderer,action,s,pinned?"Stop tracking":"Track route",pinned,
-                 action.contains(menuMouseX,menuMouseY),pinned||journalCanTrack(journalRow));
+                 action.contains(menuMouseX,menuMouseY),keelPage||pinned||journalCanTrack(journalRow));
     surveyLine(renderer,view.at(22,358,374,25),gamepadConnected?
         "D-pad: browse / A or Cross: track / B: close":"Arrows: browse / Enter: track / Esc: close",menuInk,.65f*s);
 }
@@ -3659,9 +3679,9 @@ void Game::drawMap(float s){
         const auto tile=parent(floorCell(*destination),32);
         maxTile=std::max({maxTile,std::abs(tile.x),std::abs(tile.z)});
     }
-    if(!destination)if(const auto goal=keelSurveyGoal()){
-        destination=goal;
-        const auto tile=parent(floorCell(*goal),32);
+    if(!destination&&keelRoutePinned()){
+        destination=keelSurveyGoal();
+        const auto tile=parent(floorCell(*destination),32);
         maxTile=std::max({maxTile,std::abs(tile.x),std::abs(tile.z)});
     }
     const auto chart=survey_nav::Chart::around(feet,maxTile);
@@ -3928,7 +3948,7 @@ void Game::drawHud(){
     if(surveyReady && level<0 && wantsCapture()){
         auto guide=routeBearing(worldThreads.tracking);
         const bool originalRoute=!guide.empty();
-        const auto keelGoal=originalRoute?std::nullopt:keelSurveyGoal();
+        const auto keelGoal=keelRoutePinned()?keelSurveyGoal():std::nullopt;
         if(originalRoute||keelGoal){
             const float x=fieldWidth-m-std::min(fieldWidth*.37f,315*s);
             const int id=worldThreads.tracking;
@@ -3937,8 +3957,12 @@ void Game::drawHud(){
             const bool dive=originalRoute?threads::stories[id].legs[stage].way==threads::Way::Recover:
                 keelSurvey.stage()==keel_survey::Stage::Dive;
             const std::string_view title=originalRoute?threads::stories[id].name:"Keel Survey";
-            if(!originalRoute)guide=dive?"Recover the bronze keel plate":"File the plate at the camp Chart Desk";
             const Vec delta=target-feet;
+            if(!originalRoute){
+                const auto range=std::hypot(delta.x,delta.z);
+                guide=dive?"Echo Wreck":"Camp Chart Desk";
+                if(range>.30)guide+=" / "+meters(range)+" "+bearing(std::atan2(delta.x,-delta.z));
+            }
             const auto steering=survey_nav::steer(delta,yaw);
             using enum survey_nav::Turn;
             std::string hint;
@@ -3949,11 +3973,23 @@ void Game::drawHud(){
                 case Around:hint="TURN AROUND";break;
                 case Here:hint="AT THE MARK";break;
             }
-            if(dive&&
-               std::hypot(delta.x,delta.z)<=5.&&camera().y>target.y+.75){
-                const bool underwater=world.waterAt(camera());
-                if(steering.turn==Here||steering.turn==Ahead)
-                    hint=underwater?(originalRoute?"DESCEND TOWARD THE RECORDER":"DESCEND TOWARD THE PLATE"):"DIVE AT THE MARK";
+            const bool aligned=steering.turn==Here||steering.turn==Ahead;
+            if(dive&&aligned){
+                const auto eye=camera();
+                const double range=std::hypot(delta.x,delta.z);
+                if(originalRoute){
+                    if(range<=5.&&eye.y>target.y+.75)
+                        hint=world.waterAt(eye)?"DESCEND TOWARD THE RECORDER":"DIVE AT THE MARK";
+                }else{
+                    using enum keel_survey::Direction;
+                    switch(keel_survey::plateDirection(range,eye.y-(target.y+PlateCenter.y),world.waterAt(eye),aligned)){
+                        case Dive:hint="DIVE AT THE MARK";break;
+                        case Descend:hint="DESCEND TOWARD THE PLATE";break;
+                        case Rise:hint="RISE TOWARD THE PLATE";break;
+                        case Look:hint="LOOK BESIDE THE SPLIT RAIL";break;
+                        case None:break;
+                    }
+                }
             }
             const float labelWidth=std::max({renderer.textWidth(title,.79f*s),
                 renderer.textWidth(guide,.70f*s),renderer.textWidth(hint,.68f*s)});
@@ -5665,6 +5701,15 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     key(E);
     require(keelSurvey.stage()==keel_survey::Stage::Dive&&progression.balance()==18,
         "accept the optional Keel Survey without paying or taking the plate");
+    require(keelRoutePinned(),"new survey offers map and HUD guidance");
+    key(M);key(Right);
+    require(surveyPage==SurveyPage::Journal&&journalRow==1,"active survey opens at its journal entry");
+    click(field_ui::panel(SurveyPage::Journal,1280,720).button(SurveyPage::Journal));
+    require(map&&!keelRoutePinned()&&bool(keelSurveyGoal()),"hiding the route keeps the dive available");
+    key(platform::Enter);
+    require(!map&&keelRoutePinned(),"journal confirmation shows the route again");
+    key(M);key(Right);key(platform::Enter);key(M);
+    require(!map&&!keelRoutePinned(),"keyboard can hide the route without cancelling progress");
     travel(threads::Place::Sounding,0,true);
     const Vec plate=keelPlateAt();
     bool plateReachable=false;

@@ -494,6 +494,7 @@ class Game {
     bool recoverKeelPlate();
     Vec keelPlateAt() const;
     std::optional<Vec> keelSurveyGoal() const;
+    bool keelRoutePinned() const;
     bool recoverEchoRecorder();
     void drawTideDesk(Vec eye);
     bool aimsAtTideDesk() const;
