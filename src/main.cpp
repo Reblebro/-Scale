@@ -892,14 +892,14 @@ int main(int argc,char* argv[]) {
                 game->setTouchpadAvailable(controller.hasTouchSurface());
                 const auto& gyro=controller.gyroSample();
                 game->setGyroStatus(gyro.available,gyro.streaming);
-                game->setNorthTouchCursor(controller.touchDown(),controller.touchX(),controller.touchY());
+                game->setNorthTouchCursor(focused&&controller.touchDown(),controller.touchX(),controller.touchY());
                 // An SDL gesture can move and release entirely within one
                 // frame. Apply its FINAL direction, including the cancel zone,
                 // before executing the wheel action.
-                if(game->commandWheelOpen() &&
+                if(focused&&game->commandWheelOpen() &&
                    (controller.commandWheelHeld() || controller.commandWheelReleased()))
                     game->selectCommandWheel(controller.commandWheelDirection());
-                if(controller.commandWheelReleased() && game->commandWheelOpen()){
+                if(focused&&controller.commandWheelReleased() && game->commandWheelOpen()){
                     // Cancel takes priority over release in the same frame.
                     if(controller.pressed(Controller::Back) ||
                        controller.pressed(Controller::Start))game->cancelCommandWheel();
@@ -984,7 +984,7 @@ int main(int argc,char* argv[]) {
                     if(controller.pressed(Pad::DUp))game->key(platform::Up);
                     if(controller.pressed(Pad::DDown))game->key(platform::Down);
                 }
-            }else if(picker || (game && game->navigating())){
+            }else if(focused&&(picker || (game && game->navigating()))){
                 // SDL gamepad slots: Xbox A/B/X/Y = PS5 Cross/Circle/Square/Triangle.
                 // Left stick and D-pad share deliberate, repeatable menu
                 // directions; they never drive menus while exploring.

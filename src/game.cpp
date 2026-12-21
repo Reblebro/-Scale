@@ -4256,7 +4256,7 @@ void Game::drawSettings(float s){
             if(meter[i]>0)
                 renderer.rect(barX,barY,97*s*meter[i],6*s,
                               selected?Color{.91f,.72f,1.f,.98f}:Color{.57f,.40f,.72f,.83f});
-            if(selected)renderer.text(x+w-35*s,top+9*s+lift,">",goldInk,.84f*s);
+            renderer.text(x+w-35*s,top+9*s+lift,">",selected?goldInk:menuMuted,.84f*s);
         }
         const std::array<const char*,3> settingsButtons={
             "Controls & Button Mapping      ENTER","Graphics                              G",

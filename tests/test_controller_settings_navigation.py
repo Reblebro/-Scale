@@ -22,8 +22,11 @@ class ControllerSettingsNavigation(unittest.TestCase):
         self.assertIn("menuActive=focused && controller.connected() &&",main)
         self.assertIn("!(game && game->remapping()) && (picker ||",main)
         self.assertIn("else if(!game->remapping() || key==platform::Escape)game->key(key);",main)
-        self.assertIn("if(controller.pressed(Pad::Back) || controller.pressed(Pad::Start))menuKey(platform::Escape);",main)
-        self.assertIn("if(controller.touchpadClicked())menuKey(platform::Enter);",main)
+        self.assertIn("controller.pressed(Pad::Back)||controller.pressed(Pad::Start)",main)
+        self.assertIn("case Cancel:menuKey(platform::Escape);",main)
+        self.assertIn("else if(focused&&(picker || (game && game->navigating())))",main)
+        self.assertIn("controller.pressed(Pad::Jump)||controller.touchpadClicked()",main)
+        self.assertIn("case Confirm:menuKey(platform::Enter);",main)
 
     def test_button_baseline_after_focus_or_reconnect(self):
         controller=(ROOT/"src/controller.hpp").read_text()
