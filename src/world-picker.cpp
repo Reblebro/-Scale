@@ -36,6 +36,8 @@ namespace {
 constexpr int MaxSlots=999;
 constexpr std::size_t MaxName=24,MaxSeedInput=32,VisibleRows=5;
 enum PickerKey { Home=74,End=77 };
+struct SeedInputIssue:std::runtime_error{using std::runtime_error::runtime_error;};
+struct NameInputIssue:std::runtime_error{using std::runtime_error::runtime_error;};
 
 std::string cleanName(std::string_view input){
     std::string result;
@@ -285,7 +287,7 @@ WorldEntry WorldLibrary::create(std::string_view proposed,std::string_view seedT
     }else{
         const auto parsed=std::from_chars(seedText.data(),seedText.data()+seedText.size(),seedValue);
         if(parsed.ec!=std::errc{} || parsed.ptr!=seedText.data()+seedText.size())
-            throw std::runtime_error("Enter an unsigned 64-bit seed.");
+            throw SeedInputIssue("Enter a seed from 0 to 18446744073709551615.");
     }
     const auto entries=list();
     auto name=trimName(cleanName(proposed));
@@ -295,7 +297,7 @@ WorldEntry WorldLibrary::create(std::string_view proposed,std::string_view seedT
         while(std::any_of(entries.begin(),entries.end(),[&](const auto& e){return e.name==name;}));
     }
     if(std::any_of(entries.begin(),entries.end(),[&](const auto& row){return row.name==name;}))
-        throw std::runtime_error("A world already uses that name.");
+        throw NameInputIssue("A world already uses that name.");
     const auto folder=original.parent_path()/"worlds";
     fs::create_directories(folder);
     if(!fs::is_directory(fs::symlink_status(folder)))throw std::runtime_error("Invalid worlds directory.");
@@ -531,15 +533,27 @@ WorldPicker::WorldPicker(Renderer& draw,const fs::path& original,const fs::path&
 
 }
 WorldPicker::~WorldPicker(){if(editing)SDL_StopTextInput();}
+std::string_view WorldPicker::creationUnavailable() const{
+    if(!library.hasSaveLocation())return "Save storage is not configured.";
+    // WorldLibrary lists the optional original save before all numbered slots.
+    const std::size_t originalCount=!entries.empty()&&library.isOriginal(entries.front().save)?1u:0u;
+    if(entries.size()-originalCount>=MaxSlots)return "All expedition slots are occupied.";
+    return {};
+}
 void WorldPicker::setEditing(bool value){
+    if(value){
+        const auto unavailable=creationUnavailable();
+        if(!unavailable.empty()){notice=unavailable;return;}
+    }
     editing=value;
     notice.clear();
+    wheelSteps=0.;
     if(editing){name.clear();seed.clear();editingSeed=false;seedRejected=false;attention=2.6;SDL_StartTextInput();}
     else SDL_StopTextInput();
 }
 void WorldPicker::requestDelete(bool all){
     if(editing || entries.empty() || (!all && cursor>=entries.size()))return;
-    deleteMode=all?2:1;notice.clear();
+    deleteMode=all?2:1;notice.clear();wheelSteps=0.;
 }
 void WorldPicker::confirmDelete(){
     if(!deleteMode)return;
@@ -552,7 +566,7 @@ void WorldPicker::confirmDelete(){
 }
 void WorldPicker::activate(){
     if(editing){
-        if(seedRejected){notice="Seed input was not accepted. Edit the seed before creating.";return;}
+        if(seedRejected){editingSeed=true;notice="Seed input was not accepted. Edit the seed before creating.";return;}
         try{
             const auto result=library.create(name,seed);
             chosen=result.save;
@@ -562,7 +576,9 @@ void WorldPicker::activate(){
                 return entry.save==result.save;
             });
             cursor=selected==entries.end()?entries.size():std::size_t(selected-entries.begin());
-        }catch(const std::exception& issue){notice=issue.what();}
+        }catch(const SeedInputIssue& issue){editingSeed=true;notice=issue.what();}
+        catch(const NameInputIssue& issue){editingSeed=false;notice=issue.what();}
+        catch(const std::exception& issue){notice=issue.what();}
     }else if(cursor<entries.size())chosen=entries[cursor].save;
     else setEditing(true);
 }
@@ -605,7 +621,7 @@ void WorldPicker::key(int code){
     if(code==Down || code==S)move(1);
     if(code==Home)move(-MaxSlots-1);
     if(code==End)move(MaxSlots+1);
-    if(code==N){cursor=entries.size();setEditing(true);attention=2.6;}
+    if(code==N)setEditing(true);
 }
 void WorldPicker::text(std::string_view input){
     if(!editing)return;
@@ -655,9 +671,9 @@ void WorldPicker::click(float x,float y,int width,int height){
         requestDelete(true);return;
     }
     if(primary.contains(x,y)){activate();return;}
-    if(secondary.contains(x,y) && (editing || cursor<entries.size())){
+    if(secondary.contains(x,y) && (editing || (cursor<entries.size() && creationUnavailable().empty()))){
         if(editing)setEditing(false);
-        else{cursor=entries.size();setEditing(true);attention=3.0;}
+        else setEditing(true);
         return;
     }
     if(editing){
@@ -813,10 +829,10 @@ void WorldPicker::draw(int width,int height){
         button(renderer,{l.x+281*s,l.buttonY,175*s,44*s},s,"CANCEL",false);
         renderer.text(l.x+25*s,l.y+490*s,"ENTER  CONFIRM       ESC  BACK",subtle,.70f*s);
     }else if(editing){
-        renderer.text(l.x+23*s,l.y+115*s,"WORLD NAME",gold,.76f*s);
+        renderer.text(l.x+23*s,l.y+115*s,"WORLD NAME  /  OPTIONAL",gold,.76f*s);
         renderer.rect(l.x+21*s,l.y+148*s,l.w-42*s,50*s,{.075f,.092f,.10f,.96f});
         renderer.line(l.x+21*s,l.y+148*s,2*s,50*s,editingSeed?rule:rust);
-        renderer.text(l.x+36*s,l.y+159*s,name.empty()?"Name your expedition":name,
+        renderer.text(l.x+36*s,l.y+159*s,name.empty()?"Named automatically when blank":name,
             name.empty()?subtle:pale,.88f*s);
         if(!editingSeed && std::fmod(angle,1.)<.5)
             renderer.rect(l.x+36*s+renderer.textWidth(name,.88f*s),l.y+162*s,2*s,22*s,gold);
@@ -833,6 +849,7 @@ void WorldPicker::draw(int width,int height){
         button(renderer,{l.x+281*s,l.buttonY,175*s,44*s},s,"CANCEL",false);
         renderer.text(l.x+25*s,l.y+491*s,"ENTER  CREATE       ESC  BACK",subtle,.69f*s);
     }else{
+        const bool canCreate=creationUnavailable().empty();
         const auto first=firstRow(cursor,entries.size()+1);
         for(std::size_t row=0;row<VisibleRows && first+row<=entries.size();row++){
             const auto index=first+row;
@@ -852,7 +869,8 @@ void WorldPicker::draw(int width,int height){
             renderer.text(l.x+35*s,top+6*s+lift,indexLabel,chosen?gold:subtle,.70f*s);
             renderer.text(l.x+80*s,top+4*s+lift,isNew?"New World":entries[index].name,
                 chosen?pale:Color{.72f,.74f,.73f},.84f*s);
-            const std::string detail=isNew?"CREATE A NEW EXPEDITION":!entries[index].saved?"NOT YET EXPLORED":
+            const std::string detail=isNew?(canCreate?"CREATE A NEW EXPEDITION":std::string(creationUnavailable())):
+                !entries[index].saved?"NOT YET EXPLORED":
                 entries[index].played.empty()?"SAVED CAMPAIGN":"LAST SAVED  "+entries[index].played;
             renderer.text(l.x+80*s,top+27*s+lift,detail,chosen?gold:subtle,.63f*s);
             if(chosen)renderer.text(l.x+l.w-113*s,top+27*s+lift,"A / ENTER",gold,.58f*s);
@@ -875,9 +893,11 @@ void WorldPicker::draw(int width,int height){
             renderer.rect(l.x+l.w-13*s,l.rowY,2*s,span,rule);
             renderer.rect(l.x+l.w-14*s,top,4*s,grip,rust);
         }
-        button(renderer,{l.x+18*s,l.buttonY,254*s,44*s},s,
-            cursor<entries.size()?"ENTER WORLD":"CREATE WORLD",true);
-        if(cursor<entries.size())button(renderer,{l.x+281*s,l.buttonY,175*s,44*s},s,"NEW WORLD",false);
+        const bool picked=cursor<entries.size();
+        const char* primary=picked?(entries[cursor].saved?"RESUME WORLD":"BEGIN WORLD"):
+            canCreate?"CREATE WORLD":"CREATE UNAVAILABLE";
+        button(renderer,{l.x+18*s,l.buttonY,254*s,44*s},s,primary,picked||canCreate);
+        if(picked&&canCreate)button(renderer,{l.x+281*s,l.buttonY,175*s,44*s},s,"NEW WORLD",false);
         renderer.line(l.x+20*s,l.y+487*s,l.w-40*s,1*s,rule);
         // Actual buttons with generous hit targets. Never delete a new-world
         // placeholder, but keep the clear-all action available when populated.
@@ -1188,5 +1208,57 @@ void worldPickerPlayTests(Renderer& renderer,const fs::path& preview){
     if(!(exactSeed>>exact)||exact!="42")
         throw std::runtime_error("D-pad seed field did not persist the exact typed seed");
     std::cout<<"PASS picker focus, exact seed input, trackpad scrolling, and raised hitboxes.\n";
+    WorldPicker cancelCreator(renderer,polishSave,three.save);
+    cancelCreator.key(platform::N);
+    cancelCreator.key(platform::Escape);
+    cancelCreator.key(platform::Enter);
+    if(cancelCreator.selection()!=std::optional(three.save))
+        throw std::runtime_error("Canceling keyboard world creation changed the selected world");
+    cancelCreator.click(l.x+300*l.s,l.buttonY+10*l.s,1280,720);
+    cancelCreator.click(l.x+300*l.s,l.buttonY+10*l.s,1280,720);
+    cancelCreator.key(platform::Enter);
+    if(cancelCreator.selection()!=std::optional(three.save))
+        throw std::runtime_error("Canceling mouse world creation changed the selected world");
+    WorldPicker aftermath(renderer,polishSave,one.save);
+    aftermath.wheel(-.75);
+    aftermath.key(platform::N);aftermath.key(platform::Escape);
+    aftermath.wheel(-.25);aftermath.key(platform::Enter);
+    if(aftermath.selection()!=std::optional(one.save))
+        throw std::runtime_error("World creation reused old fractional scroll");
+    WorldPicker recoverInput(renderer,polishSave);
+    recoverInput.key(platform::N);recoverInput.text("One");
+    recoverInput.key(platform::Right);recoverInput.text("9");recoverInput.key(platform::Enter);
+    if(recoverInput.selection())throw std::runtime_error("Duplicate name was not rejected");
+    recoverInput.key(platform::Backspace);recoverInput.text("a");recoverInput.key(platform::Enter);
+    const auto correctedName=recoverInput.selection();
+    std::string actualName;
+    if(correctedName){std::ifstream nm(correctedName->parent_path()/"name.txt");std::getline(nm,actualName);}
+    if(actualName!="Ona")throw std::runtime_error("Duplicate name did not focus the name field");
+    recoverInput.key(platform::N);recoverInput.text("Corrected seed");
+    recoverInput.key(platform::Right);recoverInput.text("x");
+    recoverInput.key(platform::Left);recoverInput.key(platform::Enter);
+    if(recoverInput.selection())throw std::runtime_error("Invalid seed unexpectedly opened a world");
+    recoverInput.key(platform::Backspace);recoverInput.text("7");recoverInput.key(platform::Enter);
+    const auto correctedSeed=recoverInput.selection();
+    std::string actualSeed;
+    if(correctedSeed){std::ifstream sd(correctedSeed->parent_path()/"seed.txt");std::getline(sd,actualSeed);}
+    if(actualSeed!="7")throw std::runtime_error("Invalid seed did not focus the seed field");
+    WorldPicker unavailable(renderer,{});
+    unavailable.key(platform::Enter);
+    unavailable.key(platform::Escape);
+    if(!unavailable.finished()||unavailable.selection())
+        throw std::runtime_error("No-storage picker opened an unusable creation form");
+    const auto fullSave=cleanup.folder/"capacity"/"world.save";
+    for(int n=1;n<=MaxSlots;++n){
+        const auto dir=fullSave.parent_path()/"worlds"/std::to_string(n);
+        fs::create_directories(dir);
+        std::ofstream(dir/"name.txt")<<"Occupied\n";
+    }
+    WorldPicker fullPicker(renderer,fullSave);
+    fullPicker.key(platform::N);fullPicker.key(platform::Escape);
+    if(!fullPicker.finished()||fullPicker.selection()||WorldLibrary(fullSave).list().size()!=MaxSlots)
+        throw std::runtime_error("Full library opened an unusable creation form or altered a slot");
+    std::cout<<"PASS picker creation cancel, error focus, no-storage and full-library guards.\n";
+
     std::cout<<"Verified world deletion, ESC cancellation, Desktop click-to-exit at two DPIs and smooth menu IK.\n";
 }

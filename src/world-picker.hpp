@@ -18,6 +18,8 @@ class WorldLibrary {
 public:
     explicit WorldLibrary(std::filesystem::path save):original(std::move(save)) {}
     std::vector<WorldEntry> list() const;
+    bool hasSaveLocation() const {return !original.empty();}
+    bool isOriginal(const std::filesystem::path& save) const {return save==original;}
     WorldEntry create(std::string_view name,std::string_view seed={}) const;
     // Only registered worlds in this library, never the settings or assets.
     void erase(const std::vector<std::filesystem::path>& saves) const;
@@ -66,6 +68,7 @@ class WorldPicker {
     std::optional<std::filesystem::path> chosen;
     void activate();
     void setEditing(bool value);
+    std::string_view creationUnavailable() const;
     void move(int delta);
 public:
     WorldPicker(Renderer& draw,const std::filesystem::path& original,const std::filesystem::path& recent={});
