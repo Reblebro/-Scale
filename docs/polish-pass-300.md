@@ -1,4 +1,4 @@
-# !Scale polish pass: 118/300 distinct fixes
+# !Scale polish pass: 120/300 distinct fixes
 
 This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-Scale/blob/a879cd6cb8fb9d940b7dbf2d408b2696c069abc9/docs/polish-pass.md). The count is a mix of player-facing bugs and measurable engineering improvements. It does not count tests, documentation, instrumentation, or different reproductions of the same problem. These changes are for review, not a release.
 
@@ -158,6 +158,11 @@ This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-
 116. A nested campaign missing a parent return point opens with safe ascent fallback and cannot overwrite the damaged save.
 117. An upgraded rifle magazine restores its saved ammunition even if that line is read before the capacity upgrade, still capped by capacity and reserves.
 118. Invalid or duplicate faction reputation records no longer silently erase or replace earned clan trust and then overwrite the original campaign.
+
+## Ninth tranche: Linux update concurrency
+
+119. The Linux launcher does not start its own background download during an unconfirmed first launch, preventing that download from blocking immediate rollback.
+120. Linux update checks read the active version and channel under the update lock, so activation between inspection and locking cannot restage the version that just went active.
 
 ## Native benchmark
 

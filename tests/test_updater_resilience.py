@@ -312,6 +312,60 @@ class RetryAndRollbackTests(unittest.TestCase):
         self.assertFalse((folder / 'blocked.txt').exists())
         self.assertEqual(u.confirm_healthy_launch(self.root, 'linux', 'v0.7.21'), 'confirmed v0.7.21')
 
+    def test_update_reads_active_version_after_acquiring_lock(self):
+        release = self.stage()
+        folder = self.root / '.scale-updates'
+        original_flock = u.fcntl.flock
+        switched = False
+
+        def activate_just_before_lock(fd, action):
+            nonlocal switched
+            if not switched:
+                switched = True
+                self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+            return original_flock(fd, action)
+
+        with patch.object(u.fcntl, 'flock', side_effect=activate_just_before_lock):
+            self.assertEqual(u.update(self.root, 'linux', get=lambda: release, force=True), 'up-to-date')
+        self.assertTrue(switched)
+        self.assertFalse((folder / 'pending.txt').exists())
+
+    def test_linux_first_launch_does_not_race_own_background_check(self):
+        self.stage()
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        folder = self.root / '.scale-updates'
+        updater = self.root / 'updater'
+        updater.mkdir()
+        shutil.copy2(Path(u.__file__), updater / 'actual.py')
+        # Reproduce a slow checker with the real lock without any network.
+        # All other operations still invoke the shipped updater's CLI.
+        (updater / 'scale_update.py').write_text(
+            'import fcntl, pathlib, sys, time\n'
+            'from actual import main\n'
+            'if not any(arg.startswith("--") and arg not in ("--root", "--force") for arg in sys.argv[1:]):\n'
+            '    state = pathlib.Path(sys.argv[2]) / ".scale-updates"\n'
+            '    with (state / "update.lock").open("a+b") as lock:\n'
+            '        fcntl.flock(lock, fcntl.LOCK_EX)\n'
+            '        (state / "background-ready").touch()\n'
+            '        for _ in range(240):\n'
+            '            if (state / "end-test").exists(): break\n'
+            '            time.sleep(.025)\n'
+            'else:\n'
+            '    raise SystemExit(main())\n', encoding='utf-8')
+        launcher = self.root / 'Play-!Scale.sh'
+        shutil.copy2(Path(__file__).resolve().parents[1] / 'Play-!Scale.sh', launcher)
+        bad = folder / 'versions/v0.7.21/scale-frontier'
+        bad.write_text('#!/bin/sh\ni=0\nwhile [ ! -f .scale-updates/background-ready ] && [ "$i" -lt 30 ]; do\n'
+                       '  sleep .05\n  i=$((i+1))\ndone\nexit 37\n')
+        bad.chmod(0o755)
+        try:
+            result = subprocess.run(['sh', str(launcher)], cwd=self.root, timeout=10)
+            self.assertEqual(result.returncode, 37)
+            self.assertFalse((folder / 'current.txt').exists(), 'first-launch rollback lost the update lock')
+            self.assertEqual((folder / 'blocked.txt').read_text().strip(), 'v0.7.21')
+        finally:
+            (folder / 'end-test').touch()
+
     def test_linux_launcher_rolls_back_quick_failure(self):
         self.stage()
         self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')

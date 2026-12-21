@@ -707,10 +707,6 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
            get_catalog=get_release_catalog) -> str:
     """Try one update. Return a status string; never block the existing game on failure."""
     root = root.resolve()
-    base, current = installed(root, platform)
-    preview = release_channel(root, base) == "preview"
-    if not executable(base, platform).exists():
-        raise UpdateError("Could not find existing game in " + str(base))
     folder = state(root)
     folder.mkdir(exist_ok=True)
     if os.getenv("SteamAppId") or os.getenv("SteamGameId"):
@@ -722,6 +718,12 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return "already-checking"
+        # A launch can switch the installation as this check acquires its
+        # lock. Choose the version and channel from the now-stable pointer.
+        base, current = installed(root, platform)
+        preview = release_channel(root, base) == "preview"
+        if not executable(base, platform).exists():
+            raise UpdateError("Could not find existing game in " + str(base))
         clean_abandoned(folder)
         now = time.time()
         last = folder / "last-check.txt"
