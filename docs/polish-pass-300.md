@@ -176,6 +176,9 @@ This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-
 
 123. A malformed or duplicate goblin record cannot turn a defeated, looted guard back into a fresh target and overwrite the original campaign. Older records without the optional Witness flag still load normally.
 
+124. A conflicting or unreadable construction mount no longer silently gets dropped and rewritten on the next save. Recovery keeps the first valid mount and original file; the retired lesson port still migrates out of old campaigns.
+125. A duplicate or malformed portal record cannot silently delete or override the first valid placed portal. An explicitly removed portal still stays removed after loading.
+
 ## Native benchmark
 
 Same ThinkPad, 240-frame citadel benchmark with three guards, 1280 × 720 drawable and 75% render scale. Before and after runs used the same content and native renderer. The comparison was made at the terrain-proxy change, before incorporating the rest of this pass.

@@ -4662,6 +4662,7 @@ void Game::load(){
     std::bitset<ItemLimit> savedStacks;
     std::bitset<micro::Count> savedRopes;
     std::bitset<std::tuple_size_v<decltype(guards)>> savedGuards;
+    std::bitset<std::tuple_size_v<decltype(gates)>> savedGates;
     while(std::getline(in,line)) {
         std::istringstream entry(line);
         entry.imbue(std::locale::classic());
@@ -4782,12 +4783,15 @@ void Game::load(){
                 savedGuards.set(index);
             }else keepDamaged("A goblin record is invalid. Original save kept intact.");
         }else if(key=="gate"){
-            int index,present;Vec anchor;
-            if(entry>>index>>present && index>=0 && index<int(gates.size())){
-                if(!present)gates[index].reset();
-                else if(entry>>anchor.x>>anchor.y>>anchor.z && anchor.y>=1 && anchor.y<world.heightLimit() &&
-                    std::abs(anchor.x)<2048 && std::abs(anchor.z)<2048)gates[index]=anchor;
-            }
+            int index,present;Vec anchor{};
+            if((entry>>index>>present) && index>=0 && index<int(gates.size()) && !savedGates.test(index) &&
+                (present==0 || (present==1 && (entry>>anchor.x>>anchor.y>>anchor.z) &&
+                    anchor.y>=1 && anchor.y<world.heightLimit() &&
+                    std::abs(anchor.x)<2048 && std::abs(anchor.z)<2048)) && campaign_save::atEnd(entry)){
+                if(present)gates[index]=anchor;
+                else gates[index].reset();
+                savedGates.set(index);
+            }else keepDamaged("A portal record is invalid. Original save kept intact.");
         }else if(key=="consumeddeer"){
             int x,z;if(entry>>x>>z && x>=-64 && x<64 && z>=-64 && z<64){
                 consumedDeer.insert({x,0,z});forestDeer.erase({x,0,z});
@@ -4933,9 +4937,14 @@ void Game::load(){
             }
         }else if(key=="dev"){
             Cell c,n;int id,closed;
-            if(entry>>c.x>>c.y>>c.z>>id>>closed>>n.x>>n.y>>n.z &&
-                c.x>=-2048 && c.x<=2047 && c.z>=-2048 && c.z<=2047 && c.y>=1 && c.y<world.heightLimit() &&
-                (!legacyRig || c!=Port) && mounted(id) && std::find(Sides.begin(),Sides.end(),n)!=Sides.end()){
+            if(!(entry>>c.x>>c.y>>c.z>>id>>closed>>n.x>>n.y>>n.z)){
+                keepDamaged("A construction record is unreadable. Original save kept intact.");
+                continue;
+            }
+            // Retired lesson port is intentionally migrated away in legacy campaigns.
+            if(legacyRig && c==Port)continue;
+            if(c.x>=-2048 && c.x<=2047 && c.z>=-2048 && c.z<=2047 && c.y>=1 && c.y<world.heightLimit() &&
+                mounted(id) && (closed==0 || closed==1) && std::find(Sides.begin(),Sides.end(),n)!=Sides.end()){
                 Device placed{id,closed!=0,n};
                 int ore;double energy;
                 if(entry>>ore>>energy && std::find(materialsList.begin(),materialsList.end(),ore)!=materialsList.end() && std::isfinite(energy)){
@@ -4951,8 +4960,9 @@ void Game::load(){
                     if(id==Door && doorPart>=0 && doorPart<=2)placed.doorPart=doorPart;
                     if(turns>=0 && turns<4)placed.quarterTurn=turns;
                 }
-                devices.emplace(c,placed);
-            }
+                if(!devices.emplace(c,placed).second)
+                    keepDamaged("Two constructions share a saved cell. Original save kept intact.");
+            }else keepDamaged("A construction mount is invalid. Original save kept intact.");
         }else if(key=="seen"){
             int x,z;
             if(entry>>x>>z && x>=-64 && x<64 && z>=-64 && z<64)visited.emplace(Cell{x,0,z},true);
@@ -5742,6 +5752,54 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         std::cout<<"Goblin restore: legacy flags "<<validSaved<<", duplicate record "<<duplicateSaved
                  <<", damaged final flag "<<malformedSaved<<'\n';
         require(validSaved&&duplicateSaved&&malformedSaved,"goblin restore preserves looted guards and damaged saves");
+    }
+    bool constructionChecks=true;
+    {
+        const std::string header="FRONTIER 7\nmode 0\nrigmode 1\n";
+        const auto verifyConstruction=[&](std::string lines,bool protect,int expected){
+            const std::string save=header+lines+"end\n";
+            {std::ofstream fixture(sample,std::ios::binary);fixture<<save;}
+            bool passed;
+            {
+                Game loaded(renderer,data,sample,true,true);
+                const auto placed=loaded.devices.find(Cell{14,29,14});
+                passed=loaded.saveRecovery==protect&&loaded.saveFile.empty()==protect&&
+                    (expected==0 ? placed==loaded.devices.end() :
+                    placed!=loaded.devices.end()&&placed->second.id==expected)&&!loaded.devices.contains(Port);
+                if(!protect)loaded.readOnly();
+            }
+            std::ifstream fixture(sample,std::ios::binary);
+            return passed&&std::string(std::istreambuf_iterator<char>(fixture),{})==save;
+        };
+        const std::string cell="dev 14 29 14 ";
+        const std::string lamp=cell+std::to_string(Lamp)+" 1 0 1 0\n";
+        const std::string retired="dev 0 29 11 "+std::to_string(Lamp)+" 1 0 1 0\n";
+        const bool legacy=verifyConstruction(lamp+retired,false,Lamp);
+        const bool conflict=verifyConstruction(lamp+cell+std::to_string(Cable)+" 1 0 1 0\n",true,Lamp);
+        const bool invalid=verifyConstruction(cell+std::to_string(Lamp)+" 1 0 0 0\n",true,0);
+        std::cout<<"Construction restore: legacy "<<legacy<<", duplicate "<<conflict<<", invalid mount "<<invalid<<'\n';
+        if(!(legacy&&conflict&&invalid))constructionChecks=false;
+    }
+    {
+        const auto verifyGate=[&](std::string lines,bool protect,int anchor){
+            const std::string save="FRONTIER 7\nmode 0\n"+lines+"end\n";
+            {std::ofstream fixture(sample,std::ios::binary);fixture<<save;}
+            bool passed;
+            {
+                Game loaded(renderer,data,sample,true,true);
+                const auto& gate=loaded.gates[0];
+                passed=loaded.saveRecovery==protect&&loaded.saveFile.empty()==protect&&
+                    (anchor==0 ? !gate : gate&&gate->x==anchor);
+                if(!protect)loaded.readOnly();
+            }
+            std::ifstream fixture(sample,std::ios::binary);
+            return passed&&std::string(std::istreambuf_iterator<char>(fixture),{})==save;
+        };
+        const bool valid=verifyGate("gate 0 0\n",false,0);
+        const bool conflict=verifyGate("gate 0 1 55 30 45\ngate 0 0\n",true,55);
+        const bool invalid=verifyGate("gate 0 1 55 30 45\ngate 1 3 40 30 45\n",true,55);
+        std::cout<<"Portal restore: removed "<<valid<<", duplicate "<<conflict<<", invalid presence "<<invalid<<'\n';
+        require(constructionChecks&&valid&&conflict&&invalid,"native construction and portal restore preserve damaged saves");
     }
     bool recoveryCaptured=false;
     for(const auto damaged:{
