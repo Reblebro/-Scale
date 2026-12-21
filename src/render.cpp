@@ -462,7 +462,26 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     vec3 halfVector=normalize(eye+normalize(fieldSun)+vec3(1e-6));
     float lit=smoothstep(.02,.27,fieldSun.y)*smoothstep(.32,.65,ambient);
     float glint=pow(max(0.,dot(N,halfVector)),56.)*lit;
-    return mix(body,skyReflection,fresnel)+sunTint*glint*.55;
+    vec3 color=mix(body,skyReflection,fresnel)+sunTint*glint*.55;
+    if(tex.y<-120. && geometry.y>.65){
+        // The mesh only tags exposed sea-plane faces touching actual ground.
+        // Interpolation fades the effect to the unmodified water on shared
+        // edges. No extra draw, texture fetch, or physical sea displacement.
+        const vec2 roll=vec2(.67,.39),flecks=vec2(5.7,2.8);
+        float bands=dot(surface.xz,roll)+waterEyePhase.x;
+        float detail=dot(surface.xz,flecks)+waterEyePhase.z;
+        float drift=sin(bands);
+        float width=max(abs(dot(dx,flecks)),abs(dot(dy,flecks)));
+        float textureFade=1.-smoothstep(.55,1.80,width);
+        float scatter=mix(.45,.5+.5*sin(detail+drift*.9),textureFade);
+        float shore=clamp(tex.x,0.,1.);
+        float swash=smoothstep(.65+.10*drift,.94+.035*drift,shore);
+        float viewFade=1.-smoothstep(.07,.32,max(length(dx),length(dy)));
+        float foam=swash*(.18+.68*smoothstep(.22,.88,scatter))*viewFade;
+        vec3 fizz=mix(vec3(.081,.13,.16),vec3(.62,.81,.78),smoothstep(.18,.92,ambient));
+        color=mix(color,fizz,foam*.74);
+    }
+    return color;
 }
 
 void main() {

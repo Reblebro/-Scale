@@ -11,6 +11,7 @@
 #include "arboreal-mesh.hpp"
 #include "edited-mesh.hpp"
 #include "atmosphere.hpp"
+#include "shore-waterline.hpp"
 #include "trail-world.hpp"
 #include "ground-detail.hpp"
 #include "scenic-lighting.hpp"
@@ -1899,6 +1900,28 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
             v.id=float(TrailSurfaceTexture);
         }
     };
+    std::array<std::int8_t,33*33> shoreCorners;
+    if(forestMesh&&!proxyOnly)shoreCorners.fill(-1);
+    mesh.shoreWaterFaces=0;
+    const auto shoreCorner=[&](int x,int z){
+        auto& corner=shoreCorners[z*33+x];
+        if(corner>=0)return float(corner);
+        corner=shore_waterline::touchesBank(origin.x+x,origin.z+z,
+            [&](Cell root){
+                const auto sample=coarse(root);
+                if(!sample.solid())return false;
+                // Ignore partial edited leaves here: their exact mesh still
+                // owns the fine shore, and this macro mask needn't outlive it.
+                if(world.altered(root))return sample.amount==FullVolume;
+                if(const auto* roof=world.roof(root);roof&&roof->covers(root.y))
+                    // The campaign fills whole water cells up to the next
+                    // roof cell. The bank column can be dry even when its
+                    // shared shore corner is below the visible water plane.
+                    return roof->high()>shore_waterline::WaterCell;
+                return sample.amount==FullVolume;
+            });
+        return float(corner);
+    };
     std::optional<TerrainFaces> faces;
     if(!proxyOnly)faces.emplace(Bounds{{0,0,0},{32,world.heightLimit(),32}});
     std::array<int,32*32> elevations{};
@@ -1988,6 +2011,26 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
                         if(world.leafRoof({neighbor,0,adjacent.id}))
                             terrain::immediateBoundary(near,world,{root,0,material},side,origin.v(),tint);
                         continue;
+                    }
+                    if(forestMesh && side==3 && y==shore_waterline::WaterCell &&
+                       block.id==Water && block.amount==FullVolume && !adjacent.amount){
+                        std::array<float,4> contact{};
+                        for(std::size_t index=0;index<contact.size();++index){
+                            const auto corner=shore_waterline::Corners[index];
+                            contact[index]=shoreCorner(x+corner.x,z+corner.z);
+                        }
+                        if(*std::max_element(contact.begin(),contact.end())>0.f){
+                            const auto first=near.points.size();
+                            near.face(local.v(),1.,side,Water,tint);
+                            for(std::size_t v=first;v<near.points.size();++v){
+                                auto& vertex=near.points[v];
+                                const int dx=vertex.x>x,dz=vertex.z>z;
+                                vertex.u=contact[dx?(dz?2:3):(dz?1:0)];
+                                vertex.v=shore_waterline::WaterTag;
+                            }
+                            ++mesh.shoreWaterFaces;
+                            continue;
+                        }
                     }
                     if(bevel && terrain::beveled(air,side))
                         terrain::face(near,local.v(),1.0,side,material,tint,hash,air);
@@ -6330,7 +6373,46 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     require(worldThreads.stage[1]==1&&!aimsAtEchoRecorder(),"controller recovers recorder once");
     key(E);
     require(worldThreads.stage[1]==1&&progression.balance()==0,"salvage cannot repeat or pay before returning");
-    travel(threads::Place::Shore);travel(threads::Place::Camp);
+    travel(threads::Place::Shore);
+    {
+        const auto station=feet;
+        const auto center=floorCell(station);
+        double nearest=1e30;
+        Vec shoreEyeFeet{},shoreAim{};
+        for(int dz=-15;dz<=15;++dz)for(int dx=-15;dx<=15;++dx){
+            const Vec water{center.x+dx+.5,23.90,center.z+dz+.5};
+            const auto tile=parent(floorCell(water),32);
+            if(!world.tileReady(tile.x,tile.z)||!world.waterAt(water))continue;
+            for(const Vec bank:{Vec{1,0,0},Vec{-1,0,0},Vec{0,0,1},Vec{0,0,-1}}){
+                if(!world.sample(0,floorCell(water+bank)).solid())continue;
+                // Pick an unobstructed elevated QA camera from the water
+                // side, not a shot through the Shore Station cabinet.
+                const auto p=water-bank*1.65+Vec{0,1.9,0};
+                if(std::hypot(p.x-station.x,p.z-station.z)<3.5)continue;
+                const Vec eye=p+Vec{0,EyeHeight,0};
+                if(world.overlaps(eye,.24,1.))continue;
+                const Vec aim=water+bank*.42+Vec{0,.15,0}-eye;
+                const double range=length(aim);
+                if(range>6.5||world.ray(eye,aim/range,FineDepth,range-.06))continue;
+                const double d=length(station-p);
+                if(d<nearest){nearest=d;shoreEyeFeet=p;shoreAim=aim;}
+            }
+        }
+        require(nearest<1e30,"clear natural waterline view near the receiver");
+        feet=shoreEyeFeet;
+        yaw=std::atan2(shoreAim.x,-shoreAim.z);
+        pitch=std::atan2(shoreAim.y,std::hypot(shoreAim.x,shoreAim.z));
+        const auto priorClock=solarClock;
+        solarClock=solarcycle::CycleSeconds*.5;
+        draw(1280,720);
+        solarClock=priorClock;
+        require(std::any_of(chunks.begin(),chunks.end(),[](const auto& entry){
+            return entry.second.depth>=0&&entry.second.shoreWaterFaces>0;
+        }),"real coast emits a bank-only surface mesh");
+        auto shoreProof=output;shoreProof+=".shore-waterline.ppm";capture(shoreProof);
+        std::cout<<"PASS shore waterline: native bank-contact faces in the seeded ocean\n";
+    }
+    travel(threads::Place::Camp);
     require(worldThreads.stage[1]==2&&progression.balance()==0,"walking through camp does not file the tide recorder");
     const auto desk=surveyGround(worldThreadSites.at(threads::Place::TideDesk));
     require(bool(desk),"camp chart desk has a dry anchor");

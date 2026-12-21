@@ -47,6 +47,8 @@ jobs:
           mkdir -p "$PWD"/profile/{data,config,cache,tmp}
           export XDG_DATA_HOME="$PWD/profile/data" XDG_CONFIG_HOME="$PWD/profile/config" XDG_CACHE_HOME="$PWD/profile/cache" TMPDIR="$PWD/profile/tmp"
           export SCALE_DISABLE_UPDATE_CHECKS=1 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
+          c++ -std=c++20 -O2 -Isrc tests/shore-waterline-render.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o shore-waterline-render
+          timeout 90 xvfb-run -a ./shore-waterline-render "$PWD/shore-render-proof"
           cd installed
           test -x Play-Leviathan-Lab.sh
           ./scale-frontier --check-install
@@ -81,6 +83,8 @@ jobs:
           test -s field-journal.ppm.lantern-garden.ppm
           grep -Fq 'PASS Keeper Trail:' journal-native.txt
           grep -Fq 'PASS coastal scout wake:' journal-native.txt
+          grep -Fq 'PASS shore waterline:' journal-native.txt
+          test -s field-journal.ppm.shore-waterline.ppm
           test -s field-journal.ppm.keeper-trail.ppm
           test -s field-journal.ppm.glass-crown.ppm
           test -s field-journal.ppm.cedar-dark.ppm
@@ -274,6 +278,12 @@ jobs:
                     throw 'Windows Lantern Gardens acceptance did not produce proof'
                   }
                   if ($output -notlike '*PASS coastal scout wake:*') { throw 'Windows scout wake acceptance missing' }
+                  $shoreProof="$journalProof.shore-waterline.ppm"
+                  if ($output -notlike '*PASS shore waterline:*' -or
+                      !(Test-Path -LiteralPath $shoreProof -PathType Leaf) -or
+                      (Get-Item -LiteralPath $shoreProof).Length -le 0) {
+                    throw 'Windows shoreline acceptance did not produce proof'
+                  }
                   $trailProof="$journalProof.keeper-trail.ppm"
                   if ($output -notlike '*PASS Keeper Trail:*' -or
                       !(Test-Path -LiteralPath $trailProof -PathType Leaf) -or
