@@ -4144,7 +4144,7 @@ void Game::drawSettings(float s){
                       {.69f,.81f,.89f},.70f*menuScale);
     }else menuFrame(renderer,x,y,w,h,menuScale,heading);
     renderer.text(x+w-150*menuScale,y+13*menuScale,"[ ESC Back ]",
-                  settingsPage==3?Color{.78f,.85f,.91f}:menuMuted,.72f*menuScale);
+                  settingsPage==3?Color{.78f,.85f,.91f}:creamInk,.72f*menuScale);
     if(settingsPage==3){
         const float k=dash.s;
         // All 36 options live in three fixed-height columns. Focus moves,
@@ -4272,11 +4272,11 @@ void Game::drawSettings(float s){
                           settingsButtons[i-9],selected?creamInk:menuInk,
                           i==11?.82f*s:.90f*s);
         }
-        renderer.text(x+25*s,y+522*s,
+        renderer.text(x+25*s,y+515*s,
             std::string(touchSurfaceConnected?"Touchpad: FOUND":"Touchpad: NOT DETECTED")+
             "   |   "+(gyroSensorSampling?"Gyro: SAMPLING":
                      gyroSensorConnected?"Gyro: WAITING FOR DATA":"Gyro: UNAVAILABLE"),
-            menuMuted,.70f*s);
+            menuInk,.57f*s);
         return;
     }
     raisedMenuButton(renderer,x+17*s,y+54*s,275*s,30*s,s,controlTab==0);
