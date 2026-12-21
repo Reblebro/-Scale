@@ -515,7 +515,8 @@ void Game::movement(double dt,const Motion& controls) {
         [&](Vec p){return world.waterAt(p);},sweep,flow,scale==1.?fieldKits.boost(fieldkit::Kit::Fin):1.)){
         grounded=false;previousJump=controls.jump;vertical.reset();
         smoothInput={};footstepGait.reset();
-        if(modernWorld && zoom==0 && !scoutSub.position && scoutSub.searchCooldown<=0){
+        // The exit step still owns displacement, but the player is no longer swimming.
+        if(swimming.active && modernWorld && zoom==0 && !scoutSub.position && scoutSub.searchCooldown<=0){
             scoutSub.searchCooldown=1.5;
             if(campaign_sub::moor(scoutSub,feet,yaw,[&](Vec p){return world.waterAt(p);},
                 [&](Box b){return scoutClear(b);},[&](Vec a,Vec b){return scoutPath(a,b);}))

@@ -185,6 +185,8 @@ This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-
 
 128. If the stable Windows endpoint advertises a draft or prerelease, the picker displays “NO STABLE RELEASE” instead of staying stuck on “CHECKING GITHUB.” It caches the rejection briefly without staging anything.
 
+129. Swimming onto a bank no longer spawns the scout from dry land or consumes its berth-search cooldown. An active swimmer can still find the scout.
+
 ## Native benchmark
 
 Same ThinkPad, 240-frame citadel benchmark with three guards, 1280 × 720 drawable and 75% render scale. Before and after runs used the same content and native renderer. The comparison was made at the terrain-proxy change, before incorporating the rest of this pass.
