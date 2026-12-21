@@ -65,6 +65,23 @@ int main(){
         assert(!home.contains(home.x+home.w+1,home.y+home.h+1));
         assert(menuui::hitPause(0,0,width,height,true)==-1);
     }
+    // A compact drawable must not crop the edge rows. Test the actual
+    // shared geometry (including mouse targets), not just the scale value.
+    for(const auto& [width,height]:{std::pair{320,180},std::pair{640,360},
+                                    std::pair{200,600},std::pair{900,160}}){
+        const auto fits=[&](menuui::Rect r){
+            assert(r.x>=0&&r.y>=0&&r.x+r.w<=width&&r.y+r.h<=height);
+        };
+        for(int i=0;i<5;++i){fits(menuui::pauseRow(i,width,height,true));fits(menuui::pauseRow(i,width,height,false));}
+        for(int i=0;i<15;++i)fits(menuui::craftRow(i,width,height));
+        for(int i=0;i<12;++i)fits(menuui::materialTile(i,width,height));
+        for(int i=0;i<48;++i)fits(menuui::inventoryTile(i,width,height));
+        const auto s=menuui::scale(width,height);
+        const float x=(width-596*s)*.5f,y=(height-544*s)*.5f;
+        assert(menuui::hitSettingsHome(x+100*s,y+490*s,width,height)==11);
+    }
+    assert(menuui::hitPause(0,0,0,0,true)==-1);
+    assert(menuui::hitSettingsHome(0,0,0,0)==-1);
     // A non-standard high-DPI window also preserves Desktop hitboxes.
     const auto desktop=menuui::homeDesktop(1649,928);
     assert(desktop.contains(desktop.x+desktop.w*.5f,desktop.y+desktop.h*.5f));

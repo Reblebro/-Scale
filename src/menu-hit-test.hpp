@@ -8,7 +8,9 @@ struct Rect {float x{},y{},w{},h{};
     bool contains(float px,float py) const {return px>=x && px<x+w && py>=y && py<y+h;}
 };
 inline float scale(int width,int height){
-    return std::clamp(std::min(width/1280.0f,height/720.0f),0.63f,2.2f);
+    if(width<=0 || height<=0)return 0.f;
+    // The lower scale floor clipped the shared panels on compact windows.
+    return std::min({width/1280.0f,height/720.0f,2.2f});
 }
 inline Rect pauseRow(int row,int width,int height,bool hasWorld){
     const float s=scale(width,height),w=440*s,h=(hasWorld?300:263)*s;
