@@ -12,8 +12,12 @@ a small gold marker on the edge points toward an off-map objective. The
 field HUD shows distance, compass bearing, and which way to turn. At the
 wreck it also tells you when to dive. This is a bearing, not a plotted path
 around cliffs or other obstacles.
-All three threads can progress in parallel, whether or not pinned. There
-is no main-story prerequisite, timer, teleport, gun requirement, or forced
+All three threads can progress in parallel, whether or not pinned.
+Mouse players can use the visible Map, Journal and Workshop tabs. Clicking a
+story or kit selects it; only its separate Track or Install button confirms
+the action. Scrolling changes the focused row without tracking or spending.
+
+There is no main-story prerequisite, timer, teleport, gun requirement, or forced
 camera or movement. Full-size landmarks need grounded movement; visiting
 the right coordinates while flying or in a realm does not count.
 

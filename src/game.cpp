@@ -1364,7 +1364,7 @@ void Game::key(int key) {
             }
             return;
         }
-        if(key==R){scoutSub.leave();swimming.reset();level=family=-1;feet={0.5,29,-7.1};yaw=Pi;pitch=-0.16;vertical.reset();zoom=goalZoom=0;precision=0;paused=false;world.stream(floorCell(feet),2);}
+        if(key==R)returnToCamp();
         return;
     }
     if(inventory){
@@ -1429,26 +1429,18 @@ void Game::key(int key) {
     if(map){
         if(key==M){map=false;return;}
         if(surveyReady && (key==Left || key==Right || key==Tab)){
-            const int page=int(surveyPage);
-            surveyPage=SurveyPage(key==Tab?(page+1)%3:page==0?1:std::clamp(page+(key==Right?1:-1),0,2));
-            fieldKitNotice.clear();
+            using enum field_ui::Direction;
+            setSurveyPage(field_ui::adjacent(surveyPage,key==Tab?Cycle:key==Right?Next:Previous));
         }else if(surveyPage==SurveyPage::Workshop){
             if(key==Up || key==Down){
                 fieldKitRow=std::clamp(fieldKitRow+(key==Up?-1:1),0,fieldkit::Count-1);
                 fieldKitNotice.clear();
             }
-            if(key==Enter)buyFieldKit();
+            if(key==Enter || key==Space)buyFieldKit();
         }else if(surveyPage==SurveyPage::Journal){
             if(key==Up)journalRow=std::max(0,journalRow-1);
             if(key==Down)journalRow=std::min(threads::Count-1,journalRow+1);
-            if(key==Enter || key==Space){
-                if(worldThreads.tracking==journalRow)worldThreads.tracking=-1;
-                else if(worldThreads.stage[journalRow]<threads::stories[journalRow].count &&
-                        (journalRow!=1 || worldThreadSites.coast)){
-                    worldThreads.tracking=journalRow;
-                    map=false;
-                }
-            }
+            if(key==Enter || key==Space)toggleJournalTrack();
         }
         return;
     }
@@ -2800,7 +2792,8 @@ void paragraph(Renderer& r,float x,float y,float width,std::string_view text,Col
     if(!line.empty())r.text(x,y,line,tint,size);
 }
 std::string bearing(double yaw) {
-    const int degrees=(int(std::lround(yaw*180/Pi))+360)%360;
+    if(!std::isfinite(yaw))return "--";
+    const int degrees=(int(std::lround(std::remainder(yaw,2.*Pi)*180./Pi))+360)%360;
     constexpr std::array names={"N","NE","E","SE","S","SW","W","NW"};
     return std::string(names[((degrees+22)/45)%8])+" "+std::to_string(degrees);
 }
@@ -2884,11 +2877,80 @@ void Game::drawMaterials(float s){
                   "L STICK / D-PAD Move    A / ENTER Select    B / ESC Back",
                   menuMuted,.70f*s);
 }
+void Game::returnToCamp(){
+    const Vec anchor{.5,29.,-7.5};
+    const auto originalTile=floorCell(feet);
+    world.stream(floorCell(anchor),2);
+    std::optional<Vec> landing;
+    double best=1.e30;
+    for(int dz=-4;dz<=4;++dz)for(int dx=-4;dx<=4;++dx){
+        const double distance=dx*dx+dz*dz;
+        if(distance>=best)continue;
+        const auto candidate=surveyGround(anchor+Vec{double(dx),0,double(dz)});
+        if(!candidate||std::abs(candidate->y-anchor.y)>7.)continue;
+        const Vec stand=*candidate+Vec{0,.035,0};
+        if(overlapsField(stand,1.,PlayerHeight))continue;
+        if(world.waterAt(stand+Vec{0,.45,0}))continue;
+        if(sweepField(stand,1.,1,-.12,PlayerHeight)<=-.119)continue;
+        best=distance;landing=stand;
+    }
+    if(!landing){
+        world.stream(originalTile,2);
+        message("No dry footing at camp. Stayed where you were.");
+        return;
+    }
+    scoutSub.leave(); // Leave the scout moored where it was, not at camp.
+    swimming.reset();
+    level=family=-1;
+    feet=*landing;
+    yaw=Pi;pitch=-.16;
+    zoom=goalZoom=0;precision=0;
+    flying=crouched=aiming=portalZoom=false;
+    vertical.reset();smoothInput={};wheelCarry=0;
+    footstepGait.reset();
+    grounded=true;previousJump=true; // Require a fresh press after leaving the menu.
+    paused=false;focus();
+    message("Returned to camp");
+}
 void Game::openSurvey(){
     map=true;
-    surveyPage=SurveyPage::Map;
-    fieldKitNotice.clear();
+    setSurveyPage(SurveyPage::Map);
     if(worldThreads.tracking>=0)journalRow=worldThreads.tracking;
+}
+void Game::setSurveyPage(SurveyPage page){
+    surveyPage=page;
+    fieldKitNotice.clear();
+}
+bool Game::journalCanTrack(int row) const{
+    return surveyReady&&row>=0&&row<threads::Count&&
+        (row!=1||worldThreadSites.coast)&&worldThreads.stage[row]<threads::stories[row].count;
+}
+void Game::toggleJournalTrack(){
+    if(worldThreads.tracking==journalRow){worldThreads.tracking=-1;return;}
+    if(!journalCanTrack(journalRow))return;
+    worldThreads.tracking=journalRow;
+    map=false;
+}
+void Game::surveyClick(float mouseX,float mouseY,int width,int height){
+    const auto view=field_ui::panel(surveyPage,width,height,bool(scoutSub.position),surveyReady);
+    if(!surveyReady)return;
+    if(view.close().contains(mouseX,mouseY)){map=false;return;}
+    for(int i=0;i<int(field_ui::names.size());++i){
+        if(view.tab(i).contains(mouseX,mouseY)){setSurveyPage(SurveyPage(i));return;}
+    }
+    if(surveyPage==SurveyPage::Map)return;
+    const bool journal=surveyPage==SurveyPage::Journal;
+    const int count=journal?threads::Count:fieldkit::Count;
+    for(int i=0;i<count;++i){
+        if(!view.row(i,surveyPage).contains(mouseX,mouseY))continue;
+        if(journal)journalRow=i;
+        else if(fieldKitRow!=i){fieldKitRow=i;fieldKitNotice.clear();}
+        return; // Clicking a row only selects it. The action button confirms.
+    }
+    if(view.button(surveyPage).contains(mouseX,mouseY)){
+        if(journal)toggleJournalTrack();
+        else buyFieldKit();
+    }
 }
 
 std::string Game::waypointName(threads::Place site) const{
@@ -3349,53 +3411,85 @@ void Game::updateWorldThreads(double dt){
     }else message(std::string(story.name)+" / Survey logged");
 }
 
-void Game::drawJournal(float s){
-    const float w=std::min(fieldWidth-22*s,610*s),h=367*s,x=(fieldWidth-w)*.5f,y=(fieldHeight-h)*.5f;
+namespace {
+void surveyButton(Renderer& renderer,menuui::Rect r,float s,std::string_view text,
+                  bool active,bool hover,bool enabled=true){
+    renderer.rect(r.x,r.y,r.w,r.h,!enabled?Color{.43f,.36f,.32f,.50f}:
+        active?Color{.12f,.24f,.30f,.98f}:hover?Color{.31f,.28f,.40f,.98f}:Color{.22f,.16f,.14f,.92f});
+    renderer.line(r.x,r.y+r.h-2*s,r.w,2*s,
+                  active?mint:enabled?goldInk:Color{.48f,.38f,.27f,.50f});
+    const float textScale=std::min(.77f*s,(r.w-8*s)/renderer.textWidth(text,1.f));
+    renderer.text(r.x+(r.w-renderer.textWidth(text,textScale))*.5f,r.y+7*s,text,
+                  enabled?creamInk:Color{.96f,.87f,.75f,.86f},textScale);
+}
+void surveyLine(Renderer& renderer,menuui::Rect r,std::string_view text,Color ink,float scale){
+    if(text.empty())return;
+    renderer.text(r.x,r.y,text,ink,std::min(scale,r.w/renderer.textWidth(text,1.f)));
+}
+}
+void Game::drawSurveyTabs(const field_ui::Panel& view){
+    const auto button=[&](menuui::Rect r,std::string_view text,bool active){
+        surveyButton(renderer,r,view.s,text,active,r.contains(menuMouseX,menuMouseY));
+    };
+    for(int i=0;i<int(field_ui::names.size());++i)
+        button(view.tab(i),field_ui::names[i],i==int(surveyPage));
+    button(view.close(),"Close",false);
+}
+void Game::drawJournal(float){
+    const auto view=field_ui::panel(SurveyPage::Journal,fieldWidth,fieldHeight);
+    const auto [x,y,w,h]=view.frame;
+    const float s=view.s;
     menuFrame(renderer,x,y,w,h,s,"Field Journal");
-    renderer.text(x+18*s,y+47*s,"FOLLOW ANY THREAD. RETURN WHEN YOU LIKE.",menuMuted,.68f*s);
+    drawSurveyTabs(view);
+    surveyLine(renderer,view.at(19,88,568,16),"OPTIONAL STORIES / FOLLOW THEM IN ANY ORDER",menuInk,.66f*s);
     for(int i=0;i<threads::Count;++i){
         const auto& story=threads::stories[i];
-        const auto state=worldThreads.stage[i];
-        const float yy=y+(76.f+48.f*i)*s;
+        const int state=worldThreads.stage[i];
+        const auto row=view.row(i,SurveyPage::Journal);
         const bool ready=i!=1||worldThreadSites.coast;
         const bool pin=worldThreads.tracking==i && state<story.count;
-        renderer.rect(x+16*s,yy,w-32*s,42*s,i==journalRow?Color{.13f,.25f,.29f,.98f}:Color{.08f,.15f,.19f,.98f});
-        renderer.text(x+27*s,yy+4*s,story.name,pin?mint:white,.94f*s);
-        const std::string mark=!ready?"NO SOUNDING CHARTED":state==story.count?"COMPLETE":pin?"TRACKING":
-            std::to_string(state)+"/"+std::to_string(story.count)+" STEPS";
-        renderer.text(x+w-27*s-renderer.textWidth(mark,.71f*s),yy+9*s,mark,ready?mint:menuMuted,.71f*s);
+        const bool focused=i==journalRow;
+        const bool hovered=row.contains(menuMouseX,menuMouseY);
+        renderer.rect(row.x,row.y,row.w,row.h,focused?Color{.13f,.25f,.29f,.98f}:
+            hovered?Color{.17f,.20f,.29f,.98f}:Color{.08f,.15f,.19f,.98f});
+        if(focused)renderer.rect(row.x,row.y,3*s,row.h,mint);
+        const std::string mark=!ready?"NO COAST":state==story.count?
+            (worldThreads.claimed(i)?"COMPLETE":"REWARD PENDING"):pin?"TRACKED":"AVAILABLE";
+        surveyLine(renderer,{row.x+12*s,row.y+5*s,row.w*.61f,18*s},story.name,pin?mint:creamInk,.91f*s);
+        const float markScale=std::min(.67f*s,row.w*.30f/renderer.textWidth(mark,1.f));
+        renderer.text(row.x+row.w-11*s-renderer.textWidth(mark,markScale),row.y+7*s,mark,
+                      !ready?creamInk:pin?mint:goldInk,markScale);
+        for(int stage=0;stage<story.count;++stage)
+            renderer.rect(row.x+(13+21*stage)*s,row.y+29*s,16*s,4*s,
+                stage<state?mint:stage==state&&ready?goldInk:Color{.38f,.47f,.50f});
     }
-    const auto& story=threads::stories[journalRow];const int step=worldThreads.stage[journalRow];
-    const float left=x+25*s;
-    renderer.line(left,y+231*s,w-50*s,1,rule);
-    const auto prose=[&](std::string_view content,float top,Color ink,float size){
-        std::istringstream words{std::string(content)};
-        std::string line,word;
-        const float limit=w-50*s;
-        while(words>>word){
-            const auto next=line.empty()?word:line+" "+word;
-            if(!line.empty()&&renderer.textWidth(next,size*s)>limit){
-                renderer.text(left,y+top*s,line,ink,size*s);
-                line=word;top+=15;
-            }else line=next;
-        }
-        if(!line.empty())renderer.text(left,y+top*s,line,ink,size*s);
+    const auto& story=threads::stories[journalRow];
+    const int step=worldThreads.stage[journalRow];
+    renderer.line(x+19*s,y+253*s,w-38*s,1,rule);
+    const auto line=[&](std::string_view text,float top,Color ink,float size){
+        surveyLine(renderer,view.at(23,top,560,20),text,ink,size*s);
     };
     if(step>=story.count){
-        prose(story.close,244,menuInk,.74f);
-        prose(worldThreads.claimed(journalRow)?"Recorded in your field ledger.":"Earned. Reward waits for wallet space.",281,menuAccent,.75f);
+        line(story.close,265,menuInk,.77f);
+        line(worldThreads.claimed(journalRow)?"Reward received.":"Completed. Reward waits for wallet space.",
+             293,menuAccent,.77f);
     }else if(journalRow==1&&!worldThreadSites.coast){
-        prose("No deep water charted near this world's starting region.",244,menuInk,.75f);
-        prose("The other threads remain open.",281,menuMuted,.75f);
+        line("No suitable coast was charted near this world’s starting region.",265,menuInk,.77f);
+        line("The other stories are still available.",293,menuAccent,.77f);
     }else{
-        prose(story.hook,244,menuMuted,.73f);
-        auto objective=std::string(story.legs[step].objective);
-        if(story.legs[step].place==threads::Place::Shore&&!worldThreadSites.coast)objective=journalRow==0?"Tune the receiver at the Inland Signal Post.":objective;
-        prose(objective,275,menuInk,.79f);
-        prose(routeBearing(journalRow),306,menuAccent,.74f);
+        line(story.hook,262,menuMuted,.74f);
+        auto objective=story.legs[step].objective;
+        if(story.legs[step].place==threads::Place::Shore&&!worldThreadSites.coast&&journalRow==0)
+            objective="Tune the receiver at the Inland Signal Post.";
+        line(objective,288,menuInk,.83f);
+        line(routeBearing(journalRow),314,menuAccent,.77f);
     }
-    const auto nav=gamepadConnected?"D-pad browse / A track / Right workshop / B close":"Up-Down browse / Enter track / Right workshop / Esc close";
-    renderer.text(left,y+337*s,nav,menuMuted,.68f*s);
+    const bool pinned=worldThreads.tracking==journalRow;
+    const auto action=view.button(SurveyPage::Journal);
+    surveyButton(renderer,action,s,pinned?"Stop tracking":"Track route",pinned,
+                 action.contains(menuMouseX,menuMouseY),pinned||journalCanTrack(journalRow));
+    surveyLine(renderer,view.at(22,358,374,25),gamepadConnected?
+        "D-pad: browse / A or Cross: track / B: close":"Arrows: browse / Enter: track / Esc: close",menuInk,.65f*s);
 }
 
 bool Game::fieldKitService() const{
@@ -3414,39 +3508,55 @@ void Game::buyFieldKit(){
         default:break;
     }
 }
-void Game::drawFieldWorkshop(float s){
-    const float w=std::min(fieldWidth-22*s,610*s),h=330*s,x=(fieldWidth-w)*.5f,y=(fieldHeight-h)*.5f;
+void Game::drawFieldWorkshop(float){
+    const auto view=field_ui::panel(SurveyPage::Workshop,fieldWidth,fieldHeight);
+    const auto [x,y,w,h]=view.frame;
+    const float s=view.s;
     menuFrame(renderer,x,y,w,h,s,"Field Workshop");
     const auto credits=std::to_string(progression.balance())+" LIFEBLOOM";
     renderer.text(x+w-20*s-renderer.textWidth(credits,.77f*s),y+15*s,credits,goldInk,.77f*s);
-    renderer.text(x+20*s,y+50*s,"EXPEDITION GEAR / KEEP EVERY KIT YOU INSTALL",menuMuted,.69f*s);
+    drawSurveyTabs(view);
+    surveyLine(renderer,view.at(19,88,568,15),"EXPEDITION GEAR / INSTALLED KITS STAY ACTIVE",menuInk,.66f*s);
     for(int i=0;i<fieldkit::Count;++i){
-        const float yy=y+(77+54*i)*s;
         const auto& plan=fieldkit::Plans[i];
-        const auto installed=fieldKits.installed(fieldkit::Kit(i));
-        renderer.rect(x+17*s,yy,w-34*s,49*s,i==fieldKitRow?Color{.13f,.25f,.29f,.98f}:Color{.08f,.15f,.19f,.98f});
-        renderer.text(x+28*s,yy+3*s,plan.name,installed?mint:creamInk,.94f*s);
-        const std::string tag=installed?"INSTALLED":"18 LIFEBLOOM";
-        renderer.text(x+w-26*s-renderer.textWidth(tag,.64f*s),yy+8*s,tag,installed?mint:goldInk,.64f*s);
-        renderer.text(x+28*s,yy+27*s,plan.description,creamInk,.70f*s);
+        const auto kit=fieldkit::Kit(i);
+        const bool installed=fieldKits.installed(kit),focused=i==fieldKitRow;
+        const auto row=view.row(i,SurveyPage::Workshop);
+        renderer.rect(row.x,row.y,row.w,row.h,focused?Color{.13f,.25f,.29f,.98f}:
+            row.contains(menuMouseX,menuMouseY)?Color{.17f,.20f,.29f,.98f}:Color{.08f,.15f,.19f,.98f});
+        if(focused)renderer.rect(row.x,row.y,3*s,row.h,mint);
+        renderer.text(row.x+12*s,row.y+4*s,plan.name,installed?mint:creamInk,.91f*s);
+        const auto tag=installed?"INSTALLED":"18 LIFEBLOOM";
+        renderer.text(row.x+row.w-11*s-renderer.textWidth(tag,.69f*s),row.y+7*s,tag,installed?mint:goldInk,.69f*s);
+        surveyLine(renderer,{row.x+12*s,row.y+29*s,row.w-24*s,17*s},plan.description,creamInk,.72f*s);
     }
+    const bool installed=fieldKits.installed(fieldkit::Kit(fieldKitRow));
+    const bool eligible=!installed&&fieldKitService()&&worldThreads.paid!=0&&progression.balance()>=18;
     std::string hint=fieldKitNotice;
     if(hint.empty()){
-        if(!fieldKitService())hint="Browse anywhere. Install at Base Camp.";
-        else if(worldThreads.paid==0)hint="Complete any Field Journal story to unlock installation.";
-        else hint=gamepadConnected?"A or Cross installs the selected kit":"Enter installs the selected kit";
+        if(installed)hint="Installed and active.";
+        else if(!fieldKitService())hint="Browse anywhere. Install at Base Camp.";
+        else if(worldThreads.paid==0)hint="Complete any journal story to unlock installation.";
+        else if(progression.balance()<18)hint="Not enough Lifebloom. Nothing will be spent.";
+        else hint="One-time purchase. No need to equip.";
     }
-    renderer.text(x+24*s,y+257*s,hint,menuAccent,.78f*s);
-    renderer.line(x+22*s,y+286*s,w-44*s,1,rule);
-    renderer.text(x+24*s,y+299*s,gamepadConnected?"D-pad left: Journal / B or Circle: close":"Left: Journal / Esc: close",menuMuted,.70f*s);
+    surveyLine(renderer,view.at(22,287,562,24),hint,menuAccent,.75f*s);
+    const auto action=view.button(SurveyPage::Workshop);
+    surveyButton(renderer,action,s,installed?"Installed":"Install for 18",false,
+                 action.contains(menuMouseX,menuMouseY),eligible);
+    surveyLine(renderer,view.at(22,330,375,24),gamepadConnected?
+        "D-pad: browse / A or Cross: install / B: close":"Arrows: browse / Enter: install / Esc: close",menuInk,.64f*s);
 }
 
 void Game::drawMap(float s){
     if(surveyReady && surveyPage==SurveyPage::Journal){drawJournal(s);return;}
     if(surveyReady && surveyPage==SurveyPage::Workshop){drawFieldWorkshop(s);return;}
-    const float w=390*s,h=(scoutSub.position?462.f:434.f)*s,ax=(fieldWidth-w)*0.5f,ay=(fieldHeight-h)*0.5f;
+    const auto view=field_ui::panel(SurveyPage::Map,fieldWidth,fieldHeight,bool(scoutSub.position),surveyReady);
+    const auto [ax,ay,w,h]=view.frame;
+    s=view.s;
     menuFrame(renderer,ax,ay,w,h,s,"Survey Map");
-    const float x=ax+18*s,y=ay+48*s,side=w-36*s;
+    if(surveyReady)drawSurveyTabs(view);
+    const float x=ax+18*s,y=ay+(surveyReady?91.f:51.f)*s,side=w-36*s;
     const auto at=parent(floorCell(feet),32);
     int maxTile=std::max(std::abs(at.x),std::abs(at.z));
     if(scoutSub.position){
@@ -3508,7 +3618,8 @@ void Game::drawMap(float s){
             meters(std::hypot(delta.x,delta.z))+"  "+bearing(std::atan2(delta.x,-delta.z));
         renderer.text(ax+17*s,ay+h-47*s,marker,scoutInk,.78f*s);
     }
-    renderer.text(ax+17*s,ay+h-22*s,surveyReady?(gamepadConnected?"D-pad Left / Right: Journal":"Left / Right: Field Journal    Esc: close"):"Camp / Quarry / Gates / You    Esc close",menuMuted,0.75f*s);
+    const auto legend=surveyReady?"WHITE: YOU / GOLD: ROUTE / MINT: GATE":"Camp / Quarry / Gates / You / Esc closes";
+    surveyLine(renderer,{ax+18*s,ay+h-24*s,w-36*s,16*s},legend,menuInk,.67f*s);
 }
 void Game::drawHud(){
     const float width=fieldWidth,height=fieldHeight;
@@ -3852,6 +3963,7 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
     const auto hit=[&](float x,float y,float w,float h){
         return mouseX>=x && mouseX<x+w && mouseY>=y && mouseY<y+h;
     };
+    if(map && !settingsPage){surveyClick(mouseX,mouseY,width,height);return;}
     if(northTerminal){
         const float w=620*s,h=545*s,x=(width-w)/2,y=(height-h)/2;
         if(hit(x+18*s,y+61*s,w-36*s,420*s)){
@@ -3997,6 +4109,13 @@ void Game::menuScroll(int steps){
             key(steps>0?platform::Up:platform::Down);
     }else if(materials){
         picker=std::clamp(picker-steps*2,0,int(buildPalette.size())-1);
+    }else if(map && surveyReady){
+        const int delta=std::clamp(steps,-8,8);
+        if(surveyPage==SurveyPage::Journal)journalRow=std::clamp(journalRow-delta,0,threads::Count-1);
+        else if(surveyPage==SurveyPage::Workshop){
+            fieldKitRow=std::clamp(fieldKitRow-delta,0,fieldkit::Count-1);
+            fieldKitNotice.clear();
+        }
     }else if(northTerminal){
         northShopRow=std::clamp(northShopRow-steps,0,9);
     }
@@ -5153,6 +5272,47 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     };
     require(wantsCapture(),"default field is free to move");
     travel(threads::Place::Camp);
+    constexpr int layoutWidth=1280,layoutHeight=720;
+    const auto click=[&](menuui::Rect box){
+        settingsClick(box.x+box.w*.5f,box.y+box.h*.5f,layoutWidth,layoutHeight);
+    };
+    key(M);key(Left);
+    require(map&&surveyPage==SurveyPage::Map,"left at first tab stays on the Map");
+    const auto mapLayout=field_ui::panel(SurveyPage::Map,layoutWidth,layoutHeight);
+    click(mapLayout.tab(1));
+    require(map&&surveyPage==SurveyPage::Journal,"mouse selects the Journal tab");
+    const auto journalLayout=field_ui::panel(SurveyPage::Journal,layoutWidth,layoutHeight);
+    click(journalLayout.row(1,SurveyPage::Journal));
+    require(journalRow==1&&worldThreads.tracking==-1,"clicking a story only selects it");
+    menuScroll(-1);
+    require(journalRow==2&&worldThreads.tracking==-1,"journal scroll moves focus without tracking");
+    click(journalLayout.button(SurveyPage::Journal));
+    require(wantsCapture()&&worldThreads.tracking==2,"mouse track action resumes exploration");
+    key(M);click(mapLayout.tab(1));click(journalLayout.button(SurveyPage::Journal));
+    require(map&&worldThreads.tracking==-1,"mouse untrack leaves journal open");
+    click(journalLayout.tab(2));
+    const auto workshopLayout=field_ui::panel(SurveyPage::Workshop,layoutWidth,layoutHeight);
+    click(workshopLayout.row(0,SurveyPage::Workshop));
+    click(workshopLayout.row(0,SurveyPage::Workshop));
+    require(map&&surveyPage==SurveyPage::Workshop&&progression.balance()==0&&fieldKitNotice.empty(),
+        "selecting a kit does not purchase it, even on a repeated click");
+    click(workshopLayout.close());
+    require(wantsCapture(),"mouse can close the workshop without spending");
+    journalRow=0;
+    const Vec moored{8,23,-40};
+    scoutSub.position=moored;scoutSub.piloting=true;scoutSub.velocity={1,-2,3};
+    flying=crouched=aiming=portalZoom=true;
+    precision=2;zoom=goalZoom=2.;smoothInput={1,0,0};wheelCarry=.8;
+    vertical.velocity=-20;swimming.active=true;
+    key(Escape);key(R);
+    require(wantsCapture()&&grounded&&!flying&&!crouched&&!aiming&&!portalZoom&&precision==0&&
+        length(smoothInput)<1e-9&&wheelCarry==0&&vertical.velocity==0&&!swimming.active,
+        "return to camp lands on dry ground and clears flight, scaling and movement momentum");
+    require(scoutSub.position==moored&&!scoutSub.piloting&&length(scoutSub.velocity)==0,
+        "return to camp never moves the scout or leaves helm input active");
+    scoutSub.position.reset();
+    require(bearing(-4*Pi-Pi/2)=="W 270"&&bearing(18*Pi)=="N 0",
+        "multi-revolution heading labels stay normalized");
     key(M);key(Right);key(Right);key(Enter);
     require(surveyPage==SurveyPage::Workshop&&!fieldKits.installed(fieldkit::Kit::Trail)&&progression.balance()==0,
         "workshop opens but cannot spend before a story");
@@ -5196,9 +5356,14 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         "remote workshop preview must not spend");
     key(M);
     travel(threads::Place::Camp);
-    key(M);key(Right);key(Right);key(Down);key(Enter);key(Enter);
+    key(M);key(Right);key(Right);
+    click(workshopLayout.row(1,SurveyPage::Workshop));
+    click(workshopLayout.row(1,SurveyPage::Workshop));
+    require(progression.balance()==18&&!fieldKits.installed(fieldkit::Kit::Fin),
+        "focused kit and repeated row click cannot spend earned credits");
+    click(workshopLayout.button(SurveyPage::Workshop));key(Enter);
     require(fieldKits.installed(fieldkit::Kit::Fin)&&!fieldKits.installed(fieldkit::Kit::Trail)&&progression.balance()==0,
-        "side quest can buy a chosen kit before the main quest, without double spending");
+        "mouse action buys selected side-quest kit; Enter cannot spend twice");
     key(M);
     travel(threads::Place::Sounding,0,true);
     require(worldThreads.stage[1]==0,"swimming over the wreck does not recover the recorder");

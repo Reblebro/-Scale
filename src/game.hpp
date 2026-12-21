@@ -1,4 +1,5 @@
 #pragma once
+#include "field-panel.hpp"
 #include "resonance.hpp"
 #include "daylight.hpp"
 #include "player-identity.hpp"
@@ -466,7 +467,7 @@ class Game {
     threads::Progress worldThreads;
     threads::Sites worldThreadSites;
     fieldkit::Locker fieldKits;
-    enum class SurveyPage { Map, Journal, Workshop };
+    using SurveyPage=field_ui::Page;
     SurveyPage surveyPage=SurveyPage::Map;
     int fieldKitRow{};
     std::string fieldKitNotice;
@@ -505,7 +506,13 @@ class Game {
     void updateWorldThreads(double dt);
     std::string routeBearing(int id) const;
     std::string waypointName(threads::Place site) const;
+    void returnToCamp();
     void openSurvey();
+    void setSurveyPage(SurveyPage page);
+    bool journalCanTrack(int row) const;
+    void toggleJournalTrack();
+    void drawSurveyTabs(const field_ui::Panel& view);
+    void surveyClick(float x,float y,int width,int height);
 
     void updateLesson();
     void terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly);
