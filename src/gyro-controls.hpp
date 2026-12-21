@@ -29,10 +29,23 @@ public:
         if(!finiteGyro(rates)){reset();return false;}
         double dt=0;
         if(anchored){
-            if(us && previousUs && us>=previousUs)
-                dt=double(us-previousUs)*1e-6;
-            else if(!us || !previousUs)
-                dt=double(std::uint32_t(ms-previousMs))*.001;
+            if(us && previousUs){
+                if(us==previousUs)return true;
+                if(us<previousUs){
+                    // A slightly late hardware packet must not move the
+                    // integration anchor backwards and count motion twice.
+                    if(previousUs-us<=150000u)return true;
+                    // A large hardware clock reset starts a new batch. Do
+                    // not steer using samples from before the discontinuity.
+                    beginFrame();
+                }else dt=double(us-previousUs)*1e-6;
+            }else{
+                const auto elapsed=std::uint32_t(ms-previousMs);
+                // Serial arithmetic accepts wrap and rejects old events,
+                // instead of treating their negative delta as a long gap.
+                if(elapsed==0 || elapsed>=0x80000000u)return true;
+                dt=double(elapsed)*.001;
+            }
         }
         previousUs=us;previousMs=ms;anchored=true;
         if(dt>.15){beginFrame();return true;}
