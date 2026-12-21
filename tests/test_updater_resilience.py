@@ -169,6 +169,48 @@ class RetryAndRollbackTests(unittest.TestCase):
         self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
         self.assertEqual((self.root/'.scale-updates/status.txt').read_text().strip(), 'activated v0.7.21')
 
+    def test_invalid_pending_bytes_do_not_escape_offline_activation(self):
+        folder = self.root / '.scale-updates'
+        folder.mkdir(exist_ok=True)
+        (folder / 'pending.txt').write_bytes(b'v0.7.\xff\n')
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activation-failed')
+        self.assertFalse((folder / 'pending.txt').exists())
+        self.assertFalse((folder / 'blocked.txt').exists())
+        self.assertEqual(u.installed(self.root, 'linux')[0], self.root)
+
+    def test_activated_pointer_survives_directory_flush_error_without_quarantine(self):
+        self.stage()
+        folder = self.root / '.scale-updates'
+        write = u._atomic_state_text
+
+        def write_then_fail(path, data):
+            write(path, data)
+            if path.name == 'current.txt':
+                raise OSError('simulated directory flush failure after atomic rename')
+
+        with patch.object(u, '_atomic_state_text', side_effect=write_then_fail):
+            self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 21))
+        self.assertFalse((folder / 'blocked.txt').exists())
+        self.assertEqual((folder / 'startup-check.txt').read_text().strip(), 'v0.7.21')
+        self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.21'), 'rolled-back v0.7.21')
+
+    def test_post_commit_cleanup_error_does_not_quarantine_active_update(self):
+        self.stage()
+        folder = self.root / '.scale-updates'
+        unlink = Path.unlink
+
+        def reject_pending_cleanup(path, *args, **kwargs):
+            if path == folder / 'pending.txt':
+                raise PermissionError('simulated pending cleanup failure')
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, 'unlink', reject_pending_cleanup):
+            self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 21))
+        self.assertFalse((folder / 'blocked.txt').exists())
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'already-current')
+
     def test_rollback_after_failed_launch_preserves_base(self):
         self.stage()
         self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')

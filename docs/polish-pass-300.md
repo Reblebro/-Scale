@@ -1,4 +1,4 @@
-# !Scale polish pass: 107/300 distinct fixes
+# !Scale polish pass: 109/300 distinct fixes
 
 This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-Scale/blob/a879cd6cb8fb9d940b7dbf2d408b2696c069abc9/docs/polish-pass.md). The count is a mix of player-facing bugs and measurable engineering improvements. It does not count tests, documentation, instrumentation, or different reproductions of the same problem. These changes are for review, not a release.
 
@@ -135,6 +135,11 @@ This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-
 105. Save loading inspects the source before opening it, rejecting unsupported file types and bounding header reads rather than trying to read an unsuitable source.
 106. A valid modern campaign with Windows line endings no longer creates an unnecessary legacy backup when opened on Linux.
 107. Legacy campaigns cannot migrate and overwrite the original if a complete, verified backup cannot be placed; interrupted staging does not prevent a fresh backup attempt.
+
+## Fifth tranche: Linux update activation recovery
+
+108. A damaged pending-update marker no longer aborts offline activation or repeatedly poisons startup; the bad marker is cleared without quarantining a release.
+109. Once Linux has switched the active install pointer, cleanup or directory sync errors no longer misreport activation as failed or quarantine the active version. The exact startup rollback receipt is preserved.
 
 ## Native benchmark
 

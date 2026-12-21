@@ -7,6 +7,7 @@ The stable launcher starts the newest completely validated, versioned install.
 from __future__ import annotations
 
 import argparse
+from contextlib import suppress
 import hashlib
 import hmac
 import errno
@@ -918,15 +919,26 @@ def activate_pending(root: Path, platform: str, *, validator=basic_validate) -> 
         # Direct CLI activation must check that no active game owns the lock.
         if os.getenv("SCALE_UPDATER_LAUNCH_GUARD") != "1" and game_session_active(root):
             return "game-running"
-        tag = pending.read_text(encoding="ascii").strip()
+        if not pending.is_file() or pending.is_symlink():
+            return "no-pending"
+        checked_tag = None
+        pointer = folder / "current.txt"
+        receipt = folder / "startup-check.txt"
         try:
+            with pending.open("r", encoding="ascii") as marker:
+                raw_tag = marker.read(65)
+            if len(raw_tag) > 64:
+                raise UpdateError("Pending version marker is too long")
+            tag = raw_tag.strip()
             target = version(tag)
             if version_name(target) != tag:
                 raise UpdateError("Noncanonical pending version")
             active, current = installed(root, platform)
             if target <= current:
-                pending.unlink(missing_ok=True)
+                with suppress(OSError):
+                    pending.unlink(missing_ok=True)
                 return "already-current"
+            checked_tag = tag
             candidate = folder / "versions" / tag
             manifest_path = candidate / "scale-update.json"
             if not candidate.is_dir() or candidate.is_symlink() or not manifest_path.is_file() or manifest_path.is_symlink():
@@ -954,25 +966,38 @@ def activate_pending(root: Path, platform: str, *, validator=basic_validate) -> 
             _atomic_state_text(folder / "previous.txt", previous + "\n")
             # Write recovery state BEFORE changing the active pointer. A power
             # failure cannot leave a newly selected version without a receipt.
-            _atomic_state_text(folder / "startup-check.txt", tag + "\n")
-            _atomic_state_text(folder / "current.txt", tag + "\n")
-            pending.unlink(missing_ok=True)
-            update_status(root, f"activated {tag}")
-            log(root, f"Activated {tag} at natural launch")
-            return f"activated {tag}"
-        except Exception as e:
-            log(root, "Activation failed; using last working game: " + str(e))
-            # Keep good/old game active. A later stable release can still update.
+            _atomic_state_text(receipt, tag + "\n")
             try:
-                blocked = folder / "blocked.txt"
-                bad_tag = pending.read_text(encoding="ascii").strip()
-                if VERSION_PATTERN.fullmatch(bad_tag):
-                    blocked.write_text(bad_tag + "\n", encoding="ascii")
-                pending.unlink(missing_ok=True)
+                _atomic_state_text(pointer, tag + "\n")
             except OSError:
-                pass
+                # A directory flush can fail after rename. Recognize the
+                # completed switch only if both exact markers are visible.
+                if (pointer.is_symlink() or not pointer.is_file() or
+                        pointer.read_bytes() != (tag + "\n").encode("ascii") or
+                        receipt.read_bytes() != (tag + "\n").encode("ascii")):
+                    raise
+                with suppress(OSError):
+                    log(root, f"Activated {tag}; filesystem did not confirm pointer durability")
+        except Exception as e:
+            with suppress(OSError):
+                log(root, "Activation failed; using last working game: " + str(e))
+            # Malformed markers cannot quarantine a version. Clean the
+            # marker independently even if saving quarantine state fails.
+            if checked_tag is not None:
+                with suppress(OSError):
+                    (folder / "blocked.txt").write_text(checked_tag + "\n", encoding="ascii")
+            with suppress(OSError):
+                pending.unlink(missing_ok=True)
             update_status(root, "activation-failed")
             return "activation-failed"
+        # current.txt is the commit point. A cleanup or log failure cannot
+        # unselect a valid executable or quarantine the now-active version.
+        with suppress(OSError):
+            pending.unlink(missing_ok=True)
+        update_status(root, f"activated {tag}")
+        with suppress(OSError):
+            log(root, f"Activated {tag} at natural launch")
+        return f"activated {tag}"
     finally:
         lock_file.close()
 
