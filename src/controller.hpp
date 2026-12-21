@@ -337,6 +337,12 @@ public:
         captureActive=captureNeutral=allowTaps=false;
         sawTouchEvent=sawButtonRelease=releaseEventAwaitingPolledState=false;
     }
+    bool mappingChanged(std::int32_t which){
+        if(!ownsEvent(which))return false;
+        suspendInput();
+        discoverGyro();
+        return true;
+    }
     const gamepad::GyroStream& gyroTrace() const{return gyroStream;}
     void touchEvent(const SDL_ControllerTouchpadEvent& event){
         if(!ownsEvent(event.which) || event.touchpad!=0 ||

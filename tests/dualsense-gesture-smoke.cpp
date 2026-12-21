@@ -504,6 +504,22 @@ int main(){
     assert(pad.commandWheelReleased()&&pad.commandWheelDirection()==-1);
     assert(!pad.commandWheelHeld()&&!pad.pressed(Controller::Jump));
     empty();
+    // Hot-remapping an attached controller (e.g. Steam Input) can change
+    // what a held physical button reports. Treat the first report as a baseline.
+    const auto epochBeforeRemap=pad.connectionRevision();
+    buttons[0]=1;assert(pad.mappingChanged(42));frame();
+    assert(!pad.pressed(Controller::Jump) && !pad.gameplayHeld(Controller::Jump));
+    assert(pad.connectionRevision()==epochBeforeRemap);
+    buttons[0]=0;frame();buttons[0]=1;frame();
+    assert(pad.pressed(Controller::Jump) && pad.gameplayHeld(Controller::Jump));
+    buttons[0]=0;frame();
+    pad.beginFrame();tap(42,0);
+    assert(!pad.mappingChanged(99)); // a spare device's remap cannot discard input
+    frame();assert(pad.gameplayTapped(Controller::Jump));
+    openAtCenter();one(.18f,.5f);
+    pad.beginFrame();assert(pad.mappingChanged(42));frame();
+    assert(pad.commandWheelReleased() && pad.commandWheelDirection()==-1);
+    empty();
     // Existing fast swipes remain one-shot and never open the wheel.
     fingers[0]={true,.5f,.8f};
     pad.beginFrame();

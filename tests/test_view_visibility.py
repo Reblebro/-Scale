@@ -22,7 +22,8 @@ class VisibilityAndEyeContract(unittest.TestCase):
         source = (ROOT/'src/game-expedition.cpp').read_text()
         self.assertIn('if(!cut && width_>0 && height_>0 && mesh.localSphere.valid', renderer)
         self.assertIn('viewvisibility::visible', renderer)
-        self.assertIn('localSphere=viewvisibility::enclose(data.points)', renderer)
+        self.assertEqual(renderer.count('localSphere=meshBounds(data.points)'), 2)
+        self.assertIn('return viewvisibility::enclose(points);', renderer)
         start = source.index('void Game::drawWitness(const View& view)')
         end = source.index('double Game::witnessHit(', start)
         witness = source[start:end]

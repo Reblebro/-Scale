@@ -386,7 +386,7 @@ class Game {
     std::string keyName(int action) const {return bindings->name(action);}
     std::string keyHint(int action) const {return " ["+keyName(action)+"]";}
     std::string status,worldTitle;
-    bool pickWorld{};
+    bool pickWorld{},saveRecovery{};
     double statusTime{};
     std::optional<Hit> target;
     Mesh slopeSelection,shovelOutline,buildPreviewValid,buildPreviewBlocked;

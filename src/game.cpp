@@ -3856,10 +3856,12 @@ void Game::drawHud(){
                 "    A / ENTER Select  |  TAB / B Back",menuMuted,.70f*s);
         }
     }
-    if(statusTime>0 && !crafting && !materials && !machineConsole){
-        const float tw=renderer.textWidth(status,0.86f*s),y=strip-38*s;
+    if((statusTime>0 || saveRecovery) && !crafting && !materials && !machineConsole){
+        const std::string_view notice=statusTime>0?std::string_view(status):
+            std::string_view("READ-ONLY  |  Progress will not save");
+        const float tw=renderer.textWidth(notice,0.86f*s),y=strip-38*s;
         renderer.rect(cx-tw/2-12*s,y,tw+24*s,30*s,dark);
-        renderer.text(cx-tw/2,y,status,amber,0.86f*s);
+        renderer.text(cx-tw/2,y,notice,amber,0.86f*s);
     }
     if(debug){
         const std::string info=(frameSeconds>0?number(1/frameSeconds,0)+" FPS   ":"")+
@@ -4635,25 +4637,27 @@ void Game::load(){
     fieldKits={};
     echoShoal.reset();fishMeshRevision=0;coastalFish.clear();
     if(saveFile.empty())return;
+    saveRecovery=false;
+    const auto keepDamaged=[&](const char* reason){
+        if(!saveRecovery)message(reason);
+        saveRecovery=true;readOnly();
+    };
     std::ifstream in(saveFile);
     if(!in){
         std::error_code inspectError;
         if(std::filesystem::exists(saveFile,inspectError)||inspectError){
-            message("Save is unreadable. Original kept intact.");
-            readOnly();
+            keepDamaged("Save is unreadable. Original kept intact.");
         }
         return;
     }
     if(!campaign_save::regularWithinLimit(saveFile)){
-        message("Save exceeds the supported size or could not be inspected. Original kept intact.");
-        readOnly();
+        keepDamaged("Save exceeds the supported size or could not be inspected. Original kept intact.");
         return;
     }
     in.imbue(std::locale::classic());
     std::string line;
     if(!std::getline(in,line) || !campaign_save::acceptedHeader(line)){
-        message("Save format is unrecognized. Original kept intact.");
-        readOnly();
+        keepDamaged("Save format is unrecognized. Original kept intact.");
         return;
     }
     progression={}; // historical saves have no Lifebloom economy record
@@ -4662,7 +4666,6 @@ void Game::load(){
     bool modeSeen=false,lessonSeen=false,realmSeen=false;
     std::bitset<ItemLimit> savedStacks;
     std::bitset<micro::Count> savedRopes;
-    const auto keepDamaged=[&](const char* reason){message(reason);readOnly();};
     while(std::getline(in,line)) {
         std::istringstream entry(line);
         entry.imbue(std::locale::classic());
@@ -4673,20 +4676,17 @@ void Game::load(){
         }
         if(key=="lifebloom_progress"){
             if(progressionSeen || !progression.read(entry)){
-                message("Progression record is invalid or newer. Original save kept intact.");
-                readOnly();
+                keepDamaged("Progression record is invalid or newer. Original save kept intact.");
             }
             progressionSeen=true;
         }else if(key=="world_threads"){
             if(threadsSeen || !threads::read(entry,worldThreads)){
-                message("Quest record is invalid or newer. Original save kept intact.");
-                readOnly();
+                keepDamaged("Quest record is invalid or newer. Original save kept intact.");
             }
             threadsSeen=true;
         }else if(key=="field_kits"){
             if(kitsSeen||!fieldKits.read(entry)){
-                message("Field kit record is invalid or newer. Original save kept intact.");
-                readOnly();
+                keepDamaged("Field kit record is invalid or newer. Original save kept intact.");
             }
             kitsSeen=true;
         }else if(key=="mode"){
@@ -4714,14 +4714,12 @@ void Game::load(){
                 zoom=goalZoom=std::clamp(z,0.0,mobility::SurfaceZoom);
                 precision=mobility::surfaceDetail(zoom);
             }else{
-                message("World position could not be restored. Original save kept intact.");
-                readOnly();
+                keepDamaged("World position could not be restored. Original save kept intact.");
             }
             positionSeen=true;
         }else if(key=="scout1"){
             if(scoutSeen||!campaign_sub::read(entry,scoutSub)){
-                message("Scout record is invalid. Original save kept intact.");
-                readOnly();
+                keepDamaged("Scout record is invalid. Original save kept intact.");
             }
             scoutSeen=true;
         }else if(key=="seed"){
@@ -4731,8 +4729,8 @@ void Game::load(){
                 std::istringstream number(spelling);
                 number.imbue(std::locale::classic());
                 if(number>>value&&campaign_save::atEnd(number))world.setSeed(value);
-                else{message("World seed is invalid. Original save kept intact.");readOnly();}
-            }else{message("World seed is invalid. Original save kept intact.");readOnly();}
+                else{keepDamaged("World seed is invalid. Original save kept intact.");}
+            }else{keepDamaged("World seed is invalid. Original save kept intact.");}
             seedSeen=true;
         }else if(key=="rigmode"){
             entry>>legacyRig;
@@ -4761,8 +4759,7 @@ void Game::load(){
             }
         }else if(key=="wardrobe1"){
             if(wardrobeSeen || !wardrobe.read(entry)){
-                message("Invalid or newer wardrobe record. Original save kept intact.");
-                readOnly();
+                keepDamaged("Invalid or newer wardrobe record. Original save kept intact.");
             }
             wardrobeSeen=true;
         }else if(key=="rifleloaded"){
@@ -4930,8 +4927,7 @@ void Game::load(){
                 edit.architectural=edit.architectural || key=="arch";
                 world.restoreEdit(edit);
             }else{
-                message("Terrain edit record is invalid. Original save kept intact.");
-                readOnly();
+                keepDamaged("Terrain edit record is invalid. Original save kept intact.");
             }
         }else if(key=="dev"){
             Cell c,n;int id,closed;
@@ -4977,8 +4973,7 @@ void Game::load(){
     rifleLoaded=std::min({rifleLoaded,magazineCapacity(),int(bag[PulseRounds]/FullBlock)});
     rifleReloadRemaining=0;
     if(!complete){
-        message("Recovered part of an incomplete save. Original kept intact.");
-        readOnly();
+        keepDamaged("Recovered part of an incomplete save. Original kept intact.");
     }
 }
 void Game::capture(std::filesystem::path p){renderer.screenshot(p);}
@@ -5659,6 +5654,7 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
             "Windows newlines and above-cap stored inventory survive loading");
         portable.readOnly();
     }
+    bool recoveryCaptured=false;
     for(const auto damaged:{
             "FRONTIER 7\nmode 1\nscout1 invalid\nend\n",
             "FRONTIER 7\nmode 1\npos broken\nend\n",
@@ -5675,7 +5671,17 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
             "FRONTIER 7\nmode 1\nbag 2 16777216\nbag 2 0\nend\n"}){
         {std::ofstream fixture(sample);fixture<<damaged;}
         {Game recovered(renderer,data,sample,true,true);
-         require(recovered.saveFile.empty(),"damaged save opened read-only");}
+         require(recovered.saveFile.empty()&&recovered.saveRecovery,"damaged save opened in visible recovery");
+         recovered.statusTime=0;
+         require(recovered.saveRecovery,"recovery warning does not expire with the ordinary toast");
+         if(!recoveryCaptured){
+             recovered.enableWorldPicker("Recovered world");
+             recovered.paused=true;
+             recovered.draw(640,360);
+             auto notice=output;notice+=".recovery.ppm";recovered.capture(notice);
+             recoveryCaptured=true;
+         }}
+
         std::ifstream file(sample);
         require(std::string(std::istreambuf_iterator<char>(file),{})==damaged,
             "damaged world is preserved byte-for-byte after shutdown");

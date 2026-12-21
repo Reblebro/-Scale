@@ -129,12 +129,18 @@ WorldEntry inspectEntry(const fs::path& save,const fs::path& meta,std::string na
     auto backup=save;backup+=".pre-0.6.0";
     WorldEntry entry{save,std::move(name),saved,saved?playedDate(save):std::string{},
                      fileStamp(save),meta.empty()?std::nullopt:fileStamp(meta),
-                     fileStamp(seed),fileStamp(pending),fileStamp(backup)};
+                     fileStamp(seed),fileStamp(pending),fileStamp(backup),
+                     meta.empty()?std::nullopt:fileStamp(save.parent_path()/"name.part")};
     if(!entry.saved||entry.emptySave()){
         // Never turn the sole copy of retained progress into a new campaign.
         if(entry.pendingStamp&&entry.pendingStamp->size!=0)entry.launchIssue=WorldLaunchIssue::Pending;
         else if(entry.backupStamp&&entry.backupStamp->size!=0)entry.launchIssue=WorldLaunchIssue::Backup;
         else if(entry.emptySave())entry.launchIssue=WorldLaunchIssue::Empty;
+        // Published name.txt is the commit point for a new numbered world.
+        // An interrupted registration must be visible, not waste a slot or
+        // silently start a campaign with uncommitted metadata.
+        else if(!meta.empty()&&!entry.nameStamp&&(entry.registrationStamp||entry.seedStamp))
+            entry.launchIssue=WorldLaunchIssue::Registration;
         else if(!explicitSeedValid(seed))entry.launchIssue=WorldLaunchIssue::Seed;
     }
     return entry;
@@ -145,6 +151,7 @@ std::string_view launchNotice(WorldLaunchIssue issue){
         case WorldLaunchIssue::Pending:return "An unfinished save is retained. No new campaign was started.";
         case WorldLaunchIssue::Backup:return "The main save is missing or empty. Its backup was left intact.";
         case WorldLaunchIssue::Seed:return "The saved seed is unreadable or invalid. No world was started.";
+        case WorldLaunchIssue::Registration:return "World creation was interrupted. Its files were kept. Clear the slot only if you no longer need it.";
         case WorldLaunchIssue::None:return {};
     }
     return {};
@@ -155,6 +162,7 @@ std::string_view launchBadge(WorldLaunchIssue issue){
         case WorldLaunchIssue::Pending:return "UNFINISHED SAVE RETAINED";
         case WorldLaunchIssue::Backup:return "OLDER BACKUP RETAINED";
         case WorldLaunchIssue::Seed:return "UNREADABLE SEED";
+        case WorldLaunchIssue::Registration:return "INTERRUPTED CREATION";
         case WorldLaunchIssue::None:return {};
     }
     return {};
@@ -351,7 +359,9 @@ std::vector<WorldEntry> WorldLibrary::list() const {
         const bool named=fs::is_regular_file(fs::symlink_status(meta,access));
         auto entry=inspectEntry(save,meta,named?readName(meta,index):"World "+std::to_string(index),saved);
         if(!saved&&!named&&entry.launchIssue!=WorldLaunchIssue::Pending&&
-           entry.launchIssue!=WorldLaunchIssue::Backup)continue;
+           entry.launchIssue!=WorldLaunchIssue::Backup&&entry.launchIssue!=WorldLaunchIssue::Registration)continue;
+        if(entry.launchIssue==WorldLaunchIssue::Registration&&entry.registrationStamp)
+            entry.name=readName(item.path()/"name.part",index);
         found.push_back({index,std::move(entry)});
     }
     std::sort(found.begin(),found.end(),[](const auto& a,const auto& b){return a.first<b.first;});
@@ -1572,6 +1582,36 @@ void worldPickerPlayTests(Renderer& renderer,const fs::path& preview){
     guarded.reset();
     SaveLock released(afterHandoff.save);
     std::cout<<"PASS picker hands off the verified selection with exclusive save ownership.\n";
+    const auto interruptedBase=cleanup.folder/"interrupted"/"world.save";
+    const auto interrupted=interruptedBase.parent_path()/"worlds"/"1";
+    const auto seedOnly=interrupted.parent_path()/"2";
+    fs::create_directories(interrupted);fs::create_directories(seedOnly);
+    std::ofstream(interrupted/"name.part")<<"Interrupted expedition\n";
+    std::ofstream(interrupted/"seed.txt")<<"5231\n";
+    std::ofstream(seedOnly/"seed.txt")<<"601\n";
+    WorldLibrary interruptedLibrary(interruptedBase);
+    const auto unfinished=interruptedLibrary.list();
+    if(unfinished.size()!=2||unfinished[0].name!="Interrupted expedition"||
+       unfinished[0].launchIssue!=WorldLaunchIssue::Registration||
+       unfinished[1].launchIssue!=WorldLaunchIssue::Registration)
+        throw std::runtime_error("Interrupted world creation still consumes a hidden slot");
+    WorldPicker incompletePicker(renderer,interruptedBase,unfinished[0].save);
+    incompletePicker.key(platform::Enter);
+    if(incompletePicker.selection()||!fs::exists(interrupted/"name.part")||
+       !fs::exists(interrupted/"seed.txt")||fs::exists(unfinished[0].save))
+        throw std::runtime_error("Picker changed or launched an uncommitted registration");
+    incompletePicker.key(ForwardDelete);
+    incompletePicker.key(platform::Escape);
+    if(interruptedLibrary.list().size()!=2)
+        throw std::runtime_error("Canceling the cleanup removed an interrupted registration");
+    incompletePicker.key(ForwardDelete);
+    incompletePicker.key(platform::Enter);
+    const auto restoredCapacity=interruptedLibrary.create("Reclaimed world","481");
+    if(restoredCapacity.save!=unfinished[0].save||!fs::exists(seedOnly/"seed.txt")||
+       fs::exists(interrupted/"name.part"))
+        throw std::runtime_error("Explicit cleanup did not reclaim only its selected slot");
+    std::cout<<"PASS interrupted registrations remain visible and are never started as worlds.\n";
+
 
 
 

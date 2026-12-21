@@ -12,20 +12,21 @@ struct WorldFileStamp {
     std::filesystem::file_time_type modified{};
     bool operator==(const WorldFileStamp&) const=default;
 };
-enum class WorldLaunchIssue { None,Empty,Pending,Backup,Seed };
+enum class WorldLaunchIssue { None,Empty,Pending,Backup,Seed,Registration };
 struct WorldEntry {
     std::filesystem::path save;
     std::string name;
     bool saved{};
     std::string played;
-    std::optional<WorldFileStamp> dataStamp{},nameStamp{},seedStamp{},pendingStamp{},backupStamp{};
+    std::optional<WorldFileStamp> dataStamp{},nameStamp{},seedStamp{},pendingStamp{},backupStamp{},registrationStamp{};
     WorldLaunchIssue launchIssue{WorldLaunchIssue::None};
     bool canLaunch() const{return launchIssue==WorldLaunchIssue::None;}
     bool emptySave() const{return saved&&dataStamp&&dataStamp->size==0;}
     bool sameRevision(const WorldEntry& other) const{
         return save==other.save&&name==other.name&&saved==other.saved&&
             dataStamp==other.dataStamp&&nameStamp==other.nameStamp&&seedStamp==other.seedStamp&&
-            pendingStamp==other.pendingStamp&&backupStamp==other.backupStamp&&launchIssue==other.launchIssue;
+            pendingStamp==other.pendingStamp&&backupStamp==other.backupStamp&&
+            registrationStamp==other.registrationStamp&&launchIssue==other.launchIssue;
     }
 };
 

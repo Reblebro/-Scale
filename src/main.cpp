@@ -750,8 +750,16 @@ int main(int argc,char* argv[]) {
                     }
                     if(game)game->readOnly(); // Already committed; don't write twice on shutdown.
                     running=false;break;
-                case ControllerAdded:case ControllerRemoved:case ControllerRemapped:
+                case ControllerAdded:case ControllerRemoved:
                     controller.reconnect();break;
+                case ControllerRemapped:
+                    if(controller.mappingChanged(event.cdevice.which)){
+                        viewHeldSeconds=0;viewWasDown=viewArmed=false;
+                        if(game&&viewOpenedWheel)game->cancelCommandWheel();
+                        viewOpenedWheel=false;
+                        menuNavigation.reset();gyroMotion.reset();gyroContext=0;
+                    }
+                    break;
                 case ControllerTouchpadDown:case ControllerTouchpadMotion:case ControllerTouchpadUp:
                     controller.touchEvent(event.ctouchpad);break;
                 case ControllerSensorUpdate:controller.sensorEvent(event.csensor);break;

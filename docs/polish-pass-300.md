@@ -1,4 +1,4 @@
-# !Scale polish pass: 100/300 distinct fixes
+# !Scale polish pass: 104/300 distinct fixes
 
 This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-Scale/blob/a879cd6cb8fb9d940b7dbf2d408b2696c069abc9/docs/polish-pass.md). The count is a mix of player-facing bugs and measurable engineering improvements. It does not count tests, documentation, instrumentation, or different reproductions of the same problem. These changes are for review, not a release.
 
@@ -122,6 +122,13 @@ This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-
 98. A scout can't skip a sampled dry gap between two otherwise navigable pools.
 99. A resumed partially cleared wave can't pay out by deleting survivors that no longer fit on the edited terrain.
 100. Flooded tiles aren't picked as solid anchors for expedition waves.
+
+## Third tranche: clearer recovery, hot remaps and renderer overhead
+
+101. Players in a protected read-only recovery session still see that progress won't save after the ordinary startup toast expires.
+102. Steam Input changing an active controller's mapping cannot replay a held physical button as a new gameplay press.
+103. An interrupted world registration is visible and reclaimable with explicit confirmation instead of silently reserving a slot forever.
+104. x86 mesh uploads recompute identical culling bounds with a packed reduction, reducing CPU work without changing geometry.
 
 ## Native benchmark
 

@@ -1,3 +1,7 @@
+#include <cstring>
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 #include "render.hpp"
 #include "terrain-normals.hpp"
 #include "horizon-performance.hpp"
@@ -1434,6 +1438,33 @@ void Geometry::stone(Vec position,double radius,int material,Color shade,int rin
         upper=lower;
     }
 }
+// Indexed poses and streamed effects recalculate their culling bounds during
+// uploads. Reduce the first three packed float coordinates together on x86;
+// the generic implementation remains the reference on other platforms.
+viewvisibility::Sphere meshBounds(const std::vector<Vertex>& points) {
+#if defined(__SSE2__) || defined(_M_X64)
+    if(points.empty())return {};
+    const auto infinity=std::numeric_limits<float>::infinity();
+    const auto sign=_mm_set1_ps(-0.f);
+    const auto max=_mm_set1_ps(std::numeric_limits<float>::max());
+    auto low=_mm_set1_ps(infinity),high=_mm_set1_ps(-infinity);
+    static_assert(offsetof(Vertex,nx)==3*sizeof(float));
+    for(const auto& p:points){
+        __m128 v;
+        std::memcpy(&v,&p,sizeof(v));
+        if((_mm_movemask_ps(_mm_cmple_ps(_mm_andnot_ps(sign,v),max))&7)!=7)return {};
+        // On a tie the second operand wins, matching the scalar reduction.
+        low=_mm_min_ps(v,low);
+        high=_mm_max_ps(v,high);
+    }
+    alignas(16) float lows[4],highs[4];
+    _mm_store_ps(lows,low);_mm_store_ps(highs,high);
+    const Vec lo{lows[0],lows[1],lows[2]},hi{highs[0],highs[1],highs[2]};
+    return {(lo+hi)*.5,length((hi-lo)*.5),true};
+#else
+    return viewvisibility::enclose(points);
+#endif
+}
 Mesh::Mesh(Mesh&& other) noexcept
     :vao(std::exchange(other.vao,0)),buffer(std::exchange(other.buffer,0)),
      indexBuffer(std::exchange(other.indexBuffer,0)),vertices(std::exchange(other.vertices,0)),
@@ -1475,7 +1506,7 @@ void Mesh::upload(const Geometry& data,bool stream) {
     const bool fresh=!vao;
     if(fresh){glGenVertexArrays(1,&vao);glGenBuffers(1,&buffer);}
     vertices=int(data.points.size());
-    localSphere=viewvisibility::enclose(data.points);
+    localSphere=meshBounds(data.points);
     glBindVertexArray(vao);glBindBuffer(ArrayBuffer,buffer);
     glBufferData(ArrayBuffer,data.points.size()*sizeof(Vertex),data.points.data(),stream?Stream:Static);
     if(!fresh)return;
@@ -1497,7 +1528,7 @@ void Mesh::uploadIndexed(const Geometry& data,const std::vector<unsigned>& indic
         glBufferData(0x8893,indices.size()*sizeof(unsigned),indices.data(),Static);
     }
     vertices=int(indices.size());
-    localSphere=viewvisibility::enclose(data.points);
+    localSphere=meshBounds(data.points);
     if(fresh){attribute(0,3,sizeof(Vertex),0);attribute(1,3,sizeof(Vertex),3*sizeof(float));
         attribute(2,2,sizeof(Vertex),6*sizeof(float));attribute(3,1,sizeof(Vertex),8*sizeof(float));attribute(4,3,sizeof(Vertex),9*sizeof(float));}
 }
