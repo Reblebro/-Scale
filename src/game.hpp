@@ -352,10 +352,13 @@ class Game {
     mobility::Vertical vertical;
     campaign_swim::State swimming;
     campaign_sub::State scoutSub;
+    bool scoutReturnTracked{};
     Mesh scoutHull,scoutHelm;
     bool scoutClear(Box b) const;
     bool scoutPath(Vec from,Vec to) const;
     bool scoutInteract();
+    bool canBoardScout() const;
+    void toggleScoutReturn();
     void checkRestoredScout();
     Vec scoutSaveFeet() const;
     void buildScoutMeshes();

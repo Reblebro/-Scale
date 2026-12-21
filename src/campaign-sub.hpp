@@ -12,6 +12,12 @@ namespace campaign_sub {
 inline constexpr double HullRadius=1.78, HullHalfHeight=.66, HatchReach=3.2;
 inline constexpr double HatchHeight=.60;
 inline Vec hatch(Vec center){return center+Vec{0,HatchHeight,0};}
+// Guidance is relative to the actual hatch, not the submerged hull center.
+struct ReturnFix { double range{},horizontal{},elevation{}; };
+inline ReturnFix returnFix(Vec feet,Vec center){
+    const Vec d=hatch(center)-(feet+Vec{0,1.05,0});
+    return {length(d),std::hypot(d.x,d.z),d.y};
+}
 inline Vec nose(double yaw){return {std::sin(yaw),0,-std::cos(yaw)};}
 inline Vec starboard(double yaw){return {std::cos(yaw),0,std::sin(yaw)};}
 struct State {
@@ -96,7 +102,7 @@ bool canBoard(const State& s,Vec swimmer,const Path& path){
        !campaign_water::finite(swimmer)||!validRecord(*s.position,s.yaw))return false;
     const Vec eye=swimmer+Vec{0,1.05,0};
     const Vec grip=hatch(*s.position);
-    return length(grip-eye)<=HatchReach&&path(eye,grip);
+    return returnFix(swimmer,*s.position).range<=HatchReach&&path(eye,grip);
 }
 template<class Valid,class Path>
 std::optional<Vec> exitPoint(const State& s,const Valid& valid,const Path& path){

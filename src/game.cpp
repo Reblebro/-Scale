@@ -415,7 +415,7 @@ void Game::checkRestoredScout(){
         if(!world.tileReady(x,z))return;
     if(!campaign_sub::navigable(p,
         [&](Vec point){return world.waterAt(point);},[&](Box box){return scoutClear(box);})){
-        scoutSub.reset();scoutSub.searchCooldown=1.5;
+        scoutSub.reset();scoutSub.searchCooldown=1.5;scoutReturnTracked=false;
         message("Saved scout berth is blocked. Swim into open water to find the scout again.");
         return;
     }
@@ -429,6 +429,17 @@ Vec Game::scoutSaveFeet() const{
         return world.waterAt(p+Vec{0,.87,0}) && !overlapsField(p,1.,PlayerHeight);
     },[&](Vec a,Vec b){return scoutPath(a,b);});
     return exit.value_or(scoutSub.boardingFeet);
+}
+bool Game::canBoardScout() const{
+    if(level>=0||flying||!modernWorld||zoom!=0||!swimming.active)return false;
+    return campaign_sub::canBoard(scoutSub,feet,[&](Vec a,Vec b){return scoutPath(a,b);})&&
+        campaign_sub::navigable(*scoutSub.position,
+            [&](Vec p){return world.waterAt(p);},[&](Box b){return scoutClear(b);});
+}
+void Game::toggleScoutReturn(){
+    if(!surveyReady||!scoutSub.position||scoutSub.piloting)return;
+    scoutReturnTracked=!scoutReturnTracked;
+    if(scoutReturnTracked)map=false;
 }
 bool Game::scoutInteract(){
     if(level>=0 || flying || !modernWorld || !scoutSub.position)return false;
@@ -448,10 +459,7 @@ bool Game::scoutInteract(){
         message("Hatch open. You are back in the water.");
         return true;
     }
-    const auto wet=[&](Vec p){return world.waterAt(p);};
-    const auto clear=[&](Box b){return scoutClear(b);};
-    if(zoom!=0 || !swimming.active || !campaign_sub::canBoard(scoutSub,feet,path) ||
-       !campaign_sub::navigable(*scoutSub.position,wet,clear))return false;
+    if(!canBoardScout())return false;
     scoutSub.boardingFeet=feet;scoutSub.piloting=true;scoutSub.velocity={};
     swimming.reset();smoothInput={};footstepGait.reset();vertical.reset();
     crouched=false;feet=*scoutSub.position;grounded=false;
@@ -1443,6 +1451,8 @@ void Game::key(int key) {
                 fieldKitNotice.clear();
             }
             if(key==Enter || key==Space)buyFieldKit();
+        }else if(surveyPage==SurveyPage::Map){
+            if(key==Enter||key==Space)toggleScoutReturn();
         }else if(surveyPage==SurveyPage::Journal){
             if(key==Up)journalRow=std::max(0,journalRow-1);
             if(key==Down)journalRow=std::min(threads::Count-1,journalRow+1);
@@ -2991,7 +3001,10 @@ void Game::surveyClick(float mouseX,float mouseY,int width,int height){
     for(int i=0;i<int(field_ui::names.size());++i){
         if(view.tab(i).contains(mouseX,mouseY)){setSurveyPage(SurveyPage(i));return;}
     }
-    if(surveyPage==SurveyPage::Map)return;
+    if(surveyPage==SurveyPage::Map){
+        if(scoutSub.position&&view.scoutButton().contains(mouseX,mouseY))toggleScoutReturn();
+        return;
+    }
     const bool journal=surveyPage==SurveyPage::Journal;
     const int count=journal?threads::Count:fieldkit::Count;
     for(int i=0;i<count;++i){
@@ -3724,13 +3737,22 @@ void Game::drawMap(float s){
     landmark(feet,white);
     if(scoutSub.position){
         constexpr Color scoutInk{.42f,.80f,1.f};
-        const auto [sx,sy]=point(chart.locate(*scoutSub.position,margin));
-        renderer.diamond(sx,sy,6*s,6*s,scoutInk);
+        const auto marker=chart.route(feet,*scoutSub.position,margin);
+        const auto [sx,sy]=point(marker);
+        const float size=(scoutReturnTracked?11.f:7.f)*s;
+        renderer.diamond(sx,sy,size,size,scoutInk);
         const Vec delta=*scoutSub.position-feet;
-        const std::string marker=scoutSub.piloting?"SCOUT SUB  /  ABOARD":
-            std::string(scoutSub.awaitingWaterCheck?"SCOUT LAST SEEN  /  ":"SCOUT SUB  /  ")+
-            meters(std::hypot(delta.x,delta.z))+"  "+bearing(std::atan2(delta.x,-delta.z));
-        renderer.text(ax+17*s,ay+h-47*s,marker,scoutInk,.78f*s);
+        const double range=std::hypot(delta.x,delta.z);
+        std::string label=scoutSub.piloting?"SCOUT SUB / ABOARD":
+            scoutSub.awaitingWaterCheck?"SCOUT LAST SEEN":"SCOUT SUB";
+        if(!scoutSub.piloting&&range>.30)label+=" / "+meters(range)+" "+bearing(std::atan2(delta.x,-delta.z));
+        if(!marker.inside)label+=" / OFF MAP";
+        surveyLine(renderer,{ax+17*s,ay+h-47*s,(surveyReady?w-196*s:w-34*s),19*s},label,scoutInk,.76f*s);
+        if(surveyReady){
+            const auto action=view.scoutButton();
+            surveyButton(renderer,action,s,scoutReturnTracked?"Hide scout beacon":"Track scout sub",
+                scoutReturnTracked,action.contains(menuMouseX,menuMouseY),!scoutSub.piloting);
+        }
     }
     const auto legend=surveyReady?"WHITE: YOU / GOLD: ROUTE / MINT: GATE":"Camp / Quarry / Gates / You / Esc closes";
     surveyLine(renderer,{ax+18*s,ay+h-24*s,w-36*s,16*s},legend,menuInk,.67f*s);
@@ -3794,9 +3816,25 @@ void Game::drawHud(){
         const auto up=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(0)):keyName(platform::Space);
         const auto down=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(8)):keyName(platform::Q);
         renderer.text(px,py+26*s,up+" rise  |  "+down+" dive",soft,0.78f*s);
-        if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(feet-*scoutSub.position)<15.){
-            const auto hatch=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):bindings->name(platform::E);
-            renderer.text(px,py+47*s,"Scout sub "+meters(length(feet-*scoutSub.position))+"  |  "+hatch+" board",mint,0.74f*s);
+        if(scoutSub.position){
+            const auto fix=campaign_sub::returnFix(feet,*scoutSub.position);
+            const bool board=fix.range<=campaign_sub::HatchReach&&canBoardScout();
+            if(board||scoutReturnTracked||(!scoutSub.awaitingWaterCheck&&fix.range<15.)){
+                std::string label=scoutSub.awaitingWaterCheck?"Scout last seen":"Scout hatch";
+                const auto delta=*scoutSub.position-feet;
+                label+=" / "+meters(fix.range);
+                if(fix.horizontal>.30)label+=" "+bearing(std::atan2(delta.x,-delta.z));
+                if(board){
+                    const auto use=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):bindings->name(platform::E);
+                    label+=" / "+use+" board";
+                }else if(fix.horizontal<=5.&&!scoutSub.awaitingWaterCheck){
+                    if(zoom!=0)label+=" / Return to full size";
+                    else if(fix.elevation>.75)label+=" / Rise";
+                    else if(fix.elevation<-.75)label+=" / Descend";
+                    else label+=" / Approach clear side";
+                }
+                surveyLine(renderer,{px,py+47*s,width*.48f,18*s},label,mint,.74f*s);
+            }
         }
     }
     if(modernWorld && world.seed && level<0 && wantsCapture() && !flying &&
@@ -4726,6 +4764,7 @@ bool Game::save(bool durable) try {
 }
 void Game::load(){
     scoutSub.reset();
+    scoutReturnTracked=false;
     swimming.reset();
     worldThreads={};
     fieldKits={};
@@ -6127,8 +6166,17 @@ void Game::verifyCampaignScout(){
     check(!scoutSub.awaitingWaterCheck && scoutSub.position,"nearby restored hull did not revalidate");
     key(platform::M);
     check(map,"Survey Map did not open after scout reload");
-    draw(800,480);
+    check(canBoardScout(),"scout hatch guide must agree with the available board action");
+    key(platform::Enter);
+    check(scoutReturnTracked&&!map,"keyboard or controller can pin the parked scout");
     key(platform::M);
+    draw(800,480);
+    const auto toggle=field_ui::panel(SurveyPage::Map,800,480,true,surveyReady).scoutButton();
+    surveyClick(toggle.x+toggle.w*.5f,toggle.y+toggle.h*.5f,800,480);
+    check(!scoutReturnTracked&&map,"mouse can hide the scout without touching the quest pin");
+    key(platform::Enter);
+    check(scoutReturnTracked&&!map,"return beacon can be repinned");
+    draw(800,480);
     key(platform::E);
     check(scoutSub.piloting,"keyboard did not board restored scout");
     const auto bareExit=scoutSaveFeet();

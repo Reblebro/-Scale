@@ -20,6 +20,7 @@ struct Panel {
     }
     Rect tab(int n) const {return at(16+104*n,53,96,26);}
     Rect close() const {return at(frame.w/s-92,53,76,26);}
+    Rect scoutButton() const {return at(frame.w/s-161,frame.h/s-53,144,25);}
     Rect row(int n,Page page) const{
         return page==Page::Journal?at(18,109+n*47,frame.w/s-36,42):
              at(18,109+n*56,frame.w/s-36,51);
