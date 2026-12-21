@@ -22,6 +22,7 @@
 #include "keel-survey.hpp"
 #include "coastal-shoal.hpp"
 #include "lantern-gardens.hpp"
+#include "keeper-trail.hpp"
 #include "controls.hpp"
 #include "gamepad-bindings.hpp"
 #include "settlement.hpp"
@@ -503,7 +504,8 @@ class Game {
     Mesh signalTower,signalReceiver,signalLamp,echoWreck,echoRecorder,echoRecorderGlow,keelPlate;
     Mesh warningFrame,warningLens,warningFlag,tideDesk,tideLog;
     Mesh smallRoadMarker,smallRoadNail,smallRoadNotch,smallRoadSeal;
-    Mesh refugeFrame,refugeLens,crownCache;
+    Mesh refugeFrame,refugeLens,crownCache,keeperTrailSign;
+    keeper_trail::Layout keeperTrail;
     std::array<Mesh,lantern_gardens::Count> gardenStems,gardenLights;
     lantern_gardens::Sites gardenSites{};
     lantern_gardens::Log gardenLog;
@@ -535,6 +537,10 @@ class Game {
     void drawRefuge(Vec eye);
     std::optional<threads::Place> aimedRefuge() const;
     bool useRefuge();
+    std::optional<Vec> keeperSignGround(const keeper_trail::Post& post) const;
+    void drawKeeperTrail(Vec eye);
+    bool aimsAtKeeperSign() const;
+    bool readKeeperSign();
     void drawSignalStations(Vec eye);
     void drawWarningPost(Vec at);
     Vec journalGoal(int story,int stage) const;

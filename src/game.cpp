@@ -270,6 +270,7 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
     }
     if(modernWorld && world.seed){
         worldThreadSites=threads::layout(*world.seed);
+        keeperTrail=keeper_trail::layout(worldThreadSites,*world.seed);
         if(worldThreadSites.coast)
             gardenSites=lantern_gardens::layout(worldThreadSites.at(threads::Place::Sounding),*world.seed);
         surveyReady=true;
@@ -1534,7 +1535,7 @@ void Game::key(int key) {
     }
     if(key==B && level>=0){ascend();return;}
     if(key==E){
-        if(recoverKeelPlate() || recoverEchoRecorder() || scoutInteract() || useSignalStation() || useTideDesk() || readSmallRoad() || useRefuge() || observeGarden())return;
+        if(recoverKeelPlate() || recoverEchoRecorder() || scoutInteract() || useSignalStation() || useTideDesk() || readSmallRoad() || useRefuge() || observeGarden() || readKeeperSign())return;
         const int oldFamily=family,oldLevel=level;
         const Vec point=deviceTarget?deviceTarget->v()+Vec{.5,.5,.5}:camera();
         if(interact(true)){if(oldFamily==family && oldLevel==level)noticeWitness(point);return;}
@@ -2761,7 +2762,7 @@ void Game::drawField(){
         }
     }
     renderer.draw(grid);
-    if(surveyReady){drawSignalStations(eye);drawTideDesk(eye);drawEchoWreck(eye);drawCoastalFish(eye);drawLanternGardens(eye);drawSmallRoad(eye);drawRefuge(eye);}
+    if(surveyReady){drawSignalStations(eye);drawTideDesk(eye);drawEchoWreck(eye);drawCoastalFish(eye);drawLanternGardens(eye);drawSmallRoad(eye);drawRefuge(eye);drawKeeperTrail(eye);}
     if(warning)drawWarningPost(*warning);
     if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(eye-*scoutSub.position)<100.){
         if(!scoutHull.vertices)buildScoutMeshes();
@@ -3568,6 +3569,66 @@ namespace {
 constexpr Vec RefugeLo{-.42,.56,-.31},RefugeHi{.42,1.46,.31};
 constexpr Vec CrownLo{-.42,.17,-.36},CrownHi{.42,.72,.36};
 }
+std::optional<Vec> Game::keeperSignGround(const keeper_trail::Post& post) const{
+    const auto at=surveyGround(post.foot);
+    // Do not let a waymark drop down a shaft or appear inside new terrain.
+    if(!at||std::abs(at->y-post.foot.y)>.65||
+       world.overlaps(*at+Vec{0,.17,0},.26,4.8))return {};
+    return at;
+}
+void Game::drawKeeperTrail(Vec eye){
+    if(level>=0)return;
+    int drawn=0;
+    for(const auto& post:keeperTrail){
+        if(length(eye-post.foot)>34.)continue;
+        const auto at=keeperSignGround(post);
+        if(!at)continue;
+        if(!keeperTrailSign.vertices){
+            Geometry sign;
+            const Color slate{.40f,.47f,.45f},wood{.47f,.31f,.19f},brass{.95f,.66f,.29f};
+            sign.stone({0,.08,0},.21,Stone,slate,4,7);
+            sign.tube({0,-.13,0},{0,1.24,0},.045,Timber,wood,7);
+            sign.box({-.29,.88,-.055},{.19,1.17,.055},Timber,wood);
+            for(double side:{-1.,1.}){
+                const double z=.058*side;
+                // Brass grain follows the trail on both faces, even when
+                // read from the opposite shoulder.
+                const Vec lo{-.22,.991,z},hi{.085,1.043,z};
+                sign.box({lo.x,lo.y,z-.004},{hi.x,hi.y,z+.004},Copper,brass);
+                const Vec a{.065,.926,z},b{.244,1.017,z},c{.065,1.108,z};
+                if(side>0)sign.triangle(a,b,c,Copper,brass);
+                else sign.triangle(c,b,a,Copper,brass);
+            }
+            keeperTrailSign.upload(sign);
+        }
+        renderer.draw(keeperTrailSign,*at,1,std::atan2(-post.onward.z,post.onward.x));
+        if(++drawn==24)break;
+    }
+}
+bool Game::aimsAtKeeperSign() const{
+    if(!surveyReady||level>=0||scoutSub.piloting||swimming.active||flying||!grounded||body()<=.25)return false;
+    const Vec eye=camera(),dir=viewDirection(yaw,pitch);
+    for(const auto& post:keeperTrail){
+        if(length(eye-post.foot)>5.)continue;
+        const auto at=keeperSignGround(post);
+        if(!at)continue;
+        // The board turns with the route. Test the board in that same local
+        // frame rather than letting a large axis-aligned box catch empty air.
+        const auto local=[&](Vec v){return Vec{
+            v.x*post.onward.x+v.z*post.onward.z,v.y,
+            -v.x*post.onward.z+v.z*post.onward.x};};
+        const double hit=rayBox(local(eye-*at),local(dir),{-.29,.88,-.062},{.245,1.17,.062},3.2);
+        if(hit<3.2&&!world.ray(eye,dir,FineDepth,hit))return true;
+    }
+    return false;
+}
+bool Game::readKeeperSign(){
+    if(!aimsAtKeeperSign())return false;
+    focus();
+    if(deviceTarget||gateTarget)return false;
+    message("Keeper's Trail: Glass Crown. Follow the brass arrows uphill.");
+    return true;
+}
 void Game::drawRefuge(Vec eye){
     if(!worldThreadSites.refuge)return;
     for(const auto site:{threads::Place::Refuge,threads::Place::Crown}){
@@ -4328,7 +4389,8 @@ void Game::drawHud(){
                     (*station==threads::Place::Ridge?"  Restore relay":
                      *station==threads::Place::Camp?"  Raise warning beacon":"  Tune receiver"):
                      (*station==threads::Place::Camp?"  Read warning board":"  Inspect signal"));
-            }else if(target){
+            }else if(aimsAtKeeperSign())hit=interactButton()+"  Read trail marker";
+            else if(target){
                 hit=materialName(target->id);
                 if(level<0 && precision>0)hit+="  "+meters(1.0/subdivisions(precision));
             }
@@ -6405,6 +6467,54 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     travel(threads::Place::Refuge);
     require(worldThreads.stage[3]==1&&progression.balance()==0,
         "walking to Cedar Refuge discovers the lantern without paying");
+    require(keeperTrail.size()>=3,"default seed has a marked land route");
+    {
+        bool reached=false;
+        const auto atRefuge=feet;
+        const auto stage=worldThreads.stage;
+        const auto credit=progression.balance();
+        for(const auto& sign:keeperTrail){
+            if(length(atRefuge-sign.foot)>15.)continue;
+            world.stream(floorCell(sign.foot),1);
+            const auto at=keeperSignGround(sign);
+            if(!at)continue;
+            for(double radius:{1.6,2.0,2.5}){
+                for(int k=0;k<16&&!reached;++k){
+                    const double angle=k*Pi/8;
+                    const auto foot=surveyGround(*at+Vec{radius*std::sin(angle),0,radius*std::cos(angle)});
+                    if(!foot)continue;
+                    feet=*foot+Vec{0,1.05,0};
+                    if(overlapsField(feet,body()))continue;
+                    const auto drop=sweepField(feet,body(),1,-1.5,PlayerHeight);
+                    if(drop<=-1.5)continue;
+                    feet.y+=drop+.004;
+                    const auto aim=*at+Vec{0,1.015,0}-camera();
+                    yaw=std::atan2(aim.x,-aim.z);pitch=std::atan2(aim.y,std::hypot(aim.x,aim.z));
+                    reached=!overlapsField(feet,body())&&aimsAtKeeperSign()&&!aimedRefuge();
+                }
+                if(reached)break;
+            }
+            if(reached)break;
+        }
+        require(reached,"an actual dry approach reaches a physical waymark");
+        draw(1280,720);
+        require(keeperTrailSign.vertices>0,"waymark mesh appears in the native field");
+        auto trailProof=output;trailProof+=".keeper-trail.ppm";capture(trailProof);
+        const auto before=feet;
+        yaw+=Pi;
+        require(!aimsAtKeeperSign(),"reading requires facing the physical board");
+        yaw-=Pi;
+        grounded=false;
+        require(!aimsAtKeeperSign(),"airborne players cannot read the board");
+        grounded=true;
+        status.clear();key(E);
+        require(status.find("Keeper's Trail:")==0,"keyboard reads the waymark");
+        status.clear();controllerInteractOrAscend();
+        require(status.find("Keeper's Trail:")==0,"controller reads the same waymark");
+        require(feet==before&&worldThreads.stage==stage&&progression.balance()==credit,
+            "waymarks never teleport, pay or advance a quest");
+        std::cout<<"PASS Keeper Trail: native board, keyboard/controller read, no travel or quest mutation\n";
+    }
     const auto faceRefuge=[&](threads::Place site,double height){
         const auto point=surveyGround(worldThreadSites.at(site));
         require(bool(point),"wayside object is on loaded dry terrain");
@@ -6492,6 +6602,10 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
             "charted land and water survive save reload");
         std::cout<<"PASS Survey Atlas: visited-only terrain, landmark reveal, exact pin snap and chart reload\n";
         std::cout<<"PASS close chart: stepped map zoom, fixed world cursor, charted depth and swimming view\n";
+        require(restored.keeperTrail.size()==keeperTrail.size(),"seeded waymarks survive reload");
+        for(std::size_t i=0;i<keeperTrail.size();++i)
+            require(restored.keeperTrail[i].foot==keeperTrail[i].foot&&
+                    restored.keeperTrail[i].onward==keeperTrail[i].onward,"reloading cannot move a waymark");
         require(restored.gardenLog.seen(garden)&&restored.gardenSites[garden]==gardenSites[garden],
             "Lantern Garden observation and its seed anchor survive reload");
         std::cout<<"PASS Lantern Gardens: native reef render, submerged observation, atlas discovery and save reload\n";
