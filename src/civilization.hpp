@@ -2,6 +2,8 @@
 #include "world.hpp"
 #include <array>
 #include <algorithm>
+#include <string>
+#include <string_view>
 
 namespace civilization {
 // Existing material IDs and inventory units: no new save IDs, free currency,
@@ -72,6 +74,18 @@ inline bool obstructionStep(double& blocked,double seconds,bool moved,bool detou
     // an actual movement sweep succeeds or the patrol picks another post.
     blocked+=seconds;
     return blocked>.75 && !detouring;
+}
+
+// Use the same game's interaction input as the reticle mode.
+inline std::string socialPrompt(const char* role,bool armed,bool available,bool trading,
+                                std::string_view interact){
+    std::string label=std::string("Goblin ")+role;
+    if(armed)return label+" | Holster";
+    if(!available)return label+" | Unavailable";
+    return label+" | "+std::string(interact)+(trading?" Trade":" Greet");
+}
+inline double coolSuspicion(double value,double seconds){
+    return std::max(0.,value-seconds*.15);
 }
 
 inline double restDuration(int role,int patrolIndex,bool night){

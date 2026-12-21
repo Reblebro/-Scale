@@ -368,7 +368,7 @@ class Game {
     double gyroAimSensitivity=.8,gyroInspectSensitivity=.8;
     bool northTouchCursor=false;
     float northTouchX=.5f,northTouchY=.5f;
-    bool previousJump{},dirtyGrid=true,done{};
+    bool previousJump{},dirtyGrid=true,done{},autosaveFailed{};
     int fieldWidth=1280,fieldHeight=720;
     int usedTurns=0, pickUses=96;
     double sensitivity=1.0,joystickSensitivity=1.0;
@@ -581,7 +581,7 @@ public:
     void update(double dt,const Motion& controls,double elapsed=-1);
     void draw(int width,int height);
     void frameDuration(double elapsed);
-    bool save();
+    bool save(bool durable=true);
     void load();
     void readOnly(){saveFile.clear();}
     void capture(std::filesystem::path path);

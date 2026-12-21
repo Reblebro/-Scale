@@ -246,7 +246,20 @@ int main(){
         {-6,0,9},{4,0,10},{-7,0,0},{6,0,2},
         {-1,0,11},{5,0,-3},{-3,0,10},{0,0,-3}
     }};
+    // Two chests can be in range, but only the actual aim ray is eligible.
+    const std::array<Vec,3> chests{{{1.,0,1.9},{0.,0,2.1},{0.,0,1.2}}};
+    const auto chestAt=[&](int i){return chests[i];};
+    assert(settlement::aimedChest({0,.3,0},{0,0,1},1.,4.,2,chestAt)==1);
+    assert(settlement::aimedChest({0,.3,0},{0,0,1},1.,4.,3,chestAt)==2);
+    assert(settlement::aimedChest({0,.3,0},{0,0,1},1.,4.,1,chestAt)==-1);
+    assert(settlement::aimedChest({0,.3,0},{0,0,1},1.,4.,0,chestAt)==-1);
+    assert(settlement::aimedChest({0,.3,0},{0,0,1},1.,.8,3,chestAt)==-1);
     const std::uint64_t patrolSeed=62108432;
+    for(int village=0;village<3;++village)for(int role=0;role<3;++role){
+        const Vec actual=Territories::local(village,Territories::spawn(village,role,patrolSeed),patrolSeed);
+        assert(village?Territories::walkableOutpostPatrolPoint(village,actual.x,actual.z):
+            Fortress::walkablePatrolPoint(actual.x,actual.z));
+    }
     const Vec citadelOrigin=Fortress::origin(patrolSeed);
     int redirected=0,centered=0;
     for(const Vec shift:patrolPosts){

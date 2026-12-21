@@ -6,6 +6,7 @@
 #include <string_view>
 #include <string>
 #include <vector>
+#include <unordered_map>
 
 enum SurfaceTexture { SkinTexture=32,ClothTexture,LeatherTexture,BrassTexture,FluxTexture,RoofingTexture,TextureCount,NorthSkinTexture=TextureCount,WitnessSkinTexture,WitnessBoneTexture,WitnessToothTexture,TrailSurfaceTexture,WitnessEyeTexture,WitnessMantleTexture,RifleMetalTexture,RifleGlowTexture,RifleGripTexture,RifleLensTexture,SuitWeaveTexture,SuitArmorTexture,SuitRubberTexture,SuitLightTexture,GoblinSkinTexture,GoblinHairTexture,GoblinLeatherTexture,GoblinBronzeTexture,GoblinClothTexture,GoblinAmberTexture,GoblinEyeTexture,DeerFurTexture,FeedingBloodTexture,NorthMaskTexture,NorthMetalTexture,NorthClothTexture,NorthGlowTexture,GateStoneTexture,GateEnergyTexture,GateRuneTexture,FortressMasonryTexture,FortressWoodTexture,FortressShingleTexture };
 struct Color { float r,g,b,a=1; };
@@ -88,6 +89,11 @@ struct Light {
 };
 class Renderer {
     std::array<unsigned,4> worldPrograms{};
+    // Object numbers are local to the active OpenGL context, not process-wide.
+    std::unordered_map<unsigned,std::unordered_map<std::string_view,int>> uniformCache;
+    int uni(unsigned program,const char* name);
+    void uvec(unsigned program,const char* name,Vec value);
+
     unsigned hudProgram{},skyProgram{},atlas{},geology{},northAtlas{},font{},menuFont{},hudVao{},hudBuffer{};
     bool northAtlasAttempted{};
     int width_{},height_{};
@@ -106,11 +112,23 @@ class Renderer {
     GraphicsOptions graphics_{};
     int activeBackend_=0; // the engine actually running, never conflated with requested backend
     unsigned postProgram{};
+    // GLSL uniforms retain their values until that program is relinked.
+    struct PostUniformState {
+        GraphicsOptions settings{};
+        int width{},height{},sceneWidth{},sceneHeight{},aa=-1;
+        double near{},far{};
+        float fov{},phase{};
+        bool logarithmic{},configured{},phaseSet{};
+    } postUniforms;
+    int hudUniformWidth{},hudUniformHeight{};
+    bool hudSamplersConfigured{};
+
     int shadowSize=768;
     double shadowRadius=58.0;
     bool scaledScene=false;
     void beginScene();
     View view;
+    viewvisibility::Frustum colorFrustum;
     std::array<Light,8> fieldLights{};
     double viewFog{};
     unsigned activeField{};
@@ -145,6 +163,9 @@ public:
     void activeBackend(int backend){activeBackend_=backend;}
     int activeBackend() const{return activeBackend_;}
     explicit Renderer(const std::filesystem::path& assets);
+    Renderer(const Renderer&)=delete;
+    Renderer& operator=(const Renderer&)=delete;
+
     ~Renderer();
     void start(const View& v,int width,int height,const std::array<Light,8>& lights={});
     void draw(const Mesh& mesh,Vec origin={},double scale=1,double angle=0,const Cut* cut=nullptr,float emissive=0,float cellGrid=0,float lodBias=0,bool insideCut=false,double pitch=0,double gait=0);

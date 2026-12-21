@@ -10,6 +10,8 @@
 // queries. This adapter is kinematic; it does not run the Leviathan lab tank.
 namespace campaign_sub {
 inline constexpr double HullRadius=1.78, HullHalfHeight=.66, HatchReach=3.2;
+inline constexpr double HatchHeight=.60;
+inline Vec hatch(Vec center){return center+Vec{0,HatchHeight,0};}
 inline Vec nose(double yaw){return {std::sin(yaw),0,-std::cos(yaw)};}
 inline Vec starboard(double yaw){return {std::cos(yaw),0,std::sin(yaw)};}
 struct State {
@@ -56,7 +58,7 @@ inline bool read(std::istream& in,State& s){
 
 template<class Wet,class Clear>
 bool navigable(Vec at,const Wet& wet,const Clear& clear){
-    return validRecord(at,0.)&&wet(at)&&clear(hull(at));
+    return validRecord(at,0.)&&wet(at)&&wet(at-Vec{0,.45,0})&&clear(hull(at));
 }
 template<class Wet,class Clear,class Path>
 bool moor(State& s,Vec swimmer,double heading,const Wet& wet,const Clear& clear,const Path& path){
@@ -71,7 +73,7 @@ bool moor(State& s,Vec swimmer,double heading,const Wet& wet,const Clear& clear,
                 const Vec dir=forward*std::cos(angle)+right*std::sin(angle);
                 for(double dy:offsets){
                     const Vec p=start+dir*distance+Vec{0,dy,0};
-                    if(navigable(p,wet,clear)&&wet(p+Vec{0,-.45,0})&&path(start,p)){
+                    if(navigable(p,wet,clear)&&path(start,hatch(p))){
                         s.position=p;s.yaw=heading;return true;
                     }
                 }
@@ -93,7 +95,8 @@ bool canBoard(const State& s,Vec swimmer,const Path& path){
     if(!s.position || s.piloting || s.awaitingWaterCheck ||
        !campaign_water::finite(swimmer)||!validRecord(*s.position,s.yaw))return false;
     const Vec eye=swimmer+Vec{0,1.05,0};
-    return length(*s.position-eye)<=HatchReach&&path(eye,*s.position);
+    const Vec grip=hatch(*s.position);
+    return length(grip-eye)<=HatchReach&&path(eye,grip);
 }
 template<class Valid,class Path>
 std::optional<Vec> exitPoint(const State& s,const Valid& valid,const Path& path){
@@ -105,27 +108,44 @@ std::optional<Vec> exitPoint(const State& s,const Valid& valid,const Path& path)
     const auto findExit=[&](Vec dir,double distance)->std::optional<Vec>{
         for(double y:{-1.15,-.78,-.32,.20}){
             const Vec at=p+dir*distance+Vec{0,y,0};
-            if(valid(at)&&path(p,at+Vec{0,.75,0}))return at;
+            if(valid(at)&&path(hatch(p),at+Vec{0,.75,0}))return at;
         }
         return {};
     };
+    // Full-sized swimmers have a .24 m horizontal half-width. Radius
+    // along this ray varies with yaw because the conservative hull is AABB.
+    const auto distance=[](Vec dir,double preferred){
+        const double face=std::max(std::abs(dir.x),std::abs(dir.z));
+        return std::max(preferred,(HullRadius+.24+.04)/face);
+    };
     for(Vec dir:{right,right*-1.,ahead,ahead*-1.})
-        if(auto at=findExit(dir,2.25))return at;
-    // Beyond the square conservative hull's diagonal corner (2.52 m),
-    // with room for a full-sized swimmer. Prioritize the normal hatch side.
-    for(Vec dir:{right+ahead,right-ahead,right*-1.+ahead,right*-1.-ahead})
-        if(auto at=findExit(unit(dir),3.15))return at;
+        if(auto at=findExit(dir,distance(dir,2.25)))return at;
+    // Prioritize the normal hatch side before the alternate exits.
+    for(Vec diagonal:{right+ahead,right-ahead,right*-1.+ahead,right*-1.-ahead}){
+        const Vec dir=unit(diagonal);
+        if(auto at=findExit(dir,distance(dir,3.15)))return at;
+    }
     return {};
 }
 template<class Wet,class Clear,class Flow=campaign_water::Still>
 void advance(State& s,double dt,double surge,double sway,double rise,double lookYaw,const Wet& wet,const Clear& clear,const Flow& flow={},double propellerPower=1.){
-    if(!s.piloting || !s.position || s.awaitingWaterCheck || !std::isfinite(dt) || dt<=0 || !std::isfinite(surge) ||
-       !std::isfinite(sway) || !std::isfinite(rise) || !std::isfinite(lookYaw))return;
+    if(!s.piloting || !s.position || s.awaitingWaterCheck || !std::isfinite(dt) || dt<=0)return;
+    // Losing one input sample should not stop a moving craft and its current.
+    if(!std::isfinite(surge))surge=0.;
+    if(!std::isfinite(sway))sway=0.;
+    if(!std::isfinite(rise))rise=0.;
+    if(!std::isfinite(lookYaw))lookYaw=s.yaw;
     dt=std::min(dt,1./30.);
     if(!validRecord(*s.position,s.yaw)||!navigable(*s.position,wet,clear)){
         s.velocity={};return;
     }
+    constexpr double Thrust=4.6, MaxPower=1.20, RiseSpeed=1.75, CurrentCoupling=.65;
     if(!campaign_water::finite(s.velocity))s.velocity={};
+    // A bad finite cached velocity must not jump across terrain between
+    // endpoint collision probes.
+    const double vertical=std::clamp(s.velocity.y,-RiseSpeed,RiseSpeed);
+    s.velocity=campaign_water::boundedHorizontal(s.velocity,Thrust*MaxPower+CurrentCoupling*campaign_water::MaxSpeed);
+    s.velocity.y=vertical;
     if(!std::isfinite(propellerPower))propellerPower=1.;
     s.yaw=std::remainder(s.yaw,2*Pi);
     const double turn=std::remainder(std::remainder(lookYaw,2*Pi)-s.yaw,2*Pi);
@@ -134,8 +154,8 @@ void advance(State& s,double dt,double surge,double sway,double rise,double look
     s.yaw=std::remainder(s.yaw+yawStep,2*Pi);
     Vec planar=nose(thrustYaw)*std::clamp(surge,-1.,1.)+starboard(thrustYaw)*std::clamp(sway,-1.,1.);
     if(length(planar)>1.)planar=unit(planar);
-    const Vec desired=planar*(4.6*std::clamp(propellerPower,1.,1.20))+Vec{0,1.75*std::clamp(rise,-1.,1.),0}+
-        campaign_water::bounded(flow(*s.position))*.65;
+    const Vec desired=planar*(Thrust*std::clamp(propellerPower,1.,MaxPower))+Vec{0,RiseSpeed*std::clamp(rise,-1.,1.),0}+
+        campaign_water::bounded(flow(*s.position))*CurrentCoupling;
     constexpr double response=3.8;
     const double blend=-std::expm1(-response*dt);
     const Vec delta=desired*dt+(s.velocity-desired)*(blend/response);
@@ -144,8 +164,27 @@ void advance(State& s,double dt,double surge,double sway,double rise,double look
         if(std::abs(delta[axis])<1e-7)continue;
         auto next=*s.position;
         next[axis]+=delta[axis];
-        if(navigable(next,wet,clear))*s.position=next;
-        else s.velocity[axis]=0;
+        if(navigable(next,wet,clear)){
+            *s.position=next;
+            continue;
+        }
+        // Apply the safe part of a blocked stroke rather than hovering a
+        // whole frame step off the obstruction. Fast-reject resting contact.
+        const Vec from=*s.position;
+        const double amount=delta[axis];
+        const double near=std::min(std::abs(amount),.0001);
+        next[axis]=from[axis]+std::copysign(near,amount);
+        if(navigable(next,wet,clear)){
+            double lo=near/std::abs(amount),hi=1.;
+            for(int i=0;i<10;++i){
+                const double t=(lo+hi)*.5;
+                next[axis]=from[axis]+amount*t;
+                if(navigable(next,wet,clear))lo=t;
+                else hi=t;
+            }
+            (*s.position)[axis]=from[axis]+amount*lo;
+        }
+        s.velocity[axis]=0;
     }
 }
 }

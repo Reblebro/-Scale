@@ -91,15 +91,6 @@ U program(const char* vertex,const char* fragment) {
     }
     return result;
 }
-std::unordered_map<U,std::unordered_map<std::string_view,I>> uniformCache;
-I uni(U program,const char* name) {
-    auto& known=uniformCache[program];
-    auto found=known.find(name);
-    if(found!=known.end())return found->second;
-    return known.emplace(name,glGetUniformLocation(program,name)).first->second;
-}
-void uvec(U program,const char* name,Vec value) { glUniform3f(uni(program,name),value.x,value.y,value.z); }
-
 // A small depth-only atlas for the nearby forest. Direction matches the sky.
 
 
@@ -1390,30 +1381,73 @@ void Geometry::box(Vec lo,Vec hi,int material,Color shade) {
     }
 }
 void Geometry::tube(Vec from,Vec to,double radius,int material,Color shade,int sides) {
+    if(sides<=0)return;
     const Vec dir=unit(to-from);
     if(length(dir)<0.5) return;
     const Vec x=unit(cross(dir,std::abs(dir.y)<0.85?Vec{0,1,0}:Vec{1,0,0}));
     const Vec y=cross(dir,x);
+    const float repeat=float(0.8/radius);
+    const auto edge=[&](int i){
+        const double a=2*Pi*i/sides;
+        return (x*std::cos(a)+y*std::sin(a))*radius;
+    };
+    auto p=edge(0);
     for(int i=0;i<sides;i++) {
-        const double a=2*Pi*i/sides,b=2*Pi*(i+1)/sides;
-        const Vec p=(x*std::cos(a)+y*std::sin(a))*radius,q=(x*std::cos(b)+y*std::sin(b))*radius;
-        quad(from+p,from+q,to+q,to+p,material,shade,float(0.8/radius));
-        triangle(from,from+q,from+p,material,shade,float(0.8/radius));
-        triangle(to,to+p,to+q,material,shade,float(0.8/radius));
+        const auto q=edge(i+1);
+        quad(from+p,from+q,to+q,to+p,material,shade,repeat);
+        triangle(from,from+q,from+p,material,shade,repeat);
+        triangle(to,to+p,to+q,material,shade,repeat);
+        p=q;
     }
 }
 void Geometry::stone(Vec position,double radius,int material,Color shade,int rings,int sides) {
-    for(int y=0;y<rings;y++) for(int x=0;x<sides;x++) {
-        auto p=[&](int a,int b){
-            double lat=Pi*a/rings, lon=2*Pi*b/sides;
-            return position+Vec{std::sin(lat)*std::cos(lon),std::cos(lat),std::sin(lat)*std::sin(lon)}*radius;
-        };
-        quad(p(y,x),p(y+1,x),p(y+1,x+1),p(y,x+1),material,shade,float(0.7/radius));
+    if(rings<=0 || sides<=0)return;
+    using Angle=std::array<double,2>;
+    // Most detail meshes (including fish eyes) have only a handful of
+    // sides. Keep those on the stack, while supporting larger model meshes.
+    std::array<Angle,33> small;
+    std::vector<Angle> extra;
+    const auto sampleCount=std::size_t(sides)+1;
+    Angle* azimuth=small.data();
+    if(sampleCount>small.size()){extra.resize(sampleCount);azimuth=extra.data();}
+    for(std::size_t i=0;i<sampleCount;++i){
+        const double lon=2*Pi*double(i)/sides;
+        azimuth[i]={std::cos(lon),std::sin(lon)};
+    }
+    const auto latitude=[&](int i){
+        const double lat=Pi*i/rings;
+        return Angle{std::sin(lat),std::cos(lat)};
+    };
+    const auto point=[&](const Angle& lat,const Angle& lon){
+        return position+Vec{lat[0]*lon[0],lat[1],lat[0]*lon[1]}*radius;
+    };
+    const float repeat=float(0.7/radius);
+    auto upper=latitude(0);
+    for(int y=0;y<rings;++y){
+        const auto lower=latitude(y+1);
+        auto a=point(upper,azimuth[0]),b=point(lower,azimuth[0]);
+        for(int x=0;x<sides;++x){
+            const auto c=point(lower,azimuth[x+1]),d=point(upper,azimuth[x+1]);
+            quad(a,b,c,d,material,shade,repeat);
+            a=d;b=c;
+        }
+        upper=lower;
     }
 }
-Mesh::Mesh(Mesh&& other) noexcept:vao(std::exchange(other.vao,0)),buffer(std::exchange(other.buffer,0)),indexBuffer(std::exchange(other.indexBuffer,0)),vertices(other.vertices),localSphere(other.localSphere),terrainSurface(other.terrainSurface),twoSidedLeaf(other.twoSidedLeaf) {}
+Mesh::Mesh(Mesh&& other) noexcept
+    :vao(std::exchange(other.vao,0)),buffer(std::exchange(other.buffer,0)),
+     indexBuffer(std::exchange(other.indexBuffer,0)),vertices(std::exchange(other.vertices,0)),
+     localSphere(std::exchange(other.localSphere,{})),terrainSurface(std::exchange(other.terrainSurface,false)),
+     twoSidedLeaf(std::exchange(other.twoSidedLeaf,false)) {}
 Mesh& Mesh::operator=(Mesh&& other) noexcept {
-    if(this!=&other){ clear();vao=std::exchange(other.vao,0);buffer=std::exchange(other.buffer,0);indexBuffer=std::exchange(other.indexBuffer,0);vertices=other.vertices;localSphere=other.localSphere;other.localSphere={};terrainSurface=other.terrainSurface;twoSidedLeaf=other.twoSidedLeaf; }
+    if(this!=&other){
+        clear();
+        vao=std::exchange(other.vao,0);buffer=std::exchange(other.buffer,0);
+        indexBuffer=std::exchange(other.indexBuffer,0);vertices=std::exchange(other.vertices,0);
+        localSphere=std::exchange(other.localSphere,{});
+        terrainSurface=std::exchange(other.terrainSurface,false);
+        twoSidedLeaf=std::exchange(other.twoSidedLeaf,false);
+    }
     return *this;
 }
 Mesh::~Mesh(){clear();}
@@ -1421,7 +1455,7 @@ void Mesh::clear() {
     if(indexBuffer)glDeleteBuffers(1,&indexBuffer);
     if(buffer)glDeleteBuffers(1,&buffer);
     if(vao)glDeleteVertexArrays(1,&vao);
-    indexBuffer=buffer=vao=0;vertices=0;localSphere={};
+    indexBuffer=buffer=vao=0;vertices=0;localSphere={};terrainSurface=twoSidedLeaf=false;
 }
 void Mesh::uploadTerrain(Geometry& data){
     {
@@ -1494,6 +1528,10 @@ bool extraPost(const GraphicsOptions& g){
     return g.sharpen!=0 || g.saturation!=2 || g.contrast!=2 ||
         g.gamma!=2 || g.temperature!=2 || g.grain!=0 || g.vignette!=0 ||
         g.depthOfField!=0 || g.deband!=0;
+}
+bool needsPost(const GraphicsOptions& g){
+    return g.resolution!=100 || g.aa || (g.bloom && g.bloomPower) ||
+        (g.occlusion && g.aoPower) || g.hdr || extraPost(g);
 }
 }
 int GraphicsOptions::value(int row) const{return row==26?0:this->*options.at(row);}
@@ -1680,26 +1718,32 @@ Renderer::~Renderer() {
     glDeleteTextures(1,&geology);
     glDeleteTextures(1,&canopyDepth);glDeleteFramebuffers(1,&canopyTarget);
     glDeleteTextures(1,&creatureDepth);glDeleteFramebuffers(1,&creatureTarget);
-    uniformCache.erase(canopyProgram);glDeleteProgram(canopyProgram);
+    glDeleteProgram(canopyProgram);
     if(northAtlas)glDeleteTextures(1,&northAtlas);
     if(msTarget)glDeleteFramebuffers(1,&msTarget);
     if(msColor)glDeleteRenderbuffers(1,&msColor);
     if(msDepth)glDeleteRenderbuffers(1,&msDepth);
     if(sceneTarget)glDeleteFramebuffers(1,&sceneTarget);
     if(sceneColor)glDeleteTextures(1,&sceneColor);
-    uniformCache.erase(postProgram);glDeleteProgram(postProgram);
+    glDeleteProgram(postProgram);
     if(sceneDepth)glDeleteTextures(1,&sceneDepth);
     for(auto fence:frameFences)if(fence)glDeleteSync(fence);
     glDeleteBuffers(1,&hudBuffer);glDeleteVertexArrays(1,&hudVao);
     glDeleteTextures(1,&menuFont);glDeleteTextures(1,&font);glDeleteTextures(1,&atlas);
     for(auto shader:worldPrograms){
-        uniformCache.erase(shader);
         glDeleteProgram(shader);
     }
-    uniformCache.erase(hudProgram);
     glDeleteProgram(hudProgram);
-    uniformCache.erase(skyProgram);
     glDeleteProgram(skyProgram);
+}
+int Renderer::uni(unsigned program,const char* name){
+    auto& known=uniformCache[program];
+    const auto found=known.find(name);
+    if(found!=known.end())return found->second;
+    return known.emplace(name,glGetUniformLocation(program,name)).first->second;
+}
+void Renderer::uvec(unsigned program,const char* name,Vec value){
+    glUniform3f(uni(program,name),value.x,value.y,value.z);
 }
 bool View::sees(Box bounds,double aspect,double distance) const{
     const Vec half=(bounds.hi-bounds.lo)*0.5;
@@ -1732,8 +1776,7 @@ void Renderer::beginScene(){
     const int width=plan.width,height=plan.height;
     effectiveResolutionPercent_=plan.effectivePercent;
     limitedByDriver_=plan.driverLimited;
-    scaledScene=graphics_.resolution!=100 || graphics_.aa || graphics_.bloom ||
-        graphics_.occlusion || graphics_.hdr || extraPost(graphics_);
+    scaledScene=needsPost(graphics_);
     if(!scaledScene){
         limitedByDriver_=false;
         effectiveResolutionPercent_=graphics_.resolution;
@@ -1836,6 +1879,8 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
         fence=nullptr;
     }
     view=v;width_=width;height_=height;hud.clear();
+    colorFrustum=viewvisibility::prepare(v.camera,v.forward,v.right,v.up,v.fov,
+        height>0?double(width)/height:0.,v.near,v.far,v.detailBody);
     canopyActive=false;creatureActive=false;
     beginScene();glClearColor(v.sky.r,v.sky.g,v.sky.b,1);
     glDepthMask(1); // glClear respects the previous pass's depth write mask.
@@ -2099,8 +2144,9 @@ void Renderer::configureField(unsigned shader){
 void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const Cut* cut,float emissive,
                     float cellGrid,float lodBias,bool insideCut,double pitch,double gait){
     if(!mesh.vertices)return;
+    const auto sphere=mesh.localSphere.valid && (cut || colorFrustum.valid)?
+        viewvisibility::placed(mesh.localSphere,origin,scale,angle,pitch,gait):viewvisibility::Sphere{};
     if(cut && mesh.localSphere.valid){
-        const auto sphere=viewvisibility::placed(mesh.localSphere,origin,scale,angle,pitch,gait);
         // The shader only discards fragments; it never relocates vertices.
         // Include floating-point transform error and owner-normal inset in
         // the enclosing sphere. Intersecting/uncertain meshes keep clipping.
@@ -2123,9 +2169,7 @@ void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const 
     // This only suppresses an off-camera draw. GPU buffers, gameplay, and
     // the separate canopy/creature shadow passes remain unchanged.
     if(!cut && width_>0 && height_>0 && mesh.localSphere.valid &&
-       !viewvisibility::visible(viewvisibility::placed(mesh.localSphere,origin,scale,angle,pitch,gait),
-           view.camera,view.forward,view.right,view.up,view.fov,
-           double(width_)/height_,view.near,view.far,view.detailBody))return;
+       !viewvisibility::visible(sphere,colorFrustum))return;
     const int index=(logarithmicDepth?2:0)+(cut?1:0);
     const unsigned shader=worldPrograms[index];
     auto& state=fieldState[index];
@@ -2272,54 +2316,88 @@ void Renderer::finishHud() {
             glBindFramebuffer(ReadFramebuffer,msTarget);glBindFramebuffer(DrawFramebuffer,sceneTarget);
             glBlitFramebuffer(0,0,sceneWidth,sceneHeight,0,0,sceneWidth,sceneHeight,0x4000|0x0100,0x2600);
         }
-        if(graphics_.aa || graphics_.bloom || graphics_.occlusion ||
-           graphics_.hdr || graphics_.resolution!=100 || extraPost(graphics_)){
+        {
             glBindFramebuffer(Framebuffer,0);glViewport(0,0,width_,height_);
             glDisable(Depth);glDisable(Blend);glDisable(CullFace);glUseProgram(postProgram);
             glActiveTexture(0x84c5);glBindTexture(Texture,sceneColor);
-            glUniform1i(uni(postProgram,"scene"),5);
             glActiveTexture(0x84c6);glBindTexture(Texture,sceneDepth);
-            glUniform1i(uni(postProgram,"sceneDepth"),6);
-            glUniform1i(uni(postProgram,"occlusion"),graphics_.occlusion);
-            glUniform1i(uni(postProgram,"logDepth"),logarithmicDepth);
-            glUniform1f(uni(postProgram,"nearPlane"),view.near);glUniform1f(uni(postProgram,"farPlane"),view.far);
-            glUniform1f(uni(postProgram,"aspect"),double(width_)/height_);glUniform1f(uni(postProgram,"fov"),view.fov);
-            glUniform2f(uni(postProgram,"texel"),1.f/sceneWidth,1.f/sceneHeight);
-            glUniform2f(uni(postProgram,"outputTexel"),1.f/width_,1.f/height_);
-            glUniform1i(uni(postProgram,"hdr"),graphics_.hdr);
-            glUniform1i(uni(postProgram,"bloomQuality"),graphics_.bloomQuality);
-            glUniform1f(uni(postProgram,"exposure"),std::array<float,5>{.65f,.8f,1.f,1.25f,1.5f}[graphics_.exposure]);
-            glUniform1f(uni(postProgram,"bloomThreshold"),std::array<float,5>{.40f,.53f,.66f,.80f,1.f}[graphics_.bloomThreshold]);
-            glUniform1i(uni(postProgram,"aa"),!msActive && graphics_.aa>=2?1:graphics_.aa);glUniform1i(uni(postProgram,"bloom"),graphics_.bloom);
-            glUniform1i(uni(postProgram,"sharpenMode"),graphics_.sharpen);
-            glUniform1i(uni(postProgram,"grainMode"),graphics_.grain);
-            glUniform1i(uni(postProgram,"vignetteMode"),graphics_.vignette);
-            glUniform1i(uni(postProgram,"dofMode"),graphics_.depthOfField);
-            glUniform1i(uni(postProgram,"debandMode"),graphics_.deband);
-            glUniform1i(uni(postProgram,"toneMode"),graphics_.toneCurve);
-            glUniform1f(uni(postProgram,"aoStrength"),.5f*graphics_.aoPower);
-            glUniform1f(uni(postProgram,"aoScale"),.5f*graphics_.aoRadius);
-            glUniform1f(uni(postProgram,"bloomIntensity"),.5f*graphics_.bloomPower);
-            glUniform1f(uni(postProgram,"bloomSpread"),
-                std::array<float,4>{.70f,1.f,1.5f,2.f}[graphics_.bloomRadius]);
-            glUniform1f(uni(postProgram,"saturationScale"),1.f+.15f*(graphics_.saturation-2));
-            glUniform1f(uni(postProgram,"contrastScale"),1.f+.15f*(graphics_.contrast-2));
-            glUniform1f(uni(postProgram,"gammaScale"),1.f+.12f*(graphics_.gamma-2));
-            glUniform1f(uni(postProgram,"warmShift"),.035f*(graphics_.temperature-2));
-            glUniform1f(uni(postProgram,"framePhase"),float(std::fmod(view.effectTime*60.0,4096.)));
+            auto& prior=postUniforms;
+            const bool first=!prior.configured;
+            if(first){
+                glUniform1i(uni(postProgram,"scene"),5);
+                glUniform1i(uni(postProgram,"sceneDepth"),6);
+            }
+            if(first || prior.logarithmic!=logarithmicDepth || prior.near!=view.near ||
+               prior.far!=view.far || prior.fov!=view.fov ||
+               prior.width!=width_ || prior.height!=height_){
+                glUniform1i(uni(postProgram,"logDepth"),logarithmicDepth);
+                glUniform1f(uni(postProgram,"nearPlane"),view.near);
+                glUniform1f(uni(postProgram,"farPlane"),view.far);
+                glUniform1f(uni(postProgram,"aspect"),double(width_)/height_);
+                glUniform1f(uni(postProgram,"fov"),view.fov);
+                prior.logarithmic=logarithmicDepth;prior.near=view.near;prior.far=view.far;prior.fov=view.fov;
+            }
+            if(first || prior.sceneWidth!=sceneWidth || prior.sceneHeight!=sceneHeight){
+                glUniform2f(uni(postProgram,"texel"),1.f/sceneWidth,1.f/sceneHeight);
+                prior.sceneWidth=sceneWidth;prior.sceneHeight=sceneHeight;
+            }
+            if(first || prior.width!=width_ || prior.height!=height_){
+                glUniform2f(uni(postProgram,"outputTexel"),1.f/width_,1.f/height_);
+                prior.width=width_;prior.height=height_;
+            }
+            if(first || prior.settings!=graphics_){
+                glUniform1i(uni(postProgram,"occlusion"),graphics_.occlusion);
+                glUniform1i(uni(postProgram,"hdr"),graphics_.hdr);
+                glUniform1i(uni(postProgram,"bloomQuality"),graphics_.bloomQuality);
+                glUniform1f(uni(postProgram,"exposure"),std::array<float,5>{.65f,.8f,1.f,1.25f,1.5f}[graphics_.exposure]);
+                glUniform1f(uni(postProgram,"bloomThreshold"),std::array<float,5>{.40f,.53f,.66f,.80f,1.f}[graphics_.bloomThreshold]);
+                glUniform1i(uni(postProgram,"bloom"),graphics_.bloom);
+                glUniform1i(uni(postProgram,"sharpenMode"),graphics_.sharpen);
+                glUniform1i(uni(postProgram,"grainMode"),graphics_.grain);
+                glUniform1i(uni(postProgram,"vignetteMode"),graphics_.vignette);
+                glUniform1i(uni(postProgram,"dofMode"),graphics_.depthOfField);
+                glUniform1i(uni(postProgram,"debandMode"),graphics_.deband);
+                glUniform1i(uni(postProgram,"toneMode"),graphics_.toneCurve);
+                glUniform1f(uni(postProgram,"aoStrength"),.5f*graphics_.aoPower);
+                glUniform1f(uni(postProgram,"aoScale"),.5f*graphics_.aoRadius);
+                glUniform1f(uni(postProgram,"bloomIntensity"),.5f*graphics_.bloomPower);
+                glUniform1f(uni(postProgram,"bloomSpread"),
+                    std::array<float,4>{.70f,1.f,1.5f,2.f}[graphics_.bloomRadius]);
+                glUniform1f(uni(postProgram,"saturationScale"),1.f+.15f*(graphics_.saturation-2));
+                glUniform1f(uni(postProgram,"contrastScale"),1.f+.15f*(graphics_.contrast-2));
+                glUniform1f(uni(postProgram,"gammaScale"),1.f+.12f*(graphics_.gamma-2));
+                glUniform1f(uni(postProgram,"warmShift"),.035f*(graphics_.temperature-2));
+                prior.settings=graphics_;
+            }
+            const int antiAlias=!msActive && graphics_.aa>=2?1:graphics_.aa;
+            if(prior.aa!=antiAlias){
+                glUniform1i(uni(postProgram,"aa"),antiAlias);
+                prior.aa=antiAlias;
+            }
+            if(graphics_.grain){
+                const auto phase=float(std::fmod(view.effectTime*60.0,4096.));
+                if(!prior.phaseSet || prior.phase!=phase){
+                    glUniform1f(uni(postProgram,"framePhase"),phase);
+                    prior.phase=phase;prior.phaseSet=true;
+                }
+            }
+            prior.configured=true;
             glBindVertexArray(hudVao);glDrawArrays(Triangles,0,3);
             glBindTexture(Texture,0);glActiveTexture(0x84c5);glBindTexture(Texture,0);glActiveTexture(0x84c0);
-        }else{
-            glBindFramebuffer(ReadFramebuffer,sceneTarget);
-            glBindFramebuffer(DrawFramebuffer,0);
-            glBlitFramebuffer(0,0,sceneWidth,sceneHeight,0,0,width_,height_,0x4000,Linear);
-            glBindFramebuffer(Framebuffer,0);glViewport(0,0,width_,height_);
         }
     }
     glDisable(Depth);glDisable(CullFace);glEnable(Blend);glUseProgram(hudProgram);
-    glUniform2f(uni(hudProgram,"size"),width_,height_);
-    glActiveTexture(0x84c0);glBindTexture(Texture,font);glUniform1i(uni(hudProgram,"atlas"),0);
-    glActiveTexture(0x84c1);glBindTexture(Texture,menuFont);glUniform1i(uni(hudProgram,"menuAtlas"),1);
+    if(hudUniformWidth!=width_ || hudUniformHeight!=height_){
+        glUniform2f(uni(hudProgram,"size"),width_,height_);
+        hudUniformWidth=width_;hudUniformHeight=height_;
+    }
+    if(!hudSamplersConfigured){
+        glUniform1i(uni(hudProgram,"atlas"),0);
+        glUniform1i(uni(hudProgram,"menuAtlas"),1);
+        hudSamplersConfigured=true;
+    }
+    glActiveTexture(0x84c0);glBindTexture(Texture,font);
+    glActiveTexture(0x84c1);glBindTexture(Texture,menuFont);
     glBindVertexArray(hudVao);glBindBuffer(ArrayBuffer,hudBuffer);
     const auto bytes=hud.size()*sizeof(HudVertex);
     if(bytes>hudCapacity){

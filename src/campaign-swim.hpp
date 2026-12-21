@@ -27,11 +27,15 @@ bool advance(State& state,Vec& feet,double size,double height,double dt,Vec wish
     if(!std::isfinite(finPower))finPower=1.;
     if(!std::isfinite(stepHeight)||stepHeight<0.)stepHeight=0.;
     const auto wetted=[&](Vec at,double fraction){return wet(at+Vec{0,size*height*fraction,0});};
-    constexpr double enter=.68,remain=.43;
+    // A held dive briefly uses the crouched hull before entering water.
+    // Enter deeply enough that changing back to the standing swim hull on
+    // the next step cannot bounce back out in the same pocket (.91*.71 >= 1.5*.43).
+    constexpr double enter=.71,remain=.43;
     if(!wetted(feet,state.active?remain:enter)){state.reset();return false;}
     state.active=true;
     wish.y=0;
-    if(!campaign_water::finite(wish))wish={};
+    if(!std::isfinite(wish.x))wish.x=0.;
+    if(!std::isfinite(wish.z))wish.z=0.;
     const double largest=std::max(std::abs(wish.x),std::abs(wish.z));
     if(largest>1.)wish=wish/largest;
     const double magnitude=std::hypot(wish.x,wish.z);

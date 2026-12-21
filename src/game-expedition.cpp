@@ -70,6 +70,8 @@ double Game::sweepField(Vec pos,double scale,int axis,double distance,double hei
 expedition::Wildlife& Game::wildlife(int set,int depth){
     auto& animals=fauna[set][depth];
     if(!animals)animals=std::make_unique<expedition::Wildlife>();
+    if(modernWorld&&depth!=expedition::Village)
+        animals->reconcileWave(progression.completedWave(set,depth));
     animals->prepare(layer(set,depth));
     return *animals;
 }
@@ -100,11 +102,7 @@ void Game::updateExpedition(double dt){
         const int paid=progression.completedWave(family,level);
         const bool campaignComplete=paid==lifebloom::Progression::MaxWave;
         if(wave.active && area.defeated.all()){
-            if(paid>=wave.number){
-                // Repair a stale encounter snapshot without paying it twice.
-                wave.finish();
-                wave.number=std::min(lifebloom::Progression::MaxWave,paid+1);
-            }else if(wave.kills==0){
+            if(wave.kills==0){
                 wave.finish();
                 message("No player kills: no reward. Horde will return.");
             }else{
@@ -133,8 +131,9 @@ void Game::updateExpedition(double dt){
                 }
             }
         }else if(!campaignComplete && wave.tick(dt)){
-            area.beginWave(room,floorCell(innerFeet));
-            if(wave.active && !area.defeated.all())message("Zombie wave "+std::to_string(wave.number)+" incoming");
+            if(!area.beginWave(room,floorCell(innerFeet))){
+                if(statusTime<=0)message("Wave waiting: move to open ground.");
+            }else if(!area.defeated.all())message("Zombie wave "+std::to_string(wave.number)+" incoming");
         }
     }
     const bool predator=modernWorld && witness.active && witness.family==family && witness.level==level && witness.scale>=.5;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "input-config-write.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -77,19 +79,11 @@ struct Bindings {
         return true;
     }
     bool save() const {
-        if(file.empty())return true;
-        std::error_code error;
-        if(!file.parent_path().empty())
-            std::filesystem::create_directories(file.parent_path(),error);
-        if(error)return false;
-        auto pending=file;pending+=".tmp";
-        std::ofstream output(pending);
-        output<<"SCALE-GAMEPAD-1\n";
-        for(const auto& action:actions)output<<mapping[action.role]<<' ';
-        output<<'\n';output.close();
-        if(!output)return false;
-        std::filesystem::rename(pending,file,error);
-        return !error;
+        return input_config::save(file,[&](std::ofstream& output){
+            output<<"SCALE-GAMEPAD-1\n";
+            for(const auto& action:actions)output<<mapping[action.role]<<' ';
+            output<<'\n';
+        });
     }
     void load(){
         if(file.empty())return;

@@ -82,6 +82,53 @@ public:
         return false;
     }
 };
+struct CoastPair {Vec wreck,station;double bed{};};
+template<class Height,class Clear>
+std::optional<CoastPair> findCoast(const Height& height,const Clear& cabinetClear){
+    // A nearby basin with no usable landing must not hide a second basin.
+    // The original fast path scans once; only retry on a failed pairing, and
+    // skip close neighbours of a basin already examined.
+    constexpr int Attempts=3;
+    std::array<Vec,Attempts> rejected{};
+    for(int attempt=0;attempt<Attempts;++attempt){
+        double best=1e30;
+        Vec wet{};
+        double bottom=0.;
+        for(int z=-768;z<=768;z+=12)for(int x=-768;x<=768;x+=12){
+            const double px=x+.5,pz=z+.5;
+            const double d=px*px+(pz+7)*(pz+7);
+            if(d>=best||d<50.*50.)continue;
+            bool nearby=false;
+            for(int i=0;i<attempt;++i){
+                const double dx=px-rejected[i].x,dz=pz-rejected[i].z;
+                if(dx*dx+dz*dz<32.*32.){nearby=true;break;}
+            }
+            if(nearby)continue;
+            const double bed=height(px,pz);
+            if(bed<17.5||bed>21.45||!recorderVoxelWet(px,pz,height))continue;
+            if(height(px+2,pz)>22.||height(px-2,pz)>22.||
+               height(px,pz+2)>22.||height(px,pz-2)>22.)continue;
+            best=d;wet={px,RecorderDepth,pz};bottom=bed;
+        }
+        if(best==1e30)return {};
+        double coastDist=1e30;
+        Vec shore{};
+        for(int dz=-100;dz<=100;dz+=2)for(int dx=-100;dx<=100;dx+=2){
+            const double d=double(dx*dx+dz*dz);
+            if(d>=coastDist||d<20.)continue;
+            const double x=wet.x+dx,z=wet.z+dz;
+            const Vec p{x,height(x,z),z};
+            if(p.y<24.65||p.y>27.0||std::abs(height(x+1,z)-height(x-1,z))>1.6||
+               std::abs(height(x,z+1)-height(x,z-1))>1.6||
+               !firmGround(p,height,.95)||!cabinetClear(p))continue;
+            coastDist=d;shore=p;
+        }
+        if(coastDist<1e30)return CoastPair{wet,shore,bottom};
+        rejected[attempt]=wet;
+    }
+    return {};
+}
+
 }
 
 
@@ -130,32 +177,12 @@ inline Sites layout(std::uint64_t seed) {
     };
     s.point[0]=station(s.point[0]);
     s.point[1]=station(ground(side*49.5,27.5)); // inland fallback
-    // Bounded candidate scan on procedural height only: no streaming requests,
-    // file reads, generated props or tile residency changes. Coast is optional.
-    double best=1e30;
-    Vec wet{};
-    for(int z=-768;z<=768;z+=12)for(int x=-768;x<=768;x+=12){
-        const double px=x+.5,pz=z+.5;
-        const double d=px*px+(pz+7)*(pz+7);
-        if(d>=best||d<50.*50.)continue;
-        const double bed=height(px,pz);
-        if(bed<17.5||bed>21.45||!detail::recorderVoxelWet(px,pz,height))continue;
-        if(height(px+2,pz)>22.||height(px-2,pz)>22.||
-           height(px,pz+2)>22.||height(px,pz-2)>22.)continue;
-        best=d;wet={px,detail::RecorderDepth,pz};s.wreckBed=bed;
+    if(const auto coast=detail::findCoast(height,cabinetClear)){
+        s.coast=true;
+        s.point[3]=coast->wreck;
+        s.point[1]=coast->station;
+        s.wreckBed=coast->bed;
     }
-    if(best==1e30)return s;
-    double coastDist=1e30;
-    for(int dz=-100;dz<=100;dz+=2)for(int dx=-100;dx<=100;dx+=2){
-        const double d=double(dx*dx+dz*dz);
-        if(d>=coastDist||d<20.)continue;
-        const auto p=ground(wet.x+dx,wet.z+dz);
-        if(p.y<24.65||p.y>27.0||std::abs(height(p.x+1,p.z)-height(p.x-1,p.z))>1.6||
-           std::abs(height(p.x,p.z+1)-height(p.x,p.z-1))>1.6||
-           !detail::firmGround(p,height,.95)||!cabinetClear(p))continue;
-        coastDist=d;s.point[1]=p;
-    }
-    if(coastDist<1e30){s.coast=true;s.point[3]=wet;}
     return s;
 }
 struct Progress {
@@ -164,6 +191,13 @@ struct Progress {
     int tracking=-1;
     bool tideLogFiled() const {return stage[1]==stories[1].count;}
     bool warningRaised() const {return stage[0]==stories[0].count;}
+    // Completion isn't the same thing as cashing the reward receipt. A
+    // workshop purchase can make room for a pending payout in a full wallet.
+    bool anyComplete() const {
+        for(int id=0;id<Count;++id)
+            if(stage[id]==stories[id].count)return true;
+        return false;
+    }
     bool claimed(int id) const {return id>=0&&id<Count&&(paid&(1u<<unsigned(id)))!=0;}
     void clearFinishedPin(){
         if(tracking>=0&&tracking<Count&&stage[tracking]==stories[tracking].count)tracking=-1;

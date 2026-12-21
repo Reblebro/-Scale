@@ -75,6 +75,17 @@ int main(){
               "successful ground movement didn't reset the obstruction clock");
         cases+=6;
     }
+    check(socialPrompt("Sentinel",false,true,false,"Circle")=="Goblin Sentinel | Circle Greet",
+          "gamepad name not used for guardian greeting");
+    check(socialPrompt("Merchant",false,true,true,"F")=="Goblin Merchant | F Trade",
+          "remapped input not used for merchant trade");
+    check(socialPrompt("Forager",true,true,false,"E")=="Goblin Forager | Holster",
+          "armed prompt offers trade");
+    check(socialPrompt("Sentinel",false,false,true,"E")=="Goblin Sentinel | Unavailable",
+          "unavailable guardian still advertised trade");
+    check(coolSuspicion(1.,8.)==0. && std::abs(coolSuspicion(.7,2.)-.4)<1e-10,
+          "offscreen suspicion failed to decay at the active rate");
+    cases+=5;
     using goblinperception::canSeeDirection;
     check(canSeeDirection({0.,.3,1.},0.,0.),"forward target unseen");
     check(!canSeeDirection({0.,0.,-1.},0.,0.),"rear target seen");

@@ -84,7 +84,7 @@ int main(){
     coastfish::Shoal flank;
     coastfish::advance(flank,reef,observer,1./30.,key,wide);
     const auto f=flank.fish[0];
-    const Vec nose=f.position+f.heading*(f.length*.48);
+    const Vec nose=f.position+f.heading*(f.length*.50);
     const auto cut=[&](Vec p){return wide(p)&&length(p-nose)>.00001;};
     assert(cut(f.position)&&!coastfish::clear(f.position,f.heading,f.length,cut));
     coastfish::advance(flank,reef,observer,1./30.,key,cut);
@@ -103,11 +103,41 @@ int main(){
     occupied.fish[0].length=occupied.fish[1].length=.26;
     occupied.fish[1].position=anchor;
     occupied.fish[1].live=true;
-    const auto smallPocket=[&](Vec p){return length(p-anchor)<.17;};
+    const auto smallPocket=[&](Vec p){return length(p-anchor)<.22;};
     assert(!coastfish::findHabitat(occupied,0,reef,smallPocket));
     assert(!occupied.fish[0].live&&occupied.fish[1].position==anchor);
     occupied.fish[1].live=false;
     assert(coastfish::findHabitat(occupied,0,reef,smallPocket));
     assert(occupied.fish[0].position==anchor);
+    // The rendered tail and crest both extend past the old probe hull.
+    // A narrow crevice can hide either of them while the old center and
+    // short probes are still completely in water.
+    const Vec body{0,2,0},heading{1,0,0}, flankDir{0,0,1};
+    const Vec tip=body-heading*.67+flankDir*.17+Vec{0,.18,0};
+    const auto noTail=[&](Vec p){return length(p-tip)>.003;};
+    assert(!coastfish::clear(body,heading,1.,noTail));
+    const Vec crest=body-heading*.11+Vec{0,.26,0};
+    const auto noCrest=[&](Vec p){return length(p-crest)>.003;};
+    assert(!coastfish::clear(body,heading,1.,noCrest));
+    // Both observer and fish are submerged, but a solid underwater
+    // divider blocks the scare response. Opening the divider restores it.
+    coastfish::Shoal premove;
+    premove.initialized=true;
+    premove.phaseTick=4;
+    auto& sentinel=premove.fish[0];
+    sentinel.position={-.75,2,0};sentinel.heading={0,0,1};
+    sentinel.length=.26;sentinel.live=true;
+    auto occluded=premove, sensed=premove, calmSide=premove;
+    const auto chamber=[](Vec p){return p.y>1&&p.y<4&&std::abs(p.x)<8&&std::abs(p.z)<8;};
+    const auto divider=[&](Vec p){return chamber(p)&&(p.x<-.22||p.x>.22);};
+    const Vec swimmerBehind{.75,2,.5};
+    assert(divider(sentinel.position)&&divider(swimmerBehind));
+    assert(!coastfish::directWater(sentinel.position,swimmerBehind,divider));
+    assert(coastfish::directWater(sentinel.position,swimmerBehind,chamber));
+    coastfish::advance(occluded,reef,swimmerBehind,1./30.,key,divider);
+    coastfish::advance(sensed,reef,swimmerBehind,1./30.,key,chamber);
+    coastfish::advance(calmSide,reef,{-5,2,0},1./30.,key,divider);
+    assert(occluded.fish[0].position==calmSide.fish[0].position);
+    assert(length(sensed.fish[0].position-occluded.fish[0].position)>1.e-4);
     std::cout<<"PASS two shoals, 30/120 Hz equivalence, wet boundaries, wet-only swimmer avoidance, staggered recovery, and distance budget\n";
 }

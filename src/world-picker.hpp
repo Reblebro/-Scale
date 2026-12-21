@@ -2,15 +2,31 @@
 #include "render.hpp"
 #include "atmosphere.hpp"
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 
+struct WorldFileStamp {
+    std::uintmax_t size{};
+    std::filesystem::file_time_type modified{};
+    bool operator==(const WorldFileStamp&) const=default;
+};
+enum class WorldLaunchIssue { None,Empty,Pending,Backup,Seed };
 struct WorldEntry {
     std::filesystem::path save;
     std::string name;
     bool saved{};
     std::string played;
+    std::optional<WorldFileStamp> dataStamp{},nameStamp{},seedStamp{},pendingStamp{},backupStamp{};
+    WorldLaunchIssue launchIssue{WorldLaunchIssue::None};
+    bool canLaunch() const{return launchIssue==WorldLaunchIssue::None;}
+    bool emptySave() const{return saved&&dataStamp&&dataStamp->size==0;}
+    bool sameRevision(const WorldEntry& other) const{
+        return save==other.save&&name==other.name&&saved==other.saved&&
+            dataStamp==other.dataStamp&&nameStamp==other.nameStamp&&seedStamp==other.seedStamp&&
+            pendingStamp==other.pendingStamp&&backupStamp==other.backupStamp&&launchIssue==other.launchIssue;
+    }
 };
 
 class WorldLibrary {
@@ -23,6 +39,7 @@ public:
     WorldEntry create(std::string_view name,std::string_view seed={}) const;
     // Only registered worlds in this library, never the settings or assets.
     void erase(const std::vector<std::filesystem::path>& saves) const;
+    void eraseListed(const std::vector<WorldEntry>&,bool all) const;
 };
 
 class SaveLock {
@@ -36,6 +53,11 @@ public:
     ~SaveLock();
     SaveLock(const SaveLock&)=delete;
     SaveLock& operator=(const SaveLock&)=delete;
+};
+
+struct LockedWorldSelection {
+    std::filesystem::path save;
+    std::unique_ptr<SaveLock> lock;
 };
 
 class WorldPicker {
@@ -66,7 +88,7 @@ class WorldPicker {
     bool menuVisualReady{};
     double poseAge{};
     bool poseDirty{true};
-    std::optional<std::filesystem::path> chosen;
+    std::optional<WorldEntry> chosen;
     void activate();
     void setEditing(bool value);
     std::string_view creationUnavailable() const;
@@ -82,6 +104,8 @@ public:
     void draw(int width,int height);
     void error(std::string message){notice=std::move(message);}
     void setUpdaterRoot(std::filesystem::path base);
+    // Owns the same slot lock the game should retain for its whole session.
+    std::optional<LockedWorldSelection> lockedSelection();
     std::optional<std::filesystem::path> selection();
     bool finished() const {return leave;}
     void verify();

@@ -664,8 +664,8 @@ int main(int argc,char* argv[]) {
         std::unique_ptr<Game> game;
         std::unique_ptr<WorldPicker> picker;
         std::filesystem::path activeSave;
-        const auto openWorld=[&](const std::filesystem::path& path){
-            auto owned=std::make_unique<SaveLock>(path);
+        const auto openWorld=[&](const std::filesystem::path& path,std::unique_ptr<SaveLock> owned=nullptr){
+            if(!owned)owned=std::make_unique<SaveLock>(path);
             preserveOldSave(path);
             auto next=std::make_unique<Game>(renderer,data,path,true,selectWorld || noSave);
             if(selectWorld){
@@ -692,7 +692,8 @@ int main(int argc,char* argv[]) {
         input::SprintLatch sprint;
         gamepad::GyroMotion gyroMotion;
         int gyroContext=0;
-        double viewHeldSeconds=0;
+        double viewHeldSeconds=0,menuWheelCarry=0;
+        auto viewController=controller.connectionRevision();
         bool viewWasDown=false,viewOpenedWheel=false,viewArmed=false;
         bool running=true,captured=false,fullscreen=window.fullscreen;
         int exitCode=0;
@@ -706,7 +707,7 @@ int main(int argc,char* argv[]) {
         while(running){
             SDL_Event event{};
             int motionX=0,motionY=0;
-            bool mouseMoved=false;
+            bool mouseMoved=false,suspendedThisFrame=false;
             std::array<int,16> clicks{};
             std::size_t clickCount=0;
             bool padFireEdge=false,padAimEdge=false;
@@ -726,6 +727,8 @@ int main(int argc,char* argv[]) {
                         if(captured)window.capture(true);
                     }
                 }else if(picker)picker->key(code);
+                else if(code==input::WheelUp || code==input::WheelDown)
+                    game->wheel(code==input::WheelUp?1:-1);
                 else if(code==F8){
                     window.preferWarp=!window.preferWarp;
                     if(captured)window.capture(true);
@@ -737,10 +740,16 @@ int main(int argc,char* argv[]) {
                 }else if(code && code<input::FirstMouse)game->key(code);
             };
             controller.beginFrame();
-            while(SDL_PollEvent(&event)){
+            while(running&&SDL_PollEvent(&event)){
                 using namespace platform;
                 switch(event.type){
-                case Quit:running=false;break;
+                case Quit:
+                    if(game&&!game->save()){
+                        game->renderMessage("Could not save this world. Closed nothing; try again after checking storage.");
+                        break;
+                    }
+                    if(game)game->readOnly(); // Already committed; don't write twice on shutdown.
+                    running=false;break;
                 case ControllerAdded:case ControllerRemoved:case ControllerRemapped:
                     controller.reconnect();break;
                 case ControllerTouchpadDown:case ControllerTouchpadMotion:case ControllerTouchpadUp:
@@ -751,7 +760,10 @@ int main(int argc,char* argv[]) {
                 case platform::Window:
                     if(event.window.event==12)focused=true;
                     if(event.window.event==13){
-                        focused=false;controller.suspendGyro();gyroMotion.reset();gyroContext=0;
+                        focused=false;suspendedThisFrame=true;controller.suspendInput();gyroMotion.reset();gyroContext=0;
+                        viewHeldSeconds=0;viewWasDown=viewOpenedWheel=viewArmed=false;
+                        menuNavigation.reset();menuWheelCarry=0.;
+                        if(game){game->cancelCommandWheel();if(game->remapping())game->key(platform::Escape);}
                         if(captured){captured=false;window.capture(false);}
                         motionX=motionY=0;mouseMoved=false;
                         clickCount=0;padFireEdge=padAimEdge=false;
@@ -783,6 +795,7 @@ int main(int argc,char* argv[]) {
                     break;
                 case ButtonDown:{
                     if(!focused)break;
+                    menuWheelCarry=0.;
                     const int code=input::FirstMouse+event.button.button;
                     if(game && game->remapping())game->bindInput(code);
                     else if((picker || (game && game->navigating())) && event.button.button==1){
@@ -825,7 +838,8 @@ int main(int argc,char* argv[]) {
                             amount!=0){
                         // UI scroll stays in the active menu. Do not pass it
                         // through to world-scale changes or material cycling.
-                        game->menuScroll(amount>0?1:-1);
+                        const int steps=menu_frame_input::wheelSteps(menuWheelCarry,amount);
+                        if(steps)game->menuScroll(steps);
                     }
                     else if(amount!=0){
                         const int code=amount>0?input::WheelUp:input::WheelDown;
@@ -841,6 +855,7 @@ int main(int argc,char* argv[]) {
                 }
                 case KeyDown:{
                     if(!focused)break;
+                    menuWheelCarry=0.;
                     const int code=event.key.keysym.scancode;
                     if(event.key.repeat){
                         if(picker && code==Backspace)picker->key(code);
@@ -858,13 +873,10 @@ int main(int argc,char* argv[]) {
                         const int action=bindings.logical(code);
                         if(action==F7 || action==F8 || action==F11)gameInput(action);
                         else game->menuInput(code,action);
-                    }else if(code==bindings.physical(Space) && SDL_GetKeyboardState(nullptr)[RAlt])
+                    }else if(code==bindings.physical(Space) && !bindings.logical(RAlt) &&
+                        SDL_GetKeyboardState(nullptr)[RAlt])
                         game->key(V);
-                    else {
-                        const int action=bindings.logical(code);
-                        if(action==input::WheelUp || action==input::WheelDown)game->wheel(action==input::WheelUp?1:-1);
-                        else gameInput(action);
-                    }
+                    else gameInput(bindings.logical(code));
                     break;
                 }
                 }
@@ -878,6 +890,12 @@ int main(int argc,char* argv[]) {
                 (!game->navigating()||wheelContext),
                 picker || (game && game->navigating() && !wheelContext));
             controller.updateTouchHold(dt);
+            if(viewController!=controller.connectionRevision()){
+                if(game&&viewOpenedWheel)game->cancelCommandWheel();
+                viewHeldSeconds=0;viewWasDown=viewOpenedWheel=viewArmed=false;
+                menuNavigation.reset();
+                viewController=controller.connectionRevision();
+            }
             // Losing focus cancels a pending bind. Otherwise returning from
             // alt-tab with a held button could silently assign that button.
             if(!focused && game && game->remapping())game->key(platform::Escape);
@@ -915,7 +933,8 @@ int main(int argc,char* argv[]) {
             // Returning from alt-tab with the button held is not a new press.
             if(game && focused && captured && !game->navigating() &&
                controller.pressed(Controller::View)){
-                viewHeldSeconds=0;viewOpenedWheel=false;viewArmed=true;
+                viewHeldSeconds=0;viewOpenedWheel=false;viewArmed=viewNow;
+                if(!viewNow)game->key(platform::Tab);
             }
             if(game && focused && captured && !game->navigating() &&
                viewNow && viewArmed && !viewOpenedWheel){
@@ -949,8 +968,10 @@ int main(int argc,char* argv[]) {
                  !game->commandWheelOpen() && !game->inspectingObject()));
             const auto menuMove=menuNavigation.step(
                 controller.axis(0),controller.axis(1),
-                controller.held(Pad::DUp),controller.held(Pad::DDown),
-                controller.held(Pad::DLeft),controller.held(Pad::DRight),
+                controller.held(Pad::DUp)||controller.pressed(Pad::DUp),
+                controller.held(Pad::DDown)||controller.pressed(Pad::DDown),
+                controller.held(Pad::DLeft)||controller.pressed(Pad::DLeft),
+                controller.held(Pad::DRight)||controller.pressed(Pad::DRight),
                 dt,menuActive);
             if(game && capturingPad){
                 // Options/Menu is always a recoverable Cancel, regardless
@@ -1060,9 +1081,9 @@ int main(int argc,char* argv[]) {
             if(game && game->consumeFullscreenMenuToggle())gameInput(platform::F11);
             if(!running || (picker && picker->finished()) || (game && game->finished()))break;
             if(picker){
-                if(const auto selected=picker->selection()){
+                if(auto selected=picker->lockedSelection()){
                     try{
-                        openWorld(*selected);
+                        openWorld(selected->save,std::move(selected->lock));
                         picker.reset();
                     }catch(const std::exception& problem){picker->error(problem.what());}
                     motionX=motionY=0;
@@ -1078,7 +1099,7 @@ int main(int argc,char* argv[]) {
             }
             const bool next=game && focused && game->wantsCapture();
             if(next!=captured){captured=next;window.capture(captured);motionX=motionY=0;mouseMoved=false;
-                clickCount=0;padFireEdge=padAimEdge=false;}
+                menuWheelCarry=0.;clickCount=0;padFireEdge=padAimEdge=false;}
             const auto* keys=SDL_GetKeyboardState(nullptr);
             const auto mouseButtons=SDL_GetMouseState(nullptr,nullptr);
             const auto held=[&](int action){return bindings.down(action,keys,mouseButtons);};
@@ -1086,13 +1107,14 @@ int main(int argc,char* argv[]) {
                 window.look(*game,motionX,motionY,mouseMoved);
             }
             if(game){
-                game->frameDuration(elapsed);
+                if(focused&&!suspendedThisFrame)game->frameDuration(elapsed);
                 Motion controls;
                 if(captured){
                     using namespace platform;
                     controls.ahead=int(held(W))-held(S);controls.across=int(held(D))-held(A);
-                    controls.rise=int(held(Space)&&!keys[RAlt])-held(Q);
-                    controls.crouch=held(Shift);controls.jump=held(Space)&&!keys[RAlt];
+                    const bool flightChord=keys[RAlt]&&!bindings.logical(RAlt);
+                    controls.rise=int(held(Space)&&!flightChord)-held(Q);
+                    controls.crouch=held(Shift);controls.jump=held(Space)&&!flightChord;
                     // Menu confirmation, reconnection and focus restoration
                     // must not leak held gamepad actions into gameplay.
                     // Movement sticks remain analog; gameplay buttons wait
@@ -1137,7 +1159,9 @@ int main(int argc,char* argv[]) {
                     for(std::size_t i=0;i<clickCount;i++)game->button(clicks[i],held(platform::Shift));
                 }
                 if(!captured)sprint.reset();
-                game->update(dt,controls,elapsed);
+                // Losing desktop focus suspends the campaign, not just its input.
+                // Wall time keeps advancing, so refocusing causes no catch-up jump.
+                if(focused&&!suspendedThisFrame)game->update(dt,controls,elapsed);
             }else {
                 sprint.reset();gyroMotion.reset();gyroContext=0;
                 picker->update(dt);

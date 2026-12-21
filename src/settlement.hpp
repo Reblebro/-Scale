@@ -9,6 +9,20 @@ class Geometry;
 
 namespace settlement {
 inline constexpr double GuardScale=1.45;
+inline double chestHit(Vec origin,Vec ray,Vec center,double scale,double reach){
+    return rayBox(origin,ray,center-Vec{.42,0,.30}*scale,
+        center+Vec{.42,.62,.30}*scale,reach);
+}
+template<class Center>
+int aimedChest(Vec origin,Vec ray,double scale,double reach,int count,const Center& center){
+    int chosen=-1;
+    for(int i=0;i<count;++i){
+        const double hit=chestHit(origin,ray,center(i),scale,reach);
+        if(hit<reach){chosen=i;reach=hit;}
+    }
+    return chosen;
+}
+
 // Full decorative micro-fortress meshes belong to the finest world tier.
 // At the next larger tier, the coarse world is a different LOD: showing
 // tiny battlements and banners there creates ghost-like fragments.
@@ -587,7 +601,9 @@ struct Territories {
             const Vec q=places[std::clamp(role,0,2)];
             return point(village,q.x,q.y,q.z,seed,focus);
         }
-        constexpr std::array<Vec,3> places{{{11,1.03,11},{9,1.03,16},{17,1.03,8}}};
+        // The forager's former boundary point at x=9 overlapped the rear
+        // wall of the western tower despite its center cell being open.
+        constexpr std::array<Vec,3> places{{{11,1.03,11},{9.5,1.03,16.5},{17,1.03,8}}};
         const Vec q=places[std::clamp(role,0,2)];
         return point(village,q.x,q.y,q.z,seed,focus);
     }

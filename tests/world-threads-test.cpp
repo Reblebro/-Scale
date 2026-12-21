@@ -1,4 +1,5 @@
 #include "../src/world-threads.hpp"
+#include "../src/field-kits.hpp"
 #include <cassert>
 #include <sstream>
 #include <iostream>
@@ -44,6 +45,14 @@ int main(){
     const auto buriedCorner=[](double x,double z){return x==1.&&z==1.?22.10:21.95;};
     assert(threads::detail::recorderVoxelWet(.5,.5,wetCell));
     assert(!threads::detail::recorderVoxelWet(.5,.5,buriedCorner));
+    const auto twoBasins=[](double x,double z){
+        if(std::abs(z-.5)>4.)return 30.;
+        if(std::abs(x-60.5)<=4.||std::abs(x-204.5)<=4.)return 20.;
+        if(std::abs(x-218.5)<=4.)return 25.5;
+        return 30.;
+    };
+    const auto paired=threads::detail::findCoast(twoBasins,[](Vec){return true;});
+    assert(paired&&paired->wreck.x==204.5&&paired->station.x>=215.5);
     for(std::uint64_t i=0;i<64;++i){
         using enum threads::Place;
         const auto s=threads::layout(seed+i);
@@ -58,6 +67,7 @@ int main(){
     }
     lifebloom::Progression wallet;
     threads::Progress p;
+    assert(!p.anyComplete());
     const auto contact=[&](threads::Place place,double size,bool diving){
         return threads::Contact{sites.at(place),size,true,!diving,diving,false};
     };
@@ -156,7 +166,9 @@ int main(){
     assert(full.earn(lifebloom::Progression::MaxCredits));
     auto end=threads::observe(cap,sites,contact(Camp,1.,false),full,Camp);
     assert(end.moved==1 && end.paid==0 && !cap.claimed(0) && cap.warningRaised() && cap.tracking==-1);
-    assert(full.spend(18));
+    assert(cap.anyComplete()&&!cap.claimed(0));
+    fieldkit::Locker locker;
+    assert(locker.buy(fieldkit::Kit::Fin,true,cap.anyComplete(),full)==fieldkit::Purchase::Installed);
     assert(threads::observe(cap,sites,contact(threads::Place::Camp,1.,false),full).paid==1);
     assert(full.balance()==lifebloom::Progression::MaxCredits);
     assert(threads::observe(cap,sites,contact(threads::Place::Camp,1.,false),full).paid==0);

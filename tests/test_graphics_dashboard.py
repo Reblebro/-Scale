@@ -34,7 +34,10 @@ class GraphicsDashboardContracts(unittest.TestCase):
         self.assertIn('if(row==26){motionBlur=0;return;}',render)
         self.assertIn('if(dofMode>0)',render)
         self.assertIn('if(sharpenMode>0)',render)
-        self.assertIn('extraPost(graphics_)',render)
+        self.assertIn('needsPost(graphics_)',render)
+        self.assertIn('extraPost(g)',render)
+        self.assertIn('(g.bloom && g.bloomPower)',render)
+        self.assertIn('(g.occlusion && g.aoPower)',render)
         self.assertIn('view.fov*=std::array<float,5>',(R/'src/game.cpp').read_text())
 
     def test_no_cinematic_effects_forced(self):

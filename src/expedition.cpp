@@ -116,16 +116,22 @@ void Wildlife::prepare(const micro::Area& area){
     if(wave.enabled && wave.active){
         for(int i=0;i<Hostiles;i++){
             if(defeated[i] || !restoredWaveMobs[i])continue;
-            const auto& saved=*restoredWaveMobs[i];
+            auto saved=*restoredWaveMobs[i];
             const auto cell=floorCell(saved.feet);
             if(!micro::within(cell) || area.overlaps(saved.feet,.62))continue;
+            const double down=area.sweep(saved.feet,.62,1,-1.95);
+            // A valid x/z and a clear hull are not enough: if the floor
+            // was removed while the encounter was saved, resume on real
+            // footing or use the normal fallback spawn below.
+            if(down<=-1.949)continue;
+            saved.feet.y+=std::min(0.,down+.006);
+            if(area.overlaps(saved.feet,.62))continue;
             enemies[i]=saved;resumed.set(i);
             candidates.erase(std::remove_if(candidates.begin(),candidates.end(),[&](Cell p){
                 return std::hypot(p.x+.5-saved.feet.x,p.z+.5-saved.feet.z)<.8;
             }),candidates.end());
         }
     }
-    restoredWaveMobs={};
     for(int i=0;i<Hostiles;i++){
         if(waves && i>=wave.population()){defeated.set(i);continue;}
         if(resumed[i])continue;
@@ -143,11 +149,13 @@ void Wildlife::prepare(const micro::Area& area){
             if(down<=-1.949)continue;
             position.y+=down+.006;
             if(area.overlaps(position,.62))continue;
+            if(wave.enabled&&wave.active&&restoredWaveMobs[i])enemies[i]=*restoredWaveMobs[i];
+            else enemies[i].yaw=Pi;
             enemies[i].feet=position;placed=true;break;
         }
         if(!placed){defeated.set(i);continue;}
-        enemies[i].yaw=Pi;
     }
+    restoredWaveMobs={};
     for(std::size_t i=0;i<elves.size();i++){
         const int x=20+int(i%2)*8,z=13+int(i/2)*10;
         const int h=ground[index(x,z)];
@@ -155,11 +163,48 @@ void Wildlife::prepare(const micro::Area& area){
         elves[i].yaw=i%2?-1.3:1.3;
     }
 }
-void Wildlife::beginWave(const micro::Area& area,Cell anchor){
-    if(!valid(anchor.x,anchor.z))return;
+bool Wildlife::reconcileWave(int paid){
+    if(!wave.reconcile(paid))return false;
+    defeated.set();
+    restoredWaveMobs={};
+    enemies={};
+    initialized=false;
+    return true;
+}
+bool Wildlife::beginWave(const micro::Area& area,Cell anchor){
+    if(!wave.enabled||wave.active)return false;
+    if(area.revision!=revision)survey(area);
+    const auto floorNear=[&](int x,int z){
+        if(!valid(x,z))return false;
+        const int h=ground[index(x,z)];
+        return h>=0&&std::abs(double(h)-anchor.y)<=2.;
+    };
+    if(!floorNear(anchor.x,anchor.z)){
+        // Respawn delay reaches zero while players are at a wall or on a
+        // modified column. Find a nearby walkable anchor at their elevation
+        // rather than continuously asking an invalid row to spawn enemies.
+        constexpr int Radius=3;
+        int best=Radius*Radius+1;
+        Cell nearby=anchor;
+        for(int dz=-Radius;dz<=Radius;++dz)for(int dx=-Radius;dx<=Radius;++dx){
+            const int score=dx*dx+dz*dz;
+            if(score>=best||!floorNear(anchor.x+dx,anchor.z+dz))continue;
+            nearby.x=anchor.x+dx;nearby.z=anchor.z+dz;best=score;
+        }
+        if(best>Radius*Radius){wave.wait=2.;return false;}
+        anchor=nearby;
+    }
     wave.begin(anchor.x,anchor.z);
     defeated.reset();enemies={};restoredWaveMobs={};initialized=false;
     prepare(area);
+    if(defeated.all()){
+        // A tiny disconnected ledge can be walkable without having a
+        // reachable spawn ring. Don't announce or record an empty wave.
+        wave.finish();
+        wave.wait=2.;
+        return false;
+    }
+    return true;
 }
 int Wildlife::advance(const micro::Area& area,Vec player,double size,double dt,std::optional<Vec> predator){
     prepare(area);

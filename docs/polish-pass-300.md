@@ -1,0 +1,118 @@
+# !Scale polish pass: 85/300 distinct fixes
+
+This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-Scale/blob/a879cd6cb8fb9d940b7dbf2d408b2696c069abc9/docs/polish-pass.md). The count is a mix of player-facing bugs and measurable engineering improvements. It does not count tests, documentation, instrumentation, or different reproductions of the same problem. These changes are for review, not a release.
+
+## Frame pacing and rendering
+
+1. Microscopic views no longer build full macro meshes for clean, distant tiles already drawn as proxies.
+2. Frames with no queued terrain rebuild skip repeated neighbor tile readiness probes.
+3. The visible terrain list uses bounded storage instead of growing a vector each frame.
+4. The composed scene no longer uploads unchanged postprocess uniform values each frame.
+5. HUD sampler and size uniforms are only refreshed when needed.
+6. Zero-strength bloom and ambient occlusion do not force a redundant offscreen composite.
+7. Frustum side planes are calculated once per camera rather than once per mesh.
+8. A draw that needs both cut and frustum checks reuses its transformed bounds.
+9. Uniform locations belong to the renderer that created the program, not another GL context.
+10. Moved-from meshes are inert instead of trying to draw with invalid ownership.
+11. Procedural spheres reuse ring trigonometry and perimeter vertices with byte-identical geometry.
+12. Procedural tubes reuse adjacent radial calculations with byte-identical geometry.
+
+## Save and world selection integrity
+
+13. Explicit saves flush the staged campaign before replacing the previous copy.
+14. The autosave timer does not repeatedly rewrite a paused campaign.
+15. Autosave failure is visible and recovery is announced when writes succeed again.
+16. Closing the window after a failed save leaves the campaign running.
+17. Unreadable existing paths are not mistaken for missing saves.
+18. A malformed or duplicate scout record cannot be silently overwritten.
+19. A malformed or duplicate position record cannot silently reset progress to camp.
+20. A malformed or duplicate seed record cannot persist a campaign against unintended terrain.
+21. A malformed terrain record cannot be silently discarded and overwritten.
+22. A premature terminator with extra data cannot be mistaken for a complete campaign.
+23. Windows line endings no longer block Linux from reading a valid campaign.
+24. A stored inventory stack above the usual limit clamps to the cap rather than vanishing.
+25. Two simultaneous registrations cannot choose the same name in different slots.
+26. Stale single-world deletion cannot erase another world that has reused that path.
+27. Clear-all is rejected if world membership has changed since confirmation.
+28. A zero-byte save cannot be launched as if it were a valid existing campaign.
+29. A stale removed row cannot silently start a fresh campaign.
+30. A stale row that points to a reused slot cannot start the replacement campaign.
+31. A parked pending save is preserved when the primary campaign is missing.
+32. A sole migration backup is preserved rather than presenting a misleading fresh start.
+33. A corrupt explicit seed cannot silently launch the default terrain.
+34. Game launch retains its exclusive picker lock from validation through construction.
+35. A stale wardrobe staging file cannot be overwritten by a new save attempt.
+36. Non-regular wardrobe profile paths are rejected consistently.
+37. An invalid equipped or unlock state cannot poison the next wardrobe profile.
+
+## Progression and encounters
+
+38. Already-paid survival waves cannot respawn threats from a stale save snapshot.
+39. An ahead-of-ledger wave reconciles to the next committed receipt instead of stalling.
+40. A maxed-out campaign cannot revive a stale hostile wave.
+41. Blocked wave spawn anchors can recover onto nearby supported ground.
+42. A map without reachable footing defers the encounter rather than retrying every frame.
+43. Coastal survey placement can try a second valid basin when the nearest cannot reach a safe landing.
+44. A finished quest unlocks the Workshop even if a full wallet is delaying its reward.
+45. Expedition creatures restored after terrain edits start on standable ground.
+46. A relocated saved creature retains health and cooldown instead of respawning freshly healed.
+47. An empty spawn ring on reachable footing does not mark a ghost wave as active.
+
+## Controls and window behavior
+
+48. A sampled controller disconnect cancels an open touch wheel.
+49. Duplicate delayed touchpad Up events cannot confirm twice.
+50. Complete button taps between samples still register for menus and gameplay.
+51. Short taps are accepted during armed remap capture.
+52. Connecting another controller does not steal control from a still-connected controller.
+53. Concurrent keyboard or gamepad settings writes no longer share one staging file.
+54. A failed input configuration write cleans up its own partial staging file.
+55. Focus loss immediately cancels stale touch, remap and hold state.
+56. A View hold interrupted by a controller swap cannot execute on the replacement device.
+57. Very short View taps still open the normal inventory action.
+58. Mouse buttons mapped to grow or shrink reach the same game action as keyboard mappings.
+59. Explicit Right Alt bindings do not also trigger the hardwired flight chord.
+60. Alt-tabbing no longer runs hazard or survival timers while the game is unfocused.
+61. High-resolution menu scrolling no longer advances a full row for every tiny touchpad pulse.
+
+## Water and scouts
+
+62. Boarding and the mooring route target the rendered hatch, not the center of the hull.
+63. Exit obstruction checks start at the actual hatch.
+64. A rotated diagonal exit cannot put the swimmer back inside the hull.
+65. Scout collision preserves the safe part of movement before contact.
+66. A flooded surface film is not accepted as navigable water with the keel still dry.
+67. Fish test rendered tail, fin and body clearance rather than simpler undersized bounds.
+68. Standing up in a narrow shoreline band no longer oscillates between land and swimming.
+69. An invalid swimmer axis does not erase input on the other axis.
+70. One invalid scout input cannot freeze healthy axes, drift, or coasting.
+71. Excess inherited scout velocity cannot skip a thin underwater obstacle.
+72. Fish cannot visually detect a swimmer through solid dividers.
+73. A restored scout berth checks the same hull and keel requirements as ordinary navigation.
+
+## Goblins and settlement terrain
+
+74. Social prompts display the active controller mapping.
+75. A fixture cannot leave an apparent social action that can't be performed through it.
+76. An actual door or fixture blocks chest interaction.
+77. Chest interaction respects the scale at which the chest can be seen.
+78. Chest interaction does not initialize incomplete settlement state.
+79. Aiming at a visible chest selects that chest rather than the nearest chest to player feet.
+80. Suspicion decays while the relevant goblin group is outside active simulation.
+81. City footprint calculations are shared across one settlement edit batch.
+82. Foragers in both outpost templates start clear of lookout masonry.
+83. Terrain-trapped guards can recover sideways to loaded, supported ground.
+84. NPC collision waits if its full footprint overlaps an unloaded tile.
+85. Small-scale grounded guards no longer accumulate false falling at 120 Hz.
+
+## Native benchmark
+
+Same ThinkPad, 240-frame citadel benchmark with three guards, 1280 × 720 drawable and 75% render scale. Before and after runs used the same content and native renderer. The comparison was made at the terrain-proxy change, before incorporating the rest of this pass.
+
+| Metric | Before | Terrain proxy |
+| --- | ---: | ---: |
+| 99th percentile frame time | 129.0 ms | 50.5 ms |
+| 99th percentile terrain chunk time | 108.7 ms | 26.6 ms |
+| Average FPS | 50.7 | 51.4 |
+
+This practical improvement is fewer long stalls, not proof of a sustained 120 FPS. A single pair of runs is not a general hardware benchmark.

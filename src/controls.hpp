@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform.hpp"
+#include "input-config-write.hpp"
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -196,20 +197,11 @@ struct Bindings {
         keys=parsed;
     }
     bool save() const{
-        if(file.empty())return true;
-        std::error_code error;
-        if(!file.parent_path().empty())std::filesystem::create_directories(file.parent_path(),error);
-        if(error)return false;
-        auto pending=file;
-        pending+=".tmp";
-        std::ofstream config(pending);
-        config<<"SCALE-CONTROLS-4\n";
-        for(int key:keys)config<<key<<' ';
-        config<<'\n';
-        config.close();
-        if(!config)return false;
-        std::filesystem::rename(pending,file,error);
-        return !error;
+        return input_config::save(file,[&](std::ofstream& config){
+            config<<"SCALE-CONTROLS-4\n";
+            for(int key:keys)config<<key<<' ';
+            config<<'\n';
+        });
     }
 };
 }

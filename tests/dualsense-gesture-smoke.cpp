@@ -6,9 +6,9 @@
 
 struct SDL_GameController {};
 struct SDL_Joystick {};
-static SDL_GameController device;
-static SDL_Joystick joystick;
-static bool connected=true,touchSupported=true,touchReadError=false;
+static SDL_GameController device,sparePad;
+static SDL_Joystick joystick,spareJoystick;
+static bool connected=true,spareAttached=false,touchSupported=true,touchReadError=false;
 static Uint8 buttons[21]{};
 static std::int16_t axes[6]{};
 static bool gyroPresent=true,gyroEnabled=false,gyroError=false,gyroEnableError=false;
@@ -19,16 +19,24 @@ extern "C" {
 int SDL_SetHint(const char*,const char*){return 1;}
 void SDL_GetVersion(SDL_version* version){*version={2,26,0};}
 int SDL_InitSubSystem(Uint32){return 0;}
-int SDL_NumJoysticks(){return connected?1:0;}
-int SDL_IsGameController(int i){return i==0;}
-SDL_GameController* SDL_GameControllerOpen(int i){return connected&&i==0?&device:nullptr;}
+int SDL_NumJoysticks(){return spareAttached?2:connected?1:0;}
+int SDL_IsGameController(int i){return (connected&&i==0)||(spareAttached&&i==1);}
+SDL_GameController* SDL_GameControllerOpen(int i){
+    if(connected&&i==0)return &device;
+    if(spareAttached&&i==1)return &sparePad;
+    return nullptr;
+}
 void SDL_GameControllerClose(SDL_GameController*){}
-SDL_Joystick* SDL_GameControllerGetJoystick(SDL_GameController*){return &joystick;}
-std::int32_t SDL_JoystickInstanceID(SDL_Joystick*){return 42;}
-int SDL_GameControllerGetAttached(SDL_GameController*){return connected;}
+SDL_Joystick* SDL_GameControllerGetJoystick(SDL_GameController* c){
+    return c==&sparePad?&spareJoystick:&joystick;
+}
+std::int32_t SDL_JoystickInstanceID(SDL_Joystick* j){return j==&spareJoystick?43:42;}
+int SDL_GameControllerGetAttached(SDL_GameController* c){return c==&sparePad?spareAttached:connected;}
 std::int16_t SDL_GameControllerGetAxis(SDL_GameController*,int i){return axes[i];}
 Uint8 SDL_GameControllerGetButton(SDL_GameController*,int i){return i>=0&&i<21?buttons[i]:0;}
-int SDL_GameControllerHasSensor(SDL_GameController*,int type){return type==platform::SensorGyro && gyroPresent;}
+int SDL_GameControllerHasSensor(SDL_GameController* c,int type){
+    return type==platform::SensorGyro && (c==&sparePad||gyroPresent);
+}
 int SDL_GameControllerSetSensorEnabled(SDL_GameController*,int type,int enabled){
     if(type!=platform::SensorGyro || !gyroPresent || (enabled && gyroEnableError))return -1;
     gyroEnabled=enabled!=0;
@@ -212,6 +220,17 @@ int main(){
     pad.sample(true,false,true);
     assert(pad.touchpadClicked());
     pad.sample(true,false,true);assert(!pad.touchpadClicked());
+    // A release-only packet with no observed button press is not Confirm.
+    pad.beginFrame();
+    pad.buttonEvent(click(platform::ControllerButtonUp,42));
+    pad.sample(true,false,true);assert(!pad.touchpadClicked());
+    // A Down delivered in the preceding frame still arms a real click.
+    pad.beginFrame();
+    pad.buttonEvent(click(platform::ControllerButtonDown,42));
+    pad.sample(true,false,true);assert(!pad.touchpadClicked());
+    pad.beginFrame();
+    pad.buttonEvent(click(platform::ControllerButtonUp,42));
+    pad.sample(true,false,true);assert(pad.touchpadClicked());
     // Some drivers delay updating SDL_GetButton until the frame AFTER
     // the SDL_CONTROLLERBUTTONUP event. Do not confirm twice.
     buttons[20]=1;pad.sample(true,false,true);
@@ -219,8 +238,48 @@ int main(){
     pad.buttonEvent(click(platform::ControllerButtonUp,42));
     pad.sample(true,false,true);
     assert(pad.touchpadClicked());
+    // Some backends repeat the Up notification while polling is still stale.
+    pad.beginFrame();
+    pad.buttonEvent(click(platform::ControllerButtonUp,42));
+    pad.sample(true,false,true);
+    assert(!pad.touchpadClicked());
     buttons[20]=0;pad.sample(true,false,true);
     assert(!pad.touchpadClicked());
+    // A pressed and released button can land in one rendered frame.
+    // SDL's sampled levels never show the tap, but menus need its edge.
+    const auto pressEvent=[](Uint32 type,int device,int button){
+        return SDL_ControllerButtonEvent{type,0,device,Uint8(button),0,0,0};
+    };
+    auto tap=[&](int device,int button){
+        pad.buttonEvent(pressEvent(platform::ControllerButtonDown,device,button));
+        pad.buttonEvent(pressEvent(platform::ControllerButtonUp,device,button));
+    };
+    pad.beginFrame();tap(42,0);pad.sample(true,false,true);
+    assert(pad.pressed(Controller::Jump)&&!pad.held(Controller::Jump));
+    pad.sample(true,false,true);assert(!pad.pressed(Controller::Jump));
+    pad.beginFrame();tap(99,0);pad.sample(true,false,true);
+    assert(!pad.pressed(Controller::Jump)); // another pad cannot move our menu
+    pad.beginFrame();
+    pad.buttonEvent(pressEvent(platform::ControllerButtonUp,42,0));
+    pad.sample(true,false,true);
+    assert(!pad.pressed(Controller::Jump)); // stale Up isn't a new tap
+    pad.beginFrame();tap(42,0);pad.sample(true,true);
+    assert(!pad.pressed(Controller::Jump)); // crossed from menu into play
+    pad.beginFrame();tap(42,0);pad.sample(false,true);
+    assert(!pad.pressed(Controller::Jump));
+    pad.beginFrame();tap(42,0);pad.sample(true,false,true);
+    assert(!pad.pressed(Controller::Jump)); // focus return must baseline
+    // The same transient input is available to a neutral-armed remap,
+    // but its reserved cancel role still wins a chord over a candidate.
+    assert(pad.capturePhysical(true)==-1);
+    pad.sample(true,false,true);assert(pad.capturePhysical(true)==-1);
+    pad.beginFrame();tap(42,2);pad.sample(true,false,true);
+    assert(pad.capturePhysical(true)==2);
+    pad.sample(true,false,true);assert(pad.capturePhysical(true)==-1);
+    pad.sample(true,false,true);assert(pad.capturePhysical(true)==-1);
+    pad.beginFrame();tap(42,6);tap(42,2);pad.sample(true,false,true);
+    assert(pad.capturePhysical(true)==-1 && pad.pressed(Controller::Start));
+    pad.capturePhysical(false);
     // Focus loss cancels all pending menu gestures.
     pad.beginFrame();
     pad.touchEvent(event(platform::ControllerTouchpadDown,42,0,.5f,.8f));
@@ -398,6 +457,27 @@ int main(){
     touchSupported=false;frame();touchSupported=true;
     assert(pad.commandWheelReleased()&&pad.commandWheelDirection()==-1);
     empty();
+    // Disconnection through either the polled state or a hotplug event
+    // must close the existing wheel with a cancelled (not selected) release.
+    openAtCenter();one(.18f,.5f);assert(pad.commandWheelDirection()==3);
+    connected=false;frame();
+    assert(pad.commandWheelReleased()&&!pad.commandWheelHeld()&&pad.commandWheelDirection()==-1);
+    frame();assert(!pad.commandWheelReleased());
+    connected=true;pad.reconnect();empty();
+    openAtCenter();one(.18f,.5f);assert(pad.commandWheelDirection()==3);
+    connected=false;pad.reconnect();
+    connected=true;pad.reconnect();empty();
+    assert(pad.commandWheelReleased()&&!pad.commandWheelHeld()&&pad.commandWheelDirection()==-1);
+    frame();assert(!pad.commandWheelReleased());
+    // The window can lose and regain focus entirely between samples.
+    // An immediate focus-loss notice must still close the held wheel and
+    // baseline any new button events, even though sample() sees focus true.
+    openAtCenter();one(.18f,.5f);assert(pad.commandWheelDirection()==3);
+    pad.beginFrame();pad.suspendInput();tap(42,0);
+    pad.sample(true,true);
+    assert(pad.commandWheelReleased()&&pad.commandWheelDirection()==-1);
+    assert(!pad.commandWheelHeld()&&!pad.pressed(Controller::Jump));
+    empty();
     // Existing fast swipes remain one-shot and never open the wheel.
     fingers[0]={true,.5f,.8f};
     pad.beginFrame();
@@ -497,5 +577,26 @@ int main(){
     buttons[1]=1;pad.sample(true,false,true);
     assert(pad.pressed(Controller::Jump)); // a genuine new press
     buttons[1]=0;pad.sample(true,false,true);
+    // A second pad joining cannot steal actively held inputs from the
+    // first pad, even if the new pad has a gyro and the original lacks it.
+    gamepad::Bindings stableDefault;pad.useBindings(stableDefault);
+    gyroPresent=false;pad.reconnect();
+    pad.sample(true,true);
+    buttons[0]=1;pad.sample(true,true);assert(pad.gameplayHeld(Controller::Jump));
+    const auto activeRevision=pad.connectionRevision();
+    spareAttached=true;pad.reconnect();
+    pad.sample(true,true);
+    assert(pad.gameplayHeld(Controller::Jump));
+    assert(!pad.gyroSample().available && pad.connectionRevision()==activeRevision);
+    // A polled disconnect has a distinct epoch, and swapping into the
+    // fallback creates a second epoch even if both states share one frame.
+    connected=false;pad.sample(true,true);
+    const auto lostRevision=pad.connectionRevision();
+    assert(lostRevision!=activeRevision && !pad.connected());
+    pad.sample(true,true);assert(pad.connectionRevision()==lostRevision);
+    pad.reconnect();pad.sample(true,true);
+    assert(pad.connected() && pad.connectionRevision()!=lostRevision);
+    assert(pad.gyroSample().available && !pad.pressed(Controller::Jump));
+    assert(!pad.gameplayHeld(Controller::Jump)); // new device inherits no hold
     std::cout<<"PASS DualSense snapshots, SDL events, remapped buttons and gyro lifecycle\\n";
 }

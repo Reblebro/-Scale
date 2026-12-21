@@ -169,5 +169,73 @@ int main(){
     State rear;
     assert(moor(rear,{0,5,0},0.,trench,clear,path));
     assert(rear.position&&rear.position->x>2.&&rear.position->z>2.&&trench(*rear.position));
+    // Board/exit from the hatch position that actually appears on top of
+    // the mesh, not an unobstructed line to the middle of the hull.
+    State hatchOnly;
+    hatchOnly.position=Vec{0,12,0};
+    const auto solidHatch=[](Vec,Vec b){return b.y<12.4;};
+    assert(!canBoard(hatchOnly,{1,11,0},solidHatch));
+    assert(canBoard(hatchOnly,{1,11,0},[](Vec,Vec b){return b.y>12.4;}));
+    hatchOnly.piloting=true;
+    const auto overhead=[](Vec a,Vec){return a.y<12.4;};
+    assert(!exitPoint(hatchOnly,wet,overhead));
+    assert(exitPoint(hatchOnly,wet,[](Vec a,Vec){return a.y>12.4;}));
+
+    // At 45 degrees a nominal 2.25 m side step is still inside the
+    // axis-aligned hull corner. Include the swimmer's collision radius.
+    hatchOnly.yaw=Pi*.25;
+    const Vec center=*hatchOnly.position;
+    const auto angledExit=exitPoint(hatchOnly,wet,path);
+    assert(angledExit);
+    const auto offset=*angledExit-center;
+    assert(std::max(std::abs(offset.x),std::abs(offset.z))>HullRadius+.24);
+
+    // A final hull sweep at the wall should use its legal displacement,
+    // not throw away an entire high-speed step for a blocked endpoint.
+    State edging;
+    edging.position=Vec{-.05,12.,0.};
+    edging.piloting=true;
+    edging.velocity={4.4,0.,0.};
+    const auto wall=[](Box b){return b.hi.x<=HullRadius;};
+    advance(edging,1./30.,0.,1.,0.,0.,wet,wall);
+    assert(edging.position->x>-.001&&edging.position->x<=0.);
+    assert(edging.velocity.x==0.&&navigable(*edging.position,wet,wall));
+    // A thin suspended sheet wets the hull center but leaves the keel
+    // dry, so it must not count as navigable on moving or loaded craft.
+    const auto suspendedSheet=[](Vec p){return p.y>11.95&&p.y<12.05;};
+    assert(suspendedSheet({0,12,0})&&!navigable({0,12,0},suspendedSheet,clear));
+    // A knee-deep sliver cannot toggle between crouched entry and
+    // standing swim exit; water deep enough for both still enters.
+    campaign_swim::State shallows;
+    Vec wader{0,2,0};
+    const auto shallowSide=[](Vec p){return p.y<2.63;};
+    assert(!campaign_swim::advance(shallows,wader,1.,.91,1./60.,{},0.,false,1.,shallowSide,sweep));
+    assert(!shallows.active&&wader.y==2.);
+    wader.y=1.96;
+    assert(campaign_swim::advance(shallows,wader,1.,.91,1./60.,{},0.,false,1.,shallowSide,sweep));
+    assert(campaign_swim::advance(shallows,wader,1.,1.5,1./60.,{},0.,false,1.,shallowSide,sweep));
+    assert(shallows.active);
+    // A bad axis sample is neutral by itself: the other strafe and
+    // throttle inputs still move the swimmer and keep the sub coasting.
+    campaign_swim::State badStick;
+    Vec strokeAt{0,12,0};
+    assert(campaign_swim::advance(badStick,strokeAt,1.,1.5,1./30.,{nan,0,.8},0.,false,1.,wet,sweep));
+    assert(strokeAt.x==0.&&strokeAt.z>0.);
+    State sampleFail, neutral;
+    sampleFail.position=neutral.position=Vec{0,12,0};
+    sampleFail.piloting=neutral.piloting=true;
+    sampleFail.velocity=neutral.velocity={.25,0,0};
+    advance(sampleFail,1./30.,nan,.6,inf,nan,wet,clear,east);
+    advance(neutral,1./30.,0.,.6,0.,0.,wet,clear,east);
+    assert(sampleFail.position==neutral.position&&sampleFail.velocity==neutral.velocity&&sampleFail.position->x>0.);
+
+    // Endpoint validation alone cannot intercept a launch impulse past a
+    // thin wall. Enforce the actual maximum thrust envelope on carryover.
+    State badCarry;
+    badCarry.position=Vec{0,12,0};badCarry.piloting=true;badCarry.velocity={330.,15.,0.};
+    const auto bulkhead=[](Box b){return b.lo.x>=5.1||b.hi.x<=5.;};
+    advance(badCarry,1./30.,0.,0.,0.,0.,wet,bulkhead);
+    assert(badCarry.position->x>0.&&badCarry.position->x<.2);
+    assert(badCarry.position->y>12.&&badCarry.position->y<12.06);
     std::cout<<"PASS isolated swimmer input, flow, scout boundary, recording, and turn cadence\n";
 }

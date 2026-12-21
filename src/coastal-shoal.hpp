@@ -25,10 +25,16 @@ inline Vec limit(Vec v,double maximum){
 template<class Wet>
 bool clear(Vec p,Vec heading,double size,const Wet& wet){
     const Vec side=unit(Vec{-heading.z,0,heading.x});
-    const double half=size*.48;
-    return wet(p)&&wet(p+heading*half)&&wet(p-heading*half)&&
-        wet(p+side*size*.16)&&wet(p-side*size*.16)&&
-        wet(p+Vec{0,size*.19,0})&&wet(p-Vec{0,size*.19,0});
+    // Keep the moving render silhouette out of stone, including the
+    // longer tail, its maximum lateral bend, and the upright dorsal fin.
+    const Vec tail=p-heading*(size*.67);
+    const Vec bend=side*(size*.17);
+    return wet(p)&&wet(p+heading*(size*.50))&&
+        wet(tail+bend+Vec{0,size*.18,0})&&wet(tail-bend+Vec{0,size*.18,0})&&
+        wet(tail+bend-Vec{0,size*.15,0})&&wet(tail-bend-Vec{0,size*.15,0})&&
+        wet(p+side*(size*.23)-heading*(size*.14)-Vec{0,size*.12,0})&&
+        wet(p-side*(size*.23)-heading*(size*.14)-Vec{0,size*.12,0})&&
+        wet(p-heading*(size*.11)+Vec{0,size*.26,0})&&wet(p-Vec{0,size*.205,0});
 }
 template<class Wet>
 bool findHabitat(Shoal& s,std::size_t i,Vec reef,const Wet& wet,const Vec* swimmer=nullptr){
@@ -63,6 +69,18 @@ void seed(Shoal& s,Vec reef,std::uint64_t key,const Wet& wet){
         findHabitat(s,i,reef,wet);
     }
     ++s.revision;
+}
+template<class Wet>
+bool directWater(Vec from,Vec to,const Wet& wet){
+    const Vec along=to-from;
+    const double reach=length(along);
+    if(!std::isfinite(reach)||reach>4.)return false;
+    // Only do the bounded line probes after the alert-radius check. Dry
+    // shelves and walls can separate two submerged points at short range.
+    const int segments=std::max(1,int(std::ceil(reach/.25)));
+    for(int i=1;i<segments;++i)
+        if(!wet(from+along*(double(i)/segments)))return false;
+    return true;
 }
 template<class Wet>
 void advance(Shoal& s,Vec reef,Vec observer,double dt,std::uint64_t key,const Wet& wet){
@@ -101,7 +119,8 @@ void advance(Shoal& s,Vec reef,Vec observer,double dt,std::uint64_t key,const We
             Vec flee=f.position-observer;
             flee.y*=.7;
             const double range=length(flee),alert=f.amber?2.1:2.65;
-            if(swimmer && range<alert && range>.001)target+=flee*((alert-range)*1.80/range);
+            if(swimmer&&range<alert&&range>.001&&directWater(f.position,*swimmer,wet))
+                target+=flee*((alert-range)*1.80/range);
             // Short-range spacing so neighbours fan out rather than stack
             // in the same orbit. This is bounded by the fixed 20-fish budget.
             for(std::size_t j=0;j<Count;++j){

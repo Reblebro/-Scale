@@ -1,6 +1,8 @@
 #include "scale-version.hpp"
 #include "game.hpp"
+#include "campaign-save.hpp"
 #include "survey-navigation.hpp"
+#include "terrain-view-budget.hpp"
 #include "homestead.hpp"
 #include "graphics-dashboard.hpp"
 #include "menu-hit-test.hpp"
@@ -409,7 +411,8 @@ void Game::checkRestoredScout(){
     const auto lo=parent(floorCell(bounds.lo),32),hi=parent(floorCell(bounds.hi),32);
     for(int z=lo.z;z<=hi.z;++z)for(int x=lo.x;x<=hi.x;++x)
         if(!world.tileReady(x,z))return;
-    if(!world.waterAt(p) || !scoutClear(bounds)){
+    if(!campaign_sub::navigable(p,
+        [&](Vec point){return world.waterAt(point);},[&](Box box){return scoutClear(box);})){
         scoutSub.reset();scoutSub.searchCooldown=1.5;
         message("Saved scout berth is blocked. Swim into open water to find the scout again.");
         return;
@@ -1723,7 +1726,13 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
     }
     updateHorrorAudio(dt);
     updateLesson();
-    if((fileTimer+=dt)>7){fileTimer=0;save();}
+    if(!paused&&!saveFile.empty()&&(fileTimer+=dt)>7){
+        fileTimer=0;
+        const bool saved=save(false);
+        if(!saved&&!autosaveFailed)message("Autosave failed. The last good save is intact.");
+        else if(saved&&autosaveFailed)message("Autosave is working again.");
+        autosaveFailed=!saved;
+    }
 }
 
 std::optional<Cell> Game::findDeposit(Cell machine,int material,int range) const {
@@ -2432,6 +2441,28 @@ void Game::drawGate(Vec origin,double scale,bool final){
     }
 }
 
+namespace {
+enum class FramePhase { Simulation, Setup, Detail, Chunks, Shadows, Terrain, Actors, Sky, Hud, Drain, Count };
+constexpr std::array phaseNames{"simulation","setup","detail","chunks","shadows","terrain","actors","sky","hud_and_post","gpu_drain"};
+using ProfileClock=std::chrono::steady_clock;
+using PhaseRow=std::array<double,static_cast<std::size_t>(FramePhase::Count)>;
+struct FrameBreakdown {
+    PhaseRow elapsed{};
+    ProfileClock::time_point last=ProfileClock::now();
+};
+thread_local FrameBreakdown* benchmarkFrame=nullptr;
+void endPhase(FramePhase phase){
+    if(!benchmarkFrame)return;
+    const auto now=ProfileClock::now();
+    benchmarkFrame->elapsed[std::size_t(phase)]+=std::chrono::duration<double,std::milli>(now-benchmarkFrame->last).count();
+    benchmarkFrame->last=now;
+}
+struct MeasureFrame {
+    FrameBreakdown& row;
+    explicit MeasureFrame(FrameBreakdown& value):row(value){benchmarkFrame=&row;}
+    ~MeasureFrame(){benchmarkFrame=nullptr;}
+};
+}
 void Game::drawField(){
     if(usedTurns!=generator.turns)makeCoil();
     if(dirtyGrid)makeCircuitMesh();
@@ -2525,9 +2556,11 @@ void Game::drawField(){
     }
     for(const auto& gate:gates)if(gate && length(*gate-eye)<45)view.gateLights[view.gateLightCount++]=*gate+Vec{0,1,0};
     renderer.start(view,fieldWidth,fieldHeight,lamps);
+    endPhase(FramePhase::Setup);
     std::array<Cut,FineDepth> cuts{};
     const int visibleDepth=prepareMatterDetails(world,detail,eye,precision,
         (modernWorld && precision>0) || std::abs(goalZoom-zoom)>0.10?1:2,cuts);
+    endPhase(FramePhase::Detail);
     const Cell current=parent(floorCell(feet),32);
     const int depth=int(feet.y);
     const int residentRadius=precision>=6?1:3;
@@ -2552,7 +2585,10 @@ void Game::drawField(){
     const int rebuildBudget=modernWorld?1:std::abs(goalZoom-zoom)>0.1?1:2;
     // Build visible chunks first, so the shadow and color passes use the
     // same meshes. Cached off-screen trees also cast into the visible scene.
-    std::vector<std::pair<Cell,bool>> visibleTiles;
+    std::array<std::pair<Cell,bool>,49> visibleTiles{};
+    std::size_t visibleTileCount=0;
+    const auto now=std::chrono::steady_clock::now();
+    const auto editTile=parent(floorCell(lastPlayerTerrainPoint),32);
     for(int radius=0;radius<=drawRadius;radius++)for(int dz=-radius;dz<=radius;dz++)for(int dx=-radius;dx<=radius;dx++){
         if(std::max(std::abs(dx),std::abs(dz))!=radius)continue;
         Cell tile{current.x+dx,0,current.z+dz};
@@ -2560,11 +2596,14 @@ void Game::drawField(){
         if(radius && !inView(tile))continue;
         auto& mesh=chunks[tile];
         const bool outer=radius>2;
-        const bool edited=mesh.depth>=0 && mesh.version!=world.meshVersion(tile);
-        const bool exactEdited=!outer && !mesh.proxyOnly && mesh.depth>=0 &&
-            mesh.exactVersion!=world.exactMeshVersion(tile);
-        const auto now=std::chrono::steady_clock::now();
-        const auto editTile=parent(floorCell(lastPlayerTerrainPoint),32);
+        const auto macroVersion=world.meshVersion(tile),fineVersion=world.exactMeshVersion(tile);
+        const bool edited=mesh.depth>=0 && mesh.version!=macroVersion;
+        const bool exactEdited=!outer && mesh.depth>=0 && mesh.exactVersion!=fineVersion;
+        const double nearX=std::max({0.0,tile.x*32.0-eye.x,eye.x-(tile.x+1)*32.0});
+        const double nearZ=std::max({0.0,tile.z*32.0-eye.z,eye.z-(tile.z+1)*32.0});
+        const double distanceSquared=nearX*nearX+nearZ*nearZ;
+        const bool proxy=terrain_view_budget::proxyBuild(outer,precision,distanceSquared,
+            macroVersion!=0||fineVersion!=0,mesh.depth>=0,mesh.proxyOnly);
         const bool localPlayer=lastPlayerTerrainRevision &&
             now-lastPlayerTerrainAt<std::chrono::milliseconds(350) &&
             std::abs(editTile.x-tile.x)<=1 && std::abs(editTile.z-tile.z)<=1;
@@ -2575,22 +2614,22 @@ void Game::drawField(){
         const bool exactDue=(exactEdited || treeEdited) && now-mesh.lastTerrainUpload>=
             std::chrono::milliseconds(localPlayer?32:180);
         const bool remake=mesh.depth<0 || edited || exactDue ||
-            (!outer && (mesh.proxyOnly || depth+4<mesh.depth));
-        bool ready=true;
-        if(modernWorld && world.seed && world.sculptedTerrain)
-            for(int az=-1;az<=1;++az)for(int ax=-1;ax<=1;++ax)
-                ready=ready && world.tileReady(tile.x+ax,tile.z+az);
-        // No synchronous far-chunk generation from the draw thread. Rebuild
-        // at most the frame budget, including edits at shared tile corners.
-        if(remake && ready && rebuilds<rebuildBudget){
-            terrainMesh(mesh,tile,depth,outer);rebuilds++;
+            (!proxy && (mesh.proxyOnly || depth+4<mesh.depth));
+        // Only a mesh actually queued for rebuild needs a ready stencil.
+        // No synchronous far-chunk generation from this draw budget.
+        if(remake && rebuilds<rebuildBudget){
+            bool ready=true;
+            if(modernWorld && world.seed && world.sculptedTerrain)
+                for(int az=-1;az<=1;++az)for(int ax=-1;ax<=1;++ax)
+                    ready=ready && world.tileReady(tile.x+ax,tile.z+az);
+            if(ready){terrainMesh(mesh,tile,depth,proxy);++rebuilds;}
         }
         if(mesh.depth<0 || (!radius && !inView(tile)))continue;
-        const double nearX=std::max({0.0,tile.x*32.0-eye.x,eye.x-(tile.x+1)*32.0});
-        const double nearZ=std::max({0.0,tile.z*32.0-eye.z,eye.z-(tile.z+1)*32.0});
-        const bool distant=outer || mesh.proxyOnly || std::hypot(nearX,nearZ)>(precision?18:42);
-        visibleTiles.emplace_back(tile,distant);
+        const double farDistance=precision?18.:42.;
+        const bool distant=outer || mesh.proxyOnly || distanceSquared>farDistance*farDistance;
+        visibleTiles[visibleTileCount++]={tile,distant};
     }
+    endPhase(FramePhase::Chunks);
     if(view.forestLighting){
         // Stable, order-independent revision: any changed or newly streamed
         // caster invalidates the cached map. Camera rotation alone does not.
@@ -2633,8 +2672,10 @@ void Game::drawField(){
             renderer.endCreatureShadow();
         }
     }
+    endPhase(FramePhase::Shadows);
     renderer.faceCulling(true);
-    for(const auto& [tile,distant]:visibleTiles){
+    for(std::size_t i=0;i<visibleTileCount;++i){
+        const auto& [tile,distant]=visibleTiles[i];
         auto& mesh=chunks.at(tile);
         const Vec location{double(tile.x*32),0,double(tile.z*32)};
         renderer.draw(distant?mesh.proxy:mesh.terrain,location,
@@ -2658,6 +2699,7 @@ void Game::drawField(){
     }
     drawMatterDetails(detail,visibleDepth,cuts);
     renderer.faceCulling(false);
+    endPhase(FramePhase::Terrain);
     if(built){
         if(legacyRig && length(eye-Rig)<105){
             const double distance=length(eye-Rig);
@@ -2695,6 +2737,7 @@ void Game::drawField(){
         const auto cell=parent(target->cell,subdivisions(target->level-precision));
         drawTerrainSelection(world,cell,precision,target->id,1.0f);
     }
+    endPhase(FramePhase::Actors);
 }
 
 namespace {
@@ -3499,7 +3542,7 @@ bool Game::fieldKitService() const{
 }
 void Game::buyFieldKit(){
     using enum fieldkit::Purchase;
-    switch(fieldKits.buy(fieldkit::Kit(fieldKitRow),fieldKitService(),worldThreads.paid!=0,progression)){
+    switch(fieldKits.buy(fieldkit::Kit(fieldKitRow),fieldKitService(),worldThreads.anyComplete(),progression)){
         case Installed:fieldKitNotice="Installed. No need to equip it.";break;
         case CampOnly:fieldKitNotice="Install at Base Camp, on foot at full scale.";break;
         case NeedsStory:fieldKitNotice="Complete any Field Journal story first.";break;
@@ -3531,12 +3574,12 @@ void Game::drawFieldWorkshop(float){
         surveyLine(renderer,{row.x+12*s,row.y+29*s,row.w-24*s,17*s},plan.description,creamInk,.72f*s);
     }
     const bool installed=fieldKits.installed(fieldkit::Kit(fieldKitRow));
-    const bool eligible=!installed&&fieldKitService()&&worldThreads.paid!=0&&progression.balance()>=18;
+    const bool eligible=!installed&&fieldKitService()&&worldThreads.anyComplete()&&progression.balance()>=18;
     std::string hint=fieldKitNotice;
     if(hint.empty()){
         if(installed)hint="Installed and active.";
         else if(!fieldKitService())hint="Browse anywhere. Install at Base Camp.";
-        else if(worldThreads.paid==0)hint="Complete any journal story to unlock installation.";
+        else if(!worldThreads.anyComplete())hint="Complete any journal story to unlock installation.";
         else if(progression.balance()<18)hint="Not enough Lifebloom. Nothing will be spent.";
         else hint="One-time purchase. No need to equip.";
     }
@@ -3858,7 +3901,7 @@ void Game::drawHud(){
             renderer.text(x,64*s,title,creamInk,.79f*s);
             renderer.text(x,85*s,guide,mint,.70f*s);
             renderer.text(x,103*s,hint,creamInk,.68f*s);
-        }else if(worldThreads.paid==0)
+        }else if(!worldThreads.anyComplete())
             renderer.text(fieldWidth-m-148*s,64*s,
                 gamepadConnected?"Map / Field Journal":keyName(platform::M)+" Map / Journal",menuMuted,.65f*s);
     }
@@ -4453,8 +4496,10 @@ void Game::draw(int width,int height) {
     renderer.drawSky();
     if(objectInspection)drawInspectionObject();
     else if(!scoutSub.piloting)drawWeapon();
+    endPhase(FramePhase::Sky);
     drawHud();
     renderer.finishHud();
+    endPhase(FramePhase::Hud);
 }
 
 namespace {
@@ -4485,7 +4530,7 @@ bool readTerrainEdit(std::istream& entry,Edit& edit){
     return entry.eof();
 }
 }
-bool Game::save() {
+bool Game::save(bool durable) try {
     if(saveFile.empty())return true;
     std::error_code error;
     const auto folder=saveFile.parent_path();
@@ -4494,7 +4539,8 @@ bool Game::save() {
     auto pending=saveFile;pending+=".tmp";
     std::ofstream out(pending);
     if(!out)return false;
-    out<<"FRONTIER 7\n"<<std::setprecision(12);
+    out.imbue(std::locale::classic());
+    out<<"FRONTIER 7\n"<<std::setprecision(std::numeric_limits<double>::max_digits10);
     out<<"mode "<<modernWorld<<"\nroll "<<lootState<<" "<<rollCooldown<<"\n";
     const double savedYaw=level>=0?surfaceYaw:yaw;
     const double savedPitch=level>=0?surfacePitch:pitch;
@@ -4565,8 +4611,10 @@ bool Game::save() {
     out<<"end\n";
     out.close();
     if(!out)return false;
-    std::filesystem::rename(pending,saveFile,error);
-    if(error)return false;
+    const auto result=campaign_save::commit(pending,saveFile,durable);
+    if(result==campaign_save::Commit::Failed)return false;
+    if(result==campaign_save::Commit::NeedsDirectorySync)
+        std::cerr<<"!Scale: world saved, but the filesystem could not confirm the directory flush.\n";
     // A successful world commit is not invalidated by shared-profile failure.
     if(!identity::saveProfile(identity::profile(saveFile),wardrobe)){
         if(!wardrobeProfileWarning){
@@ -4576,6 +4624,9 @@ bool Game::save() {
         }
     }else wardrobeProfileWarning=false;
     return true;
+}catch(const std::exception& problem){
+    std::cerr<<"!Scale: campaign could not save: "<<problem.what()<<'\n';
+    return false;
 }
 void Game::load(){
     scoutSub.reset();
@@ -4586,26 +4637,36 @@ void Game::load(){
     if(saveFile.empty())return;
     std::ifstream in(saveFile);
     if(!in){
-        if(std::filesystem::exists(saveFile)){
+        std::error_code inspectError;
+        if(std::filesystem::exists(saveFile,inspectError)||inspectError){
             message("Save is unreadable. Original kept intact.");
             readOnly();
         }
         return;
     }
+    if(!campaign_save::regularWithinLimit(saveFile)){
+        message("Save exceeds the supported size or could not be inspected. Original kept intact.");
+        readOnly();
+        return;
+    }
+    in.imbue(std::locale::classic());
     std::string line;
-    if(!std::getline(in,line) || (line!="FRONTIER 3" && line!="FRONTIER 4" && line!="FRONTIER 5" && line!="FRONTIER 6" && line!="FRONTIER 7")){
+    if(!std::getline(in,line) || !campaign_save::acceptedHeader(line)){
         message("Save format is unrecognized. Original kept intact.");
         readOnly();
         return;
     }
     progression={}; // historical saves have no Lifebloom economy record
     bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false;
-    std::size_t read=0;
-    bool complete=false;
-    while(std::getline(in,line) && read++<600000) {
+    bool complete=false,positionSeen=false,scoutSeen=false,seedSeen=false;
+    while(std::getline(in,line)) {
         std::istringstream entry(line);
+        entry.imbue(std::locale::classic());
         std::string key;entry>>key;
-        if(key=="end"){complete=true;break;}
+        if(key=="end"){
+            complete=campaign_save::atEnd(entry)&&campaign_save::atEnd(in);
+            break;
+        }
         if(key=="lifebloom_progress"){
             if(progressionSeen || !progression.read(entry)){
                 message("Progression record is invalid or newer. Original save kept intact.");
@@ -4638,16 +4699,33 @@ void Game::load(){
             }
         }else if(key=="pos"){
             Vec pos;double h,p,z;
-            if(entry>>pos.x>>pos.y>>pos.z>>h>>p>>z && std::max(std::abs(pos.x),std::abs(pos.z))<2048 &&
-                pos.y>=0 && pos.y<96 && std::isfinite(h) && std::isfinite(p) && std::isfinite(z)){
-                feet=pos;yaw=std::remainder(h,2*Pi);pitch=std::clamp(p,-1.54,1.54);zoom=goalZoom=std::clamp(z,0.0,mobility::SurfaceZoom);
+            if(!positionSeen && (entry>>pos.x>>pos.y>>pos.z>>h>>p>>z) &&
+               campaign_save::validPosition(pos) && std::isfinite(h) && std::isfinite(p) &&
+               std::isfinite(z) && campaign_save::atEnd(entry)){
+                feet=pos;yaw=std::remainder(h,2*Pi);pitch=std::clamp(p,-1.54,1.54);
+                zoom=goalZoom=std::clamp(z,0.0,mobility::SurfaceZoom);
                 precision=mobility::surfaceDetail(zoom);
+            }else{
+                message("World position could not be restored. Original save kept intact.");
+                readOnly();
             }
+            positionSeen=true;
         }else if(key=="scout1"){
-            campaign_sub::read(entry,scoutSub);
+            if(scoutSeen||!campaign_sub::read(entry,scoutSub)){
+                message("Scout record is invalid. Original save kept intact.");
+                readOnly();
+            }
+            scoutSeen=true;
         }else if(key=="seed"){
+            std::string spelling;
             std::uint64_t value;
-            if(entry>>value)world.setSeed(value);
+            if(!seedSeen&&(entry>>spelling)&&!spelling.empty()&&spelling.front()!='-'&&campaign_save::atEnd(entry)){
+                std::istringstream number(spelling);
+                number.imbue(std::locale::classic());
+                if(number>>value&&campaign_save::atEnd(number))world.setSeed(value);
+                else{message("World seed is invalid. Original save kept intact.");readOnly();}
+            }else{message("World seed is invalid. Original save kept intact.");readOnly();}
+            seedSeen=true;
         }else if(key=="rigmode"){
             entry>>legacyRig;
         }else if(key=="state"){
@@ -4825,12 +4903,16 @@ void Game::load(){
             }
         }else if(key=="bag") {
             int id;std::int64_t units;
-            if(entry>>id>>units && id>0 && id<ItemLimit && units>=0 && units<std::int64_t(FullBlock)*1000000)bag[id]=(units/FullBlock)*FullBlock;
+            if(entry>>id>>units && id>0 && id<ItemLimit && units>=0)
+                bag[id]=campaign_save::inventoryUnits(units);
         }else if(key=="edit" || key=="arch") {
             Edit edit{};
             if(readTerrainEdit(entry,edit)){
                 edit.architectural=edit.architectural || key=="arch";
                 world.restoreEdit(edit);
+            }else{
+                message("Terrain edit record is invalid. Original save kept intact.");
+                readOnly();
             }
         }else if(key=="dev"){
             Cell c,n;int id,closed;
@@ -5285,6 +5367,23 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     };
     require(wantsCapture(),"default field is free to move");
     travel(threads::Place::Camp);
+    {
+        // A success receipt can be pending in a full wallet. Gear access
+        // depends on completion, not whether the payout already fit.
+        const auto previous=progression;
+        const auto threadsBefore=worldThreads;
+        const auto kitsBefore=fieldKits;
+        worldThreads.stage[2]=threads::stories[2].count;
+        require(progression.earn(lifebloom::Progression::MaxCredits),"fill test wallet");
+        fieldKitRow=0;
+        buyFieldKit();
+        require(fieldKits.installed(fieldkit::Kit::Trail),"completed route unlocks workshop before payout");
+        require(progression.balance()==lifebloom::Progression::MaxCredits-18,"kit frees room");
+        updateWorldThreads(.2);
+        require(worldThreads.claimed(2)&&progression.balance()==lifebloom::Progression::MaxCredits,
+            "pending payout fits after installing the kit");
+        progression=previous;worldThreads=threadsBefore;fieldKits=kitsBefore;fieldKitNotice.clear();
+    }
     constexpr int layoutWidth=1280,layoutHeight=720;
     const auto click=[&](menuui::Rect box){
         settingsClick(box.x+box.w*.5f,box.y+box.h*.5f,layoutWidth,layoutHeight);
@@ -5530,6 +5629,30 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
             restored.fieldKits.installed(fieldkit::Kit::Scout),
             "native save roundtrip preserves quest receipts, wallet and all kits");
         restored.readOnly();
+    }
+    {
+        std::ofstream fixture(sample,std::ios::binary);
+        fixture<<"FRONTIER 7\r\nmode 1\r\npos 0.5 29 -7.1 0 0 0\r\n"
+            <<"bag "<<Dirt<<" "<<(1000000LL*FullBlock)<<"\r\nend\r\n";
+        fixture.close();
+        Game portable(renderer,data,sample,true,true);
+        require(!portable.saveFile.empty()&&portable.bag[Dirt]==999999LL*FullBlock,
+            "Windows newlines and above-cap stored inventory survive loading");
+        portable.readOnly();
+    }
+    for(const auto damaged:{
+            "FRONTIER 7\nmode 1\nscout1 invalid\nend\n",
+            "FRONTIER 7\nmode 1\npos broken\nend\n",
+            "FRONTIER 7\nmode 1\nseed -1\nend\n",
+            "FRONTIER 7\nmode 1\nedit broken\nend\n",
+            "FRONTIER 7\nmode 1\nend extra\n",
+            "FRONTIER 7\nmode 1\nend\nbag 1 16777216\n"}){
+        {std::ofstream fixture(sample);fixture<<damaged;}
+        {Game recovered(renderer,data,sample,true,true);
+         require(recovered.saveFile.empty(),"damaged save opened read-only");}
+        std::ifstream file(sample);
+        require(std::string(std::istreambuf_iterator<char>(file),{})==damaged,
+            "damaged world is preserved byte-for-byte after shutdown");
     }
     std::filesystem::remove_all(temp);
     key(M);key(Right);
@@ -6590,17 +6713,25 @@ void Game::benchmarkGoblins(){
         const Vec focus=goblin().feet+Vec{0,.76*goblinScale(),0}-camera();
         yaw=std::atan2(focus.x,-focus.z)+std::sin(i*.021)*.055;
         pitch=std::atan2(focus.y,std::hypot(focus.x,focus.z));
+        endPhase(FramePhase::Simulation);
         draw(1280,720);
         renderer.settle(); // Wait for actual rendering; don't time submission alone.
+        endPhase(FramePhase::Drain);
         return std::chrono::duration<double,std::milli>(afterNpc-npcStart).count();
     };
     for(int i=0;i<60;++i)drawFrame(i);
     std::array<double,frames> times{},brains{};
+    std::array<PhaseRow,frames> phases{};
     int visibleFrames=0,peakSubmitted=0,budgetHits=0;
     for(int i=0;i<frames;++i){
         benchmarkGoblinSubmissions=0;
         const auto start=Clock::now();
-        brains[i]=drawFrame(i+60);
+        FrameBreakdown breakdown;
+        {
+            MeasureFrame sample(breakdown);
+            brains[i]=drawFrame(i+60);
+        }
+        phases[i]=breakdown.elapsed;
         times[i]=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
         visibleFrames+=benchmarkGoblinSubmissions>0;
         peakSubmitted=std::max(peakSubmitted,benchmarkGoblinSubmissions);
@@ -6616,6 +6747,15 @@ void Game::benchmarkGoblins(){
         <<" max_guards_submitted="<<peakSubmitted<<" resolution=1280x720 scale_3D="<<renderer.renderScale()
         <<"% avg_fps="<<frames*1000./total<<" p95_ms="<<percentile(times,.95)<<" p99_ms="<<percentile(times,.99)
         <<" npc_p95_ms="<<percentile(brains,.95)<<" frames_within_120fps_budget="<<budgetHits<<"/"<<frames<<"\n";
+    // Draw calls are asynchronous: these are CPU submission and wait bins,
+    // not GPU pass timings. Driver waits can happen inside any draw bin.
+    for(std::size_t phase=0;phase<phaseNames.size();++phase){
+        std::array<double,frames> bucket{};
+        for(int i=0;i<frames;++i)bucket[i]=phases[i][phase];
+        std::sort(bucket.begin(),bucket.end());
+        std::cout<<"frame_phase "<<phaseNames[phase]<<" median_ms="<<percentile(bucket,.5)
+            <<" p95_ms="<<percentile(bucket,.95)<<" p99_ms="<<percentile(bucket,.99)<<"\n";
+    }
 }
 
 void modelTests(const std::filesystem::path& data){
