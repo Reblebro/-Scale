@@ -1,4 +1,4 @@
-# !Scale polish pass: 131/300 distinct fixes
+# !Scale polish pass: 132/300 distinct fixes
 
 This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-Scale/blob/a879cd6cb8fb9d940b7dbf2d408b2696c069abc9/docs/polish-pass.md). The count is a mix of player-facing bugs and measurable engineering improvements. It does not count tests, documentation, instrumentation, or different reproductions of the same problem. These changes are for review, not a release.
 
@@ -190,6 +190,8 @@ This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-
 130. Malformed or duplicate reward-roll records no longer silently change the loot sequence or clear its cooldown. Recovery preserves the original save and the first valid record.
 
 131. A sprint or crouch button carried through a pause no longer combines with a fresh press to change day into night. A deliberate two-button shortcut continues to work.
+
+132. The warning beacon uses its physical location for quest interaction instead of the center of camp. The eastern approach now works without widening the aiming or line-of-sight rules.
 
 ## Native benchmark
 

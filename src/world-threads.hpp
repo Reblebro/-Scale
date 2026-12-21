@@ -45,6 +45,9 @@ struct Sites {
 };
 
 inline Vec warningPost(const Sites& s){return s.at(Place::Camp)+Vec{3,0,0};}
+inline Vec objectivePoint(const Sites& s,const Leg& leg){
+    return leg.place==Place::Camp&&leg.way==Way::Operate?warningPost(s):s.at(leg.place);
+}
 
 namespace detail {
 inline constexpr double CoastSurface=24., RecorderDepth=22.15;
@@ -239,7 +242,7 @@ inline Update observe(Progress& p,const Sites& sites,const Contact& c,lifebloom:
             const auto& leg=story.legs[step];
             const bool interaction=leg.way==Way::Operate || leg.way==Way::Recover || leg.way==Way::Small;
             const bool trigger=interaction?operated==leg.place:!operated;
-            if(trigger&&qualifies(leg,sites.at(leg.place),c)){++step;result.moved|=1u<<unsigned(id);}
+            if(trigger&&qualifies(leg,objectivePoint(sites,leg),c)){++step;result.moved|=1u<<unsigned(id);}
         }
         if((!operated||(result.moved&(1u<<unsigned(id))))&&step==story.count&&!p.claimed(id)&&wallet.earn(story.reward)){
             p.paid|=1u<<unsigned(id);result.paid|=1u<<unsigned(id);

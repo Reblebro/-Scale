@@ -133,10 +133,18 @@ int main(){
     assert(activate(Shore,contact(Shore,1.,false)).moved==1);
     assert(threads::signalStation(p)==Camp && !p.warningRaised());
     assert(visit(Camp).paid==0 && p.stage[0]==2);
-    auto raised=activate(Camp,contact(Camp,1.,false));
+    // The visible beacon is three metres east of Base Camp. An approach
+    // 2.75 m east of the beacon can reach its handle from outside the
+    // base's old 5.5 m radius. A far-side request cannot skip that range.
+    auto farSide=contact(Camp,1.,false);farSide.feet.x-=3.;
+    auto eastPath=contact(Camp,1.,false);eastPath.feet.x+=5.75;
+    auto raised=activate(Camp,eastPath);
     assert(raised.moved==1 && raised.paid==1 && p.warningRaised());
     assert(activate(Camp,contact(Camp,1.,false)).paid==0);
     assert(!threads::signalStation(p));
+    threads::Progress outOfReach;
+    outOfReach.stage[0]=2;
+    assert(threads::observe(outOfReach,sites,farSide,wallet,Camp).moved==0);
     assert(wallet.balance()==54);
     // Pin a still-active story separately from the completed journey above.
     p.stage[1]=2;

@@ -3005,8 +3005,7 @@ std::string Game::waypointName(threads::Place site) const{
 }
 
 Vec Game::journalGoal(int story,int stage) const{
-    const auto site=threads::stories[story].legs[stage].place;
-    return story==0 && site==threads::Place::Camp?threads::warningPost(worldThreadSites):worldThreadSites.at(site);
+    return threads::objectivePoint(worldThreadSites,threads::stories[story].legs[stage]);
 }
 std::string Game::routeBearing(int id) const{
     if(!surveyReady || id<0 || id>=threads::Count ||
@@ -3392,10 +3391,10 @@ std::optional<threads::Place> Game::aimedSignalStation() const{
     constexpr double reach=3.6;
     for(const auto& leg:threads::stories[0].legs){
         if(leg.way!=threads::Way::Operate)continue;
-        const auto point=worldThreadSites.at(leg.place);
+        const auto point=threads::objectivePoint(worldThreadSites,leg);
         if(!threads::qualifies(leg,point,contact))continue;
         const bool campPost=leg.place==threads::Place::Camp;
-        const auto at=campPost?surveyGround(threads::warningPost(worldThreadSites)):std::optional{point};
+        const auto at=campPost?surveyGround(point):std::optional{point};
         if(!at)continue;
         const auto cell=floorCell(*at);
         if(!world.tileReady(cell.x>>5,cell.z>>5))continue;
