@@ -1,4 +1,4 @@
-# !Scale polish pass: 104/300 distinct fixes
+# !Scale polish pass: 107/300 distinct fixes
 
 This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-Scale/blob/a879cd6cb8fb9d940b7dbf2d408b2696c069abc9/docs/polish-pass.md). The count is a mix of player-facing bugs and measurable engineering improvements. It does not count tests, documentation, instrumentation, or different reproductions of the same problem. These changes are for review, not a release.
 
@@ -129,6 +129,12 @@ This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-
 102. Steam Input changing an active controller's mapping cannot replay a held physical button as a new gameplay press.
 103. An interrupted world registration is visible and reclaimable with explicit confirmation instead of silently reserving a slot forever.
 104. x86 mesh uploads recompute identical culling bounds with a packed reduction, reducing CPU work without changing geometry.
+
+## Fourth tranche: safer legacy migration
+
+105. Save loading inspects the source before opening it, rejecting unsupported file types and bounding header reads rather than trying to read an unsuitable source.
+106. A valid modern campaign with Windows line endings no longer creates an unnecessary legacy backup when opened on Linux.
+107. Legacy campaigns cannot migrate and overwrite the original if a complete, verified backup cannot be placed; interrupted staging does not prevent a fresh backup attempt.
 
 ## Native benchmark
 

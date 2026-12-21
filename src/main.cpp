@@ -1,3 +1,4 @@
+#include "campaign-save.hpp"
 #include "campaign-swim-checks.hpp"
 #include "campaign-sub-checks.hpp"
 #include "game.hpp"
@@ -344,19 +345,6 @@ void reportLaunchError(const std::string& error,bool interactive) {
         SDL_ShowSimpleMessageBox(0x10,"!Scale launch error",message.c_str(),nullptr);
 #endif
 }
-void preserveOldSave(const std::filesystem::path& save) {
-    if(save.empty())return;
-    std::error_code error;
-    if(!std::filesystem::is_regular_file(save,error) || error)return;
-    std::ifstream input(save);
-    std::string header;
-    if(std::getline(input,header) && header=="FRONTIER 7")return;
-    auto backup=save;
-    backup+=".pre-0.6.0";
-    if(std::filesystem::exists(backup,error) || error)return;
-    if(!std::filesystem::copy_file(save,backup,std::filesystem::copy_options::none,error) && error)
-        std::cerr<<"!Scale could not back up the old save: "<<error.message()<<"\n";
-}
 std::filesystem::path defaultSave() {
 #ifdef _WIN32
     const auto* local=_wgetenv(L"LOCALAPPDATA");
@@ -666,7 +654,8 @@ int main(int argc,char* argv[]) {
         std::filesystem::path activeSave;
         const auto openWorld=[&](const std::filesystem::path& path,std::unique_ptr<SaveLock> owned=nullptr){
             if(!owned)owned=std::make_unique<SaveLock>(path);
-            preserveOldSave(path);
+            if(!campaign_save::preserveLegacyBackup(path))
+                throw std::runtime_error("Could not protect the old world before migration. Original kept intact; check storage and the migration backup.");
             auto next=std::make_unique<Game>(renderer,data,path,true,selectWorld || noSave);
             if(selectWorld){
                 const auto options=WorldLibrary(save).list();

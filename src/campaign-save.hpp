@@ -1,6 +1,9 @@
 #pragma once
 #include "world.hpp"
+#include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <string>
 #include <istream>
 #include <limits>
 #include <locale>
@@ -27,6 +30,16 @@ inline bool regularWithinLimit(const std::filesystem::path& path,
     const auto size=std::filesystem::file_size(path,error);
     return !error&&size>0&&size<=maximum;
 }
+enum class Source { Missing, Ready, Unreadable };
+inline Source source(const std::filesystem::path& path){
+    std::error_code error;
+    const auto stat=std::filesystem::status(path,error);
+    if(error==std::errc::no_such_file_or_directory ||
+       (!error&&stat.type()==std::filesystem::file_type::not_found))return Source::Missing;
+    if(error || !std::filesystem::is_regular_file(stat))return Source::Unreadable;
+    const auto bytes=std::filesystem::file_size(path,error);
+    return !error&&bytes>0&&bytes<=MaxBytes?Source::Ready:Source::Unreadable;
+}
 inline bool validPosition(Vec p){
     return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&
            p.x>=-2048&&p.x<2048&&p.z>=-2048&&p.z<2048&&p.y>=0&&p.y<ForestWorldHeight;
@@ -36,6 +49,14 @@ inline bool acceptedHeader(std::string_view header){
     if(!header.empty()&&header.back()=='\r')header.remove_suffix(1);
     return header=="FRONTIER 3"||header=="FRONTIER 4"||header=="FRONTIER 5"||
            header=="FRONTIER 6"||header=="FRONTIER 7";
+}
+inline bool readHeader(std::istream& in,std::string& header){
+    // All supported headers fit including a CR from a Windows text file.
+    char line[12]{};
+    if(!in.getline(line,sizeof(line)))return false;
+    header.assign(line,std::size_t(in.gcount()-(in.eof()?0:1)));
+    if(!header.empty()&&header.back()=='\r')header.pop_back();
+    return acceptedHeader(header);
 }
 inline std::int64_t inventoryUnits(std::int64_t units){
     // Never discard an entire saved stack merely because a long-running
@@ -79,4 +100,45 @@ inline Commit commit(const std::filesystem::path& stage,const std::filesystem::p
         Commit::Replaced:Commit::NeedsDirectorySync;
 #endif
 }
+inline bool preserveLegacyBackup(const std::filesystem::path& path){
+    namespace fs=std::filesystem;
+    if(path.empty()||source(path)!=Source::Ready)return true;
+    std::ifstream in(path,std::ios::binary);
+    std::string header;
+    if(!readHeader(in,header)||header=="FRONTIER 7")return true;
+    in.close();
+    auto backup=path;backup+=".pre-0.6.0";
+    const auto state=source(backup);
+    if(state==Source::Ready){
+        std::ifstream previous(backup,std::ios::binary);
+        return readHeader(previous,header)&&header!="FRONTIER 7";
+    }
+    if(state!=Source::Missing)return false;
+    // The caller holds the world lock. Publish only a complete, flushed
+    // backup. A partially copied staging file from a previous shutdown
+    // does not block a later retry.
+    const auto tick=std::chrono::steady_clock::now().time_since_epoch().count();
+    for(int i=0;i<16;++i){
+        auto folder=backup;folder+=".pending-"+std::to_string(tick)+"-"+std::to_string(i);
+        std::error_code error;
+        if(!fs::create_directory(folder,error)){
+            if(error&&error!=std::errc::file_exists)return false;
+            continue;
+        }
+        const auto stage=folder/"world.save";
+        struct Cleanup{
+            const fs::path& file;
+            const fs::path& directory;
+            ~Cleanup(){
+                std::error_code ignored;
+                fs::remove(file,ignored);
+                fs::remove(directory,ignored);
+            }
+        } cleanup{stage,folder};
+        if(!fs::copy_file(path,stage,fs::copy_options::none,error))return false;
+        return commit(stage,backup)==Commit::Replaced;
+    }
+    return false;
+}
+
 }

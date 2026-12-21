@@ -28,5 +28,23 @@ int main(){
     assert(commit(stage,old)==Commit::Replaced);
     assert(!fs::exists(stage));
     {std::ifstream in(old);std::string s;in>>s;assert(s=="replacement");}
-    std::cout<<"PASS campaign save boundaries, checked commit, and original retained after staging failure\n";
+    const auto portable=root/"portable.save",legacy=root/"legacy.save";
+    auto legacyBackup=legacy;legacyBackup+=".pre-0.6.0";
+    assert(source(root)==Source::Unreadable&&source(portable)==Source::Missing);
+    {std::ofstream open(portable,std::ios::binary);open<<"FRONTIER 7\r\nend\r\n";}
+    assert(source(portable)==Source::Ready&&preserveLegacyBackup(portable));
+    assert(!fs::exists(portable.string()+".pre-0.6.0"));
+    {std::ofstream open(legacy);open<<"FRONTIER 6\nend\n";}
+    assert(fs::create_directory(legacyBackup)&&!preserveLegacyBackup(legacy));
+    assert(fs::is_directory(legacyBackup));
+    fs::remove(legacyBackup);
+    assert(preserveLegacyBackup(legacy)&&preserveLegacyBackup(legacy));
+    std::ifstream original(legacy,std::ios::binary),copy(legacyBackup,std::ios::binary);
+    assert(std::string(std::istreambuf_iterator<char>(original),{})==
+           std::string(std::istreambuf_iterator<char>(copy),{}));
+    std::istringstream huge(std::string(4096,'a'));std::string header;
+    assert(!readHeader(huge,header)&&huge.fail());
+    std::istringstream embedded(std::string("FRONTIER 7\0\n",12));
+    assert(!readHeader(embedded,header));
+    std::cout<<"PASS save classification, portable headers, legacy backup, and retained originals\n";
 }

@@ -4642,22 +4642,17 @@ void Game::load(){
         if(!saveRecovery)message(reason);
         saveRecovery=true;readOnly();
     };
-    std::ifstream in(saveFile);
-    if(!in){
-        std::error_code inspectError;
-        if(std::filesystem::exists(saveFile,inspectError)||inspectError){
-            keepDamaged("Save is unreadable. Original kept intact.");
-        }
+    const auto fileState=campaign_save::source(saveFile);
+    if(fileState==campaign_save::Source::Missing)return;
+    if(fileState!=campaign_save::Source::Ready){
+        keepDamaged("Save is unreadable or exceeds the supported size. Original kept intact.");
         return;
     }
-    if(!campaign_save::regularWithinLimit(saveFile)){
-        keepDamaged("Save exceeds the supported size or could not be inspected. Original kept intact.");
-        return;
-    }
+    std::ifstream in(saveFile,std::ios::binary);
     in.imbue(std::locale::classic());
     std::string line;
-    if(!std::getline(in,line) || !campaign_save::acceptedHeader(line)){
-        keepDamaged("Save format is unrecognized. Original kept intact.");
+    if(!campaign_save::readHeader(in,line)){
+        keepDamaged("Save format is unreadable or unrecognized. Original kept intact.");
         return;
     }
     progression={}; // historical saves have no Lifebloom economy record
