@@ -3720,8 +3720,7 @@ void Game::drawHud(){
         const auto guide=routeBearing(worldThreads.tracking);
         if(!guide.empty()){
             const float x=fieldWidth-m-std::min(fieldWidth*.37f,315*s);
-            renderer.text(x,64*s,threads::stories[worldThreads.tracking].name,creamInk,.79f*s);
-            renderer.text(x,85*s,guide,mint,.70f*s);
+            const auto title=threads::stories[worldThreads.tracking].name;
             const int id=worldThreads.tracking;
             const int stage=worldThreads.stage[id];
             const Vec target=journalGoal(id,stage);
@@ -3742,7 +3741,12 @@ void Game::drawHud(){
                 if(steering.turn==Here||steering.turn==Ahead)
                     hint=underwater?"DESCEND TOWARD THE RECORDER":"DIVE AT THE MARK";
             }
-            renderer.text(x,103*s,hint,menuMuted,.63f*s);
+            const float labelWidth=std::max({renderer.textWidth(title,.79f*s),
+                renderer.textWidth(guide,.70f*s),renderer.textWidth(hint,.68f*s)});
+            renderer.rect(x-8*s,58*s,labelWidth+16*s,62*s,{.032f,.062f,.079f,.85f});
+            renderer.text(x,64*s,title,creamInk,.79f*s);
+            renderer.text(x,85*s,guide,mint,.70f*s);
+            renderer.text(x,103*s,hint,creamInk,.68f*s);
         }else if(worldThreads.paid==0)
             renderer.text(fieldWidth-m-148*s,64*s,
                 gamepadConnected?"Map / Field Journal":keyName(platform::M)+" Map / Journal",menuMuted,.65f*s);
