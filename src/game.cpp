@@ -16,6 +16,7 @@
 #include "ground-detail.hpp"
 #include "scenic-lighting.hpp"
 #include "lantern-art.hpp"
+#include <charconv>
 #include <fstream>
 #include <chrono>
 #include <iomanip>
@@ -4660,7 +4661,7 @@ void Game::load(){
     progression={}; // historical saves have no Lifebloom economy record
     bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false;
     bool complete=false,positionSeen=false,scoutSeen=false,seedSeen=false;
-    bool modeSeen=false,lessonSeen=false,realmSeen=false,reputationSeen=false;
+    bool modeSeen=false,rollSeen=false,lessonSeen=false,realmSeen=false,reputationSeen=false;
     std::bitset<ItemLimit> savedStacks;
     std::bitset<micro::Count> savedRopes;
     std::bitset<std::tuple_size_v<decltype(guards)>> savedGuards;
@@ -4696,8 +4697,20 @@ void Game::load(){
             }else keepDamaged("World terrain mode is invalid. Original save kept intact.");
             modeSeen=true;
         }else if(key=="roll"){
+            std::string state;
             double wait;
-            if(entry>>lootState>>wait && std::isfinite(wait))rollCooldown=std::clamp(wait,0.0,2.0);
+            std::uint64_t next;
+            if(!rollSeen && (entry>>state>>wait) && std::isfinite(wait) && campaign_save::atEnd(entry)){
+                const auto parsed=std::from_chars(state.data(),state.data()+state.size(),next);
+                if(parsed.ec==std::errc{}&&parsed.ptr==state.data()+state.size()){
+                    lootState=next;
+                    rollCooldown=std::clamp(wait,0.0,2.0);
+                    rollSeen=true;
+                    continue;
+                }
+            }
+            keepDamaged("Reward roll state is invalid. Original save kept intact.");
+            rollSeen=true;
         }else if(key=="northfollow"){
             Cell home;Vec pos;double heading;
             if(entry>>home.x>>home.y>>home.z>>pos.x>>pos.y>>pos.z>>heading &&
@@ -5757,6 +5770,32 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         std::cout<<"Goblin restore: legacy flags "<<validSaved<<", duplicate record "<<duplicateSaved
                  <<", damaged final flag "<<malformedSaved<<'\n';
         require(validSaved&&duplicateSaved&&malformedSaved,"goblin restore preserves looted guards and damaged saves");
+    }
+    {
+        const auto verifyRoll=[&](std::string lines,bool protect,std::uint64_t expected,double wait){
+            const std::string bytes="FRONTIER 7\nmode 0\n"+lines+"end\n";
+            {std::ofstream fixture(sample,std::ios::binary);fixture<<bytes;}
+            bool passed;
+            {
+                Game loaded(renderer,data,sample,true,false);
+                passed=loaded.saveRecovery==protect&&loaded.saveFile.empty()==protect&&
+                    loaded.lootState==expected&&loaded.rollCooldown==wait;
+                if(!protect)loaded.readOnly();
+            }
+            std::ifstream fixture(sample,std::ios::binary);
+            return passed&&std::string(std::istreambuf_iterator<char>(fixture),{})==bytes;
+        };
+        constexpr std::uint64_t defaultRoll=0x045e2e74bca829d3ULL;
+        const bool legacy=verifyRoll("",false,defaultRoll,0.);
+        const bool valid=verifyRoll("roll 18446744073709551615 1.25\n",false,
+            std::numeric_limits<std::uint64_t>::max(),1.25);
+        const bool duplicate=verifyRoll("roll 42 1.25\nroll 99 0\n",true,42,1.25);
+        const bool partial=verifyRoll("roll 99 broken\n",true,defaultRoll,0.);
+        const bool negative=verifyRoll("roll -1 0\n",true,defaultRoll,0.);
+        const bool trailing=verifyRoll("roll 99 1 extra\n",true,defaultRoll,0.);
+        std::cout<<"Reward roll restore: legacy "<<legacy<<", valid "<<valid<<", duplicate "<<duplicate
+                 <<", incomplete "<<partial<<", negative "<<negative<<", trailing "<<trailing<<'\n';
+        require(legacy&&valid&&duplicate&&partial&&negative&&trailing,"reward roll restore preserves damaged saves");
     }
     bool constructionChecks=true;
     {

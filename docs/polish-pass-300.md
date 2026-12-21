@@ -1,4 +1,4 @@
-# !Scale polish pass: 123/300 distinct fixes
+# !Scale polish pass: 130/300 distinct fixes
 
 This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-Scale/blob/a879cd6cb8fb9d940b7dbf2d408b2696c069abc9/docs/polish-pass.md). The count is a mix of player-facing bugs and measurable engineering improvements. It does not count tests, documentation, instrumentation, or different reproductions of the same problem. These changes are for review, not a release.
 
@@ -186,6 +186,8 @@ This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-
 128. If the stable Windows endpoint advertises a draft or prerelease, the picker displays “NO STABLE RELEASE” instead of staying stuck on “CHECKING GITHUB.” It caches the rejection briefly without staging anything.
 
 129. Swimming onto a bank no longer spawns the scout from dry land or consumes its berth-search cooldown. An active swimmer can still find the scout.
+
+130. Malformed or duplicate reward-roll records no longer silently change the loot sequence or clear its cooldown. Recovery preserves the original save and the first valid record.
 
 ## Native benchmark
 
