@@ -35,9 +35,12 @@ namespace fs=std::filesystem;
 namespace {
 constexpr int MaxSlots=999;
 constexpr std::size_t MaxName=24,MaxSeedInput=32,VisibleRows=5;
-enum PickerKey { Home=74,End=77 };
+enum PickerKey { Home=74,ForwardDelete=76,End=77 };
 struct SeedInputIssue:std::runtime_error{using std::runtime_error::runtime_error;};
 struct NameInputIssue:std::runtime_error{using std::runtime_error::runtime_error;};
+bool printableAscii(std::string_view text){
+    return std::all_of(text.begin(),text.end(),[](unsigned char c){return c>=32&&c<=126;});
+}
 
 std::string cleanName(std::string_view input){
     std::string result;
@@ -289,8 +292,10 @@ WorldEntry WorldLibrary::create(std::string_view proposed,std::string_view seedT
         if(parsed.ec!=std::errc{} || parsed.ptr!=seedText.data()+seedText.size())
             throw SeedInputIssue("Enter a seed from 0 to 18446744073709551615.");
     }
+    if(proposed.size()>MaxName||!printableAscii(proposed))
+        throw NameInputIssue("Use at most 24 letters, numbers, spaces or punctuation from the basic alphabet.");
     const auto entries=list();
-    auto name=trimName(cleanName(proposed));
+    auto name=trimName(std::string(proposed));
     if(name.empty()){
         int n=int(entries.size())+1;
         do{name="World "+std::to_string(n++);}
@@ -548,7 +553,11 @@ void WorldPicker::setEditing(bool value){
     editing=value;
     notice.clear();
     wheelSteps=0.;
-    if(editing){name.clear();seed.clear();editingSeed=false;seedRejected=false;attention=2.6;SDL_StartTextInput();}
+    if(editing){
+        name.clear();seed.clear();nameAt=seedAt=0;
+        editingSeed=nameRejected=seedRejected=false;
+        attention=2.6;SDL_StartTextInput();
+    }
     else SDL_StopTextInput();
 }
 void WorldPicker::requestDelete(bool all){
@@ -566,6 +575,7 @@ void WorldPicker::confirmDelete(){
 }
 void WorldPicker::activate(){
     if(editing){
+        if(nameRejected){editingSeed=false;notice="Name input was not accepted. Edit the name before creating.";return;}
         if(seedRejected){editingSeed=true;notice="Seed input was not accepted. Edit the seed before creating.";return;}
         try{
             const auto result=library.create(name,seed);
@@ -603,16 +613,23 @@ void WorldPicker::key(int code){
     }
     // SDL scancode 76 is Delete. Keep deletion behind the confirmation view,
     // even for the keyboard shortcut, and never act on the New World row.
-    if(!editing && code==76){requestDelete(false);return;}
+    if(!editing && code==ForwardDelete){requestDelete(false);return;}
     if(code==Enter){activate();return;}
     if(editing){
         if(code==Tab){editingSeed=!editingSeed;return;}
-        if(code==Up || code==Left){editingSeed=false;return;}
-        if(code==Down || code==Right){editingSeed=true;return;}
+        if(code==Up){editingSeed=false;return;}
+        if(code==Down){editingSeed=true;return;}
         auto& value=editingSeed?seed:name;
-        if(code==Backspace){
-            if(editingSeed&&seedRejected)seedRejected=false;
-            else if(!value.empty())value.pop_back();
+        auto& caret=editingSeed?seedAt:nameAt;
+        auto& rejected=editingSeed?seedRejected:nameRejected;
+        if(code==Home)caret=0;
+        if(code==End)caret=value.size();
+        if(code==Left&&caret>0)--caret;
+        if(code==Right&&caret<value.size())++caret;
+        if(code==Backspace || code==ForwardDelete){
+            if(rejected)rejected=false;
+            else if(code==Backspace&&caret>0)value.erase(--caret,1);
+            else if(code==ForwardDelete&&caret<value.size())value.erase(caret,1);
             notice.clear();
         }
         return;
@@ -625,17 +642,19 @@ void WorldPicker::key(int code){
 }
 void WorldPicker::text(std::string_view input){
     if(!editing)return;
-    if(editingSeed){
-        if(input.size()>MaxSeedInput-seed.size() ||
-           std::any_of(input.begin(),input.end(),[](unsigned char c){return c<32||c>126;})){
-            seedRejected=true;
-            notice="Seed input was not accepted. Press Backspace and edit it.";
-            return;
-        }
-        seed+=input;  // Keep invalid visible characters; don't turn "-42" into 42.
-        if(seedRejected)return;
-    }else name=cleanName(name+std::string(input));
-    notice.clear();
+    auto& value=editingSeed?seed:name;
+    auto& caret=editingSeed?seedAt:nameAt;
+    auto& rejected=editingSeed?seedRejected:nameRejected;
+    const auto cap=editingSeed?MaxSeedInput:MaxName;
+    if(input.size()>cap-value.size() || !printableAscii(input)){
+        rejected=true;
+        notice=editingSeed?"Seed text not accepted. Press Backspace and edit it.":
+                            "Name text not accepted. Use up to 24 basic characters.";
+        return;
+    }
+    value.insert(caret,input);  // Keep typed signs visible so invalid seeds don't change meaning.
+    caret+=input.size();
+    if(!rejected)notice.clear();
 }
 void WorldPicker::wheel(double amount){
     if(editing||deleteMode||!std::isfinite(amount)||amount==0.)return;
@@ -835,14 +854,14 @@ void WorldPicker::draw(int width,int height){
         renderer.text(l.x+36*s,l.y+159*s,name.empty()?"Named automatically when blank":name,
             name.empty()?subtle:pale,.88f*s);
         if(!editingSeed && std::fmod(angle,1.)<.5)
-            renderer.rect(l.x+36*s+renderer.textWidth(name,.88f*s),l.y+162*s,2*s,22*s,gold);
+            renderer.rect(l.x+36*s+renderer.textWidth(std::string_view(name).substr(0,nameAt),.88f*s),l.y+162*s,2*s,22*s,gold);
         renderer.text(l.x+23*s,l.y+213*s,"WORLD SEED  /  OPTIONAL",gold,.76f*s);
         renderer.rect(l.x+21*s,l.y+244*s,l.w-42*s,50*s,{.075f,.092f,.10f,.96f});
         renderer.line(l.x+21*s,l.y+244*s,2*s,50*s,editingSeed?rust:rule);
         renderer.text(l.x+36*s,l.y+255*s,seed.empty()?"Random when left blank":seed,
             seed.empty()?subtle:pale,.85f*s);
         if(editingSeed && std::fmod(angle,1.)<.5)
-            renderer.rect(l.x+36*s+renderer.textWidth(seed,.85f*s),l.y+258*s,2*s,22*s,gold);
+            renderer.rect(l.x+36*s+renderer.textWidth(std::string_view(seed).substr(0,seedAt),.85f*s),l.y+258*s,2*s,22*s,gold);
         renderer.text(l.x+24*s,l.y+337*s,"Each world has a separate campaign save.",subtle,.73f*s);
         renderer.text(l.x+24*s,l.y+373*s,"TAB / D-PAD SWITCHES FIELDS",gold,.68f*s);
         button(renderer,{l.x+18*s,l.buttonY,254*s,44*s},s,"CREATE WORLD",true);
@@ -1192,7 +1211,7 @@ void worldPickerPlayTests(Renderer& renderer,const fs::path& preview){
         throw std::runtime_error("Visible raised world card did not receive a click");
     WorldPicker creator(renderer,polishSave);
     creator.key(platform::N);creator.text("Seeded");
-    creator.key(platform::Right);creator.text("-42");creator.key(platform::Enter);
+    creator.key(platform::Down);creator.text("-42");creator.key(platform::Enter);
     if(creator.selection()||polish.list().size()!=3)
         throw std::runtime_error("Invalid signed seed was silently transformed into another seed");
     creator.click(l.x+l.w+80*l.s,l.y+167*l.s,1280,720);
@@ -1227,7 +1246,7 @@ void worldPickerPlayTests(Renderer& renderer,const fs::path& preview){
         throw std::runtime_error("World creation reused old fractional scroll");
     WorldPicker recoverInput(renderer,polishSave);
     recoverInput.key(platform::N);recoverInput.text("One");
-    recoverInput.key(platform::Right);recoverInput.text("9");recoverInput.key(platform::Enter);
+    recoverInput.key(platform::Down);recoverInput.text("9");recoverInput.key(platform::Enter);
     if(recoverInput.selection())throw std::runtime_error("Duplicate name was not rejected");
     recoverInput.key(platform::Backspace);recoverInput.text("a");recoverInput.key(platform::Enter);
     const auto correctedName=recoverInput.selection();
@@ -1235,8 +1254,8 @@ void worldPickerPlayTests(Renderer& renderer,const fs::path& preview){
     if(correctedName){std::ifstream nm(correctedName->parent_path()/"name.txt");std::getline(nm,actualName);}
     if(actualName!="Ona")throw std::runtime_error("Duplicate name did not focus the name field");
     recoverInput.key(platform::N);recoverInput.text("Corrected seed");
-    recoverInput.key(platform::Right);recoverInput.text("x");
-    recoverInput.key(platform::Left);recoverInput.key(platform::Enter);
+    recoverInput.key(platform::Down);recoverInput.text("x");
+    recoverInput.key(platform::Up);recoverInput.key(platform::Enter);
     if(recoverInput.selection())throw std::runtime_error("Invalid seed unexpectedly opened a world");
     recoverInput.key(platform::Backspace);recoverInput.text("7");recoverInput.key(platform::Enter);
     const auto correctedSeed=recoverInput.selection();
@@ -1259,6 +1278,33 @@ void worldPickerPlayTests(Renderer& renderer,const fs::path& preview){
     if(!fullPicker.finished()||fullPicker.selection()||WorldLibrary(fullSave).list().size()!=MaxSlots)
         throw std::runtime_error("Full library opened an unusable creation form or altered a slot");
     std::cout<<"PASS picker creation cancel, error focus, no-storage and full-library guards.\n";
+    WorldPicker editor(renderer,polishSave);
+    editor.key(platform::N);editor.text("Mdway");
+    editor.key(Home);editor.key(platform::Right);editor.text("i");
+    editor.key(End);editor.text("a");editor.key(platform::Backspace);
+    editor.key(platform::Down);editor.text("123");
+    editor.key(Home);editor.key(platform::Right);editor.key(ForwardDelete);editor.text("4");
+    editor.key(platform::Enter);
+    const auto midway=editor.selection();
+    if(!midway)throw std::runtime_error("Mid-field editing failed to create a world");
+    std::ifstream midwayName(midway->parent_path()/"name.txt"),midwaySeed(midway->parent_path()/"seed.txt");
+    std::string editedName,editedSeed;
+    std::getline(midwayName,editedName);std::getline(midwaySeed,editedSeed);
+    if(editedName!="Midway"||editedSeed!="143")
+        throw std::runtime_error("Mid-field text edits did not preserve the surrounding text");
+    editor.key(platform::N);editor.text("Honest");
+    editor.text(std::string(25,'x'));editor.key(platform::Enter);
+    if(editor.selection())throw std::runtime_error("Oversized name event was silently ignored on submit");
+    editor.key(platform::Backspace);editor.text("\xc3\xa9");editor.key(platform::Enter);
+    if(editor.selection())throw std::runtime_error("Unsupported name text was silently ignored on submit");
+    editor.key(ForwardDelete);editor.text(" name");editor.key(platform::Enter);
+    const auto honest=editor.selection();
+    if(!honest)throw std::runtime_error("Corrected name did not allow creation");
+    std::ifstream honestName(honest->parent_path()/"name.txt");
+    std::getline(honestName,editedName);
+    if(editedName!="Honest name")throw std::runtime_error("Rejected text changed the name buffer");
+    std::cout<<"PASS picker positional editing and exact name validation.\n";
+
 
     std::cout<<"Verified world deletion, ESC cancellation, Desktop click-to-exit at two DPIs and smooth menu IK.\n";
 }

@@ -43,7 +43,8 @@ class WorldPicker {
     WorldLibrary library;
     std::vector<WorldEntry> entries;
     std::string seed;
-    bool editingSeed{},seedRejected{};
+    bool editingSeed{},nameRejected{},seedRejected{};
+    std::size_t nameAt{},seedAt{};
     std::string name,notice;
     std::filesystem::path updaterStatusPath;
     std::string updaterDisplay;
