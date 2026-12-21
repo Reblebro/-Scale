@@ -23,6 +23,7 @@
 #include <numeric>
 #include <sstream>
 #include <set>
+#include <unordered_set>
 #include <stdexcept>
 #include <utility>
 #include <limits>
@@ -4663,6 +4664,7 @@ void Game::load(){
     std::bitset<micro::Count> savedRopes;
     std::bitset<std::tuple_size_v<decltype(guards)>> savedGuards;
     std::bitset<std::tuple_size_v<decltype(gates)>> savedGates;
+    std::unordered_set<Cell,CellHash> savedDeviceCells;
     while(std::getline(in,line)) {
         std::istringstream entry(line);
         entry.imbue(std::locale::classic());
@@ -4960,8 +4962,10 @@ void Game::load(){
                     if(id==Door && doorPart>=0 && doorPart<=2)placed.doorPart=doorPart;
                     if(turns>=0 && turns<4)placed.quarterTurn=turns;
                 }
-                if(!devices.emplace(c,placed).second)
-                    keepDamaged("Two constructions share a saved cell. Original save kept intact.");
+                // In-place reload can already have live devices. Only two records
+                // in this file are evidence of a duplicate, not a populated scene.
+                if(savedDeviceCells.insert(c).second)devices.insert_or_assign(c,placed);
+                else keepDamaged("Two constructions share a saved cell. Original save kept intact.");
             }else keepDamaged("A construction mount is invalid. Original save kept intact.");
         }else if(key=="seen"){
             int x,z;
@@ -5777,8 +5781,20 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         const bool legacy=verifyConstruction(lamp+retired,false,Lamp);
         const bool conflict=verifyConstruction(lamp+cell+std::to_string(Cable)+" 1 0 1 0\n",true,Lamp);
         const bool invalid=verifyConstruction(cell+std::to_string(Lamp)+" 1 0 0 0\n",true,0);
-        std::cout<<"Construction restore: legacy "<<legacy<<", duplicate "<<conflict<<", invalid mount "<<invalid<<'\n';
-        if(!(legacy&&conflict&&invalid))constructionChecks=false;
+        bool liveReload=false;
+        {
+            const std::string save=header+lamp+"end\n";
+            {std::ofstream fixture(sample,std::ios::binary);fixture<<save;}
+            Game loaded(renderer,data,sample,true,true);
+            const Cell point{14,29,14};
+            loaded.devices.insert_or_assign(point,Device{Cable});
+            loaded.load();
+            liveReload=!loaded.saveRecovery&&!loaded.saveFile.empty()&&loaded.devices.at(point).id==Lamp;
+            if(!loaded.saveRecovery)loaded.readOnly();
+        }
+        std::cout<<"Construction restore: legacy "<<legacy<<", duplicate "<<conflict<<", invalid mount "<<invalid
+                 <<", live reload "<<liveReload<<'\n';
+        constructionChecks=legacy&&conflict&&invalid&&liveReload;
     }
     {
         const auto verifyGate=[&](std::string lines,bool protect,int anchor){
