@@ -158,11 +158,13 @@ private:
             if(mode==Mode::Idle){mode=Mode::One;originX=x;originY=y;}
             else if(mode==Mode::One){
                 const float dx=x-originX,dy=y-originY;
+                Swipe next=Swipe::None;
                 if(std::abs(dx)>=.28f && std::abs(dx)>std::abs(dy)*1.3f)
-                    gesture=dx<0?Swipe::PreviousMaterial:Swipe::NextMaterial;
+                    next=dx<0?Swipe::PreviousMaterial:Swipe::NextMaterial;
                 else if(std::abs(dy)>=.28f && std::abs(dy)>std::abs(dx)*1.3f)
-                    gesture=dy<0?Swipe::Day:Swipe::Night;
-                if(gesture!=Swipe::None){
+                    next=dy<0?Swipe::Day:Swipe::Night;
+                if(next!=Swipe::None){
+                    gesture=next;
                     mode=Mode::Locked;blocked=suppressClick=true;pendingClick=false;
                     touchHoldSeconds=0;
                 }
@@ -312,18 +314,21 @@ public:
         auto& contact=streamedFingers[std::size_t(event.finger)];
         const bool lifted=event.type==platform::ControllerTouchpadUp;
         const float xPos=std::clamp(event.x,0.f,1.f),yPos=std::clamp(event.y,0.f,1.f);
-        // A driver can deliver a final position only on Lift. Honor it
-        // before zero-contact release executes the current wheel selection.
-        if(lifted && commandHeld && touchCount==1 && contact.active)
-            chooseCommand(xPos,yPos);
-        contact.active=!lifted;
         contact.x=xPos;
         contact.y=yPos;
-        int count=0;float x=0,y=0;
-        for(const auto& finger:streamedFingers)if(finger.active){
-            ++count;x+=finger.x;y+=finger.y;
-        }
-        scanTouch(count,x,y);
+        const auto scanStream=[&](){
+            int count=0;float x=0,y=0;
+            for(const auto& finger:streamedFingers)if(finger.active){
+                ++count;x+=finger.x;y+=finger.y;
+            }
+            scanTouch(count,x,y);
+        };
+        // A driver's Lift packet can hold the only final coordinate.
+        // Apply it before dropping the contact, for both a quick swipe
+        // and the selected command on a held wheel.
+        if(lifted && contact.active)scanStream();
+        contact.active=!lifted;
+        scanStream();
     }
     void buttonEvent(const SDL_ControllerButtonEvent& event){
         if(event.button==20 && event.type==platform::ControllerButtonUp &&

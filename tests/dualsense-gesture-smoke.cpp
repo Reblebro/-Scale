@@ -407,6 +407,27 @@ int main(){
     pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.5f,.35f));
     pad.sample(true,true);pad.updateTouchHold(.08);
     assert(pad.swipe()==Swipe::Day && !pad.commandWheelStarted());
+    // Coalesced motion: a fast swipe with only Down and Lift reports the
+    // gesture from the final position and must not also click.
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadDown,42,0,.5f,.8f));
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.5f,.35f));
+    pad.sample(true,true);
+    assert(pad.swipe()==Swipe::Day && !pad.touchpadClicked());
+    // When a second contact starts in the same frame, the first swipe's
+    // output flag must not block that newer finger from choosing a wheel.
+    fingers[0]={true,.5f,.5f};
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadDown,42,0,.5f,.8f));
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.5f,.35f));
+    pad.touchEvent(event(platform::ControllerTouchpadUp,42,0,.5f,.35f));
+    pad.touchEvent(event(platform::ControllerTouchpadDown,42,0,.51f,.5f));
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.5f,.5f));
+    pad.sample(true,true);
+    assert(pad.swipe()==Swipe::Day);
+    for(int i=0;i<5;++i){frame();pad.updateTouchHold(.08);}
+    assert(pad.commandWheelHeld()&&pad.swipe()==Swipe::None);
+    empty();
     // Menu contacts never open the gameplay command wheel.
     pad.sample(true,false,true);
     fingers[0]={true,.5f,.5f};
