@@ -21,6 +21,8 @@ int main(){
     assert(p.samples==1); // 33M pixels * 2 > 40M sample-pixel budget
     p=planTargets(1,1,25,1,1,1,5);
     assert(p.width>=1 && p.height>=1 && p.samples==1);
+    p=planTargets(1,4096,200,1024,1024,8,4);
+    assert(p.width==1 && p.height==1024 && p.effectivePercent==25 && p.driverLimited);
     // Failed compositions are remembered only for their failing settings;
     // the request itself is immutable and another setting can be retried.
     graphicsbackend::TargetFailureLatch failures;

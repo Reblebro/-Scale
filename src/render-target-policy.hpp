@@ -30,8 +30,9 @@ inline TargetPlan planTargets(int outputWidth,int outputHeight,int requestedPerc
     result.width=std::max(1,int(double(wantedW)*factor));
     result.height=std::max(1,int(double(wantedH)*factor));
     result.requestedPercent=pct;
-    result.effectivePercent=std::max(1,int(double(result.width)*100.0/dw));
     result.driverLimited=factor<1.0;
+    result.effectivePercent=result.driverLimited?std::max(1,int(std::min(
+        double(result.width)*100.0/dw,double(result.height)*100.0/dh))):pct;
     const int wanted=aa==2?2:(aa==3 || aa==5)?4:aa==4?8:1;
     const int rbLimit=std::max(1,maxRenderbufferSize);
     // A driver may support a large texture but smaller MSAA renderbuffers.

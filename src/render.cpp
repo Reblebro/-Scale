@@ -1744,7 +1744,11 @@ void Renderer::beginScene(){
     // A previously failed allocation is not retried 60+ times a second.
     // Resizing or changing relevant graphics options allows a fresh attempt.
     if(!scaledScene || failedTargets_.blocked(key)){
-        if(scaledScene)postprocessingUnavailable_=true;
+        if(scaledScene){
+            postprocessingUnavailable_=true;
+            limitedByDriver_=true;
+            effectiveResolutionPercent_=100;
+        }
         scaledScene=false;
         glBindFramebuffer(Framebuffer,0);
         glViewport(0,0,width_,height_);
@@ -1777,6 +1781,11 @@ void Renderer::beginScene(){
         if(sceneStatus!=Complete || sceneError!=0){
             failedTargets_.fail(key);
             postprocessingUnavailable_=true;
+            limitedByDriver_=true;
+            effectiveResolutionPercent_=100;
+            // The old texture storage may have been partially replaced.
+            // Never treat its previous dimensions as a complete target again.
+            sceneWidth=sceneHeight=0;
             scaledScene=false;
             std::cerr<<"!Scale renderer: offscreen color/depth target unavailable; using direct OpenGL for this configuration (saved quality settings preserved).\n";
             glBindFramebuffer(Framebuffer,0);
@@ -1799,16 +1808,19 @@ void Renderer::beginScene(){
             glRenderbufferStorageMultisample(Renderbuffer,samples,0x81a6,width,height);
             glFramebufferRenderbuffer(Framebuffer,DepthAttachment,Renderbuffer,msDepth);
             glBindRenderbuffer(Renderbuffer,0);
-            msWidth=width;msHeight=height;msSamples=samples;msHDR=graphics_.hdr;
         }
         const auto msStatus=glCheckFramebufferStatus(Framebuffer);
         const auto msError=glGetError();
         msActive=msStatus==Complete && msError==0;
         if(!msActive){
+            msWidth=msHeight=0;
             failedMsTargets_.fail(key);
             std::cerr<<"!Scale renderer: multisample target unavailable; using FXAA fallback without changing requested antialiasing.\n";
             glBindFramebuffer(Framebuffer,sceneTarget);
-        }else failedMsTargets_.reset();
+        }else{
+            msWidth=width;msHeight=height;msSamples=samples;msHDR=graphics_.hdr;
+            failedMsTargets_.reset();
+        }
     }
     glViewport(0,0,width,height);
 }
