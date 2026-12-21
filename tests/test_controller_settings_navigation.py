@@ -47,6 +47,9 @@ class ControllerSettingsNavigation(unittest.TestCase):
         self.assertIn("blockedGameplay[i]=next==Scope::Gameplay && current[i];",controller)
         for button in ("Aim","Fire","Crouch","Sprint","Jump"):
             self.assertIn("controller.gameplayHeld(Pad::"+button+")",main)
+        self.assertIn("controller.gameplayTapped(Pad::Jump)",main)
+        self.assertIn("controls.jump|=padJump;",main)
+        self.assertIn("if(padJump)controls.rise=1;",main)
         self.assertIn("!pad.gameplayHeld(Controller::Jump)",smoke)
         self.assertIn("!pad.gameplayHeld(Controller::Fire)",smoke)
         self.assertIn("if(focused && !cancel)game->executeCommandWheel();",main)

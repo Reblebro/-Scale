@@ -1126,8 +1126,10 @@ int main(int argc,char* argv[]) {
                     controls.crouch|=controller.gameplayHeld(Pad::Crouch);
                     controls.brisk=sprint.update(held(Control) || controller.gameplayHeld(Pad::Sprint),
                         std::hypot(controls.ahead,controls.across),true,dt);
-                    controls.jump|=controller.gameplayHeld(Pad::Jump);
-                    if(controller.gameplayHeld(Pad::Jump))controls.rise=1;
+                    const bool padJump=controller.gameplayHeld(Pad::Jump) ||
+                        controller.gameplayTapped(Pad::Jump);
+                    controls.jump|=padJump;
+                    if(padJump)controls.rise=1;
                     const double x=controller.axis(2),y=controller.axis(3);
                     if(x!=0 || y!=0)game->look(x*dt*740,y*dt*650,true);
                 }

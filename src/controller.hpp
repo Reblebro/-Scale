@@ -513,6 +513,9 @@ public:
     bool gameplayHeld(Button button) const{
         return scope==Scope::Gameplay && current[button] && !blockedGameplay[button];
     }
+    bool gameplayTapped(Button button) const{
+        return scope==Scope::Gameplay && transientPressed[button];
+    }
     bool pressed(Button button) const{
         return transientPressed[button] || (current[button] && !previous[button]);
     }

@@ -256,6 +256,7 @@ int main(){
     };
     pad.beginFrame();tap(42,0);pad.sample(true,false,true);
     assert(pad.pressed(Controller::Jump)&&!pad.held(Controller::Jump));
+    assert(!pad.gameplayTapped(Controller::Jump));
     pad.sample(true,false,true);assert(!pad.pressed(Controller::Jump));
     pad.beginFrame();tap(99,0);pad.sample(true,false,true);
     assert(!pad.pressed(Controller::Jump)); // another pad cannot move our menu
@@ -265,6 +266,14 @@ int main(){
     assert(!pad.pressed(Controller::Jump)); // stale Up isn't a new tap
     pad.beginFrame();tap(42,0);pad.sample(true,true);
     assert(!pad.pressed(Controller::Jump)); // crossed from menu into play
+    assert(!pad.gameplayTapped(Controller::Jump));
+    pad.beginFrame();tap(42,0);pad.sample(true,true);
+    assert(!pad.gameplayHeld(Controller::Jump) && pad.gameplayTapped(Controller::Jump));
+    frame();
+    assert(!pad.gameplayTapped(Controller::Jump)); // one physics frame only
+    buttons[0]=1;frame();
+    assert(pad.gameplayHeld(Controller::Jump) && !pad.gameplayTapped(Controller::Jump));
+    buttons[0]=0;frame();
     pad.beginFrame();tap(42,0);pad.sample(false,true);
     assert(!pad.pressed(Controller::Jump));
     pad.beginFrame();tap(42,0);pad.sample(true,false,true);
