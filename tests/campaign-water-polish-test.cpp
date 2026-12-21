@@ -237,5 +237,38 @@ int main(){
     advance(badCarry,1./30.,0.,0.,0.,0.,wet,bulkhead);
     assert(badCarry.position->x>0.&&badCarry.position->x<.2);
     assert(badCarry.position->y>12.&&badCarry.position->y<12.06);
+    // Endpoints can both be wet with a refined dry cell in between.
+    // Coasting stops before the discontinuity. A stroke that crosses
+    // leaves swimming at the first air boundary, not the next pool.
+    const auto gap=[](Vec p){return p.x<.015625||p.x>=.03125;};
+    assert(gap({0,2,0})&&gap({.08,2,0}));
+    campaign_swim::State lateralCoast, lateralStroke;
+    lateralCoast.active=lateralStroke.active=true;
+    lateralCoast.velocity=lateralStroke.velocity={2.6,0,0};
+    Vec coastAt{0,2,0},strokeGapAt=coastAt;
+    assert(campaign_swim::advance(lateralCoast,coastAt,1.,1.5,1./30.,{},0.,false,1.,gap,sweep));
+    assert(lateralCoast.active&&coastAt.x>.0155&&coastAt.x<.015625);
+    assert(campaign_swim::advance(lateralStroke,strokeGapAt,1.,1.5,1./30.,{1,0,0},0.,false,1.,gap,sweep));
+    assert(!lateralStroke.active&&strokeGapAt.x>=.015625&&strokeGapAt.x<.0157);
+
+    // Both rise and dive must encounter the first intervening air shelf.
+    // Rising parks at its water edge; diving crosses once into air.
+    const auto riseGap=[](Vec p){return p.y<2.66||p.y>=2.675625;};
+    const auto diveGap=[](Vec p){return p.y<2.61||p.y>=2.625625;};
+    campaign_swim::State riseGapState, diveGapState;
+    riseGapState.active=diveGapState.active=true;
+    riseGapState.velocity={0,1.75,0};diveGapState.velocity={0,-1.75,0};
+    Vec riseAt{0,2,0},diveAt=riseAt;
+    assert(campaign_swim::advance(riseGapState,riseAt,1.,1.5,1./30.,{},1.,false,1.,riseGap,sweep));
+    assert(riseGapState.active&&riseAt.y>2.0149&&riseAt.y<2.015);
+    assert(campaign_swim::advance(diveGapState,diveAt,1.,1.5,1./30.,{},-1.,false,1.,diveGap,sweep));
+    assert(!diveGapState.active&&diveAt.y<1.980625&&diveAt.y>1.9805);
+
+    // The same discontinuity is unsafe for a piloted scout, even with no
+    // solid hull collision on either side.
+    State splitPool;
+    splitPool.position=Vec{0,12,0};splitPool.piloting=true;splitPool.velocity={4.6,0,0};
+    advance(splitPool,1./30.,0.,1.,0.,0.,gap,clear);
+    assert(splitPool.position->x>.0155&&splitPool.position->x<.015625&&splitPool.velocity.x==0.);
     std::cout<<"PASS isolated swimmer input, flow, scout boundary, recording, and turn cadence\n";
 }

@@ -71,22 +71,6 @@ bool advance(State& state,Vec& feet,double size,double height,double dt,Vec wish
         if(std::abs(wanted)<=epsilon)continue;
         double actual=sweep(feet,size,axis,wanted);
         const bool stroke=wish[axis]*wanted>epsilon;
-        // A current or coasting velocity is not a deliberate bank exit.
-        // Keep the torso in water rather than sliding the swimmer into air.
-        if(!stroke&&actual!=0.){
-            Vec next=feet;
-            next[axis]+=actual;
-            if(!wetted(next,remain)){
-                double low=0.,high=1.;
-                for(int i=0;i<12;++i){
-                    const double t=(low+high)*.5;
-                    next[axis]=feet[axis]+actual*t;
-                    if(wetted(next,remain))low=t;
-                    else high=t;
-                }
-                actual*=low;
-            }
-        }
         // Climb out of a low bank only when moving onto real ground. Don't
         // turn a wall or underwater obstruction into an automatic swim step.
         if(std::abs(wanted-actual)>epsilon && rise>=0 && stroke){
@@ -108,26 +92,27 @@ bool advance(State& state,Vec& feet,double size,double height,double dt,Vec wish
                 }
             }
         }
-        feet[axis]+=actual;
-        if(std::abs(actual-wanted)>epsilon)state.velocity[axis]=0;
+        const auto path=campaign_water::waterPrefix(feet,axis,actual,[&](Vec p){return wetted(p,remain);});
+        if(!path.complete&&stroke){
+            feet[axis]+=path.dryDistance;
+            state.reset();
+            return true; // cross into air once, then let land movement take over
+        }
+        feet[axis]+=path.wetDistance;
+        if(std::abs(path.wetDistance-wanted)>epsilon)state.velocity[axis]=0;
     }
     if(!wetted(feet,remain)){
         state.reset();return true; // one owner of displacement per step
     }
-    double actual=sweep(feet,size,1,delta.y);
-    if(actual>0 && !wetted(feet+Vec{0,actual,0},remain)){
-        double low=0,high=actual;
-        for(int i=0;i<12;++i){
-            const double middle=(low+high)*.5;
-            if(wetted(feet+Vec{0,middle,0},remain))low=middle;else high=middle;
-        }
-        actual=low;
+    const double actual=sweep(feet,size,1,delta.y);
+    const auto path=campaign_water::waterPrefix(feet,1,actual,[&](Vec p){return wetted(p,remain);});
+    if(!path.complete&&actual<0.){
+        feet.y+=path.dryDistance;
+        state.reset();
+        return true;
     }
-    feet.y+=actual;
-    if(!wetted(feet,remain)){
-        state.reset();return true; // left a water block through its underside
-    }
-    if(std::abs(actual-delta.y)>epsilon)state.velocity.y=0;
+    feet.y+=path.wetDistance;
+    if(std::abs(path.wetDistance-delta.y)>epsilon)state.velocity.y=0;
     return true;
 }
 }

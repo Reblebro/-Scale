@@ -162,16 +162,24 @@ void advance(State& s,double dt,double surge,double sway,double rise,double look
     s.velocity+=(desired-s.velocity)*blend;
     for(int axis:{0,2,1}){
         if(std::abs(delta[axis])<1e-7)continue;
-        auto next=*s.position;
-        next[axis]+=delta[axis];
+        const Vec from=*s.position;
+        const auto path=campaign_water::waterPrefix(from,axis,delta[axis],[&](Vec p){
+            return wet(p)&&wet(p-Vec{0,.45,0});
+        });
+        const double amount=path.wetDistance;
+        if(std::abs(amount)<1e-7){
+            s.velocity[axis]=0;
+            continue;
+        }
+        Vec next=from;
+        next[axis]+=amount;
         if(navigable(next,wet,clear)){
             *s.position=next;
+            if(!path.complete)s.velocity[axis]=0;
             continue;
         }
         // Apply the safe part of a blocked stroke rather than hovering a
         // whole frame step off the obstruction. Fast-reject resting contact.
-        const Vec from=*s.position;
-        const double amount=delta[axis];
         const double near=std::min(std::abs(amount),.0001);
         next[axis]=from[axis]+std::copysign(near,amount);
         if(navigable(next,wet,clear)){
