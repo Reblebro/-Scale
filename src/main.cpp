@@ -1,6 +1,7 @@
 #include "campaign-swim-checks.hpp"
 #include "campaign-sub-checks.hpp"
 #include "game.hpp"
+#include "menu-frame-input.hpp"
 #include "controller.hpp"
 #include "gamepad-menu-nav.hpp"
 #include "gyro-controls.hpp"
@@ -749,9 +750,16 @@ int main(int argc,char* argv[]) {
                     controller.buttonEvent(event.cbutton);break;
                 case platform::Window:
                     if(event.window.event==12)focused=true;
-                    if(event.window.event==13){focused=false;controller.suspendGyro();gyroMotion.reset();gyroContext=0;}
+                    if(event.window.event==13){
+                        focused=false;controller.suspendGyro();gyroMotion.reset();gyroContext=0;
+                        if(captured){captured=false;window.capture(false);}
+                        motionX=motionY=0;mouseMoved=false;
+                        clickCount=0;padFireEdge=padAimEdge=false;
+                        sprint.reset();
+                    }
                     break;
                 case platform::Motion:
+                    if(!focused)break;
                     if(captured){motionX+=event.motion.xrel;motionY+=event.motion.yrel;mouseMoved=true;}
                     else if(game && game->inspectingObject()){
                         if(event.motion.state & 1)
@@ -774,6 +782,7 @@ int main(int argc,char* argv[]) {
                     }
                     break;
                 case ButtonDown:{
+                    if(!focused)break;
                     const int code=input::FirstMouse+event.button.button;
                     if(game && game->remapping())game->bindInput(code);
                     else if((picker || (game && game->navigating())) && event.button.button==1){
@@ -798,10 +807,12 @@ int main(int argc,char* argv[]) {
                     break;
                 }
                 case TextInput:
-                    if(picker)picker->text(event.text.text);
+                    if(focused&&picker)picker->text(event.text.text);
                     break;
                 case Wheel:{
+                    if(!focused)break;
                     double amount=event.wheel.preciseY?event.wheel.preciseY:event.wheel.y;
+                    if(!std::isfinite(amount))break;
                     if(event.wheel.direction==1)amount=-amount;
                     if(picker)picker->wheel(amount);
                     else if(game && game->remapping() && amount!=0){
@@ -829,6 +840,7 @@ int main(int argc,char* argv[]) {
                     break;
                 }
                 case KeyDown:{
+                    if(!focused)break;
                     const int code=event.key.keysym.scancode;
                     if(event.key.repeat){
                         if(picker && code==Backspace)picker->key(code);
@@ -983,26 +995,35 @@ int main(int argc,char* argv[]) {
                     if(picker)picker->key(key);
                     else if(!game->remapping() || key==platform::Escape)game->key(key);
                 };
-                switch(menuMove){
-                    case gamepad::MenuDirection::Up:menuKey(platform::Up);break;
-                    case gamepad::MenuDirection::Down:menuKey(platform::Down);break;
-                    case gamepad::MenuDirection::Left:menuKey(platform::Left);break;
-                    case gamepad::MenuDirection::Right:menuKey(platform::Right);break;
-                    case gamepad::MenuDirection::None:break;
+                // One menu action per frame. If Back and Confirm are
+                // reported together, Back must not also install or buy.
+                const auto swipe=game&&game->northTerminalOpen()?Pad::Swipe::None:controller.swipe();
+                const auto action=menu_frame_input::select(
+                    controller.pressed(Pad::Back)||controller.pressed(Pad::Start),
+                    controller.pressed(Pad::Jump)||controller.touchpadClicked(),
+                    game&&controller.pressed(Pad::View),
+                    menuMove!=gamepad::MenuDirection::None,swipe!=Pad::Swipe::None);
+                using enum menu_frame_input::Action;
+                switch(action){
+                    case Cancel:menuKey(platform::Escape);break;
+                    case Confirm:menuKey(platform::Enter);break;
+                    case Cycle:menuKey(platform::Tab);break;
+                    case Direction:switch(menuMove){
+                        case gamepad::MenuDirection::Up:menuKey(platform::Up);break;
+                        case gamepad::MenuDirection::Down:menuKey(platform::Down);break;
+                        case gamepad::MenuDirection::Left:menuKey(platform::Left);break;
+                        case gamepad::MenuDirection::Right:menuKey(platform::Right);break;
+                        default:break;
+                    }break;
+                    case Gesture:switch(swipe){
+                        case Pad::Swipe::Day:menuKey(platform::Up);break;
+                        case Pad::Swipe::Night:menuKey(platform::Down);break;
+                        case Pad::Swipe::PreviousMaterial:menuKey(platform::Left);break;
+                        case Pad::Swipe::NextMaterial:menuKey(platform::Right);break;
+                        default:break;
+                    }break;
+                    case None:break;
                 }
-                if(controller.pressed(Pad::Jump))menuKey(platform::Enter);
-                if(controller.pressed(Pad::Back) || controller.pressed(Pad::Start))menuKey(platform::Escape);
-                if(game && controller.pressed(Pad::View))menuKey(platform::Tab);
-                // One-finger swipes navigate menus like the D-pad.
-                // A physical touchpad click confirms the selected item.
-                if(!(game && game->northTerminalOpen()))switch(controller.swipe()){
-                    case Pad::Swipe::Day:menuKey(platform::Up);break;
-                    case Pad::Swipe::Night:menuKey(platform::Down);break;
-                    case Pad::Swipe::PreviousMaterial:menuKey(platform::Left);break;
-                    case Pad::Swipe::NextMaterial:menuKey(platform::Right);break;
-                    default:break;
-                }
-                if(controller.touchpadClicked())menuKey(platform::Enter);
             }else if(game && focused){
                 if(controller.pressed(Pad::Start))game->key(platform::Escape);
                 else if(captured){
