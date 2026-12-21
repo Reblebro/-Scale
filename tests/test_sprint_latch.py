@@ -51,6 +51,49 @@ class SprintLatchTests(unittest.TestCase):
         self.assertIn("std::hypot(controls.ahead,controls.across)",s)
         self.assertIn("if(!captured)sprint.reset();",s)
         self.assertIn("joystickSensitivity",g)
+    def test_native_fast_controller_tap_reaches_gameplay_sprint(self):
+        # Use the actual sprint input expression from the desktop game, with
+        # the same sampled-up / completed-tap state produced by SDL.
+        import re
+        main=(ROOT/"src/main.cpp").read_text()
+        route=re.search(r"controls\.brisk=sprint\.update\((.*?),\s*std::hypot",main,re.S)
+        self.assertIsNotNone(route)
+        source=r"""
+#include "sprint-control.hpp"
+#include <cassert>
+enum { Control };
+enum class Pad { Sprint };
+struct Sample {
+    bool down=false, tap=false;
+    bool gameplayHeld(Pad) const { return down; }
+    bool gameplayTapped(Pad) const { return tap; }
+};
+int main(){
+    input::SprintLatch sprint;
+    const auto held=[](int){return false;};
+    Sample controller;
+    const auto next=[&](){return sprint.update(ROUTE,1.,true,.016);};
+    assert(!next()); // already in play, no button held
+    controller.tap=true;
+    assert(next()); // pressed and released before polling, still sprint
+    controller.tap=false;
+    assert(next()); // no repeat required
+    sprint.reset();
+    assert(!next());
+    assert(!next()); // old tap does not leak through a pause
+    controller.down=true;
+    assert(next()); // normal held input still works
+}
+""".replace("ROUTE",route.group(1))
+        if not shutil.which("c++"): self.skipTest("C++ compiler unavailable")
+        with tempfile.TemporaryDirectory() as work:
+            exe=Path(work)/"sprint-route"
+            build=subprocess.run(["c++","-std=c++20","-Wall","-Wextra","-Werror",
+                                  "-I",str(ROOT/"src"),"-x","c++","-","-o",str(exe)],
+                                  input=source,text=True,capture_output=True,timeout=60)
+            self.assertEqual(build.returncode,0,build.stderr)
+            result=subprocess.run([str(exe)],capture_output=True,text=True,timeout=10,cwd=work)
+            self.assertEqual(result.returncode,0,result.stderr)
     @unittest.skipUnless(shutil.which("c++"),"C++ compiler unavailable")
     def test_native_sprint_state_machine(self):
         with tempfile.TemporaryDirectory() as work:
