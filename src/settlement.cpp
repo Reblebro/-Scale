@@ -1,6 +1,7 @@
 #include "settlement.hpp"
 #include "render.hpp"
 #include "goblin-rig.hpp"
+#include "goblin-foot-ik.hpp"
 #include <cstring>
 #include <unordered_map>
 #include <chrono>
@@ -478,11 +479,15 @@ void crossbow(Geometry& g,Vec grip){
 struct Frame {Vec x{1,0,0},y{0,1,0},z{0,0,1},p{};Vec dir(Vec v)const{return x*v.x+y*v.y+z*v.z;}Vec at(Vec v)const{return p+dir(v);}};
 Frame rotation(Vec e){double a=std::cos(e.x),b=std::sin(e.x),c=std::cos(e.y),d=std::sin(e.y),f=std::cos(e.z),g=std::sin(e.z);auto r=[&](Vec q){q={q.x,a*q.y-b*q.z,b*q.y+a*q.z};q={c*q.x+d*q.z,q.y,-d*q.x+c*q.z};return Vec{f*q.x-g*q.y,g*q.x+f*q.y,q.z};};return {r({1,0,0}),r({0,1,0}),r({0,0,1}),{}};}
 }
-int GoblinRig::add(int parent,Vec pivot){bones.push_back({parent,pivot,{}});return int(bones.size())-1;}
+int GoblinRig::add(int parent,Vec pivot){
+    if(bones.size()>=JointBudget)throw std::logic_error("Goblin rig joint budget exceeded");
+    bones.push_back({parent,pivot,{}});
+    return int(bones.size())-1;
+}
 void GoblinRig::build(bool low,int weaponClass){
     role=std::clamp(weaponClass,0,2);armament.points.clear();
     meshQuality=low?.48:.76;
-    bones.clear();pelvis=add(-1,{0,.66,0});spine=add(pelvis,{0,.76,0});chest=add(spine,{0,.91,0});neck=add(chest,{0,1.105,0});head=add(neck,{0,1.15,0});scarf=add(chest,{0,1.04,.08});tabard=add(pelvis,{0,.71,.10});
+    bones.clear();bones.reserve(JointBudget);pelvis=add(-1,{0,.66,0});spine=add(pelvis,{0,.76,0});chest=add(spine,{0,.91,0});neck=add(chest,{0,1.105,0});head=add(neck,{0,1.15,0});scarf=add(chest,{0,1.04,.08});tabard=add(pelvis,{0,.71,.10});
     for(int i=0;i<2;i++){double s=i?1:-1;auto& q=sides[i];q.shoulder=add(chest,{s*.14,1.02,0});q.upper=add(q.shoulder,{s*.17,.99,0});q.elbow=add(q.upper,{s*.212,.81,.015});q.wrist=add(q.elbow,{s*(i?.28:.237),i?.88:.65,i?.15:.035});q.hip=add(pelvis,{s*.081,.65,0});q.knee=add(q.hip,{s*.092,.36,.012});q.ankle=add(q.knee,{s*.098,.095,0});q.toe=add(q.ankle,{s*.098,.043,.071});
         for(int d=0;d<5;d++){Vec base=bones[q.wrist].pivot+Vec{(d-2)*.013,-.040,i?.020:.013};if(d==4)base=bones[q.wrist].pivot+Vec{-s*.031,-.014,.023};
             if(i==1 && d!=4)base=bones[q.wrist].pivot+Vec{-.017,-.039+d*.014,.022};
@@ -580,7 +585,7 @@ void GoblinRig::compactSkin(){
     append(armament,compactWeapon);
 }
 void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double collapse,double look,double attack,int piece,bool indexed,double turn,double duty,const std::array<Vec,2>* footTargets, Vec impact, double brace) const{
-    if(bones.empty()){out.points.clear();return;}motion=std::clamp(motion,0.,1.);std::vector<Vec> angles(bones.size());
+    if(bones.empty()){out.points.clear();return;}motion=std::clamp(motion,0.,1.);std::array<Vec,JointBudget> angles{};
     const double step=std::sin(phase),breath=std::sin(idle*2.1);
     const double rest=1.-motion,weight=std::sin(idle*.49+role*.8),
         scan=std::sin(idle*.61+role*1.31),fidget=std::sin(idle*1.37+role*.9);
@@ -710,16 +715,16 @@ void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double
             }
         }
         const double blend=dread::soft(t/.075);
-        for(std::size_t i=0;i<angles.size();i++)angles[i]=living[i]+(angles[i]-living[i])*blend;
+        for(std::size_t i=0;i<bones.size();i++)angles[i]=living[i]+(angles[i]-living[i])*blend;
     }
-    std::vector<Frame> frames(bones.size());double floor=1e9;
+    std::array<Frame,JointBudget> frames{};double floor=1e9;
     for(std::size_t i=0;i<bones.size();i++){const auto& bone=bones[i];Frame r=rotation(angles[i]);if(bone.parent<0){r.p=bone.pivot;}else{const auto& p=frames[bone.parent];r.p=p.at(bone.pivot-bones[bone.parent].pivot);r.x=p.dir(r.x);r.y=p.dir(r.y);r.z=p.dir(r.z);}frames[i]=r;}
     if(footTargets && collapse<.001){
         // Floor-pinned ankle targets are expressed in rig-local coordinates by
         // Game::drawGoblin. Unlike a phase-only swing, stance targets remain
         // motionless in world space while the pelvis advances above them.
         const double crouch=.055*motion;
-        for(auto& frame:frames)frame.p.y-=crouch;
+        for(std::size_t i=0;i<bones.size();++i)frames[i].p.y-=crouch;
         const auto align=[&](Frame frame,Vec local,Vec desired){
             const Vec from=unit(frame.dir(local)),to=unit(desired);
             const double cosine=std::clamp(dot(from,to),-1.,1.);
@@ -740,18 +745,8 @@ void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double
             const Vec kneeVec=bones[leg.knee].pivot-bones[leg.hip].pivot;
             const Vec ankleVec=bones[leg.ankle].pivot-bones[leg.knee].pivot;
             const double upper=length(kneeVec),lower=length(ankleVec);
-            const Vec request=(*footTargets)[i]-hip;
-            const double distance=std::clamp(length(request),std::abs(upper-lower)+.003,upper+lower-.003);
-            Vec axis=unit(request);if(length(axis)<.1)axis={0,-1,0};
-            const double along=(upper*upper+distance*distance-lower*lower)/(2*distance);
-            const double bendHeight=std::sqrt(std::max(0.,upper*upper-along*along));
-            // Always resolve the knee toward the front of the goblin, not behind
-            // the shin. The hint has a slight outward spread on steep slopes.
-            Vec hint{(i?1.:-1.)*.10,0,.90};
-            Vec bend=unit(hint-axis*dot(hint,axis));
-            if(length(bend)<.01)bend={0,0,1};
-            const Vec joint=hip+axis*along+bend*bendHeight;
-            const Vec ankle=hip+axis*distance;
+            const auto planted=goblin_foot::solve(hip,(*footTargets)[i],upper,lower,i==1);
+            const Vec joint=planted.knee,ankle=planted.ankle;
             frames[leg.hip]=align(frames[leg.hip],kneeVec,joint-hip);
             frames[leg.knee]=align(frames[leg.knee],ankleVec,ankle-joint);
             frames[leg.knee].p=joint;

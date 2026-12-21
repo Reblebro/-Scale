@@ -73,6 +73,37 @@ int main(){
               "occluded target acquired");
         cases+=4;
     }
+    {
+        const Vec eyes{0.,1.,0.};
+        int rays=0;
+        double reach=0.;
+        const auto blocked=[&](Vec,Vec,double d){++rays;reach=d;return d>.04;};
+        check(!goblinperception::sees(eyes,eyes+Vec{0.,0.,.08},0.,0.,1.,blocked) &&
+              rays==1 && reach>.04,"nearby wall ignored by a zero-length eye ray");
+        check(!goblinperception::sees(eyes,eyes+Vec{0.,2.,.30},0.,0.,1.,blocked) && rays==1,
+              "guard raycast to almost vertical rooftop target");
+        check(!goblinperception::sees(eyes,eyes+Vec{0.,-2.,.30},0.,0.,1.,blocked) && rays==1,
+              "guard raycast to almost vertical cellar target");
+        const auto noBlock=[&](Vec,Vec,double){++rays;return false;};
+        check(goblinperception::sees(eyes,eyes+Vec{0.,2.,3.},0.,0.,1.,noBlock) && rays==2,
+              "guard cannot see ordinary uphill approaches");
+        cases+=4;
+    }
+    {
+        goblinperception::VisitorNotice glance;
+        const auto visible=[](){return true;};
+        const Vec visitor{1,0,2};
+        glance.update(1.,0,true,visitor,visible);
+        check(glance.pausing(1.),"first eligible sentinel glance did not stop");
+        glance.update(1.03,0,false,visitor,visible);
+        check(!glance.pausing(1.03) && !glance.watching(1.03),"left range but was still watched");
+        glance.update(1.10,0,true,visitor,visible);
+        check(glance.watching(1.10) && !glance.pausing(1.10),"boundary return froze the sentinel again");
+        glance.update(2.5,0,false,visitor,visible);
+        glance.update(2.55,0,true,visitor,visible);
+        check(glance.pausing(2.55),"later sentinel reacquisition never paused again");
+        cases+=4;
+    }
     for(int role=0;role<3;++role){
         goblinperception::VisitorNotice glance;
         int rayCalls=0;

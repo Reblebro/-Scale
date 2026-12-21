@@ -5,6 +5,7 @@ namespace settlement {
 // Rigid armor is bound to its owning joint. Flexible pieces have overlapping
 // cuffs at each joint, so no whole-character rocking or detached hands.
 class GoblinRig {
+    static constexpr std::size_t JointBudget=7+2*(8+5*3);
     struct Bone { int parent; Vec pivot; Geometry mesh; };
     std::vector<Bone> bones;
     // Indexed animation skin: each uniquely skinned vertex is transformed once.
