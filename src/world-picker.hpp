@@ -41,12 +41,13 @@ class WorldPicker {
     WorldLibrary library;
     std::vector<WorldEntry> entries;
     std::string seed;
-    bool editingSeed{};
+    bool editingSeed{},seedRejected{};
     std::string name,notice;
     std::filesystem::path updaterStatusPath;
     std::string updaterDisplay;
     double updaterPoll{};
     std::size_t cursor{};
+    double wheelSteps{};
     bool editing{},leave{};
     int deleteMode{}; // 0 normal, 1 selected, 2 all
     void requestDelete(bool all);

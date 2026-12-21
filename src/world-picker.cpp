@@ -34,7 +34,7 @@
 namespace fs=std::filesystem;
 namespace {
 constexpr int MaxSlots=999;
-constexpr std::size_t MaxName=24,VisibleRows=5;
+constexpr std::size_t MaxName=24,MaxSeedInput=32,VisibleRows=5;
 enum PickerKey { Home=74,End=77 };
 
 std::string cleanName(std::string_view input){
@@ -102,7 +102,7 @@ struct Area {
 };
 
 std::size_t firstRow(std::size_t cursor,std::size_t total){
-    return cursor<VisibleRows?0:std::min(cursor-VisibleRows+1,total-VisibleRows);
+    return cursor<VisibleRows || total<=VisibleRows?0:std::min(cursor-VisibleRows+1,total-VisibleRows);
 }
 constexpr Color gold{0.91f,0.75f,0.50f},pale{0.93f,0.92f,0.83f},
     subtle{0.47f,0.48f,0.48f},rule{0.22f,0.27f,0.29f},
@@ -534,7 +534,7 @@ WorldPicker::~WorldPicker(){if(editing)SDL_StopTextInput();}
 void WorldPicker::setEditing(bool value){
     editing=value;
     notice.clear();
-    if(editing){name.clear();seed.clear();editingSeed=false;attention=2.6;SDL_StartTextInput();}
+    if(editing){name.clear();seed.clear();editingSeed=false;seedRejected=false;attention=2.6;SDL_StartTextInput();}
     else SDL_StopTextInput();
 }
 void WorldPicker::requestDelete(bool all){
@@ -552,12 +552,16 @@ void WorldPicker::confirmDelete(){
 }
 void WorldPicker::activate(){
     if(editing){
+        if(seedRejected){notice="Seed input was not accepted. Edit the seed before creating.";return;}
         try{
             const auto result=library.create(name,seed);
             chosen=result.save;
             setEditing(false);
             entries=library.list();
-            cursor=entries.empty()?0:entries.size()-1;
+            const auto selected=std::find_if(entries.begin(),entries.end(),[&](const auto& entry){
+                return entry.save==result.save;
+            });
+            cursor=selected==entries.end()?entries.size():std::size_t(selected-entries.begin());
         }catch(const std::exception& issue){notice=issue.what();}
     }else if(cursor<entries.size())chosen=entries[cursor].save;
     else setEditing(true);
@@ -587,8 +591,14 @@ void WorldPicker::key(int code){
     if(code==Enter){activate();return;}
     if(editing){
         if(code==Tab){editingSeed=!editingSeed;return;}
+        if(code==Up || code==Left){editingSeed=false;return;}
+        if(code==Down || code==Right){editingSeed=true;return;}
         auto& value=editingSeed?seed:name;
-        if(code==Backspace && !value.empty())value.pop_back();
+        if(code==Backspace){
+            if(editingSeed&&seedRejected)seedRejected=false;
+            else if(!value.empty())value.pop_back();
+            notice.clear();
+        }
         return;
     }
     if(code==Up || code==W)move(-1);
@@ -600,18 +610,31 @@ void WorldPicker::key(int code){
 void WorldPicker::text(std::string_view input){
     if(!editing)return;
     if(editingSeed){
-        for(char ch:input)if(ch>='0' && ch<='9' && seed.size()<20)seed+=ch;
+        if(input.size()>MaxSeedInput-seed.size() ||
+           std::any_of(input.begin(),input.end(),[](unsigned char c){return c<32||c>126;})){
+            seedRejected=true;
+            notice="Seed input was not accepted. Press Backspace and edit it.";
+            return;
+        }
+        seed+=input;  // Keep invalid visible characters; don't turn "-42" into 42.
+        if(seedRejected)return;
     }else name=cleanName(name+std::string(input));
     notice.clear();
 }
-void WorldPicker::wheel(double amount){if(amount!=0)move(amount>0?-1:1);}
+void WorldPicker::wheel(double amount){
+    if(editing||deleteMode||!std::isfinite(amount)||amount==0.)return;
+    if((amount>0.&&wheelSteps<0.)||(amount<0.&&wheelSteps>0.))wheelSteps=0.;
+    wheelSteps+=std::clamp(amount,-double(MaxSlots+1),double(MaxSlots+1));
+    const int whole=int(wheelSteps);
+    if(whole){wheelSteps-=whole;move(-whole);}
+}
 void WorldPicker::click(float x,float y,int width,int height){
     const Layout l(width,height);
     const float s=l.s;
     // These rectangles must match the actual rendered button rectangles.
     // Previously the confirm/cancel hitboxes were subtly different, and the
     // normal delete actions were text-only, easy to mistake for disabled labels.
-    const Area primary{l.x+18*s,l.buttonY,254*s,44*s};
+    const Area primary{l.x+18*s,l.buttonY-3*s,254*s,44*s};
     const Area secondary{l.x+281*s,l.buttonY,175*s,44*s};
     const Area deleteSelected{l.x+19*s,l.y+495*s,163*s,38*s};
     const Area deleteAll{l.x+194*s,l.y+495*s,235*s,38*s};
@@ -638,16 +661,18 @@ void WorldPicker::click(float x,float y,int width,int height){
         return;
     }
     if(editing){
-        if(y>=l.y+148*s && y<l.y+198*s)editingSeed=false;
-        if(y>=l.y+244*s && y<l.y+294*s)editingSeed=true;
+        if(Area{l.x+21*s,l.y+148*s,l.w-42*s,50*s}.contains(x,y))editingSeed=false;
+        if(Area{l.x+21*s,l.y+244*s,l.w-42*s,50*s}.contains(x,y))editingSeed=true;
         return;
     }
     const auto first=firstRow(cursor,entries.size()+1);
     for(std::size_t row=0;row<VisibleRows && first+row<=entries.size();row++){
-        const Area area{l.x+19*s,l.rowY+row*l.rowH,l.w-38*s,l.rowH-6*s};
+        const auto index=first+row;
+        const float lift=cursor==index?-3*s:0.f;
+        const Area area{l.x+20*s,l.rowY+row*l.rowH+lift,l.w-40*s,l.rowH-5*s};
         if(!area.contains(x,y))continue;
-        if(cursor==first+row)activate();
-        else{cursor=first+row;notice.clear();attention=2.3;}
+        if(cursor==index)activate();
+        else{cursor=index;notice.clear();attention=2.3;}
         return;
     }
 }
@@ -793,15 +818,17 @@ void WorldPicker::draw(int width,int height){
         renderer.line(l.x+21*s,l.y+148*s,2*s,50*s,editingSeed?rule:rust);
         renderer.text(l.x+36*s,l.y+159*s,name.empty()?"Name your expedition":name,
             name.empty()?subtle:pale,.88f*s);
-        if(!editingSeed && std::fmod(angle,1.)<.5 && !name.empty())
+        if(!editingSeed && std::fmod(angle,1.)<.5)
             renderer.rect(l.x+36*s+renderer.textWidth(name,.88f*s),l.y+162*s,2*s,22*s,gold);
         renderer.text(l.x+23*s,l.y+213*s,"WORLD SEED  /  OPTIONAL",gold,.76f*s);
         renderer.rect(l.x+21*s,l.y+244*s,l.w-42*s,50*s,{.075f,.092f,.10f,.96f});
         renderer.line(l.x+21*s,l.y+244*s,2*s,50*s,editingSeed?rust:rule);
         renderer.text(l.x+36*s,l.y+255*s,seed.empty()?"Random when left blank":seed,
             seed.empty()?subtle:pale,.85f*s);
+        if(editingSeed && std::fmod(angle,1.)<.5)
+            renderer.rect(l.x+36*s+renderer.textWidth(seed,.85f*s),l.y+258*s,2*s,22*s,gold);
         renderer.text(l.x+24*s,l.y+337*s,"Each world has a separate campaign save.",subtle,.73f*s);
-        renderer.text(l.x+24*s,l.y+373*s,"TAB SWITCHES FIELDS",gold,.68f*s);
+        renderer.text(l.x+24*s,l.y+373*s,"TAB / D-PAD SWITCHES FIELDS",gold,.68f*s);
         button(renderer,{l.x+18*s,l.buttonY,254*s,44*s},s,"CREATE WORLD",true);
         button(renderer,{l.x+281*s,l.buttonY,175*s,44*s},s,"CANCEL",false);
         renderer.text(l.x+25*s,l.y+491*s,"ENTER  CREATE       ESC  BACK",subtle,.69f*s);
@@ -869,8 +896,23 @@ void WorldPicker::draw(int width,int height){
         }
     }
     if(!notice.empty()){
-        renderer.rect(l.x+20*s,l.y+377*s,l.w-40*s,27*s,{.19f,.11f,.10f,.99f});
-        renderer.text(l.x+26*s,l.y+379*s,notice.substr(0,44),rust,.67f*s);
+        // Put status in the gap below the action buttons, not over the
+        // last world row, the selected-expedition card, or a dialog hint.
+        renderer.rect(l.x+20*s,l.y+462*s,l.w-40*s,24*s,{.19f,.11f,.10f,.99f});
+        const float font=.60f*s;
+        const std::size_t maxChars=std::size_t(std::floor((l.w-54*s)/(13.f*font)));
+        std::string_view first=notice;
+        std::string second;
+        if(first.size()>maxChars){
+            auto split=first.rfind(' ',maxChars);
+            if(split==std::string_view::npos||split<maxChars/2)split=maxChars;
+            auto tail=first.substr(split);
+            if(!tail.empty()&&tail.front()==' ')tail.remove_prefix(1);
+            first=first.substr(0,split);
+            second=tail.size()>maxChars?std::string(tail.substr(0,maxChars-3))+"...":std::string(tail);
+        }
+        renderer.text(l.x+26*s,l.y+462*s,first,pale,font);
+        if(!second.empty())renderer.text(l.x+26*s,l.y+473*s,second,pale,font);
     }
     // Cinematic vignette captions never cover the world-list hitboxes.
     renderer.text(px(583),py(105),"THE LAST LIGHT  /  MENU SCENE",gold,.72f*s);
@@ -1099,5 +1141,52 @@ void worldPickerPlayTests(Renderer& renderer,const fs::path& preview){
     const Layout layout2(1649,928);
     homeHidpi.click(layout2.baseX+120*layout2.s,layout2.baseY+675*layout2.s,1649,928);
     if(!homeHidpi.finished())throw std::runtime_error("Hi-DPI Desktop button hitbox missed");
+    // A new expedition in a reused middle slot must keep focus there, not
+    // on the last world in the list. This checks actual saves in a test folder.
+    const auto polishSave=cleanup.folder/"polish"/"world.save";
+    WorldLibrary polish(polishSave);
+    const auto one=polish.create("One");
+    const auto two=polish.create("Two");
+    const auto three=polish.create("Three");
+    polish.erase({two.save});
+    WorldPicker reusedPicker(renderer,polishSave,three.save);
+    reusedPicker.key(platform::N);reusedPicker.text("Reused");reusedPicker.key(platform::Enter);
+    if(reusedPicker.selection()!=std::optional(two.save))
+        throw std::runtime_error("Picker did not create the world in the freed slot");
+    reusedPicker.key(platform::Enter);
+    if(reusedPicker.selection()!=std::optional(two.save))
+        throw std::runtime_error("Newly created world lost selection to another slot");
+    WorldPicker scrolling(renderer,polishSave,one.save);
+    for(int i=0;i<3;++i)scrolling.wheel(-.25);
+    scrolling.key(platform::Enter);
+    if(scrolling.selection()!=std::optional(one.save))
+        throw std::runtime_error("Fractional trackpad input advanced before a full step");
+    scrolling.wheel(-.25);scrolling.key(platform::Enter);
+    if(scrolling.selection()!=std::optional(two.save))
+        throw std::runtime_error("Fractional trackpad input failed to accumulate");
+    scrolling.wheel(-1.);scrolling.wheel(2.);scrolling.key(platform::Enter);
+    if(scrolling.selection()!=std::optional(one.save))
+        throw std::runtime_error("Pointer wheel ignored multiple notches");
+    scrolling.click(l.x+35*l.s,l.rowY-2*l.s,1280,720);
+    if(scrolling.selection()!=std::optional(one.save))
+        throw std::runtime_error("Visible raised world card did not receive a click");
+    WorldPicker creator(renderer,polishSave);
+    creator.key(platform::N);creator.text("Seeded");
+    creator.key(platform::Right);creator.text("-42");creator.key(platform::Enter);
+    if(creator.selection()||polish.list().size()!=3)
+        throw std::runtime_error("Invalid signed seed was silently transformed into another seed");
+    creator.click(l.x+l.w+80*l.s,l.y+167*l.s,1280,720);
+    for(int i=0;i<3;++i)creator.key(platform::Backspace);
+    creator.text("42");
+    creator.click(l.x+40*l.s,l.buttonY-2*l.s,1280,720);
+    const auto created=creator.selection();
+    const auto list=polish.list();
+    if(!created || list.back().save!=created || list.back().name!="Seeded")
+        throw std::runtime_error("Outside field click or raised create-button click changed the result");
+    std::ifstream exactSeed(created->parent_path()/"seed.txt");
+    std::string exact;
+    if(!(exactSeed>>exact)||exact!="42")
+        throw std::runtime_error("D-pad seed field did not persist the exact typed seed");
+    std::cout<<"PASS picker focus, exact seed input, trackpad scrolling, and raised hitboxes.\n";
     std::cout<<"Verified world deletion, ESC cancellation, Desktop click-to-exit at two DPIs and smooth menu IK.\n";
 }
