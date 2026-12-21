@@ -27,6 +27,7 @@ struct Panel {
     Rect waypointButton(int column) const {
         return at(18+136*column,frame.h/s-72,125,25);
     }
+    Rect zoomButton() const {return at(frame.w/s-151,frame.h/s-72,133,25);}
     Rect row(int n,Page page) const{
         return page==Page::Journal?at(18,109+n*47,frame.w/s-36,42):
              at(18,109+n*56,frame.w/s-36,51);

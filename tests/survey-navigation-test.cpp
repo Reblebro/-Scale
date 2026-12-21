@@ -73,6 +73,18 @@ int main(){
         assert(marker.inside&&point&&length(*point-p)<1e-8);
     }
     assert(!far.groundAt(-1,.5)&&!far.groundAt(.5,1.01)&&!far.groundAt(nan,.5));
+    using enum survey_nav::Scale;
+    assert(survey_nav::nextScale(Close)==Overview);
+    assert(survey_nav::scaleStep(Overview,-100)==Overview&&survey_nav::scaleStep(Area,100)==Close);
+    const auto area=near.narrowed({30,2,-60},Area);
+    const auto close=near.narrowed({30,2,-60},Close);
+    assert(area.widthMeters()==256.&&close.widthMeters()==128.);
+    assert(area.rulerMeters()==32.&&close.rulerMeters()==16.);
+    assert(close.groundAt(.5,.5)==std::optional{Vec(30,0,-60)});
+    const auto localPoint=Vec{48,0,-65};
+    const auto pick=close.locate(localPoint);
+    assert(pick.inside&&close.groundAt(pick.x,pick.z)==std::optional{localPoint});
+    assert(!close.route({30,0,-60},{400,0,-60},.015).inside);
     survey_nav::Waypoint pin;
     assert(pin.set({-12.75,70.,123.25})&&pin.point->y==0.);
     assert(!pin.set({inf,0,0})&&pin.point->x==-12.75);

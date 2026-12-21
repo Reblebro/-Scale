@@ -31,7 +31,9 @@ int main(){
             if(page==Map){
                 const auto plot=view.chart(true),place=view.waypointButton(0),clear=view.waypointButton(1),
                     scout=view.scoutButton();
-                for(const auto r:{plot,place,clear,scout})assert(inside(r,view.frame));
+                const auto zoom=view.zoomButton();
+                for(const auto r:{plot,place,clear,scout,zoom})assert(inside(r,view.frame));
+                assert(clear.x+clear.w<zoom.x);
                 assert(plot.y+plot.h<scout.y&&scout.y+scout.h<=place.y+.01f);
                 assert(place.x+place.w<clear.x);
                 continue;

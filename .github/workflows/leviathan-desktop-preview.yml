@@ -72,6 +72,8 @@ jobs:
           grep -Fq 'PASS Cedar Refuge:' journal-native.txt
           grep -Fq 'PASS Survey Atlas:' journal-native.txt
           test -s field-journal.ppm.terrain-chart.ppm
+          grep -Fq 'PASS close chart:' journal-native.txt
+          test -s field-journal.ppm.close-chart.ppm
           test -s field-journal.ppm.glass-crown.ppm
           test -s field-journal.ppm.cedar-dark.ppm
           test -s field-journal.ppm.cedar-lit.ppm
@@ -247,6 +249,12 @@ jobs:
                       !(Test-Path -LiteralPath $atlasProof -PathType Leaf) -or
                       (Get-Item -LiteralPath $atlasProof).Length -le 0) {
                     throw 'Windows Survey Atlas acceptance did not produce proof'
+                  }
+                  $closeChart="$journalProof.close-chart.ppm"
+                  if ($output -notlike '*PASS close chart:*' -or
+                      !(Test-Path -LiteralPath $closeChart -PathType Leaf) -or
+                      (Get-Item -LiteralPath $closeChart).Length -le 0) {
+                    throw 'Windows close chart acceptance did not produce proof'
                   }
                   $refugeProof=@("$journalProof.glass-crown.ppm","$journalProof.cedar-dark.ppm","$journalProof.cedar-lit.ppm")
                   foreach ($proof in $refugeProof) {

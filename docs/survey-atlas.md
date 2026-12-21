@@ -16,3 +16,17 @@ tree, hand-dug change or safe sailing route. It does not load or alter terrain.
 At wide zoom it shows fewer samples per tile, and chart generation is limited
 to twelve newly visible tiles per draw. Existing saves keep their explored
 areas; maps without seeded terrain keep a simple explored-area display.
+
+## Read the coast up close
+
+Use the View button, +/−, or the wheel over the chart to switch between
+Overview, Area (256 m across), and Close (128 m across). On controller,
+choose the View action with D-pad up/down and confirm to cycle it. Close
+views center on the player and keep world-space story, scout, and personal
+pins unchanged. While placing a waypoint, changing scale keeps the cursor
+at its world position if it still fits; otherwise it returns to the player.
+
+The scale bar shows actual horizontal metres. Point at explored water
+(or move the controller's waypoint cursor over it) for estimated chart
+depth. That estimate comes from original terrain, not live physics,
+player edits, or a guaranteed depth for the submarine.

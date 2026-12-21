@@ -483,6 +483,9 @@ class Game {
     SurveyPage surveyPage=SurveyPage::Map;
     survey_nav::Waypoint personalWaypoint;
     int surveyMapAction{};
+    survey_nav::Scale surveyMapScale{survey_nav::Scale::Overview};
+    void setSurveyScale(survey_nav::Scale scale);
+    std::string surveyWaterReadout(Vec point) const;
     bool waypointPicking{};
     double waypointX=.5,waypointZ=.5;
     survey_nav::Chart surveyChart() const;

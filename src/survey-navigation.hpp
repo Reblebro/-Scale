@@ -21,6 +21,11 @@ inline Steering steer(Vec delta,double yaw){
     return {angle<0?Turn::Left:Turn::Right,degrees};
 }
 struct Marker { double x,z; bool inside; };
+enum class Scale: unsigned { Overview, Area, Close };
+inline Scale scaleStep(Scale s,int direction){
+    return static_cast<Scale>(std::clamp(int(s)+std::clamp(direction,-1,1),0,2));
+}
+inline Scale nextScale(Scale s){return static_cast<Scale>((unsigned(s)+1u)%3u);}
 struct Chart {
     double centerX{},centerZ{},half{8.};
     static Chart around(Vec player,double farthestTile){
@@ -38,6 +43,15 @@ struct Chart {
             c.centerZ=player.z/32.*pan;
         }
         return c;
+    }
+    Chart narrowed(Vec player,Scale view) const{
+        if(view==Scale::Overview||!std::isfinite(player.x)||!std::isfinite(player.z))return *this;
+        return {player.x/32.,player.z/32.,view==Scale::Area?4.:2.};
+    }
+    double widthMeters() const {return 64.*half;}
+    double rulerMeters() const {
+        const double span=widthMeters();
+        return span<200.?16.:span<400.?32.:span<1000.?64.:span<2000.?128.:256.;
     }
     static double safeMargin(double margin){
         return std::isfinite(margin)?std::clamp(margin,0.,.49):0.;

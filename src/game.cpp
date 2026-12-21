@@ -1346,6 +1346,10 @@ void Game::key(int key) {
         }
         return;
     }
+    if(map&&surveyReady&&surveyPage==SurveyPage::Map&&(key==platform::Plus||key==platform::Minus)){
+        setSurveyScale(survey_nav::scaleStep(surveyMapScale,key==platform::Plus?1:-1));
+        return;
+    }
     if(map&&waypointPicking){
         if(key==platform::Escape){waypointPicking=false;return;}
         if(key==platform::M){waypointPicking=false;map=false;return;}
@@ -1463,11 +1467,11 @@ void Game::key(int key) {
         }else if(surveyPage==SurveyPage::Map){
             if(!surveyReady)return;
             if(key==Up||key==Down){
-                const auto enabled=[&](int choice){return choice==1||
+                const auto enabled=[&](int choice){return choice==1||choice==3||
                     (choice==0&&scoutSub.position&&!scoutSub.piloting)||
                     (choice==2&&personalWaypoint.point);};
-                for(int i=0;i<3;++i){
-                    surveyMapAction=(surveyMapAction+(key==Down?1:2))%3;
+                for(int i=0;i<4;++i){
+                    surveyMapAction=(surveyMapAction+(key==Down?1:3))%4;
                     if(enabled(surveyMapAction))break;
                 }
             }
@@ -3032,11 +3036,23 @@ survey_nav::Chart Game::surveyChart() const{
     const int pin=worldThreads.tracking;
     if(!routeBearing(pin).empty())include(journalGoal(pin,worldThreads.stage[pin]));
     else if(keelRoutePinned())include(*keelSurveyGoal());
-    return survey_nav::Chart::around(feet,extent);
+    return survey_nav::Chart::around(feet,extent).narrowed(feet,surveyMapScale);
+}
+void Game::setSurveyScale(survey_nav::Scale scale){
+    if(!surveyReady||!map||surveyPage!=SurveyPage::Map||scale==surveyMapScale)return;
+    const auto previous=waypointPicking?surveyChart().groundAt(waypointX,waypointZ):std::nullopt;
+    surveyMapScale=scale;
+    if(previous){
+        const auto chart=surveyChart();
+        auto mark=chart.locate(*previous);
+        if(!mark.inside)mark=chart.locate(feet);
+        waypointX=mark.x;waypointZ=mark.z;
+    }
 }
 void Game::chooseSurveyAction(int action){
     if(!surveyReady||!map||surveyPage!=SurveyPage::Map)return;
     if(action==0){toggleScoutReturn();return;}
+    if(action==3){setSurveyScale(survey_nav::nextScale(surveyMapScale));return;}
     if(action==2){
         personalWaypoint.point.reset();
         surveyMapAction=1;
@@ -3071,6 +3087,7 @@ void Game::surveyClick(float mouseX,float mouseY,int width,int height){
         if(plot.contains(mouseX,mouseY))
             commitSurveyWaypoint(std::clamp(double((mouseX-plot.x)/plot.w),0.,1.),
                                  std::clamp(double((mouseY-plot.y)/plot.h),0.,1.));
+        else if(view.zoomButton().contains(mouseX,mouseY))chooseSurveyAction(3);
         else if(view.waypointButton(1).contains(mouseX,mouseY))waypointPicking=false;
         else if(view.close().contains(mouseX,mouseY)){waypointPicking=false;map=false;}
         return;
@@ -3080,7 +3097,8 @@ void Game::surveyClick(float mouseX,float mouseY,int width,int height){
         if(view.tab(i).contains(mouseX,mouseY)){setSurveyPage(SurveyPage(i));return;}
     }
     if(surveyPage==SurveyPage::Map){
-        if(scoutSub.position&&view.scoutButton().contains(mouseX,mouseY))chooseSurveyAction(0);
+        if(view.zoomButton().contains(mouseX,mouseY)){surveyMapAction=3;chooseSurveyAction(3);}
+        else if(scoutSub.position&&view.scoutButton().contains(mouseX,mouseY))chooseSurveyAction(0);
         else if(view.waypointButton(0).contains(mouseX,mouseY))chooseSurveyAction(1);
         else if(personalWaypoint.point&&view.waypointButton(1).contains(mouseX,mouseY))chooseSurveyAction(2);
         return;
@@ -3889,6 +3907,24 @@ Color atlasInk(survey_atlas::Sounding p){
     return c;
 }
 }
+std::string Game::surveyWaterReadout(Vec p) const{
+    if(!world.seed||!world.sculptedTerrain)return {};
+    const auto tile=survey_atlas::key(parent(floorCell(p),32));
+    if(!survey_atlas::chartable(tile))return "OUTSIDE THE CHART";
+    const auto seen=visited.find(tile);
+    if(seen==visited.end()||!seen->second)return "UNCHARTED";
+    const double height=natural::surfaceHeight(p.x,p.z,*world.seed);
+    using enum survey_atlas::Terrain;
+    switch(survey_atlas::classify(height).terrain){
+        case Deep:return "DEEP WATER / EST. "+meters(24.-height)+" DEPTH";
+        case Shallows:return "SHALLOWS / EST. "+meters(24.-height)+" DEPTH";
+        case Shore:return "SHORE";
+        case Lowland:return "LOWLAND";
+        case Ridge:return "RIDGE";
+        case Summit:return "HIGH GROUND";
+    }
+    return {};
+}
 void Game::drawMap(float s){
     if(surveyReady && surveyPage==SurveyPage::Journal){drawJournal(s);return;}
     if(surveyReady && surveyPage==SurveyPage::Workshop){drawFieldWorkshop(s);return;}
@@ -3963,7 +3999,13 @@ void Game::drawMap(float s){
             const auto range=std::hypot(hit->at.x-feet.x,hit->at.z-feet.z);
             const std::string label=std::string(hit->name)+" / "+meters(range)+(waypointPicking?" / SNAP MARK":"");
             surveyLine(renderer,view.at(19,518,400,15),label,Color{.40f,.23f,.14f},.72f*s);
-        }else surveyLine(renderer,view.at(19,518,400,15),"FIELD CHART / LANDMARKS REVEAL AS YOU EXPLORE",menuMuted,.62f*s);
+        }else{
+            const auto ground=chart.groundAt(px,pz);
+            const auto readout=ground?surveyWaterReadout(*ground):std::string{};
+            surveyLine(renderer,view.at(19,518,400,15),readout.empty()?
+                std::string_view{"FIELD CHART / LANDMARKS REVEAL AS YOU EXPLORE"}:std::string_view{readout},
+                readout.empty()?menuMuted:Color{.40f,.23f,.14f},.68f*s);
+        }
     }
     renderer.text(x+side-20*s,y+8*s,"N",menuMuted,.70f*s);
     if(destination){
@@ -4003,7 +4045,19 @@ void Game::drawMap(float s){
             renderer.line(px-1*s,pz-7*s,2*s,14*s,plum);
             if(!m.inside)renderer.text(x+8*s,y+19*s,"PINK MARK: WAYPOINT OFF MAP",plum,.58f*s);
         }
-        const auto place=view.waypointButton(0),clear=view.waypointButton(1);
+        const auto place=view.waypointButton(0),clear=view.waypointButton(1),zoom=view.zoomButton();
+        const auto r=chart.rulerMeters();
+        const float rulerWidth=float(r/chart.widthMeters())*side;
+        const float rx=x+side-9*s-rulerWidth,ry=y+side-14*s;
+        renderer.rect(rx-5*s,ry-17*s,rulerWidth+10*s,24*s,{.035f,.067f,.092f,.87f});
+        renderer.line(rx,ry,rulerWidth,1.5f*s,creamInk);
+        renderer.line(rx,ry-3*s,1.5f*s,5*s,creamInk);
+        renderer.line(rx+rulerWidth-1.5f*s,ry-3*s,1.5f*s,5*s,creamInk);
+        surveyLine(renderer,{rx,ry-15.5f*s,rulerWidth,14*s},meters(r),creamInk,.66f*s);
+        using enum survey_nav::Scale;
+        const auto zoomLabel=surveyMapScale==Overview?"View: Overview":surveyMapScale==Area?"View: Area":"View: Close";
+        surveyButton(renderer,zoom,s,zoomLabel,surveyMapAction==3,
+            zoom.contains(menuMouseX,menuMouseY));
         if(waypointPicking){
             const auto [px,pz]=point({waypointX,waypointZ,true});
             renderer.line(px-7*s,pz-1*s,14*s,2*s,white);
@@ -4020,7 +4074,7 @@ void Game::drawMap(float s){
                          clear.contains(menuMouseX,menuMouseY),bool(personalWaypoint.point));
             surveyLine(renderer,view.at(19,h/s-43,400,16),gamepadConnected?
                 "D-pad up/down: choose / Confirm: use":
-                "Up/down: choose / Enter: use",menuMuted,.70f*s);
+                "Up/down: choose / Enter: use / Wheel: zoom",menuMuted,.70f*s);
         }
     }
     const auto legend=surveyReady?"WHITE: YOU / GOLD: STORY / PINK: WAYPOINT / MINT: GATE":"Camp / Quarry / Gates / You / Esc closes";
@@ -4561,7 +4615,11 @@ void Game::menuScroll(int steps){
         picker=std::clamp(picker-steps*2,0,int(buildPalette.size())-1);
     }else if(map && surveyReady){
         const int delta=std::clamp(steps,-8,8);
-        if(surveyPage==SurveyPage::Journal)journalRow=std::clamp(journalRow-delta,0,threads::Count-1);
+        if(surveyPage==SurveyPage::Map){
+            const auto panel=field_ui::panel(surveyPage,fieldWidth,fieldHeight,bool(scoutSub.position),surveyReady);
+            if(panel.chart(true).contains(menuMouseX,menuMouseY))
+                setSurveyScale(survey_nav::scaleStep(surveyMapScale,delta));
+        }else if(surveyPage==SurveyPage::Journal)journalRow=std::clamp(journalRow-delta,0,threads::Count-1);
         else if(surveyPage==SurveyPage::Workshop){
             fieldKitRow=std::clamp(fieldKitRow-delta,0,fieldkit::Count-1);
             fieldKitNotice.clear();
@@ -5040,7 +5098,7 @@ void Game::load(){
     scoutReturnTracked=false;
     swimming.reset();
     worldThreads={};
-    personalWaypoint={};waypointPicking=false;
+    personalWaypoint={};waypointPicking=false;surveyMapScale=survey_nav::Scale::Overview;
     visited.clear();surveyAtlas.clear();
     fieldKits={};
     keelSurvey={};
@@ -5890,6 +5948,32 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     require(surveyAtlas.size()==2&&world.revision()==terrainBefore,
         "chart only samples visited tiles and never changes the world");
     auto quietChart=output;quietChart+=".terrain-chart.ppm";capture(quietChart);
+    require(surveyWaterReadout(worldThreadSites.at(threads::Place::Sounding)).find("EST.")!=std::string::npos,
+        "charted water identifies estimated depth");
+    require(surveyWaterReadout({-496,0,480})=="UNCHARTED",
+        "unknown survey positions do not reveal terrain or depth");
+    const auto beforeZoom=feet;
+    click(compass.zoomButton());
+    require(map&&surveyMapScale==survey_nav::Scale::Area&&surveyChart().widthMeters()==256.,
+        "chart view button selects 256 metre area view");
+    menuHover(plot.x+plot.w*.5f,plot.y+plot.h*.5f);
+    menuScroll(1);
+    require(surveyMapScale==survey_nav::Scale::Close&&surveyChart().widthMeters()==128.,
+        "wheel over chart selects 128 metre close view");
+    const auto pinBefore=personalWaypoint.point;
+    key(Enter);
+    require(surveyMapScale==survey_nav::Scale::Overview&&map&&feet==beforeZoom&&
+        personalWaypoint.point==pinBefore,"controller confirm cycles view without moving the player or any pin");
+    click(compass.waypointButton(0));
+    key(Right);
+    const auto worldCursor=surveyChart().groundAt(waypointX,waypointZ);
+    key(Plus);
+    const auto zoomCursor=surveyChart().groundAt(waypointX,waypointZ);
+    require(waypointPicking&&worldCursor&&zoomCursor&&length(*worldCursor-*zoomCursor)<1e-8,
+        "zoom retains a visible waypoint cursor at the same world location");
+    key(Minus);key(platform::Escape);
+    require(surveyMapScale==survey_nav::Scale::Overview&&!waypointPicking&&map,
+        "zoom-out and cancel restore overview without placing a waypoint");
     visited=preChart;surveyAtlas.clear();
     const auto mapLayout=field_ui::panel(SurveyPage::Map,layoutWidth,layoutHeight);
     click(mapLayout.tab(1));
@@ -5981,6 +6065,18 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     travel(threads::Place::Sounding,0,true);
     require(worldThreads.stage[1]==0,"swimming over the wreck does not recover the recorder");
     const Vec wreck=worldThreadSites.at(threads::Place::Sounding);
+    {
+        const auto seenBefore=visited;
+        for(int z=-1;z<=1;++z)for(int x=-1;x<=1;++x)
+            visited.emplace(Cell{waterTile.x+x,0,waterTile.z+z},true);
+        key(M);key(Plus);key(Plus);
+        draw(1280,720);
+        require(map&&surveyMapScale==survey_nav::Scale::Close&&swimming.active,
+            "the zoomed survey is available in the water");
+        auto closeCoast=output;closeCoast+=".close-chart.ppm";capture(closeCoast);
+        key(Minus);key(Minus);key(M);
+        visited=seenBefore;
+    }
     bool reachable=false;
     for(const Vec offset:{Vec{0,-.3,1.8},Vec{0,-.3,-1.8},Vec{1.8,-.3,0},Vec{-1.8,-.3,0}}){
         feet=wreck+offset;
@@ -6256,6 +6352,7 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         require(restored.visited.contains(campTile)&&restored.visited.contains(waterTile),
             "charted land and water survive save reload");
         std::cout<<"PASS Survey Atlas: visited-only terrain, landmark reveal, exact pin snap and chart reload\n";
+        std::cout<<"PASS close chart: stepped map zoom, fixed world cursor, charted depth and swimming view\n";
         require(!threads::observe(restored.worldThreads,restored.worldThreadSites,
             {feet,1.,true,true,false,false},restored.progression).paid&&
             restored.progression.balance()==24,"refuge reward cannot be paid again after reload");
