@@ -26,9 +26,12 @@ the right coordinates while flying or in a realm does not count.
 - **Where the Tide Keeps It:** find the wreck of a survey skiff, dive and
   aim at the lit brass tide recorder. Interact while actually underwater
   to recover it, surface at the Shore Station, and file the crew’s last log
-  at camp. The recorder can only be taken once, even across a reload.
-  Previously logged stages remain valid. The skiff is landmark geometry;
-  the seabed, shore, and other terrain retain their existing collision.
+  by aiming at the Camp Chart Desk and pressing **Interact**. The salvaged
+  recorder stays on the desk as visible evidence of the trip. You can read
+  the crew's last note again without farming the reward. The recorder can
+  only be taken once, even across a reload. Previously logged stages remain
+  valid: earlier completed dives already show the recorder on the desk. The
+  skiff and desk are scenery; the terrain keeps its existing collision.
 - **The Small Road:** find Needle Glade's cairn and copper trail sign. Shrink
   once or more, follow five copper trail nails, then aim at the brass plate
   under the miniature Stone Notch and press **Interact**. Walking past it,

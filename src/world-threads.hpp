@@ -8,7 +8,7 @@
 #include <string_view>
 
 namespace threads {
-enum class Place { Ridge, Shore, Camp, Sounding, Glade, Notch };
+enum class Place { Ridge, Shore, Camp, Sounding, Glade, Notch, TideDesk };
 enum class Way { Walk, Recover, Small, Operate };
 struct Leg { Place place; Way way; std::string_view objective; };
 struct Story {
@@ -26,7 +26,7 @@ inline constexpr std::array stories{
         "The skiff sent one last warning. The recovered tide log can guide the next crew.",
         {{{Place::Sounding,Way::Recover,"Dive to the Echo Wreck and recover the tide recorder."},
           {Place::Shore,Way::Walk,"Surface and reach the Shore Station on foot."},
-          {Place::Camp,Way::Walk,"Leave your dive record at Base Camp."}}},3,18},
+          {Place::TideDesk,Way::Operate,"File the tide recorder at the chart desk in Base Camp."}}},3,18},
     Story{"The Small Road","The old trail didn't vanish. It goes where full-size feet never look.",
         "Two scales, one map. Now you know how the old trail stays hidden.",
         {{{Place::Glade,Way::Walk,"Find the old trail marker in Needle Glade."},
@@ -34,10 +34,10 @@ inline constexpr std::array stories{
           {Place::Glade,Way::Walk,"Return to the trail marker at normal scale to finish the survey."}}},3,18}
 };
 inline constexpr int Count=static_cast<int>(stories.size());
-inline constexpr std::array<std::string_view,6> placeNames={
-    "Windwatch Ridge","Shore Station","Base Camp","Echo Wreck","Needle Glade","Stone Notch"};
+inline constexpr std::array<std::string_view,7> placeNames={
+    "Windwatch Ridge","Shore Station","Base Camp","Echo Wreck","Needle Glade","Stone Notch","Camp Chart Desk"};
 struct Sites {
-    std::array<Vec,6> point{};
+    std::array<Vec,7> point{};
     bool coast{};
     double wreckBed{};
     Vec at(Place p) const {return point[static_cast<std::size_t>(p)];}
@@ -54,6 +54,7 @@ inline Sites layout(std::uint64_t seed) {
     const double side=h&1?1.:-1.;
     Sites s;
     s.point[2]=ground(.5,-7.);
+    s.point[6]=ground(-2.5,-7.);
     s.point[0]=ground(side*(48.+(h>>2)%17)+.5,-42.5-(h>>8)%15);
     s.point[4]=ground(-side*(13.+(h>>16)%5)+.5,10.5+(h>>21)%6);
     s.point[5]=ground(s.point[4].x-side*(5.5+(h>>25)%4),s.point[4].z+3.5);
@@ -107,6 +108,7 @@ struct Progress {
     std::array<int,Count> stage{};
     unsigned paid{};
     int tracking=-1;
+    bool tideLogFiled() const {return stage[1]==stories[1].count;}
     bool warningRaised() const {return stage[0]==stories[0].count;}
     bool claimed(int id) const {return (paid&(1u<<unsigned(id)))!=0;}
 };

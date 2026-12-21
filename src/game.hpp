@@ -477,7 +477,7 @@ class Game {
     double surveyPoll{};
     bool surveyReady{};
     Mesh signalTower,signalReceiver,signalLamp,echoWreck,echoRecorder,echoRecorderGlow;
-    Mesh warningFrame,warningLens,warningFlag;
+    Mesh warningFrame,warningLens,warningFlag,tideDesk,tideLog;
     Mesh smallRoadMarker,smallRoadNail,smallRoadNotch,smallRoadSeal;
     coastfish::Shoal echoShoal;
     Mesh coastalFish;
@@ -488,6 +488,9 @@ class Game {
     void drawEchoWreck(Vec eye);
     bool aimsAtEchoRecorder() const;
     bool recoverEchoRecorder();
+    void drawTideDesk(Vec eye);
+    bool aimsAtTideDesk() const;
+    bool useTideDesk();
     std::optional<Vec> surveyGround(Vec at) const;
     void drawSmallRoad(Vec eye);
     bool aimsAtSmallRoad() const;

@@ -74,7 +74,13 @@ int main(){
     assert(recover(contact(threads::Place::Sounding,1.,true)).moved==2);
     assert(recover(contact(threads::Place::Sounding,1.,true)).moved==0);
     assert(visit(threads::Place::Shore).moved==2);
-    assert(visit(threads::Place::Camp).paid==2);
+    assert(visit(threads::Place::Camp).paid==0);
+    using threads::Place;
+    assert(threads::observe(p,sites,contact(Place::TideDesk,1.,false),wallet,Place::Camp).moved==0);
+    assert(threads::observe(p,sites,contact(Place::TideDesk,.25,false),wallet,Place::TideDesk).moved==0);
+    assert(threads::observe(p,sites,contact(Place::TideDesk,1.,false),wallet,Place::TideDesk).paid==2);
+    assert(p.tideLogFiled());
+    assert(threads::observe(p,sites,contact(Place::TideDesk,1.,false),wallet,Place::TideDesk).paid==0);
     assert(p.stage[0]==0 && wallet.balance()==36);
     using enum threads::Place;
     assert(threads::signalStation(p)==Ridge);
@@ -104,6 +110,10 @@ int main(){
     std::istringstream in(state.str().substr(std::string_view("world_threads ").size()));
     threads::Progress copy;
     assert(threads::read(in,copy) && p.stage==copy.stage && p.paid==copy.paid && p.tracking==copy.tracking);
+    // Old completed tide logs still display at the chart desk without a second payout.
+    std::istringstream oldLog("1 -1 2 0 3 0");
+    threads::Progress filed;
+    assert(threads::read(oldLog,filed)&&filed.tideLogFiled()&&filed.claimed(1));
     // Older builds had an automatic notch visit. Saved stages remain valid.
     std::istringstream oldNotch("1 2 0 0 0 2");
     threads::Progress carried;
@@ -124,5 +134,15 @@ int main(){
     assert(threads::observe(cap,sites,contact(threads::Place::Camp,1.,false),full).paid==1);
     assert(full.balance()==lifebloom::Progression::MaxCredits);
     assert(threads::observe(cap,sites,contact(threads::Place::Camp,1.,false),full).paid==0);
+    // Both final activities can coexist; the desk cannot raise the warning.
+    threads::Progress concurrent;
+    concurrent.stage[0]=concurrent.stage[1]=2;
+    lifebloom::Progression purse;
+    assert(purse.earn(lifebloom::Progression::MaxCredits));
+    const auto file=threads::observe(concurrent,sites,contact(TideDesk,1.,false),purse,TideDesk);
+    assert(file.moved==2 && file.paid==0 && concurrent.tideLogFiled() && !concurrent.warningRaised());
+    assert(purse.spend(18));
+    assert(threads::observe(concurrent,sites,contact(Camp,1.,false),purse).paid==2);
+    assert(threads::observe(concurrent,sites,contact(Camp,1.,false),purse).paid==0);
     std::cout<<"PASS 36 coast searches, 64 dry Small Road routes, optional quest order, explicit interactions, existing saves and exact wallet receipts\n";
 }

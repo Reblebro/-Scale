@@ -1500,7 +1500,7 @@ void Game::key(int key) {
     }
     if(key==B && level>=0){ascend();return;}
     if(key==E){
-        if(recoverEchoRecorder() || scoutInteract() || useSignalStation() || readSmallRoad())return;
+        if(recoverEchoRecorder() || scoutInteract() || useSignalStation() || useTideDesk() || readSmallRoad())return;
         const int oldFamily=family,oldLevel=level;
         const Vec point=deviceTarget?deviceTarget->v()+Vec{.5,.5,.5}:camera();
         if(interact(true)){if(oldFamily==family && oldLevel==level)noticeWitness(point);return;}
@@ -2682,7 +2682,7 @@ void Game::drawField(){
         }
     }
     renderer.draw(grid);
-    if(surveyReady){drawSignalStations(eye);drawEchoWreck(eye);drawCoastalFish(eye);drawSmallRoad(eye);}
+    if(surveyReady){drawSignalStations(eye);drawTideDesk(eye);drawEchoWreck(eye);drawCoastalFish(eye);drawSmallRoad(eye);}
     if(warning)drawWarningPost(*warning);
     if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(eye-*scoutSub.position)<100.){
         if(!scoutHull.vertices)buildScoutMeshes();
@@ -2918,6 +2918,7 @@ constexpr Vec WarningLo{-.41,.77,-.34},WarningHi{.41,1.42,.34};
 namespace {
 constexpr Vec EchoLo{-.32,.24,-.23},EchoHi{.32,.68,.23};
 constexpr Vec EchoCenter{0,.46,0};
+constexpr Vec DeskLo{-.66,.77,-.42},DeskHi{.66,1.23,.42};
 }
 void Game::advanceCoastalFish(double dt){
     if(!surveyReady||!worldThreadSites.coast||!world.seed||level>=0)return;
@@ -3025,6 +3026,69 @@ void Game::drawEchoWreck(Vec eye){
         renderer.draw(echoRecorder,at);
         renderer.draw(echoRecorderGlow,at,1,0,nullptr,1.10f);
     }
+}
+void Game::drawTideDesk(Vec eye){
+    if(!worldThreadSites.coast)return;
+    const Vec point=worldThreadSites.at(threads::Place::TideDesk);
+    if(length(eye-point)>42.)return;
+    const auto at=surveyGround(point);
+    if(!at)return;
+    if(!tideDesk.vertices){
+        Geometry desk,log;
+        const Color wood{.70f,.52f,.34f},brass{.77f,.62f,.35f},
+                    paper{.88f,.83f,.66f},ink{.22f,.42f,.52f};
+        for(double x:{-.53,.53})for(double z:{-.31,.31})
+            desk.box({x-.055,-.14,z-.055},{x+.055,.87,z+.055},Timber,wood);
+        desk.box({-.67,.79,-.44},{.67,.89,.44},Timber,wood);
+        desk.box({-.63,.89,.32},{.63,.98,.40},Copper,brass);
+        for(double x:{-.35,.30}){
+            desk.box({x-.18,.89,-.26},{x+.18,.907,.22},Timber,paper);
+            for(int i=0;i<4;++i)
+                desk.tube({x-.13,.914,-.10+i*.065},{x+.115,.914,-.05+i*.065},
+                    .008,Copper,ink);
+        }
+        desk.box({-.56,.90,-.36},{-.34,.95,-.27},Copper,brass);
+        log.box({-.16,.89,-.12},{.16,1.07,.14},Steel,brass);
+        for(double x:{-.09,0.,.09})log.tube({x,1.086,-.075},{x,1.086,.075},.014,Copper);
+        log.stone({0,1.092,.092},.035,Lamp,{.32f,.84f,.73f},4,8);
+        tideDesk.upload(desk);tideLog.upload(log);
+    }
+    renderer.draw(tideDesk,*at);
+    if(worldThreads.tideLogFiled())renderer.draw(tideLog,*at,1,0,nullptr,.50f);
+}
+bool Game::aimsAtTideDesk() const{
+    if(!surveyReady||!worldThreadSites.coast||level>=0||scoutSub.piloting||
+       swimming.active||flying||!grounded)return false;
+    const auto& leg=threads::stories[1].legs[2];
+    const Vec point=worldThreadSites.at(leg.place);
+    const threads::Contact contact{feet,body(),true,grounded,false,flying};
+    if(!threads::qualifies(leg,point,contact))return false;
+    const auto at=surveyGround(point);
+    if(!at)return false;
+    const Vec eye=camera(),dir=viewDirection(yaw,pitch);
+    constexpr double reach=3.4;
+    const double hit=rayBox(eye,dir,*at+DeskLo,*at+DeskHi,reach);
+    return hit<reach&&!world.ray(eye,dir,FineDepth,hit);
+}
+bool Game::useTideDesk(){
+    if(!aimsAtTideDesk())return false;
+    focus();
+    if(deviceTarget||gateTarget)return false;
+    if(worldThreads.tideLogFiled()){
+        message("Crew log: The current ran sideways at the wreck. Look up before the way back disappears.");
+        return true;
+    }
+    if(worldThreads.stage[1]!=2){
+        message("Camp Chart Desk: empty. Recover the wreck's tide recorder and return via Shore Station.");
+        return true;
+    }
+    const threads::Contact contact{feet,body(),true,grounded,false,flying};
+    const auto update=threads::observe(worldThreads,worldThreadSites,contact,progression,threads::Place::TideDesk);
+    if(!(update.moved&2u))return false;
+    if(worldThreads.tracking==1)worldThreads.tracking=-1;
+    message(update.paid&2u?"Crew log filed at camp. +18 Lifebloom":
+        "Crew log filed at camp. Reward waits for wallet space.");
+    return true;
 }
 bool Game::aimsAtEchoRecorder() const{
     if(!surveyReady||!worldThreadSites.coast||level>=0||flying||scoutSub.piloting||
@@ -3554,6 +3618,9 @@ void Game::drawHud(){
             };
             if(aimsAtSmallRoad())hit=interactButton()+"  Copy brass rubbing";
             else if(aimsAtEchoRecorder())hit=interactButton()+"  Recover tide recorder";
+            else if(aimsAtTideDesk())hit=interactButton()+std::string(
+                worldThreads.tideLogFiled()?"  Read crew log":
+                worldThreads.stage[1]==2?"  File tide recorder":"  Inspect chart desk");
             else if(const auto station=aimedSignalStation()){
                 const bool operating=threads::signalStation(worldThreads)==station;
                 hit=interactButton()+std::string(operating?
@@ -5141,7 +5208,33 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     key(E);
     require(worldThreads.stage[1]==1&&progression.balance()==0,"salvage cannot repeat or pay before returning");
     travel(threads::Place::Shore);travel(threads::Place::Camp);
-    require(worldThreads.claimed(1)&&progression.balance()==18,"wreck and shore route pays independently");
+    require(worldThreads.stage[1]==2&&progression.balance()==0,"walking through camp does not file the tide recorder");
+    const auto desk=surveyGround(worldThreadSites.at(threads::Place::TideDesk));
+    require(bool(desk),"camp chart desk has a dry anchor");
+    bool deskReached=false;
+    for(const Vec offset:{Vec{0,0,2.4},Vec{0,0,-2.4},Vec{-2.4,0,0},Vec{2.4,0,0}}){
+        feet=*desk+offset;
+        const auto cell=floorCell(feet);
+        if(const auto* roof=world.roof(cell))
+            feet.y=roof->height(feet.x-cell.x,feet.z-cell.z)+.04;
+        const Vec d=*desk+Vec{0,1.02,0}-camera();
+        yaw=std::atan2(d.x,-d.z);pitch=std::atan2(d.y,std::hypot(d.x,d.z));
+        if(!overlapsField(feet,body())&&aimsAtTideDesk()){deskReached=true;break;}
+    }
+    require(deskReached,"the chart desk is reachable on foot");
+    const double deskYaw=yaw;
+    yaw+=Pi;key(E);
+    require(!worldThreads.tideLogFiled(),"looking away cannot file the tide recorder");
+    yaw=deskYaw; flying=true;key(E);flying=false;
+    require(!worldThreads.tideLogFiled(),"flight cannot file the tide recorder");
+    controllerInteractOrAscend();
+    require(worldThreads.tideLogFiled()&&worldThreads.claimed(1)&&progression.balance()==18,
+        "controller files the tide recorder and pays the independent route");
+    key(E);
+    require(progression.balance()==18,"reading the filed log does not pay again");
+    draw(1280,720);
+    require(tideDesk.vertices>0&&tideLog.vertices>0,"chart desk and recorder meshes render");
+    auto deskImage=output;deskImage+=".chart-desk.ppm";capture(deskImage);
     const auto faceStation=[&](threads::Place site){
         const auto post=site==threads::Place::Camp?
             surveyGround(threads::warningPost(worldThreadSites)):std::optional{worldThreadSites.at(site)};
@@ -5218,7 +5311,8 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     saveFile.clear();
     {
         Game restored(renderer,data,sample,true,true);
-        require(restored.worldThreads.paid==7&&restored.worldThreads.warningRaised()&&restored.progression.balance()==0&&
+        require(restored.worldThreads.paid==7&&restored.worldThreads.warningRaised()&&
+            restored.worldThreads.tideLogFiled()&&restored.progression.balance()==0&&
             restored.fieldKits.installed(fieldkit::Kit::Trail)&&restored.fieldKits.installed(fieldkit::Kit::Fin)&&
             restored.fieldKits.installed(fieldkit::Kit::Scout),
             "native save roundtrip preserves quest receipts, wallet and all kits");
@@ -5228,7 +5322,7 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     key(M);key(Right);
     draw(1280,720);
     capture(output);
-    std::cout<<"PASS native field stations, wreck and moving shoals, optional stories, workshop purchases and save receipts; Small Road rubbing and persistent camp warning beacon\n";
+    std::cout<<"PASS native field stations, wreck and moving shoals, optional stories, workshop purchases and save receipts; Small Road rubbing persistent camp warning beacon and chart desk log\n";
 }
 
 void Game::verifyCampaignScout(){
