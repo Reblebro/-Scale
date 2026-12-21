@@ -1,5 +1,6 @@
 #include "scale-version.hpp"
 #include "game.hpp"
+#include "survey-navigation.hpp"
 #include "homestead.hpp"
 #include "graphics-dashboard.hpp"
 #include "menu-hit-test.hpp"
@@ -3459,39 +3460,48 @@ void Game::drawMap(float s){
         const auto tile=parent(floorCell(*destination),32);
         maxTile=std::max({maxTile,std::abs(tile.x),std::abs(tile.z)});
     }
-    const float extent=float(std::clamp(maxTile+6,8,64));
-    const float step=side/float(2*extent);
-    auto point=[&](Vec pos){return std::pair{x+(float(pos.x)/32+extent)*step,y+(float(pos.z)/32+extent)*step};};
+    const auto chart=survey_nav::Chart::around(feet,maxTile);
+    const float step=side/float(2*chart.half);
+    const auto point=[&](survey_nav::Marker marker){
+        return std::pair{x+float(marker.x)*side,y+float(marker.z)*side};
+    };
+    const double margin=6.*s/side;
     renderer.rect(x,y,side,side,{0.06f,0.105f,0.135f});
     for(int i=0;i<=16;i++){
         renderer.line(x+side*i/16,y,1,side,rule);
         renderer.line(x,y+side*i/16,side,1,rule);
     }
     for(const auto& [cell,seen]:visited){
-        if(!seen || std::abs(cell.x)>=extent || std::abs(cell.z)>=extent)continue;
-        auto [px,py]=point(cell.v()*32);
+        if(!seen)continue;
+        const Vec tile=cell.v()*32+Vec{16,0,16};
+        const auto marker=chart.locate(tile,step/(2.*side));
+        if(!marker.inside)continue;
+        const auto [px,py]=point(marker);
         const float inset=std::min(1.f,step*.18f);
-        renderer.rect(px+inset,py+inset,step-2*inset,step-2*inset,{0.24f,0.48f,0.37f});
+        renderer.rect(px-step*.5f+inset,py-step*.5f+inset,step-2*inset,step-2*inset,{0.24f,0.48f,0.37f});
     }
-    auto [qx,qy]=point({57,0,24});
-    auto [cx,cy]=point({0,0,-7});
-    auto [px,py]=point(feet);
-    renderer.rect(cx-3*s,cy-3*s,6*s,6*s,amber);
-    renderer.rect(qx-3*s,qy-3*s,6*s,6*s,{0.76f,0.59f,0.84f});
-    for(const auto& gate:gates)if(gate){
-        const Vec entrancePoint=*gate;
-        auto [ex,ey]=point(entrancePoint);
-        renderer.rect(ex-2*s,ey-2*s,5*s,5*s,mint);
-    }
+    const auto landmark=[&](Vec at,Color ink){
+        const auto marker=chart.locate(at,margin);
+        if(!marker.inside)return;
+        const auto [px,py]=point(marker);
+        renderer.rect(px-2.5f*s,py-2.5f*s,5*s,5*s,ink);
+    };
+    landmark({0,0,-7},amber);
+    landmark({57,0,24},{.76f,.59f,.84f});
+    for(const auto& gate:gates)if(gate)landmark(*gate,mint);
+    renderer.text(x+side-20*s,y+8*s,"N",menuMuted,.70f*s);
     if(destination){
-        const auto [dx,dy]=point(*destination);
-        renderer.diamond(dx,dy,12*s,12*s,{1.f,.83f,.38f});
+        const auto marker=chart.route(feet,*destination,margin);
+        const auto [dx,dy]=point(marker);
+        renderer.diamond(dx,dy,marker.inside?12*s:7*s,marker.inside?12*s:7*s,{1.f,.83f,.38f});
+        if(!marker.inside)
+            renderer.text(x+8*s,y+8*s,"GOLD MARK: ROUTE OFF MAP",goldInk,.58f*s);
     }
-    renderer.rect(px-2*s,py-2*s,5*s,5*s,white);
+    landmark(feet,white);
     if(scoutSub.position){
         constexpr Color scoutInk{.42f,.80f,1.f};
-        const auto [sx,sy]=point(*scoutSub.position);
-        renderer.diamond(std::clamp(sx,x+6*s,x+side-6*s),std::clamp(sy,y+6*s,y+side-6*s),6*s,6*s,scoutInk);
+        const auto [sx,sy]=point(chart.locate(*scoutSub.position,margin));
+        renderer.diamond(sx,sy,6*s,6*s,scoutInk);
         const Vec delta=*scoutSub.position-feet;
         const std::string marker=scoutSub.piloting?"SCOUT SUB  /  ABOARD":
             std::string(scoutSub.awaitingWaterCheck?"SCOUT LAST SEEN  /  ":"SCOUT SUB  /  ")+
@@ -3712,6 +3722,27 @@ void Game::drawHud(){
             const float x=fieldWidth-m-std::min(fieldWidth*.37f,315*s);
             renderer.text(x,64*s,threads::stories[worldThreads.tracking].name,creamInk,.79f*s);
             renderer.text(x,85*s,guide,mint,.70f*s);
+            const int id=worldThreads.tracking;
+            const int stage=worldThreads.stage[id];
+            const Vec target=journalGoal(id,stage);
+            const Vec delta=target-feet;
+            const auto steering=survey_nav::steer(delta,yaw);
+            using enum survey_nav::Turn;
+            std::string hint;
+            switch(steering.turn){
+                case Ahead:hint="STRAIGHT AHEAD";break;
+                case Left:hint="TURN LEFT "+std::to_string(steering.degrees)+" DEG";break;
+                case Right:hint="TURN RIGHT "+std::to_string(steering.degrees)+" DEG";break;
+                case Around:hint="TURN AROUND";break;
+                case Here:hint="AT THE MARK";break;
+            }
+            if(threads::stories[id].legs[stage].way==threads::Way::Recover&&
+               std::hypot(delta.x,delta.z)<=5.&&camera().y>target.y+.75){
+                const bool underwater=world.waterAt(camera());
+                if(steering.turn==Here||steering.turn==Ahead)
+                    hint=underwater?"DESCEND TOWARD THE RECORDER":"DIVE AT THE MARK";
+            }
+            renderer.text(x,103*s,hint,menuMuted,.63f*s);
         }else if(worldThreads.paid==0)
             renderer.text(fieldWidth-m-148*s,64*s,
                 gamepadConnected?"Map / Field Journal":keyName(platform::M)+" Map / Journal",menuMuted,.65f*s);

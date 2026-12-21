@@ -7,7 +7,11 @@ or existing packages.
 Open **Survey Map** (M by default, or the controller command wheel).
 Switch to **Field Journal** with Right; Left returns to the map. Up/Down selects a story and
 Enter / A / Cross tracks (or untracks) it. A tracked field goal is marked
-on the existing map; the field HUD gives its distance and bearing.
+on the north-up Survey Map. Far from camp the map recenters on you, and
+a small gold marker on the edge points toward an off-map objective. The
+field HUD shows distance, compass bearing, and which way to turn. At the
+wreck it also tells you when to dive. This is a bearing, not a plotted path
+around cliffs or other obstacles.
 All three threads can progress in parallel, whether or not pinned. There
 is no main-story prerequisite, timer, teleport, gun requirement, or forced
 camera or movement. Full-size landmarks need grounded movement; visiting
