@@ -88,5 +88,61 @@ int main(){
     for(int i=0;i<1200;++i)advance(reference,1./1200.,1,0,0,2.,wet,clear);
     assert(length(*slow.position-*quick.position)<.001);
     assert(length(*slow.position-*reference.position)<.002);
+    // Passive current in a synthetic water block must stop at its open
+    // lateral boundary; a deliberate stroke can still leave.
+    campaign_swim::State drifting;
+    Vec edge{0,2,0};
+    const auto pool=[](Vec p){return p.x<.01;};
+    const auto east=[](Vec){return Vec{.52,0,0};};
+    for(int i=0;i<80;++i)
+        assert(campaign_swim::advance(drifting,edge,1.,1.5,1./60.,{},0.,false,1.,pool,sweep,east));
+    assert(drifting.active&&edge.x>0&&edge.x<.01);
+    assert(campaign_swim::advance(drifting,edge,1.,1.5,1./30.,{1,0,0},0.,false,1.,pool,sweep,east));
+    assert(!drifting.active&&edge.x>.01);
+
+    // A diver leaving the underside of suspended water surrenders swim
+    // state on the crossing step without handing out a second displacement.
+    campaign_swim::State sinking;
+    const auto suspended=[](Vec p){return p.y>=2.65;};
+    Vec fall{0,2.3,0};
+    for(int i=0;i<100;++i){
+        assert(campaign_swim::advance(sinking,fall,1.,1.5,1./60.,{},-1.,false,1.,suspended,sweep));
+        if(!suspended(fall+Vec{0,1.5*.43,0})){
+            assert(!sinking.active);
+            break;
+        }
+    }
+    assert(fall.y+1.5*.43<2.65);
+
+    // Completing a diagonal swim step onto a low bank must not apply the
+    // second lateral swim axis after feet have already landed on dry terrain.
+    campaign_swim::State banking;
+    banking.active=true;
+    banking.velocity={2,0,2};
+    Vec bankFeet{-.01,2,0};
+    const auto shore=[](Vec p){return p.x<0;};
+    const auto bank=[](Vec p,double,int axis,double d){
+        if(axis==0&&d>0&&p.y<2.5&&p.x+d>0.)return -p.x;
+        if(axis==1&&d<0&&p.x>=0.&&p.y+d<2.5)return 2.5-p.y;
+        return d;
+    };
+    assert(campaign_swim::advance(banking,bankFeet,1.,1.5,1./30.,{1,0,1},0.,false,1.,shore,bank));
+    assert(!banking.active&&bankFeet.x>0.&&bankFeet.y==2.5&&bankFeet.z==0.);
+
+    // A shelf can block every shallow berth while leaving safe water just
+    // deeper. Recovery may search those depths, without moving a placed sub.
+    State shelf;
+    const Vec swimmer{0,5,0};
+    const auto belowShelf=[](Vec p){return std::hypot(p.x,p.z)<1.||p.y<4.;};
+    assert(moor(shelf,swimmer,0.,belowShelf,clear,path));
+    assert(shelf.position&&shelf.position->y<4.&&belowShelf(*shelf.position));
+    const Vec stored=*shelf.position;
+    assert(moor(shelf,swimmer+Vec{3,0,3},1.,wet,clear,path)&&shelf.position==stored);
+    shelf.piloting=true;
+    const auto diagonal=[&](Vec p){return p.x-stored.x>2.0&&p.z-stored.z<-2.0;};
+    const auto corner=exitPoint(shelf,diagonal,path);
+    assert(corner&&length(*corner-stored)>=3.15&&diagonal(*corner));
+    const auto blockedDiagonal=[&](Vec,Vec){return false;};
+    assert(!exitPoint(shelf,diagonal,blockedDiagonal));
     std::cout<<"PASS isolated swimmer input, flow, scout boundary, recording, and turn cadence\n";
 }

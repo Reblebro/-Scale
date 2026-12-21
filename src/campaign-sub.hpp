@@ -1,5 +1,6 @@
 #pragma once
 #include "campaign-current.hpp"
+#include <array>
 #include <iomanip>
 #include <istream>
 #include <limits>
@@ -64,18 +65,23 @@ bool moor(State& s,Vec swimmer,double heading,const Wet& wet,const Clear& clear,
     heading=std::remainder(heading,2*Pi);
     const Vec forward=nose(heading),right=starboard(heading),start=swimmer+Vec{0,.83,0};
     // Bounded local search, never carve terrain or move a previously placed craft.
-    for(double distance:{4.,6.,8.,11.}){
-        for(double angle:{0.,.70,-.70,1.35,-1.35,Pi}){
-            const Vec dir=forward*std::cos(angle)+right*std::sin(angle);
-            for(double dy:{.12,-.44,-1.0}){
-                const Vec p=start+dir*distance+Vec{0,dy,0};
-                if(navigable(p,wet,clear)&&wet(p+Vec{0,-.45,0})&&path(start,p)){
-                    s.position=p;s.yaw=heading;return true;
+    const auto search=[&](const auto& offsets){
+        for(double distance:{4.,6.,8.,11.}){
+            for(double angle:{0.,.70,-.70,1.35,-1.35,Pi}){
+                const Vec dir=forward*std::cos(angle)+right*std::sin(angle);
+                for(double dy:offsets){
+                    const Vec p=start+dir*distance+Vec{0,dy,0};
+                    if(navigable(p,wet,clear)&&wet(p+Vec{0,-.45,0})&&path(start,p)){
+                        s.position=p;s.yaw=heading;return true;
+                    }
                 }
             }
         }
-    }
-    return false;
+        return false;
+    };
+    // Keep the usual near-surface berth. Only look deeper when no shallow
+    // candidate works, such as under a shallow overhang.
+    return search(std::array{.12,-.44,-1.0})||search(std::array{-1.60,-2.30});
 }
 template<class Path>
 bool canBoard(const State& s,Vec swimmer,const Path& path){
@@ -90,11 +96,20 @@ std::optional<Vec> exitPoint(const State& s,const Valid& valid,const Path& path)
        !validRecord(*s.position,s.yaw)||!campaign_water::finite(s.velocity)||
        length(s.velocity)>.72)return {};
     const auto p=*s.position;
-    for(Vec dir:{starboard(s.yaw),starboard(s.yaw)*-1.,nose(s.yaw),nose(s.yaw)*-1.})
+    const Vec right=starboard(s.yaw),ahead=nose(s.yaw);
+    const auto findExit=[&](Vec dir,double distance)->std::optional<Vec>{
         for(double y:{-1.15,-.78,-.32,.20}){
-            const Vec at=p+dir*2.25+Vec{0,y,0};
+            const Vec at=p+dir*distance+Vec{0,y,0};
             if(valid(at)&&path(p,at+Vec{0,.75,0}))return at;
         }
+        return {};
+    };
+    for(Vec dir:{right,right*-1.,ahead,ahead*-1.})
+        if(auto at=findExit(dir,2.25))return at;
+    // Beyond the square conservative hull's diagonal corner (2.52 m),
+    // with room for a full-sized swimmer. Prioritize the normal hatch side.
+    for(Vec dir:{right+ahead,right-ahead,right*-1.+ahead,right*-1.-ahead})
+        if(auto at=findExit(unit(dir),3.15))return at;
     return {};
 }
 template<class Wet,class Clear,class Flow=campaign_water::Still>

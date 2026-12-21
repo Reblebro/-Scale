@@ -49,9 +49,26 @@ bool advance(State& state,Vec& feet,double size,double height,double dt,Vec wish
         const double wanted=delta[axis];
         if(std::abs(wanted)<=epsilon)continue;
         double actual=sweep(feet,size,axis,wanted);
+        const bool stroke=wish[axis]*wanted>epsilon;
+        // A current or coasting velocity is not a deliberate bank exit.
+        // Keep the torso in water rather than sliding the swimmer into air.
+        if(!stroke&&actual!=0.){
+            Vec next=feet;
+            next[axis]+=actual;
+            if(!wetted(next,remain)){
+                double low=0.,high=1.;
+                for(int i=0;i<12;++i){
+                    const double t=(low+high)*.5;
+                    next[axis]=feet[axis]+actual*t;
+                    if(wetted(next,remain))low=t;
+                    else high=t;
+                }
+                actual*=low;
+            }
+        }
         // Climb out of a low bank only when moving onto real ground. Don't
         // turn a wall or underwater obstruction into an automatic swim step.
-        if(std::abs(wanted-actual)>epsilon && rise>=0 && wish[axis]*wanted>epsilon){
+        if(std::abs(wanted-actual)>epsilon && rise>=0 && stroke){
             Vec upper=feet;
             const double up=sweep(upper,size,1,stepHeight);
             if(up>epsilon){
@@ -63,7 +80,9 @@ bool advance(State& state,Vec& feet,double size,double height,double dt,Vec wish
                     const double down=sweep(upper,size,1,-probe);
                     upper.y+=down;
                     if(down>-probe+epsilon && !wetted(upper,remain)){
-                        feet=upper;continue;
+                        feet=upper;
+                        state.reset();
+                        return true; // the next grounded step owns the land motion
                     }
                 }
             }
@@ -84,6 +103,9 @@ bool advance(State& state,Vec& feet,double size,double height,double dt,Vec wish
         actual=low;
     }
     feet.y+=actual;
+    if(!wetted(feet,remain)){
+        state.reset();return true; // left a water block through its underside
+    }
     if(std::abs(actual-delta.y)>epsilon)state.velocity.y=0;
     return true;
 }
