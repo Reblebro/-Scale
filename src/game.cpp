@@ -426,7 +426,7 @@ Vec Game::scoutSaveFeet() const{
     auto parking=scoutSub;
     parking.velocity={};
     const auto exit=campaign_sub::exitPoint(parking,[&](Vec p){
-        return world.waterAt(p+Vec{0,.87,0}) && !world.overlaps(p,1.,PlayerHeight);
+        return world.waterAt(p+Vec{0,.87,0}) && !overlapsField(p,1.,PlayerHeight);
     },[&](Vec a,Vec b){return scoutPath(a,b);});
     return exit.value_or(scoutSub.boardingFeet);
 }
@@ -5987,8 +5987,16 @@ void Game::verifyCampaignScout(){
     key(platform::M);
     key(platform::E);
     check(scoutSub.piloting,"keyboard did not board restored scout");
+    const auto bareExit=scoutSaveFeet();
+    auto obstacle=floorCell(bareExit);
+    if(bareExit.y-obstacle.y>=.92)++obstacle.y;
+    check(!devices.contains(obstacle),"scout test furniture position already occupied");
+    devices.emplace(obstacle,Device{Plank,false});
+    check(!world.overlaps(bareExit,1.,PlayerHeight)&&overlapsField(bareExit,1.,PlayerHeight),
+          "scout test fixture did not obstruct the original egress with a placed plank");
     const auto safeExit=scoutSaveFeet();
     check(length(safeExit-*scoutSub.position)>campaign_sub::HullRadius,"helm save wrote the pilot seat as player spawn");
+    check(!overlapsField(safeExit,1.,PlayerHeight),"helm save chose a spawn intersecting placed furniture");
     check(save(),"failed to save while aboard");
     load();saveFile.clear();
     check(scoutSub.position && !scoutSub.piloting && length(*scoutSub.position-parked)<1e-7 &&

@@ -1,4 +1,4 @@
-# !Scale polish pass: 133/300 distinct fixes
+# !Scale polish pass: 134/300 distinct fixes
 
 This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-Scale/blob/a879cd6cb8fb9d940b7dbf2d408b2696c069abc9/docs/polish-pass.md). The count is a mix of player-facing bugs and measurable engineering improvements. It does not count tests, documentation, instrumentation, or different reproductions of the same problem. These changes are for review, not a release.
 
@@ -194,6 +194,8 @@ This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-
 132. The warning beacon uses its physical location for quest interaction instead of the center of camp. The eastern approach now works without widening the aiming or line-of-sight rules.
 
 133. Changing the selected world with a click, keyboard, or controller clears fractional trackpad input from the previous selection. Continuous trackpad scrolling still accumulates normally.
+
+134. Saving while piloting the scout checks placed furniture as well as terrain when choosing a swim exit. If a plank obstructs the preferred exit, the save uses another clear exit.
 
 ## Native benchmark
 
