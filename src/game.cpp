@@ -7203,16 +7203,31 @@ void Game::verifyModern(const std::filesystem::path& data){
         armed=false;guard.defending=false;
         bag[Stone]=3*FullBlock;bag[Iron]=0;
         check(goblinSocialTarget()==guardId(0),"peaceful interaction targets the living guardian");
-        check(useGoblinSocial() && guard.socialPending && bag[Stone]==3*FullBlock && bag[Iron]==0,
-              "first interaction offers trade without charging");
-        check(useGoblinSocial() && !guard.socialPending && bag[Stone]==0 && bag[Iron]==FullBlock,
-              "confirmed goblin exchange credits North-compatible iron");
-        check(useGoblinSocial() && useGoblinSocial() && bag[Iron]==FullBlock,
-              "unfunded repeat cannot duplicate reward");
+        using goblin_social::Kind;
+        key(platform::E);
+        check(guard.socialPending&&guard.socialGesture.kind==Kind::Welcome&&
+              status.find("Sentinel: Hands where I can see them.")==0&&
+              bag[Stone]==3*FullBlock&&bag[Iron]==0,"keyboard greeting offers trade without charging");
+        armed=true;key(platform::E);
+        check(!guard.socialPending&&guard.socialGesture.kind==Kind::None&&bag[Iron]==0,
+              "drawing a weapon cancels the pending deal and pose, not the inventory");
+        armed=false;controllerInteractOrAscend();
+        check(guard.socialPending&&guard.socialGesture.kind==Kind::Welcome&&bag[Iron]==0,
+              "controller can greet again after holstering");
+        controllerInteractOrAscend();
+        check(!guard.socialPending && guard.socialGesture.kind==Kind::Deal &&
+              bag[Stone]==0 && bag[Iron]==FullBlock,"confirmed goblin exchange credits North-compatible iron");
+        key(platform::E);
+        check(status.find("Sentinel: I know those footsteps.")==0,
+              "a successful trade earns a familiar greeting");
+        key(platform::E);
+        check(guard.socialGesture.kind==Kind::Decline&&bag[Iron]==FullBlock,
+              "unfunded repeat produces a declined gesture without duplicate reward");
         check(goblinReputation[settlement::Territories::faction(0)]==3,
               "greeting and trade advance bounded faction reputation");
+        std::cout<<"PASS goblin social gestures: keyboard greeting, armed cancellation, controller trade and refusal\n";
         bag[Stone]=savedStone;bag[Iron]=savedIron;
-        guard.defending=priorDefending;guard.socialUntil=0.;guard.socialPending=false;
+        guard.defending=priorDefending;guard.socialUntil=0.;guard.socialPending=false;guard.socialGesture.cancel();
         armed=true;
     }
     check(rifleLoaded>=2 && bag[PulseRounds]>=2*FullBlock,"guard encounter has two loaded rounds");

@@ -55,7 +55,8 @@ jobs:
           SDL_VIDEODRIVER=dummy ./scale-frontier --leviathan-lab-smoke | tee lab.txt
           test "$(grep -c '15 accepted physical ticks, frame drawn' lab.txt)" = 3
           ./scale-frontier --self-test
-          timeout 600 xvfb-run -a ./scale-frontier --software --play-test
+          timeout 600 xvfb-run -a ./scale-frontier --software --play-test | tee gameplay-native.txt
+          grep -Fq 'PASS goblin social gestures:' gameplay-native.txt
           timeout 180 xvfb-run -a ./scale-frontier --software --no-save --verify-witness-recoil
           timeout 180 xvfb-run -a ./scale-frontier --software --no-save --verify-goblin-ai
           timeout 180 xvfb-run -a ./scale-frontier --software --no-save --verify-goblin-animation
@@ -193,6 +194,9 @@ jobs:
             if (!$proc.WaitForExit(600000)) { $proc.Kill(); throw 'Native Windows gameplay timed out' }
             Get-Content "$root/stdout.txt","$root/stderr.txt"
             if ($proc.ExitCode -ne 0) { throw "Native Windows gameplay exited $($proc.ExitCode)" }
+            if (!(Select-String -LiteralPath "$root/stdout.txt" -SimpleMatch 'PASS goblin social gestures:' -Quiet)) {
+              throw 'Windows gameplay did not verify goblin greetings and trade'
+            }
             $info=[Diagnostics.ProcessStartInfo]::new()
             $info.FileName=$exe
             $info.WorkingDirectory=[System.IO.Path]::GetDirectoryName($exe)

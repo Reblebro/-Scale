@@ -584,7 +584,7 @@ void GoblinRig::compactSkin(){
     for(std::size_t i=0;i<bones.size();++i)append(bones[i].mesh,compactBones[i]);
     append(armament,compactWeapon);
 }
-void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double collapse,double look,double attack,int piece,bool indexed,double turn,double duty,const std::array<Vec,2>* footTargets, Vec impact, double brace) const{
+void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double collapse,double look,double attack,int piece,bool indexed,double turn,double duty,const std::array<Vec,2>* footTargets, Vec impact, double brace, goblin_social::Pose social) const{
     if(bones.empty()){out.points.clear();return;}motion=std::clamp(motion,0.,1.);std::array<Vec,JointBudget> angles{};
     const double step=std::sin(phase),breath=std::sin(idle*2.1);
     const double rest=1.-motion,weight=std::sin(idle*.49+role*.8),
@@ -650,6 +650,24 @@ void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double
         }else{ // tuck the free forearm and raise the heavier weapon hand
             angles[left.upper].x-=.39*b;angles[left.elbow].x-=.34*b;
             angles[right.upper].x-=.46*b;angles[right.elbow].x-=.31*b;
+        }
+    }
+    if(attack<0. && collapse<=0. && brace<=.001 && dot(impact,impact)==0.){
+        // Keep the hips, planted feet and primary weapon hand untouched.
+        // The free hand opens outward; the crossbow's support IK stays put.
+        angles[head].x+=social.nod;
+        angles[head].y+=social.turn;
+        angles[head].z+=social.turn*.28;
+        if(role!=1 && social.hand>0.){
+            const auto& free=sides[0];
+            const double hand=social.hand;
+            angles[free.upper].x-=.43*hand;
+            angles[free.upper].z-=.40*hand;
+            angles[free.elbow].x-=.63*hand;
+            angles[free.wrist].x+=.44*hand;
+            angles[free.wrist].y-=.60*hand;
+            for(int d=0;d<5;++d)for(int j=0;j<3;++j)
+                angles[free.digit[d][j]].x*=1.-.75*hand;
         }
     }
     if(attack>=0){
@@ -898,6 +916,32 @@ void goblinAnimationTests(){
         if(swing.points.size()!=interrupted.points.size() ||
            std::memcmp(swing.points.data(),interrupted.points.data(),swing.points.size()*sizeof(Vertex))!=0)
             throw std::runtime_error("Defensive brace changed a committed attack pose");
+        using goblin_social::Kind;
+        goblin_social::Gesture greeting;
+        greeting.begin(Kind::Welcome,4.);
+        const auto handshake=greeting.sample(4.29,role);
+        if(greeting.sample(4.,role).nod!=0.||greeting.sample(6.,role).hand!=0.||
+           greeting.sample(4.29,role,false).nod!=0.||handshake.nod<=0.)
+            throw std::runtime_error("Goblin greeting has an invalid envelope");
+        for(int piece=0;piece<6;++piece){
+            Geometry neutral,welcoming;
+            rig.pose(neutral,.47,.1,1.3,0,.35,-1,piece,false,.2,2,&planted);
+            rig.pose(welcoming,.47,.1,1.3,0,.35,-1,piece,false,.2,2,&planted,{},0.,handshake);
+            const bool same=neutral.points.size()==welcoming.points.size()&&
+                std::memcmp(neutral.points.data(),welcoming.points.data(),neutral.points.size()*sizeof(Vertex))==0;
+            if(same!=(piece!=0&&(piece!=2||role==1)))
+                throw std::runtime_error("Greeting must only animate head and an unoccupied free arm");
+        }
+        rig.poseIndexed(interrupted,.47,.9,1.3,.35,.45,.2,2,&planted,{},0.,handshake);
+        if(swing.points.size()!=interrupted.points.size() ||
+           std::memcmp(swing.points.data(),interrupted.points.data(),swing.points.size()*sizeof(Vertex))!=0)
+            throw std::runtime_error("Greeting took precedence over a committed attack");
+        greeting.begin(Kind::Decline,4.);
+        if(greeting.sample(4.22,role).turn==0.||greeting.sample(4.22,role).hand!=0.)
+            throw std::runtime_error("Declined trade must shake head without releasing equipment");
+        greeting.cancel();
+        if(greeting.sample(4.29,role).turn!=0.)
+            throw std::runtime_error("Cancelled trade gesture did not clear");
         // Test the actual 30 Hz nearby / 20 Hz distance sampling at different
         // gait phases, not a static pose that would hide a frozen-animation bug.
         const int hz=distant?20:30;
@@ -923,7 +967,7 @@ void goblinAnimationTests(){
             <<" -> "<<animated.points.size()<<" vertices ("<<100.*(1.-double(animated.points.size())/original.points.size())
             <<"% less), "<<hz<<" pose samples/second, "<<ms<<" ms/pose.\n";
     }
-    std::cout<<"PASS: indexed goblin geometry identical, 20/30 Hz pose progression, finite vertices, role dyes, directional impacts and independent defensive arms\n";
+    std::cout<<"PASS: indexed goblin geometry identical, 20/30 Hz pose progression, finite vertices, role dyes, directional impacts, independent defensive arms, and role-specific social gestures\n";
 }
 void goblin(Geometry& mesh,bool proxy){GoblinRig rig;rig.build(proxy);rig.pose(mesh,0,0,0);}
 

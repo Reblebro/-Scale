@@ -862,7 +862,10 @@ void Game::updateGoblinVillage(double dt){
         if(defendingBefore!=guard.defending){
             guard.routeActive=false;guard.routeCooldown=0.;guard.blockTime=0.;
         }
-        if(playerDistance>55*factor){guard.defenseBrace=0.;continue;}
+        if(playerDistance>55*factor){
+            guard.defenseBrace=0.;guard.socialPending=false;guard.socialUntil=0.;guard.socialGesture.cancel();
+            continue;
+        }
         const auto sweep=[&](Vec p,int axis,double distance){
             if(level>=0)return layer(family,level).sweep(p,goblinScale(),axis,distance,1.44);
             return world.sweep(p,goblinScale(),axis,distance,1.44);
@@ -930,7 +933,7 @@ void Game::updateGoblinVillage(double dt){
         // Gravity and threat checks above always run before this override.
         if(!civilization::peaceful(armed,guard.health,guard.defending,guard.attackAge) ||
            playerDistance>5.5*factor || fighting || guard.visualClock>=guard.socialUntil){
-            guard.socialPending=false;guard.socialUntil=0.;
+            guard.socialPending=false;guard.socialUntil=0.;guard.socialGesture.cancel();
         }
         if(guard.socialUntil>guard.visualClock && guard.fallSpeed<=.2){
             guard.visitor={};
@@ -1281,7 +1284,10 @@ void Game::drawGoblinVillage(const View& view){
                 const auto feet=goblinFootTargets(guard);
                 goblinRigs[i].poseIndexed(goblinPosed,guard.stride,guard.visualMotion,
                     guard.visualClock+role*1.618,guard.headTurn,guard.attackAge,
-                    guard.visualTurn,double(guard.patrolIndex+role*3),&feet,guard.impact.pose(guard.visualClock),guard.defenseBrace);
+                    guard.visualTurn,double(guard.patrolIndex+role*3),&feet,guard.impact.pose(guard.visualClock),guard.defenseBrace,
+                    guard.socialGesture.sample(guard.visualClock,role,
+                        civilization::peaceful(armed,guard.health,guard.defending,guard.attackAge)&&
+                        guard.fallSpeed<=.2));
             }
             {
                 horizon::Scope timing(horizon::PoseUpload);
@@ -1335,7 +1341,7 @@ bool Game::useGoblinSocial(){
     // focus ray is refreshed on input, and the actual room tier remains final.
     if(level>=0 && (goblinTarget(eye,ray,4.5,hit)!=id || witnessRay(eye,ray,hit)))return false;
     if(!civilization::peaceful(armed,guard.health,guard.defending,guard.attackAge)){
-        guard.socialPending=false;guard.socialUntil=0.;
+        guard.socialPending=false;guard.socialUntil=0.;guard.socialGesture.cancel();
         message(armed?"Holster your weapon to greet the goblin":"The goblin cannot trade right now");
         return true;
     }
@@ -1349,14 +1355,21 @@ bool Game::useGoblinSocial(){
         civilization::greet(trust);
         guard.socialPending=true;guard.socialUntil=guard.visualClock+5.;
         guard.routeActive=false;
-        message(std::string(o.role)+" acknowledges you. "+terms+" | Interact again");
+        guard.socialGesture.begin(goblin_social::Kind::Welcome,guard.visualClock);
+        message(std::string(goblin_social::welcome(role,trust))+" "+terms);
         return true;
     }
     guard.socialPending=false;guard.socialUntil=guard.visualClock+1.2;
     switch(civilization::exchange(bag,role,trust)){
-        case civilization::Exchange::Done:message("Traded "+terms+" | Reputation "+std::to_string(trust));break;
-        case civilization::Exchange::Insufficient:message("Need "+std::to_string(o.cost)+" "+materialName(o.input));break;
-        case civilization::Exchange::Full:message("Inventory is full");break;
+        case civilization::Exchange::Done:
+            guard.socialGesture.begin(goblin_social::Kind::Deal,guard.visualClock);
+            message("Traded "+terms+" | Reputation "+std::to_string(trust));break;
+        case civilization::Exchange::Insufficient:
+            guard.socialGesture.begin(goblin_social::Kind::Decline,guard.visualClock);
+            message("Need "+std::to_string(o.cost)+" "+materialName(o.input));break;
+        case civilization::Exchange::Full:
+            guard.socialGesture.begin(goblin_social::Kind::Decline,guard.visualClock);
+            message("Inventory is full");break;
     }
     return true;
 }

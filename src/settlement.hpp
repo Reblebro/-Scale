@@ -4,6 +4,7 @@
 #include "world.hpp"
 #include "natural-world.hpp"
 #include "goblin-perception.hpp"
+#include "goblin-social.hpp"
 
 class Geometry;
 
@@ -852,6 +853,7 @@ struct Guard {
     // Runtime-only invitation window: never resumes an unfinished trade on load.
     double socialUntil{};
     bool socialPending{};
+    goblin_social::Gesture socialGesture;
     // Runtime-only shoe contacts, never part of world saves. Each foot is
     // locked while it supports weight and released for its next stride.
     std::array<Vec,2> footAnchor{};
