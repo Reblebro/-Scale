@@ -46,6 +46,7 @@ class DualSenseTests(unittest.TestCase):
                       "Swipe::NextMaterial","Swipe::Map","Swipe::Flashlight"]:
             self.assertIn(event,main)
         self.assertIn("game->shiftSolarTime(controller.scrubSteps())",main)
+        self.assertIn("sticksTime=controller.timeTogglePressed();",main)
         self.assertIn("controller.touchpadClicked() || sticksTime",main)
         self.assertIn("void Game::setDaytime(bool daytime)",game)
         self.assertIn("void Game::shiftSolarTime(int halfHours)",game)

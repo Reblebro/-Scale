@@ -145,6 +145,21 @@ int main(){
     buttons[0]=0;frame();
     buttons[0]=1;frame();
     assert(pad.pressed(Controller::Jump) && pad.gameplayHeld(Controller::Jump));
+    // The day/night shortcut is gameplay too. Neither carried stick
+    // button may turn the other button's fresh press into a chord.
+    buttons[0]=0;frame();
+    for(int carried:{7,8}){
+        const int fresh=carried==7?8:7;
+        buttons[carried]=1;pad.sample(true,false,true);
+        pad.sample(true,true);
+        buttons[fresh]=1;frame();
+        assert(!pad.timeTogglePressed());
+        buttons[carried]=0;frame();
+        buttons[carried]=1;frame();
+        assert(pad.timeTogglePressed()); // both now deliberate since resume
+        frame();assert(!pad.timeTogglePressed()); // no repeat
+        buttons[carried]=buttons[fresh]=0;frame();
+    }
     // A held fire trigger is similarly blocked after menu exit.
     axes[5]=26000;pad.sample(true,false,true);
     pad.sample(true,true);

@@ -1069,8 +1069,7 @@ int main(int argc,char* argv[]) {
                     }
                     if(controller.scrubSteps()!=0)game->shiftSolarTime(controller.scrubSteps());
                     // Click on release; no click action after swipes. Xbox L3+R3 still toggles.
-                    const bool sticksTime=controller.held(Pad::Sprint) && controller.held(Pad::Crouch) &&
-                        (controller.pressed(Pad::Sprint) || controller.pressed(Pad::Crouch));
+                    const bool sticksTime=controller.timeTogglePressed();
                     if(controller.touchpadClicked() || sticksTime)game->key(platform::P);
                 }
             }

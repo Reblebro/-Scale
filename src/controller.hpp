@@ -525,6 +525,11 @@ public:
     bool pressed(Button button) const{
         return transientPressed[button] || (current[button] && !previous[button]);
     }
+    bool timeTogglePressed() const{
+        // Both members must pass the same resume/remap gate as movement.
+        return gameplayHeld(Sprint) && gameplayHeld(Crouch) &&
+            (pressed(Sprint) || pressed(Crouch));
+    }
     Swipe swipe() const{return gesture;}
     int scrubSteps() const{return scrubEvent;}
     bool touchpadClicked() const{return clickEvent;}
