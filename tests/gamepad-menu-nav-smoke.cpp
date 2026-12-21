@@ -35,6 +35,19 @@ int main(){
     assert(nav.step(.95,.95,true,false,false,false,.016,true)==MenuDirection::Up);
     assert(nav.step(0,0,false,false,false,false,.016,true)==MenuDirection::None);
     assert(nav.step(0,0,false,false,false,true,.016,true)==MenuDirection::Right);
+    // A D-pad tap does not arm the stick's lower release threshold.
+    // The stick has never crossed its .55 activation threshold here.
+    nav.reset();
+    assert(step(0,0)==MenuDirection::None);
+    assert(nav.step(.51,0,false,false,false,true,.016,true)==MenuDirection::Right);
+    for(int i=0;i<16;++i)assert(step(.51,0,.05)==MenuDirection::None);
+    assert(step(.65,0)==MenuDirection::Right);
+    // An already-deliberate stick and D-pad in the same direction should
+    // hand off without a fresh selection edge.
+    nav.reset();
+    assert(step(0,0)==MenuDirection::None);
+    assert(nav.step(.8,0,false,false,false,true,.016,true)==MenuDirection::Right);
+    assert(step(.8,0)==MenuDirection::None);
     // Conflicting D-pad inputs do not navigate.
     assert(nav.step(0,0,true,true,false,false,.016,true)==MenuDirection::None);
     // Opposing D-pad keys must neither fall through to the analog stick nor

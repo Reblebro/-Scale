@@ -13,6 +13,7 @@ class MenuNavigator {
     MenuDirection last=MenuDirection::None;
     double untilRepeat=0;
     bool requireNeutral=true;
+    bool lastWasStick=false;
 
     MenuDirection direction(double x,double y,
                                    bool up,bool down,bool left,bool right) const{
@@ -26,8 +27,8 @@ class MenuNavigator {
         const auto horizontal=x<0?MenuDirection::Left:MenuDirection::Right;
         // Retain the current axis through small stick fluctuations near
         // its release threshold or a 45-degree diagonal.
-        if(last==vertical && ay>=release && ay+axisBias>=ax)return vertical;
-        if(last==horizontal && ax>=release && ax+axisBias>=ay)return horizontal;
+        if(lastWasStick && last==vertical && ay>=release && ay+axisBias>=ax)return vertical;
+        if(lastWasStick && last==horizontal && ax>=release && ax+axisBias>=ay)return horizontal;
         if(ax<threshold && ay<threshold)return MenuDirection::None;
         return ay>=ax?vertical:horizontal;
     }
@@ -37,6 +38,7 @@ public:
         last=MenuDirection::None;
         untilRepeat=0;
         requireNeutral=true;
+        lastWasStick=false;
     }
 
     MenuDirection step(double x,double y,bool up,bool down,bool left,bool right,
@@ -60,6 +62,9 @@ public:
                 requireNeutral=false;
             return MenuDirection::None;
         }
+        // Only a previously admitted stick direction can use its release
+        // threshold. A D-pad step must not turn stick drift into a hold.
+        lastWasStick=current!=MenuDirection::None && !(up||down||left||right);
         if(current==MenuDirection::None){
             last=MenuDirection::None;
             untilRepeat=0;
