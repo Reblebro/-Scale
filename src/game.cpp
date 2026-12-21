@@ -4240,9 +4240,10 @@ void Game::drawSettings(float s){
         };
         for(int i=0;i<9;++i){
             const bool selected=settingsRow==i;
-            const float top=y+(52+i*38)*s;
+            const auto row=menuui::settingsHomeRow(i,fieldWidth,fieldHeight);
+            const float top=row.y;
             const float lift=liftedTextY(selected,s);
-            raisedMenuButton(renderer,x+17*s,top,w-34*s,36*s,s,selected);
+            raisedMenuButton(renderer,row.x,row.y,row.w,row.h,s,selected);
             renderer.text(x+29*s,top+10*s+lift,settingsLabels[i],
                           selected?creamInk:menuInk,.82f*s);
             renderer.text(x+w-218*s,top+9*s+lift,"<",
@@ -4264,8 +4265,9 @@ void Game::drawSettings(float s){
         };
         for(int i=9;i<12;++i){
             const bool selected=settingsRow==i;
-            const float top=y+(401+(i-9)*39-(i==11?1:0))*s;
-            raisedMenuButton(renderer,x+17*s,top,w-34*s,34*s,s,selected);
+            const auto row=menuui::settingsHomeRow(i,fieldWidth,fieldHeight);
+            const float top=row.y;
+            raisedMenuButton(renderer,row.x,row.y,row.w,row.h,s,selected);
             renderer.text(x+29*s,top+7*s+liftedTextY(selected,s),
                           settingsButtons[i-9],selected?creamInk:menuInk,
                           i==11?.82f*s:.90f*s);
@@ -5231,8 +5233,19 @@ void Game::previewGraphics(const std::filesystem::path& path){
     if(graphicsRow!=2 || renderer.graphics().bloom!=1)throw std::runtime_error("Graphics mouse adjustment failed");
     key(Four);image("graphics-menu",2);
     key(Escape);if(settingsPage!=1)throw std::runtime_error("Graphics back navigation failed");
-    const float catScale=.75f, catX=(960-596*catScale)/2,catY=(540-468*catScale)/2;
-    settingsClick(catX+125*catScale,catY+414*catScale,960,540);
+    const float settingsScale=menuui::scale(960,540),settingsRight=(960+596*settingsScale)*.5f;
+    const auto joystick=menuui::settingsHomeRow(1,960,540);
+    const double oldSensitivity=joystickSensitivity;
+    settingsClick(joystick.x+22*settingsScale,joystick.y+joystick.h*.5f,960,540);
+    if(settingsRow!=1||joystickSensitivity!=oldSensitivity)
+        throw std::runtime_error("Settings label did not just focus its row");
+    settingsRow=0;
+    settingsClick(settingsRight-31*settingsScale,joystick.y+joystick.h*.5f,960,540);
+    if(settingsRow!=1||std::abs(joystickSensitivity-oldSensitivity-.1)>1e-8)
+        throw std::runtime_error("Visible right Settings arrow did not adjust an unfocused row");
+    joystickSensitivity=oldSensitivity;
+    const auto cat=menuui::settingsHomeRow(11,960,540);
+    settingsClick(cat.x+100*settingsScale,cat.y+cat.h*.5f,960,540);
     if(settingsPage!=1)throw std::runtime_error("Kitten meow click navigated away from Settings");
     image("tuxedo-kitten-settings",2);
     key(Escape);key(Escape);if(settingsPage || paused)throw std::runtime_error("Graphics menu did not close");
