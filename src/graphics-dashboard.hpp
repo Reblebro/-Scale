@@ -83,7 +83,8 @@ struct Layout { float s{},x{},y{},w{},h{}; };
 inline Layout frame(float width,float height){
     // Avoid the old fixed 570px scrolling sheet; all 36 values must be
     // visible even at the test renderer's 960x540 output.
-    const float s=std::clamp(std::min(width/1280.f,height/720.f),.25f,2.4f);
+    if(!std::isfinite(width)||!std::isfinite(height)||width<=0||height<=0)return {};
+    const float s=std::min({width/1280.f,height/720.f,2.4f});
     return {s,(width-Width*s)*.5f,(height-Height*s)*.5f,Width*s,Height*s};
 }
 inline int position(int option){
@@ -101,7 +102,10 @@ inline int hit(Layout l,float x,float y){
 inline int step(int option,int delta){
     const int at=position(option);
     if(at<0)return VisualOrder[0];
-    return VisualOrder[std::clamp(at+delta,0,Count-1)];
+    // Up/Down and wheel are vertical navigation. View/Tab explicitly
+    // changes columns, so a held direction never crosses into another group.
+    const int rowIndex=at%Rows;
+    return VisualOrder[at+std::clamp(delta,-rowIndex,Rows-1-rowIndex)];
 }
 inline int column(int option){
     const int at=position(option);

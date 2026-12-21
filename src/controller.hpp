@@ -189,6 +189,11 @@ private:
             }
         }
     }
+    void cancelTouchSequence(){
+        const bool cancel=commandHeld||commandReleased;
+        resetTouch(true);
+        commandReleased=cancel;
+    }
     void sampleTouch(){
         // The snapshot is authoritative on a frame with no touch events.
         // Synchronize the per-finger event cache as well as the centroid.
@@ -197,11 +202,18 @@ private:
         float x=0,y=0;
         if(SDL_GameControllerGetNumTouchpads(pad)>0){
             const int fingers=std::clamp(SDL_GameControllerGetNumTouchpadFingers(pad,0),0,8);
+            if(fingers==0 && commandHeld){cancelTouchSequence();return;}
             for(int i=0;i<fingers;++i){
                 Uint8 state=0;
                 float px=0,py=0,pressure=0;
-                if(SDL_GameControllerGetTouchpadFinger(pad,0,i,&state,&px,&py,&pressure)==0 &&
-                   state && std::isfinite(px) && std::isfinite(py)){
+                if(SDL_GameControllerGetTouchpadFinger(pad,0,i,&state,&px,&py,&pressure)!=0 ||
+                   (state && (!std::isfinite(px)||!std::isfinite(py)))){
+                    // A missed or malformed read isn't a finger release;
+                    // never fire the last selected command on bad input.
+                    cancelTouchSequence();
+                    return;
+                }
+                if(state){
                     auto& contact=streamedFingers[std::size_t(i)];
                     contact={true,std::clamp(px,0.f,1.f),std::clamp(py,0.f,1.f)};
                     x+=contact.x;
@@ -209,7 +221,7 @@ private:
                     ++contacts;
                 }
             }
-        }
+        }else if(commandHeld){cancelTouchSequence();return;}
         scanTouch(contacts,x,y);
     }
     bool ownsEvent(std::int32_t which) const{
@@ -294,9 +306,7 @@ public:
            event.finger<0 || event.finger>=int(streamedFingers.size()))return;
         sawTouchEvent=true;
         if(!std::isfinite(event.x) || !std::isfinite(event.y)){
-            const bool cancel=commandHeld||commandReleased;
-            resetTouch(true);
-            commandReleased=cancel;
+            cancelTouchSequence();
             return;
         }
         auto& contact=streamedFingers[std::size_t(event.finger)];

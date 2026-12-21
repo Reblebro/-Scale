@@ -8,7 +8,7 @@ struct SDL_GameController {};
 struct SDL_Joystick {};
 static SDL_GameController device;
 static SDL_Joystick joystick;
-static bool connected=true,touchSupported=true;
+static bool connected=true,touchSupported=true,touchReadError=false;
 static Uint8 buttons[21]{};
 static std::int16_t axes[6]{};
 static bool gyroPresent=true,gyroEnabled=false,gyroError=false,gyroEnableError=false;
@@ -44,6 +44,7 @@ int SDL_GameControllerGetSensorData(SDL_GameController*,int type,float* rates,in
 int SDL_GameControllerGetNumTouchpads(SDL_GameController*){return touchSupported?1:0;}
 int SDL_GameControllerGetNumTouchpadFingers(SDL_GameController*,int){return 3;}
 int SDL_GameControllerGetTouchpadFinger(SDL_GameController*,int,int i,Uint8* down,float* x,float* y,float* pressure){
+    if(touchReadError)return -1;
     *down=fingers[i].down;*x=fingers[i].x;*y=fingers[i].y;*pressure=.8f;return 0;
 }
 }
@@ -384,6 +385,17 @@ int main(){
     pad.beginFrame();
     pad.touchEvent(event(platform::ControllerTouchpadDown,42,1,.75f,.5f));
     pad.sample(true,true);
+    assert(pad.commandWheelReleased()&&pad.commandWheelDirection()==-1);
+    empty();
+    // Polling errors and a lost touch capability are not release actions.
+    openAtCenter();one(.18f,.5f);
+    assert(pad.commandWheelDirection()==3);
+    touchReadError=true;frame();touchReadError=false;
+    assert(pad.commandWheelReleased()&&pad.commandWheelDirection()==-1);
+    empty();
+    openAtCenter();one(.18f,.5f);
+    assert(pad.commandWheelDirection()==3);
+    touchSupported=false;frame();touchSupported=true;
     assert(pad.commandWheelReleased()&&pad.commandWheelDirection()==-1);
     empty();
     // Existing fast swipes remain one-shot and never open the wheel.

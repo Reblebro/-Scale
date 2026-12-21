@@ -11,12 +11,16 @@ int main(){
         ++counts[option];
         assert(graphicsui::position(option)==i);
         assert(graphicsui::step(option,0)==option);
+        assert(graphicsui::step(option,-100)==graphicsui::VisualOrder[(i/graphicsui::Rows)*graphicsui::Rows]);
+        assert(graphicsui::step(option,100)==graphicsui::VisualOrder[(i/graphicsui::Rows+1)*graphicsui::Rows-1]);
         assert(graphicsui::column(graphicsui::column(graphicsui::column(option)))==option);
     }
     for(int n:counts)assert(n==1);
     for(const auto dims: {std::array<float,2>{1280,720},
                           std::array<float,2>{960,540},
                           std::array<float,2>{640,360},
+                          std::array<float,2>{256,144},
+                          std::array<float,2>{300,130},
                           std::array<float,2>{2560,1440}}){
         const auto l=graphicsui::frame(dims[0],dims[1]);
         assert(l.x>=-1e-4 && l.y>=-1e-4);
@@ -34,5 +38,5 @@ int main(){
             }
         }
     }
-    std::cout<<"PASS: all 36 rows visible at 360p/540p/720p/1440p, unique and clickable\n";
+    std::cout<<"PASS: all 36 rows visible at compact and full sizes, unique and clickable, with stable column navigation\n";
 }
