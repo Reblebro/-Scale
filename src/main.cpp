@@ -1,4 +1,3 @@
-#include "campaign-save.hpp"
 #include "campaign-swim-checks.hpp"
 #include "campaign-sub-checks.hpp"
 #include "game.hpp"
@@ -41,6 +40,8 @@
 #include <sys/wait.h>
 #include <sys/types.h>
 #endif
+// Include the save implementation after the original SDK include order.
+#include "campaign-save.hpp"
 
 namespace {
 std::filesystem::path executableDirectory(){
