@@ -13,12 +13,27 @@ struct State {
 template<class Wet,class Sweep,class Flow=campaign_water::Still>
 bool advance(State& state,Vec& feet,double size,double height,double dt,Vec wish,
              double rise,bool brisk,double stepHeight,const Wet& wet,const Sweep& sweep,const Flow& flow={},double finPower=1.){
+    if(!campaign_water::finite(feet)||!std::isfinite(size)||size<=0.||
+       !std::isfinite(height)||height<=0.||!std::isfinite(size*height)){
+        state.reset();
+        return false;
+    }
+    if(!std::isfinite(dt)||dt<=0.)return state.active;
+    // A stalled frame must not apply an arbitrarily large single swim step.
+    dt=std::min(dt,1./30.);
+    if(!campaign_water::finite(state.velocity))state.velocity={};
+    if(!std::isfinite(rise))rise=0.;
+    if(!std::isfinite(finPower))finPower=1.;
+    if(!std::isfinite(stepHeight)||stepHeight<0.)stepHeight=0.;
     const auto wetted=[&](Vec at,double fraction){return wet(at+Vec{0,size*height*fraction,0});};
     constexpr double enter=.68,remain=.43;
     if(!wetted(feet,state.active?remain:enter)){state.reset();return false;}
     state.active=true;
     wish.y=0;
-    const double magnitude=length(wish);
+    if(!campaign_water::finite(wish))wish={};
+    const double largest=std::max(std::abs(wish.x),std::abs(wish.z));
+    if(largest>1.)wish=wish/largest;
+    const double magnitude=std::hypot(wish.x,wish.z);
     if(magnitude>1.)wish=wish/magnitude;
     // Keep world-current motion roughly size independent at swimming sizes,
     // but cap body-relative drift for the tiny scale tiers and their colliders.

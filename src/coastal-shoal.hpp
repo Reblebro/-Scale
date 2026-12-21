@@ -81,7 +81,7 @@ void advance(Shoal& s,Vec reef,Vec observer,double dt,std::uint64_t key,const We
                 continue;
             }
             redraw=true;
-            if(!wet(f.position)){
+            if(!clear(f.position,f.heading,f.length,wet)){
                 f.live=false;f.velocity={};continue;
             }
             const double beat=2.*Pi*s.elapsed/120.;
@@ -111,10 +111,10 @@ void advance(Shoal& s,Vec reef,Vec observer,double dt,std::uint64_t key,const We
                 const Vec flat=unit(Vec{choice.x,0,choice.z});
                 const Vec direction=length(flat)>.01?flat:f.heading;
                 const Vec end=f.position+choice*Step;
-                if(!wet(f.position+choice*(Step*.5))||!clear(end,direction,f.length,wet))continue;
-                f.position=end;f.velocity=choice;
                 const Vec facing=unit(f.heading*.8+direction*.2);
-                f.heading=length(facing)>.001?facing:direction;
+                const Vec nextHeading=length(facing)>.001?facing:direction;
+                if(!wet(f.position+choice*(Step*.5))||!clear(end,nextHeading,f.length,wet))continue;
+                f.position=end;f.velocity=choice;f.heading=nextHeading;
                 moved=true;break;
             }
             if(!moved)f.velocity={};

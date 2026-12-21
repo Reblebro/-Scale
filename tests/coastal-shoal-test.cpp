@@ -71,6 +71,24 @@ int main(){
     for(const auto& f:recovering.fish)
         if(f.live)assert(coastfish::clear(f.position,f.heading,f.length,wide));
 
+    // Every pose drawn from a moving school must fit, including its lagged
+    // heading when it turns sharply around the chamber barrier.
+    coastfish::Shoal turns;
+    for(int i=0;i<360;++i){
+        coastfish::advance(turns,reef,{0,2,-.6},1./30.,key,wet);
+        for(const auto& f:turns.fish)
+            if(f.live)assert(coastfish::clear(f.position,f.heading,f.length,wet));
+    }
+    // A terrain edit at the flank can invalidate the hull while its center
+    // remains wet. Don't keep part of a fish lodged in solid terrain.
+    coastfish::Shoal flank;
+    coastfish::advance(flank,reef,observer,1./30.,key,wide);
+    const auto f=flank.fish[0];
+    const Vec nose=f.position+f.heading*(f.length*.48);
+    const auto cut=[&](Vec p){return wide(p)&&length(p-nose)>.00001;};
+    assert(cut(f.position)&&!coastfish::clear(f.position,f.heading,f.length,cut));
+    coastfish::advance(flank,reef,observer,1./30.,key,cut);
+    assert(!flank.fish[0].live);
     // If every probe is dry, retries are staggered and don't invalidate the
     // rendered mesh repeatedly; reloaded water can repopulate it.
     const auto revision=none.revision;

@@ -1,6 +1,8 @@
 #pragma once
 #include "campaign-current.hpp"
+#include <iomanip>
 #include <istream>
+#include <limits>
 #include <ostream>
 
 // Session-local scout sub using the campaign's actual water and solid
@@ -24,30 +26,42 @@ inline Box hull(Vec p){
 // FRONTIER 7 readers ignore unknown optional lines. Serialize position and
 // heading only: the new session starts with a stopped, unoccupied craft.
 inline bool validRecord(Vec p,double heading){
-    return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&std::isfinite(heading)&&
-        std::abs(p.x)<2048-HullRadius&&std::abs(p.z)<2048-HullRadius&&
-        p.y>=HullHalfHeight&&p.y<=96-HullHalfHeight;
+    if(!campaign_water::finite(p)||!std::isfinite(heading))return false;
+    const Box b=hull(p);
+    // Match World::overlaps exactly, including legal tangency at each wall.
+    return b.lo.x>=-2048&&b.hi.x<=2048&&b.lo.z>=-2048&&b.hi.z<=2048&&
+        b.lo.y>=0.&&b.hi.y<=96.;
 }
 inline void write(std::ostream& out,const State& s){
-    if(s.position && validRecord(*s.position,s.yaw))
-        out<<"scout1 "<<s.position->x<<" "<<s.position->y<<" "<<s.position->z<<" "<<s.yaw<<"\n";
+    if(s.position && validRecord(*s.position,s.yaw)){
+        // Low caller precision could round the scout inside a wall and cause
+        // the berth to be rejected on reload. Restore the caller's format.
+        const auto precision=out.precision();
+        const auto flags=out.flags();
+        out<<std::defaultfloat<<std::setprecision(std::numeric_limits<double>::max_digits10)
+           <<"scout1 "<<s.position->x<<" "<<s.position->y<<" "<<s.position->z<<" "<<s.yaw<<"\n";
+        out.precision(precision);out.flags(flags);
+    }
 }
 inline bool read(std::istream& in,State& s){
     Vec p;double heading;
     if(!(in>>p.x>>p.y>>p.z>>heading) || !validRecord(p,heading))return false;
     in>>std::ws;
     if(!in.eof() || s.position)return false;
-    s.position=p;s.yaw=std::remainder(heading,2*Pi);s.leave();s.awaitingWaterCheck=true;
+    s={};
+    s.position=p;s.yaw=std::remainder(heading,2*Pi);s.awaitingWaterCheck=true;
     return true;
 }
 
 template<class Wet,class Clear>
 bool navigable(Vec at,const Wet& wet,const Clear& clear){
-    return wet(at)&&clear(hull(at));
+    return validRecord(at,0.)&&wet(at)&&clear(hull(at));
 }
 template<class Wet,class Clear,class Path>
 bool moor(State& s,Vec swimmer,double heading,const Wet& wet,const Clear& clear,const Path& path){
     if(s.position)return true;
+    if(!campaign_water::finite(swimmer)||!std::isfinite(heading))return false;
+    heading=std::remainder(heading,2*Pi);
     const Vec forward=nose(heading),right=starboard(heading),start=swimmer+Vec{0,.83,0};
     // Bounded local search, never carve terrain or move a previously placed craft.
     for(double distance:{4.,6.,8.,11.}){
@@ -65,13 +79,16 @@ bool moor(State& s,Vec swimmer,double heading,const Wet& wet,const Clear& clear,
 }
 template<class Path>
 bool canBoard(const State& s,Vec swimmer,const Path& path){
-    if(!s.position || s.piloting || s.awaitingWaterCheck)return false;
+    if(!s.position || s.piloting || s.awaitingWaterCheck ||
+       !campaign_water::finite(swimmer)||!validRecord(*s.position,s.yaw))return false;
     const Vec eye=swimmer+Vec{0,1.05,0};
     return length(*s.position-eye)<=HatchReach&&path(eye,*s.position);
 }
 template<class Valid,class Path>
 std::optional<Vec> exitPoint(const State& s,const Valid& valid,const Path& path){
-    if(!s.position || !s.piloting || length(s.velocity)>.72)return {};
+    if(!s.position || !s.piloting || s.awaitingWaterCheck ||
+       !validRecord(*s.position,s.yaw)||!campaign_water::finite(s.velocity)||
+       length(s.velocity)>.72)return {};
     const auto p=*s.position;
     for(Vec dir:{starboard(s.yaw),starboard(s.yaw)*-1.,nose(s.yaw),nose(s.yaw)*-1.})
         for(double y:{-1.15,-.78,-.32,.20}){
@@ -82,14 +99,21 @@ std::optional<Vec> exitPoint(const State& s,const Valid& valid,const Path& path)
 }
 template<class Wet,class Clear,class Flow=campaign_water::Still>
 void advance(State& s,double dt,double surge,double sway,double rise,double lookYaw,const Wet& wet,const Clear& clear,const Flow& flow={},double propellerPower=1.){
-    if(!s.piloting || !s.position || !std::isfinite(dt) || dt<=0 || !std::isfinite(surge) ||
+    if(!s.piloting || !s.position || s.awaitingWaterCheck || !std::isfinite(dt) || dt<=0 || !std::isfinite(surge) ||
        !std::isfinite(sway) || !std::isfinite(rise) || !std::isfinite(lookYaw))return;
     dt=std::min(dt,1./30.);
-    const double turn=std::remainder(lookYaw-s.yaw,2*Pi);
-    s.yaw=std::remainder(s.yaw+std::clamp(turn,-1.45*dt,1.45*dt),2*Pi);
-    Vec planar=nose(s.yaw)*std::clamp(surge,-1.,1.)+starboard(s.yaw)*std::clamp(sway,-1.,1.);
+    if(!validRecord(*s.position,s.yaw)||!navigable(*s.position,wet,clear)){
+        s.velocity={};return;
+    }
+    if(!campaign_water::finite(s.velocity))s.velocity={};
+    if(!std::isfinite(propellerPower))propellerPower=1.;
+    s.yaw=std::remainder(s.yaw,2*Pi);
+    const double turn=std::remainder(std::remainder(lookYaw,2*Pi)-s.yaw,2*Pi);
+    const double yawStep=std::clamp(turn,-1.45*dt,1.45*dt);
+    const double thrustYaw=s.yaw+yawStep*.5;
+    s.yaw=std::remainder(s.yaw+yawStep,2*Pi);
+    Vec planar=nose(thrustYaw)*std::clamp(surge,-1.,1.)+starboard(thrustYaw)*std::clamp(sway,-1.,1.);
     if(length(planar)>1.)planar=unit(planar);
-    if(!navigable(*s.position,wet,clear)){s.velocity={};return;}
     const Vec desired=planar*(4.6*std::clamp(propellerPower,1.,1.20))+Vec{0,1.75*std::clamp(rise,-1.,1.),0}+
         campaign_water::bounded(flow(*s.position))*.65;
     constexpr double response=3.8;

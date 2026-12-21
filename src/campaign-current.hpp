@@ -9,14 +9,21 @@
 namespace campaign_water {
 inline constexpr double MaxSpeed=.52;
 struct Still { Vec operator()(Vec) const { return {}; } };
+inline bool finite(Vec p){
+    return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z);
+}
 inline Vec bounded(Vec flow){
     if(!std::isfinite(flow.x)||!std::isfinite(flow.z))return {};
     flow.y=0.;
-    const double n=std::hypot(flow.x,flow.z);
-    return n>MaxSpeed?flow*(MaxSpeed/n):flow;
+    const double scale=std::max(std::abs(flow.x),std::abs(flow.z));
+    if(scale<=MaxSpeed && std::hypot(flow.x,flow.z)<=MaxSpeed)return flow;
+    // Normalize before the hypot: two individually valid coordinates can
+    // still overflow the magnitude and erase all directional information.
+    const Vec direction=flow/scale;
+    return direction*(MaxSpeed/std::hypot(direction.x,direction.z));
 }
 inline Vec current(Vec position,std::uint64_t seed){
-    if(!std::isfinite(position.x)||!std::isfinite(position.y)||!std::isfinite(position.z))return {};
+    if(!finite(position))return {};
     const double p1=2.*Pi*double(seed&0xffffu)/65536.;
     const double p2=2.*Pi*double((seed>>16)&0xffffu)/65536.;
     const double p3=2.*Pi*double((seed>>32)&0xffffu)/65536.;
