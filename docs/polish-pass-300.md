@@ -1,4 +1,4 @@
-# !Scale polish pass: 85/300 distinct fixes
+# !Scale polish pass: 100/300 distinct fixes
 
 This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-Scale/blob/a879cd6cb8fb9d940b7dbf2d408b2696c069abc9/docs/polish-pass.md). The count is a mix of player-facing bugs and measurable engineering improvements. It does not count tests, documentation, instrumentation, or different reproductions of the same problem. These changes are for review, not a release.
 
@@ -104,6 +104,24 @@ This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-
 83. Terrain-trapped guards can recover sideways to loaded, supported ground.
 84. NPC collision waits if its full footprint overlaps an unloaded tile.
 85. Small-scale grounded guards no longer accumulate false falling at 120 Hz.
+
+## Second tranche: save recovery, controls, water and encounters
+
+86. An invalid or repeated terrain mode cannot silently switch a saved campaign to different terrain.
+87. An invalid lesson or progression-state line cannot reset campaign progress and then overwrite the save.
+88. An invalid realm position cannot overwrite a campaign as if the player were on the surface.
+89. Conflicting realm return points cannot overwrite the saved route back.
+90. A malformed realm block edit cannot be silently discarded and overwritten.
+91. A malformed fine-scale realm structure cannot be silently discarded and overwritten.
+92. A duplicate inventory stack cannot erase the original stack and then replace the underlying save.
+93. A touch that moves away and back between polls no longer counts as a stationary wheel hold.
+94. A single non-finite touch timer update no longer cancels an otherwise valid wheel hold.
+95. A controller Jump press released between polls still jumps or commands ascent without replaying menu input.
+96. Intentional movement and passive drift now respect intervening dry cells even between two wet swimmer positions.
+97. Rising and diving swimmers no longer skip intervening dry shelves between wet samples.
+98. A scout can't skip a sampled dry gap between two otherwise navigable pools.
+99. A resumed partially cleared wave can't pay out by deleting survivors that no longer fit on the edited terrain.
+100. Flooded tiles aren't picked as solid anchors for expedition waves.
 
 ## Native benchmark
 
