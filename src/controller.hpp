@@ -163,6 +163,7 @@ private:
             if(mode==Mode::Idle){mode=Mode::One;originX=x;originY=y;}
             else if(mode==Mode::One){
                 const float dx=x-originX,dy=y-originY;
+                if(std::hypot(dx,dy)>.09f)touchHoldSeconds=0;
                 Swipe next=Swipe::None;
                 if(std::abs(dx)>=.28f && std::abs(dx)>std::abs(dy)*1.3f)
                     next=dx<0?Swipe::PreviousMaterial:Swipe::NextMaterial;
@@ -530,7 +531,7 @@ public:
         if(std::hypot(touchCursorX-originX,touchCursorY-originY)>.09f){
             touchHoldSeconds=0;return;
         }
-        touchHoldSeconds+=std::clamp(seconds,0.0,.10);
+        if(std::isfinite(seconds))touchHoldSeconds+=std::clamp(seconds,0.0,.10);
         if(touchHoldSeconds>=.38){
             commandHeld=commandStarted=true;
             suppressClick=true;pendingClick=false;

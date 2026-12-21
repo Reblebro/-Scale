@@ -351,6 +351,23 @@ int main(){
     gyroPresent=true;pad.reconnect();
     assert(pad.gyroSample().available);
     pad.sample(true,true);assert(pad.gyroSample().valid);
+    // A brief excursion and return within one rendered frame breaks a
+    // stationary hold even though the last packet is at the starting point.
+    empty();
+    one(.5f,.5f);
+    for(int i=0;i<4;++i){frame();pad.updateTouchHold(.08);}
+    assert(!pad.commandWheelHeld());
+    pad.beginFrame();
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.63f,.5f));
+    pad.touchEvent(event(platform::ControllerTouchpadMotion,42,0,.5f,.5f));
+    pad.sample(true,true);pad.updateTouchHold(.08);
+    assert(!pad.commandWheelHeld());
+    // A malformed time sample must not disable holds for the remaining contact.
+    empty();one(.5f,.5f);
+    pad.updateTouchHold(std::numeric_limits<double>::quiet_NaN());
+    for(int i=0;i<5;++i){frame();pad.updateTouchHold(.08);}
+    assert(pad.commandWheelHeld());
+    empty();
     // Long-hold activates the wheel; touching for less time does not.
     fingers[0]={true,.5f,.5f};
     pad.beginFrame();
