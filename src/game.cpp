@@ -3159,7 +3159,11 @@ void Game::advanceCoastalFish(double dt){
         const auto t=parent(floorCell(p),32);
         return world.tileReady(t.x,t.z)&&world.waterAt(p);
     };
-    coastfish::advance(echoShoal,reef,eye,dt,*world.seed,wet);
+    std::optional<coastfish::Wake> wake;
+    if(scoutSub.piloting&&scoutSub.position)
+        wake=coastfish::Wake{*scoutSub.position,scoutSub.velocity-
+            campaign_water::current(*scoutSub.position,*world.seed)*.65};
+    coastfish::advance(echoShoal,reef,eye,dt,*world.seed,wet,wake);
 }
 namespace {
 constexpr Vec GardenLo{-.84,.14,-.84},GardenHi{.84,1.08,.84};
@@ -3267,8 +3271,7 @@ void Game::drawCoastalFish(Vec eye){
         for(const auto& f:echoShoal.fish){
             if(!f.live)continue;
             const Vec origin=f.position-reef,side{-f.heading.z,0,f.heading.x},up{0,1,0};
-            const double pace=2.*Pi*double(echoShoal.phaseTick)/3600.;
-            const double beat=std::sin(pace*(f.amber?361.:573.)+f.phase);
+            const double beat=std::sin(f.tailPhase);
             const auto p=[&](double x,double y,double z){
                 const double weight=std::clamp((-.04-x)*2.0,0.,1.);
                 return origin+(f.heading*x+up*y+side*(z+.163*weight*weight*beat))*f.length;
@@ -6268,6 +6271,51 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     }
     require(drifted>=8&&amber>=3&&world.revision()==original,
         "two schools swim natively without editing terrain");
+    {
+        const auto originalScout=scoutSub;
+        const auto originalShoal=echoShoal;
+        const auto originalFeet=feet;
+        const auto wet=[&](Vec point){return world.waterAt(point);};
+        bool triedWake=false;
+        for(const auto& fish:originalShoal.fish){
+            if(!fish.live||triedWake)continue;
+            for(int j=0;j<12&&!triedWake;++j){
+                const double angle=j*Pi/6.;
+                const Vec direction=campaign_sub::nose(angle);
+                auto place=fish.position+direction*3.1;
+                place.y=std::min(place.y,23.25);
+                if(!wet(place+Vec{0,.31,0})||!coastfish::directWater(fish.position,place,wet,6.))continue;
+                bool clearRun=true;
+                for(double ahead:{0.,.5,1.}){
+                    if(!campaign_sub::navigable(place+direction*ahead,wet,
+                        [&](Box b){return scoutClear(b);}))clearRun=false;
+                }
+                if(!clearRun)continue;
+                echoShoal=originalShoal;
+                for(auto& f:echoShoal.fish)f.alarm=0.;
+                scoutSub={};scoutSub.position=place;scoutSub.piloting=true;scoutSub.yaw=angle;
+                advanceCoastalFish(coastfish::Step);
+                const auto alarmed=[](const coastfish::Fish& f){return f.alarm>.15;};
+                require(std::none_of(echoShoal.fish.begin(),echoShoal.fish.end(),alarmed),
+                    "parked helm does not masquerade as a swimmer");
+                for(int step=0;step<13;++step){
+                    campaign_sub::advance(scoutSub,1./60.,1.,0.,0.,angle,wet,
+                        [&](Box b){return scoutClear(b);},[&](Vec p){return campaign_water::current(p,*world.seed);});
+                    advanceCoastalFish(1./60.);
+                }
+                triedWake=std::any_of(echoShoal.fish.begin(),echoShoal.fish.end(),alarmed);
+                if(triedWake){
+                    require(length(*scoutSub.position-place)>.10,"native scout really propelled the hull");
+                    for(const auto& f:echoShoal.fish)
+                        if(f.live)require(coastfish::clear(f.position,f.heading,f.length,wet),
+                            "startled fish still clear actual reef terrain");
+                }
+            }
+        }
+        require(triedWake&&world.revision()==original,"a real scout wake startles fish without altering terrain");
+        scoutSub=originalScout;echoShoal=originalShoal;feet=originalFeet;
+        std::cout<<"PASS coastal scout wake: real movement, quiet stopped hull and terrain-safe escape\n";
+    }
     const auto oldAim=yaw;
     yaw+=Pi;key(E);yaw=oldAim;
     require(worldThreads.stage[1]==0,"cannot salvage while looking away");

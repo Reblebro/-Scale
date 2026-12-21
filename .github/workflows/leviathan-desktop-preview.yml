@@ -50,6 +50,8 @@ jobs:
           cd installed
           test -x Play-Leviathan-Lab.sh
           ./scale-frontier --check-install
+          c++ -std=c++20 -O2 ../tests/coastal-shoal-test.cpp -o coastal-shoal-test
+          ./coastal-shoal-test
           SDL_VIDEODRIVER=dummy ./scale-frontier --leviathan-lab-smoke | tee lab.txt
           test "$(grep -c '15 accepted physical ticks, frame drawn' lab.txt)" = 3
           ./scale-frontier --self-test
@@ -77,6 +79,7 @@ jobs:
           grep -Fq 'PASS Lantern Gardens:' journal-native.txt
           test -s field-journal.ppm.lantern-garden.ppm
           grep -Fq 'PASS Keeper Trail:' journal-native.txt
+          grep -Fq 'PASS coastal scout wake:' journal-native.txt
           test -s field-journal.ppm.keeper-trail.ppm
           test -s field-journal.ppm.glass-crown.ppm
           test -s field-journal.ppm.cedar-dark.ppm
@@ -266,6 +269,7 @@ jobs:
                       (Get-Item -LiteralPath $reefProof).Length -le 0) {
                     throw 'Windows Lantern Gardens acceptance did not produce proof'
                   }
+                  if ($output -notlike '*PASS coastal scout wake:*') { throw 'Windows scout wake acceptance missing' }
                   $trailProof="$journalProof.keeper-trail.ppm"
                   if ($output -notlike '*PASS Keeper Trail:*' -or
                       !(Test-Path -LiteralPath $trailProof -PathType Leaf) -or

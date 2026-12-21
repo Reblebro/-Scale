@@ -139,5 +139,35 @@ int main(){
     coastfish::advance(calmSide,reef,{-5,2,0},1./30.,key,divider);
     assert(occluded.fish[0].position==calmSide.fish[0].position);
     assert(length(sensed.fish[0].position-occluded.fish[0].position)>1.e-4);
+    // Narrow stern pressure, no disturbance from a stopped scout or
+    // a source blocked by the real wet-domain sampler. Fixed-step response
+    // and tail pose must not depend on the renderer/frame cadence.
+    using coastfish::Wake;
+    const Vec source{3.2,2,0},motion{3.,0,0};
+    assert(coastfish::wakeStrength({0,2,0},source,motion)>.8);
+    assert(coastfish::wakeStrength({6.4,2,0},source,motion)==0.);
+    assert(coastfish::wakeStrength({0,2,0},source,{.1,0,0})==0.);
+    assert(coastfish::wakeStrength({0,2,0},source,{0,0,0})==0.);
+    coastfish::Shoal group;
+    group.initialized=true;
+    group.fish[0]=sentinel;group.fish[0].position={0,2,0};
+    group.fish[1]=group.fish[0];group.fish[1].position={-.3,2,1.2};
+    auto still=group,engine=group,fast=group,dammed=group;
+    const auto wall=[&](Vec p){return chamber(p)&&(p.x<1.3||p.x>1.8);};
+    coastfish::advance(dammed,reef,source,coastfish::Step,key,wall,Wake{source,motion});
+    coastfish::advance(still,reef,source,coastfish::Step,key,chamber,Wake{source,{}});
+    coastfish::advance(engine,reef,source,coastfish::Step,key,chamber,Wake{source,motion});
+    assert(dammed.fish[0].alarm==0.&&still.fish[0].alarm==0.);
+    assert(engine.fish[0].alarm>.8&&engine.fish[0].tailPhase!=still.fish[0].tailPhase);
+    for(int i=0;i<4;++i)
+        coastfish::advance(fast,reef,source,1./120.,key,chamber,Wake{source,motion});
+    assert(fast.fish[0].position==engine.fish[0].position&&fast.fish[0].tailPhase==engine.fish[0].tailPhase);
+    const auto before=engine.fish[1].alarm;
+    coastfish::advance(engine,reef,source,coastfish::Step,key,chamber,Wake{source,{}});
+    assert(engine.fish[1].alarm>before);
+    for(int i=0;i<55;++i)
+        coastfish::advance(engine,reef,source,coastfish::Step,key,chamber,Wake{source,{}});
+    assert(engine.fish[0].alarm==0.&&engine.fish[1].alarm==0.);
+    std::cout<<"PASS scout wake: stern, idle, terrain shadow, shoal ripple, quiet recovery, 30/120 Hz pose\n";
     std::cout<<"PASS two shoals, 30/120 Hz equivalence, wet boundaries, wet-only swimmer avoidance, staggered recovery, and distance budget\n";
 }
