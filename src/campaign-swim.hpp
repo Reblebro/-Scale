@@ -1,5 +1,6 @@
 #pragma once
 #include "campaign-current.hpp"
+#include "keel-survey.hpp"
 
 // Kinematic campaign movement, not the Leviathan tank's fluid solver.
 // The campaign owns terrain queries and collision; this owns only transient input response.
@@ -43,7 +44,7 @@ bool advance(State& state,Vec& feet,double size,double height,double dt,Vec wish
     // Keep world-current motion roughly size independent at swimming sizes,
     // but cap body-relative drift for the tiny scale tiers and their colliders.
     const Vec drift=campaign_water::bounded(flow(feet+Vec{0,size*height*remain,0}));
-    const double strokeSpeed=(brisk?3.4:2.35)*std::clamp(finPower,1.,1.25);
+    const double strokeSpeed=(brisk?3.4:2.35)*std::clamp(finPower,1.,keel_survey::Log::MaxSwimPower);
     if(state.previousSize>0.&&state.previousSize!=size){
         const double scale=state.previousSize/size;
         // Growing must not multiply inherited world-space velocity. Shrinking

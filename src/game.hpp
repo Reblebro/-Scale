@@ -17,6 +17,7 @@
 #include "campaign-sub.hpp"
 #include "world-threads.hpp"
 #include "field-kits.hpp"
+#include "keel-survey.hpp"
 #include "coastal-shoal.hpp"
 #include "controls.hpp"
 #include "gamepad-bindings.hpp"
@@ -467,6 +468,7 @@ class Game {
     threads::Progress worldThreads;
     threads::Sites worldThreadSites;
     fieldkit::Locker fieldKits;
+    keel_survey::Log keelSurvey;
     using SurveyPage=field_ui::Page;
     SurveyPage surveyPage=SurveyPage::Map;
     int fieldKitRow{};
@@ -477,7 +479,7 @@ class Game {
     int journalRow{};
     double surveyPoll{};
     bool surveyReady{};
-    Mesh signalTower,signalReceiver,signalLamp,echoWreck,echoRecorder,echoRecorderGlow;
+    Mesh signalTower,signalReceiver,signalLamp,echoWreck,echoRecorder,echoRecorderGlow,keelPlate;
     Mesh warningFrame,warningLens,warningFlag,tideDesk,tideLog;
     Mesh smallRoadMarker,smallRoadNail,smallRoadNotch,smallRoadSeal;
     coastfish::Shoal echoShoal;
@@ -488,6 +490,10 @@ class Game {
     void drawCoastalFish(Vec eye);
     void drawEchoWreck(Vec eye);
     bool aimsAtEchoRecorder() const;
+    bool aimsAtKeelPlate() const;
+    bool recoverKeelPlate();
+    Vec keelPlateAt() const;
+    std::optional<Vec> keelSurveyGoal() const;
     bool recoverEchoRecorder();
     void drawTideDesk(Vec eye);
     bool aimsAtTideDesk() const;

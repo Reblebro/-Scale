@@ -513,7 +513,7 @@ void Game::movement(double dt,const Motion& controls) {
     };
     if(!flying && campaign_swim::advance(swimming,feet,scale,hullHeight(),dt,wish,
         controls.rise-(controls.crouch?1.:0.),controls.brisk,stepHeight,
-        [&](Vec p){return world.waterAt(p);},sweep,flow,scale==1.?fieldKits.boost(fieldkit::Kit::Fin):1.)){
+        [&](Vec p){return world.waterAt(p);},sweep,flow,keelSurvey.swimPower(fieldKits.boost(fieldkit::Kit::Fin),scale))){
         grounded=false;previousJump=controls.jump;vertical.reset();
         smoothInput={};footstepGait.reset();
         // The exit step still owns displacement, but the player is no longer swimming.
@@ -1499,7 +1499,7 @@ void Game::key(int key) {
     }
     if(key==B && level>=0){ascend();return;}
     if(key==E){
-        if(recoverEchoRecorder() || scoutInteract() || useSignalStation() || useTideDesk() || readSmallRoad())return;
+        if(recoverKeelPlate() || recoverEchoRecorder() || scoutInteract() || useSignalStation() || useTideDesk() || readSmallRoad())return;
         const int oldFamily=family,oldLevel=level;
         const Vec point=deviceTarget?deviceTarget->v()+Vec{.5,.5,.5}:camera();
         if(interact(true)){if(oldFamily==family && oldLevel==level)noticeWitness(point);return;}
@@ -3026,6 +3026,7 @@ constexpr Vec WarningLo{-.41,.77,-.34},WarningHi{.41,1.42,.34};
 namespace {
 constexpr Vec EchoLo{-.32,.24,-.23},EchoHi{.32,.68,.23};
 constexpr Vec EchoCenter{0,.46,0};
+constexpr Vec PlateLo{-.32,.24,-.24},PlateHi{.32,.36,.24},PlateCenter{0,.30,0};
 constexpr Vec DeskLo{-.66,.77,-.42},DeskHi{.66,1.23,.42};
 }
 void Game::advanceCoastalFish(double dt){
@@ -3130,6 +3131,17 @@ void Game::drawEchoWreck(Vec eye){
         echoWreck.upload(hull);echoRecorder.upload(recorder);echoRecorderGlow.upload(beacon);
     }
     renderer.draw(echoWreck,at);
+    if(keelSurvey.stage()==keel_survey::Stage::Dive && world.waterAt(keelPlateAt()+PlateCenter)){
+        if(!keelPlate.vertices){
+            Geometry plate;
+            plate.box(PlateLo,PlateHi,BrassTexture,{.96f,.66f,.32f});
+            for(double x:{-.23,.23})for(double z:{-.15,.15})
+                plate.stone({x,.37,z},.033,Iron,{.55f,.70f,.68f},4,8);
+            plate.tube({-.14,.37,0},{.14,.37,0},.025,Copper,{1.f,.77f,.40f},8);
+            keelPlate.upload(plate);
+        }
+        renderer.draw(keelPlate,keelPlateAt(),1,0,nullptr,.62f);
+    }
     if(worldThreads.stage[1]==0 && world.waterAt(at+EchoCenter)){
         renderer.draw(echoRecorder,at);
         renderer.draw(echoRecorderGlow,at,1,0,nullptr,1.10f);
@@ -3164,6 +3176,32 @@ void Game::drawTideDesk(Vec eye){
     renderer.draw(tideDesk,*at);
     if(worldThreads.tideLogFiled())renderer.draw(tideLog,*at,1,0,nullptr,.50f);
 }
+Vec Game::keelPlateAt() const{
+    return worldThreadSites.at(threads::Place::Sounding)+Vec{.66,-.18,0};
+}
+std::optional<Vec> Game::keelSurveyGoal() const{
+    if(!surveyReady||!worldThreadSites.coast||!worldThreads.tideLogFiled())return {};
+    using enum keel_survey::Stage;
+    if(keelSurvey.stage()==Dive)return keelPlateAt();
+    if(keelSurvey.stage()==Return)return worldThreadSites.at(threads::Place::TideDesk);
+    return {};
+}
+bool Game::aimsAtKeelPlate() const{
+    if(!keelSurveyGoal()||keelSurvey.stage()!=keel_survey::Stage::Dive||level>=0||
+       flying||scoutSub.piloting||!swimming.active||body()<=.25)return false;
+    const Vec at=keelPlateAt(),eye=camera();
+    const auto tile=parent(floorCell(at),32);
+    if(!world.tileReady(tile.x,tile.z)||!world.waterAt(eye)||!world.waterAt(at+PlateCenter))return false;
+    const auto contact=threads::Contact{feet,body(),true,false,true,false};
+    if(!threads::qualifies(threads::stories[1].legs[0],at,contact))return false;
+    const double hit=rayBox(eye,viewDirection(yaw,pitch),at+PlateLo,at+PlateHi,2.8);
+    return hit<2.8&&!world.ray(eye,viewDirection(yaw,pitch),FineDepth,hit);
+}
+bool Game::recoverKeelPlate(){
+    if(!aimsAtKeelPlate()||!keelSurvey.take())return false;
+    message("Keel plate recovered. Take it to the camp Chart Desk to calibrate your swim trim.");
+    return true;
+}
 bool Game::aimsAtTideDesk() const{
     if(!surveyReady||!worldThreadSites.coast||level>=0||scoutSub.piloting||
        swimming.active||flying||!grounded)return false;
@@ -3183,7 +3221,13 @@ bool Game::useTideDesk(){
     focus();
     if(deviceTarget||gateTarget)return false;
     if(worldThreads.tideLogFiled()){
-        message("Crew log: The current ran sideways at the wreck. Look up before the way back disappears.");
+        if(keelSurvey.open(true))
+            message("Keel Survey accepted. Recover the bronze plate beside the wreck's split rail.");
+        else if(keelSurvey.file())
+            message("Keel Survey filed. Swim trim calibrated: +10% horizontal thrust at full size.");
+        else if(keelSurvey.stage()==keel_survey::Stage::Dive)
+            message("Keel Survey open. Dive to the wreck and look beside the split rail.");
+        else message("Crew log: swim trim calibrated. The current ran sideways at the wreck.");
         return true;
     }
     if(worldThreads.stage[1]!=2){
@@ -3615,6 +3659,11 @@ void Game::drawMap(float s){
         const auto tile=parent(floorCell(*destination),32);
         maxTile=std::max({maxTile,std::abs(tile.x),std::abs(tile.z)});
     }
+    if(!destination)if(const auto goal=keelSurveyGoal()){
+        destination=goal;
+        const auto tile=parent(floorCell(*goal),32);
+        maxTile=std::max({maxTile,std::abs(tile.x),std::abs(tile.z)});
+    }
     const auto chart=survey_nav::Chart::around(feet,maxTile);
     const float step=side/float(2*chart.half);
     const auto point=[&](survey_nav::Marker marker){
@@ -3783,9 +3832,11 @@ void Game::drawHud(){
                 return gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):keyName(platform::E);
             };
             if(aimsAtSmallRoad())hit=interactButton()+"  Copy brass rubbing";
+            else if(aimsAtKeelPlate())hit=interactButton()+"  Lift bronze keel plate";
             else if(aimsAtEchoRecorder())hit=interactButton()+"  Recover tide recorder";
             else if(aimsAtTideDesk())hit=interactButton()+std::string(
-                worldThreads.tideLogFiled()?"  Read crew log":
+                keelSurvey.stage()==keel_survey::Stage::Return?"  File keel plate":
+                worldThreads.tideLogFiled()?(keelSurvey.stage()==keel_survey::Stage::Offer?"  Take Keel Survey":"  Read crew log"):
                 worldThreads.stage[1]==2?"  File tide recorder":"  Inspect chart desk");
             else if(const auto station=aimedSignalStation()){
                 const bool operating=threads::signalStation(worldThreads)==station;
@@ -3875,13 +3926,18 @@ void Game::drawHud(){
         if(presence<reach)renderer.text(m,59*s,god::OfficialName,amber,0.65f*s);
     }
     if(surveyReady && level<0 && wantsCapture()){
-        const auto guide=routeBearing(worldThreads.tracking);
-        if(!guide.empty()){
+        auto guide=routeBearing(worldThreads.tracking);
+        const bool originalRoute=!guide.empty();
+        const auto keelGoal=originalRoute?std::nullopt:keelSurveyGoal();
+        if(originalRoute||keelGoal){
             const float x=fieldWidth-m-std::min(fieldWidth*.37f,315*s);
-            const auto title=threads::stories[worldThreads.tracking].name;
             const int id=worldThreads.tracking;
-            const int stage=worldThreads.stage[id];
-            const Vec target=journalGoal(id,stage);
+            const int stage=originalRoute?worldThreads.stage[id]:0;
+            const Vec target=originalRoute?journalGoal(id,stage):*keelGoal;
+            const bool dive=originalRoute?threads::stories[id].legs[stage].way==threads::Way::Recover:
+                keelSurvey.stage()==keel_survey::Stage::Dive;
+            const std::string_view title=originalRoute?threads::stories[id].name:"Keel Survey";
+            if(!originalRoute)guide=dive?"Recover the bronze keel plate":"File the plate at the camp Chart Desk";
             const Vec delta=target-feet;
             const auto steering=survey_nav::steer(delta,yaw);
             using enum survey_nav::Turn;
@@ -3893,11 +3949,11 @@ void Game::drawHud(){
                 case Around:hint="TURN AROUND";break;
                 case Here:hint="AT THE MARK";break;
             }
-            if(threads::stories[id].legs[stage].way==threads::Way::Recover&&
+            if(dive&&
                std::hypot(delta.x,delta.z)<=5.&&camera().y>target.y+.75){
                 const bool underwater=world.waterAt(camera());
                 if(steering.turn==Here||steering.turn==Ahead)
-                    hint=underwater?"DESCEND TOWARD THE RECORDER":"DIVE AT THE MARK";
+                    hint=underwater?(originalRoute?"DESCEND TOWARD THE RECORDER":"DESCEND TOWARD THE PLATE"):"DIVE AT THE MARK";
             }
             const float labelWidth=std::max({renderer.textWidth(title,.79f*s),
                 renderer.textWidth(guide,.70f*s),renderer.textWidth(hint,.68f*s)});
@@ -4562,7 +4618,7 @@ bool Game::save(bool durable) try {
     out<<"rifleloaded "<<rifleLoaded<<"\n";
     wardrobe.write(out);
     progression.write(out);
-    if(modernWorld){threads::write(out,worldThreads);fieldKits.write(out);}
+    if(modernWorld){threads::write(out,worldThreads);fieldKits.write(out);keelSurvey.write(out);}
     out<<"goblinreputation";
     for(int trust:goblinReputation)out<<" "<<std::clamp(trust,0,100);
     out<<"\n";
@@ -4637,6 +4693,7 @@ void Game::load(){
     swimming.reset();
     worldThreads={};
     fieldKits={};
+    keelSurvey={};
     echoShoal.reset();fishMeshRevision=0;coastalFish.clear();
     if(saveFile.empty())return;
     saveRecovery=false;
@@ -4658,7 +4715,7 @@ void Game::load(){
         return;
     }
     progression={}; // historical saves have no Lifebloom economy record
-    bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false;
+    bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false,keelSeen=false;
     bool complete=false,positionSeen=false,scoutSeen=false,seedSeen=false;
     bool modeSeen=false,rollSeen=false,lessonSeen=false,realmSeen=false,reputationSeen=false;
     std::bitset<ItemLimit> savedStacks;
@@ -4689,6 +4746,10 @@ void Game::load(){
                 keepDamaged("Field kit record is invalid or newer. Original save kept intact.");
             }
             kitsSeen=true;
+        }else if(key=="keel_survey"){
+            if(keelSeen||!keelSurvey.read(entry))
+                keepDamaged("Keel Survey record is invalid. Original save kept intact.");
+            keelSeen=true;
         }else if(key=="mode"){
             bool sculpted;
             if(!modeSeen && (entry>>sculpted) && campaign_save::atEnd(entry)){
@@ -4994,6 +5055,10 @@ void Game::load(){
         keepDamaged("A realm return point is missing. Original save kept intact.");
     }
 
+    if(keelSurvey.stage()!=keel_survey::Stage::Offer&&(!modernWorld||!worldThreads.tideLogFiled())){
+        keelSurvey={};
+        keepDamaged("Keel Survey is missing its original crew log. Original save kept intact.");
+    }
     if(!modernWorld)scoutSub.reset();
     std::optional<Cell> north;
     for(const auto& [cell,device]:devices)if(device.id==North &&
@@ -5593,8 +5658,39 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     controllerInteractOrAscend();
     require(worldThreads.tideLogFiled()&&worldThreads.claimed(1)&&progression.balance()==18,
         "controller files the tide recorder and pays the independent route");
+    const Vec deskFeet=feet;
+    const double deskPitch=pitch;
+    require(keelSurvey.stage()==keel_survey::Stage::Offer,
+        "the first wreck route does not force the follow-up");
     key(E);
-    require(progression.balance()==18,"reading the filed log does not pay again");
+    require(keelSurvey.stage()==keel_survey::Stage::Dive&&progression.balance()==18,
+        "accept the optional Keel Survey without paying or taking the plate");
+    travel(threads::Place::Sounding,0,true);
+    const Vec plate=keelPlateAt();
+    bool plateReachable=false;
+    for(Vec offset:{Vec{0,-.3,1.8},Vec{0,-.3,-1.8},Vec{1.8,-.3,0},Vec{-1.8,-.3,0}}){
+        feet=plate+offset;
+        const Vec aim=plate+PlateCenter-camera();
+        yaw=std::atan2(aim.x,-aim.z);pitch=std::atan2(aim.y,std::hypot(aim.x,aim.z));
+        if(!overlapsField(feet,body())&&aimsAtKeelPlate()){plateReachable=true;break;}
+    }
+    require(plateReachable,"bronze plate has a real underwater approach");
+    const double plateYaw=yaw;
+    yaw+=Pi;key(E);yaw=plateYaw;
+    require(keelSurvey.stage()==keel_survey::Stage::Dive,"looking away cannot collect the plate");
+    draw(1280,720);
+    require(keelPlate.vertices>0,"bronze plate rendered natively");
+    auto plateImage=output;plateImage+=".keel-plate.ppm";capture(plateImage);
+    controllerInteractOrAscend();key(E);
+    require(keelSurvey.stage()==keel_survey::Stage::Return&&progression.balance()==18&&
+        keelSurvey.swimPower(1.25,1.)==1.25,"plate alone does not install the trim");
+    travel(threads::Place::Camp);
+    feet=deskFeet;yaw=deskYaw;pitch=deskPitch;
+    require(aimsAtTideDesk(),"return to the physical Chart Desk with the plate");
+    key(E);key(E);
+    require(keelSurvey.stage()==keel_survey::Stage::Calibrated&&progression.balance()==18&&
+        keelSurvey.swimPower(1.25,1.)==keel_survey::Log::MaxSwimPower,
+        "filing the plate installs the permanent trim once without spending");
     draw(1280,720);
     require(tideDesk.vertices>0&&tideLog.vertices>0,"chart desk and recorder meshes render");
     auto deskImage=output;deskImage+=".chart-desk.ppm";capture(deskImage);
@@ -5676,6 +5772,8 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         Game restored(renderer,data,sample,true,true);
         require(restored.worldThreads.paid==7&&restored.worldThreads.warningRaised()&&
             restored.worldThreads.tideLogFiled()&&restored.progression.balance()==0&&
+            restored.keelSurvey.stage()==keel_survey::Stage::Calibrated&&
+            restored.keelSurvey.swimPower(1.25,1.)==keel_survey::Log::MaxSwimPower&&
             restored.fieldKits.installed(fieldkit::Kit::Trail)&&restored.fieldKits.installed(fieldkit::Kit::Fin)&&
             restored.fieldKits.installed(fieldkit::Kit::Scout),
             "native save roundtrip preserves quest receipts, wallet and all kits");
@@ -5898,6 +5996,7 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     const auto compactClose=compactLayout.close();
     settingsClick(compactClose.x+compactClose.w*.5f,compactClose.y+compactClose.h*.5f,320,180);
     require(wantsCapture(),"compact journal close button agrees with drawable scale");
+    std::cout<<"PASS Keel Survey: optional second dive, real plate and desk interactions, permanent trim and reload\n";
     std::cout<<"PASS native field stations, wreck and moving shoals, optional stories, workshop purchases and save receipts; Small Road rubbing persistent camp warning beacon and chart desk log\n";
 }
 
