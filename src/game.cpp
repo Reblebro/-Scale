@@ -4203,7 +4203,7 @@ void Game::drawSettings(float s){
                       graphicsui::Hints[std::clamp(graphicsRow,0,GraphicsOptions::Count-1)],
                       {.85f,.87f,.82f},.73f*k);
         renderer.text(x+24*k,y+634*k,
-                      "UP/DOWN Select    LEFT/RIGHT Adjust    TAB Next column    ESC Back   |   Blur OFF by default",
+                      "UP/DOWN Select    LEFT/RIGHT Adjust    TAB Next column    ESC Back   |   Motion blur removed",
                       subduedInk,.66f*k);
         std::string status="Changes are saved automatically";
         if(renderer.postprocessingUnavailable())status="Post effects bypassed: framebuffer unavailable";
