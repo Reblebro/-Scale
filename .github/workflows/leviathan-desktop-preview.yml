@@ -74,6 +74,8 @@ jobs:
           test -s field-journal.ppm.terrain-chart.ppm
           grep -Fq 'PASS close chart:' journal-native.txt
           test -s field-journal.ppm.close-chart.ppm
+          grep -Fq 'PASS Lantern Gardens:' journal-native.txt
+          test -s field-journal.ppm.lantern-garden.ppm
           test -s field-journal.ppm.glass-crown.ppm
           test -s field-journal.ppm.cedar-dark.ppm
           test -s field-journal.ppm.cedar-lit.ppm
@@ -255,6 +257,12 @@ jobs:
                       !(Test-Path -LiteralPath $closeChart -PathType Leaf) -or
                       (Get-Item -LiteralPath $closeChart).Length -le 0) {
                     throw 'Windows close chart acceptance did not produce proof'
+                  }
+                  $reefProof="$journalProof.lantern-garden.ppm"
+                  if ($output -notlike '*PASS Lantern Gardens:*' -or
+                      !(Test-Path -LiteralPath $reefProof -PathType Leaf) -or
+                      (Get-Item -LiteralPath $reefProof).Length -le 0) {
+                    throw 'Windows Lantern Gardens acceptance did not produce proof'
                   }
                   $refugeProof=@("$journalProof.glass-crown.ppm","$journalProof.cedar-dark.ppm","$journalProof.cedar-lit.ppm")
                   foreach ($proof in $refugeProof) {

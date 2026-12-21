@@ -21,6 +21,7 @@
 #include "field-kits.hpp"
 #include "keel-survey.hpp"
 #include "coastal-shoal.hpp"
+#include "lantern-gardens.hpp"
 #include "controls.hpp"
 #include "gamepad-bindings.hpp"
 #include "settlement.hpp"
@@ -503,6 +504,13 @@ class Game {
     Mesh warningFrame,warningLens,warningFlag,tideDesk,tideLog;
     Mesh smallRoadMarker,smallRoadNail,smallRoadNotch,smallRoadSeal;
     Mesh refugeFrame,refugeLens,crownCache;
+    std::array<Mesh,lantern_gardens::Count> gardenStems,gardenLights;
+    lantern_gardens::Sites gardenSites{};
+    lantern_gardens::Log gardenLog;
+    std::optional<Vec> submergedGarden(int id) const;
+    std::optional<int> aimedGarden() const;
+    bool observeGarden();
+    void drawLanternGardens(Vec eye);
     coastfish::Shoal echoShoal;
     Mesh coastalFish;
     Geometry coastalFishGeometry;

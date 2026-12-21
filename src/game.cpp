@@ -270,6 +270,8 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
     }
     if(modernWorld && world.seed){
         worldThreadSites=threads::layout(*world.seed);
+        if(worldThreadSites.coast)
+            gardenSites=lantern_gardens::layout(worldThreadSites.at(threads::Place::Sounding),*world.seed);
         surveyReady=true;
     }
     world.stream(floorCell(feet),2);
@@ -1532,7 +1534,7 @@ void Game::key(int key) {
     }
     if(key==B && level>=0){ascend();return;}
     if(key==E){
-        if(recoverKeelPlate() || recoverEchoRecorder() || scoutInteract() || useSignalStation() || useTideDesk() || readSmallRoad() || useRefuge())return;
+        if(recoverKeelPlate() || recoverEchoRecorder() || scoutInteract() || useSignalStation() || useTideDesk() || readSmallRoad() || useRefuge() || observeGarden())return;
         const int oldFamily=family,oldLevel=level;
         const Vec point=deviceTarget?deviceTarget->v()+Vec{.5,.5,.5}:camera();
         if(interact(true)){if(oldFamily==family && oldLevel==level)noticeWitness(point);return;}
@@ -2759,7 +2761,7 @@ void Game::drawField(){
         }
     }
     renderer.draw(grid);
-    if(surveyReady){drawSignalStations(eye);drawTideDesk(eye);drawEchoWreck(eye);drawCoastalFish(eye);drawSmallRoad(eye);drawRefuge(eye);}
+    if(surveyReady){drawSignalStations(eye);drawTideDesk(eye);drawEchoWreck(eye);drawCoastalFish(eye);drawLanternGardens(eye);drawSmallRoad(eye);drawRefuge(eye);}
     if(warning)drawWarningPost(*warning);
     if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(eye-*scoutSub.position)<100.){
         if(!scoutHull.vertices)buildScoutMeshes();
@@ -3157,6 +3159,98 @@ void Game::advanceCoastalFish(double dt){
         return world.tileReady(t.x,t.z)&&world.waterAt(p);
     };
     coastfish::advance(echoShoal,reef,eye,dt,*world.seed,wet);
+}
+namespace {
+constexpr Vec GardenLo{-.84,.14,-.84},GardenHi{.84,1.08,.84};
+constexpr Vec GardenCenter{0,.78,0};
+}
+std::optional<Vec> Game::submergedGarden(int id) const{
+    if(id<0||id>=lantern_gardens::Count||!gardenSites[id]||!modernWorld)return {};
+    Vec point=*gardenSites[id];
+    const auto cell=floorCell(point),tile=parent(cell,32);
+    if(!world.tileReady(tile.x,tile.z))return {};
+    const auto* roof=world.roof(cell);
+    if(!roof)return {};
+    point.y=roof->height(point.x-cell.x,point.z-cell.z);
+    if(world.waterAt(point-Vec{0,.24,0})||!world.waterAt(point+GardenCenter))return {};
+    for(Vec at:{Vec{.7,.67,0},Vec{-.7,.67,0},Vec{0,.67,.7},Vec{0,.67,-.7}})
+        if(!world.waterAt(point+at))return {};
+    return point;
+}
+std::optional<int> Game::aimedGarden() const{
+    if(!surveyReady||level>=0||flying||!swimming.active||scoutSub.piloting||body()<=.25)return {};
+    const auto eye=camera(),dir=viewDirection(yaw,pitch);
+    if(!world.waterAt(eye))return {};
+    for(int id=0;id<lantern_gardens::Count;++id){
+        if(!gardenSites[id]||length(eye-*gardenSites[id])>5.)continue;
+        if(const auto p=submergedGarden(id)){
+            const double hit=rayBox(eye,dir,*p+GardenLo,*p+GardenHi,lantern_gardens::Reach);
+            if(hit<lantern_gardens::Reach&&!world.ray(eye,dir,FineDepth,hit))return id;
+        }
+    }
+    return {};
+}
+bool Game::observeGarden(){
+    const auto id=aimedGarden();
+    if(!id)return false;
+    focus();
+    if(deviceTarget||gateTarget)return false;
+    const auto name=std::string(lantern_gardens::Names[*id]);
+    if(gardenLog.observe(*id))
+        message(name+" logged on the Survey Map. The colony brightens as you swim near.");
+    else message(name+" / Already logged. Leave the colony intact.");
+    return true;
+}
+void Game::drawLanternGardens(Vec eye){
+    if(!worldThreadSites.coast||precision>2)return;
+    bool eyeWet=false,classified=false;
+    for(int id=0;id<lantern_gardens::Count;++id){
+        if(!gardenSites[id]||length(eye-*gardenSites[id])>lantern_gardens::DrawRange)continue;
+        if(!classified){eyeWet=world.waterAt(eye);classified=true;}
+        if(!eyeWet)return;
+        const auto at=submergedGarden(id);
+        if(!at)continue;
+        if(!gardenStems[id].vertices){
+            Geometry stem,glow;
+            constexpr std::array<Color,3> inks{{{.28f,.92f,.83f},{1.f,.63f,.24f},{.64f,.70f,1.f}}};
+            const auto ink=inks[id];
+            for(int j=0;j<7;++j){
+                const double theta=j*2.399963+id*.91;
+                const double radius=.15+.083*j;
+                const Vec axis{std::sin(theta),0,std::cos(theta)},right{-axis.z,0,axis.x};
+                const Vec base=axis*radius+Vec{0,.035,0};
+                const double height=.36+.080*((j*5+id)%7);
+                const Vec tip=base+axis*(.075+.014*j)+Vec{0,height,0};
+                const Color stalk{ink.r*.34f,ink.g*.43f,ink.b*.52f};
+                stem.stone(base,.11,Stone,{.34f,.48f,.45f},4,6);
+                stem.tube(base,tip,.028,Timber,stalk,6);
+                if(id==0){
+                    glow.stone(tip,.105,Lamp,ink,5,8);
+                    for(int k=0;k<3;++k)
+                        stem.tube(tip,tip+(axis*std::sin(k*2.*Pi/3)+right*std::cos(k*2.*Pi/3))*.075-Vec{0,.14,0},
+                            .013,Copper,stalk,5);
+                }else if(id==1){
+                    for(int k=-2;k<=2;++k){
+                        const Vec fringe=tip+right*(k*.082)+Vec{0,.23-.022*std::abs(k),0};
+                        stem.tube(tip-Vec{0,.22,0},fringe,.013,Copper,stalk,5);
+                        glow.stone(fringe,.034,Lamp,ink,4,6);
+                    }
+                }else{
+                    for(int k=0;k<4;++k){
+                        const Vec arm=tip+right*((k-1.5)*.064)+Vec{0,k*.045,0};
+                        stem.tube(base+Vec{0,height*.63,0},arm,.013,Copper,stalk,5);
+                        glow.stone(arm,.047,Lamp,ink,4,6);
+                    }
+                }
+            }
+            gardenStems[id].upload(stem);gardenLights[id].upload(glow);
+        }
+        const double range=length(eye-(*at+GardenCenter));
+        const double sway=.095*std::sin(std::fmod(playTime,12.)*2.*Pi/4.+id*.9);
+        renderer.draw(gardenStems[id],*at,1.,sway);
+        renderer.draw(gardenLights[id],*at,1.,sway,nullptr,
+            lantern_gardens::light(id,playTime,range,swimming.active&&!scoutSub.piloting));
+    }
 }
 void Game::drawCoastalFish(Vec eye){
     if(!worldThreadSites.coast||!echoShoal.initialized)return;
@@ -3881,6 +3975,9 @@ std::vector<Game::AtlasLandmark> Game::surveyLandmarks() const{
         place(threads::Place::Refuge,"Cedar Refuge",surveyInk,worldThreads.stage[3]>0);
         place(threads::Place::Crown,"Glass Crown",seaInk,worldThreads.stage[3]>1);
     }
+    for(int id=0;id<lantern_gardens::Count;++id)
+        if(gardenLog.seen(id)&&gardenSites[id])
+            landmarks.push_back({*gardenSites[id],lantern_gardens::Names[id],{.45f,.94f,.81f}});
     for(const auto& gate:gates)if(gate)landmarks.push_back({*gate,"Gate",mint});
     return landmarks;
 }
@@ -4215,6 +4312,9 @@ void Game::drawHud(){
             if(aimsAtSmallRoad())hit=interactButton()+"  Copy brass rubbing";
             else if(aimsAtKeelPlate())hit=interactButton()+"  Lift bronze keel plate";
             else if(aimsAtEchoRecorder())hit=interactButton()+"  Recover tide recorder";
+            else if(const auto garden=aimedGarden())
+                hit=interactButton()+std::string(gardenLog.seen(*garden)?"  Inspect ":"  Log ")+
+                    std::string(lantern_gardens::Names[*garden]);
             else if(aimsAtTideDesk())hit=interactButton()+std::string(
                 keelSurvey.stage()==keel_survey::Stage::Return?"  File keel plate":
                 worldThreads.tideLogFiled()?(keelSurvey.stage()==keel_survey::Stage::Offer?"  Take Keel Survey":"  Read crew log"):
@@ -5023,7 +5123,7 @@ bool Game::save(bool durable) try {
     out<<"rifleloaded "<<rifleLoaded<<"\n";
     wardrobe.write(out);
     progression.write(out);
-    if(modernWorld){threads::write(out,worldThreads);fieldKits.write(out);keelSurvey.write(out);personalWaypoint.write(out);}
+    if(modernWorld){threads::write(out,worldThreads);fieldKits.write(out);keelSurvey.write(out);personalWaypoint.write(out);gardenLog.write(out);}
     out<<"goblinreputation";
     for(int trust:goblinReputation)out<<" "<<std::clamp(trust,0,100);
     out<<"\n";
@@ -5099,7 +5199,7 @@ void Game::load(){
     swimming.reset();
     worldThreads={};
     personalWaypoint={};waypointPicking=false;surveyMapScale=survey_nav::Scale::Overview;
-    visited.clear();surveyAtlas.clear();
+    visited.clear();surveyAtlas.clear();gardenLog={};
     fieldKits={};
     keelSurvey={};
     echoShoal.reset();fishMeshRevision=0;coastalFish.clear();
@@ -5123,7 +5223,7 @@ void Game::load(){
         return;
     }
     progression={}; // historical saves have no Lifebloom economy record
-    bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false,keelSeen=false,waypointSeen=false;
+    bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false,keelSeen=false,waypointSeen=false,gardenSeen=false;
     bool complete=false,positionSeen=false,scoutSeen=false,seedSeen=false;
     bool modeSeen=false,rollSeen=false,lessonSeen=false,realmSeen=false,reputationSeen=false;
     std::bitset<ItemLimit> savedStacks;
@@ -5149,6 +5249,10 @@ void Game::load(){
                 keepDamaged("Quest record is invalid or newer. Original save kept intact.");
             }
             threadsSeen=true;
+        }else if(key=="reef_field_log"){
+            if(gardenSeen||!gardenLog.read(entry))
+                keepDamaged("Reef field log is invalid. Original save kept intact.");
+            gardenSeen=true;
         }else if(key=="survey_waypoint"){
             if(waypointSeen||!personalWaypoint.read(entry))
                 keepDamaged("Personal waypoint is invalid. Original save kept intact.");
@@ -6184,6 +6288,41 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     draw(1280,720);
     require(tideDesk.vertices>0&&tideLog.vertices>0,"chart desk and recorder meshes render");
     auto deskImage=output;deskImage+=".chart-desk.ppm";capture(deskImage);
+    // A new visit must use the native swim, aim and controller interaction,
+    // without turning any reef colony into a quest or mining terrain.
+    int garden=-1;
+    std::optional<Vec> colony;
+    for(int id=0;id<lantern_gardens::Count;++id)if(gardenSites[id]){
+        world.stream(floorCell(*gardenSites[id]),1);
+        if(const auto wet=submergedGarden(id)){garden=id;colony=wet;break;}
+    }
+    require(garden>=0&&colony,"seeded coast has a live colony with a wet footprint");
+    feet=*colony;swimming.active=true;grounded=false;flying=false;
+    bool gardenReachable=false;
+    for(Vec d:{Vec{0,.31,2.1},Vec{0,.31,-2.1},Vec{2.1,.31,0},Vec{-2.1,.31,0}}){
+        feet=*colony+d;
+        const Vec a=*colony+GardenCenter-camera();
+        yaw=std::atan2(a.x,-a.z);pitch=std::atan2(a.y,std::hypot(a.x,a.z));
+        if(!overlapsField(feet,body())&&aimedGarden()==garden){gardenReachable=true;break;}
+    }
+    require(gardenReachable,"a swimmer can reach the colony without touching terrain");
+    const auto reefTerrain=world.revision();
+    const auto reefFace=yaw;
+    yaw+=Pi;key(E);yaw=reefFace;
+    require(!gardenLog.seen(garden),"reef observation needs an aimed interact");
+    swimming.active=false;key(E);swimming.active=true;
+    require(!gardenLog.seen(garden),"dry interactions cannot log the reef");
+    draw(1280,720);
+    require(gardenStems[garden].vertices>0&&gardenLights[garden].vertices>0,
+        "the native view drew stems and a separate luminous mesh");
+    auto gardenImage=output;gardenImage+=".lantern-garden.ppm";capture(gardenImage);
+    controllerInteractOrAscend();key(E);
+    require(gardenLog.seen(garden)&&world.revision()==reefTerrain&&progression.balance()==18,
+        "reef observation records a discovery once without editing terrain or paying currency");
+    const auto flora=surveyLandmarks();
+    require(std::any_of(flora.begin(),flora.end(),[&](const auto& p){
+        return p.name==lantern_gardens::Names[garden];}),
+        "observed colony appears as a named destination on the atlas");
     const auto faceStation=[&](threads::Place site){
         const auto post=site==threads::Place::Camp?
             surveyGround(threads::warningPost(worldThreadSites)):std::optional{worldThreadSites.at(site)};
@@ -6353,6 +6492,9 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
             "charted land and water survive save reload");
         std::cout<<"PASS Survey Atlas: visited-only terrain, landmark reveal, exact pin snap and chart reload\n";
         std::cout<<"PASS close chart: stepped map zoom, fixed world cursor, charted depth and swimming view\n";
+        require(restored.gardenLog.seen(garden)&&restored.gardenSites[garden]==gardenSites[garden],
+            "Lantern Garden observation and its seed anchor survive reload");
+        std::cout<<"PASS Lantern Gardens: native reef render, submerged observation, atlas discovery and save reload\n";
         require(!threads::observe(restored.worldThreads,restored.worldThreadSites,
             {feet,1.,true,true,false,false},restored.progression).paid&&
             restored.progression.balance()==24,"refuge reward cannot be paid again after reload");
