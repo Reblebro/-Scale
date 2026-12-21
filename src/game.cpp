@@ -1239,7 +1239,7 @@ void Game::shiftSolarTime(int halfHours){
 void Game::key(int key) {
     using namespace platform;
     if(commandWheelOpenFlag){
-        if(key==Escape || key==T){commandWheelOpenFlag=false;return;}
+        if(key==platform::Escape || key==T){commandWheelOpenFlag=false;return;}
         if(key==Enter || key==Space){executeCommandWheel();return;}
         if(key==Left)selectCommandWheel(3);
         else if(key==Right)selectCommandWheel(0);
@@ -1248,7 +1248,7 @@ void Game::key(int key) {
         return;
     }
     if(objectInspection){
-        if(key==Escape || key==K || key==Enter){objectInspection=false;return;}
+        if(key==platform::Escape || key==K || key==Enter){objectInspection=false;return;}
         if(key==Left)rotateInspection(-.14,0);
         if(key==Right)rotateInspection(.14,0);
         if(key==Up)rotateInspection(0,.14);
@@ -1256,19 +1256,19 @@ void Game::key(int key) {
         return;
     }
     if(northTerminal){
-        if(key==Escape || key==E)northTerminal=false;
+        if(key==platform::Escape || key==E)northTerminal=false;
         else if(key==Up)northShopRow=std::max(0,northShopRow-1);
         else if(key==Down)northShopRow=std::min(9,northShopRow+1);
         else if(key==Enter)purchaseNorth();
         return;
     }
     if(gamepadBindingCapture){
-        if(key==Escape)gamepadBindingCapture=false;
+        if(key==platform::Escape)gamepadBindingCapture=false;
         return;
     }
     if(bindingCapture){bindInput(key);return;}
     if(settingsPage){
-        if(key==Escape){settingsPage=settingsPage==1?0:1;return;}
+        if(key==platform::Escape){settingsPage=settingsPage==1?0:1;return;}
         if(settingsPage==1){
             if(key==T)settingsPage=2;
             if(key==G)settingsPage=3;
@@ -1336,7 +1336,7 @@ void Game::key(int key) {
         }
         return;
     }
-    if(key==Escape) {
+    if(key==platform::Escape) {
         if(machineConsole){machineConsole.reset();}
         else if(inventory){inventory=false;}
         else if(crafting||materials||electrical||map){crafting=materials=electrical=map=false;}
@@ -3960,7 +3960,7 @@ void Game::menuInput(int physical,int logical){
     // an old T/K physical key reassigned to another action must NOT close
     // the overlay once its action has been remapped.
     if(commandWheelOpenFlag || objectInspection){
-        if(physical==Escape || physical==Enter || physical==Space ||
+        if(physical==platform::Escape || physical==Enter || physical==Space ||
            physical==Left || physical==Right || physical==Up || physical==Down)
             key(physical);
         else if(logical==T || logical==K)
@@ -5304,7 +5304,7 @@ void Game::previewGraphics(const std::filesystem::path& path){
     armed=true;image("rifle-night",2);armed=false;
     // Exercise the real menu, including keyboard presets, mouse row selection,
     // navigation and returning to the parent settings page.
-    key(Escape);key(T);key(G);
+    key(platform::Escape);key(T);key(G);
     if(!paused || settingsPage!=3)throw std::runtime_error("Graphics tab failed to open");
     key(One);if(renderer.graphics().resolution!=70)throw std::runtime_error("Low preset did not apply");
     graphicsRow=0;key(Right);if(renderer.graphics().resolution!=80)throw std::runtime_error("Resolution adjustment failed");
@@ -5314,7 +5314,7 @@ void Game::previewGraphics(const std::filesystem::path& path){
                   bloomRow.y+bloomRow.h*.5f,960,540);
     if(graphicsRow!=2 || renderer.graphics().bloom!=1)throw std::runtime_error("Graphics mouse adjustment failed");
     key(Four);image("graphics-menu",2);
-    key(Escape);if(settingsPage!=1)throw std::runtime_error("Graphics back navigation failed");
+    key(platform::Escape);if(settingsPage!=1)throw std::runtime_error("Graphics back navigation failed");
     const float settingsScale=menuui::scale(960,540),settingsRight=(960+596*settingsScale)*.5f;
     const auto joystick=menuui::settingsHomeRow(1,960,540);
     const double oldSensitivity=joystickSensitivity;
@@ -5330,7 +5330,7 @@ void Game::previewGraphics(const std::filesystem::path& path){
     settingsClick(cat.x+100*settingsScale,cat.y+cat.h*.5f,960,540);
     if(settingsPage!=1)throw std::runtime_error("Kitten meow click navigated away from Settings");
     image("tuxedo-kitten-settings",2);
-    key(Escape);key(Escape);if(settingsPage || paused)throw std::runtime_error("Graphics menu did not close");
+    key(platform::Escape);key(platform::Escape);if(settingsPage || paused)throw std::runtime_error("Graphics menu did not close");
     // Extra terrain regression views at the default procedural seed. This
     // exercises the actual high-altitude mesh, shadow pass and grounded trail.
     if(seed==62108432){
@@ -5416,7 +5416,7 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     flying=crouched=aiming=portalZoom=true;
     precision=2;zoom=goalZoom=2.;smoothInput={1,0,0};wheelCarry=.8;
     vertical.velocity=-20;swimming.active=true;
-    key(Escape);key(R);
+    key(platform::Escape);key(R);
     require(wantsCapture()&&grounded&&!flying&&!crouched&&!aiming&&!portalZoom&&precision==0&&
         length(smoothInput)<1e-9&&wheelCarry==0&&vertical.velocity==0&&!swimming.active,
         "return to camp lands on dry ground and clears flight, scaling and movement momentum");
@@ -5613,7 +5613,7 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         "remaining stories fund scout and trail gear");
     draw(1280,720);
     auto workshop=output;workshop+=".workshop.ppm";capture(workshop);
-    key(Escape);
+    key(platform::Escape);
     require(wantsCapture(),"workshop closes without holding movement");
     auto temp=output;temp+=".fixture";
     if(!std::filesystem::create_directory(temp))throw std::runtime_error("World threads fixture already exists; use a fresh output file");
@@ -7233,7 +7233,7 @@ void Game::verifySession(const std::filesystem::path& data){
     for(int i=0;i<180;i++)update(1.0/60,{});
     check(devices.at(mineCell).energy==quarryProgress && bag[IronOre]==ironOreBefore,
         "pausing preserves progress and prevents mining");
-    key(Escape);
+    key(platform::Escape);
     check(wantsCapture(),"closing Quarry controls restores look");
     const auto beforeNorth=bag[Iron];
     recipe=14;craft();
@@ -7283,7 +7283,7 @@ void Game::verifySession(const std::filesystem::path& data){
           "North spends shared campaign credits for ammunition");
     progression=progressionBeforeShopTest;
     bag=stockBeforeCosmetics;
-    key(Escape);check(!northTerminal,"North terminal closes with Escape");
+    key(platform::Escape);check(!northTerminal,"North terminal closes with Escape");
     feet={0.5,29.001,15.15};
     aim(wellCell.v()+Vec{0.5,0.44,0.5});
     key(E);
@@ -7297,7 +7297,7 @@ void Game::verifySession(const std::filesystem::path& data){
     check(bag[Quartz]==quartzBefore,"resource generator waits until a full second");
     workWells(0.25);workWells(0.40);
     check(bag[Quartz]==quartzBefore+FullBlock,"resource generator produces exactly one resource per second");
-    key(Escape);
+    key(platform::Escape);
     saveFile=temporary;
     save();
     {
@@ -7335,7 +7335,7 @@ void Game::verifySession(const std::filesystem::path& data){
     }
     std::filesystem::remove(temporary);
     aim(mineCell.v()+Vec{0.5,0.25,0.5});
-    key(E);key(Enter);key(Escape);
+    key(E);key(Enter);key(platform::Escape);
     check(network.quarries.contains(mineCell),"resumed Quarry reconnects its electrical load");
     const auto field=generator.field;
     generator.field=0;
