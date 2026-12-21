@@ -5633,7 +5633,7 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     {
         std::ofstream fixture(sample,std::ios::binary);
         fixture<<"FRONTIER 7\r\nmode 1\r\npos 0.5 29 -7.1 0 0 0\r\n"
-            <<"bag "<<Dirt<<" "<<(1000000LL*FullBlock)<<"\r\nend\r\n";
+            <<"bag "<<int(Dirt)<<" "<<(1000000LL*FullBlock)<<"\r\nend\r\n";
         fixture.close();
         Game portable(renderer,data,sample,true,true);
         require(!portable.saveFile.empty()&&portable.bag[Dirt]==999999LL*FullBlock,
