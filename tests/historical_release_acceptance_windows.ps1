@@ -340,6 +340,41 @@ exit $code
         Assert-Data $profile
         Write-Host 'PASS: repaired root and installed stable retain corrected updater; subsequent real GitHub menu check up-to-date'
     }
+    if ($Mode -eq 'shipped-candidate') {
+        # The old updater proved that installed players can reach this
+        # candidate. Now exercise the updater that is actually inside it.
+        $candidateDirectory=(Current-Game).Directory
+        $candidateUpdater=Join-Path $candidateDirectory 'updater/Scale-Updater.ps1'
+        . $candidateUpdater -Root $root -SkipUpdate -Delegated | Out-Null
+        $baseManifest=Join-Path $root 'scale-update.json'
+        $activeManifest=Join-Path $candidateDirectory 'scale-update.json'
+        $baseBytes=[IO.File]::ReadAllBytes($baseManifest)
+        $activeBytes=[IO.File]::ReadAllBytes($activeManifest)
+        try {
+            [IO.File]::WriteAllText($baseManifest,('{"schema":1,"version":"'+$OldTag+'","channel":"stable"}'))
+            [IO.File]::WriteAllText($activeManifest,('{"schema":1,"version":"'+$NewTag+'","channel":"preview"}'))
+            Assert-Outcome (Update-Channel) 'stable'
+            [IO.File]::WriteAllText($baseManifest,('{"schema":1,"version":"'+$OldTag+'"}'))
+            Assert-Outcome (Update-Channel) 'preview'
+        } finally {
+            [IO.File]::WriteAllBytes($baseManifest,$baseBytes)
+            [IO.File]::WriteAllBytes($activeManifest,$activeBytes)
+        }
+        Recover-From-FailedStartup $candidateDirectory -Explicit
+        Assert-Outcome (Current-Game).Directory $root
+        $staleMarker=Join-Path $State 'pending.txt'
+        [IO.File]::WriteAllText($staleMarker,"$NewTag`n")
+        $answer=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $candidateUpdater -Root $root -Launch -Delegated -GameArguments '--version' 2>&1
+        $code=$LASTEXITCODE
+        if ($code -ne 0 -or -not (@($answer | ForEach-Object { ([string]$_).Trim() }) -ccontains ('!Scale '+$OldTag.Substring(1)))) {
+            throw "Candidate launcher selected a quarantined build after rollback: $answer"
+        }
+        if (Test-Path -LiteralPath $staleMarker) { throw 'Blocked pending marker was not cleared on launch' }
+        Assert-Outcome ([IO.File]::ReadAllText((Join-Path $State 'status.txt')).Trim()) 'blocked-release'
+        Assert-Data $profile
+        Assert-Data (Join-Path $env:LOCALAPPDATA "scale-frontier-update-backups/$NewTag")
+        Write-Host 'PASS: selected Windows channel stays explicit; a rolled-back build cannot reactivate on the real launcher'
+    }
     Write-Host "PASS: $Mode $OldTag -> $NewTag, production staging, actual launcher identity and healthy startup receipt"
  } catch {
     # The updater intentionally returns a short status to the player. Retain

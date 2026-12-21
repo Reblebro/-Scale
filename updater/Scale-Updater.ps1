@@ -78,6 +78,9 @@ function Update-Channel {
         if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { continue }
         try {
             $metadata=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+            # Match Linux: an explicit setting in the root is authoritative.
+            # Only a legacy root without a channel inherits the active copy.
+            if ($metadata.schema -eq 1 -and $metadata.channel -ceq 'stable') { return 'stable' }
             if ($metadata.schema -eq 1 -and $metadata.channel -ceq 'preview') { return 'preview' }
         } catch { }
     }
@@ -721,6 +724,18 @@ function Promote-Pending {
             if ($newVersion -le $current.Version) {
                 Remove-Item -LiteralPath $pending -Force
                 return 'already-current'
+            }
+            # Rollback may have left a staged marker behind. Offline
+            # promotion must honor the same quarantine as online staging.
+            $blocked = Join-Path $State 'blocked.txt'
+            if (Test-Path -LiteralPath $blocked -PathType Leaf) {
+                try { $blockedTag = ([IO.File]::ReadAllText($blocked)).Trim() }
+                catch { Set-UpdateStatus 'invalid-recovery-state'; return 'invalid-recovery-state' }
+                if ($blockedTag -ceq $tag) {
+                    Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue
+                    Set-UpdateStatus 'blocked-release'
+                    return 'blocked-release'
+                }
             }
             $folder = Join-Path $Versions $tag
             $manifest = Join-Path $folder 'scale-update.json'

@@ -1,4 +1,4 @@
-# !Scale polish pass: 109/300 distinct fixes
+# !Scale polish pass: 115/300 distinct fixes
 
 This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-Scale/blob/a879cd6cb8fb9d940b7dbf2d408b2696c069abc9/docs/polish-pass.md). The count is a mix of player-facing bugs and measurable engineering improvements. It does not count tests, documentation, instrumentation, or different reproductions of the same problem. These changes are for review, not a release.
 
@@ -147,6 +147,11 @@ This pass starts after [the original 100-fix pass](https://github.com/Reblebro/-
 111. Rollback distinguishes a failed pointer write from sync failure after the pointer switched, and still records quarantine and rollback status if receipt cleanup or logging fails.
 112. Startup recovery and confirmation reject corrupt, oversized, or non-ASCII marker data without crashing or modifying the active version.
 113. Linux still locates a valid installation and resolves its channel when the bootstrap manifest is valid JSON but has the wrong structure or version type.
+
+## Seventh tranche: Windows release selection and rollback
+
+114. Windows keeps an installation explicitly set to stable on that channel even when the active copy carries preview metadata. A legacy base with no channel can still inherit an opt-in preview.
+115. Windows offline startup refuses to reactivate a quarantined version from a leftover pending marker, leaving the prior game and saved data intact.
 
 ## Native benchmark
 
