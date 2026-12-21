@@ -167,7 +167,7 @@ public:
     void line(float x,float y,float w,float h,Color color);
     void title(float x,float y,std::string_view value,Color tint,float scale=1);
     void text(float x,float y,std::string_view text,Color tint,float scale=1);
-    float textWidth(std::string_view s,float scale=1) const { return s.size()*13.0f*scale; }
+    float textWidth(std::string_view s,float scale=1) const;
     void finishHud();
     void renderScale(int percent){graphics_.resolution=std::clamp(percent,25,200);}
     int activeSamples() const{return msActive?msSamples:1;}

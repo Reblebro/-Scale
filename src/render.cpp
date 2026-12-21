@@ -1825,6 +1825,7 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
     view=v;width_=width;height_=height;hud.clear();
     canopyActive=false;creatureActive=false;
     beginScene();glClearColor(v.sky.r,v.sky.g,v.sky.b,1);
+    glDepthMask(1); // glClear respects the previous pass's depth write mask.
     glClear(0x4000|0x0100);glEnable(Depth);glDisable(Blend);
     glActiveTexture(0x84c3);glBindTexture(0x806f,geology);
     glActiveTexture(0x84c2);glBindTexture(Texture,northAtlas?northAtlas:font);
@@ -2179,14 +2180,50 @@ void Renderer::diamond(float x,float y,float w,float h,Color color){
     add(x,y-h);add(x,y+h);add(x-w,y);
 }
 void Renderer::line(float x,float y,float w,float h,Color color){rect(x,y,w,h,color);}
+namespace {
+// The shipped font atlases are ASCII. Decode UTF-8 once for both layout
+// and drawing; fold common typography to glyphs present in those atlases.
+unsigned char hudLetter(std::string_view& text){
+    const auto first=static_cast<unsigned char>(text.front());
+    text.remove_prefix(1);
+    if(first<128)return first>=32&&first<=126?first:' ';
+    const int n=first>=0xc2&&first<=0xdf?1:first>=0xe0&&first<=0xef?2:first>=0xf0&&first<=0xf4?3:0;
+    if(n==0||text.size()<std::size_t(n))return '?';
+    unsigned code=first&((1u<<(6-n))-1u);
+    for(int i=0;i<n;++i){
+        const auto b=static_cast<unsigned char>(text[i]);
+        if((b&0xc0u)!=0x80u)return '?';
+        code=(code<<6u)|(b&0x3fu);
+    }
+    if((n==2&&code<0x800)||(n==3&&code<0x10000)||
+       (code>=0xd800&&code<=0xdfff)||code>0x10ffff)return '?';
+    text.remove_prefix(n);
+    switch(code){
+        case 0xa0: case 0x202f: return ' ';
+        case 0x2018: case 0x2019: case 0x02bc: return 39;
+        case 0x201c: case 0x201d: return '"';
+        case 0x2010: case 0x2011: case 0x2013: case 0x2014: case 0x2212: return '-';
+        case 0x2022: case 0xb7: return '*';
+        case 0xd7: return 'x';
+        default: return '?';
+    }
+}
+}
+float Renderer::textWidth(std::string_view value,float scale) const{
+    std::size_t count=0;
+    while(!value.empty()){hudLetter(value);++count;}
+    return float(count)*13.f*scale;
+}
 void Renderer::text(float x,float y,std::string_view value,Color tint,float scale) {
-    for (unsigned char letter:value) {
+    while(!value.empty()) {
+        const auto letter=hudLetter(value);
         if(letter!=' ')glyph(x,y,16*scale,30*scale,letter,tint);
         x+=13*scale;
     }
 }
 void Renderer::title(float x,float y,std::string_view value,Color tint,float scale){
-    for(unsigned char letter:value){
+    while(!value.empty()){
+        const auto letter=hudLetter(value);
         const float advance=(letter==' '?9:std::string_view("!iIl.,:;'").find(letter)!=std::string_view::npos?8:
             std::string_view("MWmw").find(letter)!=std::string_view::npos?23:
             letter>='A' && letter<='Z'?17:14)*scale;
@@ -2248,7 +2285,7 @@ void Renderer::finishHud() {
             glBindFramebuffer(Framebuffer,0);glViewport(0,0,width_,height_);
         }
     }
-    glDisable(Depth);glEnable(Blend);glUseProgram(hudProgram);
+    glDisable(Depth);glDisable(CullFace);glEnable(Blend);glUseProgram(hudProgram);
     glUniform2f(uni(hudProgram,"size"),width_,height_);
     glActiveTexture(0x84c0);glBindTexture(Texture,font);glUniform1i(uni(hudProgram,"atlas"),0);
     glActiveTexture(0x84c1);glBindTexture(Texture,menuFont);glUniform1i(uni(hudProgram,"menuAtlas"),1);
@@ -2267,9 +2304,21 @@ void Renderer::finishHud() {
 }
 void Renderer::settle(){glFinish();}
 void Renderer::screenshot(const std::filesystem::path& file) const {
+    if(width_<=0||height_<=0)throw std::runtime_error("Cannot capture an empty drawable.");
     std::vector<B> pixels(std::size_t(width_)*height_*3);
-    glPixelStorei(0x0d05,1);glReadPixels(0,0,width_,height_,RGB,Byte,pixels.data());
+    constexpr std::array<U,4> pack{0x0d05,0x0d02,0x0d03,0x0d04};
+    std::array<I,pack.size()> original{};
+    for(std::size_t i=0;i<pack.size();++i){
+        glGetIntegerv(pack[i],&original[i]);
+        glPixelStorei(pack[i],i==0?1:0);
+    }
+    glReadPixels(0,0,width_,height_,RGB,Byte,pixels.data());
+    for(std::size_t i=0;i<pack.size();++i)glPixelStorei(pack[i],original[i]);
     std::ofstream output(file,std::ios::binary);
     output<<"P6\n"<<width_<<" "<<height_<<"\n255\n";
-    for(int row=height_-1;row>=0;row--)output.write(reinterpret_cast<char*>(pixels.data()+row*width_*3),width_*3);
+    const auto stride=std::size_t(width_)*3;
+    for(int row=height_-1;row>=0;--row)
+        output.write(reinterpret_cast<char*>(pixels.data()+std::size_t(row)*stride),stride);
+    output.close();
+    if(!output)throw std::runtime_error("Could not write screenshot: "+file.string());
 }
