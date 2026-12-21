@@ -7,6 +7,7 @@
 #include <array>
 #include <fstream>
 #include <iostream>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -1959,27 +1960,45 @@ void Renderer::configureCanopy(unsigned shader){
 }
 
 void Renderer::setNorthTexture(){
-    if(northAtlas)return;
-    constexpr int width=4096;
-    std::vector<B> texture(std::size_t(width)*width);
-    for(int y=0;y<width;y++){
-        const float warp=14*std::sin(y*0.019)+9*std::sin(y*0.034);
-        for(int x=0;x<width;x++){
-            const auto pore=mix(std::uint32_t(x)*97169u^std::uint32_t(y)*150919u);
-            const auto grain=mix(std::uint32_t(x/7)*34759u^std::uint32_t(y/6)*84493u);
-            const auto ridge=(x+int(warp))&63;
-            const int flecks=static_cast<int>(pore&31);
-            const int skin=151+static_cast<int>(grain&45)+flecks-(ridge<2?23:0)-(pore%997<4?69:0);
-            texture[std::size_t(y)*width+x]=static_cast<B>(skin);
-        }
-    }
-    glGenTextures(1,&northAtlas);
+    if(northAtlasAttempted)return;
+    northAtlasAttempted=true;
+    constexpr int sourceWidth=4096;
+    const int preferred=std::clamp(maxTextureSize,1,sourceWidth);
     glActiveTexture(0x84c2);
-    glBindTexture(Texture,northAtlas);
-    glTexImage2D(Texture,0,0x8229,width,width,0,Red,Byte,texture.data());
-    glTexParameteri(Texture,FilterMin,0x2703);
-    glTexParameteri(Texture,FilterMag,Linear);
-    glGenerateMipmap(Texture);
+    for(int width:{preferred,std::max(1,preferred/2)}){
+        std::vector<B> texture;
+        try{texture.resize(std::size_t(width)*width);}
+        catch(const std::bad_alloc&){continue;}
+        for(int y=0;y<width;y++){
+            const int sy=y*sourceWidth/width;
+            const float warp=14*std::sin(sy*0.019)+9*std::sin(sy*0.034);
+            for(int x=0;x<width;x++){
+                const int sx=x*sourceWidth/width;
+                const auto pore=mix(std::uint32_t(sx)*97169u^std::uint32_t(sy)*150919u);
+                const auto grain=mix(std::uint32_t(sx/7)*34759u^std::uint32_t(sy/6)*84493u);
+                const auto ridge=(sx+int(warp))&63;
+                const int flecks=static_cast<int>(pore&31);
+                const int skin=151+static_cast<int>(grain&45)+flecks-(ridge<2?23:0)-(pore%997<4?69:0);
+                texture[std::size_t(y)*width+x]=static_cast<B>(skin);
+            }
+        }
+        U attempt=0;
+        for(int i=0;i<16&&glGetError()!=0;++i){}
+        glGenTextures(1,&attempt);
+        if(!attempt)continue;
+        glBindTexture(Texture,attempt);
+        glTexImage2D(Texture,0,0x8229,width,width,0,Red,Byte,texture.data());
+        glTexParameteri(Texture,FilterMin,0x2703);
+        glTexParameteri(Texture,FilterMag,Linear);
+        glGenerateMipmap(Texture);
+        if(glGetError()==0){northAtlas=attempt;break;}
+        glDeleteTextures(1,&attempt);
+        if(width==1)break;
+    }
+    if(!northAtlas){
+        glBindTexture(Texture,font);
+        std::cerr<<"!Scale renderer: character detail atlas unavailable; keeping fallback texture.\n";
+    }
     glActiveTexture(0x84c0);
 }
 

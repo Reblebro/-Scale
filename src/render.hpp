@@ -89,6 +89,7 @@ struct Light {
 class Renderer {
     std::array<unsigned,4> worldPrograms{};
     unsigned hudProgram{},skyProgram{},atlas{},geology{},northAtlas{},font{},menuFont{},hudVao{},hudBuffer{};
+    bool northAtlasAttempted{};
     int width_{},height_{};
     unsigned sceneTarget{},sceneColor{},sceneDepth{};
     int sceneWidth{},sceneHeight{};
