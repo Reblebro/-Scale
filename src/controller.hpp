@@ -409,6 +409,13 @@ public:
             captureActive=true;captureNeutral=false;
             return -1;
         }
+        // Start/Options is the hardwired capture cancel. In the same frame,
+        // the caller reads capture before routing Start, so never return
+        // another button from a chord with the cancel button.
+        if(rawCurrent[Start]){
+            captureNeutral=false;
+            return -1;
+        }
         int heldCount=0, candidate=-1;
         for(int code=0;code<int(rawCurrent.size());++code){
             const int physical=code==21?gamepad::TriggerLeft:

@@ -478,9 +478,10 @@ int main(){
     assert(pad.capturePhysical(true)==-1);
     pad.sample(true,false,true);
     assert(pad.capturePhysical(true)==-1);
-    buttons[6]=1;pad.sample(true,false,true);
-    assert(pad.capturePhysical(true)==-1);
-    buttons[6]=0;pad.sample(true,false,true);
+    buttons[6]=buttons[2]=1;pad.sample(true,false,true);
+    assert(pad.pressed(Controller::Start)); // the caller will cancel
+    assert(pad.capturePhysical(true)==-1); // simultaneous X must not be saved
+    buttons[6]=buttons[2]=0;pad.sample(true,false,true);
     assert(pad.capturePhysical(false)==-1);
     // The newly assigned button is still being held on the following
     // frame. A mapping revision must NOT turn it into a second menu Confirm.
