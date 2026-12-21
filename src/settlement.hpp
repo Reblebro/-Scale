@@ -780,6 +780,7 @@ struct Guard {
     bool ready{},alert{},looted{},fallenToWitness{},defending{};
     double headTurn{},attackAge=-1,attackWait{},fallSpeed{};
     double visualTurn{},defenseBrace{}; // runtime-only pose weights
+    double defenseQuiet{}; // transient grace after the local Witness leaves
     GuardImpact impact;
     double suspicion{};Vec lastIntruder{}; // watch first, attack only after aggression
     goblinperception::VisitorNotice visitor; // transient, never serialized

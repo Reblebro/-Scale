@@ -847,6 +847,17 @@ void Game::updateGoblinVillage(double dt){
         guard.attackWait=std::max(0.,guard.attackWait-dt);
         guard.routeCooldown=std::max(0.,guard.routeCooldown-dt);
         const double playerDistance=length(player-guard.feet);
+        Vec enemy=witness.feet-guard.feet;
+        const double range=dread::horizontal(enemy);
+        const bool nearbyThreat=combatEnabled && present && range<14.*factor && std::abs(enemy.y)<4.5*factor;
+        const bool hunted=present && witness.horror.mode==dread::Mode::Hunt &&
+            witness.horror.prey.kind==dread::Kind::Goblin && witness.horror.prey.index==guardId(role);
+        const bool defendingBefore=guard.defending;
+        const bool fighting=civilization::defenseUpdate(guard.defending,guard.defenseQuiet,dt,nearbyThreat,
+            firstMealComplete || (hunted && range<=settlement::DefenseRange*factor && std::abs(enemy.y)<2.*factor));
+        if(defendingBefore!=guard.defending){
+            guard.routeActive=false;guard.routeCooldown=0.;guard.blockTime=0.;
+        }
         if(playerDistance>55*factor){guard.defenseBrace=0.;continue;}
         const auto sweep=[&](Vec p,int axis,double distance){
             if(level>=0)return layer(family,level).sweep(p,goblinScale(),axis,distance,1.44);
@@ -863,12 +874,7 @@ void Game::updateGoblinVillage(double dt){
         }
         guard.fallSpeed=std::min(10.,guard.fallSpeed+dt*18);const double fall=-guard.fallSpeed*dt*factor;
         const double down=sweep(guard.feet,1,fall);guard.feet.y+=down;if(down>fall+1e-7)guard.fallSpeed=0;
-        const bool hunted=present && witness.horror.mode==dread::Mode::Hunt && witness.horror.prey.kind==dread::Kind::Goblin && witness.horror.prey.index==guardId(role);
-        const Vec enemy=witness.feet-guard.feet;
-        const double range=dread::horizontal(enemy);
-        if(hunted && range<=settlement::DefenseRange*factor && std::abs(enemy.y)<2.*factor)guard.defending=true;
-        if(firstMealComplete && present)guard.defending=true;
-        const bool fighting=present && guard.defending && combatEnabled;
+        enemy.y=witness.feet.y-guard.feet.y;
         // Curiosity is not aggression. Guards remember motion along the wall
         // and briefly watch "god." without ignoring the first-meal retaliation rule.
         guard.suspicion=std::max(0.,guard.suspicion-dt*.15);
@@ -917,12 +923,15 @@ void Game::updateGoblinVillage(double dt){
         // An approaching player interrupts patrol temporarily. When quiet
         // returns the guards resume their individual routines, not a permanent
         // chest-staring state.
-        if(playerDistance<10.5*factor){
-            if(!guard.alert && role==0)message("The guardians are returning to their chest");
-            guard.alert=true;guard.alertAge=0;guard.blockTime=0;
-        }else if(guard.alert && !fighting && playerDistance>16.*factor){
-            guard.alertAge+=dt;
-            if(guard.alertAge>6.0){guard.alert=false;guard.patrolWait=1.+role*.6;}
+        switch(civilization::chestAlert(guard.alert,guard.alertAge,playerDistance/factor,fighting,dt)){
+            case civilization::ChestAlert::Entered:
+                if(role==0)message("The guardians are returning to their chest");
+                // Reset once on transition, not every frame the visitor remains
+                // nearby: a blocked guard must be able to try a detour.
+                guard.blockTime=0.;guard.routeActive=false;guard.routeCooldown=0.;break;
+            case civilization::ChestAlert::Cleared:
+                guard.patrolWait=1.+role*.6;break;
+            default:break;
         }
         // Neutral visitors passing just outside chest defense get a brief
         // role-specific glance only if the eyes can actually see them.
@@ -949,7 +958,7 @@ void Game::updateGoblinVillage(double dt){
         if(!guard.alert && !fighting){
             if(guard.patrolWait>0)guard.patrolWait=std::max(0.,guard.patrolWait-dt);
             else if(dread::horizontal(guard.patrolGoal-guard.feet)<.85*factor ||
-                    guard.blockTime>2.8){
+                    civilization::patrolStalled(guard.blockTime)){
                 ++guard.patrolIndex;
                 const Vec shift=posts[civilization::patrolPost(role,guard.patrolIndex,night)];
                 // Villages patrol their own courtyards. One scout may use a
@@ -1048,20 +1057,20 @@ void Game::updateGoblinVillage(double dt){
             // turning or colliding never produces moon-walking feet.
             guard.stride=std::fmod(guard.stride+std::max(.0,covered)/factor*
                 (fighting?5.2:guard.alert?5.0:6.6),2*Pi);
-            guard.blockTime=0;
+            civilization::obstructionStep(guard.blockTime,dt,true,guard.routeActive);
             guard.visualMotion=std::min(1.,guard.visualMotion+dt*11.0);
             moved=true;break;
         }
         if(!moved){
-            guard.blockTime+=dt;
-            if(guard.blockTime>.75 && !guard.routeActive){
+            if(civilization::obstructionStep(guard.blockTime,dt,false,guard.routeActive)){
                 // One committed sidestep, rather than alternating forever
                 // against the exact same wall each animation tick.
                 const double sideSign=((guard.patrolIndex+role)&1)?1.:-1.;
                 guard.routeGoal=guard.feet+forward*(1.2*factor)+side*(sideSign*2.5*factor);
                 guard.routeCooldown=1.3;
                 guard.routeActive=true;
-                guard.blockTime=0;
+                // Retain total blocked time until a sweep actually moves.
+                // Otherwise the 2.8 s failed-patrol fallback never fires.
             }
             turn(look,4.);
         }
@@ -1488,10 +1497,14 @@ void Game::verifyGoblinPatrol(){
             std::to_string(peak)+" attack="+std::to_string(sentinel.attackAge)+
             " fall="+std::to_string(sentinel.fallSpeed)+" distance/localUnit="+
             std::to_string(length(witness.feet-sentinel.feet)/u));
+    // The Witness is still active, but far outside this settlement. Do not
+    // send the survivor to chase it or leave a permanent no-trade state.
+    witness.feet=stanceOrigin+Vec{25*u,0,0};
+    for(int i=0;i<84;++i)updateGoblinVillage(1./120);
+    if(sentinel.defending || sentinel.defenseBrace>.02 ||
+       !civilization::peaceful(false,sentinel.health,sentinel.defending,sentinel.attackAge))
+        throw std::runtime_error("Sentinel did not relax and regain trade eligibility after the Witness left");
     witness.active=false;
-    for(int i=0;i<72;++i)updateGoblinVillage(1./120);
-    if(sentinel.defenseBrace>.02)
-        throw std::runtime_error("Sentinel did not lower its arms after losing the Witness");
     std::cout<<"PASS: native sentinel only braces at the visible confirmed threat, then relaxes; peak="<<peak<<"\n";
     std::cout<<"PASS: three tier-eight goblins patrol continuously, steer around solid architecture; "
         <<"sentinel glances at a visible neutral visitor and stands down after losing sight\n";

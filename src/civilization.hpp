@@ -31,6 +31,49 @@ inline Exchange exchange(std::array<std::int64_t,ItemLimit>& bag,int role,int& t
 inline bool peaceful(bool armed,int health,bool defending,double attackAge){
     return !armed && health==110 && !defending && attackAge<0;
 }
+// A witness can exist elsewhere in the same realm without being a local
+// danger. Hold the social caution briefly, but never pursue an absent threat.
+inline bool defenseUpdate(bool& defending,double& quiet,double seconds,
+                          bool nearby,bool triggered){
+    constexpr double settleTime=.55;
+    if(nearby && (defending || triggered)){
+        defending=true;quiet=settleTime;
+    }else if(defending){
+        quiet=std::max(0.,quiet-seconds);
+        if(quiet<=0.)defending=false;
+    }
+    return nearby && defending;
+}
+
+enum class ChestAlert { Unchanged, Entered, Cleared };
+inline ChestAlert chestAlert(bool& alert,double& quiet,double distance,bool fighting,double seconds){
+    if(distance<10.5){
+        const bool first=!alert;
+        alert=true;quiet=0.;
+        return first?ChestAlert::Entered:ChestAlert::Unchanged;
+    }
+    if(!alert)return ChestAlert::Unchanged;
+    if(fighting||distance<=16.){
+        quiet=0.;
+        return ChestAlert::Unchanged;
+    }
+    quiet+=seconds;
+    if(quiet>=6.){
+        alert=false;quiet=0.;
+        return ChestAlert::Cleared;
+    }
+    return ChestAlert::Unchanged;
+}
+
+inline bool patrolStalled(double blocked){return blocked>2.8;}
+inline bool obstructionStep(double& blocked,double seconds,bool moved,bool detouring){
+    if(moved){blocked=0.;return false;}
+    // A failed sidestep is still part of the same obstruction. Count until
+    // an actual movement sweep succeeds or the patrol picks another post.
+    blocked+=seconds;
+    return blocked>.75 && !detouring;
+}
+
 inline double restDuration(int role,int patrolIndex,bool night){
     const double base=.65+std::fmod(double(role*3+patrolIndex)*1.93,2.1);
     return base+(night?(role==0?.5:2.5):(role==2?.8:0.));

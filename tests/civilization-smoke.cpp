@@ -38,6 +38,43 @@ int main(){
         check(peaceful(armed,health,defending,attack)==(!armed&&health==110&&!defending&&attack<0),"unsafe peaceful eligibility");
         ++cases;
     }
+    {
+        bool defending=false;
+        double grace=0.;
+        check(!defenseUpdate(defending,grace,.1,false,true)&&!defending,"distant alarm locked trade");
+        check(!defenseUpdate(defending,grace,.1,true,false)&&!defending,"sight without cause triggered defense");
+        check(defenseUpdate(defending,grace,.1,true,true)&&defending,"nearby confirmed alarm did not trigger");
+        check(defenseUpdate(defending,grace,.1,true,false)&&defending,"local defender dropped its guard in encounter");
+        check(!defenseUpdate(defending,grace,.1,false,true)&&defending,"defender pursued out-of-range Witness");
+        check(!peaceful(false,110,defending,-1.),"guard accepted trade during stand-down");
+        check(!defenseUpdate(defending,grace,.5,false,true)&&!defending&&peaceful(false,110,defending,-1.),
+              "distant Witness left permanent unavailability");
+        cases+=7;
+    }
+    {
+        bool alert=false;
+        double quiet=0.;
+        check(chestAlert(alert,quiet,10.,false,.05)==ChestAlert::Entered,"chest alert not entered");
+        check(chestAlert(alert,quiet,10.,false,.05)==ChestAlert::Unchanged,"nearby visitor repeatedly reentered alert");
+        check(chestAlert(alert,quiet,17.,false,4.)==ChestAlert::Unchanged,"stand-down ended early");
+        check(chestAlert(alert,quiet,14.,false,3.)==ChestAlert::Unchanged&&quiet==0.,"middle range retained stale quiet time");
+        check(chestAlert(alert,quiet,17.,false,3.)==ChestAlert::Unchanged&&alert,"nonconsecutive quiet cleared alert");
+        check(chestAlert(alert,quiet,17.,true,3.)==ChestAlert::Unchanged&&quiet==0.,"fighting advanced stand-down");
+        check(chestAlert(alert,quiet,17.,false,6.)==ChestAlert::Cleared&&!alert,"full continuous quiet did not clear alert");
+        cases+=7;
+    }
+    {
+        double blocked=0.;
+        check(!obstructionStep(blocked,.75,false,false),"detour fired before the blocked window");
+        check(obstructionStep(blocked,.05,false,false),"stalled guard never requested sidestep");
+        check(!obstructionStep(blocked,1.3,false,true),"duplicate detour replaced a committed sidestep");
+        check(obstructionStep(blocked,.55,false,false)&&!patrolStalled(blocked),"stale detour could not retry");
+        check(!obstructionStep(blocked,.3,false,true)&&patrolStalled(blocked),
+              "failed detours prevented selecting a different patrol post");
+        check(!obstructionStep(blocked,.05,true,true)&&blocked==0.&&!patrolStalled(blocked),
+              "successful ground movement didn't reset the obstruction clock");
+        cases+=6;
+    }
     using goblinperception::canSeeDirection;
     check(canSeeDirection({0.,.3,1.},0.,0.),"forward target unseen");
     check(!canSeeDirection({0.,0.,-1.},0.,0.),"rear target seen");
