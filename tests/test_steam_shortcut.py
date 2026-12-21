@@ -128,10 +128,10 @@ class SteamShortcutTests(unittest.TestCase):
         (steam/'config').mkdir()
         with self.assertRaises(app.InstallError):
             app.profile([steam])
-        self.assertEqual(app.profile([steam], '123'),one/'shortcuts.vdf')
+        self.assertEqual(app.profile([steam], '123'),(one/'shortcuts.vdf').resolve())
         number = 76561197960265728 + 789
         (steam/'config/loginusers.vdf').write_text(f'"users" {{ "{number}" {{ "MostRecent" "1" }} }}')
-        self.assertEqual(app.profile([steam]),two/'shortcuts.vdf')
+        self.assertEqual(app.profile([steam]),(two/'shortcuts.vdf').resolve())
 
     def test_windows_shortcut_uses_cmd_with_quoted_launcher(self):
         cmd = self.root/'cmd.exe'
