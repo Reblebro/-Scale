@@ -1708,8 +1708,8 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
             for(int i=0;i<steps;i++)movement(dt/steps,controls);
         }
         if(level<0) {
-            const Cell here=parent(floorCell(feet),32);
-            static_cast<void>(visited.emplace(here,true));
+            const Cell here=survey_atlas::key(parent(floorCell(feet),32));
+            if(survey_atlas::chartable(here))static_cast<void>(visited.emplace(here,true));
             // At microscopic scales only the immediate macro context is needed.
             // Streaming a 7x7 forest tile grid adds work without visible benefit.
             world.streamInteractive(floorCell(feet),precision>=6?1:3,
@@ -3049,7 +3049,11 @@ void Game::chooseSurveyAction(int action){
     waypointPicking=true;
 }
 void Game::commitSurveyWaypoint(double x,double z){
-    const auto point=surveyChart().groundAt(x,z);
+    const auto chart=surveyChart();
+    auto point=chart.groundAt(x,z);
+    if(point)
+        if(const auto place=nearestSurveyLandmark(surveyLandmarks(),chart,x,z,.017))
+            point=place->at;
     if(!point||!personalWaypoint.set(*point)){
         message("That waypoint is outside the supported map.");
         return;
@@ -3832,6 +3836,59 @@ void Game::drawFieldWorkshop(float){
         "D-pad: browse / A or Cross: install / B: close":"Arrows: browse / Enter: install / Esc: close",menuInk,.64f*s);
 }
 
+std::vector<Game::AtlasLandmark> Game::surveyLandmarks() const{
+    std::vector<AtlasLandmark> landmarks;
+    landmarks.reserve(12);
+    landmarks.push_back({{0,0,-7},"Base Camp",amber});
+    landmarks.push_back({{57,0,24},"Quarry",{.76f,.59f,.84f}});
+    if(!surveyReady)return landmarks;
+    const auto seen=[&](Vec p){
+        const auto t=survey_atlas::key(parent(floorCell(p),32));
+        const auto mark=visited.find(t);
+        return mark!=visited.end()&&mark->second;
+    };
+    const auto place=[&](threads::Place site,std::string_view name,Color ink,bool revealed=false){
+        const auto p=worldThreadSites.at(site);
+        if(revealed||seen(p))landmarks.push_back({p,name,ink});
+    };
+    constexpr Color surveyInk{.98f,.71f,.34f}, seaInk{.50f,.83f,.95f}, roadInk{.88f,.76f,.57f};
+    place(threads::Place::Ridge,"Windwatch Ridge",surveyInk,worldThreads.stage[0]>0);
+    place(threads::Place::Shore,worldThreadSites.coast?"Shore Station":"Inland Signal Post",seaInk,
+          worldThreads.stage[0]>1||worldThreads.stage[1]>1);
+    if(worldThreadSites.coast&&worldThreads.stage[1]>0)
+        place(threads::Place::Sounding,"Echo Wreck",seaInk,true);
+    place(threads::Place::Glade,"Needle Glade",roadInk,worldThreads.stage[2]>0);
+    if(worldThreads.stage[2]>1)place(threads::Place::Notch,"Stone Notch",roadInk,true);
+    if(worldThreadSites.refuge){
+        place(threads::Place::Refuge,"Cedar Refuge",surveyInk,worldThreads.stage[3]>0);
+        place(threads::Place::Crown,"Glass Crown",seaInk,worldThreads.stage[3]>1);
+    }
+    for(const auto& gate:gates)if(gate)landmarks.push_back({*gate,"Gate",mint});
+    return landmarks;
+}
+std::optional<Game::AtlasLandmark> Game::nearestSurveyLandmark(
+    const std::vector<AtlasLandmark>& places,const survey_nav::Chart& chart,
+    double x,double z,double radius) const{
+    std::optional<AtlasLandmark> hit;
+    double best=radius*radius;
+    for(const auto& p:places){
+        const auto m=chart.locate(p.at,.015);
+        const double distance=(m.x-x)*(m.x-x)+(m.z-z)*(m.z-z);
+        if(m.inside&&distance<best){best=distance;hit=p;}
+    }
+    return hit;
+}
+namespace {
+Color atlasInk(survey_atlas::Sounding p){
+    constexpr std::array<Color,6> colors{{
+        {.095f,.25f,.43f},{.15f,.47f,.60f},{.67f,.57f,.38f},
+        {.24f,.43f,.30f},{.46f,.53f,.37f},{.63f,.65f,.57f}}};
+    Color c=colors[std::size_t(p.terrain)];
+    const float shade=(p.band&1)?.90f:1.08f;
+    c.r*=shade;c.g*=shade;c.b*=shade;
+    return c;
+}
+}
 void Game::drawMap(float s){
     if(surveyReady && surveyPage==SurveyPage::Journal){drawJournal(s);return;}
     if(surveyReady && surveyPage==SurveyPage::Workshop){drawFieldWorkshop(s);return;}
@@ -3853,18 +3910,37 @@ void Game::drawMap(float s){
     };
     const double margin=6.*s/side;
     renderer.rect(x,y,side,side,{0.06f,0.105f,0.135f});
+    const bool terrain=surveyReady&&world.seed&&world.sculptedTerrain;
+    int budget=survey_atlas::SampleBudget;
+    const auto cover=[&](float left,float top,float w,float h,Color ink){
+        // Partially visible chart tiles are clipped at all four sides.
+        const float r=std::min(x+side,left+w),b=std::min(y+side,top+h);
+        left=std::max(left,x);top=std::max(top,y);
+        if(r>left&&b>top)renderer.rect(left,top,r-left,b-top,ink);
+    };
+    const auto lo=chart.groundAt(0,0),hi=chart.groundAt(1,1);
+    const auto minTile=parent(floorCell(*lo),32),maxTile=parent(floorCell(*hi),32);
+    const int level=step>=15.f?8:step>=7.f?4:step>=4.f?2:1;
+    for(int tz=std::max(-64,minTile.z);tz<=std::min(63,maxTile.z);++tz)
+        for(int tx=std::max(-64,minTile.x);tx<=std::min(63,maxTile.x);++tx){
+            const Cell tile{tx,0,tz};
+            const auto mark=visited.find(tile);
+            if(mark==visited.end()||!mark->second)continue;
+            const float left=x+float(.5+(tx-chart.centerX)/(2.*chart.half))*side;
+            const float top=y+float(.5+(tz-chart.centerZ)/(2.*chart.half))*side;
+            const auto* samples=terrain?surveyAtlas.tile(tile,*world.seed,budget):nullptr;
+            if(!samples){cover(left,top,step,step,{.24f,.40f,.35f});continue;}
+            const float pixel=step/float(level);
+            for(int z=0;z<level;++z)for(int xx=0;xx<level;++xx){
+                const int ix=(2*xx+1)*survey_atlas::Edge/(2*level);
+                const int iz=(2*z+1)*survey_atlas::Edge/(2*level);
+                cover(left+xx*pixel,top+z*pixel,pixel,pixel,atlasInk((*samples)[iz*survey_atlas::Edge+ix]));
+            }
+        }
     for(int i=0;i<=16;i++){
-        renderer.line(x+side*i/16,y,1,side,rule);
-        renderer.line(x,y+side*i/16,side,1,rule);
-    }
-    for(const auto& [cell,seen]:visited){
-        if(!seen)continue;
-        const Vec tile=cell.v()*32+Vec{16,0,16};
-        const auto marker=chart.locate(tile,step/(2.*side));
-        if(!marker.inside)continue;
-        const auto [px,py]=point(marker);
-        const float inset=std::min(1.f,step*.18f);
-        renderer.rect(px-step*.5f+inset,py-step*.5f+inset,step-2*inset,step-2*inset,{0.24f,0.48f,0.37f});
+        const Color grid{.53f,.48f,.35f,.27f};
+        renderer.line(x+side*i/16,y,1,side,grid);
+        renderer.line(x,y+side*i/16,side,1,grid);
     }
     const auto landmark=[&](Vec at,Color ink){
         const auto marker=chart.locate(at,margin);
@@ -3872,14 +3948,23 @@ void Game::drawMap(float s){
         const auto [px,py]=point(marker);
         renderer.rect(px-2.5f*s,py-2.5f*s,5*s,5*s,ink);
     };
-    landmark({0,0,-7},amber);
-    landmark({57,0,24},{.76f,.59f,.84f});
-    if(surveyReady&&worldThreadSites.refuge&&worldThreads.stage[3]>0){
-        landmark(worldThreadSites.at(threads::Place::Refuge),{.93f,.59f,.27f});
-        if(worldThreads.stage[3]>1)
-            landmark(worldThreadSites.at(threads::Place::Crown),{.47f,.75f,.78f});
+    const auto landmarks=surveyLandmarks();
+    for(const auto& place:landmarks)landmark(place.at,place.ink);
+    if(!surveyReady)for(const auto& gate:gates)if(gate)landmark(*gate,mint);
+    if(surveyReady){
+        surveyLine(renderer,view.at(19,500,400,14),
+            terrain?"BLUE: WATER / TAN: SHORE / GREEN: LAND / DARK: UNCHARTED":
+                "GREEN: EXPLORED / DARK: UNCHARTED",menuInk,.63f*s);
+        const bool useCursor=waypointPicking&&(gamepadConnected||!plot.contains(menuMouseX,menuMouseY));
+        const double px=useCursor?waypointX:(menuMouseX-x)/side;
+        const double pz=useCursor?waypointZ:(menuMouseY-y)/side;
+        const auto hit=nearestSurveyLandmark(landmarks,chart,px,pz,.017);
+        if(hit){
+            const auto range=std::hypot(hit->at.x-feet.x,hit->at.z-feet.z);
+            const std::string label=std::string(hit->name)+" / "+meters(range)+(waypointPicking?" / SNAP MARK":"");
+            surveyLine(renderer,view.at(19,518,400,15),label,Color{.40f,.23f,.14f},.72f*s);
+        }else surveyLine(renderer,view.at(19,518,400,15),"FIELD CHART / LANDMARKS REVEAL AS YOU EXPLORE",menuMuted,.62f*s);
     }
-    for(const auto& gate:gates)if(gate)landmark(*gate,mint);
     renderer.text(x+side-20*s,y+8*s,"N",menuMuted,.70f*s);
     if(destination){
         const auto marker=chart.route(feet,*destination,margin);
@@ -4956,6 +5041,7 @@ void Game::load(){
     swimming.reset();
     worldThreads={};
     personalWaypoint={};waypointPicking=false;
+    visited.clear();surveyAtlas.clear();
     fieldKits={};
     keelSurvey={};
     echoShoal.reset();fishMeshRevision=0;coastalFish.clear();
@@ -5790,6 +5876,21 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     require(map&&!personalWaypoint.point,"controller map action clears only the waypoint");
     key(Left);
     require(map&&surveyPage==SurveyPage::Map,"left at first tab stays on the Map");
+    const auto unseen=surveyLandmarks();
+    require(std::none_of(unseen.begin(),unseen.end(),[](const auto& l){return l.name=="Echo Wreck";}),
+        "opening the chart does not spoil undiscovered wreck location");
+    // Exercise the ordinary visited data, then inspect the land and water
+    // colors drawn by the real map. Only the fixture supplies exploration.
+    const auto preChart=visited;
+    const auto waterTile=survey_atlas::key(parent(floorCell(worldThreadSites.at(threads::Place::Sounding)),32));
+    const auto campTile=survey_atlas::key(parent(floorCell(feet),32));
+    visited.clear();visited.emplace(waterTile,true);visited.emplace(campTile,true);
+    const auto terrainBefore=world.revision();
+    draw(1280,720);
+    require(surveyAtlas.size()==2&&world.revision()==terrainBefore,
+        "chart only samples visited tiles and never changes the world");
+    auto quietChart=output;quietChart+=".terrain-chart.ppm";capture(quietChart);
+    visited=preChart;surveyAtlas.clear();
     const auto mapLayout=field_ui::panel(SurveyPage::Map,layoutWidth,layoutHeight);
     click(mapLayout.tab(1));
     require(map&&surveyPage==SurveyPage::Journal,"mouse selects the Journal tab");
@@ -6116,7 +6217,18 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     solarClock=earlierLight;
     key(M);key(Enter);key(Right);key(Up);key(Enter);
     require(!map&&personalWaypoint.point,"controller moves and places the map cursor");
+    // Selecting a discovered monument snaps to its true horizontal position.
+    key(M);key(Enter);
+    const auto refugeLocation=worldThreadSites.at(threads::Place::Refuge);
+    const auto refugeMarker=surveyChart().locate(refugeLocation);
+    require(waypointPicking&&refugeMarker.inside,"discovered Cedar Refuge is chartable");
+    settingsClick(plot.x+plot.w*float(refugeMarker.x+.008),
+        plot.y+plot.h*float(refugeMarker.z),layoutWidth,layoutHeight);
+    require(!map&&personalWaypoint.point&&personalWaypoint.point->x==refugeLocation.x&&
+        personalWaypoint.point->z==refugeLocation.z,"pin snaps to the named landmark");
     const auto savedWaypoint=*personalWaypoint.point;
+    // Confirm normalized exploration data survives along with the mark.
+    visited.emplace(campTile,true);visited.emplace(waterTile,true);
     key(M);
     draw(1280,720);
     auto waypointImage=output;waypointImage+=".waypoint.ppm";capture(waypointImage);
@@ -6141,6 +6253,9 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         require(restored.personalWaypoint.point&&*restored.personalWaypoint.point==savedWaypoint,
             "personal waypoint coordinates survive the native save transaction");
         std::cout<<"PASS personal waypoint: mouse and controller placement, cancel, clear and world save reload\n";
+        require(restored.visited.contains(campTile)&&restored.visited.contains(waterTile),
+            "charted land and water survive save reload");
+        std::cout<<"PASS Survey Atlas: visited-only terrain, landmark reveal, exact pin snap and chart reload\n";
         require(!threads::observe(restored.worldThreads,restored.worldThreadSites,
             {feet,1.,true,true,false,false},restored.progression).paid&&
             restored.progression.balance()==24,"refuge reward cannot be paid again after reload");

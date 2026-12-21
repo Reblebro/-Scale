@@ -37,7 +37,7 @@ struct Panel {
 };
 inline Panel panel(Page page,int width,int height,bool scout=false,bool tabs=true){
     const float w=page==Page::Map?438.f:606.f;
-    const float h=page==Page::Map?(tabs?(scout?617.f:592.f):(scout?484.f:462.f)):
+    const float h=page==Page::Map?(tabs?(scout?642.f:617.f):(scout?484.f:462.f)):
         page==Page::Journal?458.f:379.f;
     const float s=std::max(.0001f,std::min({2.2f,width/1280.f,height/720.f,
                      float(std::max(1,width-12))/(w+10),float(std::max(1,height-12))/(h+12)}));

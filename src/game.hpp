@@ -1,6 +1,7 @@
 #pragma once
 #include "field-panel.hpp"
 #include "survey-navigation.hpp"
+#include "survey-atlas.hpp"
 #include "resonance.hpp"
 #include "daylight.hpp"
 #include "player-identity.hpp"
@@ -93,6 +94,11 @@ class Game {
     std::unordered_map<Cell,TrailCache,CellHash> trailCache;
     const std::vector<Vec>& cachedTrail(Cell tile);
     std::unordered_map<Cell,bool,CellHash> visited;
+    survey_atlas::Atlas surveyAtlas;
+    struct AtlasLandmark { Vec at; std::string_view name; Color ink; };
+    std::vector<AtlasLandmark> surveyLandmarks() const;
+    std::optional<AtlasLandmark> nearestSurveyLandmark(const std::vector<AtlasLandmark>& places,
+        const survey_nav::Chart& chart,double x,double z,double radius) const;
     std::array<DetailMesh,FineDepth> detail;
     // User-originated terrain edits refresh the local visual mesh sooner;
     // procedural fortress construction keeps its cheaper 90 ms coalescer.
