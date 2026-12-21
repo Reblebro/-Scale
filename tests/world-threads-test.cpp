@@ -23,6 +23,27 @@ int main(){
         assert(dry.y>24.5 && std::hypot(wet.x-dry.x,wet.z-dry.z)<145.);
     }
     assert(coastCount>=32);
+    // These seeds put the previous head-height cabinet anchor inside timber;
+    // a stable quest location must be discoverable rather than hide in a trunk.
+    for(const auto blockedSeed:{62108437u,62108440u,62108448u,62108456u,62108463u,62108470u,62108473u,62108531u}){
+        using enum threads::Place;
+        const auto chosen=threads::layout(blockedSeed);
+        const auto reload=threads::layout(blockedSeed);
+        threads::detail::TimberAt wood(blockedSeed);
+        assert(chosen.coast);
+        for(auto station:{Ridge,Shore}){
+            const auto point=chosen.at(station);
+            assert(point==reload.at(station)&&!wood.blocks(point+Vec{0,1.05,0}));
+        }
+        assert(!wood.blocks(chosen.at(Notch)+Vec{0,.145,0}));
+    }
+    using threads::detail::firmGround;
+    const auto raisedCorners=[](double x,double z){return x==0.&&z==0.?25.:27.;};
+    assert(!firmGround({0,25,0},raisedCorners,.95));
+    const auto wetCell=[](double,double){return 21.95;};
+    const auto buriedCorner=[](double x,double z){return x==1.&&z==1.?22.10:21.95;};
+    assert(threads::detail::recorderVoxelWet(.5,.5,wetCell));
+    assert(!threads::detail::recorderVoxelWet(.5,.5,buriedCorner));
     for(std::uint64_t i=0;i<64;++i){
         using enum threads::Place;
         const auto s=threads::layout(seed+i);
@@ -149,6 +170,20 @@ int main(){
     assert(purse.spend(18));
     assert(threads::observe(concurrent,sites,contact(Camp,1.,false),purse).paid==2);
     assert(threads::observe(concurrent,sites,contact(Camp,1.,false),purse).paid==0);
+    // Keep claims across a world with no current sounding. A paid receipt
+    // is never minted a second time; earned-but-pending credit remains earned.
+    threads::Sites inland=sites;
+    inland.coast=false;
+    threads::Progress pending;
+    std::istringstream oldPending("1 -0 -0 -0 3 -0");
+    assert(threads::read(oldPending,pending)&&pending.tracking==0&&pending.tideLogFiled());
+    lifebloom::Progression pendingWallet;
+    const auto pendingDone=threads::observe(pending,inland,contact(Camp,1.,false),pendingWallet);
+    assert(pendingDone.moved==0&&pendingDone.paid==2&&pendingWallet.balance()==18);
+    assert(threads::observe(pending,inland,contact(Camp,1.,false),pendingWallet).paid==0);
+    std::ostringstream canonical;
+    threads::write(canonical,pending);
+    assert(canonical.str()=="world_threads 1 0 2 0 3 0\n");
     const double nan=std::numeric_limits<double>::quiet_NaN();
     auto invalid=sites;
     invalid.point[static_cast<std::size_t>(Ridge)].y=nan;

@@ -12,6 +12,13 @@ int main(){
     assert(survey_nav::steer({13,0,0},-3*Pi/2).turn==Ahead);
     assert(survey_nav::steer({0,-5,0},0).turn==Here);
     assert(survey_nav::steer({10,0,-10},0).degrees==45);
+    // +/- zero on the axial component must not turn an ahead/around
+    // instruction into a turn when heading wraps across the south meridian.
+    for(const double signedZero:{0.,-0.}){
+        assert(survey_nav::steer({signedZero,0,12},Pi).turn==Ahead);
+        assert(survey_nav::steer({signedZero,0,12},-Pi).turn==Ahead);
+        assert(survey_nav::steer({signedZero,0,12},signedZero).turn==Around);
+    }
     const auto near=survey_nav::Chart::around({32,0,0},1);
     assert(near.half==8&&near.centerX==0&&near.locate({32,0,0}).x>.5);
     assert(near.locate({0,0,-32}).z<.5);

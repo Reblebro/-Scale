@@ -3,6 +3,7 @@
 #include "lifebloom-progression.hpp"
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -45,6 +46,45 @@ struct Sites {
 
 inline Vec warningPost(const Sites& s){return s.at(Place::Camp)+Vec{3,0,0};}
 
+namespace detail {
+inline constexpr double CoastSurface=24., RecorderDepth=22.15;
+inline constexpr std::array<Vec,4> FootingOffsets{Vec{1,0,0},Vec{-1,0,0},Vec{0,0,1},Vec{0,0,-1}};
+template<class Height> bool recorderVoxelWet(double x,double z,const Height& height){
+    const double tileX=std::floor(x),tileZ=std::floor(z);
+    const double waterCellBottom=std::floor(RecorderDepth);
+    if(RecorderDepth>=CoastSurface)return false;
+    for(int dz=0;dz<=1;++dz)for(int dx=0;dx<=1;++dx)
+        if(height(tileX+dx,tileZ+dz)>waterCellBottom)return false;
+    return true;
+}
+template<class Height> bool firmGround(Vec p,const Height& height,double step){
+    for(const auto d:FootingOffsets)
+        if(std::abs(height(p.x+d.x,p.z+d.z)-p.y)>step)return false;
+    return true;
+}
+// Scout just the already-generated forest model, never stream chunks or
+// mutate terrain. The scan asks about a handful of best sites, often in the
+// same tile, so evaluate each tile's deterministic trees at most once.
+class TimberAt {
+    std::uint64_t seed;
+    std::map<std::pair<int,int>,std::vector<natural::ForestTree>> tiles;
+public:
+    explicit TimberAt(std::uint64_t s):seed(s){}
+    bool blocks(Vec point){
+        const auto cell=floorCell(point);
+        const auto tile=std::pair{divFloor(cell.x,32),divFloor(cell.z,32)};
+        auto [entry,first]=tiles.try_emplace(tile);
+        if(first)entry->second=natural::treesNearTile(tile.first,tile.second,seed);
+        const double y=natural::surfaceHeight(cell.x+.5,cell.z+.5,seed);
+        for(const auto& tree:entry->second)
+            if(natural::treeMatter(tree,cell.x,cell.y,cell.z)==2||
+               natural::rootMatter(tree,cell.x,cell.y,cell.z,y))return true;
+        return false;
+    }
+};
+}
+
+
 inline Sites layout(std::uint64_t seed) {
     const auto height=[&](double x,double z){return natural::surfaceHeight(x,z,seed);};
     const auto ground=[&](double x,double z){return Vec{x,height(x,z),z};};
@@ -53,11 +93,27 @@ inline Sites layout(std::uint64_t seed) {
     const auto h=natural::hash(0,0,seed,0x78f14u);
     const double side=h&1?1.:-1.;
     Sites s;
+    detail::TimberAt timber(seed);
+    const auto cabinetClear=[&](Vec p){return !timber.blocks(p+Vec{0,1.05,0});};
     s.point[2]=ground(.5,-7.);
     s.point[6]=ground(-2.5,-7.);
     s.point[0]=ground(side*(48.+(h>>2)%17)+.5,-42.5-(h>>8)%15);
     s.point[4]=ground(-side*(13.+(h>>16)%5)+.5,10.5+(h>>21)%6);
     s.point[5]=ground(s.point[4].x-side*(5.5+(h>>25)%4),s.point[4].z+3.5);
+    // A roof height can be walkable and still have a buttress covering the
+    // little brass plate. Keep the original trail unless its end is blocked,
+    // then shift it by the shortest firm, dry offset within three metres.
+    if(timber.blocks(s.point[5]+Vec{0,.145,0})){
+        const Vec preferred=s.point[5];
+        double best=10.;
+        for(int dz=-3;dz<=3;++dz)for(int dx=-3;dx<=3;++dx){
+            const double d=double(dx*dx+dz*dz);
+            if(d>=best||d>9.||d==0.)continue;
+            const auto p=ground(preferred.x+dx,preferred.z+dz);
+            if(p.y<=25.||!detail::firmGround(p,height,.25)||timber.blocks(p+Vec{0,.145,0}))continue;
+            best=d;s.point[5]=p;
+        }
+    }
     // Pick firm, dry ground for controls, including a fallback inland
     // receiver. The selection is stable across streams and save loads.
     const auto station=[&](Vec preferred){
@@ -68,10 +124,7 @@ inline Sites layout(std::uint64_t seed) {
             if(d>=best)continue;
             const auto p=ground(preferred.x+dx,preferred.z+dz);
             if(p.y<24.8)continue;
-            bool firm=true;
-            for(auto offset:{Vec{1,0,0},Vec{-1,0,0},Vec{0,0,1},Vec{0,0,-1}})
-                firm &= std::abs(height(p.x+offset.x,p.z+offset.z)-p.y)<.65;
-            if(firm){chosen=p;best=d;}
+            if(detail::firmGround(p,height,.65)&&cabinetClear(p)){chosen=p;best=d;}
         }
         return chosen;
     };
@@ -86,10 +139,10 @@ inline Sites layout(std::uint64_t seed) {
         const double d=px*px+(pz+7)*(pz+7);
         if(d>=best||d<50.*50.)continue;
         const double bed=height(px,pz);
-        if(bed<17.5||bed>21.45)continue;
+        if(bed<17.5||bed>21.45||!detail::recorderVoxelWet(px,pz,height))continue;
         if(height(px+2,pz)>22.||height(px-2,pz)>22.||
            height(px,pz+2)>22.||height(px,pz-2)>22.)continue;
-        best=d;wet={px,22.15,pz};s.wreckBed=bed;
+        best=d;wet={px,detail::RecorderDepth,pz};s.wreckBed=bed;
     }
     if(best==1e30)return s;
     double coastDist=1e30;
@@ -98,7 +151,8 @@ inline Sites layout(std::uint64_t seed) {
         if(d>=coastDist||d<20.)continue;
         const auto p=ground(wet.x+dx,wet.z+dz);
         if(p.y<24.65||p.y>27.0||std::abs(height(p.x+1,p.z)-height(p.x-1,p.z))>1.6||
-           std::abs(height(p.x,p.z+1)-height(p.x,p.z-1))>1.6)continue;
+           std::abs(height(p.x,p.z+1)-height(p.x,p.z-1))>1.6||
+           !detail::firmGround(p,height,.95)||!cabinetClear(p))continue;
         coastDist=d;s.point[1]=p;
     }
     if(coastDist<1e30){s.coast=true;s.point[3]=wet;}
@@ -143,11 +197,11 @@ inline Update observe(Progress& p,const Sites& sites,const Contact& c,lifebloom:
     Update result;
     if(!c.surface||c.flying)return result;
     for(int id=0;id<Count;++id){
-        if(id==1&&!sites.coast)continue;
+        const bool hasSite=id!=1||sites.coast;
         const auto& story=stories[id];
         auto& step=p.stage[id];
         if(step<0||step>story.count)continue;
-        if(step<story.count){
+        if(step<story.count&&hasSite){
             const auto& leg=story.legs[step];
             const bool interaction=leg.way==Way::Operate || leg.way==Way::Recover || leg.way==Way::Small;
             const bool trigger=interaction?operated==leg.place:!operated;
