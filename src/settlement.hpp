@@ -721,6 +721,39 @@ struct Territories {
             return y==7?Clay:Timber;
         return Air;
     }
+    static bool walkableOutpostCell(int districtId,int x,int z){
+        if(x<0||x>=outpostWidth||z<0||z>=outpostDepth||villageMaterial(districtId,x,0,z)==Air)return false;
+        for(int y=1;y<=3;++y)if(villageMaterial(districtId,x,y,z)!=Air)return false;
+        return true;
+    }
+    static bool walkableOutpostPatrolPoint(int districtId,double x,double z){
+        constexpr double radius=GuardScale*.24;
+        for(int cx=int(std::floor(x-radius));cx<=int(std::floor(x+radius));++cx)
+            for(int cz=int(std::floor(z-radius));cz<=int(std::floor(z+radius));++cz)
+                if(!walkableOutpostCell(districtId,cx,cz))return false;
+        return true;
+    }
+    static Vec patrolTarget(Vec requested,int village,std::uint64_t seed,Vec focus=NoFocus){
+        const auto anchor=origin(village,seed,focus);
+        const int districtId=district(village);
+        if(districtId==0)return Fortress::patrolTarget(requested,anchor);
+        const auto q=(requested-anchor)/Fortress::cell;
+        const int x=int(std::floor(q.x)),z=int(std::floor(q.z));
+        if(x<0||x>=outpostWidth||z<0||z>=outpostDepth||
+           walkableOutpostPatrolPoint(districtId,q.x,q.z))return requested;
+        double best=1e30;
+        Vec safe=requested;
+        // Only on a new authored post, in a bounded neighborhood. Exterior
+        // gate and faction-road waypoints keep their own existing logic.
+        for(int dz=-5;dz<=5;++dz)for(int dx=-5;dx<=5;++dx){
+            const double px=x+dx+.5,pz=z+dz+.5;
+            const double distance=(px-q.x)*(px-q.x)+(pz-q.z)*(pz-q.z);
+            if(distance>=best||!walkableOutpostCell(districtId,x+dx,z+dz))continue;
+            best=distance;
+            safe={anchor.x+px*Fortress::cell,requested.y,anchor.z+pz*Fortress::cell};
+        }
+        return safe;
+    }
     static Vec passage(Vec from,Vec target,int village,std::uint64_t seed,Vec focus=NoFocus){
         const Vec anchor=origin(village,seed,focus);
         if(district(village)==0){

@@ -268,6 +268,22 @@ int main(){
     }
     assert(redirected>=1); // keep wall at (25,14) cannot be a patrol goal
     assert(centered>=2); // two authored boundary goals touched adjacent masonry
+    for(int village:{1,2}){
+        const Vec center=Territories::chest(village,patrolSeed);
+        int revised=0;
+        for(const Vec shift:patrolPosts){
+            const Vec wanted=center+shift*cell;
+            const Vec safe=Territories::patrolTarget(wanted,village,patrolSeed);
+            const Vec local=Territories::local(village,safe,patrolSeed);
+            assert(Territories::walkableOutpostPatrolPoint(village,local.x,local.z));
+            assert(safe.y==wanted.y);
+            revised+=safe!=wanted;
+        }
+        assert(revised>=6); // tower/palisade and guardhouse posts were embedded
+        const Vec exterior=Territories::point(village,-3,1,-2,patrolSeed);
+        assert(Territories::patrolTarget(exterior,village,patrolSeed)==exterior);
+    }
+
     // Existing two house interiors remain accessible through real doors.
     for(const auto& house:Fortress::cityHouses){
         const Vec desired=Fortress::point(house.x+house.width/2.,1,
