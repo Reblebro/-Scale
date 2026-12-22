@@ -54,6 +54,33 @@ int main(){
     trace.push(motion,520);assert(trace.samples().empty());
     trace.push(motion,530);assert(trace.samples().size()==1);
     trace.push(motion,900);assert(trace.samples().empty());
+    // A delayed hardware packet cannot backdate the anchor. The resulting
+    // valid sample represents 10 ms of motion, not the same 20 ms twice.
+    trace.reset();
+    trace.push(motion,1000,1000000);trace.push(motion,1020,1020000);
+    trace.push(motion,1010,1010000);trace.push(motion,1030,1030000);
+    assert(trace.samples().size()==2);
+    assert(std::abs(trace.samples()[0].seconds-.020)<1e-12);
+    assert(std::abs(trace.samples()[1].seconds-.010)<1e-12);
+    // Duplicate hardware timestamps with different arrival times must not
+    // move the milliseconds fallback anchor for the next packet.
+    trace.push(motion,1039,1030000);trace.push(motion,1040);
+    assert(trace.samples().size()==3 && std::abs(trace.samples()[2].seconds-.010)<1e-12);
+    // A genuine hardware clock restart resets the batch instead of steering
+    // from pre-reset rates. The next packet uses the new clock normally.
+    trace.reset();
+    trace.push(motion,1000,1000000);trace.push(motion,1020,1020000);
+    trace.push(motion,1030,5000);assert(trace.samples().empty());
+    trace.push(motion,1040,15000);
+    assert(trace.samples().size()==1 && std::abs(trace.samples()[0].seconds-.010)<1e-12);
+    // SDL milliseconds can also arrive out of order near the wrap. Preserve
+    // earlier valid samples and don't count the late interval twice.
+    trace.reset();
+    trace.push(motion,0xfffffff0u);trace.push(motion,4);
+    trace.push(motion,0xfffffffau);trace.push(motion,14);
+    assert(trace.samples().size()==2);
+    assert(std::abs(trace.samples()[0].seconds-.020)<1e-12 &&
+           std::abs(trace.samples()[1].seconds-.010)<1e-12);
     filter.reset();
     for(int i=0;i<100;++i)filter.observe({.045f,-.055f,.01f},.01);
     d=filter.step({.045f,-.055f,.01f},.01,1.,true);

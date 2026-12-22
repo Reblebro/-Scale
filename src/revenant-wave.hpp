@@ -12,7 +12,21 @@ struct Wave {
     int number=1, kills=0;
     double wait=8.0;
     int anchorX=-1,anchorZ=-1;
-    int population() const noexcept {return 6+2*std::min(7,number-1);}
+    int population() const noexcept {return 6+2*(std::clamp(number,1,8)-1);}
+    // The wallet receipt is the committed progress boundary. A stale or
+    // interrupted encounter record cannot revive a paid wave or permanently
+    // skip the legitimate next one. A correctly sequenced active clear
+    // (including a payout pending on capacity) must remain untouched.
+    bool reconcile(int paid) noexcept {
+        if(paid<0||paid>MaxWave)return false;
+        const bool complete=paid==MaxWave;
+        const int expected=complete?MaxWave:paid+1;
+        if((!enabled&&paid==0)||
+           (enabled&&number==expected&&(!complete||!active)))return false;
+        enabled=true;active=false;number=expected;kills=0;
+        wait=complete?0.:12.;anchorX=anchorZ=-1;
+        return true;
+    }
     void enable(bool legacyInProgress) noexcept {
         if(enabled)return;
         enabled=true;active=legacyInProgress;wait=legacyInProgress?0.:8.;

@@ -13,7 +13,7 @@ enum class Impact : std::uint8_t {None, Terrain, Creature, Witness};
 enum class SurfaceKind : std::uint8_t {Stone, Soil, Wood, Metal, Crystal};
 constexpr double Flight=.085; // legacy/default duration for isolated tests
 constexpr double ImpactGlow=.085;
-constexpr double ParticleLife=.31;
+constexpr double ParticleLife=.34;
 constexpr double MarkLife=.46;
 constexpr double MarkEnd=Flight+MarkLife;
 constexpr double GlowEnd=Flight+ImpactGlow;
@@ -79,7 +79,30 @@ inline Color tint(Impact impact,SurfaceKind kind=SurfaceKind::Stone){
 }
 // Every shot has an immutable seed. Particles are evaluated analytically,
 // with no RNG state, collision queries, allocations or per-frame GPU uploads.
-inline Vec fragmentOffset(Vec normal,std::uint32_t seed,int index,double age,double scale){
+struct Scatter { double spread, rebound, drag, gravity; };
+inline Scatter scatter(Impact impact,SurfaceKind kind){
+    if(impact==Impact::Creature)return {.65,.6,3,3.2};
+    if(impact==Impact::Witness)return {1.35,1.6,5,.4};
+    switch(kind){
+        case SurfaceKind::Soil:return {1.3,.55,5,2.6};   // spreading dust
+        case SurfaceKind::Wood:return {.7,1.12,1.7,3.0}; // coherent chips
+        case SurfaceKind::Metal:return {.92,1.65,1,2.0}; // hot spray
+        case SurfaceKind::Crystal:return {1.2,1.24,2,1.7};
+        default:return {1,1,0,3.2};
+    }
+}
+inline double confirmation(Impact impact,double age,double flight){
+    if((impact!=Impact::Creature && impact!=Impact::Witness) || age<flight)return 0;
+    const double left=1-clamp01((age-flight)/.145);
+    return left*left;
+}
+inline double flash(double recoilRemaining){
+    const double age=(1-clamp01(recoilRemaining))/4.;
+    const double core=1-clamp01(age/.06);
+    return core*core;
+}
+inline Vec fragmentOffset(Vec normal,std::uint32_t seed,int index,double age,double scale,
+                          Impact impact=Impact::Terrain,SurfaceKind kind=SurfaceKind::Stone){
     const Vec n=outwardNormal(normal,{0,0,-1});
     const Vec reference=std::abs(n.y)<.9?Vec{0,1,0}:Vec{1,0,0};
     const Vec side=unit(cross(n,reference)),other=cross(n,side);
@@ -87,8 +110,50 @@ inline Vec fragmentOffset(Vec normal,std::uint32_t seed,int index,double age,dou
     const double angle=2*Pi*double(hash&65535u)/65535.0;
     const double spread=.42+.50*double((hash>>16)&255u)/255.0;
     const double rebound=.43+.60*double((hash>>24)&255u)/255.0;
-    const Vec velocity=n*rebound+(side*std::cos(angle)+other*std::sin(angle))*spread;
-    return (n*.027+velocity*age+Vec{0,-3.2*age*age,0})*scale;
+    const auto type=scatter(impact,kind);
+    const Vec velocity=n*(rebound*type.rebound)+(side*std::cos(angle)+other*std::sin(angle))*(spread*type.spread);
+    const double travel=type.drag>0?-std::expm1(-type.drag*age)/type.drag:age;
+    return (n*.027+velocity*travel+Vec{0,-type.gravity*age*age,0})*scale;
+}
+inline constexpr double WaterLife=.34,ToolLife=.30;
+inline int toolFragments(int quality){return quality>=3?7:quality>=2?4:2;}
+inline int waterDrops(int quality){return quality>=3?6:quality>=2?3:0;}
+template<class Wet> double waterEntry(Wet wet,double denseEnd=1.){
+    if(wet(0.))return -1;
+    // Read-only visual probe along the game-owned travel segment; excludes
+    // underwater origins and never invents any blocking collision.
+    denseEnd=clamp01(denseEnd);
+    double previous=0.;
+    const int samples=denseEnd<1.?24:12;
+    for(int i=1;i<=samples;++i){
+        double hi=i<=12?denseEnd*double(i)/12:
+                        std::lerp(denseEnd,1.,double(i-12)/12);
+        if(!wet(hi)){previous=hi;continue;}
+        double lo=previous;
+        for(int step=0;step<6;++step){
+            const double mid=(lo+hi)*.5;
+            if(wet(mid))hi=mid;else lo=mid;
+        }
+        return hi;
+    }
+    return -1;
+}
+inline Vec droplet(int i,double t,double scale){
+    const double a=i*2.39996322973;
+    const double lift=1.05+.14*double(i%3);
+    return Vec{std::cos(a)*t*.85,std::max(0.,lift*t-4.5*t*t),std::sin(a)*t*.85}*scale;
+}
+inline void contactMark(Geometry& out,SurfaceKind kind){
+    // Small chipped pigment lines on the actual impact plane, not a bullet-hole mesh.
+    const bool wood=kind==SurfaceKind::Wood;
+    const Color ink=wood?Color{.38f,.24f,.13f}:Color{.36f,.28f,.19f};
+    for(int i=0;i<(wood?4:6);++i){
+        const double a=wood?1.55+(i-1.5)*.17:2*Pi*i/6.;
+        const Vec d{std::cos(a),std::sin(a),0}, across{-d.y,d.x,0};
+        const Vec tip=d*(.075+.009*(i%3));
+        const Vec start=d*.018+across*(wood?.009*(i-1.5):0.);
+        out.triangle(start+across*.007,start-across*.005,tip,RifleGripTexture,ink);
+    }
 }
 inline double fragmentSize(double age,double lifetime){
     const double t=clamp01(age/lifetime);

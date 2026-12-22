@@ -246,18 +246,57 @@ int main(){
         {-6,0,9},{4,0,10},{-7,0,0},{6,0,2},
         {-1,0,11},{5,0,-3},{-3,0,10},{0,0,-3}
     }};
+    // Two chests can be in range, but only the actual aim ray is eligible.
+    const std::array<Vec,3> chests{{{1.,0,1.9},{0.,0,2.1},{0.,0,1.2}}};
+    const auto chestAt=[&](int i){return chests[i];};
+    assert(settlement::aimedChest({0,.3,0},{0,0,1},1.,4.,2,chestAt)==1);
+    assert(settlement::aimedChest({0,.3,0},{0,0,1},1.,4.,3,chestAt)==2);
+    assert(settlement::aimedChest({0,.3,0},{0,0,1},1.,4.,1,chestAt)==-1);
+    assert(settlement::aimedChest({0,.3,0},{0,0,1},1.,4.,0,chestAt)==-1);
+    assert(settlement::aimedChest({0,.3,0},{0,0,1},1.,.8,3,chestAt)==-1);
     const std::uint64_t patrolSeed=62108432;
+    for(int village=0;village<3;++village)for(int role=0;role<3;++role){
+        const Vec actual=Territories::local(village,Territories::spawn(village,role,patrolSeed),patrolSeed);
+        assert(village?Territories::walkableOutpostPatrolPoint(village,actual.x,actual.z):
+            Fortress::walkablePatrolPoint(actual.x,actual.z));
+    }
     const Vec citadelOrigin=Fortress::origin(patrolSeed);
-    int redirected=0;
+    int redirected=0,centered=0;
     for(const Vec shift:patrolPosts){
         const Vec wanted=citadelOrigin+Vec{20+shift.x,1,17+shift.z}*cell;
         const Vec safe=Fortress::patrolTarget(wanted,citadelOrigin);
         const Vec local=(safe-citadelOrigin)/cell;
         assert(Fortress::walkableCityCell(int(std::floor(local.x)),
                                           int(std::floor(local.z))));
+        assert(Fortress::walkablePatrolPoint(local.x,local.z));
+        assert(safe.y==wanted.y);
+        const Vec original=(wanted-citadelOrigin)/cell;
+        if(Fortress::walkableCityCell(int(std::floor(original.x)),int(std::floor(original.z))) &&
+           !Fortress::walkablePatrolPoint(original.x,original.z)){
+            assert(std::abs(std::fmod(local.x,1.)-.5)<1e-6);
+            assert(std::abs(std::fmod(local.z,1.)-.5)<1e-6);
+            ++centered;
+        }
         if(std::hypot(safe.x-wanted.x,safe.z-wanted.z)>.01*cell)++redirected;
     }
     assert(redirected>=1); // keep wall at (25,14) cannot be a patrol goal
+    assert(centered>=2); // two authored boundary goals touched adjacent masonry
+    for(int village:{1,2}){
+        const Vec center=Territories::chest(village,patrolSeed);
+        int revised=0;
+        for(const Vec shift:patrolPosts){
+            const Vec wanted=center+shift*cell;
+            const Vec safe=Territories::patrolTarget(wanted,village,patrolSeed);
+            const Vec local=Territories::local(village,safe,patrolSeed);
+            assert(Territories::walkableOutpostPatrolPoint(village,local.x,local.z));
+            assert(safe.y==wanted.y);
+            revised+=safe!=wanted;
+        }
+        assert(revised>=6); // tower/palisade and guardhouse posts were embedded
+        const Vec exterior=Territories::point(village,-3,1,-2,patrolSeed);
+        assert(Territories::patrolTarget(exterior,village,patrolSeed)==exterior);
+    }
+
     // Existing two house interiors remain accessible through real doors.
     for(const auto& house:Fortress::cityHouses){
         const Vec desired=Fortress::point(house.x+house.width/2.,1,

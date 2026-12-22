@@ -1,5 +1,7 @@
 #pragma once
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <istream>
 #include <ostream>
@@ -34,8 +36,17 @@ struct Wardrobe {
             if(unlocked[i]!=other.unlocked[i] || equipped[i]!=other.equipped[i])return false;
         return true;
     }
+    void normalize(){
+        for(int slot=0;slot<SlotCount;++slot){
+            unlocked[slot]=(unlocked[slot]&3u)|1u;
+            if(!owns(slot,equipped[slot]))equipped[slot]=0;
+        }
+    }
     void write(std::ostream& out) const {
-        out<<"wardrobe1 "<<unlocked[0]<<" "<<unlocked[1]<<" "<<equipped[0]<<" "<<equipped[1]<<"\n";
+        auto state=*this;
+        state.normalize();
+        out<<"wardrobe1 "<<state.unlocked[0]<<" "<<state.unlocked[1]<<" "
+           <<state.equipped[0]<<" "<<state.equipped[1]<<"\n";
     }
     bool read(std::istream& in){
         unsigned a,b;int c,d;
@@ -59,6 +70,8 @@ inline std::filesystem::path profile(const std::filesystem::path& save){
 }
 inline bool loadProfile(const std::filesystem::path& path,Wardrobe& state){
     if(path.empty())return false;
+    std::error_code error;
+    if(!std::filesystem::is_regular_file(std::filesystem::symlink_status(path,error))||error)return false;
     std::ifstream in(path);std::string key;Wardrobe next;
     if(!(in>>key) || key!="wardrobe1" || !next.read(in))return false;
     // A world commit can succeed immediately before an interrupted profile
@@ -73,6 +86,7 @@ inline bool loadProfile(const std::filesystem::path& path,Wardrobe& state){
 }
 inline bool saveProfile(const std::filesystem::path& path,Wardrobe state){
     if(path.empty())return true;
+    state.normalize();
     std::error_code error;
     const auto original=std::filesystem::symlink_status(path,error);
     if(error && error!=std::errc::no_such_file_or_directory)return false;
@@ -88,10 +102,35 @@ inline bool saveProfile(const std::filesystem::path& path,Wardrobe state){
         // must not generate another profile write or replace the file.
         if(state.same(previous))return true;
     }
-    auto pending=path;pending+=".tmp";
-    std::ofstream out(pending);if(!out)return false;
-    state.write(out);out.close();if(!out)return false;
-    error.clear();std::filesystem::rename(pending,path,error);return !error;
+    // Use a staging directory on the same volume and claim its name
+    // exclusively. Old .tmp files and another publisher's staged bytes are
+    // not ours to open, truncate, or discard.
+    static std::atomic<unsigned long long> serial{};
+    const auto tick=std::chrono::steady_clock::now().time_since_epoch().count();
+    for(int attempt=0;attempt<8;++attempt){
+        auto stage=path;
+        stage+=".stage-"+std::to_string(tick)+"-"+std::to_string(serial.fetch_add(1,std::memory_order_relaxed));
+        error.clear();
+        if(!std::filesystem::create_directory(stage,error)){
+            if(error&&error!=std::errc::file_exists)return false;
+            continue;
+        }
+        const auto pending=stage/"wardrobe";
+        std::ofstream out(pending);
+        if(out)state.write(out);
+        out.close();
+        bool saved=false;
+        if(out){
+            error.clear();
+            std::filesystem::rename(pending,path,error);
+            saved=!error;
+        }
+        std::error_code clean;
+        std::filesystem::remove(pending,clean);
+        std::filesystem::remove(stage,clean);
+        return saved;
+    }
+    return false;
 }
 // Fixed-resource exchange: whole blocks only, checked before any mutation.
 inline bool exchange(std::int64_t& source,std::int64_t& target,std::int64_t cost,std::int64_t reward,std::int64_t cap){

@@ -1,6 +1,7 @@
 #include "campaign-swim-checks.hpp"
 #include "campaign-sub-checks.hpp"
 #include "game.hpp"
+#include "menu-frame-input.hpp"
 #include "controller.hpp"
 #include "gamepad-menu-nav.hpp"
 #include "gyro-controls.hpp"
@@ -39,6 +40,8 @@
 #include <sys/wait.h>
 #include <sys/types.h>
 #endif
+// Include the save implementation after the original SDK include order.
+#include "campaign-save.hpp"
 
 namespace {
 std::filesystem::path executableDirectory(){
@@ -229,7 +232,7 @@ struct Window {
     SDL_Window* handle{};
     SDL_GLContext context{};
     bool fullscreen=false,offscreen=false;
-    explicit Window(bool windowed,bool hidden,bool capture) {
+    explicit Window(bool windowed,bool hidden,bool capture,bool campaignProfile=false) {
         std::vector<const char*> choices{nullptr};
         if(!hidden && !std::getenv("SDL_VIDEODRIVER") && std::getenv("DISPLAY") && std::getenv("WAYLAND_DISPLAY"))
             choices={"x11","wayland"};
@@ -241,7 +244,7 @@ struct Window {
                 SDL_GL_SetAttribute(17,3);SDL_GL_SetAttribute(18,3);SDL_GL_SetAttribute(21,1);
                 SDL_GL_SetAttribute(5,1);SDL_GL_SetAttribute(6,24);
                 const auto flags=platform::OpenGL|platform::Resizable|platform::HighDpi|(hidden?platform::Hidden:0);
-                handle=SDL_CreateWindow("!Scale",platform::Center,platform::Center,capture?2560:1280,capture?1440:720,flags);
+                handle=SDL_CreateWindow("!Scale",platform::Center,platform::Center,campaignProfile?1920:capture?2560:1280,campaignProfile?1080:capture?1440:720,flags);
                 if(handle)context=SDL_GL_CreateContext(handle);
                 if(context){
                     offscreen=std::string_view(SDL_GetCurrentVideoDriver())=="offscreen";
@@ -343,19 +346,6 @@ void reportLaunchError(const std::string& error,bool interactive) {
         SDL_ShowSimpleMessageBox(0x10,"!Scale launch error",message.c_str(),nullptr);
 #endif
 }
-void preserveOldSave(const std::filesystem::path& save) {
-    if(save.empty())return;
-    std::error_code error;
-    if(!std::filesystem::is_regular_file(save,error) || error)return;
-    std::ifstream input(save);
-    std::string header;
-    if(std::getline(input,header) && header=="FRONTIER 7")return;
-    auto backup=save;
-    backup+=".pre-0.6.0";
-    if(std::filesystem::exists(backup,error) || error)return;
-    if(!std::filesystem::copy_file(save,backup,std::filesystem::copy_options::none,error) && error)
-        std::cerr<<"!Scale could not back up the old save: "<<error.message()<<"\n";
-}
 std::filesystem::path defaultSave() {
 #ifdef _WIN32
     const auto* local=_wgetenv(L"LOCALAPPDATA");
@@ -446,7 +436,7 @@ int main(int argc,char* argv[]) {
         std::filesystem::path smoke;
         int renderPercent=100,benchmarkPreset=-1;bool explicitRenderScale=false;
         bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
-        bool windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
+        bool worldThreadTest=false,generatedHorrorTest=false,windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,campaignBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
         for(int i=1;i<argc;i++) {
             std::string_view arg=argv[i];
             if(arg=="--windowed")windowed=true;
@@ -461,6 +451,7 @@ int main(int argc,char* argv[]) {
             else if(arg=="--startup-test")startup=true;
             else if(arg=="--benchmark")benchmark=true;
             else if(arg=="--benchmark-goblins")benchmark=goblinBenchmark=true;
+            else if(arg=="--benchmark-campaign")benchmark=campaignBenchmark=true;
             else if(arg=="--benchmark-preset" && i+1<argc){
                 const std::string_view value=argv[++i];
                 if(value=="standard")benchmarkPreset=1;
@@ -489,6 +480,8 @@ int main(int argc,char* argv[]) {
             else if(arg=="--save" && i+1<argc){save=argv[++i];explicitSave=true;}
             else if(arg=="--smoke" && i+1<argc)smoke=argv[++i];
             else if(arg=="--preview-menu" && i+1<argc){smoke=argv[++i];menuPreview=true;}
+            else if(arg=="--verify-world-threads" && i+1<argc){smoke=argv[++i];modernPreview=worldThreadTest=true;}
+            else if(arg=="--verify-horror-generated")generatedHorrorTest=true;
             else if(arg=="--verify-horror" && i+1<argc){smoke=argv[++i];modernPreview=horrorVerify=true;}
             else if(arg=="--preview-realms" && i+1<argc){smoke=argv[++i];modernPreview=realmPreview=true;}
             else if(arg=="--preview-north" && i+1<argc){smoke=argv[++i];modernPreview=northPreview=true;}
@@ -512,6 +505,7 @@ int main(int argc,char* argv[]) {
                     "  --play-test    Exercise the tutorial, shrinking and expedition in a hidden context\n"
                     "  --benchmark    Report frame times in the surface, quarry and Elderbough\n"
                     "  --benchmark-goblins  Measure an active citadel against the 120 FPS frame budget\n"
+                    "  --benchmark-campaign  300 measured full-scene frames at each of zoom 0, 2, 5 (1920 x 1080)\n"
                     "  --benchmark-preset standard|pace120  Use an isolated preset for a benchmark\n"
                     "  --render-scale 25-200  Set 3D render resolution without scaling the HUD\n"
                     "  --renderer opengl|vulkan|d3d11|d3d12  Select API (unported APIs run OpenGL fallback)\n"
@@ -523,6 +517,7 @@ int main(int argc,char* argv[]) {
                     "  --preview-menu PREFIX  Capture menu scene animation and test world selection\n"
                     "  --preview-realms PREFIX  Render all seven hidden realms in a temporary world\n"
                     "  --preview-graphics PREFIX  Render modern trail and graphics settings test images\n"
+                    "  --verify-horror-generated  Test seeded citadel defense and natural Witness hunt\n"
                     "  --verify-horror PREFIX  Test Witness encounters, rewards and persistence in a temporary world\n"
                     "  --preview-goblin PREFIX  Render the articulated goblin in a temporary world\n"
                     "  --preview-fortress PREFIX  Render the micro fortress and its patrols\n"
@@ -532,7 +527,7 @@ int main(int argc,char* argv[]) {
             }else throw std::runtime_error("Unknown option: "+std::string(arg));
         }
         if(benchmarkPreset>=0 && !benchmark)throw std::runtime_error("--benchmark-preset requires a benchmark.");
-        const bool hidden=!smoke.empty() || playTest || scoutPlayTest || patrolTest || startup || benchmark || witnessRecoilTest;
+        const bool hidden=generatedHorrorTest || !smoke.empty() || playTest || scoutPlayTest || patrolTest || startup || benchmark || witnessRecoilTest;
         interactive=!hidden && !verify && !installation;
         if(verify){campaignSwimChecks();modelTests(data);terrainStressTests(data);worldLibraryTests();overworldFortressTests(data);return 0;}
         // Unsupported native APIs must report accurately even if an asset ZIP
@@ -564,7 +559,7 @@ int main(int argc,char* argv[]) {
         if(requestedBackend==BackendRequest::VulkanZink){
             try{
                 mesa.start();
-                auto attempt=std::make_unique<Window>(windowed,hidden,!smoke.empty() && !startup);
+                auto attempt=std::make_unique<Window>(windowed,hidden,!smoke.empty() && !startup,campaignBenchmark);
                 if(!isZinkContext())throw std::runtime_error("Mesa Zink OpenGL-to-Vulkan driver not active");
                 auto gpu=std::make_unique<Renderer>(base/"assets");
                 activeRenderer=std::move(gpu);
@@ -585,7 +580,7 @@ int main(int argc,char* argv[]) {
             std::cerr<<"!Scale: native Vulkan drawing on Windows is not ready; using OpenGL 3.3 for this launch.\n";
 #endif
         if(!activeRenderer){
-            auto attempt=std::make_unique<Window>(windowed,hidden,!smoke.empty() && !startup);
+            auto attempt=std::make_unique<Window>(windowed,hidden,!smoke.empty() && !startup,campaignBenchmark);
             auto gpu=std::make_unique<Renderer>(base/"assets");
             activeRenderer=std::move(gpu);
             activeWindow=std::move(attempt);
@@ -608,8 +603,10 @@ int main(int argc,char* argv[]) {
                 Game patrol(renderer,data,{},false,true);
                 patrol.verifyGoblinPatrol();return 0;
             }
-            Game game(renderer,data,startup&&!noSave?save:std::filesystem::path{},startup&&!noSave,modernPreview || benchmark || scoutPlayTest || witnessRecoilTest);
+            Game game(renderer,data,startup&&!noSave?save:std::filesystem::path{},startup&&!noSave,modernPreview || benchmark || scoutPlayTest || witnessRecoilTest || generatedHorrorTest);
+            if(worldThreadTest){game.verifyWorldThreads(data,smoke);return 0;}
             if(scoutPlayTest){game.verifyCampaignScout();return 0;}
+            if(generatedHorrorTest){game.verifyHorrorGenerated();return 0;}
             if(witnessRecoilTest){game.verifyWitnessRecoil();return 0;}
             if(playTest){
                 game.verifySession(data);
@@ -621,6 +618,14 @@ int main(int argc,char* argv[]) {
                 Game scout(renderer,data,{},false,true);
                 scout.verifyCampaignScout();
             }else if(horrorVerify)game.verifyHorror(smoke);
+            else if(campaignBenchmark){
+                int w=0,h=0;SDL_GL_GetDrawableSize(window.handle,&w,&h);
+                if(w!=1920||h!=1080)throw std::runtime_error("Campaign profile requires a real 1920x1080 drawable.");
+                using GetString=const unsigned char*(*)(unsigned);
+                const auto get=reinterpret_cast<GetString>(SDL_GL_GetProcAddress("glGetString"));
+                if(get){const auto* bytes=get(0x1f01);if(bytes)std::cout<<"GL_RENDERER="<<bytes<<'\n';}
+                game.benchmarkCampaign(w,h,[&]{SDL_GL_SwapWindow(window.handle);});
+            }
             else if(goblinBenchmark)game.benchmarkGoblins();
             else if(benchmark)game.benchmark();
             else if(startup){
@@ -658,9 +663,10 @@ int main(int argc,char* argv[]) {
         std::unique_ptr<Game> game;
         std::unique_ptr<WorldPicker> picker;
         std::filesystem::path activeSave;
-        const auto openWorld=[&](const std::filesystem::path& path){
-            auto owned=std::make_unique<SaveLock>(path);
-            preserveOldSave(path);
+        const auto openWorld=[&](const std::filesystem::path& path,std::unique_ptr<SaveLock> owned=nullptr){
+            if(!owned)owned=std::make_unique<SaveLock>(path);
+            if(!campaign_save::preserveLegacyBackup(path))
+                throw std::runtime_error("Could not protect the old world before migration. Original kept intact; check storage and the migration backup.");
             auto next=std::make_unique<Game>(renderer,data,path,true,selectWorld || noSave);
             if(selectWorld){
                 const auto options=WorldLibrary(save).list();
@@ -686,7 +692,8 @@ int main(int argc,char* argv[]) {
         input::SprintLatch sprint;
         gamepad::GyroMotion gyroMotion;
         int gyroContext=0;
-        double viewHeldSeconds=0;
+        double viewHeldSeconds=0,menuWheelCarry=0;
+        auto viewController=controller.connectionRevision();
         bool viewWasDown=false,viewOpenedWheel=false,viewArmed=false;
         bool running=true,captured=false,fullscreen=window.fullscreen;
         int exitCode=0;
@@ -700,7 +707,7 @@ int main(int argc,char* argv[]) {
         while(running){
             SDL_Event event{};
             int motionX=0,motionY=0;
-            bool mouseMoved=false;
+            bool mouseMoved=false,suspendedThisFrame=false;
             std::array<int,16> clicks{};
             std::size_t clickCount=0;
             bool padFireEdge=false,padAimEdge=false;
@@ -720,6 +727,8 @@ int main(int argc,char* argv[]) {
                         if(captured)window.capture(true);
                     }
                 }else if(picker)picker->key(code);
+                else if(code==input::WheelUp || code==input::WheelDown)
+                    game->wheel(code==input::WheelUp?1:-1);
                 else if(code==F8){
                     window.preferWarp=!window.preferWarp;
                     if(captured)window.capture(true);
@@ -731,12 +740,26 @@ int main(int argc,char* argv[]) {
                 }else if(code && code<input::FirstMouse)game->key(code);
             };
             controller.beginFrame();
-            while(SDL_PollEvent(&event)){
+            while(running&&SDL_PollEvent(&event)){
                 using namespace platform;
                 switch(event.type){
-                case Quit:running=false;break;
-                case ControllerAdded:case ControllerRemoved:case ControllerRemapped:
+                case Quit:
+                    if(game&&!game->save()){
+                        game->renderMessage("Could not save this world. Closed nothing; try again after checking storage.");
+                        break;
+                    }
+                    if(game)game->readOnly(); // Already committed; don't write twice on shutdown.
+                    running=false;break;
+                case ControllerAdded:case ControllerRemoved:
                     controller.reconnect();break;
+                case ControllerRemapped:
+                    if(controller.mappingChanged(event.cdevice.which)){
+                        viewHeldSeconds=0;viewWasDown=viewArmed=false;
+                        if(game&&viewOpenedWheel)game->cancelCommandWheel();
+                        viewOpenedWheel=false;
+                        menuNavigation.reset();gyroMotion.reset();gyroContext=0;
+                    }
+                    break;
                 case ControllerTouchpadDown:case ControllerTouchpadMotion:case ControllerTouchpadUp:
                     controller.touchEvent(event.ctouchpad);break;
                 case ControllerSensorUpdate:controller.sensorEvent(event.csensor);break;
@@ -744,9 +767,19 @@ int main(int argc,char* argv[]) {
                     controller.buttonEvent(event.cbutton);break;
                 case platform::Window:
                     if(event.window.event==12)focused=true;
-                    if(event.window.event==13){focused=false;controller.suspendGyro();gyroMotion.reset();gyroContext=0;}
+                    if(event.window.event==13){
+                        focused=false;suspendedThisFrame=true;controller.suspendInput();gyroMotion.reset();gyroContext=0;
+                        viewHeldSeconds=0;viewWasDown=viewOpenedWheel=viewArmed=false;
+                        menuNavigation.reset();menuWheelCarry=0.;
+                        if(game){game->cancelCommandWheel();if(game->remapping())game->key(platform::Escape);}
+                        if(captured){captured=false;window.capture(false);}
+                        motionX=motionY=0;mouseMoved=false;
+                        clickCount=0;padFireEdge=padAimEdge=false;
+                        sprint.reset();
+                    }
                     break;
                 case platform::Motion:
+                    if(!focused)break;
                     if(captured){motionX+=event.motion.xrel;motionY+=event.motion.yrel;mouseMoved=true;}
                     else if(game && game->inspectingObject()){
                         if(event.motion.state & 1)
@@ -769,6 +802,8 @@ int main(int argc,char* argv[]) {
                     }
                     break;
                 case ButtonDown:{
+                    if(!focused)break;
+                    menuWheelCarry=0.;
                     const int code=input::FirstMouse+event.button.button;
                     if(game && game->remapping())game->bindInput(code);
                     else if((picker || (game && game->navigating())) && event.button.button==1){
@@ -793,10 +828,12 @@ int main(int argc,char* argv[]) {
                     break;
                 }
                 case TextInput:
-                    if(picker)picker->text(event.text.text);
+                    if(focused&&picker)picker->text(event.text.text);
                     break;
                 case Wheel:{
+                    if(!focused)break;
                     double amount=event.wheel.preciseY?event.wheel.preciseY:event.wheel.y;
+                    if(!std::isfinite(amount))break;
                     if(event.wheel.direction==1)amount=-amount;
                     if(picker)picker->wheel(amount);
                     else if(game && game->remapping() && amount!=0){
@@ -809,7 +846,8 @@ int main(int argc,char* argv[]) {
                             amount!=0){
                         // UI scroll stays in the active menu. Do not pass it
                         // through to world-scale changes or material cycling.
-                        game->menuScroll(amount>0?1:-1);
+                        const int steps=menu_frame_input::wheelSteps(menuWheelCarry,amount);
+                        if(steps)game->menuScroll(steps);
                     }
                     else if(amount!=0){
                         const int code=amount>0?input::WheelUp:input::WheelDown;
@@ -824,6 +862,8 @@ int main(int argc,char* argv[]) {
                     break;
                 }
                 case KeyDown:{
+                    if(!focused)break;
+                    menuWheelCarry=0.;
                     const int code=event.key.keysym.scancode;
                     if(event.key.repeat){
                         if(picker && code==Backspace)picker->key(code);
@@ -841,13 +881,10 @@ int main(int argc,char* argv[]) {
                         const int action=bindings.logical(code);
                         if(action==F7 || action==F8 || action==F11)gameInput(action);
                         else game->menuInput(code,action);
-                    }else if(code==bindings.physical(Space) && SDL_GetKeyboardState(nullptr)[RAlt])
+                    }else if(code==bindings.physical(Space) && !bindings.logical(RAlt) &&
+                        SDL_GetKeyboardState(nullptr)[RAlt])
                         game->key(V);
-                    else {
-                        const int action=bindings.logical(code);
-                        if(action==input::WheelUp || action==input::WheelDown)game->wheel(action==input::WheelUp?1:-1);
-                        else gameInput(action);
-                    }
+                    else gameInput(bindings.logical(code));
                     break;
                 }
                 }
@@ -861,6 +898,12 @@ int main(int argc,char* argv[]) {
                 (!game->navigating()||wheelContext),
                 picker || (game && game->navigating() && !wheelContext));
             controller.updateTouchHold(dt);
+            if(viewController!=controller.connectionRevision()){
+                if(game&&viewOpenedWheel)game->cancelCommandWheel();
+                viewHeldSeconds=0;viewWasDown=viewOpenedWheel=viewArmed=false;
+                menuNavigation.reset();
+                viewController=controller.connectionRevision();
+            }
             // Losing focus cancels a pending bind. Otherwise returning from
             // alt-tab with a held button could silently assign that button.
             if(!focused && game && game->remapping())game->key(platform::Escape);
@@ -875,14 +918,14 @@ int main(int argc,char* argv[]) {
                 game->setTouchpadAvailable(controller.hasTouchSurface());
                 const auto& gyro=controller.gyroSample();
                 game->setGyroStatus(gyro.available,gyro.streaming);
-                game->setNorthTouchCursor(controller.touchDown(),controller.touchX(),controller.touchY());
+                game->setNorthTouchCursor(focused&&controller.touchDown(),controller.touchX(),controller.touchY());
                 // An SDL gesture can move and release entirely within one
                 // frame. Apply its FINAL direction, including the cancel zone,
                 // before executing the wheel action.
-                if(game->commandWheelOpen() &&
+                if(focused&&game->commandWheelOpen() &&
                    (controller.commandWheelHeld() || controller.commandWheelReleased()))
                     game->selectCommandWheel(controller.commandWheelDirection());
-                if(controller.commandWheelReleased() && game->commandWheelOpen()){
+                if(focused&&controller.commandWheelReleased() && game->commandWheelOpen()){
                     // Cancel takes priority over release in the same frame.
                     if(controller.pressed(Controller::Back) ||
                        controller.pressed(Controller::Start))game->cancelCommandWheel();
@@ -898,7 +941,8 @@ int main(int argc,char* argv[]) {
             // Returning from alt-tab with the button held is not a new press.
             if(game && focused && captured && !game->navigating() &&
                controller.pressed(Controller::View)){
-                viewHeldSeconds=0;viewOpenedWheel=false;viewArmed=true;
+                viewHeldSeconds=0;viewOpenedWheel=false;viewArmed=viewNow;
+                if(!viewNow)game->key(platform::Tab);
             }
             if(game && focused && captured && !game->navigating() &&
                viewNow && viewArmed && !viewOpenedWheel){
@@ -932,8 +976,10 @@ int main(int argc,char* argv[]) {
                  !game->commandWheelOpen() && !game->inspectingObject()));
             const auto menuMove=menuNavigation.step(
                 controller.axis(0),controller.axis(1),
-                controller.held(Pad::DUp),controller.held(Pad::DDown),
-                controller.held(Pad::DLeft),controller.held(Pad::DRight),
+                controller.held(Pad::DUp)||controller.pressed(Pad::DUp),
+                controller.held(Pad::DDown)||controller.pressed(Pad::DDown),
+                controller.held(Pad::DLeft)||controller.pressed(Pad::DLeft),
+                controller.held(Pad::DRight)||controller.pressed(Pad::DRight),
                 dt,menuActive);
             if(game && capturingPad){
                 // Options/Menu is always a recoverable Cancel, regardless
@@ -967,7 +1013,7 @@ int main(int argc,char* argv[]) {
                     if(controller.pressed(Pad::DUp))game->key(platform::Up);
                     if(controller.pressed(Pad::DDown))game->key(platform::Down);
                 }
-            }else if(picker || (game && game->navigating())){
+            }else if(focused&&(picker || (game && game->navigating()))){
                 // SDL gamepad slots: Xbox A/B/X/Y = PS5 Cross/Circle/Square/Triangle.
                 // Left stick and D-pad share deliberate, repeatable menu
                 // directions; they never drive menus while exploring.
@@ -978,26 +1024,35 @@ int main(int argc,char* argv[]) {
                     if(picker)picker->key(key);
                     else if(!game->remapping() || key==platform::Escape)game->key(key);
                 };
-                switch(menuMove){
-                    case gamepad::MenuDirection::Up:menuKey(platform::Up);break;
-                    case gamepad::MenuDirection::Down:menuKey(platform::Down);break;
-                    case gamepad::MenuDirection::Left:menuKey(platform::Left);break;
-                    case gamepad::MenuDirection::Right:menuKey(platform::Right);break;
-                    case gamepad::MenuDirection::None:break;
+                // One menu action per frame. If Back and Confirm are
+                // reported together, Back must not also install or buy.
+                const auto swipe=game&&game->northTerminalOpen()?Pad::Swipe::None:controller.swipe();
+                const auto action=menu_frame_input::select(
+                    controller.pressed(Pad::Back)||controller.pressed(Pad::Start),
+                    controller.pressed(Pad::Jump)||controller.touchpadClicked(),
+                    game&&controller.pressed(Pad::View),
+                    menuMove!=gamepad::MenuDirection::None,swipe!=Pad::Swipe::None);
+                using enum menu_frame_input::Action;
+                switch(action){
+                    case Cancel:menuKey(platform::Escape);break;
+                    case Confirm:menuKey(platform::Enter);break;
+                    case Cycle:menuKey(platform::Tab);break;
+                    case Direction:switch(menuMove){
+                        case gamepad::MenuDirection::Up:menuKey(platform::Up);break;
+                        case gamepad::MenuDirection::Down:menuKey(platform::Down);break;
+                        case gamepad::MenuDirection::Left:menuKey(platform::Left);break;
+                        case gamepad::MenuDirection::Right:menuKey(platform::Right);break;
+                        default:break;
+                    }break;
+                    case Gesture:switch(swipe){
+                        case Pad::Swipe::Day:menuKey(platform::Up);break;
+                        case Pad::Swipe::Night:menuKey(platform::Down);break;
+                        case Pad::Swipe::PreviousMaterial:menuKey(platform::Left);break;
+                        case Pad::Swipe::NextMaterial:menuKey(platform::Right);break;
+                        default:break;
+                    }break;
+                    case None:break;
                 }
-                if(controller.pressed(Pad::Jump))menuKey(platform::Enter);
-                if(controller.pressed(Pad::Back) || controller.pressed(Pad::Start))menuKey(platform::Escape);
-                if(game && controller.pressed(Pad::View))menuKey(platform::Tab);
-                // One-finger swipes navigate menus like the D-pad.
-                // A physical touchpad click confirms the selected item.
-                if(!(game && game->northTerminalOpen()))switch(controller.swipe()){
-                    case Pad::Swipe::Day:menuKey(platform::Up);break;
-                    case Pad::Swipe::Night:menuKey(platform::Down);break;
-                    case Pad::Swipe::PreviousMaterial:menuKey(platform::Left);break;
-                    case Pad::Swipe::NextMaterial:menuKey(platform::Right);break;
-                    default:break;
-                }
-                if(controller.touchpadClicked())menuKey(platform::Enter);
             }else if(game && focused){
                 if(controller.pressed(Pad::Start))game->key(platform::Escape);
                 else if(captured){
@@ -1024,8 +1079,7 @@ int main(int argc,char* argv[]) {
                     }
                     if(controller.scrubSteps()!=0)game->shiftSolarTime(controller.scrubSteps());
                     // Click on release; no click action after swipes. Xbox L3+R3 still toggles.
-                    const bool sticksTime=controller.held(Pad::Sprint) && controller.held(Pad::Crouch) &&
-                        (controller.pressed(Pad::Sprint) || controller.pressed(Pad::Crouch));
+                    const bool sticksTime=controller.timeTogglePressed();
                     if(controller.touchpadClicked() || sticksTime)game->key(platform::P);
                 }
             }
@@ -1034,9 +1088,9 @@ int main(int argc,char* argv[]) {
             if(game && game->consumeFullscreenMenuToggle())gameInput(platform::F11);
             if(!running || (picker && picker->finished()) || (game && game->finished()))break;
             if(picker){
-                if(const auto selected=picker->selection()){
+                if(auto selected=picker->lockedSelection()){
                     try{
-                        openWorld(*selected);
+                        openWorld(selected->save,std::move(selected->lock));
                         picker.reset();
                     }catch(const std::exception& problem){picker->error(problem.what());}
                     motionX=motionY=0;
@@ -1052,7 +1106,7 @@ int main(int argc,char* argv[]) {
             }
             const bool next=game && focused && game->wantsCapture();
             if(next!=captured){captured=next;window.capture(captured);motionX=motionY=0;mouseMoved=false;
-                clickCount=0;padFireEdge=padAimEdge=false;}
+                menuWheelCarry=0.;clickCount=0;padFireEdge=padAimEdge=false;}
             const auto* keys=SDL_GetKeyboardState(nullptr);
             const auto mouseButtons=SDL_GetMouseState(nullptr,nullptr);
             const auto held=[&](int action){return bindings.down(action,keys,mouseButtons);};
@@ -1060,13 +1114,14 @@ int main(int argc,char* argv[]) {
                 window.look(*game,motionX,motionY,mouseMoved);
             }
             if(game){
-                game->frameDuration(elapsed);
+                if(focused&&!suspendedThisFrame)game->frameDuration(elapsed);
                 Motion controls;
                 if(captured){
                     using namespace platform;
                     controls.ahead=int(held(W))-held(S);controls.across=int(held(D))-held(A);
-                    controls.rise=int(held(Space)&&!keys[RAlt])-held(Q);
-                    controls.crouch=held(Shift);controls.jump=held(Space)&&!keys[RAlt];
+                    const bool flightChord=keys[RAlt]&&!bindings.logical(RAlt);
+                    controls.rise=int(held(Space)&&!flightChord)-held(Q);
+                    controls.crouch=held(Shift);controls.jump=held(Space)&&!flightChord;
                     // Menu confirmation, reconnection and focus restoration
                     // must not leak held gamepad actions into gameplay.
                     // Movement sticks remain analog; gameplay buttons wait
@@ -1076,10 +1131,13 @@ int main(int argc,char* argv[]) {
                     controls.ahead=std::clamp(controls.ahead-controller.axis(1),-1.0,1.0);
                     controls.across=std::clamp(controls.across+controller.axis(0),-1.0,1.0);
                     controls.crouch|=controller.gameplayHeld(Pad::Crouch);
-                    controls.brisk=sprint.update(held(Control) || controller.gameplayHeld(Pad::Sprint),
+                    controls.brisk=sprint.update(held(Control) || controller.gameplayHeld(Pad::Sprint) ||
+                        controller.gameplayTapped(Pad::Sprint),
                         std::hypot(controls.ahead,controls.across),true,dt);
-                    controls.jump|=controller.gameplayHeld(Pad::Jump);
-                    if(controller.gameplayHeld(Pad::Jump))controls.rise=1;
+                    const bool padJump=controller.gameplayHeld(Pad::Jump) ||
+                        controller.gameplayTapped(Pad::Jump);
+                    controls.jump|=padJump;
+                    if(padJump)controls.rise=1;
                     const double x=controller.axis(2),y=controller.axis(3);
                     if(x!=0 || y!=0)game->look(x*dt*740,y*dt*650,true);
                 }
@@ -1111,7 +1169,9 @@ int main(int argc,char* argv[]) {
                     for(std::size_t i=0;i<clickCount;i++)game->button(clicks[i],held(platform::Shift));
                 }
                 if(!captured)sprint.reset();
-                game->update(dt,controls,elapsed);
+                // Losing desktop focus suspends the campaign, not just its input.
+                // Wall time keeps advancing, so refocusing causes no catch-up jump.
+                if(focused&&!suspendedThisFrame)game->update(dt,controls,elapsed);
             }else {
                 sprint.reset();gyroMotion.reset();gyroContext=0;
                 picker->update(dt);

@@ -51,10 +51,15 @@ if [ "$CHECK" -eq 1 ] && command -v python3 >/dev/null 2>&1; then
         if [ "$MAY_ACTIVATE" -eq 1 ]; then
             SCALE_UPDATER_LAUNCH_GUARD=1 python3 "$CHECKER" --root "$ROOT" --activate-pending >/dev/null 2>&1 || true
         fi
-        if [ "$FORCE" -eq 1 ]; then
-            nohup python3 "$CHECKER" --root "$ROOT" --force 9>&- </dev/null >/dev/null 2>&1 &
-        else
-            nohup python3 "$CHECKER" --root "$ROOT" 9>&- </dev/null >/dev/null 2>&1 &
+        # A freshly activated version must be able to roll back after an
+        # immediate startup failure. Don't compete for its update lock with
+        # our own background fetch until that first launch has been resolved.
+        if ! cmp -s "$ROOT/.scale-updates/current.txt" "$ROOT/.scale-updates/startup-check.txt"; then
+            if [ "$FORCE" -eq 1 ]; then
+                nohup python3 "$CHECKER" --root "$ROOT" --force 9>&- </dev/null >/dev/null 2>&1 &
+            else
+                nohup python3 "$CHECKER" --root "$ROOT" 9>&- </dev/null >/dev/null 2>&1 &
+            fi
         fi
     fi
 fi

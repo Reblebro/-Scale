@@ -51,7 +51,8 @@ void Wildlife::survey(const micro::Area& area){
     for(int z=1;z<Depth-1;z++)for(int x=1;x<Width-1;x++){
         for(int h=2;h<=11;h++){
             const Cell floor{x,h-1,z};
-            if(area.at(floor) && !furniture(area.at(floor)) &&
+            const auto support=area.at(floor);
+            if(support!=Air && support!=Water && !furniture(support) &&
                 (area.at({x,h,z})==Air || area.at({x,h,z})==OpenDoor) && !area.at({x,h+1,z})){
                 ground[index(x,z)]=h;
                 break;
@@ -88,6 +89,8 @@ void Wildlife::prepare(const micro::Area& area){
     if(initialized)return;
     initialized=true;
     const bool waves=wave.enabled && wave.active && wave.anchorX>=0;
+    bool shouldHaveLiving=false;
+    if(waves)for(int i=0;i<wave.population();++i)shouldHaveLiving|=!defeated[i];
     route(waves?Cell{wave.anchorX,0,wave.anchorZ}:floorCell(micro::Arrival+Vec{0,0,5}));
     std::vector<Cell> candidates;
     for(int z=12;z<Depth-5;z++)for(int x=3;x<Width-3;x++){
@@ -116,16 +119,22 @@ void Wildlife::prepare(const micro::Area& area){
     if(wave.enabled && wave.active){
         for(int i=0;i<Hostiles;i++){
             if(defeated[i] || !restoredWaveMobs[i])continue;
-            const auto& saved=*restoredWaveMobs[i];
+            auto saved=*restoredWaveMobs[i];
             const auto cell=floorCell(saved.feet);
             if(!micro::within(cell) || area.overlaps(saved.feet,.62))continue;
+            const double down=area.sweep(saved.feet,.62,1,-1.95);
+            // A valid x/z and a clear hull are not enough: if the floor
+            // was removed while the encounter was saved, resume on real
+            // footing or use the normal fallback spawn below.
+            if(down<=-1.949)continue;
+            saved.feet.y+=std::min(0.,down+.006);
+            if(area.overlaps(saved.feet,.62))continue;
             enemies[i]=saved;resumed.set(i);
             candidates.erase(std::remove_if(candidates.begin(),candidates.end(),[&](Cell p){
                 return std::hypot(p.x+.5-saved.feet.x,p.z+.5-saved.feet.z)<.8;
             }),candidates.end());
         }
     }
-    restoredWaveMobs={};
     for(int i=0;i<Hostiles;i++){
         if(waves && i>=wave.population()){defeated.set(i);continue;}
         if(resumed[i])continue;
@@ -143,10 +152,19 @@ void Wildlife::prepare(const micro::Area& area){
             if(down<=-1.949)continue;
             position.y+=down+.006;
             if(area.overlaps(position,.62))continue;
+            if(wave.enabled&&wave.active&&restoredWaveMobs[i])enemies[i]=*restoredWaveMobs[i];
+            else enemies[i].yaw=Pi;
             enemies[i].feet=position;placed=true;break;
         }
         if(!placed){defeated.set(i);continue;}
-        enemies[i].yaw=Pi;
+    }
+    restoredWaveMobs={};
+    if(shouldHaveLiving&&defeated.all()){
+        // Terrain can invalidate every live slot during loading. Do not
+        // turn a partial clear into a payable receipt. Retry this same
+        // wave after the player reaches a workable area.
+        wave.active=false;wave.kills=0;wave.wait=2.;
+        wave.anchorX=wave.anchorZ=-1;
     }
     for(std::size_t i=0;i<elves.size();i++){
         const int x=20+int(i%2)*8,z=13+int(i/2)*10;
@@ -155,11 +173,41 @@ void Wildlife::prepare(const micro::Area& area){
         elves[i].yaw=i%2?-1.3:1.3;
     }
 }
-void Wildlife::beginWave(const micro::Area& area,Cell anchor){
-    if(!valid(anchor.x,anchor.z))return;
+bool Wildlife::reconcileWave(int paid){
+    if(!wave.reconcile(paid))return false;
+    defeated.set();
+    restoredWaveMobs={};
+    enemies={};
+    initialized=false;
+    return true;
+}
+bool Wildlife::beginWave(const micro::Area& area,Cell anchor){
+    if(!wave.enabled||wave.active)return false;
+    if(area.revision!=revision)survey(area);
+    const auto floorNear=[&](int x,int z){
+        if(!valid(x,z))return false;
+        const int h=ground[index(x,z)];
+        return h>=0&&std::abs(double(h)-anchor.y)<=2.;
+    };
+    if(!floorNear(anchor.x,anchor.z)){
+        // Respawn delay reaches zero while players are at a wall or on a
+        // modified column. Find a nearby walkable anchor at their elevation
+        // rather than continuously asking an invalid row to spawn enemies.
+        constexpr int Radius=3;
+        int best=Radius*Radius+1;
+        Cell nearby=anchor;
+        for(int dz=-Radius;dz<=Radius;++dz)for(int dx=-Radius;dx<=Radius;++dx){
+            const int score=dx*dx+dz*dz;
+            if(score>=best||!floorNear(anchor.x+dx,anchor.z+dz))continue;
+            nearby.x=anchor.x+dx;nearby.z=anchor.z+dz;best=score;
+        }
+        if(best>Radius*Radius){wave.wait=2.;return false;}
+        anchor=nearby;
+    }
     wave.begin(anchor.x,anchor.z);
     defeated.reset();enemies={};restoredWaveMobs={};initialized=false;
     prepare(area);
+    return wave.active;
 }
 int Wildlife::advance(const micro::Area& area,Vec player,double size,double dt,std::optional<Vec> predator){
     prepare(area);

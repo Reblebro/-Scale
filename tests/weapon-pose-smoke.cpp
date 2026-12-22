@@ -51,5 +51,24 @@ int main(){
             }
         }
     }
+    const auto at = [](int hz, int frames, bool aiming, double start){
+        double aim=start, remaining=1.;
+        for(int i=0;i<frames;++i){
+            aim=advanceAim(aim,aiming,1./hz);
+            remaining=std::max(0.,remaining-4./hz);
+        }
+        return std::pair{easeAim(aim),visualKick(remaining)};
+    };
+    for(bool target:{false,true})for(int tick:{1,2,3,4,5,8}){
+        const auto a=at(30,tick,target,target?0.:1.);
+        for(int factor:{2,4}){
+            const auto b=at(30*factor,tick*factor,target,target?0.:1.);
+            check(std::abs(a.first-b.first)<1e-12 && std::abs(a.second-b.second)<1e-12,
+                  "visual transition must agree at 30/60/120 Hz");
+        }
+    }
+    check(advanceAim(0,true,.04)>0 && advanceAim(0,true,.04)<1,"no ADS snap");
+    check(advanceAim(1,false,.105)==0,"aim exit reaches hip");
+    check(visualKick(1)==1 && visualKick(0)==0,"kick follows seconds and recovers");
     std::cout<<"PASS: "<<cases<<" projected samples; idle worst angular error degrees "<<worstOld*180/Pi<<" -> "<<worstNew*180/Pi<<"; minimum near clearance/body "<<minClearance<<"\n";
 }

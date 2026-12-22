@@ -63,9 +63,36 @@ int main(int argc,char** argv){
         assert(bytes(unreadable)==original);
         assert(!std::filesystem::exists(unreadable.string()+".tmp"));
     }
+    const auto formerStage=root/"preserved.wardrobe";
+    auto stale=formerStage;stale+=".tmp";
+    {std::ofstream abandoned(stale);abandoned<<"previous snapshot\n";}
+    assert(saveProfile(formerStage,w));
+    assert(bytes(stale)=="previous snapshot\n");
+    Wardrobe loadedProfile;assert(loadProfile(formerStage,loadedProfile)&&loadedProfile.same(w));
+
+    const auto damaged=root/"normalized.wardrobe";
+    auto impossible=w;
+    impossible.unlocked[Sleeve]=~0u;impossible.unlocked[Gloves]=0;
+    impossible.equipped[Sleeve]=42;impossible.equipped[Gloves]=1;
+    assert(saveProfile(damaged,impossible));
+    Wardrobe normalized;
+    assert(loadProfile(damaged,normalized)&&normalized.mesh()==0&&normalized.owns(Sleeve,1)&&
+           normalized.owns(Gloves,0)&&!normalized.owns(Gloves,1));
+
+    for(const auto& entry:std::filesystem::directory_iterator(root))
+        assert(entry.path().filename().string().find(".stage-")==std::string::npos);
+
     const auto nonregular=root/"directory.wardrobe";
     std::filesystem::create_directory(nonregular);
     assert(!saveProfile(nonregular,w) && std::filesystem::is_directory(nonregular));
+    assert(!loadProfile(nonregular,loadedProfile)&&loadedProfile.same(w));
+    const auto linked=root/"linked.wardrobe";
+    std::error_code linkError;
+    std::filesystem::create_symlink(formerStage,linked,linkError);
+    if(!linkError){
+        assert(!loadProfile(linked,loadedProfile)&&loadedProfile.same(w));
+        assert(!saveProfile(linked,w)&&std::filesystem::is_symlink(linked));
+    }
     constexpr std::int64_t cap=999999;
     std::int64_t timber=20000,copper=0;
     for(int i=0;i<1000;i++)assert(exchange(timber,copper,20,1,cap));

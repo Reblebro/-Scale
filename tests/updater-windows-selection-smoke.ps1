@@ -112,6 +112,20 @@ try {
     $script:LatestFixture=Fake-Release 'v0.8.24' Windows $false
     Assert-Status 'up-to-date'
     if ($script:Requests.Count -ne 1) { throw 'Unnecessary full catalog request' }
+    # A preview mistakenly advertised by the stable endpoint is neither
+    # downloadable nor an unfinished check. Reflect that result and throttle
+    # consecutive menu visits without relying on a network error backoff.
+    $script:Requests=@()
+    $script:LatestFixture=$newerPreview
+    Remove-Item -LiteralPath (Join-Path $State 'last-check.txt') -Force -ErrorAction SilentlyContinue
+    Assert-Status 'no-stable-release'
+    if (([IO.File]::ReadAllText((Join-Path $State 'status.txt'))).Trim() -cne 'no-stable-release') {
+        throw 'A rejected stable endpoint still displays checking'
+    }
+    $Force=$false
+    Assert-Status 'check-cached'
+    $Force=$true
+    if ($script:Requests.Count -ne 1) { throw 'A rejected stable endpoint triggered an immediate repeat request' }
     Write-Host 'PASS: final-asset quarantine, invalid digest/URL fallback, stable isolation, eligible preview, bounded metadata checks'
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

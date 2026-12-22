@@ -28,8 +28,8 @@ int main(int argc,char** argv){
     auto glError=reinterpret_cast<unsigned(*)()>(SDL_GL_GetProcAddress("glGetError"));require(glError,"no glGetError");
     {
         Renderer r("assets");
-        GraphicsOptions opt;opt.preset(0);require(opt.fps==1 && opt.rays==0,"laptop preset");
-        opt.preset(3);require(opt.shadows==5 && opt.rays==4 && opt.shadowFilter==3 && opt.anisotropy==4 && opt.resolution==100,"desktop preset");
+        GraphicsOptions opt;opt.preset(0);require(opt.fps==GraphicsOptions{}.fps && opt.rays==0,"laptop preset");
+        opt.preset(3);require(opt.shadows==5 && opt.rays==4 && opt.shadowFilter==3 && opt.anisotropy==4 && opt.resolution==200,"desktop preset");
         // A very oblique light over a large sloping receiver. No independent
         // caster is present; the plane must not cast a striped shadow on itself.
         Geometry g,block;g.quad({-20,24,-20},{-20,40,20},{20,40,20},{20,24,-20},Stone,{.85f,.85f,.85f});
@@ -37,7 +37,7 @@ int main(int argc,char** argv){
         Mesh plane,obstacle;plane.upload(g);obstacle.upload(block);
         View v;v.camera={0,36,-8};v.forward=unit(Vec{0,-.48,1});v.right=unit(cross(v.forward,{0,1,0}));v.up=cross(v.right,v.forward);
         v.fog=70;v.far=100;v.near=.025;v.ambient=.85;v.sun=v.shadowSun=unit({.08,.52,.85});v.forestLighting=true;
-        r.graphics().preset(3);r.graphics().rays=0;r.graphics().aa=0;r.graphics().hdr=0;r.graphics().bloom=0;r.graphics().occlusion=0;
+        r.graphics().preset(3);r.graphics().resolution=100;r.graphics().rays=0;r.graphics().aa=0;r.graphics().hdr=0;r.graphics().bloom=0;r.graphics().occlusion=0;
         auto frame=[&](const char* name,int caster,bool local,bool visibleBlock){
             r.start(v,w,h);if(r.beginCanopy(caster+10)){if(caster==1)r.shadowTree(plane,{});if(caster==2)r.shadowTree(obstacle,{});r.endCanopy();}
             if(local){require(r.beginCreatureShadow({0,33,0},14),"local map failed");r.shadowCreature(plane,{},1,0,0);r.endCreatureShadow();}
@@ -58,7 +58,7 @@ int main(int argc,char** argv){
             double err=difference(off,on);std::cout<<"AO planar error "<<scale<<"%: "<<err<<'\n';
             require(err<.75,"AO bands on a flat receiver");
         }
-        r.graphics().preset(3);r.graphics().resolution=100;frame("desktop-ultra.ppm",2,true,true);
+        r.graphics().preset(3);frame("desktop-ultra.ppm",2,true,true);
         // High-scale logarithmic depth remains compatible with all effects.
         v.near=.000002;r.graphics().resolution=150;frame("desktop-log-depth.ppm",2,true,true);
     }

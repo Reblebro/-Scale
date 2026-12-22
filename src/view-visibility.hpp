@@ -1,6 +1,7 @@
 #pragma once
 #include "math.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -53,20 +54,44 @@ inline CutRelation cutRelation(Sphere sphere,Vec lo,Vec hi,double inset){
     return inside?CutRelation::Inside:CutRelation::Intersecting;
 }
 
+// The four side planes and their magnitudes are invariant across all
+// objects drawn from this camera. Store the unnormalized equations so
+// edge decisions use the same floating-point operations as the prior test.
+struct Frustum {
+    Vec eye{},forward{};
+    std::array<Vec,4> planes{};
+    std::array<double,4> magnitudes{};
+    double nearPlane{},farPlane{},playerScale{};
+    bool valid{};
+};
+inline Frustum prepare(Vec eye,Vec forward,Vec right,Vec up,double fov,
+                       double aspect,double zNear,double zFar,double playerScale=1) {
+    Frustum c;
+    if(fov<=0||aspect<=0||zFar<=zNear||!std::isfinite(fov)||!std::isfinite(aspect))return c;
+    c.eye=eye;c.forward=forward;c.nearPlane=zNear;c.farPlane=zFar;c.playerScale=playerScale;
+    const Vec horizontal=forward*(aspect/fov),vertical=forward/fov;
+    c.planes={horizontal+right,horizontal-right,vertical+up,vertical-up};
+    for(std::size_t i=0;i<c.planes.size();++i)c.magnitudes[i]=length(c.planes[i]);
+    c.valid=true;
+    return c;
+}
+inline bool visible(Sphere sphere,const Frustum& c) {
+    if(!sphere.valid||!c.valid)return true;
+    const Vec d=sphere.center-c.eye;
+    if(!std::isfinite(d.x)||!std::isfinite(d.y)||!std::isfinite(d.z))return true;
+    const auto distance=length(d);
+    // Draw any geometry near the camera, including first-person tools.
+    if(distance<=sphere.radius+2.5*std::max(0.001,c.playerScale))return true;
+    // A small angular margin prevents edge popping in rapid camera turns.
+    const double r=sphere.radius+std::max(0.02*distance,0.05*std::max(1.0,c.playerScale));
+    const double depth=dot(d,c.forward);
+    if(depth+r<c.nearPlane||depth-r>c.farPlane)return false;
+    for(std::size_t i=0;i<c.planes.size();++i)
+        if(dot(d,c.planes[i])+r*c.magnitudes[i]<0)return false;
+    return true;
+}
 inline bool visible(Sphere sphere,Vec eye,Vec forward,Vec right,Vec up,
                     double fov,double aspect,double zNear,double zFar,double playerScale=1) {
-    if(!sphere.valid||fov<=0||aspect<=0||zFar<=zNear||!std::isfinite(fov)||!std::isfinite(aspect))return true;
-    const Vec d=sphere.center-eye;
-    if(!std::isfinite(d.x)||!std::isfinite(d.y)||!std::isfinite(d.z))return true;
-    // Draw any geometry near the camera, including first-person tools.
-    if(length(d)<=sphere.radius+2.5*std::max(0.001,playerScale))return true;
-    // A small angular margin prevents edge popping in rapid camera turns.
-    const double r=sphere.radius+std::max(0.02*length(d),0.05*std::max(1.0,playerScale));
-    const double depth=dot(d,forward);
-    if(depth+r<zNear||depth-r>zFar)return false;
-    for(const Vec plane:{forward*(aspect/fov)+right,forward*(aspect/fov)-right,
-                         forward/fov+up,forward/fov-up})
-        if(dot(d,plane)+r*length(plane)<0)return false;
-    return true;
+    return visible(sphere,prepare(eye,forward,right,up,fov,aspect,zNear,zFar,playerScale));
 }
 }

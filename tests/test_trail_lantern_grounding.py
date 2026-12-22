@@ -30,9 +30,14 @@ class TrailLanternGroundingTests(unittest.TestCase):
 
     def test_post_and_light_share_the_original_seeded_anchor(self):
         self.assertIn('for(Vec p:cachedTrail(chunk))',self.game)
-        self.assertIn('natural::trailFoundationBottom(world,p)-origin.y',self.game)
-        self.assertIn('lanternart::post(posts,flames,p,2.20,trailHand(p));',self.game)
-        self.assertIn('p=lanternart::hangingCenter(p,2.20,trailHand(p));',self.game)
+        self.assertIn('const double footing=natural::trailFoundationBottom(world,p);',self.game)
+        self.assertIn('trailFixture(trailPosts,trailSuspended,trailFlames,trailGlass,p-origin.v(),footing-origin.y);',self.game)
+        self.assertIn('mesh.postContacts.push_back({{p.x,footing<p.y-.075?footing:p.y,p.z},.53f});',self.game)
+        self.assertIn('lanternart::post(posts,flames,p,2.20,trailHand(p),&glass,&hanging);',self.game)
+        self.assertIn('p=lanternart::trailLightSource(p,2.20,trailHand(p));',self.game)
+        self.assertIn('return hangingCenter(foot,height,orientation)+Vec{0,WickLightHeight*TrailCageSize,0};',self.art)
+        self.assertIn('renderer.translucent(true);',self.game)
+        self.assertIn('renderer.translucent(false);',self.game)
 
     def test_edit_invalidates_chunk_not_every_frame(self):
         self.assertIn('changedTiles[{tile.x,0,tile.z}]=revision_;',self.world)

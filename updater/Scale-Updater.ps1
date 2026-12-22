@@ -78,6 +78,9 @@ function Update-Channel {
         if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { continue }
         try {
             $metadata=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+            # Match Linux: an explicit setting in the root is authoritative.
+            # Only a legacy root without a channel inherits the active copy.
+            if ($metadata.schema -eq 1 -and $metadata.channel -ceq 'stable') { return 'stable' }
             if ($metadata.schema -eq 1 -and $metadata.channel -ceq 'preview') { return 'preview' }
         } catch { }
     }
@@ -294,21 +297,29 @@ function Extract-Checked([string]$zipPath, [string]$target) {
     }
     return [pscustomobject]@{ schema=1; world='bundled' }
 }
-function Inherit-World([string]$old, [string]$new) {
-    $source = Join-Path $old 'world'
-    $target = Join-Path $new 'world'
-    if ((Test-Path -LiteralPath $target) -or -not (Test-Path -LiteralPath $source -PathType Container)) {
-        throw 'Cannot inherit world data'
-    }
-    [IO.Directory]::CreateDirectory($target) | Out-Null
+function Get-ReusableWorldRows([string]$old) {
+    $source = Get-Item -LiteralPath (Join-Path $old 'world') -Force -ErrorAction SilentlyContinue
+    if (-not $source -or -not $source.PSIsContainer -or
+        ($source.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    $rows = @()
     for ($i=-64; $i -lt 64; $i++) {
-        $oldFile = Join-Path $source "row-$i.bin"
-        $newFile = Join-Path $target "row-$i.bin"
-        if (-not (Test-Path -LiteralPath $oldFile -PathType Leaf) -or (Get-Item -LiteralPath $oldFile).Length -ne 8388608) {
-            throw "Missing previous terrain row $i"
-        }
-        try { New-Item -ItemType HardLink -Path $newFile -Target $oldFile -ErrorAction Stop | Out-Null }
-        catch { Copy-Item -LiteralPath $oldFile -Destination $newFile }
+        $row = Get-Item -LiteralPath (Join-Path $source.FullName "row-$i.bin") -Force -ErrorAction SilentlyContinue
+        if (-not $row -or $row.PSIsContainer -or $row.Length -ne 8388608 -or
+            ($row.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+        $rows += $row
+    }
+    return $rows
+}
+function Inherit-World([string]$old, [string]$new) {
+    $target = Join-Path $new 'world'
+    if (Test-Path -LiteralPath $target) { throw 'Inherited update must not include world data' }
+    $rows = @(Get-ReusableWorldRows $old)
+    if ($rows.Count -ne 128) { throw 'Cannot inherit incomplete local terrain data' }
+    [IO.Directory]::CreateDirectory($target) | Out-Null
+    foreach ($row in $rows) {
+        $newFile = Join-Path $target $row.Name
+        try { New-Item -ItemType HardLink -Path $newFile -Target $row.FullName -ErrorAction Stop | Out-Null }
+        catch { Copy-Item -LiteralPath $row.FullName -Destination $newFile }
     }
 }
 function Snapshot-Saves([string]$tag) {
@@ -410,13 +421,17 @@ function Validate-Game([string]$folder) {
 # Choose only genuine Windows release assets with SHA-256 provenance.
 # The GitHub "latest" release is shared by Linux and Windows.
 function Find-WindowsCompatibleRelease($catalog, [bool]$allowPreview) {
+    Find-WindowsReleaseAsset $catalog $allowPreview $false
+}
+function Find-WindowsReleaseAsset($catalog, [bool]$allowPreview, [bool]$fullOnly) {
     $best=$null
     foreach ($entry in @($catalog)) {
         if (-not $entry -or $entry.draft -or ($entry.prerelease -and -not $allowPreview)) { continue }
         try { $ver=Parse-Version ([string]$entry.tag_name) } catch { continue }
         $tag='v'+$ver.ToString(3)
-        $names=@("Scale-$tag-Windows-x64-update.zip","Scale-$tag-Windows-x64.zip",
-                 "!Scale-$tag-Windows-x64-update.zip","!Scale-$tag-Windows-x64.zip")
+        $names=@("Scale-$tag-Windows-x64-update.zip","!Scale-$tag-Windows-x64-update.zip",
+                 "Scale-$tag-Windows-x64.zip","!Scale-$tag-Windows-x64.zip")
+        if ($fullOnly) { $names=@($names | Where-Object { $_ -cnotlike '*-update.zip' }) }
         foreach ($wanted in $names) {
             $matching=@($entry.assets | Where-Object {
                 $_.name -ceq $wanted -and $_.state -eq 'uploaded' -and
@@ -474,7 +489,7 @@ function Check-Update {
     try {
         # Remove abandoned staging files left by terminated updater processes.
         Get-ChildItem -LiteralPath $State -Force -ErrorAction SilentlyContinue |
-            Where-Object { (($_.Name -match '^(stage-[0-9a-f]+|download-[0-9a-f]+\.zip)$' -and $_.LastWriteTimeUtc -lt (Get-Date).ToUniversalTime().AddHours(-1)) -or ($_.Name -match '^download-v[0-9]+\.[0-9]+\.[0-9]+\.part$' -and $_.LastWriteTimeUtc -lt (Get-Date).ToUniversalTime().AddDays(-30))) } |
+            Where-Object { (($_.Name -match '^(stage-[0-9a-f]+|download-[0-9a-f]+\.zip)$' -and $_.LastWriteTimeUtc -lt (Get-Date).ToUniversalTime().AddHours(-1)) -or ($_.Name -match '^download-v[0-9]+\.[0-9]+\.[0-9]+(\.full)?\.part$' -and $_.LastWriteTimeUtc -lt (Get-Date).ToUniversalTime().AddDays(-30))) } |
             ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -Recurse -ErrorAction SilentlyContinue }
         $last = Join-Path $State 'last-check.txt'
         if (-not $Force -and (Test-Path -LiteralPath $last)) {
@@ -509,7 +524,9 @@ function Check-Update {
         # bypass the blocked-release check, and a broken newest preview
         # must not conceal an older, valid Windows package.
         if ($channel -ne 'preview' -and ($release.draft -or $release.prerelease)) {
+            [IO.File]::WriteAllText($last,[string]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()))
             Clear-Retry-State
+            Set-UpdateStatus 'no-stable-release'
             return 'no-stable-release'
         }
         $compatible=Find-WindowsCompatibleRelease $release ($channel -eq 'preview')
@@ -562,6 +579,24 @@ function Check-Update {
         $blocked = Join-Path $State 'blocked.txt'
         if ((Test-Path -LiteralPath $blocked -PathType Leaf) -and
             ([IO.File]::ReadAllText($blocked)).Trim() -ceq $tag) { Set-UpdateStatus 'blocked-release'; return 'blocked-release' }
+        $target = Join-Path $Versions $tag
+        $useFullFallback = $false
+        if ([string]$asset.name -clike '*-update.zip') {
+            $full = Find-WindowsReleaseAsset $release ($channel -eq 'preview') $true
+            if ($full) {
+                $origin = Join-Path $target '.scale-asset-origin.json'
+                if (Test-Path -LiteralPath $origin -PathType Leaf) {
+                    $cached = Get-Content -LiteralPath $origin -Raw | ConvertFrom-Json
+                    $useFullFallback = ([string]$cached.asset -ceq [string]$full.Asset.name)
+                } elseif (-not (Test-Path -LiteralPath $target)) {
+                    $useFullFallback = (@(Get-ReusableWorldRows $current.Directory).Count -ne 128)
+                }
+                if ($useFullFallback) {
+                    $asset = $full.Asset
+                    Log-Update "Using the full $tag package for this installation"
+                }
+            }
+        }
         $link = [uri]$asset.browser_download_url
         if ($link.Scheme -ne 'https' -or $link.Host -ne 'github.com' -or
             $link.AbsolutePath -cne ("/Reblebro/-Scale/releases/download/$tag/" + [string]$asset.name) -or
@@ -572,10 +607,9 @@ function Check-Update {
             throw 'Release asset needs a valid size and SHA-256 digest'
         }
         [IO.Directory]::CreateDirectory($Versions) | Out-Null
-        $target = Join-Path $Versions $tag
         if (-not (Test-Path -LiteralPath $target)) {
             $stage = Join-Path $State ("stage-" + [guid]::NewGuid().ToString('N'))
-            $package = Join-Path $State ("download-$tag.part")
+            $package = Join-Path $State $(if ($useFullFallback) {"download-$tag.full.part"} else {"download-$tag.part"})
             [IO.Directory]::CreateDirectory($stage) | Out-Null
             $downloadComplete = $false
             try {
@@ -587,6 +621,7 @@ function Check-Update {
                 $downloadComplete = $true
                 $manifest = Extract-Checked $package $stage
                 if ([string]$manifest.version -cne $tag) { throw "Release archive version does not match $tag" }
+                if ($useFullFallback -and $manifest.world -ne 'bundled') { throw 'Full fallback must include terrain' }
                 if ($manifest.world -eq 'inherit') {
                     if ($manifest.world_format -ne 'terrain-rows-v1') { throw 'Unknown world data format' }
                     Inherit-World $current.Directory $stage
@@ -692,6 +727,18 @@ function Promote-Pending {
                 Remove-Item -LiteralPath $pending -Force
                 return 'already-current'
             }
+            # Rollback may have left a staged marker behind. Offline
+            # promotion must honor the same quarantine as online staging.
+            $blocked = Join-Path $State 'blocked.txt'
+            if (Test-Path -LiteralPath $blocked -PathType Leaf) {
+                try { $blockedTag = ([IO.File]::ReadAllText($blocked)).Trim() }
+                catch { Set-UpdateStatus 'invalid-recovery-state'; return 'invalid-recovery-state' }
+                if ($blockedTag -ceq $tag) {
+                    Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue
+                    Set-UpdateStatus 'blocked-release'
+                    return 'blocked-release'
+                }
+            }
             $folder = Join-Path $Versions $tag
             $manifest = Join-Path $folder 'scale-update.json'
             if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { throw 'Missing staged release manifest' }
@@ -782,6 +829,18 @@ function Recover-From-FailedStartup([string]$gameDirectory,[switch]$Explicit) {
         Log-Update "Startup failure; rolled back $badTag to $oldTag. No automatic restart."
     } catch { try { Log-Update "Could not roll back failed startup: $($_.Exception.Message)" } catch { } }
     finally { $lockStream.Dispose() }
+}
+
+function Test-UnconfirmedStartup([string]$gameDirectory) {
+    if ($gameDirectory -eq $Root) { return $false }
+    $tag=Split-Path -Leaf $gameDirectory
+    if ($tag -cnotmatch '^v\d+\.\d+\.\d+$') { return $false }
+    $receipt=Join-Path $State 'startup-check.txt'
+    try {
+        if (-not (Test-Path -LiteralPath $receipt -PathType Leaf) -or
+            ([IO.FileInfo]::new($receipt)).Length -gt 64) { return $false }
+        return ([IO.File]::ReadAllText($receipt)).Trim() -ceq $tag
+    } catch { return $false }
 }
 
 function Confirm-HealthyStartup([string]$gameDirectory) {
@@ -909,7 +968,9 @@ if ($Launch) {
     $selected = Current-Game
     $game = Game-Exe $selected.Directory
     if (-not (Test-Path -LiteralPath $game -PathType Leaf)) { throw 'No runnable game found' }
-    if (-not $SkipUpdate -and -not $env:SCALE_DISABLE_UPDATE_CHECKS -and $launchAttempt -eq 0) {
+    # First-launch confirmation/rollback must not contend with our own fetch.
+    if (-not $SkipUpdate -and -not $env:SCALE_DISABLE_UPDATE_CHECKS -and $launchAttempt -eq 0 -and
+        -not (Test-UnconfirmedStartup $selected.Directory)) {
         try {
             # File paths on Windows cannot contain literal double quotes.
             $workerArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',

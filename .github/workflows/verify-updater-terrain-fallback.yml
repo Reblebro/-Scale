@@ -1,0 +1,32 @@
+name: Verify installed terrain update selection
+on:
+  pull_request:
+    branches: [release/leviathan-desktop-preview]
+    paths:
+      - 'updater/**'
+      - 'tests/test_updater*.py'
+      - 'tests/updater-windows-terrain-smoke.ps1'
+      - '.github/workflows/verify-updater-terrain-fallback.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p 'test_updater*.py' -q
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: |
+          .\tests\updater-windows-selection-smoke.ps1
+          .\tests\updater-windows-terrain-smoke.ps1

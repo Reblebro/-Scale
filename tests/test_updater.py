@@ -82,6 +82,112 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(self.attempt(release,asset,force=False),'check-cached')
         self.assertEqual(self.attempt(release,asset),'up-to-date')
 
+    def fixture_with_full(self, *, format="bundled"):
+        release, _ = make_asset(self.zip)
+        compact = release["assets"][0]
+        full_bytes = io.BytesIO()
+        with zipfile.ZipFile(self.zip) as original, zipfile.ZipFile(full_bytes, "w") as bundled:
+            for name in original.namelist():
+                if name != "scale-update.json":
+                    bundled.writestr(name, original.read(name))
+            bundled.writestr("scale-update.json", json.dumps(
+                {"schema": 1, "version": "v0.7.1", "world": format, "world_format": "terrain-rows-v1"}))
+            if format == "bundled":
+                # This unit test stands in for the separate native 128-row validator.
+                bundled.writestr("world/row-0.bin", b"replacement terrain")
+        full_name = "Scale-v0.7.1-Linux-x64.zip"
+        expected = full_bytes.getvalue()
+        full = dict(compact, name=full_name, size=len(expected),
+                    browser_download_url=f"https://github.com/Reblebro/-Scale/releases/download/v0.7.1/{full_name}",
+                    digest="sha256:" + hashlib.sha256(expected).hexdigest())
+        release["assets"].append(full)
+        blobs = {compact["name"]: self.zip.read_bytes(), full["name"]: expected}
+        return release, compact, full, blobs
+
+    def test_missing_rows_download_only_verified_full_sibling_and_keep_saves(self):
+        release, compact, full, blobs = self.fixture_with_full()
+        missing = self.root / "world/row-0.bin"
+        missing.unlink()
+        state = self.root / ".scale-updates"
+        state.mkdir()
+        old_partial = state / "download-v0.7.1.part"
+        old_partial.write_bytes(b"compact prefix")
+        profile = self.root / "profile"
+        save = profile / "scale-frontier/worlds/camp-1/world.save"
+        save.parent.mkdir(parents=True)
+        save.write_bytes(b"existing player progress")
+        fetches = []
+
+        def fetch(asset, destination):
+            fetches.append(asset["name"])
+            self.assertEqual(destination.name, "download-v0.7.1.full.part")
+            u.download(asset, destination, urlopen=lambda *a, **kw: io.BytesIO(blobs[asset["name"]]))
+
+        def check(folder, platform):
+            self.assertEqual((folder / "world/row-0.bin").read_bytes(), b"replacement terrain")
+
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(profile)}):
+            self.assertEqual(u.update(self.root, "linux", get=lambda: release, fetch=fetch,
+                                      validator=check, force=True), "staged v0.7.1")
+            self.assertEqual(fetches, [full["name"]])
+            self.assertFalse(missing.exists())
+            self.assertEqual(old_partial.read_bytes(), b"compact prefix")
+            self.assertEqual(save.read_bytes(), b"existing player progress")
+            self.assertFalse((state / "current.txt").exists())
+            cached = state / "versions/v0.7.1/.scale-asset-origin.json"
+            self.assertEqual(json.loads(cached.read_bytes())["asset"], full["name"])
+            # Player repairs their old copy before restarting; still reuse the exact verified full cache.
+            with missing.open("wb") as row:
+                row.truncate(8_388_608)
+            self.assertEqual(u.update(self.root, "linux", get=lambda: release, fetch=fetch,
+                                      validator=check, force=True), "staged v0.7.1")
+            self.assertEqual(fetches, [full["name"]])
+            self.assertEqual(u.activate_pending(self.root, "linux", validator=check), "activated v0.7.1")
+            self.assertEqual(save.read_bytes(), b"existing player progress")
+            backup = profile / "scale-frontier-update-backups/v0.7.1/worlds/camp-1/world.save"
+            self.assertEqual(backup.read_bytes(), save.read_bytes())
+
+    def test_complete_terrain_still_downloads_only_compact_sibling(self):
+        release, compact, _, blobs = self.fixture_with_full()
+        fetched = []
+
+        def fetch(asset, destination):
+            fetched.append(asset["name"])
+            u.download(asset, destination, urlopen=lambda *a, **kw: io.BytesIO(blobs[asset["name"]]))
+
+        self.assertEqual(u.update(self.root, "linux", get=lambda: release, fetch=fetch,
+                                  validator=lambda *args: None, force=True), "staged v0.7.1")
+        self.assertEqual(fetched, [compact["name"]])
+
+    def test_bad_fallback_digest_or_missing_world_does_not_stage(self):
+        for kind in ("bad digest", "inherit-only full"):
+            with self.subTest(kind=kind):
+                release, _, full, blobs = self.fixture_with_full(
+                    format="inherit" if kind == "inherit-only full" else "bundled")
+                (self.root / "world/row-0.bin").unlink(missing_ok=True)
+                if kind == "bad digest":
+                    full["digest"] = "sha256:" + "1" * 64
+                downloads = []
+                def fetch(asset, destination):
+                    downloads.append(asset["name"])
+                    u.download(asset, destination, urlopen=lambda *a, **kw: io.BytesIO(blobs[asset["name"]]))
+                self.assertEqual(u.update(self.root, "linux", get=lambda: release, fetch=fetch,
+                                          validator=lambda *args: None, force=True), "update-failed")
+                self.assertEqual(downloads, [full["name"]])
+                self.assertFalse((self.root / ".scale-updates/pending.txt").exists())
+
+    def test_invalid_full_sibling_is_never_downloaded(self):
+        release, compact, full, blobs = self.fixture_with_full()
+        full["browser_download_url"] = "https://example.invalid/" + full["name"]
+        (self.root / "world/row-0.bin").unlink()
+        fetches = []
+        def fetch(asset, destination):
+            fetches.append(asset["name"])
+            u.download(asset, destination, urlopen=lambda *a, **kw: io.BytesIO(blobs[asset["name"]]))
+        self.assertEqual(u.update(self.root, "linux", get=lambda: release, fetch=fetch,
+                                  validator=lambda *args: None, force=True), "update-failed")
+        self.assertEqual(fetches, [compact["name"]])
+
     def test_corrupt_download_preserves_version(self):
         release,asset=make_asset(self.zip,corrupt=True)
         self.assertEqual(self.attempt(release,asset),'update-failed')

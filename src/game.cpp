@@ -1,7 +1,10 @@
 #include "scale-version.hpp"
 #include "game.hpp"
+#include "campaign-save.hpp"
+#include "terrain-view-budget.hpp"
 #include "homestead.hpp"
 #include "graphics-dashboard.hpp"
+#include "height-hud.hpp"
 #include "menu-hit-test.hpp"
 #include "god-identity.hpp"
 #include "platform.hpp"
@@ -9,10 +12,16 @@
 #include "arboreal-mesh.hpp"
 #include "edited-mesh.hpp"
 #include "atmosphere.hpp"
+#include "ocean-optics.hpp"
+#include "shore-waterline.hpp"
+#include "shore-surface-taper.hpp"
 #include "trail-world.hpp"
 #include "ground-detail.hpp"
+#include "shore-story.hpp"
 #include "scenic-lighting.hpp"
 #include "lantern-art.hpp"
+#include <charconv>
+#include <cstdlib>
 #include <fstream>
 #include <chrono>
 #include <iomanip>
@@ -20,6 +29,7 @@
 #include <numeric>
 #include <sstream>
 #include <set>
+#include <unordered_set>
 #include <stdexcept>
 #include <utility>
 #include <limits>
@@ -33,9 +43,9 @@ int trailHand(Vec p){
     const int gridZ=int(std::floor(p.z));
     return ((gridX^gridZ)&1)?-1:1;
 }
-void trailFixture(Geometry& posts,Geometry& flames,Vec p,double foundationBottom){
+void trailFixture(Geometry& posts,Geometry& hanging,Geometry& flames,Geometry& glass,Vec p,double foundationBottom){
     lanternart::groundedFooting(posts,p,foundationBottom);
-    lanternart::post(posts,flames,p,2.20,trailHand(p));
+    lanternart::post(posts,flames,p,2.20,trailHand(p),&glass,&hanging);
 }
 
 
@@ -264,10 +274,24 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
         innerZoom=innerGoal=std::clamp(std::round(innerZoom),0.0,6.0);
         precision=surfaceTier();
     }
+    if(modernWorld && world.seed){
+        worldThreadSites=threads::layout(*world.seed);
+        keeperTrail=keeper_trail::layout(worldThreadSites,*world.seed);
+        if(worldThreadSites.coast){
+            gardenSites=lantern_gardens::layout(worldThreadSites.at(threads::Place::Sounding),*world.seed);
+            tidePoolSites=tide_pool_marks::layout(worldThreadSites.at(threads::Place::Shore),*world.seed);
+        }
+        surveyReady=true;
+    }
     world.stream(floorCell(feet),2);
     recoverPosition();
     makeRig();
     makeExpeditionModels();
+    {
+        Geometry frame,wick,pane;
+        lanternart::suspension(frame,wick,{0,-lanternart::HangingLength,0},&pane);
+        trailHanging.upload(frame);trailWick.upload(wick);trailPane.upload(pane);
+    }
     if(modernWorld){
         renderer.setNorthTexture();
         makeGoblinModels();
@@ -404,8 +428,9 @@ void Game::checkRestoredScout(){
     const auto lo=parent(floorCell(bounds.lo),32),hi=parent(floorCell(bounds.hi),32);
     for(int z=lo.z;z<=hi.z;++z)for(int x=lo.x;x<=hi.x;++x)
         if(!world.tileReady(x,z))return;
-    if(!world.waterAt(p) || !scoutClear(bounds)){
-        scoutSub.reset();scoutSub.searchCooldown=1.5;
+    if(!campaign_sub::navigable(p,
+        [&](Vec point){return world.waterAt(point);},[&](Box box){return scoutClear(box);})){
+        scoutSub.reset();scoutSub.searchCooldown=1.5;scoutReturnTracked=false;
         message("Saved scout berth is blocked. Swim into open water to find the scout again.");
         return;
     }
@@ -416,9 +441,20 @@ Vec Game::scoutSaveFeet() const{
     auto parking=scoutSub;
     parking.velocity={};
     const auto exit=campaign_sub::exitPoint(parking,[&](Vec p){
-        return world.waterAt(p+Vec{0,.87,0}) && !world.overlaps(p,1.,PlayerHeight);
+        return world.waterAt(p+Vec{0,.87,0}) && !overlapsField(p,1.,PlayerHeight);
     },[&](Vec a,Vec b){return scoutPath(a,b);});
     return exit.value_or(scoutSub.boardingFeet);
+}
+bool Game::canBoardScout() const{
+    if(level>=0||flying||!modernWorld||zoom!=0||!swimming.active)return false;
+    return campaign_sub::canBoard(scoutSub,feet,[&](Vec a,Vec b){return scoutPath(a,b);})&&
+        campaign_sub::navigable(*scoutSub.position,
+            [&](Vec p){return world.waterAt(p);},[&](Box b){return scoutClear(b);});
+}
+void Game::toggleScoutReturn(){
+    if(!surveyReady||!scoutSub.position||scoutSub.piloting)return;
+    scoutReturnTracked=!scoutReturnTracked;
+    if(scoutReturnTracked)map=false;
 }
 bool Game::scoutInteract(){
     if(level>=0 || flying || !modernWorld || !scoutSub.position)return false;
@@ -438,10 +474,7 @@ bool Game::scoutInteract(){
         message("Hatch open. You are back in the water.");
         return true;
     }
-    const auto wet=[&](Vec p){return world.waterAt(p);};
-    const auto clear=[&](Box b){return scoutClear(b);};
-    if(zoom!=0 || !swimming.active || !campaign_sub::canBoard(scoutSub,feet,path) ||
-       !campaign_sub::navigable(*scoutSub.position,wet,clear))return false;
+    if(!canBoardScout())return false;
     scoutSub.boardingFeet=feet;scoutSub.piloting=true;scoutSub.velocity={};
     swimming.reset();smoothInput={};footstepGait.reset();vertical.reset();
     crouched=false;feet=*scoutSub.position;grounded=false;
@@ -473,10 +506,11 @@ void Game::buildScoutMeshes(){
 void Game::movement(double dt,const Motion& controls) {
     scoutSub.searchCooldown=std::max(0.,scoutSub.searchCooldown-dt);
     checkRestoredScout();
+    const auto flow=[&](Vec p){return modernWorld&&world.seed?campaign_water::current(p,*world.seed):Vec{};};
     if(scoutSub.piloting){
         campaign_sub::advance(scoutSub,dt,controls.ahead,controls.across,
             controls.rise-(controls.crouch?1.:0.),yaw,
-            [&](Vec p){return world.waterAt(p);},[&](Box b){return scoutClear(b);});
+            [&](Vec p){return world.waterAt(p);},[&](Box b){return scoutClear(b);},flow,fieldKits.boost(fieldkit::Kit::Scout));
         feet=*scoutSub.position;
         return;
     }
@@ -489,8 +523,12 @@ void Game::movement(double dt,const Motion& controls) {
     const double request=std::lerp(zoom,goalZoom,1-std::exp(-11*dt));
     const double nextZoom=modernWorld?goalZoom:std::abs(request-goalZoom)<0.001?goalZoom:request;
     const auto fits=[&](double value){return !overlapsField(feet,mobility::tierSize(value));};
+    const double beforeRustleZoom=zoom;
     if(modernWorld)zoom=mobility::fitTier(int(zoom),int(goalZoom),fits);
     else zoom=fitZoom(zoom,nextZoom,fits);
+    // Keep time-based recovery independent of rendering cadence.
+    rustleMotion=std::clamp(std::max({rustleMotion*std::exp(-6.*dt),
+        length(smoothInput)*.84,std::abs(zoom-beforeRustleZoom)}),0.,1.);
     if(nextZoom<zoom-1e-5 && statusTime<=0)message("Move clear of the material to grow");
     precision=surfaceTier();
     const double scale=body();
@@ -502,10 +540,11 @@ void Game::movement(double dt,const Motion& controls) {
     };
     if(!flying && campaign_swim::advance(swimming,feet,scale,hullHeight(),dt,wish,
         controls.rise-(controls.crouch?1.:0.),controls.brisk,stepHeight,
-        [&](Vec p){return world.waterAt(p);},sweep)){
+        [&](Vec p){return world.waterAt(p);},sweep,flow,keelSurvey.swimPower(fieldKits.boost(fieldkit::Kit::Fin),scale))){
         grounded=false;previousJump=controls.jump;vertical.reset();
         smoothInput={};footstepGait.reset();
-        if(modernWorld && zoom==0 && !scoutSub.position && scoutSub.searchCooldown<=0){
+        // The exit step still owns displacement, but the player is no longer swimming.
+        if(swimming.active && modernWorld && zoom==0 && !scoutSub.position && scoutSub.searchCooldown<=0){
             scoutSub.searchCooldown=1.5;
             if(campaign_sub::moor(scoutSub,feet,yaw,[&](Vec p){return world.waterAt(p);},
                 [&](Box b){return scoutClear(b);},[&](Vec a,Vec b){return scoutPath(a,b);}))
@@ -516,7 +555,8 @@ void Game::movement(double dt,const Motion& controls) {
     if(flying)wish.y=controls.rise;
     moveInput(dt,wish);
     const auto speed=modernWorld?mobility::scaledSpeed:mobility::speed;
-    const Vec move=smoothInput*(dt*speed(scale,false,flying,controls.crouch,controls.brisk));
+    const double kitSpeed=fieldkit::trailMultiplier(fieldKits,scale,grounded,flying,controls.crouch,controls.brisk);
+    const Vec move=smoothInput*(dt*speed(scale,false,flying,controls.crouch,controls.brisk)*kitSpeed);
     mobility::advance(feet,scale,move,dt,stepHeight,modernWorld?scale:std::max(scale,0.0018),flying,controls.jump,
         previousJump,grounded,vertical,sweep);
     const double actual=std::hypot(feet.x-beforeStep.x,feet.z-beforeStep.z);
@@ -645,6 +685,7 @@ bool Game::shovel(int id,bool deposit){
         layer(family,level).shovel(point,tier,material,deposit,budget,player,normal);
     if(moved){
         if(level<0)notePlayerTerrainEdit(point);
+        if(!deposit)noteToolChips(point,normal,id);
         bag[material]+=deposit?-moved:moved;
         const bool broke=!deposit && level<0 && requiresPick(id) && !bag[IronPick] && bag[Pick] && --pickUses<=0;
         if(broke)bag[Pick]=0;
@@ -675,6 +716,8 @@ void Game::collect(bool exact) {
         const int item=furniture(hit.id)?furnitureBase(hit.id):harvestMaterial(hit.id);
         if(!homestead::canReceive(bag[item])){message("Inventory full");return;}
         if(area.setDetail(local,selected,Air,bag[IronPick]>0)){
+            noteToolChips(camera()+viewDirection(yaw,pitch)*hit.distance,
+                length(hit.surfaceNormal)>.5?hit.surfaceNormal:hit.normal.v(),hit.id);
             bag[item]+=FullBlock;
             message(std::string("+1 ")+materialName(item));
             focus();
@@ -741,6 +784,8 @@ void Game::collect(bool exact) {
     if(!homestead::canReceive(bag[harvestMaterial(id)])){message("Inventory full");return;}
     const auto removed=-world.apply({level,cell,Air});
     if(removed>0){
+        noteToolChips(camera()+viewDirection(yaw,pitch)*target->distance,
+            length(target->surfaceNormal)>.5?target->surfaceNormal:target->normal.v(),id);
         notePlayerTerrainEdit(camera()+viewDirection(yaw,pitch)*target->distance);
         const int item=harvestMaterial(id);
         const bool broken=requiresPick(id) && !bag[IronPick] && bag[Pick] && --pickUses<=0;
@@ -1229,7 +1274,7 @@ void Game::shiftSolarTime(int halfHours){
 void Game::key(int key) {
     using namespace platform;
     if(commandWheelOpenFlag){
-        if(key==Escape || key==T){commandWheelOpenFlag=false;return;}
+        if(key==platform::Escape || key==T){commandWheelOpenFlag=false;return;}
         if(key==Enter || key==Space){executeCommandWheel();return;}
         if(key==Left)selectCommandWheel(3);
         else if(key==Right)selectCommandWheel(0);
@@ -1238,7 +1283,7 @@ void Game::key(int key) {
         return;
     }
     if(objectInspection){
-        if(key==Escape || key==K || key==Enter){objectInspection=false;return;}
+        if(key==platform::Escape || key==K || key==Enter){objectInspection=false;return;}
         if(key==Left)rotateInspection(-.14,0);
         if(key==Right)rotateInspection(.14,0);
         if(key==Up)rotateInspection(0,.14);
@@ -1246,19 +1291,19 @@ void Game::key(int key) {
         return;
     }
     if(northTerminal){
-        if(key==Escape || key==E)northTerminal=false;
+        if(key==platform::Escape || key==E)northTerminal=false;
         else if(key==Up)northShopRow=std::max(0,northShopRow-1);
         else if(key==Down)northShopRow=std::min(9,northShopRow+1);
         else if(key==Enter)purchaseNorth();
         return;
     }
     if(gamepadBindingCapture){
-        if(key==Escape)gamepadBindingCapture=false;
+        if(key==platform::Escape)gamepadBindingCapture=false;
         return;
     }
     if(bindingCapture){bindInput(key);return;}
     if(settingsPage){
-        if(key==Escape){settingsPage=settingsPage==1?0:1;return;}
+        if(key==platform::Escape){settingsPage=settingsPage==1?0:1;return;}
         if(settingsPage==1){
             if(key==T)settingsPage=2;
             if(key==G)settingsPage=3;
@@ -1326,7 +1371,21 @@ void Game::key(int key) {
         }
         return;
     }
-    if(key==Escape) {
+    if(map&&surveyReady&&surveyPage==SurveyPage::Map&&(key==platform::Plus||key==platform::Minus)){
+        setSurveyScale(survey_nav::scaleStep(surveyMapScale,key==platform::Plus?1:-1));
+        return;
+    }
+    if(map&&waypointPicking){
+        if(key==platform::Escape){waypointPicking=false;return;}
+        if(key==platform::M){waypointPicking=false;map=false;return;}
+        if(key==platform::Left)waypointX=std::max(0.,waypointX-.025);
+        if(key==platform::Right)waypointX=std::min(1.,waypointX+.025);
+        if(key==platform::Up)waypointZ=std::max(0.,waypointZ-.025);
+        if(key==platform::Down)waypointZ=std::min(1.,waypointZ+.025);
+        if(key==platform::Enter||key==platform::Space)commitSurveyWaypoint(waypointX,waypointZ);
+        return;
+    }
+    if(key==platform::Escape) {
         if(machineConsole){machineConsole.reset();}
         else if(inventory){inventory=false;}
         else if(crafting||materials||electrical||map){crafting=materials=electrical=map=false;}
@@ -1357,7 +1416,7 @@ void Game::key(int key) {
             }
             return;
         }
-        if(key==R){scoutSub.leave();swimming.reset();level=family=-1;feet={0.5,29,-7.1};yaw=Pi;pitch=-0.16;vertical.reset();zoom=goalZoom=0;precision=0;paused=false;world.stream(floorCell(feet),2);}
+        if(key==R)returnToCamp();
         return;
     }
     if(inventory){
@@ -1419,11 +1478,46 @@ void Game::key(int key) {
         if(key==M)generator.field=generator.field==0.08?0.32:generator.field==0.32?0:0.08;
         return;
     }
-    if(map){if(key==M)map=false;return;}
+    if(map){
+        if(key==M){map=false;return;}
+        if(surveyReady && (key==Left || key==Right || key==Tab)){
+            using enum field_ui::Direction;
+            setSurveyPage(field_ui::adjacent(surveyPage,key==Tab?Cycle:key==Right?Next:Previous));
+        }else if(surveyPage==SurveyPage::Workshop){
+            if(key==Up || key==Down){
+                fieldKitRow=std::clamp(fieldKitRow+(key==Up?-1:1),0,fieldkit::Count-1);
+                fieldKitNotice.clear();
+            }
+            if(key==Enter || key==Space)buyFieldKit();
+        }else if(surveyPage==SurveyPage::Map){
+            if(!surveyReady)return;
+            if(key==Up||key==Down){
+                const auto enabled=[&](int choice){return choice==1||choice==3||
+                    (choice==0&&scoutSub.position&&!scoutSub.piloting)||
+                    (choice==2&&personalWaypoint.point);};
+                for(int i=0;i<4;++i){
+                    surveyMapAction=(surveyMapAction+(key==Down?1:3))%4;
+                    if(enabled(surveyMapAction))break;
+                }
+            }
+            if(key==Enter||key==Space)chooseSurveyAction(surveyMapAction);
+        }else if(surveyPage==SurveyPage::Journal){
+            if(key==Up)journalRow=std::max(0,journalRow-1);
+            if(key==Down)journalRow=std::min(threads::Count-1,journalRow+1);
+            if(key==Enter || key==Space)toggleJournalTrack();
+        }else if(surveyPage==SurveyPage::Dispatch){
+            if(key==Up||key==Down){
+                dispatchRow=std::clamp(dispatchRow+(key==Up?-1:1),0,keeper_dispatch::Count-1);
+                dispatchNotice.clear();
+            }
+            if(key==Enter||key==Space)activateDispatch();
+        }
+        return;
+    }
     if(scoutSub.piloting){
         if(key==E)scoutInteract();
         else if(key==F)flashlight=!flashlight;
-        else if(key==M)map=true;
+        else if(key==M)openSurvey();
         return;
     }
     if(key==T){openCommandWheel();return;}
@@ -1454,7 +1548,7 @@ void Game::key(int key) {
     if(key==C)openWorkshop(Workshop::Workbench);
     if(key==X){
         if(!ownsWeapon()){message("Craft a weapon at the Prism Press");return;}
-        if(armed){armed=false;sightOn=false;aiming=false;message("Weapon holstered");return;}
+        if(armed){armed=false;sightOn=false;aiming=false;sightBlend=0;message("Weapon holstered");return;}
         weapon=PulseRifle;armed=true;sightOn=true;message("Pulse Rifle equipped");return;
     }
     if(key==Z){
@@ -1469,7 +1563,7 @@ void Game::key(int key) {
     }
     if(key==B && level>=0){ascend();return;}
     if(key==E){
-        if(scoutInteract())return;
+        if(recoverKeelPlate() || recoverEchoRecorder() || scoutInteract() || useSignalStation() || useTideDesk() || readSmallRoad() || useRefuge() || observeGarden() || observeTidePoolMark() || readKeeperSign())return;
         const int oldFamily=family,oldLevel=level;
         const Vec point=deviceTarget?deviceTarget->v()+Vec{.5,.5,.5}:camera();
         if(interact(true)){if(oldFamily==family && oldLevel==level)noticeWitness(point);return;}
@@ -1504,7 +1598,7 @@ void Game::key(int key) {
         else if(deviceTarget)toggleSwitch();
         else if(atGenerator())electrical=true;
     }
-    if(key==M && level<0)map=true;
+    if(key==M && level<0)openSurvey();
     if(key==P)setDaytime(night);
 }
 bool Game::interact(bool directKey){
@@ -1630,6 +1724,9 @@ void Game::frameDuration(double elapsed){
 }
 
 void Game::update(double dt,const Motion& controls,double elapsed) {
+    const Vec cueStart=feet;
+    const int cueLevel=level;
+    const bool cuePilot=scoutSub.piloting;
     if(!paused)rollCooldown=std::max(0.0,rollCooldown-dt);
     if(!paused && rifleReloadRemaining>0){
         rifleReloadRemaining=std::max(0.0,rifleReloadRemaining-dt);
@@ -1649,8 +1746,8 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
             for(int i=0;i<steps;i++)movement(dt/steps,controls);
         }
         if(level<0) {
-            const Cell here=parent(floorCell(feet),32);
-            static_cast<void>(visited.emplace(here,true));
+            const Cell here=survey_atlas::key(parent(floorCell(feet),32));
+            if(survey_atlas::chartable(here))static_cast<void>(visited.emplace(here,true));
             // At microscopic scales only the immediate macro context is needed.
             // Streaming a 7x7 forest tile grid adds work without visible benefit.
             world.streamInteractive(floorCell(feet),precision>=6?1:3,
@@ -1662,10 +1759,12 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
             }
         }else if(level>=0)focus();
         aiming=!scoutSub.piloting && armed && controls.aim && !controls.crouch && wantsCapture();
+        if(!armed || scoutSub.piloting)sightBlend=0;
         if(autoFireEnabled && armed && controls.fire && !scoutSub.piloting && wantsCapture() &&
            fireCooldown<=0 && rifleLoaded>0 && rifleReloadRemaining<=0 &&
            bag[PulseRounds]>=FullBlock)fire();
         updateExpedition(dt);
+        if(wantsCapture()){updateWorldThreads(dt);advanceCoastalFish(dt);}
         updateMicroDistrict();
         updateGoblin(dt);
         updateNorth(dt);
@@ -1696,9 +1795,39 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
             }
         }
     }
+    // Observe actual movement after all displacement owners have completed.
+    // The listener medium also applies in the submerged scout cabin; bubbles
+    // and swim-stroke audio only follow a moving, input-driven swimmer.
+    const bool submerged=modernWorld&&level<0&&!flying&&wantsCapture()&&
+        (swimming.active||scoutSub.piloting)&&world.waterAt(camera());
+    double stroke=0.;
+    if(submerged&&swimming.active&&!scoutSub.piloting&&!cuePilot&&cueLevel==level){
+        const auto aim=aimFrame(yaw,pitch);
+        const double rise=controls.rise-(controls.crouch?1.:0.);
+        const double effort=std::clamp(std::hypot(controls.ahead,controls.across)+std::abs(rise)*.68,0.,1.);
+        const Vec direction=unit(Vec{std::sin(yaw),0.,-std::cos(yaw)}*controls.ahead+
+            aim.right*controls.across+Vec{0.,rise,0.});
+        // A current that moves the swimmer sideways while they push into a
+        // wall does not stand in for progress in the active stroke direction.
+        const Vec progress=direction*std::max(0.,dot(feet-cueStart,direction));
+        stroke=waterCues.advance(dt,true,camera(),aim.right,aim.forward,progress,body(),effort,
+            [&](Vec p){return world.waterAt(p);},
+            [&](Vec p){return world.seed?campaign_water::current(p,*world.seed):Vec{};});
+    }else waterCues.clear();
+    if(submerged&&std::isfinite(dt)&&dt>0.)
+        marineSnowClock=std::fmod(marineSnowClock+std::min(dt,.05),32.);
+    const double hullDrive=submerged&&scoutSub.piloting?
+        std::clamp(length(scoutSub.velocity)/5.,0.,1.):0.;
+    campaignWaterAudio(submerged,body(),stroke,hullDrive);
     updateHorrorAudio(dt);
     updateLesson();
-    if((fileTimer+=dt)>7){fileTimer=0;save();}
+    if(!paused&&!saveFile.empty()&&(fileTimer+=dt)>7){
+        fileTimer=0;
+        const bool saved=save(false);
+        if(!saved&&!autosaveFailed)message("Autosave failed. The last good save is intact.");
+        else if(saved&&autosaveFailed)message("Autosave is working again.");
+        autosaveFailed=!saved;
+    }
 }
 
 std::optional<Cell> Game::findDeposit(Cell machine,int material,int range) const {
@@ -1777,7 +1906,8 @@ const std::vector<Vec>& Game::cachedTrail(Cell tile){
 
 void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     horizon::Scope timing(horizon::TerrainMesh);
-    Geometry near,far,exact,contours,trees,leafSprigs,groundCover,trailPosts,trailFlames;
+    Geometry near,far,exact,contours,shoreTaper,trees,leafSprigs,openCrown,openSprigs,crownFlourishes,trailPosts,trailSuspended,trailFlames,trailGlass;
+    mesh.rootContacts.clear();mesh.postContacts.clear();mesh.lanternPivots.clear();
     const Cell origin{chunk.x*32,0,chunk.z*32};
     const bool forestMesh=modernWorld && world.seed && world.sculptedTerrain;
     // Dual cells at the tile border need one sample from the adjacent tile.
@@ -1789,9 +1919,22 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
         return world.uneditedTreeMaterial(root);
     };
     const auto treeRevision=world.treeVersion(chunk);
+    const int crownTier=proxyOnly?0:arbor::crownTier(renderer.graphics().foliage);
     const bool rebuildTrees=forestMesh && (!mesh.treeReady || mesh.treeVersion!=treeRevision ||
-                                          (!proxyOnly && !mesh.treeDetail));
-    if(rebuildTrees)arbor::mesh(trees,leafSprigs,{origin,origin+Cell{32,world.heightLimit(),32}},treeSample,!proxyOnly);
+                                          (!proxyOnly && !mesh.treeDetail) ||
+                                          (crownTier && crownTier!=mesh.treeCrownTier));
+    if(rebuildTrees){
+        const Bounds area{origin,origin+Cell{32,world.heightLimit(),32}};
+        arbor::mesh(trees,leafSprigs,area,treeSample,!proxyOnly);
+        if(crownTier){
+            const auto rootRoof=[&](Vec p)->std::optional<double>{
+                const Cell c=floorCell(p);
+                if(const auto* roof=world.roof(c))return roof->height(p.x-c.x,p.z-c.z);
+                return {};
+            };
+            arbor::mesh(openCrown,openSprigs,area,treeSample,true,&crownFlourishes,crownTier==4,rootRoof);
+        }
+    }
     // Repeated height, face and proxy queries share the same root-cell
     // samples. This cache is local to one rebuild, never stale after editing.
     constexpr int width=34;
@@ -1826,6 +1969,110 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
             v.id=float(TrailSurfaceTexture);
         }
     };
+    std::array<std::int8_t,33*33> shoreCorners;
+    if(forestMesh&&!proxyOnly)shoreCorners.fill(-1);
+    std::array<float,33*33> bedCorners;
+    std::array<float,34*34> bedColumns;
+    if(forestMesh&&!proxyOnly){bedCorners.fill(-1.f);bedColumns.fill(-1.f);}
+    // Each of the four neighboring columns is shared by up to four corners.
+    // Cache its conservative depth classification once per chunk rebuild.
+    const auto bedColumn=[&](Cell root){
+        const Cell p=root-origin+Cell{1,0,1};
+        auto& result=bedColumns[p.z*34+p.x];
+        if(result>=0.f)return result;
+        for(int depth=0;depth<=3;++depth){
+            const Cell cell=root-Cell{0,depth,0};
+            if(world.altered(cell))return result=0.f;
+            const auto sample=coarse(cell);
+            if(sample.id==Water&&sample.amount==FullVolume)continue;
+            if(depth>0&&sample.solid()&&sample.amount==FullVolume)
+                return result=std::array<float,4>{0.f,1.f,.55f,.18f}[depth];
+            return result=0.f;
+        }
+        return result=0.f;
+    };
+    const auto bedCorner=[&](int x,int z){
+        auto& result=bedCorners[z*33+x];
+        if(result<0.f)result=shore_waterline::bedCorner(origin.x+x,origin.z+z,bedColumn);
+        return result;
+    };
+    mesh.shoreWaterFaces=mesh.coastalOpticsVertices=0;
+    const auto shoreCorner=[&](int x,int z){
+        auto& corner=shoreCorners[z*33+x];
+        if(corner>=0)return float(corner);
+        corner=shore_waterline::touchesBank(origin.x+x,origin.z+z,
+            [&](Cell root){
+                const auto sample=coarse(root);
+                if(!sample.solid())return false;
+                // Ignore partial edited leaves here: their exact mesh still
+                // owns the fine shore, and this macro mask needn't outlive it.
+                if(world.altered(root))return sample.amount==FullVolume;
+                if(const auto* roof=world.roof(root);roof&&roof->covers(root.y))
+                    // The campaign fills whole water cells up to the next
+                    // roof cell. The bank column can be dry even when its
+                    // shared shore corner is below the visible water plane.
+                    return roof->high()>shore_waterline::WaterCell;
+                return sample.amount==FullVolume;
+            });
+        return float(corner);
+    };
+    std::unordered_map<Cell,shore_surface::Column,CellHash> shoreColumns;
+    const auto shoreColumn=[&](Cell p){
+        if(const auto found=shoreColumns.find(p);found!=shoreColumns.end())return found->second;
+        shore_surface::Column col;
+        const Cell above=p+Cell{0,1,0};
+        if(!world.altered(p)&&!world.altered(above)&&!world.altered(p-Cell{0,1,0})){
+            const auto block=coarse(p);
+            if(block.id==Water&&block.amount==FullVolume&&!coarse(above).amount)
+                col.water=true;
+            else if(block.id==Sand||block.id==Grass||block.id==Dirt||block.id==Stone||block.id==Clay){
+                if(const auto* roof=world.roof(p);roof&&shore_surface::taperBank(*roof))
+                    col.bank=*roof;
+            }
+        }
+        return shoreColumns.emplace(p,col).first->second;
+    };
+    const auto taperWaterline=[&](int x,int z){
+        const Cell p=origin+Cell{x,shore_waterline::WaterCell,z};
+        const auto col=shoreColumn(p);
+        if(!col.bank)return;
+        std::array<float,4> contact{},bed{};
+        for(std::size_t i=0;i<shore_surface::Corners.size();++i){
+            const auto c=shore_surface::Corners[i];
+            contact[i]=shoreCorner(x+c.x,z+c.z);
+            bed[i]=bedCorner(x+c.x,z+c.z);
+        }
+        for(unsigned side=0;side<TerrainRoof::faces.size();++side){
+            const auto poly=shore_surface::clip(*col.bank,side);
+            if(poly.count<3||!shore_surface::connected({p,side},shoreColumn))continue;
+            const Vec horizontal{double(x),0.,double(z)};
+            const auto first=shoreTaper.points.size();
+            for(int i=1;i+1<poly.count;++i)
+                shoreTaper.triangle(horizontal+poly.points[0],horizontal+poly.points[i],
+                    horizontal+poly.points[i+1],Water,{1,1,1});
+            for(std::size_t i=first;i<shoreTaper.points.size();++i){
+                auto& vertex=shoreTaper.points[i];
+                const double u=vertex.x-x,v=vertex.z-z;
+                vertex.u=float(shore_surface::weightedCorner(u,v,contact));
+                vertex.v=shore_waterline::WaterTag+float(shore_surface::weightedCorner(u,v,bed));
+            }
+        }
+    };
+    const auto wetNeighbor=[&](Cell cell){
+        return forestMesh&&shore_waterline::wetNeighbor(cell,coarse,[&](Cell p){return world.altered(p);},
+            Water,FullVolume);
+    };
+    const auto wetLip=[&](Cell root){
+        if(!forestMesh || root.y<shore_waterline::WaterCell ||
+           root.y>shore_waterline::WaterCell+1)return false;
+        root.y=shore_waterline::WaterCell;
+        return wetNeighbor(root+Sides[0])||wetNeighbor(root+Sides[1])||
+               wetNeighbor(root+Sides[4])||wetNeighbor(root+Sides[5]);
+    };
+    const auto markCoastalOptics=[&](Geometry& g,std::size_t begin){
+        mesh.coastalOpticsVertices+=unsigned(g.points.size()-begin);
+        for(std::size_t i=begin;i<g.points.size();++i)g.points[i].id+=shore_waterline::OpticsTag;
+    };
     std::optional<TerrainFaces> faces;
     if(!proxyOnly)faces.emplace(Bounds{{0,0,0},{32,world.heightLimit(),32}});
     std::array<int,32*32> elevations{};
@@ -1846,6 +2093,8 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
         if(proxyOnly)continue;
         const Cell column=origin+Cell{x,0,z};
         const auto* profile=world.roof(column);
+        if(forestMesh&&profile&&shore_surface::taperBank(*profile))
+            taperWaterline(x,z);
         int firstY=std::max(1,std::min(top-10,depth-11));
         // Looking down from the canopy must not drop the ground below it.
         if(forestMesh && profile)firstY=std::min(firstY,std::max(1,int(std::floor(profile->low()))-1));
@@ -1867,10 +2116,19 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
                 const int roofMaterial=living?(profile->high()<24.5?Sand:
                     natural::trailSurface(root.x+.5,root.z+.5,*world.seed)?Dirt:Grass):block.id;
                 const auto roofStart=contours.points.size();
+                if(forestMesh && living && block.id==Timber){
+                    const double rootY=profile->height(.5,.5);
+                    if(rootY>=y&&rootY<y+1.)
+                        mesh.rootContacts.push_back({{root.x+.5,rootY,root.z+.5},.82f});
+                }
                 if(profile->low()>=y && profile->high()<=y+1)
                     terrain::roofTop(contours,*profile,{double(x),0,double(z)},roofMaterial,tint);
                 else terrain::roofFragment(contours,*profile,{root,0,roofMaterial},origin.v(),tint);
                 shadePath(contours,roofStart,x,z,roofMaterial);
+                // Resolve wet-contact from actual neighboring water, not
+                // height alone. A dry cavern at sea level remains dry.
+                if(wetNeighbor(root+Sides[3])||wetLip(root))
+                    markCoastalOptics(contours,roofStart);
                 for(int side:{0,1,4,5}){
                     const Cell next=root+Sides[side];
                     if(world.altered(next)){
@@ -1879,7 +2137,10 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
                     }
                     const auto* adjacent=world.roof(next);
                     if(!adjacent && coarse(next).solid())continue;
+                    const auto wallStart=contours.points.size();
                     terrain::roofWall(contours,*profile,adjacent,root,origin.v(),side,roofMaterial,tint);
+                    if(wetNeighbor(next)||(next.y==shore_waterline::WaterCell+1&&
+                       wetNeighbor(next+Sides[2])))markCoastalOptics(contours,wallStart);
                 }
                 continue;
             }
@@ -1912,18 +2173,53 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
                 }else{
                     const auto adjacent=coarse(neighbor);
                     if(adjacent.amount && (adjacent.id!=Water || block.id==Water)){
-                        if(world.leafRoof({neighbor,0,adjacent.id}))
+                        if(const auto* bank=world.leafRoof({neighbor,0,adjacent.id})){
+                            const auto start=near.points.size();
                             terrain::immediateBoundary(near,world,{root,0,material},side,origin.v(),tint);
+                            if(near.points.size()>start&&forestMesh&&block.id==Water&&profile&&
+                               shore_surface::internalSide(root,side,*profile,*bank,shoreColumn,
+                                   [&](Cell c){return world.altered(c)||world.editedChildren(c);},
+                                   [&](Cell c){const auto s=coarse(c);return s.id==Water&&s.amount==FullVolume;})){
+                                for(std::size_t i=start;i<near.points.size();++i)
+                                    near.points[i].v=shore_surface::InternalSideTag;
+                            }
+                        }
                         continue;
+                    }
+                    if(forestMesh && side==3 && y==shore_waterline::WaterCell &&
+                       block.id==Water && block.amount==FullVolume && !adjacent.amount){
+                        std::array<float,4> contact{},bed{};
+                        for(std::size_t index=0;index<contact.size();++index){
+                            const auto corner=shore_waterline::Corners[index];
+                            contact[index]=shoreCorner(x+corner.x,z+corner.z);
+                            bed[index]=bedCorner(x+corner.x,z+corner.z);
+                        }
+                        const bool shoreline=*std::max_element(contact.begin(),contact.end())>0.f;
+                        if(shoreline||*std::max_element(bed.begin(),bed.end())>0.f){
+                            const auto first=near.points.size();
+                            near.face(local.v(),1.,side,Water,tint);
+                            for(std::size_t v=first;v<near.points.size();++v){
+                                auto& vertex=near.points[v];
+                                const int dx=vertex.x>x,dz=vertex.z>z;
+                                const auto corner=dx?(dz?2:3):(dz?1:0);
+                                vertex.u=contact[corner];
+                                vertex.v=shore_waterline::WaterTag+bed[corner];
+                            }
+                            if(shoreline)++mesh.shoreWaterFaces;
+                            continue;
+                        }
                     }
                     if(bevel && terrain::beveled(air,side))
                         terrain::face(near,local.v(),1.0,side,material,tint,hash,air);
-                    else faces->add(local,side,material);
+                    else faces->add(local,side,material,block.id!=Water&&
+                        (wetNeighbor(neighbor)||(side==3&&wetLip(root))||
+                         (side!=2&&side!=3&&neighbor.y==shore_waterline::WaterCell+1&&
+                          wetNeighbor(neighbor+Sides[2]))));
                 }
             }
         }
     }
-    if(faces)faces->draw(near,origin,1.0,0.91f,0.14f,1.0f,64,world.sculptedTerrain);
+    if(faces)mesh.coastalOpticsVertices+=faces->draw(near,origin,1.0,0.91f,0.14f,1.0f,64,world.sculptedTerrain);
     const auto proxyHeight=[&](int x,int z){
         if(x>=0 && x<32 && z>=0 && z<32)return elevations[z*32+x]+1;
         int top=world.heightLimit()-1;
@@ -2020,24 +2316,49 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
         }
     }
     mesh.terrain.uploadTerrain(near);mesh.proxy.uploadTerrain(far);mesh.exact.uploadTerrain(exact);mesh.contours.uploadTerrain(contours);
+    if(!shoreTaper.points.empty()||mesh.shoreTaper.vertices)mesh.shoreTaper.uploadTerrain(shoreTaper);
     // Preserve cross-tile normals computed from the identical dual stencil.
     if(rebuildTrees){
         mesh.trees.upload(trees);mesh.trees.terrainSurface=true;
         mesh.leafSprigs.upload(leafSprigs);mesh.leafSprigs.terrainSurface=true;mesh.leafSprigs.twoSidedLeaf=true;
-        mesh.treeVersion=treeRevision;mesh.treeReady=true;mesh.treeDetail=!proxyOnly;
+        if(crownTier||mesh.treeCrownTier){
+            mesh.openCrown.upload(openCrown);mesh.openCrown.terrainSurface=true;
+            mesh.openSprigs.upload(openSprigs);mesh.openSprigs.terrainSurface=true;mesh.openSprigs.twoSidedLeaf=true;
+            mesh.crownFlourishes.upload(crownFlourishes);
+        }
+        mesh.crownFlourishes.terrainSurface=true;mesh.crownFlourishes.twoSidedLeaf=true;
+        mesh.treeVersion=treeRevision;mesh.treeReady=true;mesh.treeDetail=!proxyOnly;mesh.treeCrownTier=crownTier;
     }
-    // Decorative ground plants are chunk-local and rebuild with the terrain
-    // when sculpting changes the support beneath them.
-    if(forestMesh && !proxyOnly)grounddetail::emit(groundCover,world,chunk.x,chunk.z,*world.seed);
-    mesh.groundCover.upload(groundCover);mesh.groundCover.terrainSurface=true;
-    mesh.groundCover.twoSidedLeaf=true;
-    if(forestMesh)for(Vec p:cachedTrail(chunk))
-        trailFixture(trailPosts,trailFlames,p-origin.v(),
-                     natural::trailFoundationBottom(world,p)-origin.y);
-    mesh.trailPosts.upload(trailPosts);mesh.trailFlames.upload(trailFlames);
+    groundCoverMesh(mesh,chunk,proxyOnly);
+    if(forestMesh)for(Vec p:cachedTrail(chunk)){
+        const double footing=natural::trailFoundationBottom(world,p);
+        trailFixture(trailPosts,trailSuspended,trailFlames,trailGlass,p-origin.v(),footing-origin.y);
+        mesh.lanternPivots.push_back(lanternart::trailPivot(p,2.20,trailHand(p)));
+        mesh.postContacts.push_back({{p.x,footing<p.y-.075?footing:p.y,p.z},.53f});
+    }
+    mesh.trailPosts.upload(trailPosts);mesh.trailSuspended.upload(trailSuspended);mesh.trailFlames.upload(trailFlames);mesh.trailGlass.upload(trailGlass);
     mesh.version=world.meshVersion(chunk);mesh.exactVersion=world.exactMeshVersion(chunk);
     mesh.lastTerrainUpload=std::chrono::steady_clock::now();mesh.depth=depth;mesh.proxyOnly=proxyOnly;
 }
+
+void Game::groundCoverMesh(Chunks& mesh,Cell chunk,bool proxyOnly){
+    Geometry cover,stories;
+    const auto tier=grounddetail::detail(renderer.graphics());
+    if(!proxyOnly && modernWorld && world.seed && world.sculptedTerrain){
+        grounddetail::emit(cover,world,chunk.x,chunk.z,*world.seed,tier!=grounddetail::Detail::Sparse);
+        if(tier!=grounddetail::Detail::Sparse){
+            grounddetail::emitFloor(cover,world,chunk.x,chunk.z,*world.seed,tier);
+            shorestory::emit(stories,world,chunk.x,chunk.z,*world.seed);
+        }
+    }
+    mesh.groundCover.upload(cover);
+    mesh.groundCover.terrainSurface=true;
+    mesh.groundCover.twoSidedLeaf=true;
+    mesh.groundCoverTier=int(tier);
+    if(!stories.points.empty()||mesh.shoreStories.vertices)mesh.shoreStories.upload(stories);
+    mesh.shoreStories.terrainSurface=true;mesh.shoreStories.twoSidedLeaf=true;
+}
+
 
 void Game::finerMesh(const World& matter,DetailMesh& mesh,Bounds area,int level,std::uint64_t revision){
     horizon::Scope timing(horizon::DetailMesh);
@@ -2407,6 +2728,154 @@ void Game::drawGate(Vec origin,double scale,bool final){
     }
 }
 
+namespace {
+enum class FramePhase { Simulation, Setup, Detail, Chunks, Shadows, Terrain, Actors, Sky, Hud, Drain, Count };
+constexpr std::array phaseNames{"simulation","setup","detail","chunks","shadows","terrain","actors","sky","hud_and_post","gpu_drain"};
+using ProfileClock=std::chrono::steady_clock;
+using PhaseRow=std::array<double,static_cast<std::size_t>(FramePhase::Count)>;
+// Optional diagnostic only. Timestamp commands are queued without waiting
+// for each pass. Read the complete batch only after the existing frame drain.
+// These are GPU command-stream intervals, which can include time spent idle
+// waiting for CPU submission, not isolated hardware execution counters.
+class CampaignGpuTimers {
+    static constexpr unsigned Timestamp=0x8e28,CounterBits=0x8864,Result=0x8866;
+    using Gen=void(*)(int,unsigned*);
+    using Del=void(*)(int,const unsigned*);
+    using Check=void(*)(unsigned,unsigned,int*);
+    using Mark=void(*)(unsigned,unsigned);
+    using Read=void(*)(unsigned,unsigned,std::uint64_t*);
+    Gen gen{};Del del{};Check check{};Mark mark{};Read read{};
+    std::vector<unsigned> queries;
+    std::vector<std::size_t> marked;
+    std::size_t offset{},current{};
+public:
+    static constexpr std::size_t Passes=std::size_t(FramePhase::Hud)+1;
+    explicit CampaignGpuTimers(std::size_t frames){
+        const char* requested=std::getenv("SCALE_CAMPAIGN_GPU_TIMERS");
+        if(!requested || std::string_view(requested)!="1")return;
+        gen=reinterpret_cast<Gen>(SDL_GL_GetProcAddress("glGenQueries"));
+        del=reinterpret_cast<Del>(SDL_GL_GetProcAddress("glDeleteQueries"));
+        check=reinterpret_cast<Check>(SDL_GL_GetProcAddress("glGetQueryiv"));
+        mark=reinterpret_cast<Mark>(SDL_GL_GetProcAddress("glQueryCounter"));
+        read=reinterpret_cast<Read>(SDL_GL_GetProcAddress("glGetQueryObjectui64v"));
+        int bits=0;
+        if(gen&&del&&check&&mark&&read)check(Timestamp,CounterBits,&bits);
+        if(bits<32){std::cout<<"GPU_TIMERS unavailable (timestamp counter)\n";return;}
+        queries.resize(frames*(Passes+1));
+        marked.resize(frames);
+        gen(int(queries.size()),queries.data());
+        if(std::any_of(queries.begin(),queries.end(),[](unsigned q){return q==0;})){
+            del(int(queries.size()),queries.data());queries.clear();
+            std::cout<<"GPU_TIMERS unavailable (query allocation)\n";
+        }
+    }
+    CampaignGpuTimers(const CampaignGpuTimers&)=delete;
+    CampaignGpuTimers& operator=(const CampaignGpuTimers&)=delete;
+    ~CampaignGpuTimers(){if(!queries.empty())del(int(queries.size()),queries.data());}
+    bool enabled() const{return !queries.empty();}
+    void begin(std::size_t frame){
+        if(!enabled())return;
+        current=frame;offset=frame*(Passes+1);marked.at(frame)=0;
+        mark(queries.at(offset),Timestamp);
+    }
+    void end(FramePhase phase){
+        const auto i=std::size_t(phase);
+        if(!enabled() || i>=Passes)return;
+        auto& count=marked.at(current);
+        // A missing, repeated or out-of-order phase cannot silently reuse
+        // stale query results left over from the previous zoom tier.
+        if(count!=i){count=Passes+1;return;}
+        mark(queries.at(offset+i+1),Timestamp);
+        ++count;
+    }
+    bool readFrame(std::size_t frame,PhaseRow& durations) const{
+        if(!enabled() || marked.at(frame)!=Passes)return false;
+        const auto first=frame*(Passes+1);
+        std::uint64_t previous=0;read(queries.at(first),Result,&previous);
+        for(std::size_t p=0;p<Passes;++p){
+            std::uint64_t next=0;read(queries.at(first+p+1),Result,&next);
+            if(next<previous || (previous==0 && next==0))return false;
+            durations[p]=double(next-previous)/1e6;
+            previous=next;
+        }
+        return true;
+    }
+};
+struct FrameBreakdown {
+    PhaseRow elapsed{};
+    ProfileClock::time_point last=ProfileClock::now();
+    CampaignGpuTimers* gpu{};
+    bool terrainNearFirst{};
+};
+thread_local FrameBreakdown* benchmarkFrame=nullptr;
+void endPhase(FramePhase phase){
+    if(!benchmarkFrame)return;
+    const auto now=ProfileClock::now();
+    benchmarkFrame->elapsed[std::size_t(phase)]+=std::chrono::duration<double,std::milli>(now-benchmarkFrame->last).count();
+    benchmarkFrame->last=now;
+    if(benchmarkFrame->gpu)benchmarkFrame->gpu->end(phase);
+}
+struct MeasureFrame {
+    FrameBreakdown& row;
+    explicit MeasureFrame(FrameBreakdown& value):row(value){benchmarkFrame=&row;}
+    ~MeasureFrame(){benchmarkFrame=nullptr;}
+};
+}
+void Game::drawWaterCues(const View& view){
+    const int quality=renderer.graphics().detail;
+    const bool drawSnow=quality>=2&&view.coastalOptics;
+    if(quality==0||(!drawSnow&&!waterCues.active()))return;
+    auto& geometry=waterBubbleGeometry;
+    geometry.points.clear();
+    // Camera-relative vertices preserve precision at a microscopic scale.
+    // One bounded mesh and one draw, with no simulation or render-queue sources.
+    constexpr std::array<std::array<double,2>,8> Ring{{
+        {1.,0.},{.70710678118,.70710678118},{0.,1.},{-.70710678118,.70710678118},
+        {-1.,0.},{-.70710678118,-.70710678118},{0.,-1.},{.70710678118,-.70710678118}
+    }};
+    if(drawSnow){
+        const double size=ocean_optics::particleBody(view.detailBody);
+        const auto cell=floorCell(view.camera/ocean_optics::snowSpacing(size));
+        const Vec current=world.seed?campaign_water::current(view.camera,*world.seed):Vec{};
+        unsigned shown=0;
+        for(int z=-2;z<=2&&shown<18;++z)for(int x=-2;x<=2&&shown<18;++x)
+            for(int y=-1;y<=1&&shown<18;++y){
+                const auto fleck=ocean_optics::snow(cell+Cell{x,y,z},size,marineSnowClock,current);
+                const Vec local=fleck.position-view.camera;
+                const double ahead=dot(local,view.forward),range=length(local);
+                if(ahead<std::max(view.near*1.5,.14*size)||range>2.1*size||
+                   std::abs(dot(local,view.right))>ahead*1.8||
+                   std::abs(dot(local,view.up))>ahead*.9||!world.waterAt(fleck.position))continue;
+                const double beam=view.torchRange>0.?ocean_optics::smooth(.82,.99,ahead/range):0.;
+                const double fade=ocean_optics::smooth(.14,.43,range/size)*
+                    (1.-ocean_optics::smooth(1.30,2.10,range/size));
+                const float glow=float((.14+.64*beam)*fade);
+                if(glow<.015f)continue;
+                const Vec a=view.right*fleck.radius,b=view.up*(fleck.radius*.69);
+                geometry.triangle(local-a-b,local+a-b,local+b,Quartz,{glow*.54f,glow*.83f,glow});
+                ++shown;
+            }
+    }
+    if(!scoutSub.piloting)for(const auto& bubble:waterCues.bubbles){
+        if(!bubble.live())continue;
+        const Vec local=bubble.position-view.camera;
+        if(dot(local,view.forward)<view.near+bubble.radius||length(local)>bubble.body*7.)continue;
+        const double phase=bubble.age/bubble.lifetime;
+        const double r=bubble.radius*(.85+.32*phase);
+        const float glow=float(std::clamp((1.-phase)*4.,0.,1.))*.62f+.12f;
+        const Color shade{glow*.42f,glow*.79f,glow};
+        for(std::size_t i=0;i<Ring.size();++i){
+            const auto a=Ring[i],b=Ring[(i+1)%Ring.size()];
+            const Vec da=(view.right*a[0]+view.up*a[1])*r,db=(view.right*b[0]+view.up*b[1])*r;
+            geometry.quad(local+da,local+db,local+db*.69,local+da*.69,Quartz,shade);
+        }
+    }
+    if(!geometry.points.empty()){
+        waterBubbleMesh.upload(geometry,true);
+        renderer.draw(waterBubbleMesh,view.camera,1,0,nullptr,.18f);
+    }
+}
+
 void Game::drawField(){
     if(usedTurns!=generator.turns)makeCoil();
     if(dirtyGrid)makeCircuitMesh();
@@ -2416,6 +2885,10 @@ void Game::drawField(){
     const double scale=body();
     const bool underground=feet.y<23&&feet.x>63&&feet.x<83&&std::abs(feet.z-24)<6;
     View view{eye,dir,right,frame.up};
+    frameWeather=(!neutralWeatherProof && modernWorld && world.seed && world.sculptedTerrain &&
+                  !underground && renderer.graphics().detail>=3)?
+        fieldweather::at(*world.seed,playTime):fieldweather::State{};
+    view.weather=frameWeather;
     view.near=std::max(2e-7,scale*0.034);
     view.detailBody=scale;
     // The former 90-degree vertical lens miniaturized everyday props beside
@@ -2441,7 +2914,8 @@ void Game::drawField(){
         view.dayCycle=true;view.sun=solar.sun;view.shadowSun=solarcycle::shadowSun(solarClock);
         view.daylight=float(solar.day);view.twilight=float(solar.twilight);
         view.shadowWeight=float(solarcycle::smooth(.08,.32,solar.sun.y));
-        const auto palette=sceniclighting::at(solar.day,solar.twilight);
+        const auto palette=sceniclighting::clouded(sceniclighting::at(solar.day,solar.twilight),
+                                                 view.weather,solar.day);
         view.ambient=palette.ambient;
         view.sky=palette.sky;
         view.sunTint=palette.sunlight;
@@ -2450,6 +2924,19 @@ void Game::drawField(){
             view.shadowWeight>0 && view.shadowSun.y>.04;
     }
     std::size_t lampCount=0;
+    std::optional<Vec> warning;
+    if(surveyReady && !underground){
+        const auto post=threads::warningPost(worldThreadSites);
+        if(length(eye-post)<85.)warning=surveyGround(post);
+        if(warning && worldThreads.warningRaised() && length(eye-*warning)<29.)
+            lamps[lampCount++]={*warning+Vec{0,2.42,0},float(std::lerp(4.2,.45,view.daylight)),true};
+        if(worldThreadSites.refuge&&worldThreads.stage[3]==3){
+            const auto point=worldThreadSites.at(threads::Place::Refuge);
+            if(length(eye-point)<24.)
+                if(const auto at=surveyGround(point))
+                    lamps[lampCount++]={*at+Vec{0,1.00,0},float(std::lerp(2.5,.35,view.daylight)),true};
+        }
+    }
     if(built&&(night||underground)){
         std::vector<std::pair<double,Cell>> nearby;
         for(const auto& [cell,ratio]:network.lamps){
@@ -2471,25 +2958,89 @@ void Game::drawField(){
         for(int dz=-1;dz<=1;++dz)for(int dx=-1;dx<=1;++dx)
             for(Vec p:cachedTrail({tile.x+dx,0,tile.z+dz})){
                 // The light travels with the hanging cage, not the post base.
-                p=lanternart::hangingCenter(p,2.20,trailHand(p));
+                const Vec pivot=lanternart::trailPivot(p,2.20,trailHand(p));
+                p=lanternart::trailLightSource(p,2.20,trailHand(p));
+                if(renderer.graphics().foliage>=4 &&
+                   length(eye-Vec{double((tile.x+dx)*32+16),eye.y,double((tile.z+dz)*32+16)})<42.)
+                    p=pivot+lanternart::swayPoint(p-pivot,lanternart::weatherSway(playTime,pivot,frameWeather));
                 const double d=length(p-eye);
                 if(d<27)nearby.emplace_back(d,p);
             }
         std::sort(nearby.begin(),nearby.end(),[](const auto& a,const auto& b){return a.first<b.first;});
-        const float intensity=float(std::lerp(3.0,.48,view.daylight));
         for(const auto& [distance,p]:nearby){
             if(lampCount==lamps.size())break;
-            lamps[lampCount++]={p,intensity,true};
+            lamps[lampCount++]={p,lanternart::trailLightStrength(view.daylight,playTime,p),true};
         }
     }
     view.torchRange=flashlight?float(25*body()):0;
     flashLight(lamps);
     view.effectTime=playTime;
+    if(renderer.graphics().foliage>=4 && rustleMotion>.001 && !flying){
+        view.rustleCenter=feet-eye;
+        view.rustleRadius=float(std::clamp(body()*1.28,.02,1.28));
+        view.rustleStrength=float(.21*body()*rustleMotion);
+    }
+    view.submerged=world.waterAt(eye);
+    view.coastalOptics=modernWorld && world.seed && world.sculptedTerrain;
+    if(view.submerged){
+        view.skyMode=0;
+        const double light=view.dayCycle?view.daylight:night?0.:1.;
+        // Only use ocean depth when the water column has a verified sea
+        // surface in this loaded column. Enclosed pockets get neutral optics.
+        const bool seaColumn=view.coastalOptics&&eye.y<shore_waterline::SeaY&&
+            world.waterAt({eye.x,shore_waterline::SeaY-.06,eye.z});
+        const double depth=seaColumn?ocean_optics::seaDepth(shore_waterline::SeaY,eye.y):1.1;
+        const auto medium=ocean_optics::medium(depth,light);
+        view.sky={float(medium.scatter.x),float(medium.scatter.y),float(medium.scatter.z)};
+        view.waterExtinction=medium.extinction;
+        if(view.torchRange>0.f)view.torchRange*=float(1.-.36*medium.deep);
+        if(view.coastalOptics&&precision<=2&&renderer.graphics().detail>=1){
+            // Small local colored spill for actual admitted garden geometry;
+            // reuse existing slots, never relocate a lamp or force streaming.
+            constexpr std::array<Color,3> palette{{{.24f,.86f,.79f},{1.f,.57f,.19f},{.53f,.52f,1.f}}};
+            for(int id=0;id<lantern_gardens::Count&&id<int(palette.size());++id){
+                if(!gardenSites[id]||length(eye-*gardenSites[id])>7.)continue;
+                if(const auto at=submergedGarden(id)){
+                    auto slot=std::find_if(lamps.begin(),lamps.end(),[](const Light& lamp){return lamp.strength<=0.f;});
+                    if(slot==lamps.end())break;
+                    const float power=float(.62+.13*std::sin(std::fmod(playTime,8.)*Pi/4.+id*2.1));
+                    *slot={*at+Vec{0,.53,0},power,false,palette[id]};
+                }
+            }
+        }
+    }
     for(const auto& gate:gates)if(gate && length(*gate-eye)<45)view.gateLights[view.gateLightCount++]=*gate+Vec{0,1,0};
+    if(view.coastalOptics && precision<=1 && !view.submerged && renderer.graphics().detail==3){
+        // Pick four roots and four posts from only adjacent resident chunks.
+        // Ignore stale shading anchors while an edit waits for a mesh rebuild.
+        using Ranked=std::pair<double,GroundContact>;
+        std::array<Ranked,4> roots{},posts{};
+        for(auto* ranked:{&roots,&posts})for(auto& item:*ranked)item.first=13.*13.;
+        const auto offer=[&](auto& slots,GroundContact contact){
+            const Vec towards=contact.center-eye;
+            const double d2=dot(towards,towards);
+            if(d2>=slots.back().first || dot(towards,dir)<-1.)return;
+            auto it=std::find_if(slots.begin(),slots.end(),[&](const auto& old){return d2<old.first;});
+            for(auto at=slots.end()-1;at!=it;--at)*at=*(at-1);
+            *it={d2,contact};
+        };
+        const Cell tile=parent(floorCell(eye),32);
+        for(int dz=-1;dz<=1;++dz)for(int dx=-1;dx<=1;++dx){
+            const Cell key{tile.x+dx,0,tile.z+dz};
+            const auto it=chunks.find(key);
+            if(it==chunks.end()||it->second.version!=world.meshVersion(key)||it->second.proxyOnly)continue;
+            for(const auto& root:it->second.rootContacts)offer(roots,root);
+            for(const auto& post:it->second.postContacts)offer(posts,post);
+        }
+        for(const auto* ranked:{&roots,&posts})for(const auto& [d2,contact]:*ranked)
+            if(contact.radius>0.f)view.groundContacts[view.groundContactCount++]=contact;
+    }
     renderer.start(view,fieldWidth,fieldHeight,lamps);
+    endPhase(FramePhase::Setup);
     std::array<Cut,FineDepth> cuts{};
     const int visibleDepth=prepareMatterDetails(world,detail,eye,precision,
         (modernWorld && precision>0) || std::abs(goalZoom-zoom)>0.10?1:2,cuts);
+    endPhase(FramePhase::Detail);
     const Cell current=parent(floorCell(feet),32);
     const int depth=int(feet.y);
     const int residentRadius=precision>=6?1:3;
@@ -2514,7 +3065,21 @@ void Game::drawField(){
     const int rebuildBudget=modernWorld?1:std::abs(goalZoom-zoom)>0.1?1:2;
     // Build visible chunks first, so the shadow and color passes use the
     // same meshes. Cached off-screen trees also cast into the visible scene.
-    std::vector<std::pair<Cell,bool>> visibleTiles;
+    struct VisibleTile { Cell tile{};bool distant{};double distanceSquared{}; };
+    std::array<VisibleTile,49> visibleTiles{};
+    std::size_t visibleTileCount=0;
+    const auto now=std::chrono::steady_clock::now();
+    const auto editTile=parent(floorCell(lastPlayerTerrainPoint),32);
+    const auto floorTier=grounddetail::detail(renderer.graphics());
+    const bool drawGroundCover=precision==0 || (renderer.graphics().foliage>=4 && precision<=2);
+    const int selectedCrown=precision==0?arbor::crownTier(renderer.graphics().foliage):0;
+    const auto selectedOpen=[&](const Chunks& mesh){return selectedCrown&&mesh.treeCrownTier==selectedCrown;};
+    const auto canopyTileDistance=[&](Cell tile){
+        const double x=std::max({0.0,tile.x*32.0-eye.x,eye.x-(tile.x+1)*32.0});
+        const double z=std::max({0.0,tile.z*32.0-eye.z,eye.z-(tile.z+1)*32.0});
+        return x*x+z*z;
+    };
+    constexpr double crownTipRangeSquared=60.*60.;
     for(int radius=0;radius<=drawRadius;radius++)for(int dz=-radius;dz<=radius;dz++)for(int dx=-radius;dx<=radius;dx++){
         if(std::max(std::abs(dx),std::abs(dz))!=radius)continue;
         Cell tile{current.x+dx,0,current.z+dz};
@@ -2522,11 +3087,12 @@ void Game::drawField(){
         if(radius && !inView(tile))continue;
         auto& mesh=chunks[tile];
         const bool outer=radius>2;
-        const bool edited=mesh.depth>=0 && mesh.version!=world.meshVersion(tile);
-        const bool exactEdited=!outer && !mesh.proxyOnly && mesh.depth>=0 &&
-            mesh.exactVersion!=world.exactMeshVersion(tile);
-        const auto now=std::chrono::steady_clock::now();
-        const auto editTile=parent(floorCell(lastPlayerTerrainPoint),32);
+        const auto macroVersion=world.meshVersion(tile),fineVersion=world.exactMeshVersion(tile);
+        const bool edited=mesh.depth>=0 && mesh.version!=macroVersion;
+        const bool exactEdited=!outer && mesh.depth>=0 && mesh.exactVersion!=fineVersion;
+        const double distanceSquared=canopyTileDistance(tile);
+        const bool proxy=terrain_view_budget::proxyBuild(outer,precision,distanceSquared,
+            macroVersion!=0||fineVersion!=0,mesh.depth>=0,mesh.proxyOnly);
         const bool localPlayer=lastPlayerTerrainRevision &&
             now-lastPlayerTerrainAt<std::chrono::milliseconds(350) &&
             std::abs(editTile.x-tile.x)<=1 && std::abs(editTile.z-tile.z)<=1;
@@ -2536,38 +3102,67 @@ void Game::drawField(){
         const bool treeEdited=mesh.treeReady && mesh.treeVersion!=world.treeVersion(tile);
         const bool exactDue=(exactEdited || treeEdited) && now-mesh.lastTerrainUpload>=
             std::chrono::milliseconds(localPlayer?32:180);
+        const bool newCrown=modernWorld&&world.seed&&world.sculptedTerrain&&!proxy&&
+            selectedCrown&&mesh.treeCrownTier!=selectedCrown;
         const bool remake=mesh.depth<0 || edited || exactDue ||
-            (!outer && (mesh.proxyOnly || depth+4<mesh.depth));
-        bool ready=true;
-        if(modernWorld && world.seed && world.sculptedTerrain)
-            for(int az=-1;az<=1;++az)for(int ax=-1;ax<=1;++ax)
-                ready=ready && world.tileReady(tile.x+ax,tile.z+az);
-        // No synchronous far-chunk generation from the draw thread. Rebuild
-        // at most the frame budget, including edits at shared tile corners.
-        if(remake && ready && rebuilds<rebuildBudget){
-            terrainMesh(mesh,tile,depth,outer);rebuilds++;
+            (!proxy && (mesh.proxyOnly || depth+4<mesh.depth)) || newCrown;
+        // Only a mesh actually queued for rebuild needs a ready stencil.
+        // No synchronous far-chunk generation from this draw budget.
+        if(remake && rebuilds<rebuildBudget){
+            bool ready=true;
+            if(modernWorld && world.seed && world.sculptedTerrain)
+                for(int az=-1;az<=1;++az)for(int ax=-1;ax<=1;++ax)
+                    ready=ready && world.tileReady(tile.x+ax,tile.z+az);
+            if(ready){terrainMesh(mesh,tile,depth,proxy);++rebuilds;}
+        }
+        if(!remake && !proxy && modernWorld && world.seed && world.sculptedTerrain &&
+           drawGroundCover && renderer.graphics().foliage>0 && mesh.groundCoverTier!=int(floorTier) &&
+           distanceSquared<=grounddetail::radius(floorTier)*grounddetail::radius(floorTier) &&
+           rebuilds<rebuildBudget){
+            groundCoverMesh(mesh,tile,false);++rebuilds;
         }
         if(mesh.depth<0 || (!radius && !inView(tile)))continue;
-        const double nearX=std::max({0.0,tile.x*32.0-eye.x,eye.x-(tile.x+1)*32.0});
-        const double nearZ=std::max({0.0,tile.z*32.0-eye.z,eye.z-(tile.z+1)*32.0});
-        const bool distant=outer || mesh.proxyOnly || std::hypot(nearX,nearZ)>(precision?18:42);
-        visibleTiles.emplace_back(tile,distant);
+        const double farDistance=precision?18.:42.;
+        const bool distant=outer || mesh.proxyOnly || distanceSquared>farDistance*farDistance;
+        visibleTiles[visibleTileCount++]={tile,distant,distanceSquared};
     }
+    endPhase(FramePhase::Chunks);
     if(view.forestLighting){
         // Stable, order-independent revision: any changed or newly streamed
         // caster invalidates the cached map. Camera rotation alone does not.
         std::uint64_t revision=*world.seed;
+        // Use exactly the visible crown variant for sunlight occlusion.
+        // A quality switch or a newly admitted open crown invalidates the
+        // cached shadow atlas, even if the editable world did not change.
+        const auto caster=[&](const Chunks& mesh)->const Mesh&{
+            return selectedOpen(mesh)?mesh.openCrown:mesh.trees;
+        };
+        const auto tipsCast=[&](Cell tile,const Chunks& mesh){
+            return selectedCrown==4&&selectedOpen(mesh)&&mesh.crownFlourishes.vertices&&
+                canopyTileDistance(tile)<=crownTipRangeSquared;
+        };
         for(const auto& [tile,mesh]:chunks){
-            if(mesh.depth<0 || !mesh.trees.vertices)continue;
+            if(mesh.depth<0)continue;
+            const auto& tree=caster(mesh);
+            const bool open=selectedOpen(mesh);
+            const bool tips=tipsCast(tile,mesh);
+            const auto cards=open&&selectedCrown==4?mesh.openSprigs.vertices:0;
+            if(!tree.vertices&&!cards&&!tips)continue;
             const std::uint64_t key=CellHash{}(tile);
-            revision+=((key<<32)|mix(std::uint32_t(mesh.treeVersion)^std::uint32_t(mesh.trees.vertices))) * 0x9e3779b97f4a7c15ull;
+            const unsigned variant=open?std::uint32_t(selectedCrown)*0x57107u:0u;
+            const auto streams=std::uint32_t(tree.vertices)^mix(std::uint32_t(cards))^
+                (tips?mix(std::uint32_t(mesh.crownFlourishes.vertices)^0x4c277u):0u);
+            revision+=((key<<32)|mix(std::uint32_t(mesh.treeVersion)^streams^variant)) * 0x9e3779b97f4a7c15ull;
         }
         if(renderer.beginCanopy(revision)){
             for(const auto& [tile,mesh]:chunks){
                 if(mesh.depth<0)continue;
                 const Vec origin{double(tile.x*32),0,double(tile.z*32)};
-                if(renderer.canopyIntersects({origin-Vec{1,1,1},origin+Vec{33,double(world.heightLimit()+1),33}}))
-                    renderer.shadowTree(mesh.trees,origin);
+                if(renderer.canopyIntersects({origin-Vec{2,2,2},origin+Vec{34,double(world.heightLimit()+2),34}})){
+                    renderer.shadowTree(caster(mesh),origin);
+                    if(selectedCrown==4&&selectedOpen(mesh))renderer.shadowTree(mesh.openSprigs,origin);
+                    if(tipsCast(tile,mesh))renderer.shadowTree(mesh.crownFlourishes,origin);
+                }
             }
             renderer.endCanopy();
         }
@@ -2595,31 +3190,82 @@ void Game::drawField(){
             renderer.endCreatureShadow();
         }
     }
+    endPhase(FramePhase::Shadows);
+    // Submit nearest terrain first only in the measured dry sea-facing
+    // workload. Repeated inland measurements did not justify a change.
+    // Use actual loaded sea cells ahead rather than a quest or camera flag.
+    // Never generate a far tile just to choose draw order.
+    bool dryWaterAhead=false;
+    if(view.coastalOptics && !view.submerged &&
+       std::abs(eye.y-shore_waterline::SeaY)<12.){
+        for(double distance:{8.,16.,24.}){
+            const Vec point{eye.x+dir.x*distance,shore_waterline::SeaY-.5,eye.z+dir.z*distance};
+            const auto tile=parent(floorCell(point),32);
+            if(world.tileReady(tile.x,tile.z)&&world.waterAt(point)){dryWaterAhead=true;break;}
+        }
+    }
+    const bool nearFirst=terrain_view_budget::preferNearFirst(view.coastalOptics,dryWaterAhead);
+    if(nearFirst)terrain_view_budget::nearestFirst(visibleTiles.data(),visibleTileCount);
+    if(benchmarkFrame)benchmarkFrame->terrainNearFirst=nearFirst;
     renderer.faceCulling(true);
-    for(const auto& [tile,distant]:visibleTiles){
+    for(std::size_t i=0;i<visibleTileCount;++i){
+        const auto& [tile,distant,distanceSquared]=visibleTiles[i];
         auto& mesh=chunks.at(tile);
         const Vec location{double(tile.x*32),0,double(tile.z*32)};
         renderer.draw(distant?mesh.proxy:mesh.terrain,location,
             1,0,visibleDepth?&cuts[0]:nullptr,0,0,distant?1.5f:visibleDepth?0.65f:0);
-        if(!distant)renderer.draw(mesh.contours,location);
-        renderer.draw(mesh.trees,location,1,0,visibleDepth?&cuts[0]:nullptr);
-        if((!distant || renderer.graphics().foliage==3) && mesh.leafSprigs.vertices && renderer.graphics().foliage>0 &&
-            (renderer.graphics().foliage>=2 || length(eye-location-Vec{16,0,16})<38)){
+        if(!distant){
+            renderer.draw(mesh.contours,location);
+            if(renderer.graphics().detail>=3&&mesh.shoreTaper.vertices)
+                renderer.draw(mesh.shoreTaper,location,1,0,visibleDepth?&cuts[0]:nullptr,0,0,visibleDepth?.65f:0);
+        }
+        const auto foliage=renderer.graphics().foliage;
+        const bool useOpen=selectedOpen(mesh);
+        const Mesh& treeShell=useOpen?mesh.openCrown:mesh.trees;
+        const Mesh& sprigs=useOpen?mesh.openSprigs:mesh.leafSprigs;
+        renderer.draw(treeShell,location,1,0,visibleDepth?&cuts[0]:nullptr);
+        const bool richCrown=useOpen&&mesh.crownFlourishes.vertices&&distanceSquared<=crownTipRangeSquared;
+        if((!distant || foliage>=3) && (sprigs.vertices||richCrown) && foliage>0 &&
+            (foliage>=2 || length(eye-location-Vec{16,0,16})<38)){
             renderer.faceCulling(false);
-            renderer.draw(mesh.leafSprigs,location,1,0,visibleDepth?&cuts[0]:nullptr);
+            if(sprigs.vertices)renderer.draw(sprigs,location,1,0,visibleDepth?&cuts[0]:nullptr);
+            if(richCrown)renderer.draw(mesh.crownFlourishes,location,1,0,visibleDepth?&cuts[0]:nullptr);
             renderer.faceCulling(true);
         }
-        if(!distant && renderer.graphics().foliage>0 && precision==0 && mesh.groundCover.vertices){
+        if(!distant && renderer.graphics().foliage>0 && drawGroundCover && mesh.groundCover.vertices &&
+           mesh.groundCoverTier<=int(floorTier) &&
+           distanceSquared<=grounddetail::radius(floorTier)*grounddetail::radius(floorTier)){
             renderer.faceCulling(false);
             renderer.draw(mesh.groundCover,location);
             renderer.faceCulling(true);
         }
+        if(!distant&&precision<=2&&floorTier!=grounddetail::Detail::Sparse&&
+           mesh.shoreStories.vertices&&distanceSquared<=43.*43.&&
+           mesh.version==world.meshVersion(tile)&&mesh.exactVersion==world.exactMeshVersion(tile)){
+            // Hide any stale owner immediately after a shovel/build edit,
+            // then honor the same one-upload budget as the rest of the roof.
+            renderer.faceCulling(false);
+            renderer.draw(mesh.shoreStories,location,1,0,visibleDepth?&cuts[0]:nullptr);
+            renderer.faceCulling(true);
+        }
         renderer.draw(mesh.exact,location,1,0,nullptr,0,precision?0.14f:0);
         renderer.draw(mesh.trailPosts,location);
-        renderer.draw(mesh.trailFlames,location,1,0,nullptr,float(std::lerp(1.8,.65,double(view.daylight))));
+        const float glow=float(std::lerp(1.25,.65,double(view.daylight)));
+        if(renderer.graphics().foliage>=4 &&
+           length(eye-Vec{location.x+16,eye.y,location.z+16})<42.){
+            for(const Vec pivot:mesh.lanternPivots){
+                const double sway=lanternart::weatherSway(playTime,pivot,frameWeather);
+                renderer.draw(trailHanging,pivot,1,0,nullptr,0,0,0,false,sway);
+                renderer.draw(trailWick,pivot,1,0,nullptr,glow,0,0,false,sway);
+            }
+        }else {
+            renderer.draw(mesh.trailSuspended,location);
+            renderer.draw(mesh.trailFlames,location,1,0,nullptr,glow);
+        }
     }
     drawMatterDetails(detail,visibleDepth,cuts);
     renderer.faceCulling(false);
+    endPhase(FramePhase::Terrain);
     if(built){
         if(legacyRig && length(eye-Rig)<105){
             const double distance=length(eye-Rig);
@@ -2637,6 +3283,9 @@ void Game::drawField(){
         }
     }
     renderer.draw(grid);
+    if(surveyReady){drawSignalStations(eye);drawTideDesk(eye);drawEchoWreck(eye);drawCoastalFish(eye);drawLanternGardens(eye);drawTidePoolMarks(eye);drawSmallRoad(eye);drawRefuge(eye);drawKeeperTrail(eye);}
+    if(view.submerged)drawWaterCues(view);
+    if(warning)drawWarningPost(*warning);
     if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(eye-*scoutSub.position)<100.){
         if(!scoutHull.vertices)buildScoutMeshes();
         renderer.draw(scoutSub.piloting?scoutHelm:scoutHull,*scoutSub.position,1,-scoutSub.yaw);
@@ -2655,6 +3304,7 @@ void Game::drawField(){
         const auto cell=parent(target->cell,subdivisions(target->level-precision));
         drawTerrainSelection(world,cell,precision,target->id,1.0f);
     }
+    endPhase(FramePhase::Actors);
 }
 
 namespace {
@@ -2752,7 +3402,8 @@ void paragraph(Renderer& r,float x,float y,float width,std::string_view text,Col
     if(!line.empty())r.text(x,y,line,tint,size);
 }
 std::string bearing(double yaw) {
-    const int degrees=(int(std::lround(yaw*180/Pi))+360)%360;
+    if(!std::isfinite(yaw))return "--";
+    const int degrees=(int(std::lround(std::remainder(yaw,2.*Pi)*180./Pi))+360)%360;
     constexpr std::array names={"N","NE","E","SE","S","SW","W","NW"};
     return std::string(names[((degrees+22)/45)%8])+" "+std::to_string(degrees);
 }
@@ -2836,56 +3487,1499 @@ void Game::drawMaterials(float s){
                   "L STICK / D-PAD Move    A / ENTER Select    B / ESC Back",
                   menuMuted,.70f*s);
 }
-void Game::drawMap(float s){
-    const float w=390*s,h=(scoutSub.position?462.f:434.f)*s,ax=(fieldWidth-w)*0.5f,ay=(fieldHeight-h)*0.5f;
-    menuFrame(renderer,ax,ay,w,h,s,"Survey Map");
-    const float x=ax+18*s,y=ay+48*s,side=w-36*s;
+void Game::returnToCamp(){
+    const Vec anchor{.5,29.,-7.5};
+    const auto originalTile=floorCell(feet);
+    world.stream(floorCell(anchor),2);
+    std::optional<Vec> landing;
+    double best=1.e30;
+    for(int dz=-4;dz<=4;++dz)for(int dx=-4;dx<=4;++dx){
+        const double distance=dx*dx+dz*dz;
+        if(distance>=best)continue;
+        const auto candidate=surveyGround(anchor+Vec{double(dx),0,double(dz)});
+        if(!candidate||std::abs(candidate->y-anchor.y)>7.)continue;
+        const Vec stand=*candidate+Vec{0,.035,0};
+        if(overlapsField(stand,1.,PlayerHeight))continue;
+        if(world.waterAt(stand+Vec{0,.45,0}))continue;
+        if(sweepField(stand,1.,1,-.12,PlayerHeight)<=-.119)continue;
+        best=distance;landing=stand;
+    }
+    if(!landing){
+        world.stream(originalTile,2);
+        message("No dry footing at camp. Stayed where you were.");
+        return;
+    }
+    scoutSub.leave(); // Leave the scout moored where it was, not at camp.
+    swimming.reset();
+    level=family=-1;
+    feet=*landing;
+    yaw=Pi;pitch=-.16;
+    zoom=goalZoom=0;precision=0;
+    flying=crouched=aiming=portalZoom=false;
+    sightBlend=0;
+    vertical.reset();smoothInput={};wheelCarry=0;
+    footstepGait.reset();
+    grounded=true;previousJump=true; // Require a fresh press after leaving the menu.
+    paused=false;focus();
+    message("Returned to camp");
+}
+void Game::openSurvey(){
+    map=true;
+    setSurveyPage(SurveyPage::Map);
+    surveyMapAction=scoutSub.position&&!scoutSub.piloting?0:1;
+    if(worldThreads.tracking>=0)journalRow=worldThreads.tracking;
+    else if(keelRoutePinned())journalRow=1;
+}
+void Game::setSurveyPage(SurveyPage page){
+    surveyPage=page;
+    waypointPicking=false;
+    fieldKitNotice.clear();
+    dispatchNotice.clear();
+}
+bool Game::journalCanTrack(int row) const{
+    return surveyReady&&row>=0&&row<threads::Count&&
+        (row!=1||worldThreadSites.coast)&&(row!=3||worldThreadSites.refuge)&&worldThreads.stage[row]<threads::stories[row].count;
+}
+void Game::toggleJournalTrack(){
+    if(journalRow==1&&keelSurveyGoal()){
+        const bool show=!keelRoutePinned();
+        keelSurvey.track(show);
+        if(show){worldThreads.tracking=-1;map=false;}
+        return;
+    }
+    if(worldThreads.tracking==journalRow){worldThreads.tracking=-1;return;}
+    if(!journalCanTrack(journalRow))return;
+    worldThreads.tracking=journalRow;
+    map=false;
+}
+survey_nav::Chart Game::surveyChart() const{
     const auto at=parent(floorCell(feet),32);
-    int maxTile=std::max(std::abs(at.x),std::abs(at.z));
-    if(scoutSub.position){
-        const auto tile=parent(floorCell(*scoutSub.position),32);
-        maxTile=std::max({maxTile,std::abs(tile.x),std::abs(tile.z)});
+    int extent=std::max(std::abs(at.x),std::abs(at.z));
+    const auto include=[&](Vec v){
+        const auto tile=parent(floorCell(v),32);
+        extent=std::max({extent,std::abs(tile.x),std::abs(tile.z)});
+    };
+    if(scoutSub.position)include(*scoutSub.position);
+    const int pin=worldThreads.tracking;
+    if(!routeBearing(pin).empty())include(journalGoal(pin,worldThreads.stage[pin]));
+    else if(keelRoutePinned())include(*keelSurveyGoal());
+    return survey_nav::Chart::around(feet,extent).narrowed(feet,surveyMapScale);
+}
+void Game::setSurveyScale(survey_nav::Scale scale){
+    if(!surveyReady||!map||surveyPage!=SurveyPage::Map||scale==surveyMapScale)return;
+    const auto previous=waypointPicking?surveyChart().groundAt(waypointX,waypointZ):std::nullopt;
+    surveyMapScale=scale;
+    if(previous){
+        const auto chart=surveyChart();
+        auto mark=chart.locate(*previous);
+        if(!mark.inside)mark=chart.locate(feet);
+        waypointX=mark.x;waypointZ=mark.z;
     }
-    const float extent=float(std::clamp(maxTile+6,8,64));
-    const float step=side/float(2*extent);
-    auto point=[&](Vec pos){return std::pair{x+(float(pos.x)/32+extent)*step,y+(float(pos.z)/32+extent)*step};};
+}
+void Game::chooseSurveyAction(int action){
+    if(!surveyReady||!map||surveyPage!=SurveyPage::Map)return;
+    if(action==0){toggleScoutReturn();return;}
+    if(action==3){setSurveyScale(survey_nav::nextScale(surveyMapScale));return;}
+    if(action==2){
+        personalWaypoint.point.reset();
+        surveyMapAction=1;
+        return;
+    }
+    if(action!=1)return;
+    const auto chart=surveyChart();
+    const auto cursor=chart.locate(personalWaypoint.point.value_or(feet));
+    waypointX=cursor.x;waypointZ=cursor.z;
+    waypointPicking=true;
+}
+void Game::commitSurveyWaypoint(double x,double z){
+    const auto chart=surveyChart();
+    auto point=chart.groundAt(x,z);
+    if(point)
+        if(const auto place=nearestSurveyLandmark(surveyLandmarks(),chart,x,z,.017))
+            point=place->at;
+    if(!point||!personalWaypoint.set(*point)){
+        message("That waypoint is outside the supported map.");
+        return;
+    }
+    waypointPicking=false;
+    surveyMapAction=1;
+    map=false;
+    message("Personal waypoint set. Your quest and scout pins are unchanged.");
+}
+void Game::surveyClick(float mouseX,float mouseY,int width,int height){
+    const auto view=field_ui::panel(surveyPage,width,height,bool(scoutSub.position),surveyReady);
+    if(!surveyReady)return;
+    if(waypointPicking){
+        const auto plot=view.chart(true);
+        if(plot.contains(mouseX,mouseY))
+            commitSurveyWaypoint(std::clamp(double((mouseX-plot.x)/plot.w),0.,1.),
+                                 std::clamp(double((mouseY-plot.y)/plot.h),0.,1.));
+        else if(view.zoomButton().contains(mouseX,mouseY))chooseSurveyAction(3);
+        else if(view.waypointButton(1).contains(mouseX,mouseY))waypointPicking=false;
+        else if(view.close().contains(mouseX,mouseY)){waypointPicking=false;map=false;}
+        return;
+    }
+    if(view.close().contains(mouseX,mouseY)){map=false;return;}
+    for(int i=0;i<int(field_ui::names.size());++i){
+        if(view.tab(i).contains(mouseX,mouseY)){setSurveyPage(SurveyPage(i));return;}
+    }
+    if(surveyPage==SurveyPage::Map){
+        if(view.zoomButton().contains(mouseX,mouseY)){surveyMapAction=3;chooseSurveyAction(3);}
+        else if(scoutSub.position&&view.scoutButton().contains(mouseX,mouseY))chooseSurveyAction(0);
+        else if(view.waypointButton(0).contains(mouseX,mouseY))chooseSurveyAction(1);
+        else if(personalWaypoint.point&&view.waypointButton(1).contains(mouseX,mouseY))chooseSurveyAction(2);
+        return;
+    }
+    if(surveyPage==SurveyPage::Dispatch){
+        for(int i=0;i<keeper_dispatch::Count;++i)if(view.row(i,surveyPage).contains(mouseX,mouseY)){
+            dispatchRow=i;dispatchNotice.clear();return;
+        }
+        if(view.button(surveyPage).contains(mouseX,mouseY))activateDispatch();
+        return;
+    }
+    const bool journal=surveyPage==SurveyPage::Journal;
+    const int count=journal?threads::Count:fieldkit::Count;
+    for(int i=0;i<count;++i){
+        if(!view.row(i,surveyPage).contains(mouseX,mouseY))continue;
+        if(journal)journalRow=i;
+        else if(fieldKitRow!=i){fieldKitRow=i;fieldKitNotice.clear();}
+        return; // Clicking a row only selects it. The action button confirms.
+    }
+    if(view.button(surveyPage).contains(mouseX,mouseY)){
+        if(journal)toggleJournalTrack();
+        else buyFieldKit();
+    }
+}
+
+std::string Game::waypointName(threads::Place site) const{
+    if(site==threads::Place::Shore && !worldThreadSites.coast)return "Inland Signal Post";
+    return std::string(threads::placeNames[std::size_t(site)]);
+}
+
+Vec Game::journalGoal(int story,int stage) const{
+    return threads::objectivePoint(worldThreadSites,threads::stories[story].legs[stage]);
+}
+std::string Game::routeBearing(int id) const{
+    if(!surveyReady || id<0 || id>=threads::Count ||
+       worldThreads.stage[id]>=threads::stories[id].count ||
+       (id==1 && !worldThreadSites.coast)||(id==3 && !worldThreadSites.refuge))return {};
+    const auto& leg=threads::stories[id].legs[worldThreads.stage[id]];
+    const Vec d=journalGoal(id,worldThreads.stage[id])-feet;
+    const double range=std::hypot(d.x,d.z);
+    const bool warning=id==0&&leg.place==threads::Place::Camp;
+    return (warning?"Camp Warning Beacon":waypointName(leg.place))+" / "+meters(range)+" "+bearing(std::atan2(d.x,-d.z));
+}
+
+namespace {
+constexpr Vec SignalLo{-.46,.68,-.40},SignalHi{.46,1.30,.40};
+constexpr Vec SignalLens{0,1.19,-.408};
+constexpr Vec WarningLo{-.41,.77,-.34},WarningHi{.41,1.42,.34};
+}
+namespace {
+constexpr Vec EchoLo{-.32,.24,-.23},EchoHi{.32,.68,.23};
+constexpr Vec EchoCenter{0,.46,0};
+constexpr Vec PlateLo{-.32,.24,-.24},PlateHi{.32,.36,.24},PlateCenter{0,.30,0};
+constexpr Vec DeskLo{-.66,.77,-.42},DeskHi{.66,1.23,.42};
+}
+void Game::advanceCoastalFish(double dt){
+    if(!surveyReady||!worldThreadSites.coast||!world.seed||level>=0)return;
+    const auto reef=worldThreadSites.at(threads::Place::Sounding);
+    const Vec eye=camera();
+    if(length(eye-reef)>coastfish::ActiveRange)return;
+    const auto wet=[&](Vec p){
+        const auto t=parent(floorCell(p),32);
+        return world.tileReady(t.x,t.z)&&world.waterAt(p);
+    };
+    std::optional<coastfish::Wake> wake;
+    if(scoutSub.piloting&&scoutSub.position)
+        wake=coastfish::Wake{*scoutSub.position,scoutSub.velocity-
+            campaign_water::current(*scoutSub.position,*world.seed)*.65};
+    coastfish::advance(echoShoal,reef,eye,dt,*world.seed,wet,wake);
+}
+namespace {
+constexpr Vec GardenLo{-.84,.14,-.84},GardenHi{.84,1.08,.84};
+constexpr Vec GardenCenter{0,.78,0};
+}
+std::optional<Vec> Game::submergedGarden(int id) const{
+    if(id<0||id>=lantern_gardens::Count||!gardenSites[id]||!modernWorld)return {};
+    Vec point=*gardenSites[id];
+    const auto cell=floorCell(point),tile=parent(cell,32);
+    if(!world.tileReady(tile.x,tile.z))return {};
+    const auto* roof=world.roof(cell);
+    if(!roof)return {};
+    point.y=roof->height(point.x-cell.x,point.z-cell.z);
+    if(world.waterAt(point-Vec{0,.24,0})||!world.waterAt(point+GardenCenter))return {};
+    for(Vec at:{Vec{.7,.67,0},Vec{-.7,.67,0},Vec{0,.67,.7},Vec{0,.67,-.7}})
+        if(!world.waterAt(point+at))return {};
+    return point;
+}
+std::optional<int> Game::aimedGarden() const{
+    if(!surveyReady||level>=0||flying||!swimming.active||scoutSub.piloting||body()<=.25)return {};
+    const auto eye=camera(),dir=viewDirection(yaw,pitch);
+    if(!world.waterAt(eye))return {};
+    for(int id=0;id<lantern_gardens::Count;++id){
+        if(!gardenSites[id]||length(eye-*gardenSites[id])>5.)continue;
+        if(const auto p=submergedGarden(id)){
+            const double hit=rayBox(eye,dir,*p+GardenLo,*p+GardenHi,lantern_gardens::Reach);
+            if(hit<lantern_gardens::Reach&&!world.ray(eye,dir,FineDepth,hit))return id;
+        }
+    }
+    return {};
+}
+bool Game::observeGarden(){
+    const auto id=aimedGarden();
+    if(!id)return false;
+    focus();
+    if(deviceTarget||gateTarget)return false;
+    const auto name=std::string(lantern_gardens::Names[*id]);
+    if(gardenLog.observe(*id))
+        message(name+" logged on the Survey Map. The colony brightens as you swim near.");
+    else message(name+" / Already logged. Leave the colony intact.");
+    return true;
+}
+bool Game::activeTidePoolMark(int id) const{
+    if(id<0||id>=tide_pool_marks::Count||!tidePoolSites[id])return false;
+    const Vec at=*tidePoolSites[id];
+    const Cell c=floorCell(at),tile=parent(c,32);
+    if(!world.tileReady(tile.x,tile.z))return false;
+    // The feature is decorative geometry, never a collider. If a player
+    // removes its supporting column or fills its water, hide the decoration.
+    for(int y=c.y-2;y<=c.y;++y)
+        if(world.altered({c.x,y,c.z}))return false;
+    constexpr double r=tide_pool_marks::Radius;
+    return world.waterAt(at)&&!world.overlaps(Box{at-Vec{r,.17,r},at+Vec{r,.17,r}});
+}
+std::optional<int> Game::aimedTidePoolMark() const{
+    if(!surveyReady||level>=0||flying||!swimming.active||scoutSub.piloting||precision<1)return {};
+    const Vec eye=camera(),dir=viewDirection(yaw,pitch);
+    constexpr double r=tide_pool_marks::Radius,reach=tide_pool_marks::Reach;
+    std::optional<int> closest;
+    double distance=reach;
+    for(int id=0;id<tide_pool_marks::Count;++id){
+        if(!tidePoolSites[id]||length(eye-*tidePoolSites[id])>reach+r||!activeTidePoolMark(id))continue;
+        if(!world.waterAt(eye))return {};
+        const auto at=*tidePoolSites[id];
+        const double hit=rayBox(eye,dir,at-Vec{r,.17,r},at+Vec{r,.17,r},reach);
+        if(hit<distance&&!world.ray(eye,dir,FineDepth,hit)){closest=id;distance=hit;}
+    }
+    return closest;
+}
+bool Game::observeTidePoolMark(){
+    const auto id=aimedTidePoolMark();
+    if(!id)return false;
+    focus();
+    if(deviceTarget||gateTarget)return false;
+    const auto name=std::string(tide_pool_marks::Names[*id]);
+    if(tidePoolLog.see(*id))message(name+" / Logged on the Survey Map.");
+    else message(name+" / Already logged. Leave the formation intact.");
+    return true;
+}
+void Game::drawTidePoolMarks(Vec eye){
+    // A submerged glint is visible at ordinary scale. Details and logging
+    // reward shrinking, while the exact same water and terrain remain solid.
+    for(int id=0;id<tide_pool_marks::Count;++id){
+        if(!tidePoolSites[id]||length(eye-*tidePoolSites[id])>3.5||!activeTidePoolMark(id))continue;
+        const auto at=*tidePoolSites[id];
+        if(!tidePoolMeshes[id].vertices){
+            Geometry geo;
+            constexpr std::array<Color,3> Inks{{{.39f,.87f,.9f},{.89f,.58f,.34f},{.74f,.72f,.55f}}};
+            const auto ink=Inks[id];
+            // A low mineral stalk visually anchors the feature to the bed.
+            const auto cell=floorCell(at);
+            const auto* roof=world.roof(cell);
+            if(!roof)continue;
+            const double base=roof->height(.5,.5)-at.y;
+            geo.tube({0,base,0},{0,-.09,0},.048,Copper,ink,6);
+            for(int j=0;j<7;++j){
+                const double angle=(j*2.399963)+(id*.71);
+                const Vec to{.129*std::cos(angle),.013*(j-3),.129*std::sin(angle)};
+                geo.tube({0,-.075,0},to,.012,Quartz,ink,5);
+                geo.stone(to,.023,Quartz,ink,3,6);
+            }
+            if(id==2){
+                geo.box({-.073,-.06,-.036},{.073,.066,.036},Stone,ink);
+                for(int k=0;k<3;++k)
+                    geo.tube({-.046,.038-k*.029,.038},{.039,.038-k*.029,.038},.005,Copper,{.99f,.82f,.54f},4);
+            }
+            tidePoolMeshes[id].upload(geo);
+        }
+        renderer.draw(tidePoolMeshes[id],at,1.,0.,nullptr,
+            float(.31+.11*std::sin(playTime*2.1+id*1.4)));
+    }
+}
+void Game::drawLanternGardens(Vec eye){
+    if(!worldThreadSites.coast||precision>2)return;
+    bool eyeWet=false,classified=false;
+    for(int id=0;id<lantern_gardens::Count;++id){
+        if(!gardenSites[id]||length(eye-*gardenSites[id])>lantern_gardens::DrawRange)continue;
+        if(!classified){eyeWet=world.waterAt(eye);classified=true;}
+        if(!eyeWet)return;
+        const auto at=submergedGarden(id);
+        if(!at)continue;
+        if(!gardenStems[id].vertices){
+            Geometry stem,glow;
+            constexpr std::array<Color,3> inks{{{.28f,.92f,.83f},{1.f,.63f,.24f},{.64f,.70f,1.f}}};
+            const auto ink=inks[id];
+            for(int j=0;j<7;++j){
+                const double theta=j*2.399963+id*.91;
+                const double radius=.15+.083*j;
+                const Vec axis{std::sin(theta),0,std::cos(theta)},right{-axis.z,0,axis.x};
+                const Vec base=axis*radius+Vec{0,.035,0};
+                const double height=.36+.080*((j*5+id)%7);
+                const Vec tip=base+axis*(.075+.014*j)+Vec{0,height,0};
+                const Color stalk{ink.r*.34f,ink.g*.43f,ink.b*.52f};
+                stem.stone(base,.11,Stone,{.34f,.48f,.45f},4,6);
+                stem.tube(base,tip,.028,Timber,stalk,6);
+                if(id==0){
+                    glow.stone(tip,.105,Lamp,ink,5,8);
+                    for(int k=0;k<3;++k)
+                        stem.tube(tip,tip+(axis*std::sin(k*2.*Pi/3)+right*std::cos(k*2.*Pi/3))*.075-Vec{0,.14,0},
+                            .013,Copper,stalk,5);
+                }else if(id==1){
+                    for(int k=-2;k<=2;++k){
+                        const Vec fringe=tip+right*(k*.082)+Vec{0,.23-.022*std::abs(k),0};
+                        stem.tube(tip-Vec{0,.22,0},fringe,.013,Copper,stalk,5);
+                        glow.stone(fringe,.034,Lamp,ink,4,6);
+                    }
+                }else{
+                    for(int k=0;k<4;++k){
+                        const Vec arm=tip+right*((k-1.5)*.064)+Vec{0,k*.045,0};
+                        stem.tube(base+Vec{0,height*.63,0},arm,.013,Copper,stalk,5);
+                        glow.stone(arm,.047,Lamp,ink,4,6);
+                    }
+                }
+            }
+            // The habitat placement is validated against actual underwater
+            // cells, so nonemissive stems can receive the same caustics as terrain.
+            for(auto& v:stem.points)v.id+=shore_waterline::OpticsTag;
+            gardenStems[id].upload(stem);gardenLights[id].upload(glow);
+        }
+        const double range=length(eye-(*at+GardenCenter));
+        const double sway=.095*std::sin(std::fmod(playTime,12.)*2.*Pi/4.+id*.9);
+        renderer.draw(gardenStems[id],*at,1.,sway);
+        renderer.draw(gardenLights[id],*at,1.,sway,nullptr,
+            lantern_gardens::light(id,playTime,range,swimming.active&&!scoutSub.piloting));
+    }
+}
+void Game::drawCoastalFish(Vec eye){
+    if(!worldThreadSites.coast||!echoShoal.initialized)return;
+    const Vec reef=worldThreadSites.at(threads::Place::Sounding);
+    if(length(eye-reef)>coastfish::ActiveRange||!world.waterAt(eye))return;
+    if(fishMeshRevision!=echoShoal.revision){
+        coastalFishGeometry.points.clear();
+        auto& g=coastalFishGeometry;
+        g.points.reserve(6000);
+        constexpr std::array<double,4> bodyX{-.34,-.18,.12,.40};
+        constexpr std::array<double,4> radii{.025,.115,.15,.042};
+        constexpr int Sides=6;
+        for(const auto& f:echoShoal.fish){
+            if(!f.live)continue;
+            const Vec origin=f.position-reef,side{-f.heading.z,0,f.heading.x},up{0,1,0};
+            const double beat=std::sin(f.tailPhase);
+            const auto p=[&](double x,double y,double z){
+                const double weight=std::clamp((-.04-x)*2.0,0.,1.);
+                return origin+(f.heading*x+up*y+side*(z+.163*weight*weight*beat))*f.length;
+            };
+            const auto flank=f.amber?Color{1.03f,.63f,.23f}:Color{.48f,1.00f,1.13f};
+            const auto back=f.amber?Color{.58f,.33f,.12f}:Color{.21f,.45f,.53f};
+            const Color belly{.80f,.92f,.85f},eyeTint{.13f,.20f,.17f};
+            const auto crossSection=[&](int ring,int n){
+                const double a=2.*Pi*n/Sides;
+                const double tall=f.amber?1.31:1.;
+                return p(bodyX[ring],std::cos(a)*radii[ring]*tall,std::sin(a)*radii[ring]*.64);
+            };
+            for(int ring=0;ring<3;++ring)for(int k=0;k<Sides;++k)
+                g.quad(crossSection(ring,k),crossSection(ring+1,k),crossSection(ring+1,k+1),crossSection(ring,k+1),
+                    Quartz,k==2||k==3?belly:k==0||k==5?back:flank);
+            for(int k=0;k<Sides;++k)
+                g.triangle(crossSection(3,k),p(.50,0,0),crossSection(3,k+1),Quartz,flank);
+            const Vec root=p(-.32,0,0),tip=p(-.55,0,0);
+            g.triangle(root,p(-.67,.18,0),tip,Quartz,flank);
+            g.triangle(root,tip,p(-.67,-.15,0),Quartz,flank);
+            g.triangle(p(.16,.125,0),p(-.11,.26,0),p(-.22,.075,0),Quartz,back);
+            for(double z:{-1.,1.}){
+                g.triangle(p(.14,-.04,z*.071),p(-.14,-.12,z*.23),p(-.03,-.10,z*.063),Quartz,flank);
+                g.stone(p(.32,.041,z*.047),f.length*.025,Coal,eyeTint,3,5);
+            }
+        }
+        coastalFish.upload(g,true);
+        fishMeshRevision=echoShoal.revision;
+    }
+    renderer.draw(coastalFish,reef);
+}
+
+void Game::drawEchoWreck(Vec eye){
+    if(!worldThreadSites.coast)return;
+    const Vec at=worldThreadSites.at(threads::Place::Sounding);
+    const auto tile=parent(floorCell(at),32);
+    if(length(eye-at)>52. || !world.tileReady(tile.x,tile.z))return;
+    if(!echoWreck.vertices){
+        // A broken survey skiff: visible keel, sprung ribs, torn plating
+        // and a recorder on the floating end of the old signal cable.
+        Geometry hull,recorder,beacon;
+        const double floor=worldThreadSites.wreckBed-at.y;
+        const Color steel{.65f,.79f,.76f}, iron{.58f,.55f,.47f};
+        const Color rust{.73f,.48f,.26f},brass{1.0f,.78f,.46f};
+        hull.tube({0,floor+.14,-1.65},{0,floor+.19,1.62},.105,Iron,iron);
+        const auto rib=[&](int i,double side){
+            constexpr std::array<double,5> widths{.27,.76,.88,.69,.23};
+            return Vec{side*widths[i],floor+.49+.095*i,1.6-.79*i};
+        };
+        for(int i=0;i<5;++i){
+            const Vec p{0,floor+.145,1.6-.79*i};
+            for(double edge:{-1.,1.})hull.tube(p,rib(i,edge),.055,Iron,rust);
+            if(i==4)continue;
+            for(double edge:{-1.,1.}){
+                if(edge>0 && (i==1||i==2))continue; // a split open side
+                const Vec a=rib(i,edge),b=rib(i+1,edge);
+                hull.tube(a,b,.050,Iron,steel);
+                hull.quad(a,b,{0,floor+.15,b.z},{0,floor+.15,a.z},Steel,steel);
+            }
+        }
+        hull.box({-.42,floor+.19,.50},{.39,floor+.29,1.06},Timber);
+        hull.tube({-.45,floor+.27,-.55},{.58,floor+.88,.09},.064,Copper,rust);
+        hull.tube({-.46,floor+.27,-.55},{-.57,-.25,-.35},.022,Iron,iron);
+        hull.tube({-.57,-.25,-.35},{-.19,.28,0},.022,Iron,iron);
+        hull.tube({.17,.17,0},{.17,.31,0},.036,Iron,iron);
+        hull.stone({.17,.16,0},.13,Copper,brass,4,8);
+        recorder.box(EchoLo,EchoHi,BrassTexture,brass);
+        for(double x:{-.24,.24})
+            recorder.box({x-.035,.23,-.241},{x+.035,.69,.241},Iron,{.82f,.75f,.66f});
+        recorder.tube({-.21,.68,0},{-.21,.87,0},.027,Iron,iron);
+        for(double z:{-.235,.235})
+            beacon.stone({0,.48,z},.066,Lamp,{.40f,.95f,.84f},4,8);
+        echoWreck.upload(hull);echoRecorder.upload(recorder);echoRecorderGlow.upload(beacon);
+    }
+    renderer.draw(echoWreck,at);
+    if(keelSurvey.stage()==keel_survey::Stage::Dive && world.waterAt(keelPlateAt()+PlateCenter)){
+        if(!keelPlate.vertices){
+            Geometry plate;
+            plate.box(PlateLo,PlateHi,BrassTexture,{.96f,.66f,.32f});
+            for(double x:{-.23,.23})for(double z:{-.15,.15})
+                plate.stone({x,.37,z},.033,Iron,{.55f,.70f,.68f},4,8);
+            plate.tube({-.14,.37,0},{.14,.37,0},.025,Copper,{1.f,.77f,.40f},8);
+            keelPlate.upload(plate);
+        }
+        renderer.draw(keelPlate,keelPlateAt(),1,0,nullptr,.62f);
+    }
+    if(worldThreads.stage[1]==0 && world.waterAt(at+EchoCenter)){
+        renderer.draw(echoRecorder,at);
+        renderer.draw(echoRecorderGlow,at,1,0,nullptr,1.10f);
+    }
+}
+void Game::drawTideDesk(Vec eye){
+    if(!worldThreadSites.coast)return;
+    const Vec point=worldThreadSites.at(threads::Place::TideDesk);
+    if(length(eye-point)>42.)return;
+    const auto at=surveyGround(point);
+    if(!at)return;
+    if(!tideDesk.vertices){
+        Geometry desk,log;
+        const Color wood{.70f,.52f,.34f},brass{.77f,.62f,.35f},
+                    paper{.88f,.83f,.66f},ink{.22f,.42f,.52f};
+        for(double x:{-.53,.53})for(double z:{-.31,.31})
+            desk.box({x-.055,-.14,z-.055},{x+.055,.87,z+.055},Timber,wood);
+        desk.box({-.67,.79,-.44},{.67,.89,.44},Timber,wood);
+        desk.box({-.63,.89,.32},{.63,.98,.40},Copper,brass);
+        for(double x:{-.35,.30}){
+            desk.box({x-.18,.89,-.26},{x+.18,.907,.22},Timber,paper);
+            for(int i=0;i<4;++i)
+                desk.tube({x-.13,.914,-.10+i*.065},{x+.115,.914,-.05+i*.065},
+                    .008,Copper,ink);
+        }
+        desk.box({-.56,.90,-.36},{-.34,.95,-.27},Copper,brass);
+        log.box({-.16,.89,-.12},{.16,1.07,.14},Steel,brass);
+        for(double x:{-.09,0.,.09})log.tube({x,1.086,-.075},{x,1.086,.075},.014,Copper);
+        log.stone({0,1.092,.092},.035,Lamp,{.32f,.84f,.73f},4,8);
+        tideDesk.upload(desk);tideLog.upload(log);
+    }
+    renderer.draw(tideDesk,*at);
+    if(worldThreads.tideLogFiled())renderer.draw(tideLog,*at,1,0,nullptr,.50f);
+}
+Vec Game::keelPlateAt() const{
+    return worldThreadSites.at(threads::Place::Sounding)+Vec{.66,-.18,0};
+}
+std::optional<Vec> Game::keelSurveyGoal() const{
+    if(!surveyReady||!worldThreadSites.coast||!worldThreads.tideLogFiled())return {};
+    using enum keel_survey::Stage;
+    if(keelSurvey.stage()==Dive)return keelPlateAt();
+    if(keelSurvey.stage()==Return)return worldThreadSites.at(threads::Place::TideDesk);
+    return {};
+}
+bool Game::keelRoutePinned() const{
+    return keelSurvey.tracked()&&bool(keelSurveyGoal())&&routeBearing(worldThreads.tracking).empty();
+}
+bool Game::aimsAtKeelPlate() const{
+    if(!keelSurveyGoal()||keelSurvey.stage()!=keel_survey::Stage::Dive||level>=0||
+       flying||scoutSub.piloting||!swimming.active||body()<=.25)return false;
+    const Vec at=keelPlateAt(),eye=camera();
+    const auto tile=parent(floorCell(at),32);
+    if(!world.tileReady(tile.x,tile.z)||!world.waterAt(eye)||!world.waterAt(at+PlateCenter))return false;
+    const auto contact=threads::Contact{feet,body(),true,false,true,false};
+    if(!threads::qualifies(threads::stories[1].legs[0],at,contact))return false;
+    const double hit=rayBox(eye,viewDirection(yaw,pitch),at+PlateLo,at+PlateHi,2.8);
+    return hit<2.8&&!world.ray(eye,viewDirection(yaw,pitch),FineDepth,hit);
+}
+bool Game::recoverKeelPlate(){
+    if(!aimsAtKeelPlate()||!keelSurvey.take())return false;
+    message("Keel plate recovered. Take it to the camp Chart Desk to calibrate your swim trim.");
+    return true;
+}
+bool Game::aimsAtTideDesk() const{
+    if(!surveyReady||!worldThreadSites.coast||level>=0||scoutSub.piloting||
+       swimming.active||flying||!grounded)return false;
+    const auto& leg=threads::stories[1].legs[2];
+    const Vec point=worldThreadSites.at(leg.place);
+    const threads::Contact contact{feet,body(),true,grounded,false,flying};
+    if(!threads::qualifies(leg,point,contact))return false;
+    const auto at=surveyGround(point);
+    if(!at)return false;
+    const Vec eye=camera(),dir=viewDirection(yaw,pitch);
+    constexpr double reach=3.4;
+    const double hit=rayBox(eye,dir,*at+DeskLo,*at+DeskHi,reach);
+    return hit<reach&&!world.ray(eye,dir,FineDepth,hit);
+}
+bool Game::useTideDesk(){
+    if(!aimsAtTideDesk())return false;
+    focus();
+    if(deviceTarget||gateTarget)return false;
+    if(dispatchLead()==keeper_dispatch::Lead::Return){
+        if(dispatchLog.archive(dispatchLead(),true,progression))
+            message("A Light Inland / The coast and hill signals are one network again. +12 Lifebloom.");
+        else message("A Light Inland / The dispatch is ready. Make space for 12 Lifebloom.");
+        return true;
+    }
+    if(worldThreads.tideLogFiled()){
+        if(keelSurvey.open(true))
+            message("Keel Survey accepted. Recover the bronze plate beside the wreck's split rail.");
+        else if(keelSurvey.file())
+            message("Keel Survey filed. Swim trim calibrated: +10% horizontal thrust at full size.");
+        else if(keelSurvey.stage()==keel_survey::Stage::Dive)
+            message("Keel Survey open. Dive to the wreck and look beside the split rail.");
+        else message("Crew log: swim trim calibrated. The current ran sideways at the wreck.");
+        return true;
+    }
+    if(worldThreads.stage[1]!=2){
+        message("Camp Chart Desk: empty. Recover the wreck's tide recorder and return via Shore Station.");
+        return true;
+    }
+    const threads::Contact contact{feet,body(),true,grounded,false,flying};
+    const auto update=threads::observe(worldThreads,worldThreadSites,contact,progression,threads::Place::TideDesk);
+    if(!(update.moved&2u))return false;
+    if(worldThreads.tracking==1)worldThreads.tracking=-1;
+    message(update.paid&2u?"Crew log filed at camp. +18 Lifebloom":
+        "Crew log filed at camp. Reward waits for wallet space.");
+    return true;
+}
+bool Game::aimsAtEchoRecorder() const{
+    if(!surveyReady||!worldThreadSites.coast||level>=0||flying||scoutSub.piloting||
+       !swimming.active||worldThreads.stage[1]!=0||body()<=.25)return false;
+    const auto at=worldThreadSites.at(threads::Place::Sounding);
+    if(std::abs(feet.x-at.x)>3. || std::abs(feet.z-at.z)>3.)return false;
+    const Vec eye=camera(),dir=viewDirection(yaw,pitch);
+    const auto tile=parent(floorCell(at),32);
+    if(!world.tileReady(tile.x,tile.z)||!world.waterAt(eye)||!world.waterAt(at+EchoCenter))return false;
+    const threads::Contact c{feet,body(),true,false,true,flying};
+    if(!threads::qualifies(threads::stories[1].legs[0],at,c))return false;
+    const double hit=rayBox(eye,dir,at+EchoLo,at+EchoHi,2.8);
+    return hit<2.8&&!world.ray(eye,dir,FineDepth,hit);
+}
+bool Game::recoverEchoRecorder(){
+    if(!aimsAtEchoRecorder())return false;
+    const threads::Contact contact{feet,body(),true,false,true,false};
+    const auto step=threads::observe(worldThreads,worldThreadSites,contact,progression,threads::Place::Sounding);
+    if(!(step.moved&2u))return false;
+    message("Tide recorder recovered. Get ashore with the crew's last log.");
+    return true;
+}
+
+namespace {
+constexpr Vec RubbingLo{-.11,.071,-.075},RubbingHi{.11,.22,.075},RubbingAim{0,.145,0};
+}
+std::optional<Vec> Game::surveyGround(Vec at) const{
+    // Never request streaming from rendering. Use the actual sampled terrain
+    // under each prop so it also follows terrain changes rather than floating.
+    const auto c=floorCell(at);
+    const auto tile=parent(c,32);
+    if(!world.tileReady(tile.x,tile.z))return {};
+    const auto* roof=world.roof(c);
+    if(!roof)return {};
+    at.y=roof->height(at.x-c.x,at.z-c.z);
+    if(world.waterAt(at+Vec{0,.12,0}))return {};
+    return at;
+}
+void Game::drawSmallRoad(Vec eye){
+    const Vec from=worldThreadSites.at(threads::Place::Glade);
+    const Vec to=worldThreadSites.at(threads::Place::Notch);
+    if(length(eye-from)>62. && length(eye-to)>62.)return;
+    if(!smallRoadMarker.vertices){
+        Geometry marker,nail,notch,seal;
+        const Color shale{.63f,.67f,.59f},rust{.78f,.55f,.30f},linen{.97f,.84f,.59f};
+        // Tall trail cairn with a copper fork and a torn survey ribbon.
+        marker.stone({0,.19,0},.42,Stone,shale,5,9);
+        marker.stone({-.04,.46,.03},.29,Stone,shale,5,8);
+        marker.stone({.06,.67,-.01},.21,Stone,shale,5,7);
+        marker.tube({.04,.49,0},{.04,1.31,0},.035,Timber);
+        marker.tube({.04,.97,0},{.26,1.21,0},.026,Copper,rust);
+        marker.tube({.04,.97,0},{-.18,1.18,0},.026,Copper,rust);
+        marker.quad({.04,1.21,.014},{.38,1.20,.08},{.31,1.08,.09},{.04,1.09,.014},Timber,linen);
+        // Small nails double as visual breadcrumbs and have no edit/save cost.
+        nail.stone({0,.026,0},.058,Copper,rust,4,7);
+        nail.stone({0,.066,0},.028,Lamp,{.99f,.57f,.29f},4,6);
+        for(double x:{-.24,.24}){
+            notch.stone({x,.13,0},.14,Stone,shale,5,8);
+            notch.stone({x*.94,.27,.014},.108,Stone,shale,5,7);
+            notch.stone({x*.71,.36,.015},.093,Stone,shale,4,8);
+        }
+        notch.tube({-.22,.36,.02},{.18,.40,-.035},.073,Stone,shale);
+        notch.box({-.13,-.045,-.12},{.13,.071,.12},Stone,shale);
+        seal.box(RubbingLo,RubbingHi,BrassTexture,linen);
+        for(double z:{-.077,.077}){
+            seal.tube({-.064,.105,z},{.061,.105,z},.009,Copper,rust);
+            seal.tube({-.038,.145,z},{.053,.145,z},.009,Copper,rust);
+            seal.stone({0,.183,z},.024,Lamp,{.98f,.72f,.34f},4,7);
+        }
+        smallRoadMarker.upload(marker);smallRoadNail.upload(nail);
+        smallRoadNotch.upload(notch);smallRoadSeal.upload(seal);
+    }
+    if(const auto at=surveyGround(from))renderer.draw(smallRoadMarker,*at);
+    const Vec across=unit(Vec{from.z-to.z,0,to.x-from.x});
+    for(int i=1;i<=5;++i){
+        const Vec trail=from+(to-from)*(double(i)/6.)+across*std::sin(i*.9)*.48;
+        if(length(eye-trail)<20.)
+            if(const auto at=surveyGround(trail))renderer.draw(smallRoadNail,*at,1,0,nullptr,.45f);
+    }
+    if(const auto at=surveyGround(to)){
+        renderer.draw(smallRoadNotch,*at);
+        renderer.draw(smallRoadSeal,*at,1,0,nullptr,worldThreads.stage[2]<2?.75f:0.f);
+    }
+}
+bool Game::aimsAtSmallRoad() const{
+    if(!surveyReady||level>=0||flying||scoutSub.piloting||swimming.active||
+       !grounded||worldThreads.stage[2]!=1||body()>.25)return false;
+    const Vec site=worldThreadSites.at(threads::Place::Notch);
+    const threads::Contact contact{feet,body(),true,grounded,false,flying};
+    if(!threads::qualifies(threads::stories[2].legs[1],site,contact))return false;
+    const auto at=surveyGround(site);
+    if(!at)return false;
+    const Vec eye=camera(),dir=viewDirection(yaw,pitch);
+    const double reach=.56+1.5*body();
+    const double hit=rayBox(eye,dir,*at+RubbingLo,*at+RubbingHi,reach);
+    return hit<reach&&!world.ray(eye,dir,FineDepth,hit);
+}
+bool Game::readSmallRoad(){
+    if(!aimsAtSmallRoad())return false;
+    focus();
+    if(deviceTarget||gateTarget)return false;
+    const threads::Contact contact{feet,body(),true,grounded,false,flying};
+    const auto step=threads::observe(worldThreads,worldThreadSites,contact,progression,threads::Place::Notch);
+    if(!(step.moved&4u))return false;
+    message("Rubbing copied. The little road was here all along. Bring your notes back to the glade.");
+    return true;
+}
+
+namespace {
+constexpr Vec RefugeLo{-.42,.56,-.31},RefugeHi{.42,1.46,.31};
+constexpr Vec CrownLo{-.42,.17,-.36},CrownHi{.42,.72,.36};
+}
+std::optional<Vec> Game::keeperSignGround(const keeper_trail::Post& post) const{
+    const auto at=surveyGround(post.foot);
+    // Do not let a waymark drop down a shaft or appear inside new terrain.
+    if(!at||std::abs(at->y-post.foot.y)>.65||
+       world.overlaps(*at+Vec{0,.17,0},.26,4.8))return {};
+    return at;
+}
+void Game::drawKeeperTrail(Vec eye){
+    if(level>=0)return;
+    int drawn=0;
+    for(const auto& post:keeperTrail){
+        if(length(eye-post.foot)>34.)continue;
+        const auto at=keeperSignGround(post);
+        if(!at)continue;
+        if(!keeperTrailSign.vertices){
+            Geometry sign;
+            const Color slate{.40f,.47f,.45f},wood{.47f,.31f,.19f},brass{.95f,.66f,.29f};
+            sign.stone({0,.08,0},.21,Stone,slate,4,7);
+            sign.tube({0,-.13,0},{0,1.24,0},.045,Timber,wood,7);
+            sign.box({-.29,.88,-.055},{.19,1.17,.055},Timber,wood);
+            for(double side:{-1.,1.}){
+                const double z=.058*side;
+                // Brass grain follows the trail on both faces, even when
+                // read from the opposite shoulder.
+                const Vec lo{-.22,.991,z},hi{.085,1.043,z};
+                sign.box({lo.x,lo.y,z-.004},{hi.x,hi.y,z+.004},Copper,brass);
+                const Vec a{.065,.926,z},b{.244,1.017,z},c{.065,1.108,z};
+                if(side>0)sign.triangle(a,b,c,Copper,brass);
+                else sign.triangle(c,b,a,Copper,brass);
+            }
+            keeperTrailSign.upload(sign);
+        }
+        renderer.draw(keeperTrailSign,*at,1,std::atan2(-post.onward.z,post.onward.x));
+        if(++drawn==24)break;
+    }
+}
+bool Game::aimsAtKeeperSign() const{
+    if(!surveyReady||level>=0||scoutSub.piloting||swimming.active||flying||!grounded||body()<=.25)return false;
+    const Vec eye=camera(),dir=viewDirection(yaw,pitch);
+    for(const auto& post:keeperTrail){
+        if(length(eye-post.foot)>5.)continue;
+        const auto at=keeperSignGround(post);
+        if(!at)continue;
+        // The board turns with the route. Test the board in that same local
+        // frame rather than letting a large axis-aligned box catch empty air.
+        const auto local=[&](Vec v){return Vec{
+            v.x*post.onward.x+v.z*post.onward.z,v.y,
+            -v.x*post.onward.z+v.z*post.onward.x};};
+        const double hit=rayBox(local(eye-*at),local(dir),{-.29,.88,-.062},{.245,1.17,.062},3.2);
+        if(hit<3.2&&!world.ray(eye,dir,FineDepth,hit))return true;
+    }
+    return false;
+}
+bool Game::readKeeperSign(){
+    if(!aimsAtKeeperSign())return false;
+    focus();
+    if(deviceTarget||gateTarget)return false;
+    message("Keeper's Trail: Glass Crown. Follow the brass arrows uphill.");
+    return true;
+}
+void Game::drawRefuge(Vec eye){
+    if(!worldThreadSites.refuge)return;
+    for(const auto site:{threads::Place::Refuge,threads::Place::Crown}){
+        const Vec point=worldThreadSites.at(site);
+        if(length(eye-point)>62.)continue;
+        const auto at=surveyGround(point);
+        if(!at)continue;
+        if(site==threads::Place::Refuge){
+            if(!refugeFrame.vertices){
+                Geometry frame,lens;
+                const Color cedar{.51f,.34f,.22f},bronze{.77f,.53f,.27f},
+                    tile{.31f,.42f,.43f};
+                frame.box({-.63,-.15,-.41},{.63,.11,.41},Stone,tile);
+                for(double x:{-.42,.42})for(double z:{-.25,.25}){
+                    frame.tube({x,.11,z},{x,1.62,z},.053,Timber,cedar);
+                    frame.tube({x,.82,z},{x*.48,1.52,z},.029,Timber,cedar);
+                }
+                frame.box({-.39,.58,-.28},{.39,.70,.28},Timber,cedar);
+                frame.box({-.40,1.32,-.30},{.40,1.43,.30},Copper,bronze);
+                frame.tube({-.61,1.56,0},{.61,1.56,0},.039,Timber,cedar);
+                for(double z:{-.48,.48})
+                    frame.quad({-.68,1.55,z},{.68,1.55,z},{.68,1.92,0},{-.68,1.92,0},Stone,tile);
+                for(double y:{.71,1.28})frame.stone({0,y,0},.19,Copper,bronze,4,9);
+                lens.stone({0,1.00,0},.20,Lamp,{1.f,.66f,.30f},7,14);
+                for(double x:{-.14,.14})for(double z:{-.14,.14})
+                    lens.tube({x,.77,z},{x,1.24,z},.014,Copper,bronze);
+                refugeFrame.upload(frame);refugeLens.upload(lens);
+            }
+            renderer.draw(refugeFrame,*at);
+            if(worldThreads.stage[3]==3)renderer.draw(refugeLens,*at,1,0,nullptr,1.45f);
+        }else{
+            if(!crownCache.vertices){
+                Geometry cairn;
+                const Color shale{.53f,.62f,.68f},brass{.84f,.62f,.34f};
+                cairn.stone({0,.14,0},.48,Stone,shale,5,8);
+                cairn.stone({.10,.35,.07},.30,Stone,shale,5,8);
+                cairn.box({-.28,.32,-.24},{.28,.56,.24},Copper,brass);
+                for(double x:{-.19,.19})
+                    cairn.tube({x,.57,-.225},{x,.57,.225},.021,Iron);
+                cairn.tube({-.48,.21,.23},{-.48,1.38,.23},.033,Timber);
+                cairn.quad({-.48,1.35,.23},{-.09,1.24,.26},{-.17,1.11,.27},{-.48,1.12,.23},
+                    Timber,{.44f,.70f,.74f});
+                crownCache.upload(cairn);
+            }
+            renderer.draw(crownCache,*at);
+        }
+    }
+}
+std::optional<threads::Place> Game::aimedRefuge() const{
+    if(!surveyReady||!worldThreadSites.refuge||level>=0||scoutSub.piloting||
+       swimming.active||flying||!grounded||body()<=.25)return {};
+    const auto state=worldThreads.stage[3];
+    const auto site=state==1?threads::Place::Crown:threads::Place::Refuge;
+    const auto point=worldThreadSites.at(site);
+    const auto at=surveyGround(point);
+    if(!at||std::hypot(feet.x-at->x,feet.z-at->z)>3.75||std::abs(feet.y-at->y)>2.6)return {};
+    const auto dir=viewDirection(yaw,pitch),eye=camera();
+    const bool crown=site==threads::Place::Crown;
+    const double hit=rayBox(eye,dir,*at+(crown?CrownLo:RefugeLo),*at+(crown?CrownHi:RefugeHi),3.4);
+    if(hit>=3.4||world.ray(eye,dir,FineDepth,hit))return {};
+    return site;
+}
+bool Game::useRefuge(){
+    const auto site=aimedRefuge();
+    if(!site)return false;
+    focus();
+    if(deviceTarget||gateTarget)return false;
+    const threads::Contact contact{feet,body(),true,grounded,false,flying};
+    const auto change=threads::observe(worldThreads,worldThreadSites,contact,progression,site);
+    if(change.moved&8u){
+        if(*site==threads::Place::Crown)
+            message("The keeper's lens is intact. Carry it back to Cedar Refuge.");
+        else message(change.paid&8u?"Cedar Refuge lit. +24 Lifebloom":
+            "Cedar Refuge lit. Reward waits for wallet space.");
+    }else message(worldThreads.stage[3]==3?"The lantern still burns. The road is yours.":
+        "A cold lantern. Its keeper took the lens to Glass Crown.");
+    return true;
+}
+
+void Game::drawSignalStations(Vec eye){
+    for(auto site:{threads::Place::Ridge,threads::Place::Shore}){
+        const Vec at=worldThreadSites.at(site);
+        const auto cell=floorCell(at);
+        if(length(eye-at)>100 || !world.tileReady(cell.x>>5,cell.z>>5))continue;
+        auto& mesh=site==threads::Place::Ridge?signalTower:signalReceiver;
+        if(!mesh.vertices){
+            Geometry frame;
+            frame.box({-.53,-.40,-.44},{.53,.14,.44},Stone,{.66f,.72f,.73f});
+            for(double x:{-.35,.35}){
+                frame.tube({x,.10,-.29},{x,1.29,-.29},.052,Iron);
+                frame.tube({x,.10,.29},{x,1.29,.29},.052,Iron);
+                frame.tube({x,.21,-.29},{x,.83,.29},.027,Iron);
+            }
+            frame.box(SignalLo,SignalHi,Steel,{.43f,.63f,.60f});
+            frame.box({-.47,1.27,-.42},{.47,1.35,.42},Copper,{.65f,.55f,.41f});
+            for(double x:{-.29,.29})for(double z:{-.40,.40}){
+                const double side=z>0?1.:-1.;
+                frame.box({x-.10,.87,z-.018},{x+.10,1.14,z+.018},Iron);
+                for(double y:{.92,.99,1.06})frame.tube({x-.07,y,z+side*.024},{x+.07,y,z+side*.024},.014,Copper);
+            }
+            frame.tube({0,1.30,.11},{0,site==threads::Place::Ridge?3.60:2.05,.11},.046,Iron);
+            if(site==threads::Place::Ridge){
+                for(double y:{2.13,2.55,2.97}){
+                    const double span=.59-(y-2.13)*.29;
+                    frame.tube({-span,y,.11},{span,y,.11},.038,Copper);
+                    frame.tube({0,y,-span},{0,y,span+.14},.024,Iron);
+                }
+                frame.tube({-.68,.12,.55},{0,2.51,.11},.014,Iron);
+                frame.tube({.68,.12,-.51},{0,2.51,.11},.014,Iron);
+            }else for(int i=-2;i<=2;++i)
+                frame.tube({i*.11,1.58,.08},{i*.17,1.87,-.32},.022,Copper);
+            mesh.upload(frame);
+        }
+        if(!signalLamp.vertices){
+            Geometry lens;
+            for(double z:{SignalLens.z,-SignalLens.z})
+                lens.stone({0,SignalLens.y,z},.061,Lamp,{.39f,.90f,.73f},4,8);
+            signalLamp.upload(lens);
+        }
+        renderer.draw(mesh,at);
+        const bool live=worldThreads.stage[0]>(site==threads::Place::Ridge?0:1);
+        renderer.draw(signalLamp,at,1,0,nullptr,live?1.25f:0.f);
+    }
+}
+void Game::drawWarningPost(Vec at){
+    if(!warningFrame.vertices){
+        Geometry frame,lens,flag;
+        const Color wood{.68f,.57f,.45f},copper{.78f,.55f,.35f},warn{.92f,.36f,.17f};
+        frame.box({-.47,-.18,-.39},{.47,.13,.39},Stone);
+        for(double x:{-.28,.28}){
+            frame.box({x-.065,.08,-.14},{x+.065,2.10,.14},Timber,wood);
+            frame.tube({x,.35,-.14},{-x,.74,-.14},.026,Iron);
+        }
+        frame.box(WarningLo,WarningHi,Timber,wood);
+        for(double z:{-.35,.35}){
+            frame.box({-.31,.92,z-.01},{.31,1.30,z+.01},Copper,copper);
+            frame.box({-.27,.98,z-.022},{.21,1.23,z+.022},Timber,{.89f,.83f,.68f});
+            for(int i=0;i<3;++i)
+                frame.tube({-.22,1.03+i*.065,z},{.09+i*.04,1.03+i*.065,z},.013,Iron);
+        }
+        frame.box({-.23,2.13,-.23},{.23,2.23,.23},Copper);
+        frame.box({-.27,2.61,-.26},{.27,2.72,.26},Copper);
+        for(double x:{-.184,.184})for(double z:{-.185,.185})
+            frame.tube({x,2.2,z},{x,2.65,z},.017,Iron);
+        frame.tube({0,2.71,0},{0,3.30,0},.038,Iron);
+        lens.stone({0,2.42,0},.188,Lamp,{1.f,.67f,.19f},6,10);
+        for(int i=0;i<7;++i){
+            const double a=i/7.,b=(i+1)/7.;
+            const auto edge=[](double t,double y){return Vec{t*1.28,y+.04*std::sin(t*8.),.065*std::sin(t*7.)};};
+            flag.quad(edge(a,0),edge(b,0),edge(b,-.61*(1.-b)),edge(a,-.61*(1.-a)),Timber,warn);
+        }
+        warningFrame.upload(frame);warningLens.upload(lens);warningFlag.upload(flag);
+    }
+    renderer.draw(warningFrame,at);
+    const bool raised=worldThreads.warningRaised();
+    renderer.draw(warningLens,at,1,0,nullptr,raised?1.6f:0.f);
+    if(raised)renderer.draw(warningFlag,at+Vec{.03,3.24,0},1,.18*std::sin(playTime*1.8));
+}
+std::optional<threads::Place> Game::aimedSignalStation() const{
+    if(!surveyReady||level>=0||scoutSub.piloting||swimming.active||flying||!grounded)return {};
+    const Vec eye=camera(),dir=viewDirection(yaw,pitch);
+    const threads::Contact contact{feet,body(),true,grounded,false,flying};
+    constexpr double reach=3.6;
+    for(const auto& leg:threads::stories[0].legs){
+        if(leg.way!=threads::Way::Operate)continue;
+        const auto point=threads::objectivePoint(worldThreadSites,leg);
+        if(!threads::qualifies(leg,point,contact))continue;
+        const bool campPost=leg.place==threads::Place::Camp;
+        const auto at=campPost?surveyGround(point):std::optional{point};
+        if(!at)continue;
+        const auto cell=floorCell(*at);
+        if(!world.tileReady(cell.x>>5,cell.z>>5))continue;
+        const double hit=rayBox(eye,dir,*at+(campPost?WarningLo:SignalLo),*at+(campPost?WarningHi:SignalHi),reach);
+        if(hit>=reach)continue;
+        const auto obstruction=world.ray(eye,dir,FineDepth,hit);
+        if(!obstruction)return leg.place;
+    }
+    return {};
+}
+bool Game::useSignalStation(){
+    // Normal tools, furniture, portals, and the scout keep their own input.
+    const auto station=aimedSignalStation();
+    if(!station)return false;
+    focus();
+    if(deviceTarget || gateTarget)return false;
+    if(threads::signalStation(worldThreads)!=station){
+        if(*station==threads::Place::Shore && worldThreads.stage[0]==0)
+            message("Receiver: silence. The ridge relay is still offline.");
+        else if(*station==threads::Place::Camp)
+            message(worldThreads.warningRaised()?"Warning posted: keep to high ground after dark.":"No warning logged yet. The shore receiver holds the last transmission.");
+        else message("Signal holds steady.");
+        return true;
+    }
+    const threads::Contact contact{feet,body(),true,grounded,false,flying};
+    const auto advance=threads::observe(worldThreads,worldThreadSites,contact,progression,station);
+    if(advance.moved&1u){
+        if(*station==threads::Place::Camp){
+            if(worldThreads.tracking==0)worldThreads.tracking=-1;
+            message(advance.paid&1u?"Beacon lit. Keep to high ground after dark. +18 Lifebloom":
+                "Beacon lit. Keep to high ground after dark. Reward waits for wallet space.");
+        }else message(*station==threads::Place::Ridge?
+            "Relay online. Its far receiver is waiting.":
+            "Warning decoded: keep to high ground after dark. Raise the beacon at camp.");
+    }
+    return true;
+}
+
+void Game::updateWorldThreads(double dt){
+    if(!surveyReady || level>=0 || scoutSub.piloting)return;
+    surveyPoll-=std::max(0.,dt);
+    if(surveyPoll>0)return;
+    surveyPoll=.12;
+    const bool diving=swimming.active && world.waterAt(camera());
+    const threads::Contact check{feet,body(),true,grounded&&!swimming.active,diving,flying};
+    const auto advance=threads::observe(worldThreads,worldThreadSites,check,progression);
+    if(!(advance.moved|advance.paid))return;
+    int id=worldThreads.tracking;
+    if(id<0 || !((advance.moved|advance.paid)&(1u<<unsigned(id)))){
+        id=0;while(id<threads::Count && !((advance.moved|advance.paid)&(1u<<unsigned(id))))++id;
+    }
+    if(id==threads::Count)return;
+    const auto& story=threads::stories[id];
+    if(advance.paid&(1u<<unsigned(id))){
+        message(std::string(story.name)+" complete / +"+std::to_string(story.reward)+" Lifebloom");
+        if(worldThreads.tracking==id)worldThreads.tracking=-1;
+    }else if(worldThreads.stage[id]>=story.count){
+        message(std::string(story.name)+" complete / Reward waits for wallet space");
+    }else message(std::string(story.name)+" / Survey logged");
+}
+
+namespace {
+void surveyButton(Renderer& renderer,menuui::Rect r,float s,std::string_view text,
+                  bool active,bool hover,bool enabled=true){
+    renderer.rect(r.x,r.y,r.w,r.h,!enabled?Color{.43f,.36f,.32f,.50f}:
+        active?Color{.12f,.24f,.30f,.98f}:hover?Color{.31f,.28f,.40f,.98f}:Color{.22f,.16f,.14f,.92f});
+    renderer.line(r.x,r.y+r.h-2*s,r.w,2*s,
+                  active?mint:enabled?goldInk:Color{.48f,.38f,.27f,.50f});
+    const float textScale=std::min(.77f*s,(r.w-8*s)/renderer.textWidth(text,1.f));
+    renderer.text(r.x+(r.w-renderer.textWidth(text,textScale))*.5f,r.y+7*s,text,
+                  enabled?creamInk:Color{.96f,.87f,.75f,.86f},textScale);
+}
+void surveyLine(Renderer& renderer,menuui::Rect r,std::string_view text,Color ink,float scale){
+    if(text.empty())return;
+    renderer.text(r.x,r.y,text,ink,std::min(scale,r.w/renderer.textWidth(text,1.f)));
+}
+}
+void Game::drawSurveyTabs(const field_ui::Panel& view){
+    const auto button=[&](menuui::Rect r,std::string_view text,bool active){
+        surveyButton(renderer,r,view.s,text,active,r.contains(menuMouseX,menuMouseY));
+    };
+    for(int i=0;i<int(field_ui::names.size());++i)
+        button(view.tab(i),field_ui::names[i],i==int(surveyPage));
+    button(view.close(),"Close",false);
+}
+void Game::drawJournal(float){
+    const auto view=field_ui::panel(SurveyPage::Journal,fieldWidth,fieldHeight);
+    const auto [x,y,w,h]=view.frame;
+    const float s=view.s;
+    menuFrame(renderer,x,y,w,h,s,"Field Journal");
+    drawSurveyTabs(view);
+    surveyLine(renderer,view.at(19,88,568,16),"OPTIONAL STORIES / FOLLOW THEM IN ANY ORDER",menuInk,.66f*s);
+    for(int i=0;i<threads::Count;++i){
+        const auto& story=threads::stories[i];
+        const int state=worldThreads.stage[i];
+        const auto row=view.row(i,SurveyPage::Journal);
+        const bool ready=i==3?worldThreadSites.refuge:i!=1||worldThreadSites.coast;
+        const bool keelRow=i==1&&bool(keelSurveyGoal());
+        const bool pin=(worldThreads.tracking==i && state<story.count)||(keelRow&&keelRoutePinned());
+        const bool focused=i==journalRow;
+        const bool hovered=row.contains(menuMouseX,menuMouseY);
+        renderer.rect(row.x,row.y,row.w,row.h,focused?Color{.13f,.25f,.29f,.98f}:
+            hovered?Color{.17f,.20f,.29f,.98f}:Color{.08f,.15f,.19f,.98f});
+        if(focused)renderer.rect(row.x,row.y,3*s,row.h,mint);
+        const std::string mark=keelRow?(pin?"KEEL TRACKED":"KEEL SURVEY"):
+            !ready?(i==3?"NO SITE":"NO COAST"):state==story.count?
+            (worldThreads.claimed(i)?"COMPLETE":"REWARD PENDING"):pin?"TRACKED":"AVAILABLE";
+        surveyLine(renderer,{row.x+12*s,row.y+5*s,row.w*.61f,18*s},story.name,pin?mint:creamInk,.91f*s);
+        const float markScale=std::min(.67f*s,row.w*.30f/renderer.textWidth(mark,1.f));
+        renderer.text(row.x+row.w-11*s-renderer.textWidth(mark,markScale),row.y+7*s,mark,
+                      !ready?creamInk:pin?mint:goldInk,markScale);
+        for(int stage=0;stage<story.count;++stage)
+            renderer.rect(row.x+(13+21*stage)*s,row.y+29*s,16*s,4*s,
+                stage<state?mint:stage==state&&ready?goldInk:Color{.38f,.47f,.50f});
+    }
+    const auto& story=threads::stories[journalRow];
+    const int step=worldThreads.stage[journalRow];
+    renderer.line(x+19*s,y+300*s,w-38*s,1,rule);
+    const auto line=[&](std::string_view text,float top,Color ink,float size){
+        surveyLine(renderer,view.at(23,top+47,560,20),text,ink,size*s);
+    };
+    const bool keelPage=journalRow==1&&bool(keelSurveyGoal());
+    if(keelPage){
+        const bool collecting=keelSurvey.stage()==keel_survey::Stage::Dive;
+        line("KEEL SURVEY / OPTIONAL FOLLOW-UP",265,menuAccent,.74f);
+        line(collecting?"Recover the bronze plate beside the wreck's split rail.":
+             "Bring the bronze plate back to the camp Chart Desk.",289,menuInk,.80f);
+        line(keelRoutePinned()?"Route is visible on the map and HUD.":
+             "Route hidden. You can keep exploring; your progress is saved.",314,menuMuted,.72f);
+    }else if(step>=story.count){
+        line(story.close,265,menuInk,.77f);
+        line(worldThreads.claimed(journalRow)?"Reward received.":"Completed. Reward waits for wallet space.",
+             293,menuAccent,.77f);
+    }else if(journalRow==3&&!worldThreadSites.refuge){
+        line("No dry refuge and cairn pair was charted in this starting region.",265,menuInk,.77f);
+        line("Explore freely or choose another story.",293,menuAccent,.77f);
+    }else if(journalRow==1&&!worldThreadSites.coast){
+        line("No suitable coast was charted near this world’s starting region.",265,menuInk,.77f);
+        line("The other stories are still available.",293,menuAccent,.77f);
+    }else{
+        line(story.hook,262,menuMuted,.74f);
+        auto objective=story.legs[step].objective;
+        if(story.legs[step].place==threads::Place::Shore&&!worldThreadSites.coast&&journalRow==0)
+            objective="Tune the receiver at the Inland Signal Post.";
+        line(objective,288,menuInk,.83f);
+        line(routeBearing(journalRow),314,menuAccent,.77f);
+    }
+    const bool pinned=keelPage?keelRoutePinned():worldThreads.tracking==journalRow;
+    const auto action=view.button(SurveyPage::Journal);
+    surveyButton(renderer,action,s,pinned?"Stop tracking":"Track route",pinned,
+                 action.contains(menuMouseX,menuMouseY),keelPage||pinned||journalCanTrack(journalRow));
+    surveyLine(renderer,view.at(22,405,374,25),gamepadConnected?
+        "D-pad: browse / A or Cross: track / B: close":"Arrows: browse / Enter: track / Esc: close",menuInk,.65f*s);
+}
+
+keeper_dispatch::Lead Game::dispatchLead() const{
+    return dispatchLog.next(worldThreads,worldThreadSites,keelSurvey);
+}
+int Game::tideDispatchObservations() const{
+    int n=0;
+    for(int i=0;i<tide_pool_marks::Count;++i)
+        if(tidePoolSites[i]&&tidePoolLog.seen(i))++n;
+    return n;
+}
+bool Game::dispatchActionAvailable() const{
+    using namespace keeper_dispatch;
+    if(dispatchRow==0){
+        const auto lead=dispatchLead();
+        return lead==Lead::Signal||lead==Lead::Wreck||lead==Lead::Rubbing||
+            lead==Lead::Refuge||(lead==Lead::Keel&&keelSurvey.active());
+    }
+    if(!fieldKitService())return false;
+    if(dispatchRow==1)return !dispatchLog.has(Receipt::TideChart)&&
+        tideDispatchObservations()>=RequiredMarks&&progression.canEarn(TideChartPay);
+    return !dispatchLog.has(Receipt::RepairSupply)&&bag[Iron]>=IronBlocks*FullBlock&&
+        bag[Quartz]>=QuartzBlocks*FullBlock&&progression.canEarn(RepairSupplyPay);
+}
+void Game::activateDispatch(){
+    using namespace keeper_dispatch;
+    if(!surveyReady)return;
+    if(dispatchRow==0){
+        switch(dispatchLead()){
+        case Lead::Signal:journalRow=0;break;
+        case Lead::Wreck:case Lead::Keel:
+            if(dispatchLead()==Lead::Keel&&!keelSurvey.active()){
+                dispatchNotice="Speak to the keeper's records at the Camp Chart Desk.";
+                return;
+            }
+            journalRow=1;break;
+        case Lead::Rubbing:journalRow=2;break;
+        case Lead::Refuge:journalRow=3;break;
+        case Lead::Return:dispatchNotice="Face the Camp Chart Desk and file the complete dispatch.";return;
+        case Lead::Closed:dispatchNotice="The inland warning is archived.";return;
+        case Lead::Unavailable:dispatchNotice="This region has no complete coast and refuge route.";return;
+        }
+        // Browse only. The existing Journal still owns the explicit pin.
+        setSurveyPage(SurveyPage::Journal);
+        return;
+    }
+    if(!fieldKitService()){dispatchNotice="Return to Base Camp at full size, on foot.";return;}
+    if(dispatchRow==1){
+        if(dispatchLog.has(Receipt::TideChart)){dispatchNotice="Tide-pool chart already filed.";return;}
+        if(tideDispatchObservations()<RequiredMarks){
+            dispatchNotice="Log two distinct tide-pool marks before filing.";return;
+        }
+        dispatchNotice=dispatchLog.tideChart(tideDispatchObservations(),true,progression)?
+            "Tide-pool chart filed. +8 Lifebloom.":"Make space for 8 Lifebloom.";
+    }else{
+        if(dispatchLog.has(Receipt::RepairSupply)){dispatchNotice="Repair stock already delivered.";return;}
+        if(bag[Iron]<IronBlocks*FullBlock||bag[Quartz]<QuartzBlocks*FullBlock){
+            dispatchNotice="Bring 3 iron blocks and 2 quartz blocks.";return;
+        }
+        dispatchNotice=dispatchLog.repairSupply(true,FullBlock,bag[Iron],bag[Quartz],progression)?
+            "Stock accepted: 3 iron and 2 quartz traded for 10 Lifebloom.":"Make space for 10 Lifebloom.";
+    }
+}
+void Game::drawDispatch(){
+    using namespace keeper_dispatch;
+    const auto view=field_ui::panel(SurveyPage::Dispatch,fieldWidth,fieldHeight);
+    const auto [x,y,w,h]=view.frame;
+    const float s=view.s;
+    menuFrame(renderer,x,y,w,h,s,"Keeper Dispatches");
+    drawSurveyTabs(view);
+    surveyLine(renderer,view.at(19,88,567,16),"OPTIONAL MAIN STORY AND CAMP REQUESTS",menuInk,.66f*s);
+    const auto lead=dispatchLead();
+    const int readyMarks=tideDispatchObservations();
+    int availableMarks=0;
+    for(const auto& at:tidePoolSites)availableMarks+=bool(at);
+    const std::array<std::string,Count> state{
+        lead==Lead::Closed?"ARCHIVED":lead==Lead::Unavailable?"NO ROUTE":lead==Lead::Return?"READY TO FILE":
+            std::to_string(dispatchLog.clues(worldThreads,keelSurvey))+" / 5 CLUES",
+        dispatchLog.has(Receipt::TideChart)?"FILED":availableMarks<RequiredMarks?"NO SITES":
+            std::to_string(std::min(readyMarks,RequiredMarks))+" / 2 MARKS",
+        dispatchLog.has(Receipt::RepairSupply)?"DELIVERED":"3 IRON / 2 QUARTZ"
+    };
+    for(int i=0;i<Count;++i){
+        const auto row=view.row(i,SurveyPage::Dispatch);
+        const bool focused=i==dispatchRow;
+        renderer.rect(row.x,row.y,row.w,row.h,focused?Color{.13f,.25f,.29f,.98f}:
+            row.contains(menuMouseX,menuMouseY)?Color{.17f,.20f,.29f,.98f}:Color{.08f,.15f,.19f,.98f});
+        if(focused)renderer.rect(row.x,row.y,3*s,row.h,mint);
+        surveyLine(renderer,{row.x+12*s,row.y+7*s,row.w*.58f,18*s},names[i],creamInk,.91f*s);
+        surveyLine(renderer,{row.x+12*s,row.y+29*s,row.w*.8f,14*s},state[i],goldInk,.67f*s);
+    }
+    std::string_view hint;
+    if(dispatchRow==0){
+        switch(lead){
+        case Lead::Signal:hint="Trace the warning from Windwatch relay to Base Camp.";break;
+        case Lead::Wreck:hint="The crew heard the warning in the wreck's last recording.";break;
+        case Lead::Rubbing:hint="The rubbing reveals a signal route hidden at a smaller scale.";break;
+        case Lead::Keel:hint=keelSurvey.active()?"The keel plate identifies the crew's route and bearing.":
+            "Open the Keel Survey at the Camp Chart Desk.";break;
+        case Lead::Refuge:hint="Restore the refuge lantern with the lens from Glass Crown.";break;
+        case Lead::Return:hint="File the joined record at the Camp Chart Desk. +12 Lifebloom.";break;
+        case Lead::Closed:hint="The keepers used two scales to carry their warning inland.";break;
+        case Lead::Unavailable:hint="Missing a coast or refuge. Explore without this dispatch.";break;
+        }
+    }else if(dispatchRow==1){
+        hint=availableMarks<RequiredMarks?"Not enough tide-pool sites in this region.":
+            "Shrink, log two distinct tide-pool marks, then return to camp for 8 Lifebloom.";
+    }else hint="Deliver 3 iron blocks and 2 quartz blocks at camp for 10 Lifebloom.";
+    surveyLine(renderer,view.at(22,279,560,20),hint,menuInk,.73f*s);
+    surveyLine(renderer,view.at(22,302,560,18),dispatchNotice.empty()?
+        "Accepting a lead never moves you or locks another route.":dispatchNotice,menuAccent,.71f*s);
+    const auto action=view.button(SurveyPage::Dispatch);
+    const auto label=dispatchRow==0?"Open lead":dispatchRow==1?"File chart":"Deliver stock";
+    surveyButton(renderer,action,s,label,false,action.contains(menuMouseX,menuMouseY),dispatchActionAvailable());
+    surveyLine(renderer,view.at(22,326,370,25),
+        gamepadConnected?"D-pad: browse / A or Cross: confirm":"Arrows: browse / Enter: confirm",menuMuted,.65f*s);
+}
+
+bool Game::fieldKitService() const{
+    if(!surveyReady||level>=0||swimming.active||scoutSub.piloting||flying||!grounded||body()!=1.)return false;
+    const Vec at=worldThreadSites.at(threads::Place::Camp);
+    return std::hypot(feet.x-at.x,feet.z-at.z)<=6. && std::abs(feet.y-at.y)<=2.6;
+}
+void Game::buyFieldKit(){
+    using enum fieldkit::Purchase;
+    switch(fieldKits.buy(fieldkit::Kit(fieldKitRow),fieldKitService(),worldThreads.anyComplete(),progression)){
+        case Installed:fieldKitNotice="Installed. No need to equip it.";break;
+        case CampOnly:fieldKitNotice="Install at Base Camp, on foot at full scale.";break;
+        case NeedsStory:fieldKitNotice="Complete any Field Journal story first.";break;
+        case NeedsCredits:fieldKitNotice="Not enough Lifebloom. Nothing was spent.";break;
+        case AlreadyInstalled:fieldKitNotice="Already installed. Nothing was spent.";break;
+        default:break;
+    }
+}
+void Game::drawFieldWorkshop(float){
+    const auto view=field_ui::panel(SurveyPage::Workshop,fieldWidth,fieldHeight);
+    const auto [x,y,w,h]=view.frame;
+    const float s=view.s;
+    menuFrame(renderer,x,y,w,h,s,"Field Workshop");
+    const auto credits=std::to_string(progression.balance())+" LIFEBLOOM";
+    renderer.text(x+w-20*s-renderer.textWidth(credits,.77f*s),y+15*s,credits,goldInk,.77f*s);
+    drawSurveyTabs(view);
+    surveyLine(renderer,view.at(19,88,568,15),"EXPEDITION GEAR / INSTALLED KITS STAY ACTIVE",menuInk,.66f*s);
+    for(int i=0;i<fieldkit::Count;++i){
+        const auto& plan=fieldkit::Plans[i];
+        const auto kit=fieldkit::Kit(i);
+        const bool installed=fieldKits.installed(kit),focused=i==fieldKitRow;
+        const auto row=view.row(i,SurveyPage::Workshop);
+        renderer.rect(row.x,row.y,row.w,row.h,focused?Color{.13f,.25f,.29f,.98f}:
+            row.contains(menuMouseX,menuMouseY)?Color{.17f,.20f,.29f,.98f}:Color{.08f,.15f,.19f,.98f});
+        if(focused)renderer.rect(row.x,row.y,3*s,row.h,mint);
+        renderer.text(row.x+12*s,row.y+4*s,plan.name,installed?mint:creamInk,.91f*s);
+        const auto tag=installed?"INSTALLED":"18 LIFEBLOOM";
+        renderer.text(row.x+row.w-11*s-renderer.textWidth(tag,.69f*s),row.y+7*s,tag,installed?mint:goldInk,.69f*s);
+        surveyLine(renderer,{row.x+12*s,row.y+29*s,row.w-24*s,17*s},plan.description,creamInk,.72f*s);
+    }
+    const bool installed=fieldKits.installed(fieldkit::Kit(fieldKitRow));
+    const bool eligible=!installed&&fieldKitService()&&worldThreads.anyComplete()&&progression.balance()>=18;
+    std::string hint=fieldKitNotice;
+    if(hint.empty()){
+        if(installed)hint="Installed and active.";
+        else if(!fieldKitService())hint="Browse anywhere. Install at Base Camp.";
+        else if(!worldThreads.anyComplete())hint="Complete any journal story to unlock installation.";
+        else if(progression.balance()<18)hint="Not enough Lifebloom. Nothing will be spent.";
+        else hint="One-time purchase. No need to equip.";
+    }
+    surveyLine(renderer,view.at(22,287,562,24),hint,menuAccent,.75f*s);
+    const auto action=view.button(SurveyPage::Workshop);
+    surveyButton(renderer,action,s,installed?"Installed":"Install for 18",false,
+                 action.contains(menuMouseX,menuMouseY),eligible);
+    surveyLine(renderer,view.at(22,330,375,24),gamepadConnected?
+        "D-pad: browse / A or Cross: install / B: close":"Arrows: browse / Enter: install / Esc: close",menuInk,.64f*s);
+}
+
+std::vector<Game::AtlasLandmark> Game::surveyLandmarks() const{
+    std::vector<AtlasLandmark> landmarks;
+    landmarks.reserve(12);
+    landmarks.push_back({{0,0,-7},"Base Camp",amber});
+    landmarks.push_back({{57,0,24},"Quarry",{.76f,.59f,.84f}});
+    if(!surveyReady)return landmarks;
+    const auto seen=[&](Vec p){
+        const auto t=survey_atlas::key(parent(floorCell(p),32));
+        const auto mark=visited.find(t);
+        return mark!=visited.end()&&mark->second;
+    };
+    const auto place=[&](threads::Place site,std::string_view name,Color ink,bool revealed=false){
+        const auto p=worldThreadSites.at(site);
+        if(revealed||seen(p))landmarks.push_back({p,name,ink});
+    };
+    constexpr Color surveyInk{.98f,.71f,.34f}, seaInk{.50f,.83f,.95f}, roadInk{.88f,.76f,.57f};
+    place(threads::Place::Ridge,"Windwatch Ridge",surveyInk,worldThreads.stage[0]>0);
+    place(threads::Place::Shore,worldThreadSites.coast?"Shore Station":"Inland Signal Post",seaInk,
+          worldThreads.stage[0]>1||worldThreads.stage[1]>1);
+    if(worldThreadSites.coast&&worldThreads.stage[1]>0)
+        place(threads::Place::Sounding,"Echo Wreck",seaInk,true);
+    place(threads::Place::Glade,"Needle Glade",roadInk,worldThreads.stage[2]>0);
+    if(worldThreads.stage[2]>1)place(threads::Place::Notch,"Stone Notch",roadInk,true);
+    if(worldThreadSites.refuge){
+        place(threads::Place::Refuge,"Cedar Refuge",surveyInk,worldThreads.stage[3]>0);
+        place(threads::Place::Crown,"Glass Crown",seaInk,worldThreads.stage[3]>1);
+    }
+    for(int id=0;id<lantern_gardens::Count;++id)
+        if(gardenLog.seen(id)&&gardenSites[id])
+            landmarks.push_back({*gardenSites[id],lantern_gardens::Names[id],{.45f,.94f,.81f}});
+    for(int id=0;id<tide_pool_marks::Count;++id)
+        if(tidePoolLog.seen(id)&&tidePoolSites[id])
+            landmarks.push_back({*tidePoolSites[id],tide_pool_marks::Names[id],{.84f,.72f,.48f}});
+    for(const auto& gate:gates)if(gate)landmarks.push_back({*gate,"Gate",mint});
+    return landmarks;
+}
+std::optional<Game::AtlasLandmark> Game::nearestSurveyLandmark(
+    const std::vector<AtlasLandmark>& places,const survey_nav::Chart& chart,
+    double x,double z,double radius) const{
+    std::optional<AtlasLandmark> hit;
+    double best=radius*radius;
+    for(const auto& p:places){
+        const auto m=chart.locate(p.at,.015);
+        const double distance=(m.x-x)*(m.x-x)+(m.z-z)*(m.z-z);
+        if(m.inside&&distance<best){best=distance;hit=p;}
+    }
+    return hit;
+}
+namespace {
+Color atlasInk(survey_atlas::Sounding p){
+    constexpr std::array<Color,6> colors{{
+        {.095f,.25f,.43f},{.15f,.47f,.60f},{.67f,.57f,.38f},
+        {.24f,.43f,.30f},{.46f,.53f,.37f},{.63f,.65f,.57f}}};
+    Color c=colors[std::size_t(p.terrain)];
+    const float shade=(p.band&1)?.90f:1.08f;
+    c.r*=shade;c.g*=shade;c.b*=shade;
+    return c;
+}
+}
+std::string Game::surveyWaterReadout(Vec p) const{
+    if(!world.seed||!world.sculptedTerrain)return {};
+    const auto tile=survey_atlas::key(parent(floorCell(p),32));
+    if(!survey_atlas::chartable(tile))return "OUTSIDE THE CHART";
+    const auto seen=visited.find(tile);
+    if(seen==visited.end()||!seen->second)return "UNCHARTED";
+    const double height=natural::surfaceHeight(p.x,p.z,*world.seed);
+    using enum survey_atlas::Terrain;
+    switch(survey_atlas::classify(height).terrain){
+        case Deep:return "DEEP WATER / EST. "+meters(24.-height)+" DEPTH";
+        case Shallows:return "SHALLOWS / EST. "+meters(24.-height)+" DEPTH";
+        case Shore:return "SHORE";
+        case Lowland:return "LOWLAND";
+        case Ridge:return "RIDGE";
+        case Summit:return "HIGH GROUND";
+    }
+    return {};
+}
+void Game::drawMap(float s){
+    if(surveyReady && surveyPage==SurveyPage::Journal){drawJournal(s);return;}
+    if(surveyReady && surveyPage==SurveyPage::Workshop){drawFieldWorkshop(s);return;}
+    if(surveyReady && surveyPage==SurveyPage::Dispatch){drawDispatch();return;}
+    const auto view=field_ui::panel(SurveyPage::Map,fieldWidth,fieldHeight,bool(scoutSub.position),surveyReady);
+    const auto [ax,ay,w,h]=view.frame;
+    s=view.s;
+    menuFrame(renderer,ax,ay,w,h,s,"Survey Map");
+    if(surveyReady)drawSurveyTabs(view);
+    const auto plot=view.chart(surveyReady);
+    const float x=plot.x,y=plot.y,side=plot.w;
+    const auto pin=worldThreads.tracking;
+    std::optional<Vec> destination;
+    if(!routeBearing(pin).empty())destination=journalGoal(pin,worldThreads.stage[pin]);
+    else if(keelRoutePinned())destination=keelSurveyGoal();
+    const auto chart=surveyChart();
+    const float step=side/float(2*chart.half);
+    const auto point=[&](survey_nav::Marker marker){
+        return std::pair{x+float(marker.x)*side,y+float(marker.z)*side};
+    };
+    const double margin=6.*s/side;
     renderer.rect(x,y,side,side,{0.06f,0.105f,0.135f});
+    const bool terrain=surveyReady&&world.seed&&world.sculptedTerrain;
+    int budget=survey_atlas::SampleBudget;
+    const auto cover=[&](float left,float top,float w,float h,Color ink){
+        // Partially visible chart tiles are clipped at all four sides.
+        const float r=std::min(x+side,left+w),b=std::min(y+side,top+h);
+        left=std::max(left,x);top=std::max(top,y);
+        if(r>left&&b>top)renderer.rect(left,top,r-left,b-top,ink);
+    };
+    const auto lo=chart.groundAt(0,0),hi=chart.groundAt(1,1);
+    const auto minTile=parent(floorCell(*lo),32),maxTile=parent(floorCell(*hi),32);
+    const int level=step>=15.f?8:step>=7.f?4:step>=4.f?2:1;
+    for(int tz=std::max(-64,minTile.z);tz<=std::min(63,maxTile.z);++tz)
+        for(int tx=std::max(-64,minTile.x);tx<=std::min(63,maxTile.x);++tx){
+            const Cell tile{tx,0,tz};
+            const auto mark=visited.find(tile);
+            if(mark==visited.end()||!mark->second)continue;
+            const float left=x+float(.5+(tx-chart.centerX)/(2.*chart.half))*side;
+            const float top=y+float(.5+(tz-chart.centerZ)/(2.*chart.half))*side;
+            const auto* samples=terrain?surveyAtlas.tile(tile,*world.seed,budget):nullptr;
+            if(!samples){cover(left,top,step,step,{.24f,.40f,.35f});continue;}
+            const float pixel=step/float(level);
+            for(int z=0;z<level;++z)for(int xx=0;xx<level;++xx){
+                const int ix=(2*xx+1)*survey_atlas::Edge/(2*level);
+                const int iz=(2*z+1)*survey_atlas::Edge/(2*level);
+                cover(left+xx*pixel,top+z*pixel,pixel,pixel,atlasInk((*samples)[iz*survey_atlas::Edge+ix]));
+            }
+        }
     for(int i=0;i<=16;i++){
-        renderer.line(x+side*i/16,y,1,side,rule);
-        renderer.line(x,y+side*i/16,side,1,rule);
+        const Color grid{.53f,.48f,.35f,.27f};
+        renderer.line(x+side*i/16,y,1,side,grid);
+        renderer.line(x,y+side*i/16,side,1,grid);
     }
-    for(const auto& [cell,seen]:visited){
-        if(!seen || std::abs(cell.x)>=extent || std::abs(cell.z)>=extent)continue;
-        auto [px,py]=point(cell.v()*32);
-        const float inset=std::min(1.f,step*.18f);
-        renderer.rect(px+inset,py+inset,step-2*inset,step-2*inset,{0.24f,0.48f,0.37f});
+    const auto landmark=[&](Vec at,Color ink){
+        const auto marker=chart.locate(at,margin);
+        if(!marker.inside)return;
+        const auto [px,py]=point(marker);
+        renderer.rect(px-2.5f*s,py-2.5f*s,5*s,5*s,ink);
+    };
+    const auto landmarks=surveyLandmarks();
+    for(const auto& place:landmarks)landmark(place.at,place.ink);
+    if(!surveyReady)for(const auto& gate:gates)if(gate)landmark(*gate,mint);
+    if(surveyReady){
+        surveyLine(renderer,view.at(19,500,400,14),
+            terrain?"BLUE: WATER / TAN: SHORE / GREEN: LAND / DARK: UNCHARTED":
+                "GREEN: EXPLORED / DARK: UNCHARTED",menuInk,.63f*s);
+        const bool useCursor=waypointPicking&&(gamepadConnected||!plot.contains(menuMouseX,menuMouseY));
+        const double px=useCursor?waypointX:(menuMouseX-x)/side;
+        const double pz=useCursor?waypointZ:(menuMouseY-y)/side;
+        const auto hit=nearestSurveyLandmark(landmarks,chart,px,pz,.017);
+        if(hit){
+            const auto range=std::hypot(hit->at.x-feet.x,hit->at.z-feet.z);
+            const std::string label=std::string(hit->name)+" / "+meters(range)+(waypointPicking?" / SNAP MARK":"");
+            surveyLine(renderer,view.at(19,518,400,15),label,Color{.40f,.23f,.14f},.72f*s);
+        }else{
+            const auto ground=chart.groundAt(px,pz);
+            const auto readout=ground?surveyWaterReadout(*ground):std::string{};
+            surveyLine(renderer,view.at(19,518,400,15),readout.empty()?
+                std::string_view{"FIELD CHART / LANDMARKS REVEAL AS YOU EXPLORE"}:std::string_view{readout},
+                readout.empty()?menuMuted:Color{.40f,.23f,.14f},.68f*s);
+        }
     }
-    auto [qx,qy]=point({57,0,24});
-    auto [cx,cy]=point({0,0,-7});
-    auto [px,py]=point(feet);
-    renderer.rect(cx-3*s,cy-3*s,6*s,6*s,amber);
-    renderer.rect(qx-3*s,qy-3*s,6*s,6*s,{0.76f,0.59f,0.84f});
-    for(const auto& gate:gates)if(gate){
-        const Vec entrancePoint=*gate;
-        auto [ex,ey]=point(entrancePoint);
-        renderer.rect(ex-2*s,ey-2*s,5*s,5*s,mint);
+    renderer.text(x+side-20*s,y+8*s,"N",menuMuted,.70f*s);
+    if(destination){
+        const auto marker=chart.route(feet,*destination,margin);
+        const auto [dx,dy]=point(marker);
+        renderer.diamond(dx,dy,marker.inside?12*s:7*s,marker.inside?12*s:7*s,{1.f,.83f,.38f});
+        if(!marker.inside)
+            renderer.text(x+8*s,y+8*s,"GOLD MARK: ROUTE OFF MAP",goldInk,.58f*s);
     }
-    renderer.rect(px-2*s,py-2*s,5*s,5*s,white);
+    landmark(feet,white);
     if(scoutSub.position){
         constexpr Color scoutInk{.42f,.80f,1.f};
-        const auto [sx,sy]=point(*scoutSub.position);
-        renderer.diamond(std::clamp(sx,x+6*s,x+side-6*s),std::clamp(sy,y+6*s,y+side-6*s),6*s,6*s,scoutInk);
+        const auto marker=chart.route(feet,*scoutSub.position,margin);
+        const auto [sx,sy]=point(marker);
+        const float size=(scoutReturnTracked?11.f:7.f)*s;
+        renderer.diamond(sx,sy,size,size,scoutInk);
         const Vec delta=*scoutSub.position-feet;
-        const std::string marker=scoutSub.piloting?"SCOUT SUB  /  ABOARD":
-            std::string(scoutSub.awaitingWaterCheck?"SCOUT LAST SEEN  /  ":"SCOUT SUB  /  ")+
-            meters(std::hypot(delta.x,delta.z))+"  "+bearing(std::atan2(delta.x,-delta.z));
-        renderer.text(ax+17*s,ay+h-47*s,marker,scoutInk,.78f*s);
+        const double range=std::hypot(delta.x,delta.z);
+        std::string label=scoutSub.piloting?"SCOUT SUB / ABOARD":
+            scoutSub.awaitingWaterCheck?"SCOUT LAST SEEN":"SCOUT SUB";
+        if(!scoutSub.piloting&&range>.30)label+=" / "+meters(range)+" "+bearing(std::atan2(delta.x,-delta.z));
+        if(!marker.inside)label+=" / OFF MAP";
+        surveyLine(renderer,{ax+17*s,ay+h-(surveyReady?91.f:47.f)*s,(surveyReady?w-196*s:w-34*s),19*s},label,scoutInk,.76f*s);
+        if(surveyReady){
+            const auto action=view.scoutButton();
+            surveyButton(renderer,action,s,scoutReturnTracked?"Hide scout beacon":"Track scout sub",
+                surveyMapAction==0&&!waypointPicking,action.contains(menuMouseX,menuMouseY),!scoutSub.piloting&&!waypointPicking);
+        }
     }
-    renderer.text(ax+17*s,ay+h-22*s,"Camp / Quarry / Gates / You    Esc close",menuMuted,0.75f*s);
+    if(surveyReady){
+        constexpr Color plum{1.f,.59f,.94f};
+        if(personalWaypoint.point){
+            const auto m=chart.route(feet,*personalWaypoint.point,margin);
+            const auto [px,pz]=point(m);
+            // Open cross remains distinct from gold/blue diamonds if pins overlap.
+            renderer.line(px-7*s,pz-1*s,14*s,2*s,plum);
+            renderer.line(px-1*s,pz-7*s,2*s,14*s,plum);
+            if(!m.inside)renderer.text(x+8*s,y+19*s,"PINK MARK: WAYPOINT OFF MAP",plum,.58f*s);
+        }
+        const auto place=view.waypointButton(0),clear=view.waypointButton(1),zoom=view.zoomButton();
+        const auto r=chart.rulerMeters();
+        const float rulerWidth=float(r/chart.widthMeters())*side;
+        const float rx=x+side-9*s-rulerWidth,ry=y+side-14*s;
+        renderer.rect(rx-5*s,ry-17*s,rulerWidth+10*s,24*s,{.035f,.067f,.092f,.87f});
+        renderer.line(rx,ry,rulerWidth,1.5f*s,creamInk);
+        renderer.line(rx,ry-3*s,1.5f*s,5*s,creamInk);
+        renderer.line(rx+rulerWidth-1.5f*s,ry-3*s,1.5f*s,5*s,creamInk);
+        surveyLine(renderer,{rx,ry-15.5f*s,rulerWidth,14*s},meters(r),creamInk,.66f*s);
+        using enum survey_nav::Scale;
+        const auto zoomLabel=surveyMapScale==Overview?"View: Overview":surveyMapScale==Area?"View: Area":"View: Close";
+        surveyButton(renderer,zoom,s,zoomLabel,surveyMapAction==3,
+            zoom.contains(menuMouseX,menuMouseY));
+        if(waypointPicking){
+            const auto [px,pz]=point({waypointX,waypointZ,true});
+            renderer.line(px-7*s,pz-1*s,14*s,2*s,white);
+            renderer.line(px-1*s,pz-7*s,2*s,14*s,white);
+            surveyLine(renderer,place,"CLICK THE MAP",plum,.77f*s);
+            surveyButton(renderer,clear,s,"Cancel",true,clear.contains(menuMouseX,menuMouseY));
+            surveyLine(renderer,view.at(19,h/s-43,400,16),gamepadConnected?
+                "D-pad: move cursor / Confirm: place / Cancel: back":
+                "Arrows: move cursor / Enter: place / Esc: back",creamInk,.70f*s);
+        }else{
+            surveyButton(renderer,place,s,personalWaypoint.point?"Move waypoint":"Place waypoint",
+                         surveyMapAction==1,place.contains(menuMouseX,menuMouseY));
+            surveyButton(renderer,clear,s,"Clear waypoint",surveyMapAction==2,
+                         clear.contains(menuMouseX,menuMouseY),bool(personalWaypoint.point));
+            surveyLine(renderer,view.at(19,h/s-43,400,16),gamepadConnected?
+                "D-pad up/down: choose / Confirm: use":
+                "Up/down: choose / Enter: use / Wheel: zoom",menuMuted,.70f*s);
+        }
+    }
+    const auto legend=surveyReady?"WHITE: YOU / GOLD: STORY / PINK: WAYPOINT / MINT: GATE":"Camp / Quarry / Gates / You / Esc closes";
+    surveyLine(renderer,{ax+18*s,ay+h-24*s,w-36*s,16*s},legend,menuInk,.67f*s);
 }
 void Game::drawHud(){
     const float width=fieldWidth,height=fieldHeight;
-    const float s=std::clamp(std::min(width/1280.0f,height/720.0f),0.63f,2.2f);
+    const float s=menuui::scale(int(width),int(height));
+    // The wider Graphics modal can bisect the gameplay size readout at the
+    // left margin. Keep the world preview but render a single HUD layer.
+    if(settingsPage==3){
+        drawSettings(s);
+        return;
+    }
     const float m=24*s;
     renderer.rect(0,0,width,43*s,{0.032f,0.065f,0.081f,0.94f});
     renderer.line(0,42*s,width,1,rule);
@@ -2930,22 +5024,64 @@ void Game::drawHud(){
     const std::string seconds=number(playTime,1)+" s   "+rateText.str()+"x";
     renderer.text(width-m-renderer.textWidth(seconds,0.89f*s),8*s,seconds,white,0.89f*s);
     const float px=m,py=64*s;
+    const bool scoutTelemetry=scoutSub.piloting&&scoutSub.position&&modernWorld&&world.seed&&world.sculptedTerrain;
     const double heightMeters=level>=0?micro::details(level).cellMeters*innerSize():body();
-    renderer.text(px,py,meters(hullHeight()*heightMeters)+" tall",creamInk,0.88f*s);
+    heighthud::draw(renderer,px,py,s,meters(hullHeight()*heightMeters)+" tall");
     if(level>=0)renderer.text(px,py+26*s,micro::details(level).name,soft,0.78f*s);
     else if(scoutSub.piloting && wantsCapture()){
         const auto hatch=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):bindings->name(platform::E);
         const auto up=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(0)):bindings->name(platform::Space);
         const auto down=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(8)):bindings->name(platform::Q);
         renderer.text(px,py+26*s,up+" rise  |  "+down+" dive  |  "+hatch+" exit at low speed",mint,0.78f*s);
+        if(scoutTelemetry){
+            const double depth=ocean_optics::seaDepth(shore_waterline::SeaY,scoutSub.position->y);
+            const auto depthText=number(depth,1)+" M";
+            const auto course=bearing(scoutSub.yaw);
+            const auto velocity=number(length(scoutSub.velocity),1)+" M/S";
+            const float left=width-288*s,top=61*s;
+            renderer.rect(left,top,262*s,46*s,{.015f,.055f,.071f,.86f});
+            renderer.line(left,top,262*s,s,{.31f,.81f,.73f,.76f});
+            const std::array<std::string,3> readings{depthText,course,velocity};
+            constexpr std::array<const char*,3> titles{"BELOW SEA","HELM","SPEED"};
+            for(std::size_t i=0;i<readings.size();++i){
+                const float x=left+(10+87*i)*s;
+                if(i>0)renderer.line(x-8*s,top+8*s,s,30*s,{.19f,.34f,.40f,.75f});
+                renderer.text(x,top+6*s,titles[i],soft,.62f*s);
+                renderer.text(x,top+23*s,readings[i],mint,.86f*s);
+            }
+        }
     }else if(swimming.active && !flying && wantsCapture()){
         const auto up=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(0)):keyName(platform::Space);
         const auto down=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(8)):keyName(platform::Q);
         renderer.text(px,py+26*s,up+" rise  |  "+down+" dive",soft,0.78f*s);
-        if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(feet-*scoutSub.position)<15.){
-            const auto hatch=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):bindings->name(platform::E);
-            renderer.text(px,py+47*s,"Scout sub "+meters(length(feet-*scoutSub.position))+"  |  "+hatch+" board",mint,0.74f*s);
+        if(scoutSub.position){
+            const auto fix=campaign_sub::returnFix(feet,*scoutSub.position);
+            const bool board=fix.range<=campaign_sub::HatchReach&&canBoardScout();
+            if(board||scoutReturnTracked||(!scoutSub.awaitingWaterCheck&&fix.range<15.)){
+                std::string label=scoutSub.awaitingWaterCheck?"Scout last seen":"Scout hatch";
+                const auto delta=*scoutSub.position-feet;
+                label+=" / "+meters(fix.range);
+                if(fix.horizontal>.30)label+=" "+bearing(std::atan2(delta.x,-delta.z));
+                if(board){
+                    const auto use=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):bindings->name(platform::E);
+                    label+=" / "+use+" board";
+                }else if(fix.horizontal<=5.&&!scoutSub.awaitingWaterCheck){
+                    if(zoom!=0)label+=" / Return to full size";
+                    else if(fix.elevation>.75)label+=" / Rise";
+                    else if(fix.elevation<-.75)label+=" / Descend";
+                    else label+=" / Approach clear side";
+                }
+                surveyLine(renderer,{px,py+47*s,width*.48f,18*s},label,mint,.74f*s);
+            }
         }
+    }
+    if(modernWorld && world.seed && level<0 && wantsCapture() && !flying &&
+       (scoutSub.piloting || swimming.active)){
+        const auto p=scoutSub.piloting && scoutSub.position?*scoutSub.position:feet+Vec{0,hullHeight()*body()*.43,0};
+        const Vec flow=campaign_water::current(p,*world.seed);
+        if(length(flow)>.09)
+            renderer.text(px,py+(scoutSub.piloting?47.f:67.f)*s,
+                "Current "+bearing(std::atan2(flow.x,-flow.z))+"  "+number(length(flow),1)+" m/s",soft,.70f*s);
     }
     if(modernWorld && level>=0 && level!=expedition::Village && fauna[family][level]){
         const auto& encounter=*fauna[family][level];
@@ -2970,6 +5106,7 @@ void Game::drawHud(){
             renderer.line(cx-10*s,cy,7*s,1.5*s,white);renderer.line(cx+4*s,cy,7*s,1.5*s,white);
             renderer.line(cx,cy-10*s,1.5*s,7*s,white);renderer.line(cx,cy+4*s,1.5*s,7*s,white);
         }
+        if(armed)drawPulseConfirmation(cx,cy,s);
         std::string hit=goblinSocialPrompt();
         if(!hit.empty()){}
         else if(gateTarget)hit=materialName(*gateTarget==0?MeadowGate:QuartzGate);
@@ -2985,9 +5122,40 @@ void Game::drawHud(){
             }
             if(d!=devices.end() && d->second.id==SolarPanel)hit+=night?"  Offline":"  Charging";
         }
-        else if(target){
-            hit=materialName(target->id);
-            if(level<0 && precision>0)hit+="  "+meters(1.0/subdivisions(precision));
+        else{
+            // Interaction prompts replace the terrain caption instead of
+            // drawing a second label on top of it at the reticle.
+            const auto interactButton=[&](){
+                return gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):keyName(platform::E);
+            };
+            if(aimsAtSmallRoad())hit=interactButton()+"  Copy brass rubbing";
+            else if(aimsAtKeelPlate())hit=interactButton()+"  Lift bronze keel plate";
+            else if(aimsAtEchoRecorder())hit=interactButton()+"  Recover tide recorder";
+            else if(const auto garden=aimedGarden())
+                hit=interactButton()+std::string(gardenLog.seen(*garden)?"  Inspect ":"  Log ")+
+                    std::string(lantern_gardens::Names[*garden]);
+            else if(const auto marker=aimedTidePoolMark())
+                hit=interactButton()+std::string(tidePoolLog.seen(*marker)?"  Inspect ":"  Log ")+
+                    std::string(tide_pool_marks::Names[*marker]);
+            else if(aimsAtTideDesk())hit=interactButton()+std::string(
+                dispatchLead()==keeper_dispatch::Lead::Return?"  File keeper dispatch":
+                keelSurvey.stage()==keel_survey::Stage::Return?"  File keel plate":
+                worldThreads.tideLogFiled()?(keelSurvey.stage()==keel_survey::Stage::Offer?"  Take Keel Survey":"  Read crew log"):
+                worldThreads.stage[1]==2?"  File tide recorder":"  Inspect chart desk");
+            else if(const auto refuge=aimedRefuge())
+                hit=interactButton()+std::string(*refuge==threads::Place::Crown?"  Recover keeper's lens":
+                    worldThreads.stage[3]==2?"  Fit keeper's lens":"  Inspect wayside lantern");
+            else if(const auto station=aimedSignalStation()){
+                const bool operating=threads::signalStation(worldThreads)==station;
+                hit=interactButton()+std::string(operating?
+                    (*station==threads::Place::Ridge?"  Restore relay":
+                     *station==threads::Place::Camp?"  Raise warning beacon":"  Tune receiver"):
+                     (*station==threads::Place::Camp?"  Read warning board":"  Inspect signal"));
+            }else if(aimsAtKeeperSign())hit=interactButton()+"  Read trail marker";
+            else if(target){
+                hit=materialName(target->id);
+                if(level<0 && precision>0)hit+="  "+meters(1.0/subdivisions(precision));
+            }
         }
         if(!hit.empty()){
             const float tw=renderer.textWidth(hit,0.83f*s);
@@ -3049,10 +5217,12 @@ void Game::drawHud(){
                 "    A / ENTER Select  |  TAB / B Back",menuMuted,.70f*s);
         }
     }
-    if(statusTime>0 && !crafting && !materials && !machineConsole){
-        const float tw=renderer.textWidth(status,0.86f*s),y=strip-38*s;
+    if((statusTime>0 || saveRecovery) && !crafting && !materials && !machineConsole){
+        const std::string_view notice=statusTime>0?std::string_view(status):
+            std::string_view("READ-ONLY  |  Progress will not save");
+        const float tw=renderer.textWidth(notice,0.86f*s),y=strip-38*s;
         renderer.rect(cx-tw/2-12*s,y,tw+24*s,30*s,dark);
-        renderer.text(cx-tw/2,y,status,amber,0.86f*s);
+        renderer.text(cx-tw/2,y,notice,amber,0.86f*s);
     }
     if(debug){
         const std::string info=(frameSeconds>0?number(1/frameSeconds,0)+" FPS   ":"")+
@@ -3062,6 +5232,68 @@ void Game::drawHud(){
         const double reach=20*(level<0?body():innerSize());
         const double presence=witnessHit(camera(),viewDirection(yaw,pitch),reach);
         if(presence<reach)renderer.text(m,59*s,god::OfficialName,amber,0.65f*s);
+    }
+    if(surveyReady && level<0 && wantsCapture()){
+        auto guide=routeBearing(worldThreads.tracking);
+        const bool originalRoute=!guide.empty();
+        const auto keelGoal=keelRoutePinned()?keelSurveyGoal():std::nullopt;
+        const bool personal=bool(personalWaypoint.point);
+        if(originalRoute||keelGoal||personal){
+            const float x=fieldWidth-m-std::min(fieldWidth*.37f,315*s);
+            const int id=worldThreads.tracking;
+            const int stage=originalRoute?worldThreads.stage[id]:0;
+            const Vec target=personal?*personalWaypoint.point:originalRoute?journalGoal(id,stage):*keelGoal;
+            const bool dive=!personal&&(originalRoute?threads::stories[id].legs[stage].way==threads::Way::Recover:
+                keelSurvey.stage()==keel_survey::Stage::Dive);
+            const std::string_view title=personal?"Personal waypoint":originalRoute?threads::stories[id].name:"Keel Survey";
+            const Vec delta=target-feet;
+            if(personal||!originalRoute){
+                const auto range=std::hypot(delta.x,delta.z);
+                guide=personal?"YOUR MARK":dive?"Echo Wreck":"Camp Chart Desk";
+                if(range>.30)guide+=" / "+meters(range)+" "+bearing(std::atan2(delta.x,-delta.z));
+            }
+            const auto steering=survey_nav::steer(delta,yaw);
+            using enum survey_nav::Turn;
+            std::string hint;
+            switch(steering.turn){
+                case Ahead:hint="STRAIGHT AHEAD";break;
+                case Left:hint="TURN LEFT "+std::to_string(steering.degrees)+" DEG";break;
+                case Right:hint="TURN RIGHT "+std::to_string(steering.degrees)+" DEG";break;
+                case Around:hint="TURN AROUND";break;
+                case Here:hint="AT THE MARK";break;
+            }
+            const bool aligned=steering.turn==Here||steering.turn==Ahead;
+            if(dive&&aligned){
+                const auto eye=camera();
+                const double range=std::hypot(delta.x,delta.z);
+                if(originalRoute){
+                    if(range<=5.&&eye.y>target.y+.75)
+                        hint=world.waterAt(eye)?"DESCEND TOWARD THE RECORDER":"DIVE AT THE MARK";
+                }else{
+                    using enum keel_survey::Direction;
+                    switch(keel_survey::plateDirection(range,eye.y-(target.y+PlateCenter.y),world.waterAt(eye),aligned)){
+                        case Dive:hint="DIVE AT THE MARK";break;
+                        case Descend:hint="DESCEND TOWARD THE PLATE";break;
+                        case Rise:hint="RISE TOWARD THE PLATE";break;
+                        case Look:hint="LOOK BESIDE THE SPLIT RAIL";break;
+                        case None:break;
+                    }
+                }
+            }
+            const float labelWidth=std::max({renderer.textWidth(title,.79f*s),
+                renderer.textWidth(guide,.70f*s),renderer.textWidth(hint,.68f*s)});
+            renderer.rect(x-8*s,58*s,labelWidth+16*s,62*s,{.032f,.062f,.079f,.85f});
+            renderer.text(x,64*s,title,creamInk,.79f*s);
+            renderer.text(x,85*s,guide,personal?Color{1.f,.59f,.94f}:mint,.70f*s);
+            renderer.text(x,103*s,hint,creamInk,.68f*s);
+        }else if(!worldThreads.anyComplete()){
+            const auto mapBinding=gamepadConnected?
+                gamepad::physicalName(gamepadBindings->physical(11)):keyName(platform::M);
+            const auto hint=mapBinding+(gamepadConnected?" Map / Field Journal":" Map / Journal");
+            // The Scout instrument panel ends at 107*s. When it's present,
+            // keep the hint underneath it instead of covering the gauges.
+            heighthud::drawRight(renderer,width-m,scoutTelemetry?115*s:py,s,hint);
+        }
     }
     if(map)drawMap(s);
     if(crafting)drawCraft(s);
@@ -3118,7 +5350,7 @@ void Game::menuInput(int physical,int logical){
     // an old T/K physical key reassigned to another action must NOT close
     // the overlay once its action has been remapped.
     if(commandWheelOpenFlag || objectInspection){
-        if(physical==Escape || physical==Enter || physical==Space ||
+        if(physical==platform::Escape || physical==Enter || physical==Space ||
            physical==Left || physical==Right || physical==Up || physical==Down)
             key(physical);
         else if(logical==T || logical==K)
@@ -3160,10 +5392,11 @@ void Game::bindGamepadInput(int physical){
 void Game::settingsClick(float mouseX,float mouseY,int width,int height){
     menuHover(mouseX,mouseY);
     if(bindingCapture || gamepadBindingCapture)return; // Capture owns input.
-    const float s=std::clamp(std::min(width/1280.0f,height/720.0f),0.63f,2.2f);
+    const float s=menuui::scale(int(width),int(height));
     const auto hit=[&](float x,float y,float w,float h){
         return mouseX>=x && mouseX<x+w && mouseY>=y && mouseY<y+h;
     };
+    if(map && !settingsPage){surveyClick(mouseX,mouseY,width,height);return;}
     if(northTerminal){
         const float w=620*s,h=545*s,x=(width-w)/2,y=(height-h)/2;
         if(hit(x+18*s,y+61*s,w-36*s,420*s)){
@@ -3309,6 +5542,20 @@ void Game::menuScroll(int steps){
             key(steps>0?platform::Up:platform::Down);
     }else if(materials){
         picker=std::clamp(picker-steps*2,0,int(buildPalette.size())-1);
+    }else if(map && surveyReady){
+        const int delta=std::clamp(steps,-8,8);
+        if(surveyPage==SurveyPage::Map){
+            const auto panel=field_ui::panel(surveyPage,fieldWidth,fieldHeight,bool(scoutSub.position),surveyReady);
+            if(panel.chart(true).contains(menuMouseX,menuMouseY))
+                setSurveyScale(survey_nav::scaleStep(surveyMapScale,delta));
+        }else if(surveyPage==SurveyPage::Journal)journalRow=std::clamp(journalRow-delta,0,threads::Count-1);
+        else if(surveyPage==SurveyPage::Dispatch){
+            dispatchRow=std::clamp(dispatchRow-delta,0,keeper_dispatch::Count-1);
+            dispatchNotice.clear();
+        }else if(surveyPage==SurveyPage::Workshop){
+            fieldKitRow=std::clamp(fieldKitRow-delta,0,fieldkit::Count-1);
+            fieldKitNotice.clear();
+        }
     }else if(northTerminal){
         northShopRow=std::clamp(northShopRow-steps,0,9);
     }
@@ -3337,7 +5584,7 @@ void Game::drawSettings(float s){
                       {.69f,.81f,.89f},.70f*menuScale);
     }else menuFrame(renderer,x,y,w,h,menuScale,heading);
     renderer.text(x+w-150*menuScale,y+13*menuScale,"[ ESC Back ]",
-                  settingsPage==3?Color{.78f,.85f,.91f}:menuMuted,.72f*menuScale);
+                  settingsPage==3?Color{.78f,.85f,.91f}:creamInk,.72f*menuScale);
     if(settingsPage==3){
         const float k=dash.s;
         // All 36 options live in three fixed-height columns. Focus moves,
@@ -3376,14 +5623,19 @@ void Game::drawSettings(float s){
             renderer.text(box.x+355*k,box.y+7*k+lift,">",
                           selected?accentInk:subduedInk,.75f*k);
         }
+        const int activePreset=renderer.graphics().matchingPreset();
         for(int i=0;i<graphicsui::Presets;++i){
             const auto button=graphicsui::preset(dash,i);
+            const bool active=i==activePreset;
             renderer.rect(button.x,button.y,button.w,button.h,
+                          active?Color{.26f,.19f,.095f,.99f}:
                           button.contains(menuMouseX,menuMouseY)?
                           Color{.12f,.25f,.34f,.95f}:Color{.08f,.13f,.20f,.93f});
-            renderer.line(button.x,button.y+button.h-2*k,button.w,1*k,
-                          {.44f,.61f,.76f,.72f});
-            renderer.text(button.x+10*k,button.y+6*k,graphicsui::PresetNames[i],quietInk,.66f*k);
+            renderer.line(button.x,button.y+button.h-2*k,button.w,active?2*k:k,
+                          active?accentInk:Color{.44f,.61f,.76f,.72f});
+            if(active)renderer.rect(button.x+3*k,button.y+7*k,3*k,16*k,accentInk);
+            renderer.text(button.x+10*k,button.y+6*k,graphicsui::PresetNames[i],
+                          active?accentInk:quietInk,.66f*k);
         }
         const auto reset=graphicsui::reset(dash);
         renderer.rect(reset.x,reset.y,reset.w,reset.h,
@@ -3396,12 +5648,15 @@ void Game::drawSettings(float s){
                       graphicsui::Hints[std::clamp(graphicsRow,0,GraphicsOptions::Count-1)],
                       {.85f,.87f,.82f},.73f*k);
         renderer.text(x+24*k,y+634*k,
-                      "UP/DOWN Select    LEFT/RIGHT Adjust    TAB Next column    ESC Back   |   Blur OFF by default",
+                      "UP/DOWN Select    LEFT/RIGHT Adjust    TAB Next column    ESC Back   |   Motion blur removed",
                       subduedInk,.66f*k);
-        std::string status="Changes are saved automatically";
+        const std::string dimensions=std::to_string(renderer.internalRenderWidth())+"x"+
+            std::to_string(renderer.internalRenderHeight());
+        std::string status="3D "+dimensions+"  |  HUD "+std::to_string(renderer.width())+
+            "x"+std::to_string(renderer.height());
         if(renderer.postprocessingUnavailable())status="Post effects bypassed: framebuffer unavailable";
         else if(renderer.renderScaleLimitedByDriver())
-            status="GPU limit: effective resolution "+std::to_string(renderer.effectiveRenderScale())+"%";
+            status="GPU limit: "+dimensions+" ("+std::to_string(renderer.effectiveRenderScale())+"%)";
         else if(graphicsRow==18 || renderer.graphics().backend!=renderer.activeBackend())
             status="Rendering API requires restart; DX11/DX12 still experimental";
         const float statusScale=std::min(.57f*k,360*k/std::max(1.f,renderer.textWidth(status)));
@@ -3433,9 +5688,10 @@ void Game::drawSettings(float s){
         };
         for(int i=0;i<9;++i){
             const bool selected=settingsRow==i;
-            const float top=y+(52+i*38)*s;
+            const auto row=menuui::settingsHomeRow(i,fieldWidth,fieldHeight);
+            const float top=row.y;
             const float lift=liftedTextY(selected,s);
-            raisedMenuButton(renderer,x+17*s,top,w-34*s,36*s,s,selected);
+            raisedMenuButton(renderer,row.x,row.y,row.w,row.h,s,selected);
             renderer.text(x+29*s,top+10*s+lift,settingsLabels[i],
                           selected?creamInk:menuInk,.82f*s);
             renderer.text(x+w-218*s,top+9*s+lift,"<",
@@ -3449,7 +5705,7 @@ void Game::drawSettings(float s){
             if(meter[i]>0)
                 renderer.rect(barX,barY,97*s*meter[i],6*s,
                               selected?Color{.91f,.72f,1.f,.98f}:Color{.57f,.40f,.72f,.83f});
-            if(selected)renderer.text(x+w-35*s,top+9*s+lift,">",goldInk,.84f*s);
+            renderer.text(x+w-35*s,top+9*s+lift,">",selected?goldInk:menuMuted,.84f*s);
         }
         const std::array<const char*,3> settingsButtons={
             "Controls & Button Mapping      ENTER","Graphics                              G",
@@ -3457,17 +5713,18 @@ void Game::drawSettings(float s){
         };
         for(int i=9;i<12;++i){
             const bool selected=settingsRow==i;
-            const float top=y+(401+(i-9)*39-(i==11?1:0))*s;
-            raisedMenuButton(renderer,x+17*s,top,w-34*s,34*s,s,selected);
+            const auto row=menuui::settingsHomeRow(i,fieldWidth,fieldHeight);
+            const float top=row.y;
+            raisedMenuButton(renderer,row.x,row.y,row.w,row.h,s,selected);
             renderer.text(x+29*s,top+7*s+liftedTextY(selected,s),
                           settingsButtons[i-9],selected?creamInk:menuInk,
                           i==11?.82f*s:.90f*s);
         }
-        renderer.text(x+25*s,y+522*s,
+        renderer.text(x+25*s,y+515*s,
             std::string(touchSurfaceConnected?"Touchpad: FOUND":"Touchpad: NOT DETECTED")+
             "   |   "+(gyroSensorSampling?"Gyro: SAMPLING":
                      gyroSensorConnected?"Gyro: WAITING FOR DATA":"Gyro: UNAVAILABLE"),
-            menuMuted,.70f*s);
+            menuInk,.57f*s);
         return;
     }
     raisedMenuButton(renderer,x+17*s,y+54*s,275*s,30*s,s,controlTab==0);
@@ -3642,10 +5899,44 @@ void Game::draw(int width,int height) {
     if(level>=0)drawMicro();
     else drawField();
     renderer.drawSky();
+    // Render only the nearby front glass surfaces over the complete opaque
+    // scene and sky; the native light and opaque cage stay in their old pass.
+    // Low/Pace use the same open panes and do not submit any blended glass.
+    if(level<0 && modernWorld && world.seed && world.sculptedTerrain && precision==0 &&
+       renderer.graphics().detail==3 && !world.waterAt(camera())){
+        const Vec eye=camera();
+        struct PaneBatch{double distance;Cell tile;};
+        std::vector<PaneBatch> panes;
+        for(const auto& [tile,mesh]:chunks){
+            if(mesh.proxyOnly||!mesh.trailGlass.vertices||!mesh.trailGlass.localSphere.valid)continue;
+            const Vec origin{double(tile.x*32),0,double(tile.z*32)};
+            const double d=length(eye-origin-mesh.trailGlass.localSphere.center);
+            if(d-mesh.trailGlass.localSphere.radius<35.)panes.push_back({d,tile});
+        }
+        std::sort(panes.begin(),panes.end(),[](const auto& a,const auto& b){
+            if(a.distance!=b.distance)return a.distance>b.distance;
+            return std::pair{a.tile.x,a.tile.z}<std::pair{b.tile.x,b.tile.z};
+        });
+        if(!panes.empty()){
+            renderer.faceCulling(true);renderer.translucent(true);
+            for(const auto& p:panes){
+                const auto& mesh=chunks.at(p.tile);
+                const Vec origin{double(p.tile.x*32),0,double(p.tile.z*32)};
+                if(renderer.graphics().foliage>=4 &&
+                   length(eye-Vec{origin.x+16,eye.y,origin.z+16})<42.){
+                    for(const auto pivot:mesh.lanternPivots)
+                        renderer.draw(trailPane,pivot,1,0,nullptr,0,0,0,false,lanternart::weatherSway(playTime,pivot,frameWeather));
+                }else renderer.draw(mesh.trailGlass,origin);
+            }
+            renderer.translucent(false);renderer.faceCulling(false);
+        }
+    }
     if(objectInspection)drawInspectionObject();
     else if(!scoutSub.piloting)drawWeapon();
+    endPhase(FramePhase::Sky);
     drawHud();
     renderer.finishHud();
+    endPhase(FramePhase::Hud);
 }
 
 namespace {
@@ -3676,7 +5967,7 @@ bool readTerrainEdit(std::istream& entry,Edit& edit){
     return entry.eof();
 }
 }
-bool Game::save() {
+bool Game::save(bool durable) try {
     if(saveFile.empty())return true;
     std::error_code error;
     const auto folder=saveFile.parent_path();
@@ -3685,7 +5976,8 @@ bool Game::save() {
     auto pending=saveFile;pending+=".tmp";
     std::ofstream out(pending);
     if(!out)return false;
-    out<<"FRONTIER 7\n"<<std::setprecision(12);
+    out.imbue(std::locale::classic());
+    out<<"FRONTIER 7\n"<<std::setprecision(std::numeric_limits<double>::max_digits10);
     out<<"mode "<<modernWorld<<"\nroll "<<lootState<<" "<<rollCooldown<<"\n";
     const double savedYaw=level>=0?surfaceYaw:yaw;
     const double savedPitch=level>=0?surfacePitch:pitch;
@@ -3703,6 +5995,7 @@ bool Game::save() {
     out<<"rifleloaded "<<rifleLoaded<<"\n";
     wardrobe.write(out);
     progression.write(out);
+    if(modernWorld){threads::write(out,worldThreads);fieldKits.write(out);keelSurvey.write(out);personalWaypoint.write(out);gardenLog.write(out);tidePoolLog.write(out);dispatchLog.write(out);}
     out<<"goblinreputation";
     for(int trust:goblinReputation)out<<" "<<std::clamp(trust,0,100);
     out<<"\n";
@@ -3755,8 +6048,10 @@ bool Game::save() {
     out<<"end\n";
     out.close();
     if(!out)return false;
-    std::filesystem::rename(pending,saveFile,error);
-    if(error)return false;
+    const auto result=campaign_save::commit(pending,saveFile,durable);
+    if(result==campaign_save::Commit::Failed)return false;
+    if(result==campaign_save::Commit::NeedsDirectorySync)
+        std::cerr<<"!Scale: world saved, but the filesystem could not confirm the directory flush.\n";
     // A successful world commit is not invalidated by shared-profile failure.
     if(!identity::saveProfile(identity::profile(saveFile),wardrobe)){
         if(!wardrobeProfileWarning){
@@ -3766,44 +6061,112 @@ bool Game::save() {
         }
     }else wardrobeProfileWarning=false;
     return true;
+}catch(const std::exception& problem){
+    std::cerr<<"!Scale: campaign could not save: "<<problem.what()<<'\n';
+    return false;
 }
 void Game::load(){
     scoutSub.reset();
+    scoutReturnTracked=false;
     swimming.reset();
+    worldThreads={};
+    personalWaypoint={};waypointPicking=false;surveyMapScale=survey_nav::Scale::Overview;
+    visited.clear();surveyAtlas.clear();gardenLog={};tidePoolLog={};dispatchLog={};
+    fieldKits={};
+    keelSurvey={};
+    echoShoal.reset();fishMeshRevision=0;coastalFish.clear();
     if(saveFile.empty())return;
-    std::ifstream in(saveFile);
-    if(!in){
-        if(std::filesystem::exists(saveFile)){
-            message("Save is unreadable. Original kept intact.");
-            readOnly();
-        }
+    saveRecovery=false;
+    const auto keepDamaged=[&](const char* reason){
+        if(!saveRecovery)message(reason);
+        saveRecovery=true;readOnly();
+    };
+    const auto fileState=campaign_save::source(saveFile);
+    if(fileState==campaign_save::Source::Missing)return;
+    if(fileState!=campaign_save::Source::Ready){
+        keepDamaged("Save is unreadable or exceeds the supported size. Original kept intact.");
         return;
     }
+    std::ifstream in(saveFile,std::ios::binary);
+    in.imbue(std::locale::classic());
     std::string line;
-    if(!std::getline(in,line) || (line!="FRONTIER 3" && line!="FRONTIER 4" && line!="FRONTIER 5" && line!="FRONTIER 6" && line!="FRONTIER 7")){
-        message("Save format is unrecognized. Original kept intact.");
-        readOnly();
+    if(!campaign_save::readHeader(in,line)){
+        keepDamaged("Save format is unreadable or unrecognized. Original kept intact.");
         return;
     }
     progression={}; // historical saves have no Lifebloom economy record
-    bool progressionSeen=false,wardrobeSeen=false;
-    std::size_t read=0;
-    bool complete=false;
-    while(std::getline(in,line) && read++<600000) {
+    bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false,keelSeen=false,waypointSeen=false,gardenSeen=false,tidePoolSeen=false,dispatchSeen=false;
+    bool complete=false,positionSeen=false,scoutSeen=false,seedSeen=false;
+    bool modeSeen=false,rollSeen=false,lessonSeen=false,realmSeen=false,reputationSeen=false;
+    std::bitset<ItemLimit> savedStacks;
+    std::bitset<micro::Count> savedRopes;
+    std::bitset<std::tuple_size_v<decltype(guards)>> savedGuards;
+    std::bitset<std::tuple_size_v<decltype(gates)>> savedGates;
+    std::unordered_set<Cell,CellHash> savedDeviceCells;
+    while(std::getline(in,line)) {
         std::istringstream entry(line);
+        entry.imbue(std::locale::classic());
         std::string key;entry>>key;
-        if(key=="end"){complete=true;break;}
+        if(key=="end"){
+            complete=campaign_save::atEnd(entry)&&campaign_save::atEnd(in);
+            break;
+        }
         if(key=="lifebloom_progress"){
             if(progressionSeen || !progression.read(entry)){
-                message("Progression record is invalid or newer. Original save kept intact.");
-                readOnly();
+                keepDamaged("Progression record is invalid or newer. Original save kept intact.");
             }
             progressionSeen=true;
+        }else if(key=="world_threads"){
+            if(threadsSeen || !threads::read(entry,worldThreads)){
+                keepDamaged("Quest record is invalid or newer. Original save kept intact.");
+            }
+            threadsSeen=true;
+        }else if(key=="reef_field_log"){
+            if(gardenSeen||!gardenLog.read(entry))
+                keepDamaged("Reef field log is invalid. Original save kept intact.");
+            gardenSeen=true;
+        }else if(key=="tide_pool_marks"){
+            if(tidePoolSeen||!tidePoolLog.read(entry))
+                keepDamaged("Tide-pool marks are invalid. Original save kept intact.");
+            tidePoolSeen=true;
+        }else if(key=="keeper_dispatch"){
+            if(dispatchSeen||!dispatchLog.read(entry))
+                keepDamaged("Keeper dispatch record is invalid. Original save kept intact.");
+            dispatchSeen=true;
+        }else if(key=="survey_waypoint"){
+            if(waypointSeen||!personalWaypoint.read(entry))
+                keepDamaged("Personal waypoint is invalid. Original save kept intact.");
+            waypointSeen=true;
+        }else if(key=="field_kits"){
+            if(kitsSeen||!fieldKits.read(entry)){
+                keepDamaged("Field kit record is invalid or newer. Original save kept intact.");
+            }
+            kitsSeen=true;
+        }else if(key=="keel_survey"){
+            if(keelSeen||!keelSurvey.read(entry))
+                keepDamaged("Keel Survey record is invalid. Original save kept intact.");
+            keelSeen=true;
         }else if(key=="mode"){
-            if(entry>>modernWorld)world.sculptedTerrain=modernWorld;
+            bool sculpted;
+            if(!modeSeen && (entry>>sculpted) && campaign_save::atEnd(entry)){
+                modernWorld=sculpted;world.sculptedTerrain=sculpted;
+            }else keepDamaged("World terrain mode is invalid. Original save kept intact.");
+            modeSeen=true;
         }else if(key=="roll"){
+            std::string state;
             double wait;
-            if(entry>>lootState>>wait && std::isfinite(wait))rollCooldown=std::clamp(wait,0.0,2.0);
+            std::uint64_t next;
+            if(!rollSeen && (entry>>state>>wait) && std::isfinite(wait) && campaign_save::atEnd(entry)){
+                const auto parsed=std::from_chars(state.data(),state.data()+state.size(),next);
+                if(parsed.ec==std::errc{}&&parsed.ptr==state.data()+state.size()){
+                    lootState=next;
+                    rollCooldown=std::clamp(wait,0.0,2.0);
+                    rollSeen=true;
+                    continue;
+                }
+            }
+            keepDamaged("Reward roll state is invalid. Original save kept intact.");
+            rollSeen=true;
         }else if(key=="northfollow"){
             Cell home;Vec pos;double heading;
             if(entry>>home.x>>home.y>>home.z>>pos.x>>pos.y>>pos.z>>heading &&
@@ -3813,23 +6176,40 @@ void Game::load(){
             }
         }else if(key=="pos"){
             Vec pos;double h,p,z;
-            if(entry>>pos.x>>pos.y>>pos.z>>h>>p>>z && std::max(std::abs(pos.x),std::abs(pos.z))<2048 &&
-                pos.y>=0 && pos.y<96 && std::isfinite(h) && std::isfinite(p) && std::isfinite(z)){
-                feet=pos;yaw=std::remainder(h,2*Pi);pitch=std::clamp(p,-1.54,1.54);zoom=goalZoom=std::clamp(z,0.0,mobility::SurfaceZoom);
+            if(!positionSeen && (entry>>pos.x>>pos.y>>pos.z>>h>>p>>z) &&
+               campaign_save::validPosition(pos) && std::isfinite(h) && std::isfinite(p) &&
+               std::isfinite(z) && campaign_save::atEnd(entry)){
+                feet=pos;yaw=std::remainder(h,2*Pi);pitch=std::clamp(p,-1.54,1.54);
+                zoom=goalZoom=std::clamp(z,0.0,mobility::SurfaceZoom);
                 precision=mobility::surfaceDetail(zoom);
+            }else{
+                keepDamaged("World position could not be restored. Original save kept intact.");
             }
+            positionSeen=true;
         }else if(key=="scout1"){
-            campaign_sub::read(entry,scoutSub);
+            if(scoutSeen||!campaign_sub::read(entry,scoutSub)){
+                keepDamaged("Scout record is invalid. Original save kept intact.");
+            }
+            scoutSeen=true;
         }else if(key=="seed"){
+            std::string spelling;
             std::uint64_t value;
-            if(entry>>value)world.setSeed(value);
+            if(!seedSeen&&(entry>>spelling)&&!spelling.empty()&&spelling.front()!='-'&&campaign_save::atEnd(entry)){
+                std::istringstream number(spelling);
+                number.imbue(std::locale::classic());
+                if(number>>value&&campaign_save::atEnd(number))world.setSeed(value);
+                else{keepDamaged("World seed is invalid. Original save kept intact.");}
+            }else{keepDamaged("World seed is invalid. Original save kept intact.");}
+            seedSeen=true;
         }else if(key=="rigmode"){
             entry>>legacyRig;
         }else if(key=="state"){
             int b,i,w,c,l,n;double t;
-            if(entry>>b>>i>>w>>c>>l>>n>>t && std::isfinite(t)){
+            if(!lessonSeen && (entry>>b>>i>>w>>c>>l>>n>>t) && std::isfinite(t) &&
+                campaign_save::atEnd(entry)){
                 built=b;wired=w&&b;crawled=c;lesson=std::clamp(l,0,7);night=n;playTime=std::max(0.0,t);
-            }
+            }else keepDamaged("Campaign progress record is invalid. Original save kept intact.");
+            lessonSeen=true;
         }else if(key=="solarclock"){
             double value;if(entry>>value && std::isfinite(value))solarClock=solarcycle::wrap(value);
         }else if(key=="delbert"){
@@ -3848,34 +6228,42 @@ void Game::load(){
             }
         }else if(key=="wardrobe1"){
             if(wardrobeSeen || !wardrobe.read(entry)){
-                message("Invalid or newer wardrobe record. Original save kept intact.");
-                readOnly();
+                keepDamaged("Invalid or newer wardrobe record. Original save kept intact.");
             }
             wardrobeSeen=true;
         }else if(key=="rifleloaded"){
-            int loaded;if(entry>>loaded)rifleLoaded=std::clamp(loaded,0,magazineCapacity());
+            int loaded;if(entry>>loaded)rifleLoaded=std::max(0,loaded); // Clamp after reading upgrades and supplies.
         }else if(key=="goblinreputation"){
             auto loaded=goblinReputation;
             bool valid=true;
             for(auto& trust:loaded)if(!(entry>>trust) || trust<0 || trust>100){valid=false;break;}
-            if(valid)goblinReputation=loaded;
+            if(!reputationSeen && valid && campaign_save::atEnd(entry))goblinReputation=loaded;
+            else keepDamaged("Faction reputation is invalid. Original save kept intact.");
+            reputationSeen=true;
         }else if(key=="goblin"){
-            int index,health,alert,looted;
+            int index,health,alert,looted,killed=0;
             Vec point;
-            if(entry>>index>>point.x>>point.y>>point.z>>health>>alert>>looted &&
-                index>=0 && index<int(guards.size()) && std::abs(point.x)<2048 && std::abs(point.z)<2048 &&
-                point.y>0 && point.y<95 && health>=0 && health<=110){
+            if((entry>>index>>point.x>>point.y>>point.z>>health>>alert>>looted) &&
+                index>=0 && index<int(guards.size()) && !savedGuards.test(index) &&
+                std::abs(point.x)<2048 && std::abs(point.z)<2048 && point.y>0 && point.y<95 &&
+                health>=0 && health<=110 && (alert==0 || alert==1) && (looted==0 || looted==1) &&
+                (campaign_save::atEnd(entry) || ((entry>>killed) && (killed==0 || killed==1) &&
+                                               campaign_save::atEnd(entry)))){
                 auto& guard=guards[index];guard.ready=true;guard.feet=point;guard.health=health;
-                guard.alert=alert!=0;guard.looted=looted!=0;int killed=0;if(entry>>killed)guard.fallenToWitness=killed!=0 && health==0;
+                guard.alert=alert!=0;guard.looted=looted!=0;guard.fallenToWitness=killed!=0 && health==0;
                 if(health==0)guard.visualClock=dread::FallDuration;
-            }
+                savedGuards.set(index);
+            }else keepDamaged("A goblin record is invalid. Original save kept intact.");
         }else if(key=="gate"){
-            int index,present;Vec anchor;
-            if(entry>>index>>present && index>=0 && index<int(gates.size())){
-                if(!present)gates[index].reset();
-                else if(entry>>anchor.x>>anchor.y>>anchor.z && anchor.y>=1 && anchor.y<world.heightLimit() &&
-                    std::abs(anchor.x)<2048 && std::abs(anchor.z)<2048)gates[index]=anchor;
-            }
+            int index,present;Vec anchor{};
+            if((entry>>index>>present) && index>=0 && index<int(gates.size()) && !savedGates.test(index) &&
+                (present==0 || (present==1 && (entry>>anchor.x>>anchor.y>>anchor.z) &&
+                    anchor.y>=1 && anchor.y<world.heightLimit() &&
+                    std::abs(anchor.x)<2048 && std::abs(anchor.z)<2048)) && campaign_save::atEnd(entry)){
+                if(present)gates[index]=anchor;
+                else gates[index].reset();
+                savedGates.set(index);
+            }else keepDamaged("A portal record is invalid. Original save kept intact.");
         }else if(key=="consumeddeer"){
             int x,z;if(entry>>x>>z && x>=-64 && x<64 && z>=-64 && z<64){
                 consumedDeer.insert({x,0,z});forestDeer.erase({x,0,z});
@@ -3937,25 +6325,31 @@ void Game::load(){
             int value;if(entry>>value)flying=value!=0;
         }else if(key=="micro"){
             int room,depth;Vec p;double h,t,z;
-            if(entry>>room>>depth>>p.x>>p.y>>p.z>>h>>t>>z && room>=0 && room<2 &&
+            if(!realmSeen && (entry>>room>>depth>>p.x>>p.y>>p.z>>h>>t>>z) && room>=0 && room<2 &&
                 depth>=0 && depth<micro::Count && p.x>=0 && p.x<micro::Width &&
                 p.y>=0 && p.y<micro::Height && p.z>=0 && p.z<micro::Depth &&
-                std::isfinite(h) && std::isfinite(t) && std::isfinite(z)){
+                std::isfinite(h) && std::isfinite(t) && std::isfinite(z) && campaign_save::atEnd(entry)){
                 surfaceYaw=yaw;surfacePitch=pitch;
                 family=room;level=depth;innerFeet=p;yaw=h;pitch=std::clamp(t,-1.54,1.54);
                 innerZoom=innerGoal=std::clamp(z,0.0,mobility::RealmZoom);
                 layer(room,depth);
-            }
+            }else keepDamaged("Realm position is invalid. Original save kept intact.");
+            realmSeen=true;
         }else if(key=="rope"){
             int depth;DepthPoint point;
             if(entry>>depth>>point.feet.x>>point.feet.y>>point.feet.z>>point.yaw>>point.pitch>>point.zoom &&
                 depth>=0 && depth<micro::Count && point.feet.x>=0 && point.feet.x<micro::Width &&
                 point.feet.y>=0 && point.feet.y<micro::Height && point.feet.z>=0 && point.feet.z<micro::Depth &&
-                std::isfinite(point.pitch) && std::isfinite(point.yaw) && std::isfinite(point.zoom))rope[depth]=point;
+                std::isfinite(point.pitch) && std::isfinite(point.yaw) && std::isfinite(point.zoom) &&
+                !savedRopes.test(depth) && campaign_save::atEnd(entry)){
+                rope[depth]=point;savedRopes.set(depth);
+            }else keepDamaged("A realm return point is invalid. Original save kept intact.");
         }else if(key=="tiny"){
             int room,depth,id;Cell cell;
             if(entry>>room>>depth>>cell.x>>cell.y>>cell.z>>id && room>=0 && room<2 && depth>=0 && depth<micro::Count &&
-                micro::within(cell) && (terrainEditsAllowed(id) || furniture(id)))layer(room,depth).set(cell,id);
+                micro::within(cell) && (terrainEditsAllowed(id) || furniture(id)) && campaign_save::atEnd(entry))
+                layer(room,depth).set(cell,id);
+            else keepDamaged("A realm block edit is invalid. Original save kept intact.");
         }else if(key=="tinyfine" || key=="tinyarch"){
             int room,depth;
             Edit edit{};
@@ -3963,6 +6357,7 @@ void Game::load(){
                 readTerrainEdit(entry,edit) && edit.level>=(key=="tinyarch"?0:1) && edit.level<=FineDepth)
                 layer(room,depth).setDetail(edit.level,edit.position,edit.id,true,edit.surface,
                     edit.architectural || key=="tinyarch");
+            else keepDamaged("A fine realm edit is invalid. Original save kept intact.");
         }else if(key=="hotbar"){
             int id;
             if(entry>>id){
@@ -4000,18 +6395,28 @@ void Game::load(){
             }
         }else if(key=="bag") {
             int id;std::int64_t units;
-            if(entry>>id>>units && id>0 && id<ItemLimit && units>=0 && units<std::int64_t(FullBlock)*1000000)bag[id]=(units/FullBlock)*FullBlock;
+            if(entry>>id>>units && id>0 && id<ItemLimit && units>=0 &&
+                !savedStacks.test(id) && campaign_save::atEnd(entry)){
+                bag[id]=campaign_save::inventoryUnits(units);savedStacks.set(id);
+            }else keepDamaged("Inventory data is invalid. Original save kept intact.");
         }else if(key=="edit" || key=="arch") {
             Edit edit{};
             if(readTerrainEdit(entry,edit)){
                 edit.architectural=edit.architectural || key=="arch";
                 world.restoreEdit(edit);
+            }else{
+                keepDamaged("Terrain edit record is invalid. Original save kept intact.");
             }
         }else if(key=="dev"){
             Cell c,n;int id,closed;
-            if(entry>>c.x>>c.y>>c.z>>id>>closed>>n.x>>n.y>>n.z &&
-                c.x>=-2048 && c.x<=2047 && c.z>=-2048 && c.z<=2047 && c.y>=1 && c.y<world.heightLimit() &&
-                (!legacyRig || c!=Port) && mounted(id) && std::find(Sides.begin(),Sides.end(),n)!=Sides.end()){
+            if(!(entry>>c.x>>c.y>>c.z>>id>>closed>>n.x>>n.y>>n.z)){
+                keepDamaged("A construction record is unreadable. Original save kept intact.");
+                continue;
+            }
+            // Retired lesson port is intentionally migrated away in legacy campaigns.
+            if(legacyRig && c==Port)continue;
+            if(c.x>=-2048 && c.x<=2047 && c.z>=-2048 && c.z<=2047 && c.y>=1 && c.y<world.heightLimit() &&
+                mounted(id) && (closed==0 || closed==1) && std::find(Sides.begin(),Sides.end(),n)!=Sides.end()){
                 Device placed{id,closed!=0,n};
                 int ore;double energy;
                 if(entry>>ore>>energy && std::find(materialsList.begin(),materialsList.end(),ore)!=materialsList.end() && std::isfinite(energy)){
@@ -4027,14 +6432,29 @@ void Game::load(){
                     if(id==Door && doorPart>=0 && doorPart<=2)placed.doorPart=doorPart;
                     if(turns>=0 && turns<4)placed.quarterTurn=turns;
                 }
-                devices.emplace(c,placed);
-            }
+                // In-place reload can already have live devices. Only two records
+                // in this file are evidence of a duplicate, not a populated scene.
+                if(savedDeviceCells.insert(c).second)devices.insert_or_assign(c,placed);
+                else keepDamaged("Two constructions share a saved cell. Original save kept intact.");
+            }else keepDamaged("A construction mount is invalid. Original save kept intact.");
         }else if(key=="seen"){
             int x,z;
             if(entry>>x>>z && x>=-64 && x<64 && z>=-64 && z<64)visited.emplace(Cell{x,0,z},true);
         }
     }
     
+    // Every parent of a saved nested realm has a recorded return point.
+    // If it is missing, allow an escape via the parent entrance without
+    // writing invented return data back to the campaign.
+    for(int depth=0;depth<level;++depth)if(!savedRopes.test(depth)){
+        rope[depth]={micro::Arrival,0,0,0};
+        keepDamaged("A realm return point is missing. Original save kept intact.");
+    }
+
+    if(keelSurvey.stage()!=keel_survey::Stage::Offer&&(!modernWorld||!worldThreads.tideLogFiled())){
+        keelSurvey={};
+        keepDamaged("Keel Survey is missing its original crew log. Original save kept intact.");
+    }
     if(!modernWorld)scoutSub.reset();
     std::optional<Cell> north;
     for(const auto& [cell,device]:devices)if(device.id==North &&
@@ -4051,8 +6471,7 @@ void Game::load(){
     rifleLoaded=std::min({rifleLoaded,magazineCapacity(),int(bag[PulseRounds]/FullBlock)});
     rifleReloadRemaining=0;
     if(!complete){
-        message("Recovered part of an incomplete save. Original kept intact.");
-        readOnly();
+        keepDamaged("Recovered part of an incomplete save. Original kept intact.");
     }
 }
 void Game::capture(std::filesystem::path p){renderer.screenshot(p);}
@@ -4364,6 +6783,195 @@ void Game::previewWitness(const std::filesystem::path& path){
 }
 
 void Game::previewGraphics(const std::filesystem::path& path){
+    // Opt-in native immersion proof: fixed, reproducible cameras and a real
+    // generated coastal world, never a player save or synthetic sky mock.
+    if(const char* proof=std::getenv("SCALE_TACTILE_CAPTURE_ONLY");
+       proof&&std::string_view(proof)=="1"){
+        readOnly();
+        const auto check=[](bool passed,const char* clue){if(!passed)throw std::runtime_error(clue);};
+        const auto aim=[&](Vec at){const Vec delta=at-camera();yaw=std::atan2(delta.x,-delta.z);
+            pitch=std::atan2(delta.y,std::hypot(delta.x,delta.z));};
+        const auto shot=[&](const char* label){draw(1280,720);renderer.settle();
+            capture(path.string()+"-"+label+".ppm");};
+        renderer.graphics().preset(3);
+        level=family=-1;precision=0;zoom=goalZoom=0;night=false;
+        armed=flashlight=crouched=witness.active=false;flying=false;
+        solarClock=solarcycle::CycleSeconds*.5;
+        std::optional<Vec> meadow,meadowPlant;
+        const Vec start{18.7578,29.8214,44}; // existing seeded coastal trail camera
+        const Cell fieldTile=parent(floorCell(start),32);
+        world.stream(floorCell(start),3);
+        Geometry naturalCover;
+        grounddetail::emitFloor(naturalCover,world,fieldTile.x,fieldTile.z,*world.seed,
+                                grounddetail::Detail::Ultra);
+        const Vec tileOrigin{double(fieldTile.x*32),0,double(fieldTile.z*32)};
+        double best=18.;
+        for(const auto& blade:naturalCover.points){
+            const float weight=blade.id-std::floor(blade.id);
+            if(weight<.120f||weight>.13f)continue;
+            const Vec tip=tileOrigin+Vec{blade.x,blade.y,blade.z};
+            const double distance=length(tip-start);
+            if(distance>best)continue;
+            for(int i=0;i<8;++i){
+                const double theta=i*Pi/4.;
+                const auto ground=surveyGround(tip+Vec{.70*std::cos(theta),0,.70*std::sin(theta)});
+                if(!ground||std::abs(ground->y-tip.y)>.52)continue;
+                const Vec stand=*ground+Vec{0,.025,0},eye=stand+Vec{0,EyeHeight,0};
+                if(overlapsField(stand,1.)||world.waterAt(eye)||
+                   world.ray(eye,unit(tip-eye),FineDepth,length(tip-eye)-.045))continue;
+                meadow=stand;meadowPlant=tip;best=distance;break;
+            }
+        }
+        check(meadow.has_value(),"tactile natural meadow missing");
+        feet=*meadow;world.stream(floorCell(feet),3);
+        aim(*meadowPlant);playTime=12.;
+        for(int i=0;i<20;++i)draw(480,270);
+        rustleMotion=0.;shot("ground-still");
+        rustleMotion=1.;shot("ground-brush");
+        rustleMotion=1.;frameSeconds=0;
+        for(int tier:{1,2}){precision=tier;zoom=goalZoom=double(tier);
+            draw(960,540);renderer.settle();
+            capture(path.string()+"-ground-tier-"+std::to_string(tier)+".ppm");}
+        precision=0;zoom=goalZoom=0.;
+        // Non-persistent fixture blocks in air on the already streamed tile.
+        const Cell deck=floorCell(feet)+Cell{0,4,0};
+        feet=deck.v()+Vec{.5,.002,.5};
+        const Cell hitBlock=deck+Cell{0,1,-3};
+        check(world.apply({0,hitBlock,Stone})>0,"fixture stone unavailable");
+        bag[IronPick]=FullBlock;
+        aim(hitBlock.v()+Vec{.5,.60,.52});
+        armed=true;weapon=PulseRifle;bag[PulseRounds]=8*FullBlock;rifleLoaded=8;
+        const auto beforeRay=world.revision();const auto ammo=bag[PulseRounds];
+        fire();
+        check(nextBolt!=0 && bolts[(nextBolt-1)%bolts.size()].impact==pulsefx::Impact::Terrain &&
+            bag[PulseRounds]+FullBlock==ammo&&world.revision()==beforeRay,"terrain impact changed actual shot behavior");
+        updateExpedition(.094);shot("stone-impact");
+        armed=false;
+        const auto beforeMining=nextToolChip;
+        collect(true);
+        check(nextToolChip==beforeMining+1 && world.sample(0,hitBlock).amount==0,
+            "actual mining did not record a visual chip and clear its voxel");
+        updateExpedition(.09);shot("stone-chips");
+        const auto initialChips=nextToolChip;
+        for(int tier=0;tier<=FineDepth;++tier){
+            const double scale=mobility::tierSize(tier);
+            const int mat=tier%3==0?Stone:tier%3==1?Timber:Steel;
+            precision=tier;zoom=goalZoom=double(tier);
+            noteToolChips(camera()+viewDirection(yaw,pitch)*scale,{0,0,1},mat);
+            const auto& chip=toolChips[(nextToolChip-1)%toolChips.size()];
+            check(chip.scale==body()&&chip.age==0 && chip.surface==pulsefx::classifySurface(mat),"chip tier/source mismatch");
+        }
+        check(nextToolChip-initialChips==FineDepth+1&&toolChips.size()==6,"chip pool unbounded");
+        precision=0;zoom=goalZoom=0;
+        updateExpedition(.5);
+        for(const auto& chip:toolChips)check(chip.age>=pulsefx::ToolLife,"expired chips remain alive");
+        const Cell wet=deck+Cell{0,0,-4};
+        check(world.apply({0,wet,Water})>0&&world.waterAt(wet.v()+Vec{.5,.5,.5}),"fixture water unavailable");
+        aim(wet.v()+Vec{.5,.95,.50});
+        armed=true;fireCooldown=0;fire();
+        const auto& bolt=bolts[(nextBolt-1)%bolts.size()];
+        check(bolt.waterFraction>=0 && bolt.waterFraction<1,"real pulse path did not identify actual water");
+        updateExpedition(.115);shot("water-plume");
+        armed=false;feet=*meadow;
+        const Cell trailTile=parent(floorCell(start),32);
+        std::optional<Vec> lanternCamera,lanternPost;
+        for(int dz=-1;dz<=1 && !lanternCamera;++dz)for(int dx=-1;dx<=1 && !lanternCamera;++dx)
+            for(const Vec post:cachedTrail({trailTile.x+dx,0,trailTile.z+dz})){
+                for(int i=0;i<16&&!lanternCamera;++i){
+                    const double a=i*Pi/8;
+                    const auto ground=surveyGround(post+Vec{3.0*std::cos(a),0,3.0*std::sin(a)});
+                    if(!ground)continue;
+                    const Vec stand=*ground+Vec{0,.03,0},eye=stand+Vec{0,EyeHeight,0};
+                    if(overlapsField(stand,1.)||world.waterAt(eye))continue;
+                    const Vec dir=post+Vec{.18,1.75,0}-eye;
+                    if(world.ray(eye,unit(dir),FineDepth,length(dir)-.12))continue;
+                    lanternCamera=stand;lanternPost=post;
+                }
+                if(lanternCamera)break;
+            }
+        check(lanternCamera.has_value(),"clear natural lantern missing");
+        feet=*lanternCamera;
+        world.stream(floorCell(feet),3);aim(*lanternPost+Vec{0,1.60,0});
+        for(int i=0;i<24;++i)draw(480,270);
+        playTime=4.;shot("lantern-wind-a");playTime=5.9;shot("lantern-wind-b");
+        feet=*meadow;aim(*meadowPlant);rustleMotion=1.;
+        for(const int preset:{0,3}){
+            renderer.graphics().preset(preset);
+            for(int frame=0;frame<12;++frame)draw(480,270);
+            std::array<double,24> times{};
+            for(double& duration:times){
+                const auto before=std::chrono::steady_clock::now();
+                playTime+=1./60.;draw(960,540);renderer.settle();
+                duration=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-before).count();
+            }
+            std::sort(times.begin(),times.end());
+            std::cout<<"TACTILE preset="<<preset<<" samples="<<times.size()
+                <<" 960x540 median="<<times[12]<<"ms p95="<<times[22]<<"ms max="<<times.back()<<"ms"<<std::endl;
+        }
+        std::cout<<"PASS native tactile: actual shot, mining, water entry, nine chip tiers, pool bound and expiry; read-only fixture"<<std::endl;
+        return;
+    }
+    if(const char* captureOnly=std::getenv("SCALE_IMMERSION_CAPTURE_ONLY");
+       captureOnly && std::string_view(captureOnly)=="1"){
+        if(!modernWorld||!world.seed||!surveyReady||!worldThreadSites.coast)
+            throw std::runtime_error("Immersion capture requires a seeded coastal campaign.");
+        readOnly();level=family=-1;precision=0;zoom=goalZoom=0.;
+        witness.active=armed=flashlight=crouched=false;flying=true;swimming.reset();
+        renderer.graphics().preset(1);
+        const Vec shore=worldThreadSites.at(threads::Place::Shore);
+        world.stream(floorCell(shore),2);
+        std::optional<Vec> dry;
+        for(double radius:{4.,6.,8.,12.}){
+            for(int i=0;i<16&&!dry;++i){
+                const double angle=i*Pi/8.;
+                const auto ground=surveyGround(shore+Vec{radius*std::sin(angle),0.,radius*std::cos(angle)});
+                if(!ground)continue;
+                Vec stand=*ground+Vec{0,1.45,0};
+                if(overlapsField(stand,1.))continue;
+                const double drop=sweepField(stand,1.,1,-2.0,PlayerHeight);
+                if(drop<=-2.+1e-6)continue;
+                stand.y+=drop+.004;
+                if(overlapsField(stand,1.)||world.waterAt(stand+Vec{0,EyeHeight,0}))continue;
+                dry=stand;
+            }
+            if(dry)break;
+        }
+        if(!dry)throw std::runtime_error("Immersion capture: no dry coast approach.");
+        const auto target=worldThreadSites.at(threads::Place::Sounding);
+        const double oceanYaw=std::atan2(target.x-dry->x,dry->z-target.z);
+        struct Scene {const char* label;Vec feet;double yaw,pitch;};
+        // Land is an explicitly labeled aerial review view over the actual
+        // seeded highlands. The coast view uses the collision-checked stand.
+        const Scene land{"land-aerial",{190,91,147},std::atan2(139.-190.,147.-99.),.05};
+        const Scene coast{"coast",*dry,oceanYaw,.08};
+        struct Time {const char* label;double hours;};
+        constexpr std::array<Time,5> times{{{"dawn",6.35},{"noon",12.},{"sunset",17.8},{"twilight",18.65},{"night",0.}}};
+        const auto shot=[&](std::string_view label,int frames){
+            for(int n=0;n<frames;++n)draw(1280,720);
+            renderer.settle();
+            capture(path.string()+"-"+std::string(label)+".ppm");
+        };
+        for(const auto& scene:{land,coast}){
+            feet=scene.feet;yaw=scene.yaw;pitch=scene.pitch;
+            world.stream(floorCell(feet),3);
+            if(overlapsField(feet,1.)||world.waterAt(camera()))
+                throw std::runtime_error("Immersion capture: camera obstructed.");
+            for(std::size_t n=0;n<times.size();++n){
+                const auto& time=times[n];
+                solarClock=solarcycle::CycleSeconds*time.hours/24.;
+                night=solarcycle::at(solarClock).night;playTime=12.5;
+                shot(std::string(scene.label)+"-"+time.label,n?4:28);
+            }
+            solarClock=solarcycle::CycleSeconds*.5;night=false;
+            for(int preset:{0,3}){
+                renderer.graphics().preset(preset);
+                shot(std::string(scene.label)+(preset==0?"-low":"-ultra"),4);
+            }
+            renderer.graphics().preset(1);
+        }
+        std::cout<<"PASS immersion camera proof: five solar times, dry coast and highland aerial; low/ultra captures\n";
+        return;
+    }
     // Hidden-mode integration test. The actual generated world and its real
     // renderer exercise the menu, not a mock UI or a second rendering engine.
     using namespace platform;
@@ -4383,6 +6991,305 @@ void Game::previewGraphics(const std::filesystem::path& path){
     if(const auto* roof=world.roof(floorCell(feet)))feet.y=roof->height(x-std::floor(x),z-std::floor(z))+.01;
     yaw=std::atan2(natural::trailX(0,z+18,seed)-x,-18.0);pitch=-.12;
     solarClock=solarcycle::CycleSeconds*.5;night=false;witness.active=false;
+    if(const char* storyProof=std::getenv("SCALE_STORY_CAPTURE_ONLY");
+       storyProof&&std::string_view(storyProof)=="1"){
+        readOnly();level=family=-1;precision=0;zoom=goalZoom=0.;
+        witness.active=armed=flashlight=crouched=false;swimming.reset();flying=true;
+        const Vec trail=feet;
+        struct Camera {shorestory::Place prop;Vec eye;};
+        std::array<std::optional<Camera>,4> best;
+        for(int dz=-4;dz<=4;++dz)for(int dx=-4;dx<=4;++dx){
+            world.require(dx,dz);
+            for(const auto& p:shorestory::places(world,dx,dz,seed)){
+                auto& slot=best[std::size_t(p.kind)];
+                if(slot&&length(slot->prop.base-trail)<=length(p.base-trail))continue;
+                const bool underwater=p.kind==shorestory::Kind::Reef;
+                const double reach=underwater?1.8:p.kind==shorestory::Kind::Driftwood?2.35:2.0;
+                const auto aim=p.base+Vec{0,p.kind==shorestory::Kind::Waystone?.35:.25,0};
+                for(int i=0;i<12;++i){
+                    Vec camera=p.base+shorestory::polar(p.angle+Pi*.43+i*Pi/6.)*reach;
+                    const double y=shorestory::roofAt(world,camera);
+                    if(!std::isfinite(y))continue;
+                    camera.y=std::max(p.base.y+(underwater?1.31:1.20),y+.65);
+                    if(underwater){
+                        const Vec inland=unit(Vec{p.base.x-camera.x,0,p.base.z-camera.z});
+                        const double behind=shorestory::roofAt(world,p.base+inland*2.2);
+                        if(std::isfinite(behind)&&behind>p.base.y+.14)continue;
+                    }
+                    if(world.overlaps(camera,.16,1.)||world.waterAt(camera)!=underwater)continue;
+                    const auto dir=aim-camera;const double dist=length(dir);
+                    if(dist>4.3||world.ray(camera,unit(dir),FineDepth,dist-.16))continue;
+                    slot=Camera{p,camera};break;
+                }
+            }
+        }
+        constexpr const char* labels[]{"driftwood","boulder","reef","waystone"};
+        for(std::size_t i=0;i<best.size();++i){
+            if(!best[i])throw std::runtime_error(std::string("No safe natural story camera: ")+labels[i]);
+            const auto [prop,eye]=*best[i];
+            const auto dir=prop.base+Vec{0,i==3?.35:.25,0}-eye;
+            feet=eye-Vec{0,EyeHeight,0};
+            yaw=std::atan2(dir.x,-dir.z);pitch=std::atan2(dir.y,std::hypot(dir.x,dir.z));
+            world.stream(floorCell(feet),3);
+            const auto owner=parent(floorCell(prop.base),32);
+            for(int tier:{0,3}){
+                renderer.graphics().preset(tier);
+                for(int frame=0;frame<22;++frame)draw(480,270);
+                for(int frame=0;frame<2;++frame)draw(1280,720);
+                renderer.settle();
+                const auto tile=chunks.find({owner.x,0,owner.z});
+                if(tile==chunks.end() || (tier==3&&!tile->second.shoreStories.vertices))
+                    throw std::runtime_error("Natural story prop wasn't uploaded in its owner tile");
+                capture(path.string()+"-"+labels[i]+(tier==3?"-ultra.ppm":"-low.ppm"));
+            }
+            std::cout<<"STORY "<<labels[i]<<" exact seed "<<seed<<" at "<<prop.base.x<<","<<prop.base.y
+                <<","<<prop.base.z<<" camera "<<eye.x<<","<<eye.y<<","<<eye.z<<std::endl;
+        }
+        renderer.graphics()=previous;
+        std::cout<<"PASS generated-world coastal dressing: natural dry, submerged, and trail owners, no save writes\n";
+        return;
+    }
+    if(const char* weatherProof=std::getenv("SCALE_WEATHER_CAPTURE_ONLY");
+       weatherProof&&std::string_view(weatherProof)=="1"){
+        readOnly();level=family=-1;precision=0;zoom=goalZoom=0.;
+        witness.active=armed=flashlight=crouched=flying=false;swimming.reset();
+        const Vec trail=feet;
+        const double trailYaw=yaw;
+        const auto station=worldThreadSites.at(threads::Place::Shore);
+        world.stream(floorCell(station),3);
+        std::optional<Vec> coast;
+        for(double r:{4.,6.,8.,12.})for(int n=0;n<16&&!coast;++n){
+            const double angle=n*Pi/8.;
+            if(const auto ground=surveyGround(station+Vec{r*std::sin(angle),0,r*std::cos(angle)})){
+                Vec point=*ground+Vec{0,1.45,0};
+                if(overlapsField(point,1.))continue;
+                const double drop=sweepField(point,1.,1,-2.,PlayerHeight);
+                if(drop<=-2.+1e-6)continue;
+                point.y+=drop+.004;
+                if(!overlapsField(point,1.)&&!world.waterAt(point+Vec{0,EyeHeight,0}))coast=point;
+            }
+        }
+        if(!coast)throw std::runtime_error("Weather witness: no unobstructed coastal camera.");
+        const auto sea=worldThreadSites.at(threads::Place::Sounding);
+        const double coastYaw=std::atan2(sea.x-coast->x,coast->z-sea.z);
+        world.stream(floorCell(trail),3);
+        constexpr double shaftHour=7.12;
+        const auto lowSun=solarcycle::at(solarcycle::CycleSeconds*shaftHour/24.).sun;
+        const double sunYaw=std::atan2(lowSun.x,-lowSun.z);
+        struct WeatherShot{const char* label;Vec place;double heading,pitch,hour,time;};
+        const auto strongest=[&](bool overcast){
+            double best=overcast?-1.:2.,time=0.;
+            for(int i=0;i<120;++i){
+                const auto weather=fieldweather::at(seed,i*10.);
+                const double score=overcast?.72*weather.overcast+.28*weather.moisture:weather.overcast;
+                if((overcast&&score>best)||(!overcast&&score<best)){best=score;time=i*10.;}
+            }
+            return time;
+        };
+        const auto damp=strongest(true),clear=strongest(false);
+        const std::array shots{
+            WeatherShot{"coastal-mist",*coast,coastYaw,-.027,6.75,damp},
+            WeatherShot{"forest-shafts",trail,sunYaw,.10,shaftHour,std::lerp(clear,damp,.14)},
+            WeatherShot{"dawn",trail,trailYaw,.045,6.42,damp},
+            WeatherShot{"night",trail,trailYaw,.050,0.,damp},
+            WeatherShot{"front-clear",trail,trailYaw,.19,12.,clear},
+            WeatherShot{"front-overcast",trail,trailYaw,.19,12.,damp}
+        };
+        for(const auto& scene:shots){
+            feet=scene.place;yaw=scene.heading;pitch=scene.pitch;
+            world.stream(floorCell(feet),3);
+            solarClock=solarcycle::CycleSeconds*scene.hour/24.;
+            night=solarcycle::at(solarClock).night;playTime=scene.time;
+            const auto climate=fieldweather::at(seed,playTime);
+            for(const auto& [preset,label]:std::array<std::pair<int,const char*>,3>{{{0,"low"},{2,"high"},{3,"ultra"}}}){
+                renderer.graphics().preset(preset);
+                neutralWeatherProof=true;
+                for(int i=0;i<18;++i)draw(640,360);
+                for(int i=0;i<2;++i)draw(1280,720);
+                renderer.settle();capture(path.string()+"-"+scene.label+"-"+label+"-base.ppm");
+                neutralWeatherProof=false;
+                for(int i=0;i<2;++i)draw(1280,720);
+                renderer.settle();
+                const int percent=renderer.graphics().resolution;
+                if(renderer.renderScaleLimitedByDriver()||renderer.postprocessingUnavailable()||
+                   renderer.internalRenderWidth()!=1280*percent/100||
+                   renderer.internalRenderHeight()!=720*percent/100)
+                    throw std::runtime_error("Weather witness: native render target cannot satisfy graphics preset.");
+                capture(path.string()+"-"+scene.label+"-"+label+"-live.ppm");
+            }
+            std::cout<<"WEATHER "<<scene.label<<" at "<<feet.x<<","<<feet.y<<","<<feet.z
+                     <<" clock "<<playTime<<" overcast "<<climate.overcast
+                     <<" wind "<<climate.wind<<std::endl;
+        }
+        renderer.graphics()=previous;
+        std::cout<<"PASS seeded weather capture matrix: six native camera/time cases, Low/High/Ultra with matched controls\n";
+        return;
+    }
+    if(const char* artProof=std::getenv("SCALE_ART_CAPTURE_ONLY");
+       artProof && std::string_view(artProof)=="1"){
+        readOnly();level=family=-1;precision=0;zoom=goalZoom=0.;
+        witness.active=armed=flashlight=crouched=false;swimming.reset();flying=false;
+        struct Scene{const char* label;Vec point;double yaw,pitch,hours;bool aerial;};
+        const Vec trail=feet;
+        const Scene pathScene{"trail",trail,yaw,pitch,12.,false};
+        const Cell tile=parent(floorCell(trail),32);
+        world.stream(floorCell(trail),3);
+        const auto stand=[&](Vec p)->std::optional<Vec>{
+            auto at=surveyGround(p);
+            if(!at)return {};
+            Vec foot=*at+Vec{0,.025,0};
+            if(overlapsField(foot,1.,PlayerHeight)||world.waterAt(foot+Vec{0,EyeHeight,0}))return {};
+            return foot;
+        };
+        const auto sceneAt=[&](const char* label,Vec foot,Vec aim,double hours,bool aerial){
+            const Vec d=aim-(foot+Vec{0,EyeHeight,0});
+            return Scene{label,foot,std::atan2(d.x,-d.z),std::atan2(d.y,std::hypot(d.x,d.z)),hours,aerial};
+        };
+        std::vector<Vec> posts;
+        for(int dz=-1;dz<=1;++dz)for(int dx=-1;dx<=1;++dx)
+            for(Vec p:cachedTrail({tile.x+dx,0,tile.z+dz}))if(length(p-trail)<45.)posts.push_back(p);
+        std::sort(posts.begin(),posts.end(),[&](Vec a,Vec b){return length(a-trail)<length(b-trail);});
+        std::optional<Scene> lanternScene;
+        for(Vec post:posts){
+            for(double radius:{3.4,4.4,5.4}){
+                for(int i=0;i<16&&!lanternScene;++i){
+                    const double angle=(i+4)*Pi/8.;
+                    auto foot=stand(post+Vec{radius*std::cos(angle),0,radius*std::sin(angle)});
+                    if(!foot)continue;
+                    const Vec aim=post+Vec{trailHand(post)*.19,1.28,0},d=aim-(*foot+Vec{0,EyeHeight,0});
+                    if(world.ray(*foot+Vec{0,EyeHeight,0},unit(d),FineDepth,length(d)-.10))continue;
+                    lanternScene=sceneAt("lantern",*foot,aim,19.4,false);
+                }
+                if(lanternScene)break;
+            }
+            if(lanternScene)break;
+        }
+        auto treeList=natural::treesNearTile(tile.x,tile.z,seed);
+        std::sort(treeList.begin(),treeList.end(),[&](const auto& a,const auto& b){
+            return std::hypot(a.x+.5-trail.x,a.z+.5-trail.z)<std::hypot(b.x+.5-trail.x,b.z+.5-trail.z);
+        });
+        std::optional<Scene> roots,canopy;
+        for(const auto& tree:treeList){
+            if(tree.village)continue;
+            const Vec center{tree.x+.5,double(tree.base),tree.z+.5};
+            if(std::hypot(center.x-trail.x,center.z-trail.z)>47.)continue;
+            std::optional<Scene> rootCandidate,crownCandidate;
+            for(int i=0;i<24&&!rootCandidate;++i){
+                const double a=i*Pi/12.,radius=std::max(4.6,tree.stemRadius+4.1);
+                const auto foot=stand(center+Vec{radius*std::cos(a),0,radius*std::sin(a)});
+                if(!foot)continue;
+                const Vec aim=center+Vec{0,1.7,0},d=aim-(*foot+Vec{0,EyeHeight,0});
+                const auto hit=world.ray(*foot+Vec{0,EyeHeight,0},unit(d),FineDepth,length(d));
+                if(!hit||hit->id!=Timber||hit->distance<1.4)continue;
+                rootCandidate=sceneAt("roots",*foot,aim,12.,false);
+            }
+            if(!rootCandidate)continue;
+            for(int i=0;i<24&&!crownCandidate;++i){
+                const double a=i*Pi/12.,radius=tree.radius+13.;
+                Vec foot=center+Vec{radius*std::cos(a),tree.height*.70,radius*std::sin(a)};
+                if(overlapsField(foot,1.,PlayerHeight)||world.waterAt(foot+Vec{0,EyeHeight,0}))continue;
+                const Vec aim=center+Vec{0,tree.height*.77,0},d=aim-(foot+Vec{0,EyeHeight,0});
+                const auto hit=world.ray(foot+Vec{0,EyeHeight,0},unit(d),FineDepth,length(d));
+                if(!hit||hit->id!=Leaves||hit->distance<4.)continue;
+                crownCandidate=sceneAt("canopy",foot,aim,12.,true);
+            }
+            if(crownCandidate){roots=rootCandidate;canopy=crownCandidate;break;}
+        }
+        if(!lanternScene||!roots||!canopy)throw std::runtime_error("Art proof: no clear seeded post or tree camera");
+        for(const auto& scene:{pathScene,*lanternScene,*roots,*canopy}){
+            feet=scene.point;yaw=scene.yaw;pitch=scene.pitch;flying=scene.aerial;
+            world.stream(floorCell(feet),3);
+            solarClock=solarcycle::CycleSeconds*scene.hours/24.;
+            night=solarcycle::at(solarClock).night;playTime=12.5;
+            renderer.graphics().preset(1);
+            // Mesh streaming does not need a full native framebuffer.
+            for(int i=0;i<18;++i)draw(480,270);
+            for(const auto& [preset,name]:std::array<std::pair<int,const char*>,3>{{{0,"low"},{2,"high"},{3,"ultra"}}}){
+                renderer.graphics().preset(preset);
+                // Warm the shared incremental tile budget at a smaller
+                // framebuffer, then capture the exact native drawable.
+                for(int i=0;i<18;++i)draw(320,180);
+                for(int i=0;i<2;++i)draw(1280,720);
+                renderer.settle();
+                capture(path.string()+"-"+scene.label+"-"+name+".ppm");
+                std::cout<<"ART FRAME "<<scene.label<<"/"<<name<<" native 1280x720"<<std::endl;
+            }
+            std::cout<<"ART "<<scene.label<<": "<<feet.x<<","<<feet.y<<","<<feet.z<<" / solar "<<scene.hours<<"\n";
+        }
+        renderer.graphics()=previous;
+        std::cout<<"PASS actual generated-world art matrix: trail, lantern, roots, canopy; three presets\n";
+        return;
+    }
+    if(const char* floorProof=std::getenv("SCALE_FOREST_FLOOR_CAPTURE_ONLY");
+       floorProof && std::string_view(floorProof)=="1"){
+        readOnly();
+        // Position and exposure are constant across all three native captures.
+        // Look toward the edge of the existing trail, not a planted showcase.
+        yaw+=.77;pitch=-.19;
+        std::size_t previousVertices=0;
+        constexpr std::array<std::pair<int,const char*>,3> settings{{{1,"sparse"},{2,"high"},{3,"ultra"}}};
+        for(const auto& [distance,name]:settings){
+            renderer.graphics()=previous;
+            renderer.graphics().foliage=distance==1?2:3;
+            renderer.graphics().distance=distance==1?2:distance;
+            for(int n=0;n<18;++n)draw(960,540);
+            std::size_t vertices=0;
+            const auto tier=grounddetail::detail(renderer.graphics());
+            for(const auto& [tile,mesh]:chunks){
+                const double nx=std::max({0.,tile.x*32.-camera().x,camera().x-(tile.x+1)*32.});
+                const double nz=std::max({0.,tile.z*32.-camera().z,camera().z-(tile.z+1)*32.});
+                if(nx*nx+nz*nz<=33.*33. && mesh.groundCoverTier==int(tier))vertices+=mesh.groundCover.vertices;
+            }
+            if(vertices<=previousVertices)throw std::runtime_error(std::string("Missing native forest floor tier ")+name);
+            previousVertices=vertices;
+            renderer.settle();
+            capture(path.string()+"-floor-"+name+".ppm");
+            // Same terrain and exposure, but look down far enough to show
+            // mineral relief and path wear rather than specks at the horizon.
+            const double priorPitch=pitch;
+            pitch=-.61;
+            renderer.graphics().detail=distance==1?1:3;
+            for(int i=0;i<3;++i)draw(1280,720);
+            renderer.settle();
+            capture(path.string()+"-ground-close-"+name+".ppm");
+            pitch=priorPitch;
+            std::cout<<"FOREST FLOOR "<<name<<": "<<vertices<<" buffered ground vertices within 33 m of tile bounds\n";
+        }
+        renderer.graphics()=previous;
+        std::cout<<"PASS native forest floor tier switches at one shared rebuild per frame\n";
+        return;
+    }
+    if(const char* presetProof=std::getenv("SCALE_PRESET_CAPTURE_ONLY");
+       presetProof && std::string_view(presetProof)=="1"){
+        readOnly();
+        constexpr int width=1920,height=1080;
+        renderer.graphics().preset(1);
+        for(int i=0;i<12;++i)draw(width,height);
+        key(platform::Escape);key(T);key(G);
+        if(!paused||settingsPage!=3)throw std::runtime_error("Preset proof could not open Graphics");
+        for(const auto& [preset,name]:std::array<std::pair<int,const char*>,3>{{{0,"low"},{2,"high"},{3,"ultra"}}}){
+            key(One+preset);
+            draw(width,height);renderer.settle();
+            const int percent=graphicsbackend::PresetRenderPercents[std::size_t(preset)];
+            if(renderer.graphics().resolution!=percent||renderer.graphics().matchingPreset()!=preset||
+               renderer.postprocessingUnavailable()||
+               renderer.renderScaleLimitedByDriver()||renderer.internalRenderWidth()!=width*percent/100||
+               renderer.internalRenderHeight()!=height*percent/100)
+                throw std::runtime_error(std::string("Preset did not allocate requested scene: ")+name);
+            capture(path.string()+"-"+name+".ppm");
+            std::cout<<"PRESET "<<name<<": "<<renderer.internalRenderWidth()<<"x"<<
+                renderer.internalRenderHeight()<<" -> "<<renderer.width()<<"x"<<renderer.height()<<
+                ", "<<renderer.activeSamples()<<" samples\n";
+        }
+        graphicsRow=0;key(Left);
+        draw(width,height);
+        if(renderer.graphics().resolution!=190||renderer.graphics().matchingPreset()!=-1||renderer.internalRenderWidth()!=3648||
+           renderer.internalRenderHeight()!=2052)throw std::runtime_error("Manual supersampling override failed");
+        renderer.settle();capture(path.string()+"-custom.ppm");
+        renderer.graphics()=previous;
+        std::cout<<"PASS actual 1080p preset allocations and manual render-scale override\n";
+        return;
+    }
     renderer.graphics().preset(1);image("trail-day",18);
     // Real view-model integration, including a fresh rifle with no crafted sight.
     armed=false;weapon=PulseRifle;bag[PulseRifle]=FullBlock;bag[QuartzSight]=0;sightOn=false;
@@ -4390,29 +7297,48 @@ void Game::previewGraphics(const std::filesystem::path& path){
     key(X);if(!armed || weapon!=PulseRifle || !sightOn)throw std::runtime_error("Starter rifle lacks permanent optic");
     key(Z);if(!sightOn)throw std::runtime_error("Integrated optic can be removed");
     // Rendering is independent even of the legacy attachment flag.
-    sightOn=false;aiming=false;image("rifle-day",2);aiming=true;image("rifle-aim",2);
-    aiming=false;armed=false;
+    sightOn=false;aiming=false;sightBlend=0;image("rifle-day",2);aiming=true;sightBlend=1;image("rifle-aim",2);
+    aiming=false;sightBlend=0;armed=false;
     renderer.graphics().preset(3);image("trail-ultra",3);
     solarClock=0;night=true;image("trail-night",3);
     armed=true;image("rifle-night",2);armed=false;
     // Exercise the real menu, including keyboard presets, mouse row selection,
     // navigation and returning to the parent settings page.
-    key(Escape);key(T);key(G);
+    key(platform::Escape);key(T);key(G);
     if(!paused || settingsPage!=3)throw std::runtime_error("Graphics tab failed to open");
-    key(One);if(renderer.graphics().resolution!=70)throw std::runtime_error("Low preset did not apply");
-    graphicsRow=0;key(Right);if(renderer.graphics().resolution!=80)throw std::runtime_error("Resolution adjustment failed");
+    key(One);if(renderer.graphics().resolution!=70 || renderer.graphics().matchingPreset()!=0)
+        throw std::runtime_error("Low preset did not apply and match");
+    graphicsRow=0;key(Right);if(renderer.graphics().resolution!=80 || renderer.graphics().matchingPreset()!=-1)
+        throw std::runtime_error("Resolution override did not clear preset match");
     const auto menu=graphicsui::frame(960,540);
     const auto bloomRow=graphicsui::row(menu,graphicsui::position(2));
     settingsClick(bloomRow.x+bloomRow.w-12*menu.s,
                   bloomRow.y+bloomRow.h*.5f,960,540);
     if(graphicsRow!=2 || renderer.graphics().bloom!=1)throw std::runtime_error("Graphics mouse adjustment failed");
-    key(Four);image("graphics-menu",2);
-    key(Escape);if(settingsPage!=1)throw std::runtime_error("Graphics back navigation failed");
-    const float catScale=.75f, catX=(960-596*catScale)/2,catY=(540-468*catScale)/2;
-    settingsClick(catX+125*catScale,catY+414*catScale,960,540);
+    key(Five);if(renderer.graphics().matchingPreset()!=4)
+        throw std::runtime_error("Pace 120 preset did not match");
+    graphicsRow=8;key(Right);if(renderer.graphics().matchingPreset()!=-1)
+        throw std::runtime_error("Pace 120 must clear after a VSync override");
+    key(Four);if(renderer.graphics().matchingPreset()!=3)
+        throw std::runtime_error("Ultra preset did not match");
+    image("graphics-menu",2);
+    key(platform::Escape);if(settingsPage!=1)throw std::runtime_error("Graphics back navigation failed");
+    const float settingsScale=menuui::scale(960,540),settingsRight=(960+596*settingsScale)*.5f;
+    const auto joystick=menuui::settingsHomeRow(1,960,540);
+    const double oldSensitivity=joystickSensitivity;
+    settingsClick(joystick.x+22*settingsScale,joystick.y+joystick.h*.5f,960,540);
+    if(settingsRow!=1||joystickSensitivity!=oldSensitivity)
+        throw std::runtime_error("Settings label did not just focus its row");
+    settingsRow=0;
+    settingsClick(settingsRight-31*settingsScale,joystick.y+joystick.h*.5f,960,540);
+    if(settingsRow!=1||std::abs(joystickSensitivity-oldSensitivity-.1)>1e-8)
+        throw std::runtime_error("Visible right Settings arrow did not adjust an unfocused row");
+    joystickSensitivity=oldSensitivity;
+    const auto cat=menuui::settingsHomeRow(11,960,540);
+    settingsClick(cat.x+100*settingsScale,cat.y+cat.h*.5f,960,540);
     if(settingsPage!=1)throw std::runtime_error("Kitten meow click navigated away from Settings");
     image("tuxedo-kitten-settings",2);
-    key(Escape);key(Escape);if(settingsPage || paused)throw std::runtime_error("Graphics menu did not close");
+    key(platform::Escape);key(platform::Escape);if(settingsPage || paused)throw std::runtime_error("Graphics menu did not close");
     // Extra terrain regression views at the default procedural seed. This
     // exercises the actual high-altitude mesh, shadow pass and grounded trail.
     if(seed==62108432){
@@ -4430,6 +7356,1055 @@ void Game::previewGraphics(const std::filesystem::path& path){
     }
     renderer.graphics()=previous;
     std::cout<<"PASS: generated trail, high quality day/night rendering and actual graphics menu controls\n";
+}
+
+void Game::verifyWorldThreads(const std::filesystem::path& data,const std::filesystem::path& output){
+    const auto require=[](bool okay,const char* why){
+        if(!okay)throw std::runtime_error(std::string("World threads: ")+why);
+    };
+    require(surveyReady&&worldThreadSites.coast,"default world has a room for every thread");
+    using namespace platform;
+    const auto travel=[&](threads::Place site,int tier=0,bool water=false){
+        feet=worldThreadSites.at(site);precision=tier;zoom=goalZoom=double(tier);
+        level=-1;flying=false;grounded=!water;swimming.active=water;
+        world.stream(floorCell(feet),1);
+        require(world.waterAt(camera())==water,"survey contact agrees with authoritative water");
+        const Vec saved=feet;
+        updateWorldThreads(.2);
+        require(length(feet-saved)<1e-8,"no teleport while recording a survey");
+    };
+    require(wantsCapture(),"default field is free to move");
+    travel(threads::Place::Camp);
+    {
+        // A success receipt can be pending in a full wallet. Gear access
+        // depends on completion, not whether the payout already fit.
+        const auto previous=progression;
+        const auto threadsBefore=worldThreads;
+        const auto kitsBefore=fieldKits;
+        worldThreads.stage[2]=threads::stories[2].count;
+        require(progression.earn(lifebloom::Progression::MaxCredits),"fill test wallet");
+        fieldKitRow=0;
+        buyFieldKit();
+        require(fieldKits.installed(fieldkit::Kit::Trail),"completed route unlocks workshop before payout");
+        require(progression.balance()==lifebloom::Progression::MaxCredits-18,"kit frees room");
+        updateWorldThreads(.2);
+        require(worldThreads.claimed(2)&&progression.balance()==lifebloom::Progression::MaxCredits,
+            "pending payout fits after installing the kit");
+        progression=previous;worldThreads=threadsBefore;fieldKits=kitsBefore;fieldKitNotice.clear();
+    }
+    constexpr int layoutWidth=1280,layoutHeight=720;
+    const auto click=[&](menuui::Rect box){
+        settingsClick(box.x+box.w*.5f,box.y+box.h*.5f,layoutWidth,layoutHeight);
+    };
+    key(M);key(Enter);
+    require(map&&waypointPicking&&!personalWaypoint.point,"controller confirm opens waypoint cursor");
+    key(Right);key(Up);
+    key(platform::Escape);
+    require(map&&!waypointPicking&&!personalWaypoint.point,"cancel does not leave a waypoint");
+    const auto compass=field_ui::panel(SurveyPage::Map,layoutWidth,layoutHeight);
+    const auto plot=compass.chart(true);
+    click(compass.waypointButton(0));
+    require(waypointPicking,"mouse invokes the same waypoint cursor");
+    const auto expected=surveyChart().groundAt(.75,.25);
+    settingsClick(plot.x+plot.w*.75f,plot.y+plot.h*.25f,layoutWidth,layoutHeight);
+    require(!map&&!waypointPicking&&personalWaypoint.point&&expected&&
+        length(*personalWaypoint.point-*expected)<.001&&worldThreads.tracking==-1,
+        "map click pins real coordinates and leaves the quest selection alone");
+    key(M);key(Down);key(Enter);
+    require(map&&!personalWaypoint.point,"controller map action clears only the waypoint");
+    key(Left);
+    require(map&&surveyPage==SurveyPage::Map,"left at first tab stays on the Map");
+    const auto unseen=surveyLandmarks();
+    require(std::none_of(unseen.begin(),unseen.end(),[](const auto& l){return l.name=="Echo Wreck";}),
+        "opening the chart does not spoil undiscovered wreck location");
+    // Exercise the ordinary visited data, then inspect the land and water
+    // colors drawn by the real map. Only the fixture supplies exploration.
+    const auto preChart=visited;
+    const auto waterTile=survey_atlas::key(parent(floorCell(worldThreadSites.at(threads::Place::Sounding)),32));
+    const auto campTile=survey_atlas::key(parent(floorCell(feet),32));
+    visited.clear();visited.emplace(waterTile,true);visited.emplace(campTile,true);
+    const auto terrainBefore=world.revision();
+    draw(1280,720);
+    require(surveyAtlas.size()==2&&world.revision()==terrainBefore,
+        "chart only samples visited tiles and never changes the world");
+    auto quietChart=output;quietChart+=".terrain-chart.ppm";capture(quietChart);
+    require(surveyWaterReadout(worldThreadSites.at(threads::Place::Sounding)).find("EST.")!=std::string::npos,
+        "charted water identifies estimated depth");
+    require(surveyWaterReadout({-496,0,480})=="UNCHARTED",
+        "unknown survey positions do not reveal terrain or depth");
+    const auto beforeZoom=feet;
+    click(compass.zoomButton());
+    require(map&&surveyMapScale==survey_nav::Scale::Area&&surveyChart().widthMeters()==256.,
+        "chart view button selects 256 metre area view");
+    menuHover(plot.x+plot.w*.5f,plot.y+plot.h*.5f);
+    menuScroll(1);
+    require(surveyMapScale==survey_nav::Scale::Close&&surveyChart().widthMeters()==128.,
+        "wheel over chart selects 128 metre close view");
+    const auto pinBefore=personalWaypoint.point;
+    key(Enter);
+    require(surveyMapScale==survey_nav::Scale::Overview&&map&&feet==beforeZoom&&
+        personalWaypoint.point==pinBefore,"controller confirm cycles view without moving the player or any pin");
+    click(compass.waypointButton(0));
+    key(Right);
+    const auto worldCursor=surveyChart().groundAt(waypointX,waypointZ);
+    key(Plus);
+    const auto zoomCursor=surveyChart().groundAt(waypointX,waypointZ);
+    require(waypointPicking&&worldCursor&&zoomCursor&&length(*worldCursor-*zoomCursor)<1e-8,
+        "zoom retains a visible waypoint cursor at the same world location");
+    key(Minus);key(platform::Escape);
+    require(surveyMapScale==survey_nav::Scale::Overview&&!waypointPicking&&map,
+        "zoom-out and cancel restore overview without placing a waypoint");
+    visited=preChart;surveyAtlas.clear();
+    const auto mapLayout=field_ui::panel(SurveyPage::Map,layoutWidth,layoutHeight);
+    click(mapLayout.tab(1));
+    require(map&&surveyPage==SurveyPage::Journal,"mouse selects the Journal tab");
+    const auto journalLayout=field_ui::panel(SurveyPage::Journal,layoutWidth,layoutHeight);
+    click(journalLayout.row(1,SurveyPage::Journal));
+    require(journalRow==1&&worldThreads.tracking==-1,"clicking a story only selects it");
+    menuScroll(-1);
+    require(journalRow==2&&worldThreads.tracking==-1,"journal scroll moves focus without tracking");
+    click(journalLayout.button(SurveyPage::Journal));
+    require(wantsCapture()&&worldThreads.tracking==2,"mouse track action resumes exploration");
+    key(M);click(mapLayout.tab(1));click(journalLayout.button(SurveyPage::Journal));
+    require(map&&worldThreads.tracking==-1,"mouse untrack leaves journal open");
+    click(journalLayout.tab(2));
+    const auto workshopLayout=field_ui::panel(SurveyPage::Workshop,layoutWidth,layoutHeight);
+    click(workshopLayout.row(0,SurveyPage::Workshop));
+    click(workshopLayout.row(0,SurveyPage::Workshop));
+    require(map&&surveyPage==SurveyPage::Workshop&&progression.balance()==0&&fieldKitNotice.empty(),
+        "selecting a kit does not purchase it, even on a repeated click");
+    click(workshopLayout.close());
+    require(wantsCapture(),"mouse can close the workshop without spending");
+    const auto dispatchLayout=field_ui::panel(SurveyPage::Dispatch,layoutWidth,layoutHeight);
+    const auto originalDispatchFeet=feet;
+    key(M);click(mapLayout.tab(3));
+    require(map&&surveyPage==SurveyPage::Dispatch&&dispatchLead()==keeper_dispatch::Lead::Signal,
+        "the optional dispatch is available without gating play");
+    click(dispatchLayout.row(1,SurveyPage::Dispatch));
+    click(dispatchLayout.button(SurveyPage::Dispatch));
+    require(!dispatchLog.has(keeper_dispatch::Receipt::TideChart)&&progression.balance()==0,
+        "an undiscovered tide chart cannot pay");
+    click(dispatchLayout.row(0,SurveyPage::Dispatch));key(Enter);
+    require(surveyPage==SurveyPage::Journal&&journalRow==0&&worldThreads.tracking==-1&&feet==originalDispatchFeet,
+        "opening a dispatch only selects a lead; no teleport or tracking override");
+    key(platform::Escape);
+    journalRow=0;
+    const Vec moored{8,23,-40};
+    scoutSub.position=moored;scoutSub.piloting=true;scoutSub.velocity={1,-2,3};
+    flying=crouched=aiming=portalZoom=true;
+    precision=2;zoom=goalZoom=2.;smoothInput={1,0,0};wheelCarry=.8;
+    vertical.velocity=-20;swimming.active=true;
+    key(platform::Escape);key(R);
+    require(wantsCapture()&&grounded&&!flying&&!crouched&&!aiming&&!portalZoom&&precision==0&&
+        length(smoothInput)<1e-9&&wheelCarry==0&&vertical.velocity==0&&!swimming.active,
+        "return to camp lands on dry ground and clears flight, scaling and movement momentum");
+    require(scoutSub.position==moored&&!scoutSub.piloting&&length(scoutSub.velocity)==0,
+        "return to camp never moves the scout or leaves helm input active");
+    scoutSub.position.reset();
+    require(bearing(-4*Pi-Pi/2)=="W 270"&&bearing(18*Pi)=="N 0",
+        "multi-revolution heading labels stay normalized");
+    key(M);key(Right);key(Right);key(Enter);
+    require(surveyPage==SurveyPage::Workshop&&!fieldKits.installed(fieldkit::Kit::Trail)&&progression.balance()==0,
+        "workshop opens but cannot spend before a story");
+    key(M);
+    key(M);key(Right);key(Down);key(Down);key(Enter);
+    require(wantsCapture()&&worldThreads.tracking==2,"map journal tracks a side story without opting into the main");
+    travel(threads::Place::Glade);travel(threads::Place::Notch,1);
+    require(worldThreads.stage[2]==1&&progression.balance()==0,
+        "walking over the notch is not the same as reading it");
+    const auto notch=surveyGround(worldThreadSites.at(threads::Place::Notch));
+    require(bool(notch),"small road landmark is on loaded, dry terrain");
+    bool reachedNotch=false;
+    for(Vec offset:{Vec{0,0,.63},Vec{0,0,-.63},Vec{.63,0,0},Vec{-.63,0,0}}){
+        auto ground=surveyGround(*notch+offset);
+        if(!ground)continue;
+        feet=*ground+Vec{0,.015,0};
+        const Vec d=*notch+RubbingAim-camera();
+        yaw=std::atan2(d.x,-d.z);pitch=std::atan2(d.y,std::hypot(d.x,d.z));
+        if(!overlapsField(feet,body())&&aimsAtSmallRoad()){reachedNotch=true;break;}
+    }
+    require(reachedNotch,"the brass rubbing has a clear small-scale approach");
+    const auto notchYaw=yaw;
+    yaw+=3.141592653589793;key(E);yaw=notchYaw;
+    require(worldThreads.stage[2]==1,"facing away cannot read the rubbing");
+    const auto nearNotch=feet;
+    feet+=Vec{0,0,2.5};key(E);feet=nearNotch;
+    require(worldThreads.stage[2]==1,"distant interact cannot read the rubbing");
+    precision=0;zoom=goalZoom=0.;key(E);
+    require(worldThreads.stage[2]==1,"full-size player cannot read the small rubbing");
+    precision=1;zoom=goalZoom=1.;
+    draw(1280,720);
+    auto road=output;road+=".small-road.ppm";capture(road);
+    controllerInteractOrAscend();
+    require(worldThreads.stage[2]==2&&progression.balance()==0,"controller copies rubbing before returning");
+    key(E);
+    require(worldThreads.stage[2]==2,"rubbing cannot be collected again");
+    travel(threads::Place::Glade);
+    require(worldThreads.stage[0]==0&&worldThreads.claimed(2)&&progression.balance()==18,"independent side quest reward");
+    key(M);key(Right);key(Right);key(Enter);
+    require(!fieldKits.installed(fieldkit::Kit::Trail)&&progression.balance()==18,
+        "remote workshop preview must not spend");
+    key(M);
+    travel(threads::Place::Camp);
+    key(M);key(Right);key(Right);
+    click(workshopLayout.row(1,SurveyPage::Workshop));
+    click(workshopLayout.row(1,SurveyPage::Workshop));
+    require(progression.balance()==18&&!fieldKits.installed(fieldkit::Kit::Fin),
+        "focused kit and repeated row click cannot spend earned credits");
+    click(workshopLayout.button(SurveyPage::Workshop));key(Enter);
+    require(fieldKits.installed(fieldkit::Kit::Fin)&&!fieldKits.installed(fieldkit::Kit::Trail)&&progression.balance()==0,
+        "mouse action buys selected side-quest kit; Enter cannot spend twice");
+    key(M);
+    travel(threads::Place::Sounding,0,true);
+    require(worldThreads.stage[1]==0,"swimming over the wreck does not recover the recorder");
+    const Vec wreck=worldThreadSites.at(threads::Place::Sounding);
+    {
+        const auto seenBefore=visited;
+        for(int z=-1;z<=1;++z)for(int x=-1;x<=1;++x)
+            visited.emplace(Cell{waterTile.x+x,0,waterTile.z+z},true);
+        key(M);key(Plus);key(Plus);
+        draw(1280,720);
+        require(map&&surveyMapScale==survey_nav::Scale::Close&&swimming.active,
+            "the zoomed survey is available in the water");
+        auto closeCoast=output;closeCoast+=".close-chart.ppm";capture(closeCoast);
+        key(Minus);key(Minus);key(M);
+        visited=seenBefore;
+    }
+    bool reachable=false;
+    for(const Vec offset:{Vec{0,-.3,1.8},Vec{0,-.3,-1.8},Vec{1.8,-.3,0},Vec{-1.8,-.3,0}}){
+        feet=wreck+offset;
+        const Vec d=wreck+EchoCenter-camera();
+        yaw=std::atan2(d.x,-d.z);pitch=std::atan2(d.y,std::hypot(d.x,d.z));
+        if(!overlapsField(feet,body())&&aimsAtEchoRecorder()){reachable=true;break;}
+    }
+    require(reachable,"actual wreck has an unobstructed swim approach");
+    {
+        // Exercise the real wet query, swept displacement, GPU mesh and
+        // authoritative wreck fixture without moving the test's quest state.
+        const double originalYaw=yaw,originalPitch=pitch;
+        const auto edits=world.revision();
+        bool drewCues=false;
+        for(int sector=0;sector<16&&!drewCues;++sector){
+            yaw=sector*Pi/8.;
+            pitch=0.;
+            const auto frame=aimFrame(yaw,pitch);
+            const Vec eye=camera();
+            waterCues.clear();
+            for(int tick=0;tick<90&&!waterCues.active();++tick){
+                constexpr double dt=1./60.;
+                const auto wanted=frame.forward*(2.3*body()*dt);
+                const Vec actual{sweepField(feet,body(),0,wanted.x),0.,
+                    sweepField(feet,body(),2,wanted.z)};
+                waterCues.advance(dt,true,eye,frame.right,frame.forward,actual,body(),1.,
+                    [&](Vec p){return world.waterAt(p);},
+                    [&](Vec p){return campaign_water::current(p,*world.seed);});
+            }
+            drewCues=waterCues.active();
+        }
+        require(drewCues&&world.waterAt(camera()),"wet wreck route admits swept stroke cues");
+        for(const auto& bubble:waterCues.bubbles)
+            require(!bubble.live()||world.waterAt(bubble.position),"native bubble remains in water");
+        const int detailBefore=renderer.graphics().detail;
+        renderer.graphics().detail=std::max(1,detailBefore);
+        draw(1280,720);
+        renderer.graphics().detail=detailBefore;
+        require(!waterBubbleGeometry.points.empty()&&world.revision()==edits,
+            "swim cues render in the actual campaign without terrain edits");
+        auto cues=output;cues+=".wreck-cues.ppm";capture(cues);
+        waterCues.clear();
+        yaw=originalYaw;pitch=originalPitch;
+        std::cout<<"PASS Echo Wreck sensory cues: swept approach, native submerged mesh and no terrain changes\n";
+    }
+    const auto original=world.revision();
+    advanceCoastalFish(1./60.);
+    const auto living=[](const auto& f){return f.live;};
+    require(std::count_if(echoShoal.fish.begin(),echoShoal.fish.end(),living)>=10,
+        "reef populations spawn in the actual seeded coast");
+    const auto first=echoShoal.fish;
+    for(int i=0;i<90;++i)advanceCoastalFish(1./60.);
+    int drifted=0,amber=0;
+    for(std::size_t i=0;i<echoShoal.fish.size();++i){
+        const auto& f=echoShoal.fish[i];
+        if(!f.live)continue;
+        require(world.waterAt(f.position),"shoal fish left the real water volume");
+        amber+=f.amber;
+        if(length(f.position-first[i].position)>.05)++drifted;
+    }
+    require(drifted>=8&&amber>=3&&world.revision()==original,
+        "two schools swim natively without editing terrain");
+    {
+        const auto originalScout=scoutSub;
+        const auto originalShoal=echoShoal;
+        const auto originalFeet=feet;
+        const auto wet=[&](Vec point){return world.waterAt(point);};
+        bool triedWake=false;
+        for(const auto& fish:originalShoal.fish){
+            if(!fish.live||triedWake)continue;
+            for(int j=0;j<12&&!triedWake;++j){
+                const double angle=j*Pi/6.;
+                const Vec direction=campaign_sub::nose(angle);
+                auto place=fish.position+direction*3.1;
+                place.y=std::min(place.y,23.25);
+                if(!wet(place+Vec{0,.31,0})||!coastfish::directWater(fish.position,place,wet,6.))continue;
+                bool clearRun=true;
+                for(double ahead:{0.,.5,1.}){
+                    if(!campaign_sub::navigable(place+direction*ahead,wet,
+                        [&](Box b){return scoutClear(b);}))clearRun=false;
+                }
+                if(!clearRun)continue;
+                echoShoal=originalShoal;
+                for(auto& f:echoShoal.fish)f.alarm=0.;
+                scoutSub={};scoutSub.position=place;scoutSub.piloting=true;scoutSub.yaw=angle;
+                advanceCoastalFish(coastfish::Step);
+                const auto alarmed=[](const coastfish::Fish& f){return f.alarm>.15;};
+                require(std::none_of(echoShoal.fish.begin(),echoShoal.fish.end(),alarmed),
+                    "parked helm does not masquerade as a swimmer");
+                for(int step=0;step<13;++step){
+                    campaign_sub::advance(scoutSub,1./60.,1.,0.,0.,angle,wet,
+                        [&](Box b){return scoutClear(b);},[&](Vec p){return campaign_water::current(p,*world.seed);});
+                    advanceCoastalFish(1./60.);
+                }
+                triedWake=std::any_of(echoShoal.fish.begin(),echoShoal.fish.end(),alarmed);
+                if(triedWake){
+                    require(length(*scoutSub.position-place)>.10,"native scout really propelled the hull");
+                    for(const auto& f:echoShoal.fish)
+                        if(f.live)require(coastfish::clear(f.position,f.heading,f.length,wet),
+                            "startled fish still clear actual reef terrain");
+                }
+            }
+        }
+        require(triedWake&&world.revision()==original,"a real scout wake startles fish without altering terrain");
+        scoutSub=originalScout;echoShoal=originalShoal;feet=originalFeet;
+        std::cout<<"PASS coastal scout wake: real movement, quiet stopped hull and terrain-safe escape\n";
+    }
+    const auto oldAim=yaw;
+    yaw+=Pi;key(E);yaw=oldAim;
+    require(worldThreads.stage[1]==0,"cannot salvage while looking away");
+    const Vec pose=feet;
+    feet.y=24.6;key(E);feet=pose;
+    require(worldThreads.stage[1]==0,"dry camera cannot salvage");
+    draw(1280,720);
+    require(echoRecorder.vertices>0&&echoWreck.vertices>0&&coastalFish.vertices>0,
+        "native wreck, recorder and animated shoal meshes rendered");
+    auto wreckImage=output;wreckImage+=".wreck.ppm";capture(wreckImage);
+    controllerInteractOrAscend();
+    require(worldThreads.stage[1]==1&&!aimsAtEchoRecorder(),"controller recovers recorder once");
+    key(E);
+    require(worldThreads.stage[1]==1&&progression.balance()==0,"salvage cannot repeat or pay before returning");
+    travel(threads::Place::Shore);
+    {
+        const auto station=feet;
+        const auto center=floorCell(station);
+        double nearest=1e30;
+        Vec shoreEyeFeet{},shoreAim{};
+        for(int dz=-15;dz<=15;++dz)for(int dx=-15;dx<=15;++dx){
+            const Vec water{center.x+dx+.5,23.90,center.z+dz+.5};
+            const auto tile=parent(floorCell(water),32);
+            if(!world.tileReady(tile.x,tile.z)||!world.waterAt(water))continue;
+            for(const Vec bank:{Vec{1,0,0},Vec{-1,0,0},Vec{0,0,1},Vec{0,0,-1}}){
+                if(!world.sample(0,floorCell(water+bank)).solid())continue;
+                // Pick an unobstructed elevated QA camera from the water
+                // side, not a shot through the Shore Station cabinet.
+                const auto p=water-bank*1.65+Vec{0,1.9,0};
+                if(std::hypot(p.x-station.x,p.z-station.z)<3.5)continue;
+                const Vec eye=p+Vec{0,EyeHeight,0};
+                if(world.overlaps(eye,.24,1.))continue;
+                const Vec aim=water+bank*.42+Vec{0,.15,0}-eye;
+                const double range=length(aim);
+                if(range>6.5||world.ray(eye,aim/range,FineDepth,range-.06))continue;
+                const double d=length(station-p);
+                if(d<nearest){nearest=d;shoreEyeFeet=p;shoreAim=aim;}
+            }
+        }
+        require(nearest<1e30,"clear natural waterline view near the receiver");
+        feet=shoreEyeFeet;
+        yaw=std::atan2(shoreAim.x,-shoreAim.z);
+        pitch=std::atan2(shoreAim.y,std::hypot(shoreAim.x,shoreAim.z));
+        const auto priorClock=solarClock;
+        solarClock=solarcycle::CycleSeconds*.5;
+        draw(1280,720);
+        solarClock=priorClock;
+        require(std::any_of(chunks.begin(),chunks.end(),[](const auto& entry){
+            return entry.second.depth>=0&&entry.second.shoreWaterFaces>0;
+        }),"real coast emits a bank-only surface mesh");
+        require(std::any_of(chunks.begin(),chunks.end(),[](const auto& entry){
+            return entry.second.depth>=0&&entry.second.coastalOpticsVertices>0;
+        }),"real coast emits verified wet-material receiver faces");
+        auto shoreProof=output;shoreProof+=".shore-waterline.ppm";capture(shoreProof);
+        std::cout<<"PASS shore waterline: native bank-contact faces in the seeded ocean\n";
+        // Match the same physical waterline camera across quality presets.
+        // Only the requested proof run draws these extra frames; gameplay
+        // and normal regression runs keep their original presentation.
+        if(const char* polish=std::getenv("SCALE_SHORE_POLISH_CAPTURE");
+           polish&&std::string_view(polish)=="1"){
+            const auto priorGraphics=renderer.graphics();
+            solarClock=solarcycle::CycleSeconds*.5;
+            for(const auto& [preset,name]:std::array<std::pair<int,const char*>,3>{{{0,"low"},{2,"high"},{3,"ultra"}}}){
+                renderer.graphics().preset(preset);
+                for(int i=0;i<18;++i)draw(320,180);
+                for(int i=0;i<2;++i)draw(1280,720);
+                renderer.settle();
+                const Cell viewTile=parent(floorCell(feet),32);
+                std::size_t taperVertices=0;
+                for(const auto& [tile,mesh]:chunks)
+                    if(mesh.depth>=0&&!mesh.proxyOnly&&std::abs(tile.x-viewTile.x)<=1&&std::abs(tile.z-viewTile.z)<=1)
+                        taperVertices+=mesh.shoreTaper.vertices;
+                if(preset!=0)require(taperVertices>0,"seeded natural coast loads a clipped water surface");
+                std::cout<<"SHORE TAPER MESH "<<name<<": "<<taperVertices<<" nearby vertices\n";
+                auto image=output;image+=".shore-polish-"+std::string(name)+".ppm";
+                capture(image);
+                std::cout<<"SHORE POLISH "<<name<<": "<<feet.x<<","<<feet.y<<","<<feet.z<<std::endl;
+            }
+            renderer.graphics()=priorGraphics;
+            solarClock=priorClock;
+            std::cout<<"PASS same-camera native shoreline polish matrix (Low/High/Ultra)\n";
+        }
+    }
+    travel(threads::Place::Camp);
+    require(worldThreads.stage[1]==2&&progression.balance()==0,"walking through camp does not file the tide recorder");
+    const auto desk=surveyGround(worldThreadSites.at(threads::Place::TideDesk));
+    require(bool(desk),"camp chart desk has a dry anchor");
+    bool deskReached=false;
+    for(const Vec offset:{Vec{0,0,2.4},Vec{0,0,-2.4},Vec{-2.4,0,0},Vec{2.4,0,0}}){
+        feet=*desk+offset;
+        const auto cell=floorCell(feet);
+        if(const auto* roof=world.roof(cell))
+            feet.y=roof->height(feet.x-cell.x,feet.z-cell.z)+.04;
+        const Vec d=*desk+Vec{0,1.02,0}-camera();
+        yaw=std::atan2(d.x,-d.z);pitch=std::atan2(d.y,std::hypot(d.x,d.z));
+        if(!overlapsField(feet,body())&&aimsAtTideDesk()){deskReached=true;break;}
+    }
+    require(deskReached,"the chart desk is reachable on foot");
+    const double deskYaw=yaw;
+    yaw+=Pi;key(E);
+    require(!worldThreads.tideLogFiled(),"looking away cannot file the tide recorder");
+    yaw=deskYaw; flying=true;key(E);flying=false;
+    require(!worldThreads.tideLogFiled(),"flight cannot file the tide recorder");
+    controllerInteractOrAscend();
+    require(worldThreads.tideLogFiled()&&worldThreads.claimed(1)&&progression.balance()==18,
+        "controller files the tide recorder and pays the independent route");
+    const Vec deskFeet=feet;
+    const double deskPitch=pitch;
+    require(keelSurvey.stage()==keel_survey::Stage::Offer,
+        "the first wreck route does not force the follow-up");
+    key(E);
+    require(keelSurvey.stage()==keel_survey::Stage::Dive&&progression.balance()==18,
+        "accept the optional Keel Survey without paying or taking the plate");
+    require(keelRoutePinned(),"new survey offers map and HUD guidance");
+    key(M);key(Right);
+    require(surveyPage==SurveyPage::Journal&&journalRow==1,"active survey opens at its journal entry");
+    click(field_ui::panel(SurveyPage::Journal,1280,720).button(SurveyPage::Journal));
+    require(map&&!keelRoutePinned()&&bool(keelSurveyGoal()),"hiding the route keeps the dive available");
+    key(platform::Enter);
+    require(!map&&keelRoutePinned(),"journal confirmation shows the route again");
+    key(M);key(Right);key(platform::Enter);key(M);
+    require(!map&&!keelRoutePinned(),"keyboard can hide the route without cancelling progress");
+    travel(threads::Place::Sounding,0,true);
+    const Vec plate=keelPlateAt();
+    bool plateReachable=false;
+    for(Vec offset:{Vec{0,-.3,1.8},Vec{0,-.3,-1.8},Vec{1.8,-.3,0},Vec{-1.8,-.3,0}}){
+        feet=plate+offset;
+        const Vec aim=plate+PlateCenter-camera();
+        yaw=std::atan2(aim.x,-aim.z);pitch=std::atan2(aim.y,std::hypot(aim.x,aim.z));
+        if(!overlapsField(feet,body())&&aimsAtKeelPlate()){plateReachable=true;break;}
+    }
+    require(plateReachable,"bronze plate has a real underwater approach");
+    const double plateYaw=yaw;
+    yaw+=Pi;key(E);yaw=plateYaw;
+    require(keelSurvey.stage()==keel_survey::Stage::Dive,"looking away cannot collect the plate");
+    draw(1280,720);
+    require(keelPlate.vertices>0,"bronze plate rendered natively");
+    auto plateImage=output;plateImage+=".keel-plate.ppm";capture(plateImage);
+    controllerInteractOrAscend();key(E);
+    require(keelSurvey.stage()==keel_survey::Stage::Return&&progression.balance()==18&&
+        keelSurvey.swimPower(1.25,1.)==1.25,"plate alone does not install the trim");
+    travel(threads::Place::Camp);
+    feet=deskFeet;yaw=deskYaw;pitch=deskPitch;
+    require(aimsAtTideDesk(),"return to the physical Chart Desk with the plate");
+    key(E);key(E);
+    require(keelSurvey.stage()==keel_survey::Stage::Calibrated&&progression.balance()==18&&
+        keelSurvey.swimPower(1.25,1.)==keel_survey::Log::MaxSwimPower,
+        "filing the plate installs the permanent trim once without spending");
+    draw(1280,720);
+    require(tideDesk.vertices>0&&tideLog.vertices>0,"chart desk and recorder meshes render");
+    auto deskImage=output;deskImage+=".chart-desk.ppm";capture(deskImage);
+    // A new visit must use the native swim, aim and controller interaction,
+    // without turning any reef colony into a quest or mining terrain.
+    int garden=-1;
+    std::optional<Vec> colony;
+    for(int id=0;id<lantern_gardens::Count;++id)if(gardenSites[id]){
+        world.stream(floorCell(*gardenSites[id]),1);
+        if(const auto wet=submergedGarden(id)){garden=id;colony=wet;break;}
+    }
+    require(garden>=0&&colony,"seeded coast has a live colony with a wet footprint");
+    feet=*colony;swimming.active=true;grounded=false;flying=false;
+    bool gardenReachable=false;
+    for(Vec d:{Vec{0,.31,2.1},Vec{0,.31,-2.1},Vec{2.1,.31,0},Vec{-2.1,.31,0}}){
+        feet=*colony+d;
+        const Vec a=*colony+GardenCenter-camera();
+        yaw=std::atan2(a.x,-a.z);pitch=std::atan2(a.y,std::hypot(a.x,a.z));
+        if(!overlapsField(feet,body())&&aimedGarden()==garden){gardenReachable=true;break;}
+    }
+    require(gardenReachable,"a swimmer can reach the colony without touching terrain");
+    const auto reefTerrain=world.revision();
+    const auto reefFace=yaw;
+    yaw+=Pi;key(E);yaw=reefFace;
+    require(!gardenLog.seen(garden),"reef observation needs an aimed interact");
+    swimming.active=false;key(E);swimming.active=true;
+    require(!gardenLog.seen(garden),"dry interactions cannot log the reef");
+    draw(1280,720);
+    require(gardenStems[garden].vertices>0&&gardenLights[garden].vertices>0,
+        "the native view drew stems and a separate luminous mesh");
+    auto gardenImage=output;gardenImage+=".lantern-garden.ppm";capture(gardenImage);
+    controllerInteractOrAscend();key(E);
+    require(gardenLog.seen(garden)&&world.revision()==reefTerrain&&progression.balance()==18,
+        "reef observation records a discovery once without editing terrain or paying currency");
+    const auto flora=surveyLandmarks();
+    require(std::any_of(flora.begin(),flora.end(),[&](const auto& p){
+        return p.name==lantern_gardens::Names[garden];}),
+        "observed colony appears as a named destination on the atlas");
+    // Coastal micro-marks are independent of the journal's quests or payout.
+    int tideMark=-1;
+    for(int id=0;id<tide_pool_marks::Count;++id)if(tidePoolSites[id]){
+        world.stream(floorCell(*tidePoolSites[id]),1);
+        if(activeTidePoolMark(id)){tideMark=id;break;}
+    }
+    require(tideMark>=0,"the native coast has a tide-pool observation volume");
+    const auto tideAnchor=*tidePoolSites[tideMark];
+    const auto previousFeet=feet;
+    const auto previousYaw=yaw,previousPitch=pitch,previousZoom=zoom,previousGoal=goalZoom;
+    const auto previousPrecision=precision;
+    const bool previousCrouched=crouched;
+    crouched=false;
+    feet=tideAnchor+Vec{.34,-EyeHeight*body(),0};
+    yaw=-Pi*.5;pitch=0.;
+    require(!aimedTidePoolMark()&&!tidePoolLog.seen(tideMark),"ordinary scale cannot resolve micro-marks");
+    zoom=goalZoom=2;precision=surfaceTier();
+    feet=tideAnchor+Vec{.34,-EyeHeight*body(),0};
+    require(!overlapsField(feet,body())&&aimedTidePoolMark()==tideMark,
+        "a shrunk swimmer can read the micro-mark from clear water");
+    draw(1280,720);
+    require(tidePoolMeshes[tideMark].vertices>0,"native terrain flight draws the tide-pool decoration");
+    const auto beforeTideMark=world.revision();
+    yaw+=Pi;key(E);yaw-=Pi;
+    require(!tidePoolLog.seen(tideMark),"micro-marks need an aimed interact");
+    key(E);key(E);
+    require(tidePoolLog.seen(tideMark)&&world.revision()==beforeTideMark&&progression.balance()==18,
+        "micro-mark observation does not move terrain or pay currency");
+    const auto tideAtlas=surveyLandmarks();
+    require(std::any_of(tideAtlas.begin(),tideAtlas.end(),[&](const auto& q){
+        return q.name==tide_pool_marks::Names[tideMark]&&q.at==tideAnchor;}),
+        "a logged micro-mark resolves to the correct atlas position");
+    int secondMark=-1;
+    for(int id=0;id<tide_pool_marks::Count;++id)if(id!=tideMark&&tidePoolSites[id]){
+        const auto at=*tidePoolSites[id];
+        world.stream(floorCell(at),1);
+        if(!activeTidePoolMark(id))continue;
+        feet=at+Vec{.34,-EyeHeight*body(),0};yaw=-Pi*.5;pitch=0.;
+        if(overlapsField(feet,body())||aimedTidePoolMark()!=id)continue;
+        controllerInteractOrAscend();
+        if(tidePoolLog.seen(id)){secondMark=id;break;}
+    }
+    require(secondMark>=0&&tideDispatchObservations()==2,
+        "dispatch tide survey uses two physically logged marks");
+    feet=previousFeet;yaw=previousYaw;pitch=previousPitch;
+    zoom=previousZoom;goalZoom=previousGoal;precision=previousPrecision;crouched=previousCrouched;
+    const auto faceStation=[&](threads::Place site){
+        const auto post=site==threads::Place::Camp?
+            surveyGround(threads::warningPost(worldThreadSites)):std::optional{worldThreadSites.at(site)};
+        require(bool(post),"signal objective has a loaded ground anchor");
+        const Vec anchor=*post;
+        bool found=false;
+        for(const Vec offset:{Vec{0,0,2.6},Vec{0,0,-2.6},Vec{2.6,0,0},Vec{-2.6,0,0}}){
+            feet=anchor+offset;
+            const auto cell=floorCell(feet);
+            if(const auto* roof=world.roof(cell))
+                feet.y=roof->height(feet.x-cell.x,feet.z-cell.z)+.04;
+            const Vec d=anchor+Vec{0,1.05,0}-camera();
+            yaw=std::atan2(d.x,-d.z);pitch=std::atan2(d.y,std::hypot(d.x,d.z));
+            if(aimedSignalStation()==site){found=true;break;}
+        }
+        require(found,"station has a dry, unobstructed nearby approach");
+    };
+    travel(threads::Place::Shore);
+    faceStation(threads::Place::Shore);
+    key(E);
+    require(worldThreads.stage[0]==0,"out-of-order receiver does not skip the relay");
+    travel(threads::Place::Camp);faceStation(threads::Place::Camp);key(E);
+    require(!worldThreads.warningRaised()&&worldThreads.stage[0]==0,
+        "reading the warning board early cannot finish the main story");
+    travel(threads::Place::Ridge);
+    require(worldThreads.stage[0]==0,"walking over a relay cannot activate it");
+    faceStation(threads::Place::Ridge);
+    const auto facing=yaw;
+    yaw+=3.141592653589793;
+    key(E);
+    require(worldThreads.stage[0]==0,"interact misses when facing away");
+    yaw=facing;
+    const Vec stand=feet;
+    grounded=false;key(E);grounded=true;
+    require(worldThreads.stage[0]==0,"airborne interact cannot activate station");
+    feet+=Vec{0,0,15};key(E);feet=stand;
+    require(worldThreads.stage[0]==0,"out of range interact cannot activate station");
+    key(E);key(E);
+    require(worldThreads.stage[0]==1,"keyboard powers relay exactly once");
+    draw(1280,720);
+    auto relay=output;relay+=".relay.ppm";capture(relay);
+    travel(threads::Place::Shore);faceStation(threads::Place::Shore);
+    controllerInteractOrAscend();
+    require(worldThreads.stage[0]==2,"controller uses the real receiver interaction");
+    travel(threads::Place::Camp);
+    require(!worldThreads.warningRaised()&&progression.balance()==18,"walking back to camp must not light the beacon");
+    faceStation(threads::Place::Camp);
+    auto darkBeacon=output;darkBeacon+=".beacon-off.ppm";
+    auto liveBeacon=output;liveBeacon+=".beacon-lit.ppm";
+    const auto oldClock=solarClock;
+    solarClock=0.;
+    draw(1280,720);capture(darkBeacon);
+    controllerInteractOrAscend();
+    require(worldThreads.warningRaised()&&worldThreads.claimed(0)&&progression.balance()==36,
+        "controller actually lights the camp beacon and pays one story reward");
+    draw(1280,720);capture(liveBeacon);
+    solarClock=oldClock;
+    key(E);
+    require(progression.balance()==36,"rereading the warning board cannot pay again");
+    travel(threads::Place::Camp);
+    require(progression.balance()==36,"revisiting a site cannot pay again");
+    key(M);key(Right);key(Right);key(Down);key(Enter);key(Up);key(Up);key(Enter);
+    require(fieldKits.installed(fieldkit::Kit::Scout)&&fieldKits.installed(fieldkit::Kit::Trail)&&progression.balance()==0,
+        "remaining stories fund scout and trail gear");
+    draw(1280,720);
+    auto workshop=output;workshop+=".workshop.ppm";capture(workshop);
+    key(platform::Escape);
+    require(wantsCapture(),"workshop closes without holding movement");
+    // Exercise the new land loop using actual rendered props, ray targeting,
+    // keyboard and controller interaction. Movement setup is a test fixture.
+    require(worldThreadSites.refuge,"default terrain has a dry refuge and crown");
+    key(M);key(Right);
+    click(field_ui::panel(SurveyPage::Journal,1280,720).row(3,SurveyPage::Journal));
+    require(map&&journalRow==3,"fourth story is selectable");
+    key(Enter);
+    require(!map&&worldThreads.tracking==3,"fourth story pin uses the standard journal action");
+    travel(threads::Place::Crown);
+    key(E);
+    require(worldThreads.stage[3]==0,"walking over the cache out of order does not recover the lens");
+    travel(threads::Place::Refuge);
+    require(worldThreads.stage[3]==1&&progression.balance()==0,
+        "walking to Cedar Refuge discovers the lantern without paying");
+    require(keeperTrail.size()>=3,"default seed has a marked land route");
+    {
+        bool reached=false;
+        const auto atRefuge=feet;
+        const auto stage=worldThreads.stage;
+        const auto credit=progression.balance();
+        for(const auto& sign:keeperTrail){
+            if(length(atRefuge-sign.foot)>15.)continue;
+            world.stream(floorCell(sign.foot),1);
+            const auto at=keeperSignGround(sign);
+            if(!at)continue;
+            for(double radius:{1.6,2.0,2.5}){
+                for(int k=0;k<16&&!reached;++k){
+                    const double angle=k*Pi/8;
+                    const auto foot=surveyGround(*at+Vec{radius*std::sin(angle),0,radius*std::cos(angle)});
+                    if(!foot)continue;
+                    feet=*foot+Vec{0,1.05,0};
+                    if(overlapsField(feet,body()))continue;
+                    const auto drop=sweepField(feet,body(),1,-1.5,PlayerHeight);
+                    if(drop<=-1.5)continue;
+                    feet.y+=drop+.004;
+                    const auto aim=*at+Vec{0,1.015,0}-camera();
+                    yaw=std::atan2(aim.x,-aim.z);pitch=std::atan2(aim.y,std::hypot(aim.x,aim.z));
+                    reached=!overlapsField(feet,body())&&aimsAtKeeperSign()&&!aimedRefuge();
+                }
+                if(reached)break;
+            }
+            if(reached)break;
+        }
+        require(reached,"an actual dry approach reaches a physical waymark");
+        draw(1280,720);
+        require(keeperTrailSign.vertices>0,"waymark mesh appears in the native field");
+        auto trailProof=output;trailProof+=".keeper-trail.ppm";capture(trailProof);
+        const auto before=feet;
+        yaw+=Pi;
+        require(!aimsAtKeeperSign(),"reading requires facing the physical board");
+        yaw-=Pi;
+        grounded=false;
+        require(!aimsAtKeeperSign(),"airborne players cannot read the board");
+        grounded=true;
+        status.clear();key(E);
+        require(status.find("Keeper's Trail:")==0,"keyboard reads the waymark");
+        status.clear();controllerInteractOrAscend();
+        require(status.find("Keeper's Trail:")==0,"controller reads the same waymark");
+        require(feet==before&&worldThreads.stage==stage&&progression.balance()==credit,
+            "waymarks never teleport, pay or advance a quest");
+        std::cout<<"PASS Keeper Trail: native board, keyboard/controller read, no travel or quest mutation\n";
+    }
+    const auto faceRefuge=[&](threads::Place site,double height){
+        const auto point=surveyGround(worldThreadSites.at(site));
+        require(bool(point),"wayside object is on loaded dry terrain");
+        for(double radius:{2.2,1.6,1.1,2.65,3.0})for(int k=0;k<16;++k){
+            const double angle=k*Pi/8;
+            const Vec offset{radius*std::sin(angle),0,radius*std::cos(angle)};
+            feet=*point+offset;
+            const auto cell=floorCell(feet);
+            if(const auto* roof=world.roof(cell))
+                feet.y=roof->height(feet.x-cell.x,feet.z-cell.z)+1.4;
+            if(overlapsField(feet,body()))continue;
+            // Settle the whole body on the slope, not just the center toe.
+            const auto drop=sweepField(feet,body(),1,-2.1,PlayerHeight);
+            if(drop<=-2.1)continue;
+            feet.y+=drop+.003;
+            const Vec d=*point+Vec{0,height,0}-camera();
+            yaw=std::atan2(d.x,-d.z);pitch=std::atan2(d.y,std::hypot(d.x,d.z));
+            if(!overlapsField(feet,body())&&aimedRefuge()==site)return;
+        }
+        require(false,"there is a clear nearby route to the physical interaction");
+    };
+    travel(threads::Place::Crown);
+    faceRefuge(threads::Place::Crown,.49);
+    yaw+=Pi;key(E);yaw-=Pi;
+    require(worldThreads.stage[3]==1,"turning away blocks the cache interaction");
+    draw(1280,720);
+    require(crownCache.vertices>0,"crown cache rendered natively");
+    auto crownImage=output;crownImage+=".glass-crown.ppm";capture(crownImage);
+    controllerInteractOrAscend();key(E);
+    require(worldThreads.stage[3]==2&&progression.balance()==0,"controller recovers the lens once");
+    travel(threads::Place::Refuge);
+    require(worldThreads.stage[3]==2,"walking through with the lens does not auto-fit it");
+    faceRefuge(threads::Place::Refuge,1.05);
+    const auto earlierLight=solarClock;solarClock=0.;
+    draw(1280,720);
+    require(refugeFrame.vertices>0,"refuge frame rendered natively");
+    auto darkRefuge=output;darkRefuge+=".cedar-dark.ppm";capture(darkRefuge);
+    grounded=false;key(E);grounded=true;
+    require(worldThreads.stage[3]==2,"airborne interact cannot fit the lens");
+    key(E);key(E);
+    require(worldThreads.claimed(3)&&worldThreads.tracking==-1&&progression.balance()==24,
+        "physical hand-in clears the route and rewards exactly once");
+    draw(1280,720);
+    auto litRefuge=output;litRefuge+=".cedar-lit.ppm";capture(litRefuge);
+    solarClock=earlierLight;
+    key(M);key(Enter);key(Right);key(Up);key(Enter);
+    require(!map&&personalWaypoint.point,"controller moves and places the map cursor");
+    // Selecting a discovered monument snaps to its true horizontal position.
+    key(M);key(Enter);
+    const auto refugeLocation=worldThreadSites.at(threads::Place::Refuge);
+    const auto refugeMarker=surveyChart().locate(refugeLocation);
+    require(waypointPicking&&refugeMarker.inside,"discovered Cedar Refuge is chartable");
+    settingsClick(plot.x+plot.w*float(refugeMarker.x+.008),
+        plot.y+plot.h*float(refugeMarker.z),layoutWidth,layoutHeight);
+    require(!map&&personalWaypoint.point&&personalWaypoint.point->x==refugeLocation.x&&
+        personalWaypoint.point->z==refugeLocation.z,"pin snaps to the named landmark");
+    const auto savedWaypoint=*personalWaypoint.point;
+    require(dispatchLead()==keeper_dispatch::Lead::Return&&!dispatchLog.has(keeper_dispatch::Receipt::Archive),
+        "five completed leads unlock filing, not automatic payment");
+    travel(threads::Place::Camp);
+    feet=deskFeet;yaw=deskYaw;pitch=deskPitch;
+    require(aimsAtTideDesk(),"the optional main dispatch has a real physical hand-in");
+    yaw+=Pi;key(E);yaw-=Pi;
+    require(!dispatchLog.has(keeper_dispatch::Receipt::Archive),"cannot file while facing away");
+    const auto dispatchTerrain=world.revision();
+    const auto handInFeet=feet;
+    controllerInteractOrAscend();key(E);
+    require(dispatchLead()==keeper_dispatch::Lead::Closed&&progression.balance()==36&&feet==handInFeet,
+        "restoring the warning network pays once, without moving the user");
+    travel(threads::Place::Camp);
+    require(fieldKitService(),"base camp permits optional contract hand-ins");
+    key(M);click(mapLayout.tab(3));
+    click(dispatchLayout.row(1,SurveyPage::Dispatch));key(Enter);key(Enter);
+    require(dispatchLog.has(keeper_dispatch::Receipt::TideChart)&&progression.balance()==44,
+        "two real tide-pool observations earn one atlas contract payment");
+    using namespace keeper_dispatch;
+    click(dispatchLayout.row(2,SurveyPage::Dispatch));
+    const auto ironBefore=std::max(bag[Iron],IronBlocks*FullBlock);
+    const auto quartzBefore=std::max(bag[Quartz],QuartzBlocks*FullBlock);
+    bag[Iron]=ironBefore;bag[Quartz]=quartzBefore;
+    click(dispatchLayout.button(SurveyPage::Dispatch));key(Enter);
+    require(dispatchLog.has(Receipt::RepairSupply)&&progression.balance()==54&&
+        bag[Iron]==ironBefore-IronBlocks*FullBlock&&bag[Quartz]==quartzBefore-QuartzBlocks*FullBlock,
+        "supply contract actually consumes the stated blocks and rewards exactly once");
+    require(world.revision()==dispatchTerrain&&personalWaypoint.point&&*personalWaypoint.point==savedWaypoint,
+        "filing and contracts do not edit the terrain or overwrite a personal waypoint");
+    draw(1280,720);
+    auto dispatchImage=output;dispatchImage+=".dispatch.ppm";capture(dispatchImage);
+    key(M);
+
+    // Confirm normalized exploration data survives along with the mark.
+    visited.emplace(campTile,true);visited.emplace(waterTile,true);
+    key(M);
+    draw(1280,720);
+    auto waypointImage=output;waypointImage+=".waypoint.ppm";capture(waypointImage);
+    key(M);
+    auto temp=output;temp+=".fixture";
+    if(!std::filesystem::create_directory(temp))throw std::runtime_error("World threads fixture already exists; use a fresh output file");
+    const auto sample=temp/"world.save";
+    saveFile=sample;
+    require(save(),"existing world save transaction writes quest receipts");
+    saveFile.clear();
+    {
+        Game restored(renderer,data,sample,true,true);
+        require(restored.worldThreads.paid==15&&restored.worldThreads.warningRaised()&&
+            restored.worldThreads.stage[3]==3&&
+            restored.worldThreads.tideLogFiled()&&restored.progression.balance()==54&&
+            restored.keelSurvey.stage()==keel_survey::Stage::Calibrated&&
+            restored.keelSurvey.swimPower(1.25,1.)==keel_survey::Log::MaxSwimPower&&
+            restored.fieldKits.installed(fieldkit::Kit::Trail)&&restored.fieldKits.installed(fieldkit::Kit::Fin)&&
+            restored.fieldKits.installed(fieldkit::Kit::Scout),
+            "native save roundtrip preserves quest receipts, wallet and all kits");
+        std::cout<<"PASS Cedar Refuge: native cache and lantern, optional route, permanent light and one-time reward after reload\n";
+        require(restored.personalWaypoint.point&&*restored.personalWaypoint.point==savedWaypoint,
+            "personal waypoint coordinates survive the native save transaction");
+        std::cout<<"PASS personal waypoint: mouse and controller placement, cancel, clear and world save reload\n";
+        require(restored.visited.contains(campTile)&&restored.visited.contains(waterTile),
+            "charted land and water survive save reload");
+        std::cout<<"PASS Survey Atlas: visited-only terrain, landmark reveal, exact pin snap and chart reload\n";
+        std::cout<<"PASS close chart: stepped map zoom, fixed world cursor, charted depth and swimming view\n";
+        require(restored.keeperTrail.size()==keeperTrail.size(),"seeded waymarks survive reload");
+        for(std::size_t i=0;i<keeperTrail.size();++i)
+            require(restored.keeperTrail[i].foot==keeperTrail[i].foot&&
+                    restored.keeperTrail[i].onward==keeperTrail[i].onward,"reloading cannot move a waymark");
+        require(restored.gardenLog.seen(garden)&&restored.gardenSites[garden]==gardenSites[garden],
+            "Lantern Garden observation and its seed anchor survive reload");
+        std::cout<<"PASS Lantern Gardens: native reef render, submerged observation, atlas discovery and save reload\n";
+        require(restored.tidePoolLog.seen(tideMark)&&restored.tidePoolSites[tideMark]==tidePoolSites[tideMark],
+            "Tide-pool discovery and its stable atlas anchor survive reload");
+        std::cout<<"PASS Tide-pool marks: scale-gated discovery, optional atlas marker, save reload\n";
+        require(!threads::observe(restored.worldThreads,restored.worldThreadSites,
+            {feet,1.,true,true,false,false},restored.progression).paid&&
+            restored.progression.balance()==54,"refuge reward cannot be paid again after reload");
+        require(restored.dispatchLead()==Lead::Closed&&restored.dispatchLog.has(Receipt::TideChart)&&
+            restored.dispatchLog.has(Receipt::RepairSupply)&&restored.tidePoolLog.seen(secondMark)&&
+            restored.bag[Iron]==bag[Iron]&&restored.bag[Quartz]==bag[Quartz],
+            "all dispatch receipts and stock deductions survive the actual save reload");
+        const auto restoredBalance=restored.progression.balance();
+        restored.dispatchRow=1;restored.activateDispatch();
+        restored.dispatchRow=2;restored.activateDispatch();
+        require(restored.progression.balance()==restoredBalance,"restored contracts cannot pay twice");
+        std::cout<<"PASS Keeper Dispatches: optional physical chain, atlas and supply contracts, receipts and reload\n";
+        restored.readOnly();
+    }
+    {
+        std::ofstream fixture(sample,std::ios::binary);
+        fixture<<"FRONTIER 7\r\nmode 1\r\npos 0.5 29 -7.1 0 0 0\r\n"
+            <<"bag "<<int(Dirt)<<" "<<(1000000LL*FullBlock)<<"\r\nend\r\n";
+        fixture.close();
+        Game portable(renderer,data,sample,true,true);
+        require(!portable.saveFile.empty()&&portable.bag[Dirt]==999999LL*FullBlock&&!portable.dispatchLog.has(Receipt::Archive)&&
+            !portable.dispatchLog.has(Receipt::TideChart)&&!portable.dispatchLog.has(Receipt::RepairSupply),
+            "Windows newlines and above-cap stored inventory survive loading");
+        portable.readOnly();
+    }
+    {
+        bool missingReturnProtected=false, completeReturnNormal=false, upgradedMagazineRestored=false,
+            invalidReputationProtected=false;
+        {
+            const std::string damaged="FRONTIER 7\nmode 1\nmicro 0 1 24.5 5.01 5 0 0 0\nend\n";
+            {std::ofstream fixture(sample,std::ios::binary);fixture<<damaged;}
+            {
+                Game recovered(renderer,data,sample,true,true);
+                missingReturnProtected=recovered.saveRecovery&&recovered.saveFile.empty()&&recovered.level==1;
+                recovered.ascend();
+                missingReturnProtected=missingReturnProtected&&recovered.level==0&&
+                    !recovered.layer(0,0).overlaps(recovered.innerFeet,recovered.innerSize(),recovered.hullHeight());
+            }
+            std::ifstream fixture(sample,std::ios::binary);
+            missingReturnProtected=missingReturnProtected&&
+                std::string(std::istreambuf_iterator<char>(fixture),{})==damaged;
+        }
+        {
+            {std::ofstream fixture(sample);fixture<<"FRONTIER 7\nmode 1\n"
+                <<"micro 0 1 24.5 5.01 5 0 0 0\nrope 0 24.5 5.01 5 0 0 0\nend\n";}
+            Game complete(renderer,data,sample,true,true);
+            completeReturnNormal=!complete.saveRecovery&&!complete.saveFile.empty()&&complete.level==1;
+            complete.readOnly();
+        }
+        {
+            {std::ofstream fixture(sample);fixture<<"FRONTIER 7\nmode 1\n"
+                <<"rifleloaded 22\nriflemods 3 1 0\nbag "<<int(PulseRounds)<<" "<<30LL*FullBlock<<"\nend\n";}
+            Game restored(renderer,data,sample,true,true);
+            upgradedMagazineRestored=!restored.saveRecovery&&restored.magazineCapacity()==24&&restored.rifleLoaded==22;
+            restored.readOnly();
+        }
+        {
+            std::ostringstream record;
+            record<<"FRONTIER 7\nmode 1\ngoblinreputation";
+            for(std::size_t faction=0;faction<goblinReputation.size();++faction)record<<" 42";
+            record<<"\ngoblinreputation 41 broken\nend\n";
+            const std::string damaged=record.str();
+            {std::ofstream fixture(sample,std::ios::binary);fixture<<damaged;}
+            {
+                Game recovered(renderer,data,sample,true,true);
+                invalidReputationProtected=recovered.saveRecovery&&recovered.saveFile.empty()&&
+                    std::all_of(recovered.goblinReputation.begin(),recovered.goblinReputation.end(),
+                                [](int trust){return trust==42;});
+            }
+            std::ifstream fixture(sample,std::ios::binary);
+            invalidReputationProtected=invalidReputationProtected&&
+                std::string(std::istreambuf_iterator<char>(fixture),{})==damaged;
+        }
+        std::cout<<"Campaign recoveries: missing realm return "<<missingReturnProtected
+                 <<", complete realm return "<<completeReturnNormal<<", upgraded magazine "<<upgradedMagazineRestored
+                 <<", invalid faction reputation "<<invalidReputationProtected<<'\n';
+        require(missingReturnProtected&&completeReturnNormal&&upgradedMagazineRestored&&invalidReputationProtected,
+                "native realm, upgraded ammo and faction-state recovery");
+    }
+    {
+        const std::string valid="FRONTIER 7\nmode 0\ngoblin 0 40 29 40 0 1 1\nend\n";
+        const std::string duplicate="FRONTIER 7\nmode 0\ngoblin 0 40 29 40 0 1 1 1\n"
+            "goblin 0 60 29 60 110 0 0 0\nend\n";
+        const std::string malformed="FRONTIER 7\nmode 0\ngoblin 0 40 29 40 0 1 1 broken\nend\n";
+        const auto verifyGuard=[&](const std::string& save,bool protect,bool expectGuard,bool witness){
+            {std::ofstream fixture(sample,std::ios::binary);fixture<<save;}
+            bool passed;
+            {
+                Game loaded(renderer,data,sample,true,true);
+                const auto& guard=loaded.guards[0];
+                passed=loaded.saveRecovery==protect&&loaded.saveFile.empty()==protect&&guard.ready==expectGuard&&
+                    (!expectGuard||(guard.health==0&&guard.looted&&guard.fallenToWitness==witness));
+                if(!protect)loaded.readOnly();
+            }
+            std::ifstream fixture(sample,std::ios::binary);
+            return passed&&std::string(std::istreambuf_iterator<char>(fixture),{})==save;
+        };
+        const bool validSaved=verifyGuard(valid,false,true,false);
+        const bool duplicateSaved=verifyGuard(duplicate,true,true,true);
+        const bool malformedSaved=verifyGuard(malformed,true,false,false);
+        std::cout<<"Goblin restore: legacy flags "<<validSaved<<", duplicate record "<<duplicateSaved
+                 <<", damaged final flag "<<malformedSaved<<'\n';
+        require(validSaved&&duplicateSaved&&malformedSaved,"goblin restore preserves looted guards and damaged saves");
+    }
+    {
+        const auto verifyRoll=[&](std::string lines,bool protect,std::uint64_t expected,double wait){
+            const std::string bytes="FRONTIER 7\nmode 0\n"+lines+"end\n";
+            {std::ofstream fixture(sample,std::ios::binary);fixture<<bytes;}
+            bool passed;
+            {
+                Game loaded(renderer,data,sample,true,false);
+                passed=loaded.saveRecovery==protect&&loaded.saveFile.empty()==protect&&
+                    loaded.lootState==expected&&loaded.rollCooldown==wait;
+                if(!protect)loaded.readOnly();
+            }
+            std::ifstream fixture(sample,std::ios::binary);
+            return passed&&std::string(std::istreambuf_iterator<char>(fixture),{})==bytes;
+        };
+        constexpr std::uint64_t defaultRoll=0x045e2e74bca829d3ULL;
+        const bool legacy=verifyRoll("",false,defaultRoll,0.);
+        const bool valid=verifyRoll("roll 18446744073709551615 1.25\n",false,
+            std::numeric_limits<std::uint64_t>::max(),1.25);
+        const bool duplicate=verifyRoll("roll 42 1.25\nroll 99 0\n",true,42,1.25);
+        const bool partial=verifyRoll("roll 99 broken\n",true,defaultRoll,0.);
+        const bool negative=verifyRoll("roll -1 0\n",true,defaultRoll,0.);
+        const bool trailing=verifyRoll("roll 99 1 extra\n",true,defaultRoll,0.);
+        std::cout<<"Reward roll restore: legacy "<<legacy<<", valid "<<valid<<", duplicate "<<duplicate
+                 <<", incomplete "<<partial<<", negative "<<negative<<", trailing "<<trailing<<'\n';
+        require(legacy&&valid&&duplicate&&partial&&negative&&trailing,"reward roll restore preserves damaged saves");
+    }
+    bool constructionChecks=true;
+    {
+        const std::string header="FRONTIER 7\nmode 0\nrigmode 1\n";
+        const auto verifyConstruction=[&](std::string lines,bool protect,int expected){
+            const std::string save=header+lines+"end\n";
+            {std::ofstream fixture(sample,std::ios::binary);fixture<<save;}
+            bool passed;
+            {
+                Game loaded(renderer,data,sample,true,true);
+                const auto placed=loaded.devices.find(Cell{14,29,14});
+                passed=loaded.saveRecovery==protect&&loaded.saveFile.empty()==protect&&
+                    (expected==0 ? placed==loaded.devices.end() :
+                    placed!=loaded.devices.end()&&placed->second.id==expected)&&!loaded.devices.contains(Port);
+                if(!protect)loaded.readOnly();
+            }
+            std::ifstream fixture(sample,std::ios::binary);
+            return passed&&std::string(std::istreambuf_iterator<char>(fixture),{})==save;
+        };
+        const std::string cell="dev 14 29 14 ";
+        const std::string lamp=cell+std::to_string(Lamp)+" 1 0 1 0\n";
+        const std::string retired="dev 0 29 11 "+std::to_string(Lamp)+" 1 0 1 0\n";
+        const bool legacy=verifyConstruction(lamp+retired,false,Lamp);
+        const bool conflict=verifyConstruction(lamp+cell+std::to_string(Cable)+" 1 0 1 0\n",true,Lamp);
+        const bool invalid=verifyConstruction(cell+std::to_string(Lamp)+" 1 0 0 0\n",true,0);
+        bool liveReload=false;
+        {
+            const std::string save=header+lamp+"end\n";
+            {std::ofstream fixture(sample,std::ios::binary);fixture<<save;}
+            Game loaded(renderer,data,sample,true,true);
+            const Cell point{14,29,14};
+            loaded.devices.insert_or_assign(point,Device{Cable});
+            loaded.load();
+            liveReload=!loaded.saveRecovery&&!loaded.saveFile.empty()&&loaded.devices.at(point).id==Lamp;
+            if(!loaded.saveRecovery)loaded.readOnly();
+        }
+        std::cout<<"Construction restore: legacy "<<legacy<<", duplicate "<<conflict<<", invalid mount "<<invalid
+                 <<", live reload "<<liveReload<<'\n';
+        constructionChecks=legacy&&conflict&&invalid&&liveReload;
+    }
+    {
+        const auto verifyGate=[&](std::string lines,bool protect,int anchor){
+            const std::string save="FRONTIER 7\nmode 0\n"+lines+"end\n";
+            {std::ofstream fixture(sample,std::ios::binary);fixture<<save;}
+            bool passed;
+            {
+                Game loaded(renderer,data,sample,true,true);
+                const auto& gate=loaded.gates[0];
+                passed=loaded.saveRecovery==protect&&loaded.saveFile.empty()==protect&&
+                    (anchor==0 ? !gate : gate&&gate->x==anchor);
+                if(!protect)loaded.readOnly();
+            }
+            std::ifstream fixture(sample,std::ios::binary);
+            return passed&&std::string(std::istreambuf_iterator<char>(fixture),{})==save;
+        };
+        const bool valid=verifyGate("gate 0 0\n",false,0);
+        const bool conflict=verifyGate("gate 0 1 55 30 45\ngate 0 0\n",true,55);
+        const bool invalid=verifyGate("gate 0 1 55 30 45\ngate 1 3 40 30 45\n",true,55);
+        std::cout<<"Portal restore: removed "<<valid<<", duplicate "<<conflict<<", invalid presence "<<invalid<<'\n';
+        require(constructionChecks&&valid&&conflict&&invalid,"native construction and portal restore preserve damaged saves");
+    }
+    bool recoveryCaptured=false;
+    for(const auto damaged:{
+            "FRONTIER 7\nmode 1\nscout1 invalid\nend\n",
+            "FRONTIER 7\nmode 1\nkeeper_dispatch 1 8\nend\n",
+            "FRONTIER 7\nmode 1\nkeeper_dispatch 1 1\nkeeper_dispatch 1 2\nend\n",
+            "FRONTIER 7\nmode 1\npos broken\nend\n",
+            "FRONTIER 7\nmode 1\nseed -1\nend\n",
+            "FRONTIER 7\nmode 1\nedit broken\nend\n",
+            "FRONTIER 7\nmode 1\nend extra\n",
+            "FRONTIER 7\nmode 1\nend\nbag 1 16777216\n",
+            "FRONTIER 7\nmode 1\nmode 0\nend\n",
+            "FRONTIER 7\nmode 1\nstate 1 0 incomplete\nend\n",
+            "FRONTIER 7\nmode 1\nmicro 0 1 nowhere\nend\n",
+            "FRONTIER 7\nmode 1\nrope 0 2 2 2 0 0 0\nrope 0 4 2 4 0 0 0\nend\n",
+            "FRONTIER 7\nmode 1\ntiny 0 0 2 2 2 broken\nend\n",
+            "FRONTIER 7\nmode 1\ntinyarch 0 0 1 broken\nend\n",
+            "FRONTIER 7\nmode 1\nbag 2 16777216\nbag 2 0\nend\n"}){
+        {std::ofstream fixture(sample);fixture<<damaged;}
+        {Game recovered(renderer,data,sample,true,true);
+         require(recovered.saveFile.empty()&&recovered.saveRecovery,"damaged save opened in visible recovery");
+         recovered.statusTime=0;
+         require(recovered.saveRecovery,"recovery warning does not expire with the ordinary toast");
+         if(!recoveryCaptured){
+             recovered.enableWorldPicker("Recovered world");
+             recovered.paused=true;
+             recovered.draw(640,360);
+             auto notice=output;notice+=".recovery.ppm";recovered.capture(notice);
+             recoveryCaptured=true;
+         }}
+
+        std::ifstream file(sample);
+        require(std::string(std::istreambuf_iterator<char>(file),{})==damaged,
+            "damaged world is preserved byte-for-byte after shutdown");
+    }
+    std::filesystem::remove_all(temp);
+    key(M);key(Right);
+    draw(1280,720);
+    capture(output);
+    draw(320,180);
+    auto compact=output;compact+=".compact.ppm";capture(compact);
+    const auto compactLayout=field_ui::panel(SurveyPage::Journal,320,180);
+    const auto compactClose=compactLayout.close();
+    settingsClick(compactClose.x+compactClose.w*.5f,compactClose.y+compactClose.h*.5f,320,180);
+    require(wantsCapture(),"compact journal close button agrees with drawable scale");
+    std::cout<<"PASS Keel Survey: optional second dive, real plate and desk interactions, permanent trim and reload\n";
+    std::cout<<"PASS native field stations, wreck and moving shoals, optional stories, workshop purchases and save receipts; Small Road rubbing persistent camp warning beacon and chart desk log\n";
 }
 
 void Game::verifyCampaignScout(){
@@ -4472,6 +8447,11 @@ void Game::verifyCampaignScout(){
     check(scoutHull.vertices>0,"scout hull did not upload");
     controllerInteractOrAscend();
     check(scoutSub.piloting && !swimming.active,"controller interact did not board from campaign swimming");
+    const auto helmStart=*scoutSub.position;
+    for(int i=0;i<60;++i)movement(1./60.,{});
+    check(length(*scoutSub.position-helmStart)>.008 &&
+          std::abs(scoutSub.position->y-helmStart.y)<1e-8 &&
+          length(scoutSub.velocity)<.72,"idle helm did not drift at safe egress speed");
     Motion pilot;pilot.ahead=-.42;pilot.rise=-.4;
     for(int i=0;i<100;++i)movement(1./60.,pilot);
     check(length(*scoutSub.position-dock)>.35 && world.waterAt(*scoutSub.position) &&
@@ -4509,12 +8489,29 @@ void Game::verifyCampaignScout(){
     check(!scoutSub.awaitingWaterCheck && scoutSub.position,"nearby restored hull did not revalidate");
     key(platform::M);
     check(map,"Survey Map did not open after scout reload");
-    draw(800,480);
+    check(canBoardScout(),"scout hatch guide must agree with the available board action");
+    key(platform::Enter);
+    check(scoutReturnTracked&&!map,"keyboard or controller can pin the parked scout");
     key(platform::M);
+    draw(800,480);
+    const auto toggle=field_ui::panel(SurveyPage::Map,800,480,true,surveyReady).scoutButton();
+    surveyClick(toggle.x+toggle.w*.5f,toggle.y+toggle.h*.5f,800,480);
+    check(!scoutReturnTracked&&map,"mouse can hide the scout without touching the quest pin");
+    key(platform::Enter);
+    check(scoutReturnTracked&&!map,"return beacon can be repinned");
+    draw(800,480);
     key(platform::E);
     check(scoutSub.piloting,"keyboard did not board restored scout");
+    const auto bareExit=scoutSaveFeet();
+    auto obstacle=floorCell(bareExit);
+    if(bareExit.y-obstacle.y>=.92)++obstacle.y;
+    check(!devices.contains(obstacle),"scout test furniture position already occupied");
+    devices.emplace(obstacle,Device{Plank,false});
+    check(!world.overlaps(bareExit,1.,PlayerHeight)&&overlapsField(bareExit,1.,PlayerHeight),
+          "scout test fixture did not obstruct the original egress with a placed plank");
     const auto safeExit=scoutSaveFeet();
     check(length(safeExit-*scoutSub.position)>campaign_sub::HullRadius,"helm save wrote the pilot seat as player spawn");
+    check(!overlapsField(safeExit,1.,PlayerHeight),"helm save chose a spawn intersecting placed furniture");
     check(save(),"failed to save while aboard");
     load();saveFile.clear();
     check(scoutSub.position && !scoutSub.piloting && length(*scoutSub.position-parked)<1e-7 &&
@@ -4730,16 +8727,31 @@ void Game::verifyModern(const std::filesystem::path& data){
         armed=false;guard.defending=false;
         bag[Stone]=3*FullBlock;bag[Iron]=0;
         check(goblinSocialTarget()==guardId(0),"peaceful interaction targets the living guardian");
-        check(useGoblinSocial() && guard.socialPending && bag[Stone]==3*FullBlock && bag[Iron]==0,
-              "first interaction offers trade without charging");
-        check(useGoblinSocial() && !guard.socialPending && bag[Stone]==0 && bag[Iron]==FullBlock,
-              "confirmed goblin exchange credits North-compatible iron");
-        check(useGoblinSocial() && useGoblinSocial() && bag[Iron]==FullBlock,
-              "unfunded repeat cannot duplicate reward");
+        using goblin_social::Kind;
+        key(platform::E);
+        check(guard.socialPending&&guard.socialGesture.kind==Kind::Welcome&&
+              status.find("Sentinel: Hands where I can see them.")==0&&
+              bag[Stone]==3*FullBlock&&bag[Iron]==0,"keyboard greeting offers trade without charging");
+        armed=true;key(platform::E);
+        check(!guard.socialPending&&guard.socialGesture.kind==Kind::None&&bag[Iron]==0,
+              "drawing a weapon cancels the pending deal and pose, not the inventory");
+        armed=false;controllerInteractOrAscend();
+        check(guard.socialPending&&guard.socialGesture.kind==Kind::Welcome&&bag[Iron]==0,
+              "controller can greet again after holstering");
+        controllerInteractOrAscend();
+        check(!guard.socialPending && guard.socialGesture.kind==Kind::Deal &&
+              bag[Stone]==0 && bag[Iron]==FullBlock,"confirmed goblin exchange credits North-compatible iron");
+        key(platform::E);
+        check(status.find("Sentinel: I know those footsteps.")==0,
+              "a successful trade earns a familiar greeting");
+        key(platform::E);
+        check(guard.socialGesture.kind==Kind::Decline&&bag[Iron]==FullBlock,
+              "unfunded repeat produces a declined gesture without duplicate reward");
         check(goblinReputation[settlement::Territories::faction(0)]==3,
               "greeting and trade advance bounded faction reputation");
+        std::cout<<"PASS goblin social gestures: keyboard greeting, armed cancellation, controller trade and refusal\n";
         bag[Stone]=savedStone;bag[Iron]=savedIron;
-        guard.defending=priorDefending;guard.socialUntil=0.;guard.socialPending=false;
+        guard.defending=priorDefending;guard.socialUntil=0.;guard.socialPending=false;guard.socialGesture.cancel();
         armed=true;
     }
     check(rifleLoaded>=2 && bag[PulseRounds]>=2*FullBlock,"guard encounter has two loaded rounds");
@@ -5451,6 +9463,175 @@ void Game::benchmark(){
     world.stream(floorCell(feet),2);recoverPosition();measure("Shrink traversal",true);
 }
 
+// Deterministic full-scene benchmark; no gameplay save and no per-frame
+// forced GPU drain. Swap and driver backpressure are part of the measurement.
+// Phase bins are CPU intervals (including any implicit driver waits).
+void Game::benchmarkCampaign(int width,int height,const std::function<void()>& present){
+    using Clock=std::chrono::steady_clock;
+    if(!modernWorld||!world.seed||!surveyReady||!worldThreadSites.coast)
+        throw std::runtime_error("Campaign benchmark requires a seeded coastal world.");
+    if(!horizon::profile.enabled)
+        throw std::runtime_error("Set SCALE_HORIZON_PROFILE=1 for fence timing.");
+    readOnly();level=family=-1;combatEnabled=false;witness.active=false;
+    armed=night=flashlight=crouched=false;flying=true;swimming.reset();
+    const auto site=worldThreadSites.at(threads::Place::Shore);
+    world.stream(floorCell(site),2);
+    const auto station=surveyGround(site);
+    if(!station)throw std::runtime_error("Campaign benchmark shoreline anchor missing.");
+    // The legacy benchmark stood at the receiver's origin, inside its mesh.
+    // Keep that diagnostic opt-in only so prior timing series remain reproducible.
+    const char* pose=std::getenv("SCALE_CAMPAIGN_BENCHMARK_POSE");
+    const std::string_view scene=pose?pose:"land";
+    if(scene!="land" && scene!="coast" && scene!="legacy")
+        throw std::runtime_error("Campaign benchmark pose must be land, coast or legacy.");
+    const auto lookAt=worldThreadSites.at(scene=="coast"?threads::Place::Sounding:threads::Place::Camp);
+    const auto lookHeading=[&](Vec at){const Vec d=lookAt-at;return std::atan2(d.x,-d.z);};
+    Vec ground=*station;
+    std::array<Vec,3> standing{};
+    if(scene!="legacy"){
+        std::optional<Vec> approach;
+        for(double radius:{4.,6.,8.,10.,12.,16.,20.,24.}){
+            for(int k=0;k<16&&!approach;++k){
+                const double angle=double(k)*Pi/8.;
+                const auto candidate=surveyGround(*station+Vec{radius*std::sin(angle),0,radius*std::cos(angle)});
+                if(!candidate)continue;
+                // Avoid known landmark meshes even when they're not colliders.
+                bool propsClear=true;
+                for(std::size_t j=0;j<worldThreadSites.point.size();++j){
+                    const auto d=worldThreadSites.point[j]-*candidate;
+                    if(std::hypot(d.x,d.z)<3.){propsClear=false;break;}
+                }
+                if(!propsClear)continue;
+                bool dryClear=true;
+                const double heading=lookHeading(*candidate);
+                std::size_t slot=0;
+                for(int tier:{0,2,5}){
+                    const double size=std::pow(.25,tier);
+                    // The macro roof interpolation alone does not guarantee
+                    // contact with a tiny player's exact support geometry.
+                    // Sweep the actual hull down from a clear nearby height.
+                    Vec stand=*candidate+Vec{0,.45+size,0};
+                    if(overlapsField(stand,size,PlayerHeight)){dryClear=false;break;}
+                    const double drop=sweepField(stand,size,1,-(1.+size),PlayerHeight);
+                    if(drop<=-(1.+size)+1e-6){dryClear=false;break;}
+                    stand.y+=drop+.004*size;
+                    const Vec eye=stand+Vec{0,EyeHeight*size,0};
+                    if(overlapsField(stand,size,PlayerHeight)||world.waterAt(eye)){
+                        dryClear=false;break;
+                    }
+                    standing[slot++]=stand;
+                    // Verify the animation sweep doesn't intersect nearby
+                    // terrain in the viewing direction at any tested size.
+                    for(double turn:{-.18,0.,.18})
+                        if(world.ray(eye,aimFrame(heading+turn,-.16).forward,tier,.85*size)){
+                            dryClear=false;break;
+                        }
+                    if(!dryClear)break;
+                }
+                if(dryClear)approach=*candidate;
+            }
+            if(approach)break;
+        }
+        if(!approach)throw std::runtime_error("Campaign benchmark: no safe dry shoreline approach.");
+        ground=*approach;
+    }
+    const double heading=lookHeading(ground);
+    // FXAA exercises the actual post-composition path at native resolution.
+    // All other selected preset settings remain unchanged.
+    renderer.graphics().aa=1;
+    constexpr int frames=300,warmup=90;
+    CampaignGpuTimers gpu(frames);
+    const auto* captureDirectory=std::getenv("SCALE_CAMPAIGN_CAPTURE_DIR");
+    if(captureDirectory && !std::filesystem::is_directory(captureDirectory))
+        throw std::runtime_error("Campaign capture directory must already exist.");
+    std::cout<<"CAMPAIGN seed="<<*world.seed<<" pose="<<scene<<" shore="<<ground.x<<","<<ground.y<<","<<ground.z
+             <<" output="<<width<<"x"<<height<<" render_scale="<<renderer.renderScale()
+             <<" shadows="<<renderer.graphics().shadows<<" foliage="<<renderer.graphics().foliage
+             <<" aa="<<renderer.graphics().aa<<"\n";
+    const auto mean=[](const auto& a){return std::accumulate(a.begin(),a.end(),0.)/a.size();};
+    const auto percentile=[](auto a,double p){
+        std::sort(a.begin(),a.end());
+        return a[std::min(a.size()-1,std::size_t(std::ceil(p*a.size())-1))];
+    };
+    std::size_t poseSlot=0;
+    for(int tier:{0,2,5}){
+        precision=tier;zoom=goalZoom=double(tier);
+        feet=scene=="legacy"?ground+Vec{0,body()*.22,0}:standing[poseSlot];
+        ++poseSlot;
+        if(scene=="legacy")recoverPosition();
+        else if(overlapsField(feet,body())||world.waterAt(camera()))
+            throw std::runtime_error("Campaign benchmark camera pose became obstructed.");
+        const Vec anchor=feet;
+        solarClock=solarcycle::CycleSeconds*.5;playTime=0.;
+        world.stream(floorCell(feet),2);
+        auto drawFrame=[&](int i,bool capture=false){
+            // Steady rendering and fixed 120 Hz animation cadence. Keep the
+            // camera on its real dry anchor; do not simulate a forced quest.
+            feet=anchor;playTime=i/120.;
+            yaw=heading+std::sin(i*.019)*.18;pitch=-.16;
+            endPhase(FramePhase::Simulation);
+            draw(width,height);
+            if(capture)renderer.screenshot(std::filesystem::path(captureDirectory)/("zoom-"+std::to_string(tier)+".ppm"));
+            present();
+            endPhase(FramePhase::Drain);
+        };
+        for(int i=0;i<warmup;++i)drawFrame(i);
+        renderer.settle();
+        std::array<double,frames> elapsed{},fences{},fallback{};
+        std::array<PhaseRow,frames> phases{};
+        int nearFirstFrames=0;
+        const auto initialTimeouts=horizon::profile.fenceTimeouts;
+        const auto initialFailures=horizon::profile.fenceFailures;
+        const auto initialCreationFailures=horizon::profile.fenceCreationFailures;
+        const auto allStart=Clock::now();
+        for(int i=0;i<frames;++i){
+            const auto wait=horizon::profile.milliseconds[horizon::GpuFenceWait];
+            const auto drain=horizon::profile.milliseconds[horizon::GpuFenceDrain];
+            FrameBreakdown breakdown;
+            if(gpu.enabled()){gpu.begin(std::size_t(i));breakdown.gpu=&gpu;}
+            const auto start=Clock::now();
+            {MeasureFrame sample(breakdown);drawFrame(i+warmup);}
+            elapsed[i]=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+            phases[i]=breakdown.elapsed;
+            nearFirstFrames+=breakdown.terrainNearFirst;
+            fences[i]=horizon::profile.milliseconds[horizon::GpuFenceWait]-wait;
+            fallback[i]=horizon::profile.milliseconds[horizon::GpuFenceDrain]-drain;
+        }
+        renderer.settle();
+        const double total=std::chrono::duration<double,std::milli>(Clock::now()-allStart).count();
+        const auto hits=std::count_if(elapsed.begin(),elapsed.end(),[](double v){return v<=1000./120.;});
+        std::cout<<std::fixed<<std::setprecision(4)
+            <<"CAMPAIGN zoom="<<tier<<" anchor="<<std::setprecision(10)<<anchor.x<<","<<anchor.y<<","<<anchor.z<<std::setprecision(4)
+            <<" frames="<<frames<<" completed_fps="<<1000.*frames/total
+            <<" mean_ms="<<mean(elapsed)<<" p95_ms="<<percentile(elapsed,.95)
+            <<" p99_ms="<<percentile(elapsed,.99)<<" budget_hits="<<hits
+            <<" terrain_near_first_frames="<<nearFirstFrames
+            <<" fence_timeouts="<<horizon::profile.fenceTimeouts-initialTimeouts
+            <<" fence_failures="<<horizon::profile.fenceFailures-initialFailures
+            <<" fence_creation_failures="<<horizon::profile.fenceCreationFailures-initialCreationFailures<<"\n";
+        for(std::size_t p=0;p<phaseNames.size();++p){
+            std::array<double,frames> bucket{};
+            for(int i=0;i<frames;++i)bucket[i]=phases[i][p];
+            std::cout<<"phase "<<phaseNames[p]<<" mean_ms="<<mean(bucket)<<" p95_ms="<<percentile(bucket,.95)<<"\n";
+        }
+        if(gpu.enabled()){
+            std::array<PhaseRow,frames> timings{};
+            bool valid=true;
+            for(std::size_t i=0;i<timings.size();++i)valid=gpu.readFrame(i,timings[i])&&valid;
+            if(valid){
+                for(std::size_t p=0;p<CampaignGpuTimers::Passes;++p){
+                    std::array<double,frames> bucket{};
+                    for(std::size_t i=0;i<timings.size();++i)bucket[i]=timings[i][p];
+                    std::cout<<"gpu_stream "<<phaseNames[p]<<" mean_ms="<<mean(bucket)<<" p95_ms="<<percentile(bucket,.95)<<"\n";
+                }
+            }else std::cout<<"GPU_TIMERS invalid (clock reset or incomplete timestamps)\n";
+        }
+        if(captureDirectory)drawFrame(warmup+frames-1,true);
+        std::cout<<"phase gpu_fence_wait mean_ms="<<mean(fences)<<" p95_ms="<<percentile(fences,.95)<<"\n"
+                 <<"phase gpu_fence_fallback mean_ms="<<mean(fallback)<<" p95_ms="<<percentile(fallback,.95)<<"\n"<<std::flush;
+    }
+}
+
 void Game::benchmarkGoblins(){
     if(!modernWorld || !world.seed)throw std::runtime_error("Goblin benchmark requires seeded terrain");
     using Clock=std::chrono::steady_clock;
@@ -5473,17 +9654,25 @@ void Game::benchmarkGoblins(){
         const Vec focus=goblin().feet+Vec{0,.76*goblinScale(),0}-camera();
         yaw=std::atan2(focus.x,-focus.z)+std::sin(i*.021)*.055;
         pitch=std::atan2(focus.y,std::hypot(focus.x,focus.z));
+        endPhase(FramePhase::Simulation);
         draw(1280,720);
         renderer.settle(); // Wait for actual rendering; don't time submission alone.
+        endPhase(FramePhase::Drain);
         return std::chrono::duration<double,std::milli>(afterNpc-npcStart).count();
     };
     for(int i=0;i<60;++i)drawFrame(i);
     std::array<double,frames> times{},brains{};
+    std::array<PhaseRow,frames> phases{};
     int visibleFrames=0,peakSubmitted=0,budgetHits=0;
     for(int i=0;i<frames;++i){
         benchmarkGoblinSubmissions=0;
         const auto start=Clock::now();
-        brains[i]=drawFrame(i+60);
+        FrameBreakdown breakdown;
+        {
+            MeasureFrame sample(breakdown);
+            brains[i]=drawFrame(i+60);
+        }
+        phases[i]=breakdown.elapsed;
         times[i]=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
         visibleFrames+=benchmarkGoblinSubmissions>0;
         peakSubmitted=std::max(peakSubmitted,benchmarkGoblinSubmissions);
@@ -5499,6 +9688,15 @@ void Game::benchmarkGoblins(){
         <<" max_guards_submitted="<<peakSubmitted<<" resolution=1280x720 scale_3D="<<renderer.renderScale()
         <<"% avg_fps="<<frames*1000./total<<" p95_ms="<<percentile(times,.95)<<" p99_ms="<<percentile(times,.99)
         <<" npc_p95_ms="<<percentile(brains,.95)<<" frames_within_120fps_budget="<<budgetHits<<"/"<<frames<<"\n";
+    // Draw calls are asynchronous: these are CPU submission and wait bins,
+    // not GPU pass timings. Driver waits can happen inside any draw bin.
+    for(std::size_t phase=0;phase<phaseNames.size();++phase){
+        std::array<double,frames> bucket{};
+        for(int i=0;i<frames;++i)bucket[i]=phases[i][phase];
+        std::sort(bucket.begin(),bucket.end());
+        std::cout<<"frame_phase "<<phaseNames[phase]<<" median_ms="<<percentile(bucket,.5)
+            <<" p95_ms="<<percentile(bucket,.95)<<" p99_ms="<<percentile(bucket,.99)<<"\n";
+    }
 }
 
 void modelTests(const std::filesystem::path& data){
@@ -5976,7 +10174,7 @@ void Game::verifySession(const std::filesystem::path& data){
     for(int i=0;i<180;i++)update(1.0/60,{});
     check(devices.at(mineCell).energy==quarryProgress && bag[IronOre]==ironOreBefore,
         "pausing preserves progress and prevents mining");
-    key(Escape);
+    key(platform::Escape);
     check(wantsCapture(),"closing Quarry controls restores look");
     const auto beforeNorth=bag[Iron];
     recipe=14;craft();
@@ -6026,7 +10224,7 @@ void Game::verifySession(const std::filesystem::path& data){
           "North spends shared campaign credits for ammunition");
     progression=progressionBeforeShopTest;
     bag=stockBeforeCosmetics;
-    key(Escape);check(!northTerminal,"North terminal closes with Escape");
+    key(platform::Escape);check(!northTerminal,"North terminal closes with Escape");
     feet={0.5,29.001,15.15};
     aim(wellCell.v()+Vec{0.5,0.44,0.5});
     key(E);
@@ -6040,7 +10238,7 @@ void Game::verifySession(const std::filesystem::path& data){
     check(bag[Quartz]==quartzBefore,"resource generator waits until a full second");
     workWells(0.25);workWells(0.40);
     check(bag[Quartz]==quartzBefore+FullBlock,"resource generator produces exactly one resource per second");
-    key(Escape);
+    key(platform::Escape);
     saveFile=temporary;
     save();
     {
@@ -6078,7 +10276,7 @@ void Game::verifySession(const std::filesystem::path& data){
     }
     std::filesystem::remove(temporary);
     aim(mineCell.v()+Vec{0.5,0.25,0.5});
-    key(E);key(Enter);key(Escape);
+    key(E);key(Enter);key(platform::Escape);
     check(network.quarries.contains(mineCell),"resumed Quarry reconnects its electrical load");
     const auto field=generator.field;
     generator.field=0;
@@ -6146,7 +10344,7 @@ void Game::verifySession(const std::filesystem::path& data){
     for(int i=0;i<18;i++)updateExpedition(1.0/60);
     check(battery>0,"camp generator recharges wearable battery");
     const double charged=battery;
-    aiming=true;
+    aiming=true;sightBlend=1;
     family=0;level=0;innerFeet=micro::Arrival;innerZoom=innerGoal=0;
     updateExpedition(1.0/60);
     check(battery<charged,"powered quartz sight draws charge outside camp");
@@ -6498,6 +10696,7 @@ bool Game::descend(bool shortcut){
     innerZoom=innerGoal=0;
     vertical.reset();grounded=false;smoothInput={};previousJump=false;portalZoom=false;
     for(auto& bolt:bolts)bolt.age=1;
+    for(auto& chip:toolChips)chip.age=1;
     layer(family,level);
     message(std::string("Entered ")+micro::details(level).name);
     return true;
@@ -6512,6 +10711,7 @@ void Game::ascend(){
     level--;
     vertical.reset();grounded=false;smoothInput={};previousJump=false;portalZoom=false;
     for(auto& bolt:bolts)bolt.age=1;
+    for(auto& chip:toolChips)chip.age=1;
     if(level<0){
         feet=parentPoint;
         family=-1;
@@ -6819,56 +11019,108 @@ void Game::verifyWitnessRecoil(){
     std::cout<<"PASS: live Pulse hit moved the Witness head while its hands and feet stayed planted; shared mesh and recovery verified\n";
 }
 
+void Game::verifyHorrorGenerated(){
+    const auto check=[](bool condition,const char* text){if(!condition)throw std::runtime_error(text);};
+    check(modernWorld && world.seed.has_value(),"Generated horror test needs a seeded world");
+    readOnly();
+    const auto seed=*world.seed;
+    // Exercise normal, unmodified starter terrain before using the isolated
+    // collision test platform. No artificial floor or relocated guards.
+    const auto startingGuards=guards;const auto startingBag=bag;
+    const auto priorTerritoryOrder=territoryOrder;
+    const int priorTerritoryStage=territoryBuildStage,priorActiveVillage=activeGoblinVillage;
+    const bool priorTerritoryReady=territoryReady;
+    // Install the same seeded citadel used by the native patrol test, then
+    // enter at its real player scale. No test-authored floor or guard teleports.
+    constexpr double u=settlement::Fortress::cell;
+    settlement::Territories::installVillage(world,seed,0,territoryFocus);
+    territoryReady=true;territoryBuildStage=1;territoryOrder[0]=0;activeGoblinVillage=0;
+    witness.active=false;level=family=-1;zoom=goalZoom=FineDepth;precision=FineDepth;
+    armed=false;
+    feet=settlement::Fortress::point(18,1.01,17,seed);
+    world.stream(floorCell(feet),2);
+    const auto chest=guardChest();
+    std::array<Vec,3> initial{};
+    for(int role=0;role<guardCount();++role){
+        auto& guard=goblin(role);
+        check(guard.ready && !guard.alert && guard.health>0 &&
+              settlement::Territories::near(guard.feet,0,seed,35,territoryFocus),
+              "Seeded citadel did not spawn its own healthy, initially neutral guardian");
+        initial[role]=guard.feet;
+    }
+    for(int frame=0;frame<160;++frame)updateGoblin(.05);
+    for(int role=0;role<guardCount();++role){
+        const auto& guard=goblin(role);
+        const Vec post=chest+Vec{role==1?1.45:role==2?-1.45:0.,0,role==1?1.3:role==2?-1.3:0.}*u;
+        check(guard.alert && guard.health>0 && !guard.defending,
+              "Generated citadel guard did not prepare chest defense without aggression");
+        check(!world.overlaps(guard.feet,goblinScale(),1.44),"Generated guard remained buried in terrain");
+        check(dread::horizontal(guard.feet-post)<dread::horizontal(initial[role]-post)+.05*u,
+              "Generated guard moved away from its own chest-side post");
+    }
+    const double initialGap=dread::horizontal(initial[0]-chest),finalGap=dread::horizontal(goblin().feet-chest);
+    std::cout<<"Generated microscopic citadel: sentinel walked "<<initialGap/u<<" -> "<<finalGap/u
+             <<" local units from chest; all three guards stayed alive and non-aggressive.\n";
+    check(finalGap<2.1*u && finalGap<initialGap-.5*u,
+          "Sentinel did not actually reach its chest on generated terrain");
+    // Micro-scale residents are real, but the Witness does not initiate a
+    // hunt while the player is microscopic. Restore normal player scale for
+    // a separate encounter with the same unmodified generated guard. Candidate
+    // spawns must have real support and an unobstructed ray. No forced hunt.
+    zoom=goalZoom=0;precision=0;
+    if(const auto* roof=world.roof(floorCell(feet)))
+        feet.y=roof->height(feet.x-std::floor(feet.x),feet.z-std::floor(feet.z))+.01;
+    bool naturalHunt=false;
+    const double scale=body();
+    int supportedStarts=0,visibleStarts=0,huntStarts=0;
+    for(int attempt=0;attempt<48 && !naturalHunt;++attempt){
+        const auto readyGuards=guards;const auto readyBag=bag;
+        const Vec home=goblin().feet;
+        const double angle=attempt*2.3999632297;
+        const double radius=3.7+double(attempt%5)*.85;
+        Vec point=home+Vec{std::sin(angle)*radius,0,std::cos(angle)*radius}*scale;
+        const auto* roof=world.roof(floorCell(point));
+        if(!roof)continue;
+        point.y=roof->height(point.x-std::floor(point.x),point.z-std::floor(point.z))+1.3*scale;
+        if(world.overlaps(point,4.15*scale,2.25/4.15))continue;
+        const double drop=world.sweep(point,4.15*scale,1,-2.8*scale,2.25/4.15);
+        if(drop<=-2.799*scale)continue;
+        point.y+=drop+.001*scale;
+        ++supportedStarts;
+        const Vec eye=point+Vec{0,1.77*scale,0};
+        const Vec ray=home+Vec{0,1.25*goblinScale(),0}-eye;
+        if(witnessRay(eye,unit(ray),std::max(0.,length(ray)-.05*scale)))continue;
+        ++visibleStarts;
+        witness={};witness.active=true;witness.crouched=true;witness.family=family;witness.level=level;
+        witness.scale=scale;witness.feet=point;
+        witness.heading=std::atan2(home.x-point.x,home.z-point.z);updateWitnessRig(0);
+        bool beganHunt=false;
+        for(int frame=0;frame<500;++frame){
+            updateGoblin(.05);updateWitness(.05);
+            beganHunt|=witness.horror.mode==dread::Mode::Hunt;
+            if(witness.horror.mode==dread::Mode::Feed && witness.horror.prey.kind==dread::Kind::Goblin){
+                naturalHunt=true;break;
+            }
+        }
+        huntStarts+=beganHunt;
+        guards=readyGuards;bag=readyBag;
+    }
+    std::cout<<"Generated approaches: "<<supportedStarts<<" supported, "<<visibleStarts<<" visible, "<<huntStarts<<" hunts started.\n";
+    check(naturalHunt,"No successful guardian hunt in the unmodified generated citadel");
+    std::cout<<"Generated microscopic citadel: guardian hunt reached feeding without a forced hunt state.\n";
+    guards=startingGuards;bag=startingBag;witness={};learnedVoices.reset();rememberedVoice=-1;
+    territoryReady=priorTerritoryReady;territoryBuildStage=priorTerritoryStage;
+    territoryOrder=priorTerritoryOrder;activeGoblinVillage=priorActiveVillage;
+    zoom=goalZoom=0;precision=0;
+}
+
 void Game::verifyHorror(const std::filesystem::path& path){
     const auto check=[](bool condition,const char* text){if(!condition)throw std::runtime_error(text);};
     check(modernWorld && world.seed.has_value(),"Horror test needs a seeded world");
     // First exercise the actual forest population, not a hand-placed test
     // animal. The real terrain collision must support every resting deer.
     const auto seed=*world.seed;
-    // Exercise normal, unmodified starter terrain before using the isolated
-    // collision test platform. No artificial floor or relocated guards.
-    const auto startingGuards=guards;const auto startingBag=bag;
-    witness.active=false;level=family=-1;zoom=goalZoom=0;precision=0;
-    feet=guardChest()+Vec{-2.8,0,2.0};world.stream(floorCell(feet),2);
-    if(const auto* roof=world.roof(floorCell(feet)))feet.y=roof->height(feet.x-std::floor(feet.x),feet.z-std::floor(feet.z))+.01;
-    std::array<double,3> initialGap{};
-    for(int role=0;role<guardCount();role++)initialGap[role]=dread::horizontal(goblin(role).feet-guardChest());
-    for(int frame=0;frame<160;frame++)updateGoblin(.05);
-    for(int role=0;role<guardCount();role++){
-        const auto& g=goblin(role);
-        check(g.alert && g.health>0,"Generated surface guard did not react to the player");
-        check(!world.overlaps(g.feet,goblinScale(),1.44),"Generated guard remained buried in terrain");
-        check(dread::horizontal(g.feet-guardChest())<initialGap[role]+.05,"Generated guard failed to approach chest");
-    }
-    const double finalGap=dread::horizontal(goblin().feet-guardChest());
-    std::cout<<"Natural starter terrain: primary guard distance "<<initialGap[0]<<" -> "<<finalGap<<"; all three guardians reacted.\n";
-    check(finalGap<2.1 && finalGap<initialGap[0]-.5,"Primary guard did not actually reach its chest on generated terrain");
-    // Real terrain encounter: place the Witness on a supported, unobstructed
-    // approach (no test floor), then let normal hunting and guard AI run.
-    bool naturalHunt=false;
-    for(int attempt=0;attempt<16 && !naturalHunt;attempt++){
-        const auto readyGuards=guards;const auto readyBag=bag;
-        const Vec home=goblin().feet;
-        const double angle=attempt*2.3999632297;
-        Vec point=home+Vec{std::sin(angle)*4.1,0,std::cos(angle)*4.1};
-        const auto* roof=world.roof(floorCell(point));if(!roof)continue;
-        point.y=roof->height(point.x-std::floor(point.x),point.z-std::floor(point.z))+1.3;
-        if(world.overlaps(point,4.15,2.25/4.15))continue;
-        const double drop=world.sweep(point,4.15,1,-2.8,2.25/4.15);if(drop<=-2.799)continue;
-        point.y+=drop+.001;
-        const Vec ray=home+Vec{0,1.25,0}-(point+Vec{0,1.77,0});
-        if(witnessRay(point+Vec{0,1.77,0},unit(ray),length(ray)-.05))continue;
-        witness={};witness.active=true;witness.crouched=true;witness.family=family;witness.level=level;
-        witness.feet=point;witness.heading=std::atan2(home.x-point.x,home.z-point.z);updateWitnessRig(0);
-        for(int frame=0;frame<300;frame++){
-            updateGoblin(.05);updateWitness(.05);
-            if(witness.horror.mode==dread::Mode::Feed && witness.horror.prey.kind==dread::Kind::Goblin){naturalHunt=true;break;}
-        }
-        guards=readyGuards;bag=readyBag;
-    }
-    check(naturalHunt,"No successful guardian hunt on unmodified generated terrain");
-    std::cout<<"Natural starter terrain: guardian hunt reached feeding without a forced hunt state.\n";
-    guards=startingGuards;bag=startingBag;witness={};learnedVoices.reset();rememberedVoice=-1;
+    verifyHorrorGenerated();
     double trail=44;
     while(trail<100 && (!natural::trailLand(0,trail,seed) || !natural::trailLand(0,trail+5,seed)))trail+=2;
     const auto trailPoint=[&](double z){const double x=natural::trailX(0,z,seed);return Vec{x,natural::surfaceHeight(x,z,seed)+.01,z};};
@@ -6921,9 +11173,13 @@ void Game::verifyHorror(const std::filesystem::path& path){
     witness.rage=stressRage;witnessCaution=stressCaution;
     std::cout<<"Immortality: 1000000 gameplay impact events passed.\n";
 
-    impact.age=.10;std::array<Light,8> lights{};flashLight(lights);
+    // Age is absolute since firing. Sample relative to the actual shot's
+    // distance-based flight time, not a fixed frame that can miss the glow.
+    impact.age=impact.flight+pulsefx::ImpactGlow*.25;
+    std::array<Light,8> lights{};flashLight(lights);
     check(lights[0].strength>0,"No impact light during the flash");
-    impact.age=.21;lights={};flashLight(lights);check(lights[0].strength==0,"Impact light persisted");
+    impact.age=impact.flight+pulsefx::ImpactGlow+.001;
+    lights={};flashLight(lights);check(lights[0].strength==0,"Impact light persisted");
     const auto afterHit=bag;
     for(int x=-2;x<=2;x++)for(int y=86;y<=90;y++)world.apply({0,{x,y,3},Stone});
     fire();check(!bolts[(nextBolt+bolts.size()-1)%bolts.size()].absorbed && bag[PulseRounds]==afterHit[PulseRounds]-FullBlock,"Blocked shot awarded a refund");
@@ -6981,11 +11237,28 @@ void Game::verifyHorror(const std::filesystem::path& path){
     // Actual hit geometry is exercised through their timed attack state, not
     // through a synthetic inventory increment.
     const auto savedCrossbow=goblin(1),savedSword=goblin(2);
-    const auto center=witness.feet;
+    const auto fullSizeWitness=witness;
+    const auto fullSizePlayer=feet;
+    const auto previousOrder=territoryOrder;
+    const auto previousStage=territoryBuildStage;
+    const auto previousReady=territoryReady;
+    const auto previousVillage=activeGoblinVillage;
+    // The victim's completed feeding above supplies the real alarm.
+    // Exercise retaliation in the seeded citadel, where the modern surface
+    // defenders can actually reach a Witness and move within their bounds.
+    constexpr double localUnit=settlement::Fortress::cell;
+    territoryReady=true;territoryBuildStage=1;territoryOrder[0]=0;activeGoblinVillage=0;
+    zoom=goalZoom=FineDepth;precision=FineDepth;
+    feet=settlement::Fortress::point(18,1.01,17,seed);
+    world.stream(floorCell(feet),2);
+    const auto center=settlement::Fortress::point(19,1.01,18,seed);
+    witness.feet=center;witness.scale=body();witness.rig={};witness.hitRecoil={};
+    witness.rage=0.;witness.crouched=true;witness.falling=witness.climbing=false;
+    updateWitnessRig(0.);
     auto& crossbow=goblin(1);auto& sword=goblin(2);
-    crossbow={};crossbow.ready=true;crossbow.feet=center+Vec{2.7,0,.7};
-    sword={};sword.ready=true;sword.feet=center+Vec{-1.5,0,.8};
-    crossbow.yaw=std::atan2(-2.7,-.7);sword.yaw=std::atan2(1.5,-.8);
+    crossbow={};crossbow.ready=true;crossbow.feet=center+Vec{4.1,0,.7}*localUnit;
+    sword={};sword.ready=true;sword.feet=center+Vec{-1.5,0,.8}*localUnit;
+    crossbow.yaw=std::atan2(-4.1,-.7);sword.yaw=std::atan2(1.5,-.8);
     const auto beforeGuardHits=bag;
     for(int frame=0;frame<100;frame++){updateGoblin(.05);updateWitnessRig(.05);}
     check(crossbow.defending && sword.defending,"Surviving guardians did not retaliate together");
@@ -6994,6 +11267,10 @@ void Game::verifyHorror(const std::filesystem::path& path){
     check(health==hp,"Guardian strikes harmed the player");
     std::cout<<"Coordinated retaliation: "<<(bag[PulseRounds]-beforeGuardHits[PulseRounds])/FullBlock<<" rounds, no materials; rage="<<witness.rage<<".\n";
     bag=beforeGuardHits;crossbow=savedCrossbow;sword=savedSword;preyGuard=originalGuard;
+    territoryOrder=previousOrder;territoryBuildStage=previousStage;
+    territoryReady=previousReady;activeGoblinVillage=previousVillage;
+    feet=fullSizePlayer;zoom=goalZoom=0;precision=0;
+    witness=fullSizeWitness;updateWitnessRig(0.);
     // Observe a nearby changed location, then inspect it once the player
     // has left. It does not consume any player-built matter.
     witness.horror.cooldown=0;witness.horror.scan=0;

@@ -4,10 +4,26 @@
 #include "world.hpp"
 #include "natural-world.hpp"
 #include "goblin-perception.hpp"
+#include "goblin-social.hpp"
 
 class Geometry;
 
 namespace settlement {
+inline constexpr double GuardScale=1.45;
+inline double chestHit(Vec origin,Vec ray,Vec center,double scale,double reach){
+    return rayBox(origin,ray,center-Vec{.42,0,.30}*scale,
+        center+Vec{.42,.62,.30}*scale,reach);
+}
+template<class Center>
+int aimedChest(Vec origin,Vec ray,double scale,double reach,int count,const Center& center){
+    int chosen=-1;
+    for(int i=0;i<count;++i){
+        const double hit=chestHit(origin,ray,center(i),scale,reach);
+        if(hit<reach){chosen=i;reach=hit;}
+    }
+    return chosen;
+}
+
 // Full decorative micro-fortress meshes belong to the finest world tier.
 // At the next larger tier, the coarse world is a different LOD: showing
 // tiny battlements and banners there creates ghost-like fragments.
@@ -304,11 +320,23 @@ struct Fortress {
         for(int y=1;y<=3;++y)if(material(x,y,z)!=Air)return false;
         return true;
     }
+    static bool walkablePatrolPoint(double x,double z){
+        // Same horizontal footprint as World::playerBox at the guard's scale.
+        constexpr double radius=GuardScale*.24;
+        for(int cx=int(std::floor(x-radius));cx<=int(std::floor(x+radius));++cx)
+            for(int cz=int(std::floor(z-radius));cz<=int(std::floor(z+radius));++cz)
+                if(!walkableCityCell(cx,cz))return false;
+        return true;
+    }
     static Vec patrolTarget(Vec requested,Vec anchor){
         const Vec q=(requested-anchor)/cell;
         const int x=int(std::floor(q.x)),z=int(std::floor(q.z));
         if(x<2 || x>=width-2 || z<2 || z>=depth-2 ||
-           walkableCityCell(x,z))return requested;
+           walkablePatrolPoint(q.x,q.z))return requested;
+        // Two authored goals lie on boundaries: their open own cell was not
+        // enough when the guard's body also touched the neighboring wall.
+        if(walkableCityCell(x,z))
+            return {anchor.x+(x+.5)*cell,requested.y,anchor.z+(z+.5)*cell};
         // Deterministic, bounded correction keeps old patrol routes playable
         // as city blocks are added. This executes only when choosing a NEW
         // patrol goal, never on every rendered frame.
@@ -574,7 +602,9 @@ struct Territories {
             const Vec q=places[std::clamp(role,0,2)];
             return point(village,q.x,q.y,q.z,seed,focus);
         }
-        constexpr std::array<Vec,3> places{{{11,1.03,11},{9,1.03,16},{17,1.03,8}}};
+        // The forager's former boundary point at x=9 overlapped the rear
+        // wall of the western tower despite its center cell being open.
+        constexpr std::array<Vec,3> places{{{11,1.03,11},{9.5,1.03,16.5},{17,1.03,8}}};
         const Vec q=places[std::clamp(role,0,2)];
         return point(village,q.x,q.y,q.z,seed,focus);
     }
@@ -708,6 +738,39 @@ struct Territories {
             return y==7?Clay:Timber;
         return Air;
     }
+    static bool walkableOutpostCell(int districtId,int x,int z){
+        if(x<0||x>=outpostWidth||z<0||z>=outpostDepth||villageMaterial(districtId,x,0,z)==Air)return false;
+        for(int y=1;y<=3;++y)if(villageMaterial(districtId,x,y,z)!=Air)return false;
+        return true;
+    }
+    static bool walkableOutpostPatrolPoint(int districtId,double x,double z){
+        constexpr double radius=GuardScale*.24;
+        for(int cx=int(std::floor(x-radius));cx<=int(std::floor(x+radius));++cx)
+            for(int cz=int(std::floor(z-radius));cz<=int(std::floor(z+radius));++cz)
+                if(!walkableOutpostCell(districtId,cx,cz))return false;
+        return true;
+    }
+    static Vec patrolTarget(Vec requested,int village,std::uint64_t seed,Vec focus=NoFocus){
+        const auto anchor=origin(village,seed,focus);
+        const int districtId=district(village);
+        if(districtId==0)return Fortress::patrolTarget(requested,anchor);
+        const auto q=(requested-anchor)/Fortress::cell;
+        const int x=int(std::floor(q.x)),z=int(std::floor(q.z));
+        if(x<0||x>=outpostWidth||z<0||z>=outpostDepth||
+           walkableOutpostPatrolPoint(districtId,q.x,q.z))return requested;
+        double best=1e30;
+        Vec safe=requested;
+        // Only on a new authored post, in a bounded neighborhood. Exterior
+        // gate and faction-road waypoints keep their own existing logic.
+        for(int dz=-5;dz<=5;++dz)for(int dx=-5;dx<=5;++dx){
+            const double px=x+dx+.5,pz=z+dz+.5;
+            const double distance=(px-q.x)*(px-q.x)+(pz-q.z)*(pz-q.z);
+            if(distance>=best||!walkableOutpostCell(districtId,x+dx,z+dz))continue;
+            best=distance;
+            safe={anchor.x+px*Fortress::cell,requested.y,anchor.z+pz*Fortress::cell};
+        }
+        return safe;
+    }
     static Vec passage(Vec from,Vec target,int village,std::uint64_t seed,Vec focus=NoFocus){
         const Vec anchor=origin(village,seed,focus);
         if(district(village)==0){
@@ -747,7 +810,6 @@ struct Territories {
                                  std::size_t& cursor,std::size_t maxCells);
 };
 
-inline constexpr double GuardScale=1.45;
 inline constexpr int GuardClasses=3;
 inline constexpr double DefenseRange=3.0;
 inline constexpr double attackReach(int role){return role==1?9.0:role==2?2.35:3.0;}
@@ -779,7 +841,8 @@ struct Guard {
     int faction=-1,homeland=-1;
     bool ready{},alert{},looted{},fallenToWitness{},defending{};
     double headTurn{},attackAge=-1,attackWait{},fallSpeed{};
-    double visualTurn{}; // filtered turn inertia for articulated torso/neck
+    double visualTurn{},defenseBrace{}; // runtime-only pose weights
+    double defenseQuiet{}; // transient grace after the local Witness leaves
     GuardImpact impact;
     double suspicion{};Vec lastIntruder{}; // watch first, attack only after aggression
     goblinperception::VisitorNotice visitor; // transient, never serialized
@@ -790,6 +853,7 @@ struct Guard {
     // Runtime-only invitation window: never resumes an unfinished trade on load.
     double socialUntil{};
     bool socialPending{};
+    goblin_social::Gesture socialGesture;
     // Runtime-only shoe contacts, never part of world saves. Each foot is
     // locked while it supports weight and released for its next stride.
     std::array<Vec,2> footAnchor{};

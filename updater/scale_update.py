@@ -7,6 +7,7 @@ The stable launcher starts the newest completely validated, versioned install.
 from __future__ import annotations
 
 import argparse
+from contextlib import suppress
 import hashlib
 import hmac
 import errno
@@ -73,6 +74,14 @@ def state(root: Path) -> Path:
     return root / ".scale-updates"
 
 
+def _read_version_marker(path: Path) -> str:
+    with path.open("rb") as marker:
+        raw = marker.read(65)
+    if len(raw) > 64:
+        raise UpdateError(f"{path.name} version marker is too long")
+    return raw.decode("ascii").strip()
+
+
 def installed(root: Path, platform: str) -> tuple[Path, tuple[int, int, int]]:
     """Return the newest trusted local executable, never a downgrade."""
     root_version = (0, 7, 0)  # Only the legacy bootstrap has no manifest.
@@ -80,14 +89,14 @@ def installed(root: Path, platform: str) -> tuple[Path, tuple[int, int, int]]:
         metadata = root / "scale-update.json"
         if metadata.is_file() and not metadata.is_symlink():
             v = json.loads(metadata.read_text(encoding="utf-8"))
-            if v.get("schema") == 1:
+            if isinstance(v, dict) and v.get("schema") == 1 and isinstance(v.get("version"), str):
                 root_version = version(v["version"])
     except (OSError, ValueError, KeyError, UnicodeError, UpdateError):
         pass
     pointer = state(root) / "current.txt"
     if pointer.is_file() and not pointer.is_symlink():
         try:
-            tag = pointer.read_text(encoding="ascii").strip()
+            tag = _read_version_marker(pointer)
             v = version(tag)
             if tag == version_name(v) and v > root_version:
                 candidate = state(root) / "versions" / tag
@@ -105,7 +114,8 @@ def release_channel(root: Path, active: Path) -> str:
         try:
             if manifest.is_file() and not manifest.is_symlink():
                 data = json.loads(manifest.read_text(encoding="utf-8"))
-                if data.get("schema") == 1 and data.get("channel") in ("stable", "preview"):
+                if (isinstance(data, dict) and data.get("schema") == 1
+                        and data.get("channel") in ("stable", "preview")):
                     return data["channel"]
         except (OSError, ValueError, UnicodeError):
             pass
@@ -141,14 +151,15 @@ def get_release_catalog() -> list:
     return get_release(preview=True)
 
 
-def choose_asset(release: dict, platform: str, allow_prerelease=False) -> tuple[tuple[int, int, int], dict] | None:
+def choose_asset(release: dict, platform: str, allow_prerelease=False, *, full_only=False) -> tuple[tuple[int, int, int], dict] | None:
     if release.get("draft") or release.get("prerelease"):
         if release.get("draft") or not allow_prerelease:
             return None
     latest = version(release["tag_name"])
     # Prefer small update bundles, but permit complete ZIP releases too.
-    legacy_names = (platform_asset(latest, platform, "-update"), platform_asset(latest, platform))
-    expected = tuple(name.removeprefix("!") for name in legacy_names) + legacy_names
+    legacy_names = (platform_asset(latest, platform),) if full_only else (
+        platform_asset(latest, platform, "-update"), platform_asset(latest, platform))
+    expected = tuple(alias for name in legacy_names for alias in (name.removeprefix("!"), name))
     for name in expected:
         for item in release["assets"]:
             if item.get("name") == name and item.get("state", "uploaded") == "uploaded":
@@ -207,6 +218,21 @@ def _asset_channel(catalog, tag: str, asset: dict) -> str:
     if len(channels) != 1:
         raise UpdateError("Missing or ambiguous official release channel")
     return channels.pop()
+
+
+def _full_asset_for(catalog, tag: str, asset: dict, platform: str, preview: bool):
+    """Find a verified full sibling on the same release record, never another channel."""
+    records = catalog if isinstance(catalog, list) else [catalog]
+    rows = [r for r in records if isinstance(r, dict) and r.get("tag_name") == tag
+            and r.get("draft") is False and type(r.get("prerelease")) is bool
+            and asset in r.get("assets", [])]
+    if len(rows) != 1:
+        return None
+    try:
+        selected = choose_asset(rows[0], platform, allow_prerelease=preview, full_only=True)
+    except (TypeError, ValueError, UpdateError):
+        return None
+    return selected[1] if selected else None
 
 
 def _asset_receipt(tag: str, asset: dict, platform: str, channel: str) -> dict:
@@ -514,24 +540,32 @@ def extract(package: Path, destination: Path) -> dict:
     return {"schema": 1, "world": "bundled"}
 
 
+def reusable_world_rows(existing: Path) -> tuple[Path, ...]:
+    """Check for the installed immutable terrain set without opening saves or reading gigs."""
+    source = existing / "world"
+    if not stat.S_ISDIR(source.lstat().st_mode):
+        raise UpdateError("No reusable world folder found")
+    rows = tuple(source / f"row-{i}.bin" for i in range(-64, 64))
+    for row in rows:
+        info = row.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size != 8_388_608:
+            raise UpdateError("Existing world data cannot be reused")
+    return rows
+
+
 def inherit_world(existing: Path, new: Path) -> None:
     """Existing world rows are immutable. Link each into the staged version.
 
     Update ZIPs must explicitly opt in to sharing this world-data format.
     """
-    source, target = existing / "world", new / "world"
+    target = new / "world"
     if target.exists():
         raise UpdateError("Inherit-world bundles must not contain world files")
-    if not source.is_dir() or source.is_symlink():
-        raise UpdateError("No reusable world folder found")
+    rows = reusable_world_rows(existing)
     target.mkdir()
-    # Copy/hardlink only expected immutable terrain rows. Do not import saves.
-    for row in range(-64, 64):
-        filename = f"row-{row}.bin"
-        old = source / filename
-        if not old.is_file() or old.is_symlink() or old.stat().st_size != 8_388_608:
-            raise UpdateError("Existing world data cannot be reused")
-        new_file = target / filename
+    # Link or copy only expected immutable terrain rows. Do not import saves.
+    for old in rows:
+        new_file = target / old.name
         try:
             os.link(old, new_file)
         except OSError:
@@ -673,10 +707,6 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
            get_catalog=get_release_catalog) -> str:
     """Try one update. Return a status string; never block the existing game on failure."""
     root = root.resolve()
-    base, current = installed(root, platform)
-    preview = release_channel(root, base) == "preview"
-    if not executable(base, platform).exists():
-        raise UpdateError("Could not find existing game in " + str(base))
     folder = state(root)
     folder.mkdir(exist_ok=True)
     if os.getenv("SteamAppId") or os.getenv("SteamGameId"):
@@ -688,6 +718,12 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return "already-checking"
+        # A launch can switch the installation as this check acquires its
+        # lock. Choose the version and channel from the now-stable pointer.
+        base, current = installed(root, platform)
+        preview = release_channel(root, base) == "preview"
+        if not executable(base, platform).exists():
+            raise UpdateError("Could not find existing game in " + str(base))
         clean_abandoned(folder)
         now = time.time()
         last = folder / "last-check.txt"
@@ -755,12 +791,28 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
             if channel == "preview" and not preview:
                 raise UpdateError("Stable channel refused a prerelease")
             blocked = folder / "blocked.txt"
-            if blocked.is_file() and not blocked.is_symlink() and blocked.read_text(encoding="ascii").strip() == tag:
+            if blocked.is_file() and not blocked.is_symlink() and _read_version_marker(blocked) == tag:
                 update_status(root, "blocked-release")
                 return "blocked-release"
             versions = folder / "versions"
             versions.mkdir(exist_ok=True)
             new = versions / tag
+            use_full_fallback = False
+            if asset["name"].endswith("-update.zip"):
+                full = _full_asset_for(release, tag, asset, platform, preview)
+                if full is not None:
+                    # An exact previously verified full package stays eligible,
+                    # even if the player restores the old terrain before restart.
+                    saved = _read_asset_receipt(new) if new.is_dir() and not new.is_symlink() else None
+                    use_full_fallback = saved == _asset_receipt(tag, full, platform, channel)
+                    if not use_full_fallback and saved != _asset_receipt(tag, asset, platform, channel):
+                        try:
+                            reusable_world_rows(base)
+                        except (OSError, UpdateError):
+                            use_full_fallback = True
+                    if use_full_fallback:
+                        asset = full
+                        log(root, f"Using the full {tag} package for this installation")
             legacy_cache = False
             if new.is_symlink():
                 raise UpdateError("Unsafe cached update directory")
@@ -772,7 +824,7 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
                 staged = folder / ("stage-" + uuid.uuid4().hex)
                 staged.mkdir()
                 # Stable per-version partial survives restarts and can resume.
-                archive = folder / ("download-" + tag + ".part")
+                archive = folder / ("download-" + tag + (".full.part" if use_full_fallback else ".part"))
                 fetched = False
                 try:
                     print(f"!Scale: downloading {tag} from GitHub Releases...", file=sys.stderr)
@@ -783,6 +835,8 @@ def update(root: Path, platform: str, *, get=get_release, fetch=download,
                     manifest = extract(archive, staged)
                     if manifest.get("version") != tag:
                         raise UpdateError("Update archive version does not match the release")
+                    if use_full_fallback and manifest["world"] != "bundled":
+                        raise UpdateError("Full fallback must include terrain")
                     if manifest["world"] == "inherit":
                         if manifest.get("world_format") != "terrain-rows-v1":
                             raise UpdateError("Unknown inherited world format")
@@ -876,15 +930,36 @@ def activate_pending(root: Path, platform: str, *, validator=basic_validate) -> 
         # Direct CLI activation must check that no active game owns the lock.
         if os.getenv("SCALE_UPDATER_LAUNCH_GUARD") != "1" and game_session_active(root):
             return "game-running"
-        tag = pending.read_text(encoding="ascii").strip()
+        if not pending.is_file() or pending.is_symlink():
+            return "no-pending"
+        checked_tag = None
+        pointer = folder / "current.txt"
+        receipt = folder / "startup-check.txt"
         try:
+            tag = _read_version_marker(pending)
             target = version(tag)
             if version_name(target) != tag:
                 raise UpdateError("Noncanonical pending version")
             active, current = installed(root, platform)
             if target <= current:
-                pending.unlink(missing_ok=True)
+                with suppress(OSError):
+                    pending.unlink(missing_ok=True)
                 return "already-current"
+            # Activation is offline and cannot rely on the download check:
+            # an interrupted cleanup can leave this marker after a rollback.
+            blocked = folder / "blocked.txt"
+            if not blocked.is_symlink() and blocked.is_file():
+                try:
+                    is_blocked = _read_version_marker(blocked) == tag
+                except (OSError, UnicodeError, UpdateError):
+                    update_status(root, "invalid-recovery-state")
+                    return "invalid-recovery-state"
+                if is_blocked:
+                    with suppress(OSError):
+                        pending.unlink(missing_ok=True)
+                    update_status(root, "blocked-release")
+                    return "blocked-release"
+            checked_tag = tag
             candidate = folder / "versions" / tag
             manifest_path = candidate / "scale-update.json"
             if not candidate.is_dir() or candidate.is_symlink() or not manifest_path.is_file() or manifest_path.is_symlink():
@@ -912,25 +987,38 @@ def activate_pending(root: Path, platform: str, *, validator=basic_validate) -> 
             _atomic_state_text(folder / "previous.txt", previous + "\n")
             # Write recovery state BEFORE changing the active pointer. A power
             # failure cannot leave a newly selected version without a receipt.
-            _atomic_state_text(folder / "startup-check.txt", tag + "\n")
-            _atomic_state_text(folder / "current.txt", tag + "\n")
-            pending.unlink(missing_ok=True)
-            update_status(root, f"activated {tag}")
-            log(root, f"Activated {tag} at natural launch")
-            return f"activated {tag}"
-        except Exception as e:
-            log(root, "Activation failed; using last working game: " + str(e))
-            # Keep good/old game active. A later stable release can still update.
+            _atomic_state_text(receipt, tag + "\n")
             try:
-                blocked = folder / "blocked.txt"
-                bad_tag = pending.read_text(encoding="ascii").strip()
-                if VERSION_PATTERN.fullmatch(bad_tag):
-                    blocked.write_text(bad_tag + "\n", encoding="ascii")
-                pending.unlink(missing_ok=True)
+                _atomic_state_text(pointer, tag + "\n")
             except OSError:
-                pass
+                # A directory flush can fail after rename. Recognize the
+                # completed switch only if both exact markers are visible.
+                if (pointer.is_symlink() or not pointer.is_file() or
+                        pointer.read_bytes() != (tag + "\n").encode("ascii") or
+                        receipt.read_bytes() != (tag + "\n").encode("ascii")):
+                    raise
+                with suppress(OSError):
+                    log(root, f"Activated {tag}; filesystem did not confirm pointer durability")
+        except Exception as e:
+            with suppress(OSError):
+                log(root, "Activation failed; using last working game: " + str(e))
+            # Malformed markers cannot quarantine a version. Clean the
+            # marker independently even if saving quarantine state fails.
+            if checked_tag is not None:
+                with suppress(OSError):
+                    (folder / "blocked.txt").write_text(checked_tag + "\n", encoding="ascii")
+            with suppress(OSError):
+                pending.unlink(missing_ok=True)
             update_status(root, "activation-failed")
             return "activation-failed"
+        # current.txt is the commit point. A cleanup or log failure cannot
+        # unselect a valid executable or quarantine the now-active version.
+        with suppress(OSError):
+            pending.unlink(missing_ok=True)
+        update_status(root, f"activated {tag}")
+        with suppress(OSError):
+            log(root, f"Activated {tag} at natural launch")
+        return f"activated {tag}"
     finally:
         lock_file.close()
 
@@ -958,12 +1046,15 @@ def rollback_failed_launch(root: Path, platform: str, failed_tag: str) -> str:
         previous_file = folder / "previous.txt"
         if not pointer.is_file() or not previous_file.is_file() or pointer.is_symlink() or previous_file.is_symlink():
             return "no-rollback-target"
-        if pointer.read_text(encoding="ascii").strip() != failed_tag:
-            return "version-changed"
         receipt = folder / "startup-check.txt"
-        if not receipt.is_file() or receipt.is_symlink() or receipt.read_text(encoding="ascii").strip() != failed_tag:
-            return "startup-already-confirmed"
-        old_tag = previous_file.read_text(encoding="ascii").strip()
+        try:
+            if _read_version_marker(pointer) != failed_tag:
+                return "version-changed"
+            if not receipt.is_file() or receipt.is_symlink() or _read_version_marker(receipt) != failed_tag:
+                return "startup-already-confirmed"
+            old_tag = _read_version_marker(previous_file)
+        except (OSError, UnicodeError, UpdateError):
+            return "invalid-recovery-state"
         if old_tag == "root":
             previous_game = root
         else:
@@ -978,11 +1069,27 @@ def rollback_failed_launch(root: Path, platform: str, failed_tag: str) -> str:
         if old_tag == "root":
             pointer.unlink()
         else:
-            _atomic_state_text(pointer, old_tag + "\n")
-        receipt.unlink(missing_ok=True)
-        (folder / "blocked.txt").write_text(failed_tag + "\n", encoding="ascii")
+            try:
+                _atomic_state_text(pointer, old_tag + "\n")
+            except OSError:
+                # Rename may have committed before directory sync failed.
+                # A pre-rename failure must not disarm the startup receipt.
+                try:
+                    committed = not pointer.is_symlink() and _read_version_marker(pointer) == old_tag
+                except (OSError, UnicodeError, UpdateError):
+                    committed = False
+                if not committed:
+                    return "rollback-write-failed"
+        # These are independent post-commit steps: one failed filesystem
+        # operation should not stop another or change the rollback result.
+        blocked = folder / "blocked.txt"
+        with suppress(OSError):
+            _atomic_state_text(blocked, failed_tag + "\n")
+        with suppress(OSError):
+            receipt.unlink(missing_ok=True)
         update_status(root, f"rolled-back {failed_tag}")
-        log(root, f"Quick startup failure; reverted {failed_tag} to {old_tag}")
+        with suppress(OSError):
+            log(root, f"Quick startup failure; reverted {failed_tag} to {old_tag}")
         return f"rolled-back {failed_tag}"
 
 def confirm_healthy_launch(root: Path, platform: str, launched_tag: str) -> str:
@@ -1009,11 +1116,15 @@ def confirm_healthy_launch(root: Path, platform: str, launched_tag: str) -> str:
         pointer = folder / "current.txt"
         if not receipt.is_file() or receipt.is_symlink() or not pointer.is_file() or pointer.is_symlink():
             return "no-pending-startup-check"
-        if receipt.read_text(encoding="ascii").strip() != launched_tag or pointer.read_text(encoding="ascii").strip() != launched_tag:
-            return "version-changed"
+        try:
+            if _read_version_marker(receipt) != launched_tag or _read_version_marker(pointer) != launched_tag:
+                return "version-changed"
+        except (OSError, UnicodeError, UpdateError):
+            return "invalid-recovery-state"
         receipt.unlink()
         update_status(root, f"installed {launched_tag}")
-        log(root, f"Confirmed startup of {launched_tag}; rollback disarmed")
+        with suppress(OSError):
+            log(root, f"Confirmed startup of {launched_tag}; rollback disarmed")
         return f"confirmed {launched_tag}"
 
 

@@ -34,8 +34,13 @@
 namespace fs=std::filesystem;
 namespace {
 constexpr int MaxSlots=999;
-constexpr std::size_t MaxName=24,VisibleRows=5;
-enum PickerKey { Home=74,End=77 };
+constexpr std::size_t MaxName=24,MaxSeedInput=32,VisibleRows=5;
+enum PickerKey { Home=74,ForwardDelete=76,End=77 };
+struct SeedInputIssue:std::runtime_error{using std::runtime_error::runtime_error;};
+struct NameInputIssue:std::runtime_error{using std::runtime_error::runtime_error;};
+bool printableAscii(std::string_view text){
+    return std::all_of(text.begin(),text.end(),[](unsigned char c){return c>=32&&c<=126;});
+}
 
 std::string cleanName(std::string_view input){
     std::string result;
@@ -64,6 +69,21 @@ std::string readName(const fs::path& path,int index){
     auto name=trimName(cleanName(line.data()));
     return name.empty()?"World "+std::to_string(index):name;
 }
+std::optional<WorldFileStamp> fileStamp(const fs::path& file){
+    std::error_code problem;
+    if(!fs::is_regular_file(fs::symlink_status(file,problem)))return {};
+    const auto size=fs::file_size(file,problem);
+    if(problem)return {};
+    const auto time=fs::last_write_time(file,problem);
+    if(problem)return {};
+    return WorldFileStamp{size,time};
+}
+std::unique_ptr<SaveLock> lockLibrary(const fs::path& original){
+    try{return std::make_unique<SaveLock>(original.parent_path()/".world-catalog");}
+    catch(const std::runtime_error&){
+        throw std::runtime_error("Could not reserve the world list. Close other pickers or check storage.");
+    }
+}
 std::string playedDate(const fs::path& save){
     std::error_code problem;
     const auto when=fs::last_write_time(save,problem);
@@ -82,6 +102,70 @@ std::string playedDate(const fs::path& save){
     std::array<char,32> text{};
     if(!std::strftime(text.data(),text.size(),"%b %d, %Y",&local))return {};
     return text.data();
+}
+bool explicitSeedValid(const fs::path& path){
+    std::error_code issue;
+    const auto status=fs::symlink_status(path,issue);
+    if(issue==std::errc::no_such_file_or_directory||status.type()==fs::file_type::not_found)
+        return true; // Older name-only registrations used the default.
+    if(issue||!fs::is_regular_file(status))return false;
+    std::ifstream in(path,std::ios::binary);
+    std::array<char,64> bytes{};
+    in.read(bytes.data(),bytes.size());
+    if(in.bad()||!in.eof())return false;
+    std::string_view token(bytes.data(),std::size_t(in.gcount()));
+    constexpr std::string_view whitespace=" \t\r\n";
+    const auto begin=token.find_first_not_of(whitespace);
+    if(begin==std::string_view::npos)return false;
+    token=token.substr(begin,token.find_last_not_of(whitespace)-begin+1);
+    std::uint64_t seed{};
+    const auto end=token.data()+token.size();
+    const auto parsed=std::from_chars(token.data(),end,seed);
+    return parsed.ec==std::errc{}&&parsed.ptr==end;
+}
+WorldEntry inspectEntry(const fs::path& save,const fs::path& meta,std::string name,bool saved){
+    const auto seed=save.parent_path()/"seed.txt";
+    auto pending=save;pending+=".tmp";
+    auto backup=save;backup+=".pre-0.6.0";
+    WorldEntry entry{save,std::move(name),saved,saved?playedDate(save):std::string{},
+                     fileStamp(save),meta.empty()?std::nullopt:fileStamp(meta),
+                     fileStamp(seed),fileStamp(pending),fileStamp(backup),
+                     meta.empty()?std::nullopt:fileStamp(save.parent_path()/"name.part")};
+    if(!entry.saved||entry.emptySave()){
+        // Never turn the sole copy of retained progress into a new campaign.
+        if(entry.pendingStamp&&entry.pendingStamp->size!=0)entry.launchIssue=WorldLaunchIssue::Pending;
+        else if(entry.backupStamp&&entry.backupStamp->size!=0)entry.launchIssue=WorldLaunchIssue::Backup;
+        else if(entry.emptySave())entry.launchIssue=WorldLaunchIssue::Empty;
+        // Published name.txt is the commit point for a new numbered world.
+        // An interrupted registration must be visible, not waste a slot or
+        // silently start a campaign with uncommitted metadata.
+        else if(!meta.empty()&&!entry.nameStamp&&(entry.registrationStamp||entry.seedStamp))
+            entry.launchIssue=WorldLaunchIssue::Registration;
+        else if(!explicitSeedValid(seed))entry.launchIssue=WorldLaunchIssue::Seed;
+    }
+    return entry;
+}
+std::string_view launchNotice(WorldLaunchIssue issue){
+    switch(issue){
+        case WorldLaunchIssue::Empty:return "This save is empty. The file has been left intact.";
+        case WorldLaunchIssue::Pending:return "An unfinished save is retained. No new campaign was started.";
+        case WorldLaunchIssue::Backup:return "The main save is missing or empty. Its backup was left intact.";
+        case WorldLaunchIssue::Seed:return "The saved seed is unreadable or invalid. No world was started.";
+        case WorldLaunchIssue::Registration:return "World creation was interrupted. Its files were kept. Clear the slot only if you no longer need it.";
+        case WorldLaunchIssue::None:return {};
+    }
+    return {};
+}
+std::string_view launchBadge(WorldLaunchIssue issue){
+    switch(issue){
+        case WorldLaunchIssue::Empty:return "EMPTY SAVE FILE";
+        case WorldLaunchIssue::Pending:return "UNFINISHED SAVE RETAINED";
+        case WorldLaunchIssue::Backup:return "OLDER BACKUP RETAINED";
+        case WorldLaunchIssue::Seed:return "UNREADABLE SEED";
+        case WorldLaunchIssue::Registration:return "INTERRUPTED CREATION";
+        case WorldLaunchIssue::None:return {};
+    }
+    return {};
 }
 struct Layout {
     float s,x,y,w,h,buttonY,rowY,rowH,baseX,baseY;
@@ -102,7 +186,7 @@ struct Area {
 };
 
 std::size_t firstRow(std::size_t cursor,std::size_t total){
-    return cursor<VisibleRows?0:std::min(cursor-VisibleRows+1,total-VisibleRows);
+    return cursor<VisibleRows || total<=VisibleRows?0:std::min(cursor-VisibleRows+1,total-VisibleRows);
 }
 constexpr Color gold{0.91f,0.75f,0.50f},pale{0.93f,0.92f,0.83f},
     subtle{0.47f,0.48f,0.48f},rule{0.22f,0.27f,0.29f},
@@ -254,7 +338,11 @@ std::vector<WorldEntry> WorldLibrary::list() const {
     std::vector<WorldEntry> result;
     if(original.empty())return result;
     std::error_code problem;
-    if(fs::is_regular_file(fs::symlink_status(original,problem)))result.push_back({original,"Original World",true,playedDate(original)});
+    const bool originalSaved=fs::is_regular_file(fs::symlink_status(original,problem));
+    auto originalEntry=inspectEntry(original,{},"Original World",originalSaved);
+    if(originalSaved||originalEntry.launchIssue==WorldLaunchIssue::Pending||
+       originalEntry.launchIssue==WorldLaunchIssue::Backup)
+        result.push_back(std::move(originalEntry));
     const auto folder=original.parent_path()/"worlds";
     std::vector<std::pair<int,WorldEntry>> found;
     problem.clear();
@@ -268,8 +356,13 @@ std::vector<WorldEntry> WorldLibrary::list() const {
         const auto save=item.path()/"world.save";
         const auto meta=item.path()/"name.txt";
         const bool saved=fs::is_regular_file(fs::symlink_status(save,access));
-        if(!saved && !fs::is_regular_file(fs::symlink_status(meta,access)))continue;
-        found.push_back({index,{save,readName(meta,index),saved,saved?playedDate(save):std::string{}}});
+        const bool named=fs::is_regular_file(fs::symlink_status(meta,access));
+        auto entry=inspectEntry(save,meta,named?readName(meta,index):"World "+std::to_string(index),saved);
+        if(!saved&&!named&&entry.launchIssue!=WorldLaunchIssue::Pending&&
+           entry.launchIssue!=WorldLaunchIssue::Backup&&entry.launchIssue!=WorldLaunchIssue::Registration)continue;
+        if(entry.launchIssue==WorldLaunchIssue::Registration&&entry.registrationStamp)
+            entry.name=readName(item.path()/"name.part",index);
+        found.push_back({index,std::move(entry)});
     }
     std::sort(found.begin(),found.end(),[](const auto& a,const auto& b){return a.first<b.first;});
     for(auto& row:found)result.push_back(std::move(row.second));
@@ -285,17 +378,22 @@ WorldEntry WorldLibrary::create(std::string_view proposed,std::string_view seedT
     }else{
         const auto parsed=std::from_chars(seedText.data(),seedText.data()+seedText.size(),seedValue);
         if(parsed.ec!=std::errc{} || parsed.ptr!=seedText.data()+seedText.size())
-            throw std::runtime_error("Enter an unsigned 64-bit seed.");
+            throw SeedInputIssue("Enter a seed from 0 to 18446744073709551615.");
     }
+    if(proposed.size()>MaxName||!printableAscii(proposed))
+        throw NameInputIssue("Use at most 24 letters, numbers, spaces or punctuation from the basic alphabet.");
+    // Slot locks only reserve individual directories. Hold the catalogue
+    // lock across the duplicate-name check and final metadata publication.
+    const auto catalog=lockLibrary(original);
     const auto entries=list();
-    auto name=trimName(cleanName(proposed));
+    auto name=trimName(std::string(proposed));
     if(name.empty()){
         int n=int(entries.size())+1;
         do{name="World "+std::to_string(n++);}
         while(std::any_of(entries.begin(),entries.end(),[&](const auto& e){return e.name==name;}));
     }
     if(std::any_of(entries.begin(),entries.end(),[&](const auto& row){return row.name==name;}))
-        throw std::runtime_error("A world already uses that name.");
+        throw NameInputIssue("A world already uses that name.");
     const auto folder=original.parent_path()/"worlds";
     fs::create_directories(folder);
     if(!fs::is_directory(fs::symlink_status(folder)))throw std::runtime_error("Invalid worlds directory.");
@@ -337,27 +435,48 @@ WorldEntry WorldLibrary::create(std::string_view proposed,std::string_view seedT
             // Keep the lock inode for future slot reuse.
             throw;
         }
-        return {destination/"world.save",name,false,{}};
+        return inspectEntry(destination/"world.save",meta,name,false);
     }
     throw std::runtime_error("The world library is full.");
 }
 
 void WorldLibrary::erase(const std::vector<fs::path>& saves) const{
     const auto entries=list();
-    std::vector<fs::path> selected;
+    std::vector<WorldEntry> expected;
     for(const auto& save:saves){
-        if(std::none_of(entries.begin(),entries.end(),[&](const auto& e){return e.save==save;}))
-            throw std::runtime_error("World list changed; reopen the picker.");
-        if(std::find(selected.begin(),selected.end(),save)==selected.end())selected.push_back(save);
+        const auto match=std::find_if(entries.begin(),entries.end(),[&](const auto& e){return e.save==save;});
+        if(match==entries.end())throw std::runtime_error("World list changed. Review it and confirm again.");
+        if(std::none_of(expected.begin(),expected.end(),[&](const auto& e){return e.save==save;}))
+            expected.push_back(*match);
     }
-    // Acquire every selected lock before deleting anything. A world open in
-    // another process aborts the operation before any files are removed.
+    eraseListed(expected,false);
+}
+
+void WorldLibrary::eraseListed(const std::vector<WorldEntry>& expected,bool all) const{
+    if(expected.empty())return;
+    if(original.empty())throw std::runtime_error("No writable save directory is configured.");
+    const auto catalog=lockLibrary(original);
+    const auto matches=[&]{
+        const auto current=list();
+        return (!all||current.size()==expected.size())&&
+            std::all_of(expected.begin(),expected.end(),[&](const auto& old){
+                return std::any_of(current.begin(),current.end(),[&](const auto& now){return now.sameRevision(old);});
+            });
+    };
+    if(!matches())throw std::runtime_error("World list changed. Review it and confirm again.");
+    // Acquire all selected slots before touching any data. Revalidate after
+    // locking because the game may have saved just before releasing a slot.
+    std::vector<fs::path> selected;
     std::vector<std::unique_ptr<SaveLock>> locks;
-    for(const auto& save:selected){
+    for(const auto& entry:expected){
+        const auto& save=entry.save;
+        if(std::find(selected.begin(),selected.end(),save)!=selected.end())continue;
         if(!fs::is_directory(fs::symlink_status(save.parent_path())))
-            throw std::runtime_error("Unsafe world directory.");
+            throw std::runtime_error("World directory is not available.");
         locks.push_back(std::make_unique<SaveLock>(save));
+        selected.push_back(save);
     }
+    if(!matches())throw std::runtime_error("World list changed. Review it and confirm again.");
     for(const auto& save:selected){
         std::vector<fs::path> files{save,fs::path(save.string()+".tmp"),fs::path(save.string()+".pre-0.6.0")};
         // Original-world metadata may only be the seed. Never remove settings,
@@ -531,36 +650,77 @@ WorldPicker::WorldPicker(Renderer& draw,const fs::path& original,const fs::path&
 
 }
 WorldPicker::~WorldPicker(){if(editing)SDL_StopTextInput();}
+std::string_view WorldPicker::creationUnavailable() const{
+    if(!library.hasSaveLocation())return "Save storage is not configured.";
+    // WorldLibrary lists the optional original save before all numbered slots.
+    const std::size_t originalCount=!entries.empty()&&library.isOriginal(entries.front().save)?1u:0u;
+    if(entries.size()-originalCount>=MaxSlots)return "All expedition slots are occupied.";
+    return {};
+}
 void WorldPicker::setEditing(bool value){
+    if(value){
+        const auto unavailable=creationUnavailable();
+        if(!unavailable.empty()){notice=unavailable;return;}
+    }
     editing=value;
     notice.clear();
-    if(editing){name.clear();seed.clear();editingSeed=false;attention=2.6;SDL_StartTextInput();}
+    wheelSteps=0.;
+    if(editing){
+        name.clear();seed.clear();nameAt=seedAt=0;
+        editingSeed=nameRejected=seedRejected=false;
+        attention=2.6;SDL_StartTextInput();
+    }
     else SDL_StopTextInput();
 }
 void WorldPicker::requestDelete(bool all){
     if(editing || entries.empty() || (!all && cursor>=entries.size()))return;
-    deleteMode=all?2:1;notice.clear();
+    deleteMode=all?2:1;notice.clear();wheelSteps=0.;
 }
 void WorldPicker::confirmDelete(){
     if(!deleteMode)return;
-    std::vector<fs::path> paths;
-    if(deleteMode==2){for(const auto& entry:entries)paths.push_back(entry.save);}
-    else if(cursor<entries.size())paths.push_back(entries[cursor].save);
-    try{library.erase(paths);notice=deleteMode==2?"All worlds cleared":"World deleted";}
+    std::vector<WorldEntry> expected;
+    if(deleteMode==2)expected=entries;
+    else if(cursor<entries.size())expected.push_back(entries[cursor]);
+    try{library.eraseListed(expected,deleteMode==2);notice=deleteMode==2?"All worlds cleared":"World deleted";}
     catch(const std::exception& problem){notice=problem.what();}
     deleteMode=0;chosen.reset();entries=library.list();cursor=std::min(cursor,entries.size());
 }
 void WorldPicker::activate(){
+    chosen.reset();
     if(editing){
+        if(nameRejected){editingSeed=false;notice="Name input was not accepted. Edit the name before creating.";return;}
+        if(seedRejected){editingSeed=true;notice="Seed input was not accepted. Edit the seed before creating.";return;}
         try{
             const auto result=library.create(name,seed);
-            chosen=result.save;
             setEditing(false);
             entries=library.list();
-            cursor=entries.empty()?0:entries.size()-1;
-        }catch(const std::exception& issue){notice=issue.what();}
-    }else if(cursor<entries.size())chosen=entries[cursor].save;
-    else setEditing(true);
+            const auto selected=std::find_if(entries.begin(),entries.end(),[&](const auto& entry){
+                return entry.save==result.save;
+            });
+            cursor=selected==entries.end()?entries.size():std::size_t(selected-entries.begin());
+            if(selected!=entries.end()&&selected->sameRevision(result)&&selected->canLaunch())chosen=*selected;
+            else notice="New expedition changed on disk. Review the world list before entering.";
+        }catch(const SeedInputIssue& issue){editingSeed=true;notice=issue.what();}
+        catch(const NameInputIssue& issue){editingSeed=false;notice=issue.what();}
+        catch(const std::exception& issue){notice=issue.what();}
+    }else if(cursor<entries.size()){
+        const auto expected=entries[cursor];
+        auto current=library.list();
+        const auto selected=std::find_if(current.begin(),current.end(),[&](const auto& entry){
+            return entry.save==expected.save;
+        });
+        const bool found=selected!=current.end();
+        const bool same=found&&selected->sameRevision(expected);
+        const auto newCursor=found?std::size_t(selected-current.begin()):std::min(cursor,current.size());
+        entries=std::move(current);cursor=newCursor;
+        if(!same){
+            notice="This expedition changed on disk. Review the world list and choose again.";
+            return;
+        }
+        const auto& entry=entries[cursor];
+        if(!entry.canLaunch()){notice=launchNotice(entry.launchIssue);return;}
+        chosen=entry;
+    }else setEditing(true);
 }
 void WorldPicker::move(int delta){
     if(editing || deleteMode)return;
@@ -583,35 +743,64 @@ void WorldPicker::key(int code){
     }
     // SDL scancode 76 is Delete. Keep deletion behind the confirmation view,
     // even for the keyboard shortcut, and never act on the New World row.
-    if(!editing && code==76){requestDelete(false);return;}
+    if(!editing && code==ForwardDelete){requestDelete(false);return;}
     if(code==Enter){activate();return;}
     if(editing){
         if(code==Tab){editingSeed=!editingSeed;return;}
+        if(code==Up){editingSeed=false;return;}
+        if(code==Down){editingSeed=true;return;}
         auto& value=editingSeed?seed:name;
-        if(code==Backspace && !value.empty())value.pop_back();
+        auto& caret=editingSeed?seedAt:nameAt;
+        auto& rejected=editingSeed?seedRejected:nameRejected;
+        if(code==Home)caret=0;
+        if(code==End)caret=value.size();
+        if(code==Left&&caret>0)--caret;
+        if(code==Right&&caret<value.size())++caret;
+        if(code==Backspace || code==ForwardDelete){
+            if(rejected)rejected=false;
+            else if(code==Backspace&&caret>0)value.erase(--caret,1);
+            else if(code==ForwardDelete&&caret<value.size())value.erase(caret,1);
+            notice.clear();
+        }
         return;
     }
-    if(code==Up || code==W)move(-1);
-    if(code==Down || code==S)move(1);
-    if(code==Home)move(-MaxSlots-1);
-    if(code==End)move(MaxSlots+1);
-    if(code==N){cursor=entries.size();setEditing(true);attention=2.6;}
+    const int delta=code==Up||code==W?-1:code==Down||code==S?1:
+        code==Home?-MaxSlots-1:code==End?MaxSlots+1:0;
+    if(delta){wheelSteps=0.;move(delta);}
+    if(code==N)setEditing(true);
 }
 void WorldPicker::text(std::string_view input){
     if(!editing)return;
-    if(editingSeed){
-        for(char ch:input)if(ch>='0' && ch<='9' && seed.size()<20)seed+=ch;
-    }else name=cleanName(name+std::string(input));
-    notice.clear();
+    auto& value=editingSeed?seed:name;
+    auto& caret=editingSeed?seedAt:nameAt;
+    auto& rejected=editingSeed?seedRejected:nameRejected;
+    const auto cap=editingSeed?MaxSeedInput:MaxName;
+    if(input.size()>cap-value.size() || !printableAscii(input)){
+        rejected=true;
+        notice=editingSeed?"Seed text not accepted. Press Backspace and edit it.":
+                            "Name text not accepted. Use up to 24 basic characters.";
+        return;
+    }
+    value.insert(caret,input);  // Keep typed signs visible so invalid seeds don't change meaning.
+    caret+=input.size();
+    if(!rejected)notice.clear();
 }
-void WorldPicker::wheel(double amount){if(amount!=0)move(amount>0?-1:1);}
+void WorldPicker::wheel(double amount){
+    if(editing||deleteMode||!std::isfinite(amount)||amount==0.)return;
+    if((amount>0.&&wheelSteps<0.)||(amount<0.&&wheelSteps>0.))wheelSteps=0.;
+    wheelSteps+=std::clamp(amount,-double(MaxSlots+1),double(MaxSlots+1));
+    const int whole=int(wheelSteps);
+    if(whole){wheelSteps-=whole;move(-whole);}
+}
 void WorldPicker::click(float x,float y,int width,int height){
     const Layout l(width,height);
     const float s=l.s;
     // These rectangles must match the actual rendered button rectangles.
     // Previously the confirm/cancel hitboxes were subtly different, and the
     // normal delete actions were text-only, easy to mistake for disabled labels.
-    const Area primary{l.x+18*s,l.buttonY,254*s,44*s};
+    const bool actionable=deleteMode||editing||(cursor<entries.size()?
+        entries[cursor].canLaunch():creationUnavailable().empty());
+    const Area primary{l.x+18*s,l.buttonY-(actionable?3*s:0.f),254*s,44*s};
     const Area secondary{l.x+281*s,l.buttonY,175*s,44*s};
     const Area deleteSelected{l.x+19*s,l.y+495*s,163*s,38*s};
     const Area deleteAll{l.x+194*s,l.y+495*s,235*s,38*s};
@@ -632,22 +821,24 @@ void WorldPicker::click(float x,float y,int width,int height){
         requestDelete(true);return;
     }
     if(primary.contains(x,y)){activate();return;}
-    if(secondary.contains(x,y) && (editing || cursor<entries.size())){
+    if(secondary.contains(x,y) && (editing || (cursor<entries.size() && creationUnavailable().empty()))){
         if(editing)setEditing(false);
-        else{cursor=entries.size();setEditing(true);attention=3.0;}
+        else setEditing(true);
         return;
     }
     if(editing){
-        if(y>=l.y+148*s && y<l.y+198*s)editingSeed=false;
-        if(y>=l.y+244*s && y<l.y+294*s)editingSeed=true;
+        if(Area{l.x+21*s,l.y+148*s,l.w-42*s,50*s}.contains(x,y))editingSeed=false;
+        if(Area{l.x+21*s,l.y+244*s,l.w-42*s,50*s}.contains(x,y))editingSeed=true;
         return;
     }
     const auto first=firstRow(cursor,entries.size()+1);
     for(std::size_t row=0;row<VisibleRows && first+row<=entries.size();row++){
-        const Area area{l.x+19*s,l.rowY+row*l.rowH,l.w-38*s,l.rowH-6*s};
+        const auto index=first+row;
+        const float lift=cursor==index?-3*s:0.f;
+        const Area area{l.x+20*s,l.rowY+row*l.rowH+lift,l.w-40*s,l.rowH-5*s};
         if(!area.contains(x,y))continue;
-        if(cursor==first+row)activate();
-        else{cursor=first+row;notice.clear();attention=2.3;}
+        if(cursor==index)activate();
+        else{cursor=index;wheelSteps=0.;notice.clear();attention=2.3;}
         return;
     }
 }
@@ -670,6 +861,7 @@ void WorldPicker::update(double dt){
                 else if(result=="up-to-date-preview")updaterDisplay="UPDATE  /  CURRENT PREVIEW";
                 else if(result=="offline")updaterDisplay="UPDATE  /  GITHUB OFFLINE";
                 else if(result=="update-failed" || result=="activation-failed")updaterDisplay="UPDATE  /  FAILED SAFELY";
+                else if(result=="no-stable-release")updaterDisplay="UPDATE  /  NO STABLE RELEASE";
                 else if(result=="no-compatible-asset")updaterDisplay="UPDATE  /  NO COMPATIBLE ASSET";
                 else if(result=="blocked-release")updaterDisplay="UPDATE  /  BAD RELEASE BLOCKED";
                 else if(result=="development-build-newer")updaterDisplay="UPDATE  /  DEVELOPMENT BUILD";
@@ -695,7 +887,28 @@ void WorldPicker::update(double dt){
     constexpr double PosePeriod=1./30.;
     if(poseAge>=PosePeriod){poseAge=std::fmod(poseAge,PosePeriod);poseDirty=true;}
 }
-std::optional<fs::path> WorldPicker::selection(){return std::exchange(chosen,std::nullopt);}
+std::optional<LockedWorldSelection> WorldPicker::lockedSelection(){
+    auto expected=std::exchange(chosen,std::nullopt);
+    if(!expected)return {};
+    try{
+        auto lock=std::make_unique<SaveLock>(expected->save);
+        auto current=library.list();
+        const auto selected=std::find_if(current.begin(),current.end(),[&](const WorldEntry& world){
+            return world.save==expected->save;
+        });
+        const bool found=selected!=current.end();
+        const bool valid=found&&selected->sameRevision(*expected)&&selected->canLaunch();
+        cursor=found?std::size_t(selected-current.begin()):std::min(cursor,current.size());
+        entries=std::move(current);
+        if(valid)return LockedWorldSelection{std::move(expected->save),std::move(lock)};
+        notice="This expedition changed on disk. Review the world list and choose again.";
+    }catch(const std::exception& failure){notice=failure.what();}
+    return {};
+}
+std::optional<fs::path> WorldPicker::selection(){
+    if(auto selected=lockedSelection())return std::move(selected->save);
+    return {};
+}
 
 void WorldPicker::draw(int width,int height){
     const Layout l(width,height);
@@ -788,24 +1001,27 @@ void WorldPicker::draw(int width,int height){
         button(renderer,{l.x+281*s,l.buttonY,175*s,44*s},s,"CANCEL",false);
         renderer.text(l.x+25*s,l.y+490*s,"ENTER  CONFIRM       ESC  BACK",subtle,.70f*s);
     }else if(editing){
-        renderer.text(l.x+23*s,l.y+115*s,"WORLD NAME",gold,.76f*s);
+        renderer.text(l.x+23*s,l.y+115*s,"WORLD NAME  /  OPTIONAL",gold,.76f*s);
         renderer.rect(l.x+21*s,l.y+148*s,l.w-42*s,50*s,{.075f,.092f,.10f,.96f});
         renderer.line(l.x+21*s,l.y+148*s,2*s,50*s,editingSeed?rule:rust);
-        renderer.text(l.x+36*s,l.y+159*s,name.empty()?"Name your expedition":name,
+        renderer.text(l.x+36*s,l.y+159*s,name.empty()?"Named automatically when blank":name,
             name.empty()?subtle:pale,.88f*s);
-        if(!editingSeed && std::fmod(angle,1.)<.5 && !name.empty())
-            renderer.rect(l.x+36*s+renderer.textWidth(name,.88f*s),l.y+162*s,2*s,22*s,gold);
+        if(!editingSeed && std::fmod(angle,1.)<.5)
+            renderer.rect(l.x+36*s+renderer.textWidth(std::string_view(name).substr(0,nameAt),.88f*s),l.y+162*s,2*s,22*s,gold);
         renderer.text(l.x+23*s,l.y+213*s,"WORLD SEED  /  OPTIONAL",gold,.76f*s);
         renderer.rect(l.x+21*s,l.y+244*s,l.w-42*s,50*s,{.075f,.092f,.10f,.96f});
         renderer.line(l.x+21*s,l.y+244*s,2*s,50*s,editingSeed?rust:rule);
         renderer.text(l.x+36*s,l.y+255*s,seed.empty()?"Random when left blank":seed,
             seed.empty()?subtle:pale,.85f*s);
+        if(editingSeed && std::fmod(angle,1.)<.5)
+            renderer.rect(l.x+36*s+renderer.textWidth(std::string_view(seed).substr(0,seedAt),.85f*s),l.y+258*s,2*s,22*s,gold);
         renderer.text(l.x+24*s,l.y+337*s,"Each world has a separate campaign save.",subtle,.73f*s);
-        renderer.text(l.x+24*s,l.y+373*s,"TAB SWITCHES FIELDS",gold,.68f*s);
+        renderer.text(l.x+24*s,l.y+373*s,"TAB / D-PAD SWITCHES FIELDS",gold,.68f*s);
         button(renderer,{l.x+18*s,l.buttonY,254*s,44*s},s,"CREATE WORLD",true);
         button(renderer,{l.x+281*s,l.buttonY,175*s,44*s},s,"CANCEL",false);
         renderer.text(l.x+25*s,l.y+491*s,"ENTER  CREATE       ESC  BACK",subtle,.69f*s);
     }else{
+        const bool canCreate=creationUnavailable().empty();
         const auto first=firstRow(cursor,entries.size()+1);
         for(std::size_t row=0;row<VisibleRows && first+row<=entries.size();row++){
             const auto index=first+row;
@@ -825,7 +1041,9 @@ void WorldPicker::draw(int width,int height){
             renderer.text(l.x+35*s,top+6*s+lift,indexLabel,chosen?gold:subtle,.70f*s);
             renderer.text(l.x+80*s,top+4*s+lift,isNew?"New World":entries[index].name,
                 chosen?pale:Color{.72f,.74f,.73f},.84f*s);
-            const std::string detail=isNew?"CREATE A NEW EXPEDITION":!entries[index].saved?"NOT YET EXPLORED":
+            const std::string detail=isNew?(canCreate?"CREATE A NEW EXPEDITION":std::string(creationUnavailable())):
+                !entries[index].canLaunch()?std::string(launchBadge(entries[index].launchIssue)):
+                !entries[index].saved?"NOT YET EXPLORED":
                 entries[index].played.empty()?"SAVED CAMPAIGN":"LAST SAVED  "+entries[index].played;
             renderer.text(l.x+80*s,top+27*s+lift,detail,chosen?gold:subtle,.63f*s);
             if(chosen)renderer.text(l.x+l.w-113*s,top+27*s+lift,"A / ENTER",gold,.58f*s);
@@ -838,6 +1056,7 @@ void WorldPicker::draw(int width,int height){
             const auto nameLabel=newSlot?std::string("Uncharted World"):entries[cursor].name;
             renderer.text(l.x+34*s,l.y+336*s,nameLabel,pale,.85f*s);
             const std::string hint=newSlot?"A new story waits in the dark":
+                !entries[cursor].canLaunch()?"Existing files left intact":
                 entries[cursor].saved?"Progress preserved in a local save":"Ready for the first expedition";
             renderer.text(l.x+34*s,l.y+364*s,hint,subtle,.68f*s);
         }
@@ -848,9 +1067,12 @@ void WorldPicker::draw(int width,int height){
             renderer.rect(l.x+l.w-13*s,l.rowY,2*s,span,rule);
             renderer.rect(l.x+l.w-14*s,top,4*s,grip,rust);
         }
-        button(renderer,{l.x+18*s,l.buttonY,254*s,44*s},s,
-            cursor<entries.size()?"ENTER WORLD":"CREATE WORLD",true);
-        if(cursor<entries.size())button(renderer,{l.x+281*s,l.buttonY,175*s,44*s},s,"NEW WORLD",false);
+        const bool picked=cursor<entries.size();
+        const bool canLaunch=picked&&entries[cursor].canLaunch();
+        const char* primary=picked?(canLaunch?(entries[cursor].saved?"RESUME WORLD":"BEGIN WORLD"):"SAVE UNAVAILABLE"):
+            canCreate?"CREATE WORLD":"CREATE UNAVAILABLE";
+        button(renderer,{l.x+18*s,l.buttonY,254*s,44*s},s,primary,picked?canLaunch:canCreate);
+        if(picked&&canCreate)button(renderer,{l.x+281*s,l.buttonY,175*s,44*s},s,"NEW WORLD",false);
         renderer.line(l.x+20*s,l.y+487*s,l.w-40*s,1*s,rule);
         // Actual buttons with generous hit targets. Never delete a new-world
         // placeholder, but keep the clear-all action available when populated.
@@ -869,8 +1091,23 @@ void WorldPicker::draw(int width,int height){
         }
     }
     if(!notice.empty()){
-        renderer.rect(l.x+20*s,l.y+377*s,l.w-40*s,27*s,{.19f,.11f,.10f,.99f});
-        renderer.text(l.x+26*s,l.y+379*s,notice.substr(0,44),rust,.67f*s);
+        // Put status in the gap below the action buttons, not over the
+        // last world row, the selected-expedition card, or a dialog hint.
+        renderer.rect(l.x+20*s,l.y+462*s,l.w-40*s,24*s,{.19f,.11f,.10f,.99f});
+        const float font=.60f*s;
+        const std::size_t maxChars=std::size_t(std::floor((l.w-54*s)/(13.f*font)));
+        std::string_view first=notice;
+        std::string second;
+        if(first.size()>maxChars){
+            auto split=first.rfind(' ',maxChars);
+            if(split==std::string_view::npos||split<maxChars/2)split=maxChars;
+            auto tail=first.substr(split);
+            if(!tail.empty()&&tail.front()==' ')tail.remove_prefix(1);
+            first=first.substr(0,split);
+            second=tail.size()>maxChars?std::string(tail.substr(0,maxChars-3))+"...":std::string(tail);
+        }
+        renderer.text(l.x+26*s,l.y+462*s,first,pale,font);
+        if(!second.empty())renderer.text(l.x+26*s,l.y+473*s,second,pale,font);
     }
     // Cinematic vignette captions never cover the world-list hitboxes.
     renderer.text(px(583),py(105),"THE LAST LIGHT  /  MENU SCENE",gold,.72f*s);
@@ -974,6 +1211,38 @@ void worldLibraryTests(){
     if(!library.list().empty() || !fs::exists(settings))throw std::runtime_error("Clear worlds damaged library settings");
     const auto reused=library.create("Reused");
     if(reused.save!=secondary.save)throw std::runtime_error("Cleared slots cannot be reused");
+    // A second picker cannot make a name decision while the first picker is
+    // still committing its registration.
+    {
+        SaveLock participatingPicker(original.parent_path()/".world-catalog");
+        const auto count=library.list().size();
+        bool refused=false;
+        try{library.create("Concurrent");}catch(const std::runtime_error&){refused=true;}
+        if(!refused||library.list().size()!=count)
+            throw std::runtime_error("Creation bypassed the catalogue reservation");
+    }
+    const auto seen=library.list();
+    const auto extra=library.create("Arrived after dialog","55");
+    bool changed=false;
+    try{library.eraseListed(seen,true);}catch(const std::runtime_error&){changed=true;}
+    if(!changed||library.list().size()!=2)
+        throw std::runtime_error("Stale clear-all dialog accepted a changed world catalogue");
+    library.erase({extra.save});
+    library.erase({reused.save});
+    const auto replacement=library.create("Replacement world","981");
+    if(replacement.save!=reused.save)throw std::runtime_error("Could not reproduce numbered slot reuse");
+    changed=false;
+    try{library.eraseListed(seen,false);}catch(const std::runtime_error&){changed=true;}
+    if(!changed||library.list().size()!=1||library.list().front().name!="Replacement world")
+        throw std::runtime_error("Stale selection erased a different expedition in a reused slot");
+    std::ofstream(replacement.save)<<"FRONTIER 3\nend\n";
+    const auto saved=library.list();
+    std::ofstream(replacement.save,std::ios::app)<<"new progress\n";
+    changed=false;
+    try{library.eraseListed(saved,false);}catch(const std::runtime_error&){changed=true;}
+    if(!changed||!fs::exists(replacement.save))
+        throw std::runtime_error("Stale deletion ignored a new campaign save");
+
 }
 
 void worldPickerPlayTests(Renderer& renderer,const fs::path& preview){
@@ -1099,5 +1368,270 @@ void worldPickerPlayTests(Renderer& renderer,const fs::path& preview){
     const Layout layout2(1649,928);
     homeHidpi.click(layout2.baseX+120*layout2.s,layout2.baseY+675*layout2.s,1649,928);
     if(!homeHidpi.finished())throw std::runtime_error("Hi-DPI Desktop button hitbox missed");
+    // A new expedition in a reused middle slot must keep focus there, not
+    // on the last world in the list. This checks actual saves in a test folder.
+    const auto polishSave=cleanup.folder/"polish"/"world.save";
+    WorldLibrary polish(polishSave);
+    const auto one=polish.create("One");
+    const auto two=polish.create("Two");
+    const auto three=polish.create("Three");
+    polish.erase({two.save});
+    WorldPicker reusedPicker(renderer,polishSave,three.save);
+    reusedPicker.key(platform::N);reusedPicker.text("Reused");reusedPicker.key(platform::Enter);
+    if(reusedPicker.selection()!=std::optional(two.save))
+        throw std::runtime_error("Picker did not create the world in the freed slot");
+    reusedPicker.key(platform::Enter);
+    if(reusedPicker.selection()!=std::optional(two.save))
+        throw std::runtime_error("Newly created world lost selection to another slot");
+    WorldPicker scrolling(renderer,polishSave,one.save);
+    for(int i=0;i<3;++i)scrolling.wheel(-.25);
+    scrolling.key(platform::Enter);
+    if(scrolling.selection()!=std::optional(one.save))
+        throw std::runtime_error("Fractional trackpad input advanced before a full step");
+    scrolling.wheel(-.25);scrolling.key(platform::Enter);
+    if(scrolling.selection()!=std::optional(two.save))
+        throw std::runtime_error("Fractional trackpad input failed to accumulate");
+    scrolling.wheel(-1.);scrolling.wheel(2.);scrolling.key(platform::Enter);
+    if(scrolling.selection()!=std::optional(one.save))
+        throw std::runtime_error("Pointer wheel ignored multiple notches");
+    scrolling.click(l.x+35*l.s,l.rowY-2*l.s,1280,720);
+    if(scrolling.selection()!=std::optional(one.save))
+        throw std::runtime_error("Visible raised world card did not receive a click");
+    // A deliberate row change starts a new scroll gesture. A remainder
+    // left on the previous row must not move the newly selected world.
+    WorldPicker changedByKey(renderer,polishSave,one.save);
+    changedByKey.wheel(-.75);
+    changedByKey.key(platform::Down);
+    changedByKey.wheel(-.25);
+    changedByKey.key(platform::Enter);
+    const bool keyboardSelection=changedByKey.selection()==std::optional(two.save);
+    WorldPicker changedByMouse(renderer,polishSave,one.save);
+    changedByMouse.wheel(-.75);
+    changedByMouse.click(l.x+35*l.s,l.rowY+l.rowH+10*l.s,1280,720);
+    changedByMouse.wheel(-.25);
+    changedByMouse.key(platform::Enter);
+    const bool mouseSelection=changedByMouse.selection()==std::optional(two.save);
+    if(!keyboardSelection||!mouseSelection)
+        throw std::runtime_error("Earlier trackpad carry moved a newly selected world");
+    WorldPicker creator(renderer,polishSave);
+    creator.key(platform::N);creator.text("Seeded");
+    creator.key(platform::Down);creator.text("-42");creator.key(platform::Enter);
+    if(creator.selection()||polish.list().size()!=3)
+        throw std::runtime_error("Invalid signed seed was silently transformed into another seed");
+    creator.click(l.x+l.w+80*l.s,l.y+167*l.s,1280,720);
+    for(int i=0;i<3;++i)creator.key(platform::Backspace);
+    creator.text("42");
+    creator.click(l.x+40*l.s,l.buttonY-2*l.s,1280,720);
+    const auto created=creator.selection();
+    const auto list=polish.list();
+    if(!created || list.back().save!=created || list.back().name!="Seeded")
+        throw std::runtime_error("Outside field click or raised create-button click changed the result");
+    std::ifstream exactSeed(created->parent_path()/"seed.txt");
+    std::string exact;
+    if(!(exactSeed>>exact)||exact!="42")
+        throw std::runtime_error("D-pad seed field did not persist the exact typed seed");
+    std::cout<<"PASS picker focus, exact seed input, trackpad scrolling, and raised hitboxes.\n";
+    WorldPicker cancelCreator(renderer,polishSave,three.save);
+    cancelCreator.key(platform::N);
+    cancelCreator.key(platform::Escape);
+    cancelCreator.key(platform::Enter);
+    if(cancelCreator.selection()!=std::optional(three.save))
+        throw std::runtime_error("Canceling keyboard world creation changed the selected world");
+    cancelCreator.click(l.x+300*l.s,l.buttonY+10*l.s,1280,720);
+    cancelCreator.click(l.x+300*l.s,l.buttonY+10*l.s,1280,720);
+    cancelCreator.key(platform::Enter);
+    if(cancelCreator.selection()!=std::optional(three.save))
+        throw std::runtime_error("Canceling mouse world creation changed the selected world");
+    WorldPicker aftermath(renderer,polishSave,one.save);
+    aftermath.wheel(-.75);
+    aftermath.key(platform::N);aftermath.key(platform::Escape);
+    aftermath.wheel(-.25);aftermath.key(platform::Enter);
+    if(aftermath.selection()!=std::optional(one.save))
+        throw std::runtime_error("World creation reused old fractional scroll");
+    WorldPicker recoverInput(renderer,polishSave);
+    recoverInput.key(platform::N);recoverInput.text("One");
+    recoverInput.key(platform::Down);recoverInput.text("9");recoverInput.key(platform::Enter);
+    if(recoverInput.selection())throw std::runtime_error("Duplicate name was not rejected");
+    recoverInput.key(platform::Backspace);recoverInput.text("a");recoverInput.key(platform::Enter);
+    const auto correctedName=recoverInput.selection();
+    std::string actualName;
+    if(correctedName){std::ifstream nm(correctedName->parent_path()/"name.txt");std::getline(nm,actualName);}
+    if(actualName!="Ona")throw std::runtime_error("Duplicate name did not focus the name field");
+    recoverInput.key(platform::N);recoverInput.text("Corrected seed");
+    recoverInput.key(platform::Down);recoverInput.text("x");
+    recoverInput.key(platform::Up);recoverInput.key(platform::Enter);
+    if(recoverInput.selection())throw std::runtime_error("Invalid seed unexpectedly opened a world");
+    recoverInput.key(platform::Backspace);recoverInput.text("7");recoverInput.key(platform::Enter);
+    const auto correctedSeed=recoverInput.selection();
+    std::string actualSeed;
+    if(correctedSeed){std::ifstream sd(correctedSeed->parent_path()/"seed.txt");std::getline(sd,actualSeed);}
+    if(actualSeed!="7")throw std::runtime_error("Invalid seed did not focus the seed field");
+    WorldPicker unavailable(renderer,{});
+    unavailable.key(platform::Enter);
+    unavailable.key(platform::Escape);
+    if(!unavailable.finished()||unavailable.selection())
+        throw std::runtime_error("No-storage picker opened an unusable creation form");
+    const auto fullSave=cleanup.folder/"capacity"/"world.save";
+    for(int n=1;n<=MaxSlots;++n){
+        const auto dir=fullSave.parent_path()/"worlds"/std::to_string(n);
+        fs::create_directories(dir);
+        std::ofstream(dir/"name.txt")<<"Occupied\n";
+    }
+    WorldPicker fullPicker(renderer,fullSave);
+    fullPicker.key(platform::N);fullPicker.key(platform::Escape);
+    if(!fullPicker.finished()||fullPicker.selection()||WorldLibrary(fullSave).list().size()!=MaxSlots)
+        throw std::runtime_error("Full library opened an unusable creation form or altered a slot");
+    std::cout<<"PASS picker creation cancel, error focus, no-storage and full-library guards.\n";
+    WorldPicker editor(renderer,polishSave);
+    editor.key(platform::N);editor.text("Mdway");
+    editor.key(Home);editor.key(platform::Right);editor.text("i");
+    editor.key(End);editor.text("a");editor.key(platform::Backspace);
+    editor.key(platform::Down);editor.text("123");
+    editor.key(Home);editor.key(platform::Right);editor.key(ForwardDelete);editor.text("4");
+    editor.key(platform::Enter);
+    const auto midway=editor.selection();
+    if(!midway)throw std::runtime_error("Mid-field editing failed to create a world");
+    std::ifstream midwayName(midway->parent_path()/"name.txt"),midwaySeed(midway->parent_path()/"seed.txt");
+    std::string editedName,editedSeed;
+    std::getline(midwayName,editedName);std::getline(midwaySeed,editedSeed);
+    if(editedName!="Midway"||editedSeed!="143")
+        throw std::runtime_error("Mid-field text edits did not preserve the surrounding text");
+    editor.key(platform::N);editor.text("Honest");
+    editor.text(std::string(25,'x'));editor.key(platform::Enter);
+    if(editor.selection())throw std::runtime_error("Oversized name event was silently ignored on submit");
+    editor.key(platform::Backspace);editor.text("\xc3\xa9");editor.key(platform::Enter);
+    if(editor.selection())throw std::runtime_error("Unsupported name text was silently ignored on submit");
+    editor.key(ForwardDelete);editor.text(" name");editor.key(platform::Enter);
+    const auto honest=editor.selection();
+    if(!honest)throw std::runtime_error("Corrected name did not allow creation");
+    std::ifstream honestName(honest->parent_path()/"name.txt");
+    std::getline(honestName,editedName);
+    if(editedName!="Honest name")throw std::runtime_error("Rejected text changed the name buffer");
+    std::cout<<"PASS picker positional editing and exact name validation.\n";
+    const auto emptyOriginal=cleanup.folder/"empty"/"world.save";
+    fs::create_directories(emptyOriginal.parent_path());
+    std::ofstream(emptyOriginal).close();
+    if(!WorldLibrary(emptyOriginal).list().front().emptySave())
+        throw std::runtime_error("Empty save not explicitly identified");
+    WorldPicker emptyPicker(renderer,emptyOriginal);
+    emptyPicker.key(platform::Enter);
+    if(emptyPicker.selection()||!fs::exists(emptyOriginal)||fs::file_size(emptyOriginal)!=0)
+        throw std::runtime_error("A zero-byte save was resumed or changed");
+    std::cout<<"PASS empty saves are preserved and not offered as resumable.\n";
+    const auto launchSave=cleanup.folder/"launch-integrity"/"world.save";
+    WorldLibrary launches(launchSave);
+    const auto gone=launches.create("Will be removed","13");
+    {
+        WorldPicker stale(renderer,launchSave,gone.save);
+        launches.erase({gone.save});
+        stale.key(platform::Enter);
+        if(stale.selection()||fs::exists(gone.save))
+            throw std::runtime_error("A cached selection reopened a removed world");
+    }
+    const auto earlier=launches.create("Original slot owner","14");
+    {
+        WorldPicker stale(renderer,launchSave,earlier.save);
+        launches.erase({earlier.save});
+        const auto replacement=launches.create("Replacement slot owner","15");
+        if(replacement.save!=earlier.save)throw std::runtime_error("Failed to recreate the launch-slot fixture");
+        stale.key(platform::Enter);
+        if(stale.selection())throw std::runtime_error("Cached selection opened a different expedition at the same path");
+        stale.key(platform::Enter);
+        if(stale.selection()!=std::optional(replacement.save))
+            throw std::runtime_error("Refreshed selection did not open the reviewed replacement");
+    }
+    const auto pendingFolder=launchSave.parent_path()/"worlds"/"2";
+    fs::create_directories(pendingFolder);
+    const auto pendingSave=pendingFolder/"world.save";
+    const auto pendingPath=pendingFolder/"world.save.tmp";
+    std::ofstream(pendingPath)<<"FRONTIER 7\nseed 15\nend\n";
+    {
+        const auto seen=launches.list();
+        if(seen.size()!=2||seen.back().save!=pendingSave||seen.back().launchIssue!=WorldLaunchIssue::Pending)
+            throw std::runtime_error("The sole pending save was hidden as an unused slot");
+        WorldPicker pendingPicker(renderer,launchSave,pendingSave);
+        pendingPicker.key(platform::Enter);
+        if(pendingPicker.selection()||!fs::exists(pendingPath)||fs::exists(pendingSave))
+            throw std::runtime_error("Pending-save world started fresh or existing bytes disappeared");
+    }
+    auto backupPath=launchSave;backupPath+=".pre-0.6.0";
+    std::ofstream(backupPath)<<"FRONTIER 3\nend\n";
+    {
+        const auto seen=launches.list();
+        if(seen.empty()||seen.front().save!=launchSave||seen.front().launchIssue!=WorldLaunchIssue::Backup)
+            throw std::runtime_error("The original campaign's sole backup was hidden");
+        WorldPicker backupPicker(renderer,launchSave,launchSave);
+        backupPicker.key(platform::Enter);
+        if(backupPicker.selection()||!fs::exists(backupPath)||fs::exists(launchSave))
+            throw std::runtime_error("Backup-only campaign started fresh or lost its backup");
+    }
+    const auto explicitSeed=launches.create("Explicit seed","123");
+    const auto seedPath=explicitSeed.save.parent_path()/"seed.txt";
+    std::ofstream(seedPath,std::ios::binary)<<"123xyz\n";
+    {
+        WorldPicker badSeedPicker(renderer,launchSave,explicitSeed.save);
+        badSeedPicker.key(platform::Enter);
+        if(badSeedPicker.selection()||fs::exists(explicitSeed.save))
+            throw std::runtime_error("Malformed explicit seed launched a different generated world");
+        std::ofstream(seedPath,std::ios::binary)<<"18446744073709551615\r\n";
+        badSeedPicker.key(platform::Enter);
+        if(badSeedPicker.selection())throw std::runtime_error("Seed correction bypassed changed-row review");
+        badSeedPicker.key(platform::Enter);
+        if(badSeedPicker.selection()!=std::optional(explicitSeed.save))
+            throw std::runtime_error("Exact Windows-line-ending seed did not launch");
+    }
+    std::cout<<"PASS stale launch targets, retained progress and explicit seed validation.\n";
+    const auto beforeHandoff=launches.create("Before handoff","70");
+    WorldPicker handoff(renderer,launchSave,beforeHandoff.save);
+    handoff.key(platform::Enter);
+    launches.erase({beforeHandoff.save});
+    const auto afterHandoff=launches.create("After handoff","71");
+    if(afterHandoff.save!=beforeHandoff.save||handoff.lockedSelection())
+        throw std::runtime_error("Picker-to-game handoff accepted a replacement created after Enter");
+    handoff.key(platform::Enter);
+    auto guarded=handoff.lockedSelection();
+    if(!guarded||guarded->save!=afterHandoff.save||!guarded->lock)
+        throw std::runtime_error("Picker did not return the owning launch lock for the reviewed expedition");
+    bool excluded=false;
+    try{SaveLock second(guarded->save);}catch(const std::runtime_error&){excluded=true;}
+    if(!excluded)throw std::runtime_error("Second world session entered during picker-to-game handoff");
+    guarded.reset();
+    SaveLock released(afterHandoff.save);
+    std::cout<<"PASS picker hands off the verified selection with exclusive save ownership.\n";
+    const auto interruptedBase=cleanup.folder/"interrupted"/"world.save";
+    const auto interrupted=interruptedBase.parent_path()/"worlds"/"1";
+    const auto seedOnly=interrupted.parent_path()/"2";
+    fs::create_directories(interrupted);fs::create_directories(seedOnly);
+    std::ofstream(interrupted/"name.part")<<"Interrupted expedition\n";
+    std::ofstream(interrupted/"seed.txt")<<"5231\n";
+    std::ofstream(seedOnly/"seed.txt")<<"601\n";
+    WorldLibrary interruptedLibrary(interruptedBase);
+    const auto unfinished=interruptedLibrary.list();
+    if(unfinished.size()!=2||unfinished[0].name!="Interrupted expedition"||
+       unfinished[0].launchIssue!=WorldLaunchIssue::Registration||
+       unfinished[1].launchIssue!=WorldLaunchIssue::Registration)
+        throw std::runtime_error("Interrupted world creation still consumes a hidden slot");
+    WorldPicker incompletePicker(renderer,interruptedBase,unfinished[0].save);
+    incompletePicker.key(platform::Enter);
+    if(incompletePicker.selection()||!fs::exists(interrupted/"name.part")||
+       !fs::exists(interrupted/"seed.txt")||fs::exists(unfinished[0].save))
+        throw std::runtime_error("Picker changed or launched an uncommitted registration");
+    incompletePicker.key(ForwardDelete);
+    incompletePicker.key(platform::Escape);
+    if(interruptedLibrary.list().size()!=2)
+        throw std::runtime_error("Canceling the cleanup removed an interrupted registration");
+    incompletePicker.key(ForwardDelete);
+    incompletePicker.key(platform::Enter);
+    const auto restoredCapacity=interruptedLibrary.create("Reclaimed world","481");
+    if(restoredCapacity.save!=unfinished[0].save||!fs::exists(seedOnly/"seed.txt")||
+       fs::exists(interrupted/"name.part"))
+        throw std::runtime_error("Explicit cleanup did not reclaim only its selected slot");
+    std::cout<<"PASS interrupted registrations remain visible and are never started as worlds.\n";
+
+
+
+
+
+
     std::cout<<"Verified world deletion, ESC cancellation, Desktop click-to-exit at two DPIs and smooth menu IK.\n";
 }

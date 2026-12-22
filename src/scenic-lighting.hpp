@@ -25,4 +25,15 @@ inline Palette at(double daylight,double twilight){
     const float ambient=std::clamp(.17f+.67f*day+.065f*dusk,.17f,.91f);
     return {sky,sun,ambient};
 }
+inline Palette clouded(Palette p,const fieldweather::State& weather,double daylight){
+    if(!weather.active)return p;
+    const float veil=float(weather.overcast)*float(.35+.65*daylight);
+    p.sky={std::lerp(p.sky.r,.39f,veil*.34f),std::lerp(p.sky.g,.47f,veil*.35f),
+           std::lerp(p.sky.b,.53f,veil*.36f)};
+    p.sunlight={std::lerp(p.sunlight.r,.78f,veil*.46f),std::lerp(p.sunlight.g,.86f,veil*.34f),
+                std::lerp(p.sunlight.b,.92f,veil*.22f)};
+    p.ambient*=1.f-.11f*veil;
+    return p;
+}
+
 }

@@ -15,7 +15,8 @@ struct SDL_MouseMotionEvent { Uint32 type,timestamp,windowID,which,state; int x,
 struct SDL_MouseButtonEvent { Uint32 type,timestamp,windowID,which; Uint8 button,state,clicks,padding1; int x,y; };
 struct SDL_MouseWheelEvent { Uint32 type,timestamp,windowID,which; int x,y; Uint32 direction; float preciseX,preciseY; int mouseX,mouseY; };
 struct SDL_WindowEvent { Uint32 type,timestamp,windowID; Uint8 event,pad1,pad2,pad3; int data1,data2; };
-// ABI-identical to SDL2's SDL_ControllerButtonEvent and SDL_ControllerTouchpadEvent.
+// ABI-identical to the corresponding SDL2 controller event records.
+struct SDL_ControllerDeviceEvent { Uint32 type,timestamp; std::int32_t which; };
 struct SDL_ControllerButtonEvent {
     Uint32 type,timestamp; std::int32_t which; Uint8 button,state,padding1,padding2;
 };
@@ -46,6 +47,7 @@ union SDL_Event {
     SDL_MouseButtonEvent button;
     SDL_MouseWheelEvent wheel;
     SDL_WindowEvent window;
+    SDL_ControllerDeviceEvent cdevice;
     SDL_ControllerButtonEvent cbutton;
     SDL_ControllerTouchpadEvent ctouchpad;
     SDL_ControllerSensorEvent csensor;
