@@ -1,0 +1,29 @@
+# Coastal realism and free-surface lab sprint
+
+The draft stacks on `9926715981b9ad8c26865c823107a37a8b2073aa` (the preceding native Linux, Windows and package-aggregate CI run 51105854302 succeeded). It is not a new public release. The existing stable and opt-in preview feeds, voxel/roof authority, player saves and zero-motion-blur policy are unchanged.
+
+## Phase evidence and scope
+
+| Phase | Engineering increment | Local witness |
+|---|---|---|
+| 1 | Quality-gated cross-wave modes with curled world-space domain displacement, filtered normals, shallow shimmer and swash | Peak 25° directional luma energy in the two coastal ROIs averaged 0.773→0.423 (High), 0.764→0.422 (Ultra); trail averages 0.888→0.835/0.890→0.863. Seven of eight individual comparisons improved. Native nine-tier seam and exact 1200 s time-wrap checks passed. Low shore byte-exact and both Low trail water ROIs byte-exact; nine whole-frame boundary pixels differed. |
+| 2 | Derivative-filtered terrain grit, worn ruts, turf/damp edge/material relief and supported small Ultra litter | Native path-clearance fixture: 2,156 High / 4,525 Ultra verge vertices with no walking-line intrusion. Matched Ultra path crop fine-contrast measure +11.2%; High did not gain on that specific metric. Low path crop unchanged. |
+| 3 | Recessed Ultra crown core, exposed connected branch hierarchy, crossed foliage layers, backlit leaf tips | Same-camera Ultra central sky pixels 4,781→5,313 (+11.1%), inner lower crop 221→1,488. Native tagged green increased 53→70 when backlit; front light identical. Actual terrain/voxel self-test reports matched byte-for-byte, including 700 sweeps, 1,900 edits and 16,000 leaf samples. |
+| 4 | Seeded shore dressing: supported driftwood, boulders, barnacle/kelp and cairns | 48 actual seeded native worlds, 931 props, 96 mining/build invalidations at tiers 1–8, 96 identical saved edit-record mesh replays, 48 seam-adjacent edits. Pure visual objects; no new matter/collision/save schema. |
+| 5 | Localized GPU foliage brush, pinned lantern sway and bounded material-specific fictional game impact/mining/water effects | Native actual hit, water entry and mining with all nine scale-tier effects, pool bound, expiry and terrain/save regressions. Matched grass camera 6,907 changed pixels inside a localized rectangle. Effects are presentation, not altered combat damage or terrain physics. |
+| 6 | Seed/time weather fronts, subtle coastal/valley mist, additional low-angle canopy scattering and coherent wind timing | 2,400-sample bounded/continuous climate test; real shadow-map atmosphere witness 326,155 changed pixels vs inactive control; 36 actual native matched camera frames across three tiers. Low path is gated off; the strict isolated GL test is byte-exact. In the cumulative matrix, four Low pairs remained byte-exact and two pairs each differed by only two pixels at a single 1/255 channel step. |
+| 7 | Standalone atmospheric free-surface lab, explicit alpha relative to open cut-cell capacity, moving interface and conservative shared staggered flux | 240 fixed ticks: crest +0.126424→−0.124079 m, first reversal 0.566667 s vs 0.550661 s analytical. Max volume drift 6.66e−16 m³, transport momentum residual 1.99e−13 kg·m/s, divergence 2.50e−9 s⁻¹; hydrostatic max pressure error 1.75e−6 Pa. Actual native geometry 144 surface cells. CFL violation rejected atomically. Six optimized and six ASan/UBSan/float-cast-overflow witnesses passed. |
+| 8 | Cumulative native regression and captured-artifact validation on the draft, exact Linux/Windows candidate and installed-upgrade gate | The CI workflow includes 59 new native frames (weather, terrain, story, tactile), deterministic standalone climate and tactile tests and the evolving-interface optimized/sanitized tests. It fails on missing, blank, indistinguishable, or materially changed Low control frames; no public release is made. |
+
+## How to reproduce the art checks
+
+Use the opt-in native capture modes on a disposable profile/world, not a player save. Set `SCALE_DISABLE_UPDATE_CHECKS=1`; use `--renderer opengl --no-save --preview-graphics <output-prefix>`. Select `SCALE_STORY_CAPTURE_ONLY=1`, `SCALE_TACTILE_CAPTURE_ONLY=1`, `SCALE_WEATHER_CAPTURE_ONLY=1` or `SCALE_FOREST_FLOOR_CAPTURE_ONLY=1` for the relevant matrix. Unset other capture flags. `tools/verify_realism_sprint.py` validates the four prefixes and `tools/verify_ocean_chop.py` measures matched phase-1 water ROIs against a recorded same-camera baseline.
+
+All image measurements are scene-specific, not global realism scores. A 1920×1080 drawable/3840×2160 internal Ultra allocation at 4× MSAA is not proof of 4K/120 FPS performance. A small measured tolerance of at most 16 pixels with at most one 8-bit channel increment in a Low weather pair covers raster edge rounding only; the separate native GL Low test still requires byte equality.
+
+## Open validation boundaries
+
+- Distant oblique ocean views can still show broad directional bands; near shore reflections can show softened grid-shaped highlights. The exterior shoreline stair-step seam is suppressed at High/Ultra, but the pre-existing angular underwater water-side wall can still be seen from a reef camera. These are visible art limitations, not claimed fixed.
+- Native ThinkPad timing of a short settled 960×540 tactile run is not a gameplay benchmark or matched feature-disabled comparison; Ultra frame-time spikes remain. No claim of zero stalls, 120 FPS or physical RTX performance.
+- The new evolving-interface solver is an isolated single-valued height-function VOF lab with sealed cut geometry. Overturning/breaking waves, dry horizontal shore advance, and live campaign/Quest integration are not certified. Rigid-lid and runtime paths are preserved.
+- Windows native CI uses a test-only software GL driver for game captures. Physical Windows RTX and standalone Quest 2 still require hardware validation.

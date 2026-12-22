@@ -13,7 +13,7 @@ concurrency:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,7 +60,7 @@ jobs:
           ./dx-geometry-bridge-smoke
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/terrain-view-budget-test.cpp -o terrain-view-budget-test
           ./terrain-view-budget-test
-          for check in ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke; do
+          for check in ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke field-weather-test tactile-effects-smoke; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc "tests/$check.cpp" -o "$check"
             "./$check"
           done
@@ -93,7 +93,7 @@ jobs:
           timeout 150 xvfb-run -a ./graphics-options-smoke "$PWD/preset-fixture-proof"
           timeout 240 xvfb-run -a -s '-screen 0 2560x1440x24' ./graphics-options-smoke "$PWD/preset-1080-fixture-proof" --1080p-proof
           ./scale-frontier --dx-scene-report
-          for check in leviathan-cut-cell-pressure leviathan-cut-cell-transport leviathan-cut-cell-actor leviathan-native-cut-cell-volume leviathan-cut-cell-free-surface; do
+          for check in leviathan-cut-cell-pressure leviathan-cut-cell-transport leviathan-cut-cell-actor leviathan-native-cut-cell-volume leviathan-cut-cell-free-surface leviathan-coupled-solid; do
             c++ -std=c++20 -O1 -g -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Isrc -fno-omit-frame-pointer -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all "tests/$check-test.cpp" -o "$check-sanitized"
             ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "./$check-sanitized"
           done
@@ -162,6 +162,14 @@ jobs:
           mkdir -p floor-proof
           SCALE_FOREST_FLOOR_CAPTURE_ONLY=1 timeout 240 xvfb-run -a ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/floor-proof/frame" | tee floor-native.txt
           grep -Fq 'PASS native forest floor tier switches at one shared rebuild per frame' floor-native.txt
+          mkdir -p story-proof tactile-proof weather-proof
+          SCALE_STORY_CAPTURE_ONLY=1 timeout 360 xvfb-run -a ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/story-proof/frame" | tee story-native.txt
+          grep -Fq 'PASS generated-world coastal dressing:' story-native.txt
+          SCALE_TACTILE_CAPTURE_ONLY=1 timeout 360 xvfb-run -a ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/tactile-proof/frame" | tee tactile-native.txt
+          grep -Fq 'PASS native tactile:' tactile-native.txt
+          SCALE_WEATHER_CAPTURE_ONLY=1 timeout 720 xvfb-run -a -s '-screen 0 2560x1440x24' ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/weather-proof/frame" | tee weather-native.txt
+          grep -Fq 'PASS seeded weather capture matrix:' weather-native.txt
+          python3 ../tools/verify_realism_sprint.py --weather weather-proof/frame --story story-proof/frame --tactile tactile-proof/frame --floor floor-proof/frame
       - name: Retain native Linux immersion proof
         uses: actions/upload-artifact@v4
         with:
@@ -171,6 +179,9 @@ jobs:
             installed/preset-proof/*.ppm
             installed/art-proof/*.ppm
             installed/floor-proof/*.ppm
+            installed/story-proof/*.ppm
+            installed/tactile-proof/*.ppm
+            installed/weather-proof/*.ppm
             installed/field-journal.ppm.shore-polish-*.ppm
           if-no-files-found: error
       - name: Rehearse exact Linux picker updates from stable and preview, with rollback
@@ -207,7 +218,7 @@ jobs:
           if-no-files-found: error
   windows:
     runs-on: windows-2022
-    timeout-minutes: 55
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
         with:
@@ -239,7 +250,7 @@ jobs:
           if errorlevel 1 exit /b 1
           terrain-view-budget-test.exe
           if errorlevel 1 exit /b 1
-          for %%i in (ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke) do (
+          for %%i in (ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke field-weather-test tactile-effects-smoke) do (
             cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc /Isrc tests\%%i.cpp /Fe:%%i.exe
             if errorlevel 1 exit /b 1
             %%i.exe
@@ -349,6 +360,16 @@ jobs:
             New-Item -ItemType Directory -Force $floorDir | Out-Null
             $floorPrefix=Join-Path $floorDir 'frame'
             $floorArgs='--renderer opengl --no-save --preview-graphics "' + $floorPrefix + '"'
+            $storyDir=Join-Path (Get-Location).Path 'story-proof'
+            $tactileDir=Join-Path (Get-Location).Path 'tactile-proof'
+            $weatherDir=Join-Path (Get-Location).Path 'weather-proof'
+            New-Item -ItemType Directory -Force $storyDir,$tactileDir,$weatherDir | Out-Null
+            $storyPrefix=Join-Path $storyDir 'frame'
+            $tactilePrefix=Join-Path $tactileDir 'frame'
+            $weatherPrefix=Join-Path $weatherDir 'frame'
+            $storyArgs='--renderer opengl --no-save --preview-graphics "' + $storyPrefix + '"'
+            $tactileArgs='--renderer opengl --no-save --preview-graphics "' + $tactilePrefix + '"'
+            $weatherArgs='--renderer opengl --no-save --preview-graphics "' + $weatherPrefix + '"'
             foreach ($argsLine in @('--no-save --verify-goblin-ai',
                                     '--no-save --verify-goblin-animation',
                                     '--no-save --verify-horror horror-native',
@@ -359,7 +380,10 @@ jobs:
                                     $immersionArgs,
                                     $presetArgs,
                                     $artArgs,
-                                    $floorArgs)) {
+                                    $floorArgs,
+                                    $storyArgs,
+                                    $tactileArgs,
+                                    $weatherArgs)) {
               $info.Arguments=$argsLine
               if ($argsLine -eq $immersionArgs) {
                 $info.EnvironmentVariables['SCALE_IMMERSION_CAPTURE_ONLY']='1'
@@ -376,6 +400,12 @@ jobs:
               if ($argsLine -eq $floorArgs) {
                 $info.EnvironmentVariables['SCALE_FOREST_FLOOR_CAPTURE_ONLY']='1'
               } else { $info.EnvironmentVariables.Remove('SCALE_FOREST_FLOOR_CAPTURE_ONLY') }
+              foreach ($capture in @(@{args=$storyArgs;key='SCALE_STORY_CAPTURE_ONLY'},
+                                      @{args=$tactileArgs;key='SCALE_TACTILE_CAPTURE_ONLY'},
+                                      @{args=$weatherArgs;key='SCALE_WEATHER_CAPTURE_ONLY'})) {
+                if ($argsLine -eq $capture.args) { $info.EnvironmentVariables[$capture.key]='1' }
+                else { $info.EnvironmentVariables.Remove($capture.key) }
+              }
               $check=[Diagnostics.Process]::new()
               $check.StartInfo=$info
               try {
@@ -383,7 +413,7 @@ jobs:
                 $null=$check.Handle
                 $stdout=$check.StandardOutput.ReadToEndAsync()
                 $stderr=$check.StandardError.ReadToEndAsync()
-                $timeout=if ($argsLine -eq $artArgs) { 480000 } else { 300000 }
+                $timeout=if ($argsLine -eq $weatherArgs) { 720000 } elseif ($argsLine -in @($artArgs,$storyArgs,$tactileArgs)) { 480000 } else { 300000 }
                 if (!$check.WaitForExit($timeout)) {
                   $check.Kill(); $check.WaitForExit()
                   $stdout.GetAwaiter().GetResult() | Write-Host
@@ -422,6 +452,13 @@ jobs:
                 }
                 if ($argsLine -eq $floorArgs -and $output -notlike '*PASS native forest floor tier switches at one shared rebuild per frame*') {
                   throw 'Windows real ground-cover tier proof missing'
+                }
+                if ($argsLine -eq $storyArgs -and $output -notlike '*PASS generated-world coastal dressing:*') { throw 'Windows coastal story proof missing' }
+                if ($argsLine -eq $tactileArgs -and $output -notlike '*PASS native tactile:*') { throw 'Windows tactile proof missing' }
+                if ($argsLine -eq $weatherArgs) {
+                  if ($output -notlike '*PASS seeded weather capture matrix:*') { throw 'Windows weather proof missing' }
+                  python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_realism_sprint.py') --weather $weatherPrefix --story $storyPrefix --tactile $tactilePrefix --floor $floorPrefix
+                  if ($LASTEXITCODE -ne 0) { throw 'Windows realism screenshots invalid' }
                 }
                 if ($argsLine -like '*--verify-world-threads*') {
                   if ($output -notlike '*PASS same-camera native shoreline polish matrix*') { throw 'Windows shoreline matrix missing' }
@@ -501,6 +538,9 @@ jobs:
             installed/preset-proof/*.ppm
             installed/art-proof/*.ppm
             installed/floor-proof/*.ppm
+            installed/story-proof/*.ppm
+            installed/tactile-proof/*.ppm
+            installed/weather-proof/*.ppm
             installed/field-journal.ppm.shore-polish-*.ppm
           if-no-files-found: error
       - name: Rehearse installed stable Windows update without publishing
