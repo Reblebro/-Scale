@@ -4,9 +4,20 @@
 // the player's persisted GraphicsOptions.  This can also be used when native
 // Vulkan / Direct3D render targets are implemented later.
 #include <algorithm>
+#include <array>
 #include <cstdint>
 
 namespace graphicsbackend {
+// Depth atlas quality ladder, separate from the game's configured quality.
+// Use whole tiers when a driver cannot represent the requested size.
+inline constexpr std::array<int,6> CanopyAtlasSizes{0,384,768,1536,2048,4096};
+constexpr int canopyAtlasSize(int quality,int maxTextureSize){
+    const int requested=CanopyAtlasSizes[std::clamp(quality,0,5)];
+    for(auto it=CanopyAtlasSizes.rbegin();it!=CanopyAtlasSizes.rend();++it)
+        if(*it<=requested&&*it<=maxTextureSize)return *it;
+    return 0;
+}
+
 struct TargetPlan {
     int width=1, height=1;
     int samples=1;

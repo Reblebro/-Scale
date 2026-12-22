@@ -125,7 +125,7 @@ class Renderer {
     int hudUniformWidth{},hudUniformHeight{};
     bool hudSamplersConfigured{};
 
-    int shadowSize=768;
+    int shadowSize=768,shadowRequest=-1;
     double shadowRadius=58.0;
     bool scaledScene=false;
     void beginScene();
@@ -152,6 +152,7 @@ class Renderer {
     bool canopyAvailable{},canopyValid{},canopyActive{};
     Vec canopyCenter{},canopySunDirection{};
     std::uint64_t canopyRevision{};
+    void prepareCanopy(int requested);
     void configureCanopy(unsigned shader);
 
     void configureField(unsigned program);

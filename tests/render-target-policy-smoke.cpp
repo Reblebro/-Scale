@@ -3,6 +3,11 @@
 #include <iostream>
 using graphicsbackend::planTargets;
 int main(){
+    using graphicsbackend::canopyAtlasSize;
+    assert(canopyAtlasSize(5,16384)==4096 && canopyAtlasSize(5,2048)==2048);
+    assert(canopyAtlasSize(5,1024)==768 && canopyAtlasSize(5,767)==384);
+    assert(canopyAtlasSize(5,383)==0 && canopyAtlasSize(0,16384)==0);
+    assert(canopyAtlasSize(1,16384)==384);
     // Exact texture dimensions and aspect ratio are retained when supported.
     auto p=planTargets(2560,1440,200,16384,16384,8,4);
     assert(p.width==5120 && p.height==2880 && p.samples==2);

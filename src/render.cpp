@@ -685,6 +685,27 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             albedo*=1.+(grit-.5)*.34*fade;
             relief=mix(relief,grit,.22*fade);
         }
+        if(surfaceQuality==3 && (layer==1 || layer==2 || layer==3 || layer==42)){
+            // Short turf fibres and sparse weathered stones, anchored to the
+            // material (not the camera). Derivative fading keeps silhouettes
+            // and distant edges clean; the microscopic octave still owns zoom.
+            vec2 uv=terrainPosition.xz*vec2(16.,20.);
+            float pixelWidth=max(length(dFdx(uv)),length(dFdy(uv)));
+            float blend=(1.-smoothstep(.22,.95,pixelWidth))*(1.-smoothstep(4.,16.,detailInvBody));
+            vec3 q=vec3(uv.x,terrainPosition.y*.7,uv.y)/64.;
+            vec3 qx=dFdx(q),qy=dFdy(q);
+            if(blend>0.){
+                float ridge=textureGrad(geology,q+vec3(.76,.18,.42),qx,qy).r;
+                float grit=textureGrad(geology,q*1.7+vec3(.21,.62,.73),qx*1.7,qy*1.7).r;
+                float turf=layer==1?smoothstep(.44,.82,faceNormal.y):0.;
+                float thread=cos(uv.x*2.4+uv.y*.64+ridge*4.8);
+                float blade=smoothstep(.12,.82,thread)*smoothstep(.42,.68,ridge)*turf;
+                float gravel=smoothstep(.64,.82,grit)*smoothstep(.39,.62,ridge)*(1.-turf);
+                albedo=mix(albedo,albedo*vec3(.81,1.12,.74),blade*.63*blend);
+                albedo=mix(albedo,albedo*vec3(1.37,1.26,1.1)+vec3(.013),gravel*.69*blend);
+                relief=mix(relief,clamp(relief+.20*blade+.30*gravel,0.,1.),blend);
+            }
+        }
         if(surfaceQuality>0){
             float strength=layer==8?.040:layer==9?.018:layer==1?.016:.025;
             faceNormal=materialNormal(surface,normalize(faceNormal),relief,strength*(surfaceQuality==3?1.45:1.));
@@ -1765,7 +1786,7 @@ std::string GraphicsOptions::label(int row) const{
         case 1:return std::array<const char*,6>{"Off","FXAA","2x MSAA","4x MSAA","8x MSAA","4x + FXAA"}[v];
         case 2:case 6:case 7:return quality[v];
         case 10:return v==4?"Ultra":quality[v];
-        case 3:return std::array<const char*,6>{"Off","384","768","1536","2048","4096"}[v];
+        case 3:return v?std::to_string(graphicsbackend::CanopyAtlasSizes[v]):"Off";
         case 4:return v==4?"Ultra":quality[v];
         case 5:return std::array<const char*,4>{"Near","Reduced","Standard","Far"}[v];
         case 8:return v?"On":"Off";
@@ -1794,13 +1815,18 @@ std::string GraphicsOptions::label(int row) const{
     return {};
 }
 void GraphicsOptions::preset(int level){
-    // Presets affect picture quality, never the requested rendering API.
-    const int savedBackend=backend;
+    if(level<0||level>4)return;
+    // Keep eye comfort, presentation timing and the requested renderer.
+    // Only the explicitly named PACE 120 preset changes the pacing knobs.
+    const int savedBackend=backend,savedFov=fovScale,savedVsync=vsync,savedFps=fps;
     *this=GraphicsOptions{};
-    backend=savedBackend;
-    if(level==0){resolution=70;shadows=1;rays=0;distance=1;detail=1;foliage=1;fps=1;shadowRange=1;shadowFilter=0;weaponFX=1;}
-    if(level==2){aa=1;bloom=1;occlusion=1;shadows=3;rays=2;detail=3;anisotropy=3;shadowFilter=2;fps=3;weaponFX=3;}
-    if(level==3){resolution=100;aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=3;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;fps=3;weaponFX=3;aoPower=3;aoRadius=3;bloomPower=3;bloomRadius=2;}
+    backend=savedBackend;fovScale=savedFov;vsync=savedVsync;fps=savedFps;
+    if(level==0){resolution=70;shadows=1;rays=0;distance=1;detail=1;foliage=1;shadowRange=1;shadowFilter=0;weaponFX=1;}
+    if(level==2){
+        aa=1;bloom=1;occlusion=1;shadows=3;rays=3;
+        detail=3;foliage=3;anisotropy=3;shadowFilter=2;weaponFX=3;
+    }
+    if(level==3){resolution=100;aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=3;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;weaponFX=3;aoPower=3;aoRadius=3;bloomPower=3;bloomRadius=2;}
     // Keep normal view distance and character detail at a lower GPU budget.
     // 120 is a cap, not a claim about the player's display or hardware.
     if(level==4){resolution=75;shadows=1;rays=0;foliage=1;shadowRange=1;shadowFilter=0;fps=4;vsync=0;}
@@ -1980,6 +2006,12 @@ std::string Renderer::graphicsLabel(int row) const{
         const int actual=activeSamples();
         if(actual<desired)return actual>1?std::to_string(actual)+"x (limited)":"FXAA fallback";
     }
+    if(row==3 && graphics_.shadows>0){
+        const int desired=graphicsbackend::CanopyAtlasSizes[graphics_.shadows];
+        const int plan=graphicsbackend::canopyAtlasSize(graphics_.shadows,maxTextureSize);
+        const int effective=shadowRequest==plan?(canopyAvailable&&shadowSize<=plan?shadowSize:0):plan;
+        if(effective<desired)return effective>0?std::to_string(effective)+" (limited)":"Unavailable";
+    }
     if(row==12 && graphics_.anisotropy>0){
         if(maxAnisotropy<=1)return "Unsupported";
         if(float(1<<graphics_.anisotropy)>maxAnisotropy)return std::to_string(int(maxAnisotropy))+"x (limited)";
@@ -2127,17 +2159,46 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
     logarithmicDepth=v.far/v.near>2e6;
 }
 
+void Renderer::prepareCanopy(int requested){
+    if(shadowRequest==requested)return; // an unsupported request is not retried per frame
+    shadowRequest=requested;
+    if(canopyAvailable && shadowSize==requested)return;
+    glActiveTexture(0x84c4);
+    for(auto it=graphicsbackend::CanopyAtlasSizes.rbegin();it!=graphicsbackend::CanopyAtlasSizes.rend();++it){
+        const int size=*it;
+        if(size<=0 || size>requested)continue;
+        if(size==shadowSize && canopyAvailable)break;
+        // Validate a replacement before throwing away the last working map.
+        // A failed allocation cannot be mistaken for a completed shadow pass.
+        for(int i=0;i<16 && glGetError()!=0;++i){}
+        unsigned attempt{};glGenTextures(1,&attempt);glBindTexture(Texture,attempt);
+        glTexImage2D(Texture,0,0x81a6,size,size,0,0x1902,0x1405,nullptr);
+        glTexParameteri(Texture,FilterMin,Linear);glTexParameteri(Texture,FilterMag,Linear);
+        glTexParameteri(Texture,0x884c,0x884e);glTexParameteri(Texture,0x884d,0x0203);
+        glTexParameteri(Texture,WrapS,Edge);glTexParameteri(Texture,WrapT,Edge);
+        glBindFramebuffer(Framebuffer,canopyTarget);
+        glFramebufferTexture2D(Framebuffer,DepthAttachment,Texture,attempt,0);
+        const auto status=glCheckFramebufferStatus(Framebuffer);
+        if(glGetError()==0 && status==Complete && attempt){
+            glDeleteTextures(1,&canopyDepth);canopyDepth=attempt;
+            shadowSize=size;canopyAvailable=true;canopyValid=false;
+            break;
+        }
+        glFramebufferTexture2D(Framebuffer,DepthAttachment,Texture,canopyDepth,0);
+        glDeleteTextures(1,&attempt);
+    }
+    glBindTexture(Texture,canopyAvailable?canopyDepth:0);glActiveTexture(0x84c0);
+    beginScene();
+}
 bool Renderer::beginCanopy(std::uint64_t revision){
-    if(!canopyAvailable || !view.forestLighting || graphics_.shadows==0)return false;
-    const int size=std::array<int,6>{0,384,768,1536,2048,4096}[graphics_.shadows];
+    if(!view.forestLighting || graphics_.shadows==0)return false;
+    const int requested=graphicsbackend::canopyAtlasSize(graphics_.shadows,maxTextureSize);
+    if(!requested)return false;
+    prepareCanopy(requested);
+    // If a downsize failed, do not silently use a more expensive atlas.
+    if(!canopyAvailable || shadowSize>requested)return false;
     const double radius=std::array<double,4>{24.,40.,58.,80.}[graphics_.shadowRange];
     if(radius!=shadowRadius){shadowRadius=radius;canopyValid=false;}
-    if(size!=shadowSize){
-        glActiveTexture(0x84c4);glBindTexture(Texture,canopyDepth);
-        glTexImage2D(Texture,0,0x81a6,size,size,0,0x1902,0x1405,nullptr);
-        glBindTexture(Texture,0);glActiveTexture(0x84c0);
-        shadowSize=size;canopyValid=false;
-    }
     const Vec center{std::floor(view.camera.x/8.0)*8.0,32.0,std::floor(view.camera.z/8.0)*8.0};
     canopyActive=true;
     if(canopyValid && center==canopyCenter && revision==canopyRevision && view.shadowSun==canopySunDirection)return false;

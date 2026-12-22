@@ -41,10 +41,24 @@ int main(int argc,char** argv){
     check(oldProfile.motionBlur==0 && oldProfile.depthOfField==0 &&
           oldProfile.saturation==2 && oldProfile.weaponFX==2,
           "v4 profile did not retain neutral defaults");
-    GraphicsOptions pace;pace.backend=2;pace.preset(4);
+    GraphicsOptions picture;picture.backend=2;picture.fovScale=3;picture.vsync=0;picture.fps=2;
+    picture.motionBlur=3;picture.depthOfField=3;
+    for(int preset=0;preset<4;++preset){
+        picture.preset(preset);
+        check(picture.backend==2&&picture.fovScale==3&&picture.vsync==0&&picture.fps==2,
+              "picture preset overrode renderer, FOV or pacing");
+        check(picture.motionBlur==0&&picture.depthOfField==0&&picture.grain==0,
+              "picture preset forced a cinematic blur");
+    }
+    const auto selected=picture;picture.preset(12);
+    check(picture==selected,"invalid preset changed an existing picture profile");
+    GraphicsOptions high;high.preset(2);
+    check(high.detail==3&&high.foliage==3&&high.rays==3&&high.shadowFilter==2&&high.shadows==3,
+          "High no longer selects detailed terrain, foliage and canopy shafts");
+    GraphicsOptions pace;pace.backend=2;pace.fovScale=3;pace.preset(4);
     check(pace.fps==4 && pace.vsync==0 && pace.resolution==75 &&
           pace.detail==GraphicsOptions{}.detail && pace.distance==GraphicsOptions{}.distance &&
-          pace.rays==0 && pace.shadows==1 && pace.motionBlur==0 && pace.backend==2,
+          pace.rays==0 && pace.shadows==1 && pace.motionBlur==0 && pace.backend==2 && pace.fovScale==3,
           "PACE 120 must reduce GPU work without overriding renderer or character detail");
     GraphicsOptions ultra;ultra.preset(3);
     check(ultra.motionBlur==0 && ultra.depthOfField==0 && ultra.grain==0,
@@ -125,8 +139,11 @@ int main(int argc,char** argv){
         check(pixels("vignette.ppm")!=base,"vignette setting did not change rendered image");
         r.graphics().preset(1);r.graphics().grain=2;render("grain.ppm",1);
         check(pixels("grain.ppm")!=base,"film grain setting did not change rendered image");
-        r.graphics().preset(3);render("ultra.ppm",1);pixels("ultra.ppm");
-        r.graphics().preset(0);render("low.ppm",1);pixels("low.ppm");
+        r.graphics().preset(2);render("high.ppm",1);auto highPixels=pixels("high.ppm");
+        r.graphics().preset(3);render("ultra.ppm",1);auto ultraPixels=pixels("ultra.ppm");
+        check(r.graphicsLabel(3)!="Unavailable","Ultra canopy failed to allocate a usable atlas");
+        r.graphics().preset(0);render("low.ppm",1);auto lowPixels=pixels("low.ppm");
+        check(highPixels!=lowPixels&&ultraPixels!=highPixels,"presets did not differ in actual rendering");
         r.graphics().preset(4);render("pace120.ppm",1);pixels("pace120.ppm");
         check(r.effectiveRenderScale()==75,"PACE 120 did not apply the actual render scale");
         r.graphics().resolution=25;render("quarter.ppm",1);pixels("quarter.ppm");
