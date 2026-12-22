@@ -205,7 +205,8 @@ void dxTerrainGeology(float3 relative,float3 whole,float3 fine,float3 dx,float3 
                 // Flatten worn dirt without leveling the actual roof.
                 // Foot traffic compacts the shoulders of wheel tracks.
                 float flecks=grit*smoothstep(.34,.63,g.z);
-                float rut=layer==42?(.38+.55*g.x)*(1.-smoothstep(.12,.44,abs(uv.x-.79+(g.x-.5)*.32))):0.;
+)HLSL"
+    R"HLSL(                float rut=layer==42?(.38+.55*g.x)*(1.-smoothstep(.12,.44,abs(uv.x-.79+(g.x-.5)*.32))):0.;
                 float wet=layer==42?smoothstep(.47,.69,g.x)*
                     (1.-smoothstep(.18,.67,abs(uv.x+.04))):0.;
                 float earth=(1.-turf)*reliefFade;

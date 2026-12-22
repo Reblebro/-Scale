@@ -233,7 +233,8 @@ void dxVaultSurface(float3 relative,float3 originFine,float3 dx,float3 dy,float3
     float strength=.0052;
     base=tint;
     if(stone){
-        base*=float3(.64,.66,.67)*(1.+broad*.36+body*.24+fine*.14);
+)HLSL"
+    R"HLSL(        base*=float3(.64,.66,.67)*(1.+broad*.36+body*.24+fine*.14);
         base+=float3(.080,.066,.042)*smoothstep(.13,.29,body+fine*.44);
     }else if(brine){
         base*=lerp(float3(.31,.49,.48),float3(.60,.85,.75),smoothstep(.03,.24,broad+.68*body))*(1.+fine*.13);

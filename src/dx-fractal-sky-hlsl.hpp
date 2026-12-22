@@ -229,7 +229,8 @@ float3 dxFractalSkyField(float3 ray,float3 sunDirection,float3 sky,float elapsed
         float highNoise=.78*dxCloudOctave(high,.61,highDx,highDy)+
                         .22*dxCloudOctave(high*3.,.43,highDx*3.,highDy*3.);
         float cirrus=smoothstep(.45,.79,highNoise)*fade*.38;
-        float3 nightInk=float3(.038,.055,.090)+float3(.11,.14,.22)*pow(max(0.,dot(ray,moon)),12.0);
+)HLSL"
+    R"HLSL(        float3 nightInk=float3(.038,.055,.090)+float3(.11,.14,.22)*pow(max(0.,dot(ray,moon)),12.0);
         float3 highInk=lerp(float3(.73,.81,.90),float3(.95,.52,.30),haze*(.45+.55*sun));
         float cirrusAlpha=cirrus*(.60+.40*day);
         transmission=1.-cirrusAlpha;

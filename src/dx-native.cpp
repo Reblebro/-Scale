@@ -372,7 +372,8 @@ ReplayPixel PSReplay(PSInput input,bool frontFace : SV_IsFrontFace) {
             float3 v=dxUnit(-input.world,face),h=dxUnit(v+sun,n);
             float rough=clamp(materialRoughness,.38,.96);
             float nh=max(0.,dot(n,h)),nv=max(.04,dot(n,v)),nl=max(0.,dot(n,sun));
-            float a2=pow(rough,4.),d=nh*nh*(a2-1.)+1.;
+)HLSL"
+    R"HLSL(            float a2=pow(rough,4.),d=nh*nh*(a2-1.)+1.;
             float distribution=a2/(3.14159*d*d),k=(rough+1.)*(rough+1.)*.125;
             float visibility=nv/(nv*(1.-k)+k)*nl/(nl*(1.-k)+k);
             float fresnel=.035+.965*pow(1.-saturate(dot(v,h)),5.);
