@@ -1,0 +1,229 @@
+#pragma once
+#include "vr-water-cut-geometry.hpp"
+#include <algorithm>
+#include <limits>
+#include <optional>
+#include <span>
+
+namespace leviathan::cutcell {
+// Standalone lab. The runtime remains on the full-cell canonical domain.
+// Every geometry is a fresh immutable snapshot, not a cache across edits.
+enum class Boundary : unsigned char { Closed, Open, LateralWall, Surface, NumericalShell };
+enum class SurfaceMode { RigidLid, DynamicAtmospheric };
+struct CutFaceGeometry {
+    static constexpr int S=LocalWater::Side,N=LocalWater::Count;
+    using Scalar=std::array<double,N>;
+    using Values=std::array<Scalar,3>;
+    bool valid{};
+    Vec origin{};
+    double h{},density{};
+    Scalar cellVolume{},freeSurfaceArea{};
+    Values apertureArea{},dualVolume{},dualMass{};
+    std::array<std::array<Boundary,N>,3> boundary{};
+    static int next(int i,int a){
+        const int stride=a==0?1:a==1?S:S*S;
+        return (i/stride)%S==S-1?-1:i+stride;
+    }
+    static Vec position(int i,double h,Vec origin){
+        return origin+Vec{(i%S)*h,(i/S%S)*h,(i/(S*S))*h};
+    }
+};
+inline CutFaceGeometry measure(const scalevr::LabWorld& world,const scalevr::WetFootprint& footprint,
+                               const LocalWater& water,Vec offset={}){
+    using G=CutFaceGeometry;
+    G g;
+    if(!water.validMetadata()||!finite(offset))return {};
+    const double h=water.cellSize;
+    g.h=h;g.origin=water.origin+offset;g.density=water.cellMass/(h*h*h);
+    if(!std::isfinite(g.density)||g.density<=0)return {};
+    const auto grid=scalevr::measureWetGrid(world,footprint,water,offset);
+    if(!grid.valid)return {};
+    for(int i=0;i<G::N;++i){
+        g.cellVolume[i]=grid.cells[i].volume;
+        const int y=i/G::S%G::S;
+        Vec lo=G::position(i,h,g.origin),hi=lo+Vec{h,h,h};
+        if(g.cellVolume[i]>0.&&lo.y<footprint.surface&&g.origin.y+(y+1)*h>=footprint.surface){
+            hi.y=footprint.surface;
+            const auto top=scalevr::measureWetBox(world,footprint,{lo,hi});
+            if(!top.valid)return {};
+            g.freeSurfaceArea[i]=top.face[3];
+        }
+    }
+    for(int i=0;i<G::N;++i)for(int a=0;a<3;++a){
+        const int j=G::next(i,a);
+        const double area=grid.cells[i].face[2*a+1];
+        if(j>=0&&std::abs(area-grid.cells[j].face[2*a])>1e-10*h*h)return {};
+        if(area<=0.)continue;
+        Vec lo=G::position(i,h,g.origin),hi=lo+Vec{h,h,h};
+        const double plane=g.origin[a]+((i/(a==0?1:a==1?G::S:G::S*G::S))%G::S+1)*h;
+        if(a==1&&std::abs(plane-footprint.surface)<=1e-12*h)
+            g.boundary[a][i]=Boundary::Surface;
+        else if((a==0&&(std::abs(plane-footprint.minX)<=1e-12*h||std::abs(plane-footprint.maxX)<=1e-12*h))||
+                (a==2&&(std::abs(plane-footprint.minZ)<=1e-12*h||std::abs(plane-footprint.maxZ)<=1e-12*h)))
+            g.boundary[a][i]=Boundary::LateralWall;
+        else if(j<0)g.boundary[a][i]=Boundary::NumericalShell;
+        else if(g.cellVolume[i]>0.&&g.cellVolume[j]>0.)g.boundary[a][i]=Boundary::Open;
+        if(g.boundary[a][i]==Boundary::Closed)continue;
+        g.apertureArea[a][i]=area;
+        // Only two-sided internal faces are inertial degrees of freedom.
+        if(g.boundary[a][i]!=Boundary::Open)continue;
+        lo[a]=plane-.5*h; hi[a]=plane+.5*h;
+        const auto dual=scalevr::measureWetBox(world,footprint,{lo,hi});
+        if(!dual.valid||dual.volume<=0.)return {};
+        g.dualVolume[a][i]=dual.volume;
+        g.dualMass[a][i]=g.density*dual.volume;
+        if(!std::isfinite(g.dualMass[a][i]))return {};
+    }
+    g.valid=true;return g;
+}
+
+class Pressure {
+public:
+    using G=CutFaceGeometry;
+    using Scalar=G::Scalar;
+    using Field=std::array<Vec,G::N>;
+    enum class Failure { None, InvalidGeometry, InvalidInput, UnsupportedMovingSurface, Convergence, Energy };
+    struct Report {
+        bool accepted{};Failure failure=Failure::InvalidGeometry;
+        int iterations{};
+        double before{},after{},energyBefore{},energyAfter{};
+        Vec fluidPressureImpulse{},wallReaction{};
+    };
+    static std::optional<Pressure> build(const G& g){
+        if(!g.valid||!std::isfinite(g.h)||g.h<=0||!finite(g.origin)||
+           !std::isfinite(g.density)||g.density<=0)return {};
+        Pressure out;
+        out.geometry_=g;
+        const double cap=g.h*g.h*g.h,area=g.h*g.h;
+        if(!std::isfinite(cap)||cap<=0.)return {};
+        for(int i=0;i<G::N;++i){
+            const double v=g.cellVolume[i];
+            if(!std::isfinite(v)||v<0.||v>cap*(1.+1e-10)||
+               !std::isfinite(g.freeSurfaceArea[i])||g.freeSurfaceArea[i]<0.||g.freeSurfaceArea[i]>area*(1.+1e-10))return {};
+            out.root_[i]=std::sqrt(v);
+        }
+        for(int i=0;i<G::N;++i)for(int a=0;a<3;++a){
+            const auto A=g.apertureArea[a][i],m=g.dualMass[a][i],v=g.dualVolume[a][i];
+            const auto bc=g.boundary[a][i];
+            if(!std::isfinite(A)||A<0||A>area*(1.+1e-10)||!std::isfinite(m)||m<0||
+               !std::isfinite(v)||v<0||v>cap*(1.+1e-10))return {};
+            if(bc!=Boundary::Open){
+                if(m!=0.||v!=0.||(bc==Boundary::Closed&&A!=0.))return {};
+                continue;
+            }
+            const int j=G::next(i,a);
+            if(A<=0.||m<=0.||v<=0.||j<0||out.root_[i]<=0.||out.root_[j]<=0.||
+               std::abs(m-g.density*v)>1e-12*m)return {};
+            const double c=A*A/m;
+            if(!std::isfinite(c)||c<=0.)return {};
+            out.faces_[out.count_++]={i,j,a,A,m,c};
+            out.diagonal_[i]+=c/g.cellVolume[i];out.diagonal_[j]+=c/g.cellVolume[j];
+            if(!std::isfinite(out.diagonal_[i])||!std::isfinite(out.diagonal_[j]))return {};
+        }
+        return out;
+    }
+    const G& geometry()const{return geometry_;}
+    struct Face { int i,j,a;double area,mass,coefficient; };
+    auto faces()const{ return std::span<const Face>(faces_.data(),count_); }
+    Scalar divergence(const Field& u)const{
+        Scalar d{};
+        for(const auto& f:faces()){
+            const double q=f.area*u[f.i][f.a];
+            d[f.i]+=q; d[f.j]-=q;
+        }
+        for(int i=0;i<G::N;++i)if(root_[i]>0.)d[i]/=geometry_.cellVolume[i];
+        return d;
+    }
+    Scalar apply(const Scalar& p,double dt)const{
+        Scalar result{};
+        for(const auto& f:faces()){
+            const double change=dt*f.coefficient*(p[f.i]-p[f.j]);
+            result[f.i]+=change;result[f.j]-=change;
+        }
+        for(int i=0;i<G::N;++i)if(root_[i]>0.)result[i]/=geometry_.cellVolume[i];
+        return result;
+    }
+    static double inner(const Scalar& a,const Scalar& b){
+        double value=0.;for(int i=0;i<G::N;++i)value+=a[i]*b[i];return value;
+    }
+    double energy(const Field& u)const{
+        double e=0.;
+        for(const auto& f:faces())e+=.5*f.mass*u[f.i][f.a]*u[f.i][f.a];
+        return e;
+    }
+    Report project(Field& u,double dt,SurfaceMode mode=SurfaceMode::RigidLid,
+                   int limit=256,double tolerance=1e-9)const{
+        Report r;
+        // An atmospheric pressure boundary needs interface advancement.
+        // Refuse it here instead of leaking through a static wet surface.
+        if(mode==SurfaceMode::DynamicAtmospheric){r.failure=Failure::UnsupportedMovingSurface;return r;}
+        r.failure=Failure::InvalidInput;
+        if(!std::isfinite(dt)||dt<=0.||!std::isfinite(tolerance)||tolerance<=0.||limit<1||limit>1024)return r;
+        for(int i=0;i<G::N;++i){
+            if(!finite(u[i]))return r;
+            for(int a=0;a<3;++a)if(geometry_.boundary[a][i]!=Boundary::Open&&u[i][a]!=0.)return r;
+        }
+        r.energyBefore=energy(u);
+        if(!std::isfinite(r.energyBefore))return r;
+        Scalar x{},res=divergence(u),z{},direction{};
+        const auto maxAbs=[](const Scalar& q){double m=0.;for(double a:q){
+            if(!std::isfinite(a))return std::numeric_limits<double>::infinity();
+            m=std::max(m,std::abs(a));
+        }return m;};
+        r.before=maxAbs(res);
+        if(!std::isfinite(r.before))return r;
+        for(int i=0;i<G::N;++i){
+            res[i]*=-root_[i];
+            if(diagonal_[i]>0.)z[i]=(res[i]/diagonal_[i])/dt;
+        }
+        direction=z;
+        double rho=inner(res,z);
+        const auto residual=[&](){
+            double m=0.;
+            for(int i=0;i<G::N;++i)if(root_[i]>0.)m=std::max(m,std::abs(res[i]/root_[i]));
+            return m;
+        };
+        r.failure=Failure::Convergence;
+        for(int k=0;k<limit&&residual()>tolerance*.25;++k){
+            Scalar ax{};
+            for(const auto& f:faces()){
+                const double w=dt*f.coefficient*(direction[f.i]/root_[f.i]-direction[f.j]/root_[f.j]);
+                ax[f.i]+=w/root_[f.i];ax[f.j]-=w/root_[f.j];
+            }
+            const double denom=inner(direction,ax);
+            if(!std::isfinite(denom)||denom<=0.||!std::isfinite(rho)||rho<=0.)return r;
+            const double alpha=rho/denom;
+            for(int i=0;i<G::N;++i){
+                x[i]+=alpha*direction[i];res[i]-=alpha*ax[i];
+                if(diagonal_[i]>0.)z[i]=(res[i]/diagonal_[i])/dt;
+            }
+            ++r.iterations;
+            if(residual()<=tolerance*.25)break;
+            const double next=inner(res,z);
+            if(!std::isfinite(next)||next<=0.)return r;
+            for(int i=0;i<G::N;++i)direction[i]=z[i]+next/rho*direction[i];
+            rho=next;
+        }
+        auto trial=u;
+        for(const auto& f:faces()){
+            const double impulse=dt*f.area*(x[f.i]/root_[f.i]-x[f.j]/root_[f.j]);
+            trial[f.i][f.a]+=impulse/f.mass;
+            r.fluidPressureImpulse[f.a]+=f.mass*(trial[f.i][f.a]-u[f.i][f.a]);
+        }
+        r.after=maxAbs(divergence(trial));
+        if(r.after>tolerance||!finite(r.fluidPressureImpulse))return r;
+        r.energyAfter=energy(trial);
+        r.failure=Failure::Energy;
+        if(!std::isfinite(r.energyAfter)||r.energyAfter>r.energyBefore+1e-12*std::max(1.,r.energyBefore))return r;
+        // This resultant belongs to the external rigid geometry constraint.
+        // Interior oriented pressure forces are shared equal/opposite.
+        r.wallReaction=r.fluidPressureImpulse*(-1.);
+        u=trial;r.accepted=true;r.failure=Failure::None;return r;
+    }
+private:
+    G geometry_{};
+    Scalar root_{},diagonal_{};
+    std::array<Face,3*G::N> faces_{};
+    int count_{};
+};
+}
