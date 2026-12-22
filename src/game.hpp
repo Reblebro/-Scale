@@ -16,6 +16,7 @@
 #include "expedition.hpp"
 #include "movement.hpp"
 #include "campaign-swim.hpp"
+#include "campaign-water-sensory.hpp"
 #include "campaign-sub.hpp"
 #include "world-threads.hpp"
 #include "field-kits.hpp"
@@ -362,6 +363,10 @@ class Game {
     double solarClock=solarcycle::InitialClock;
     mobility::Vertical vertical;
     campaign_swim::State swimming;
+    campaign_sensory::Cues waterCues;
+    Mesh waterBubbleMesh;
+    Geometry waterBubbleGeometry;
+    void drawWaterCues(const View& view);
     campaign_sub::State scoutSub;
     bool scoutReturnTracked{};
     Mesh scoutHull,scoutHelm;

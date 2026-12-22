@@ -11,6 +11,8 @@ Vec witnessSocket(int side);
 void witnessEye(Geometry& shape,bool clouded);
 void witnessSound(double pan,double strength);
 void forestAudio(bool enabled,double gain,bool night);
+// Set the listener medium on the shared SDL mixer before its next fill.
+void campaignWaterAudio(bool submerged,double scale,double stroke);
 // End the current world audio session without closing the shared menu device.
 void resetWorldAudio();
 // Procedural, soft surface footsteps. Uses the existing bounded SDL mixer.

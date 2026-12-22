@@ -1697,6 +1697,9 @@ void Game::frameDuration(double elapsed){
 }
 
 void Game::update(double dt,const Motion& controls,double elapsed) {
+    const Vec cueStart=feet;
+    const int cueLevel=level;
+    const bool cuePilot=scoutSub.piloting;
     if(!paused)rollCooldown=std::max(0.0,rollCooldown-dt);
     if(!paused && rifleReloadRemaining>0){
         rifleReloadRemaining=std::max(0.0,rifleReloadRemaining-dt);
@@ -1764,6 +1767,26 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
             }
         }
     }
+    // Observe actual movement after all displacement owners have completed.
+    // The listener medium also applies in the submerged scout cabin; bubbles
+    // and swim-stroke audio only follow a moving, input-driven swimmer.
+    const bool submerged=modernWorld&&level<0&&!flying&&wantsCapture()&&
+        (swimming.active||scoutSub.piloting)&&world.waterAt(camera());
+    double stroke=0.;
+    if(submerged&&swimming.active&&!scoutSub.piloting&&!cuePilot&&cueLevel==level){
+        const auto aim=aimFrame(yaw,pitch);
+        const double rise=controls.rise-(controls.crouch?1.:0.);
+        const double effort=std::clamp(std::hypot(controls.ahead,controls.across)+std::abs(rise)*.68,0.,1.);
+        const Vec direction=unit(Vec{std::sin(yaw),0.,-std::cos(yaw)}*controls.ahead+
+            aim.right*controls.across+Vec{0.,rise,0.});
+        // A current that moves the swimmer sideways while they push into a
+        // wall does not stand in for progress in the active stroke direction.
+        const Vec progress=direction*std::max(0.,dot(feet-cueStart,direction));
+        stroke=waterCues.advance(dt,true,camera(),aim.right,aim.forward,progress,body(),effort,
+            [&](Vec p){return world.waterAt(p);},
+            [&](Vec p){return world.seed?campaign_water::current(p,*world.seed):Vec{};});
+    }else waterCues.clear();
+    campaignWaterAudio(submerged,body(),stroke);
     updateHorrorAudio(dt);
     updateLesson();
     if(!paused&&!saveFile.empty()&&(fileTimer+=dt)>7){
@@ -2598,6 +2621,36 @@ struct MeasureFrame {
     ~MeasureFrame(){benchmarkFrame=nullptr;}
 };
 }
+void Game::drawWaterCues(const View& view){
+    if(!waterCues.active()||renderer.graphics().detail==0)return;
+    auto& geometry=waterBubbleGeometry;
+    geometry.points.clear();
+    // Camera-relative vertices preserve precision at a microscopic scale.
+    // One bounded mesh and one draw, with no simulation or render-queue sources.
+    constexpr std::array<std::array<double,2>,8> Ring{{
+        {1.,0.},{.70710678118,.70710678118},{0.,1.},{-.70710678118,.70710678118},
+        {-1.,0.},{-.70710678118,-.70710678118},{0.,-1.},{.70710678118,-.70710678118}
+    }};
+    for(const auto& bubble:waterCues.bubbles){
+        if(!bubble.live())continue;
+        const Vec local=bubble.position-view.camera;
+        if(dot(local,view.forward)<view.near+bubble.radius||length(local)>bubble.body*7.)continue;
+        const double phase=bubble.age/bubble.lifetime;
+        const double r=bubble.radius*(.85+.32*phase);
+        const float glow=float(std::clamp((1.-phase)*4.,0.,1.))*.62f+.12f;
+        const Color shade{glow*.42f,glow*.79f,glow};
+        for(std::size_t i=0;i<Ring.size();++i){
+            const auto a=Ring[i],b=Ring[(i+1)%Ring.size()];
+            const Vec da=(view.right*a[0]+view.up*a[1])*r,db=(view.right*b[0]+view.up*b[1])*r;
+            geometry.quad(local+da,local+db,local+db*.69,local+da*.69,Quartz,shade);
+        }
+    }
+    if(!geometry.points.empty()){
+        waterBubbleMesh.upload(geometry,true);
+        renderer.draw(waterBubbleMesh,view.camera,1,0,nullptr,.18f);
+    }
+}
+
 void Game::drawField(){
     if(usedTurns!=generator.turns)makeCoil();
     if(dirtyGrid)makeCircuitMesh();
@@ -2860,6 +2913,7 @@ void Game::drawField(){
     }
     renderer.draw(grid);
     if(surveyReady){drawSignalStations(eye);drawTideDesk(eye);drawEchoWreck(eye);drawCoastalFish(eye);drawLanternGardens(eye);drawSmallRoad(eye);drawRefuge(eye);drawKeeperTrail(eye);}
+    if(view.submerged&&!scoutSub.piloting)drawWaterCues(view);
     if(warning)drawWarningPost(*warning);
     if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(eye-*scoutSub.position)<100.){
         if(!scoutHull.vertices)buildScoutMeshes();
@@ -6354,6 +6408,43 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         if(!overlapsField(feet,body())&&aimsAtEchoRecorder()){reachable=true;break;}
     }
     require(reachable,"actual wreck has an unobstructed swim approach");
+    {
+        // Exercise the real wet query, swept displacement, GPU mesh and
+        // authoritative wreck fixture without moving the test's quest state.
+        const double originalYaw=yaw,originalPitch=pitch;
+        const auto edits=world.revision();
+        bool drewCues=false;
+        for(int sector=0;sector<16&&!drewCues;++sector){
+            yaw=sector*Pi/8.;
+            pitch=0.;
+            const auto frame=aimFrame(yaw,pitch);
+            const Vec eye=camera();
+            waterCues.clear();
+            for(int tick=0;tick<90&&!waterCues.active();++tick){
+                constexpr double dt=1./60.;
+                const auto wanted=frame.forward*(2.3*body()*dt);
+                const Vec actual{sweepField(feet,body(),0,wanted.x),0.,
+                    sweepField(feet,body(),2,wanted.z)};
+                waterCues.advance(dt,true,eye,frame.right,frame.forward,actual,body(),1.,
+                    [&](Vec p){return world.waterAt(p);},
+                    [&](Vec p){return campaign_water::current(p,*world.seed);});
+            }
+            drewCues=waterCues.active();
+        }
+        require(drewCues&&world.waterAt(camera()),"wet wreck route admits swept stroke cues");
+        for(const auto& bubble:waterCues.bubbles)
+            require(!bubble.live()||world.waterAt(bubble.position),"native bubble remains in water");
+        const int detailBefore=renderer.graphics().detail;
+        renderer.graphics().detail=std::max(1,detailBefore);
+        draw(1280,720);
+        renderer.graphics().detail=detailBefore;
+        require(!waterBubbleGeometry.points.empty()&&world.revision()==edits,
+            "swim cues render in the actual campaign without terrain edits");
+        auto cues=output;cues+=".wreck-cues.ppm";capture(cues);
+        waterCues.clear();
+        yaw=originalYaw;pitch=originalPitch;
+        std::cout<<"PASS Echo Wreck sensory cues: swept approach, native submerged mesh and no terrain changes\n";
+    }
     const auto original=world.revision();
     advanceCoastalFish(1./60.);
     const auto living=[](const auto& f){return f.live;};
