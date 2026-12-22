@@ -3,7 +3,7 @@
 **Scope:** W02 cut-cell geometry + W10 pressure/transport + W07 canonical domain + W06 human loads  
 **Runtime target:** native Quest shared-water field, fixed 120 Hz tick  
 **Current verified baseline:** h = 0.30 m, LocalWater 12³, 400 admitted full cells  
-**Status:** NEXUS engineering contract; no cut-cell solver implementation is claimed here.
+**Status:** NEXUS engineering contract. Standalone rigid-lid witnesses exist; the Quest runtime remains full-cell.
 
 ## 1. Why this is the next blocker
 
@@ -146,3 +146,39 @@ Geometry edits must either be conservatively remapped or invalidate and reject t
 The physics superiority index remains 450/1000 until comparative, reproducible evidence exists for all eight benchmark games. A faster pressure solve on one host fixture is a performance improvement, not proof of overall physics superiority.
 
 No stable release is authorized by this contract. The existing binary full-cell solver remains the only accepted runtime pressure/transport path until the cut-cell operator passes the coupled witnesses above.
+
+
+## 7. Standalone witnesses
+
+`src/leviathan-cut-cell-flow.hpp` contains the isolated pressure, transport and
+actor experiments. The geometry snapshot derives both primal intersections and
+face-dual intersections from the existing exact W02 wet-box measure, records the
+six raw traces, and keeps actual free-surface area distinct from lateral and
+numerical boundaries. Snapshot identity includes world, page generations, load
+generation, footprint, transformed lattice, density and cell mass. There is no
+cross-edit geometry cache; stale actor transactions reject without remapping.
+Like the existing lab fixtures, the experiment assumes a single owning thread
+for the world and physics state.
+
+The pressure solve uses the symmetric volume-scaled matrix and a rigid lid.
+A moving atmospheric-pressure request rejects atomically; the experiment does
+not implement an evolving surface. The transport witness uses fixed geometric
+volumes, donor material-mass flux on primal faces, and momentum on the same
+face duals and masses as pressure. It uses a symmetric shear exchange on fully
+supported dual stencils, conserving opposing torques, with bounded local
+substeps and whole-step rejection. It is not a free-surface or variable-density
+Euler solver.
+
+The actor witness uses reduced-order passive exchanges, not the shipping
+locomotion, propulsion or contact model. It certifies complete staggered
+stencils for wet human sections and the swept palm center envelope, keeps
+unsupported loads out of the force model, and puts human, palm, fish and hull
+loads through one fixed-tick ledger. That test runs 400 fully supported
+four-section poses generated on the actual native geometry; it does not claim to
+replay the original off-branch W06 poses. Pressure impulse and torque against
+the rigid domain are booked separately from internal actor/transport exchange.
+
+Build the tests with C++20 and run
+`leviathan-cut-cell-pressure-test`, `leviathan-cut-cell-transport-test` and
+`leviathan-cut-cell-actor-test`. These are host witnesses, not headset timing,
+live Quest integration, or release certification.

@@ -1,5 +1,6 @@
 #pragma once
 #include "vr-water-cut-geometry.hpp"
+#include "leviathan-native-wet.hpp"
 #include <algorithm>
 #include <limits>
 #include <optional>
@@ -16,8 +17,14 @@ struct CutFaceGeometry {
     using Values=std::array<Scalar,3>;
     bool valid{};
     Vec origin{};
-    double h{},density{};
+    double h{},density{},cellMass{};
+    const scalevr::LabWorld* source{};
+    std::array<double,5> footprint{};
+    std::array<std::uint64_t,scalevr::WorldPageCount> generation{};
+    std::uint64_t loadGeneration{};
+    bool operator==(const CutFaceGeometry&)const=default;
     Scalar cellVolume{},freeSurfaceArea{};
+    std::array<std::array<double,6>,N> traceArea{};
     Values apertureArea{},dualVolume{},dualMass{};
     std::array<std::array<Boundary,N>,3> boundary{};
     static int next(int i,int a){
@@ -34,12 +41,16 @@ inline CutFaceGeometry measure(const scalevr::LabWorld& world,const scalevr::Wet
     G g;
     if(!water.validMetadata()||!finite(offset))return {};
     const double h=water.cellSize;
-    g.h=h;g.origin=water.origin+offset;g.density=water.cellMass/(h*h*h);
+    g.h=h;g.origin=water.origin+offset;g.density=water.density;g.cellMass=water.cellMass;
     if(!std::isfinite(g.density)||g.density<=0)return {};
+    g.source=&world;
+    g.footprint={footprint.minX,footprint.maxX,footprint.minZ,footprint.maxZ,footprint.surface};
+    g.generation=world.pageGeneration;g.loadGeneration=world.loadGeneration;
     const auto grid=scalevr::measureWetGrid(world,footprint,water,offset);
     if(!grid.valid)return {};
     for(int i=0;i<G::N;++i){
         g.cellVolume[i]=grid.cells[i].volume;
+        g.traceArea[i]=grid.cells[i].face;
         const int y=i/G::S%G::S;
         Vec lo=G::position(i,h,g.origin),hi=lo+Vec{h,h,h};
         if(g.cellVolume[i]>0.&&lo.y<footprint.surface&&g.origin.y+(y+1)*h>=footprint.surface){
@@ -100,6 +111,8 @@ public:
             const double v=g.cellVolume[i];
             if(!std::isfinite(v)||v<0.||v>cap*(1.+1e-10)||
                !std::isfinite(g.freeSurfaceArea[i])||g.freeSurfaceArea[i]<0.||g.freeSurfaceArea[i]>area*(1.+1e-10))return {};
+            for(double trace:g.traceArea[i])
+                if(!std::isfinite(trace)||trace<0.||trace>area*(1.+1e-10))return {};
             out.root_[i]=std::sqrt(v);
         }
         for(int i=0;i<G::N;++i)for(int a=0;a<3;++a){
@@ -352,6 +365,199 @@ public:
             report.failure=Failure::Conservation;return report;
         }
         live=trial;report.accepted=true;report.failure=Failure::None;report.advancedSeconds=dt;return report;
+    }
+};
+// Standalone coupling witness. No finite-volume forces are published to the
+// real-time full-cell scene. Stencils are shared by sample, mass and reaction.
+class ActorTick {
+public:
+    using G=CutFaceGeometry;
+    struct Stencil {
+        std::array<std::array<int,8>,3> index{};
+        std::array<std::array<double,8>,3> weight{};
+    };
+    static std::optional<Stencil> stencil(const G& g,Vec p){
+        if(!finite(p))return {};
+        Stencil support;
+        for(int a=0;a<3;++a){
+            Vec q=(p-g.origin)/g.h-Vec{.5,.5,.5};q[a]-=.5;
+            if(!finite(q)||q.x<0.||q.y<0.||q.z<0.||
+               q.x>=G::S-1||q.y>=G::S-1||q.z>=G::S-1)return {};
+            const int x=int(q.x),y=int(q.y),z=int(q.z);
+            for(int k=0;k<8;++k){
+                const int dx=k&1,dy=(k>>1)&1,dz=(k>>2)&1;
+                const int i=LocalWater::index(x+dx,y+dy,z+dz);
+                if(g.boundary[a][i]!=Boundary::Open||g.apertureArea[a][i]<=0.||g.dualMass[a][i]<=0.)return {};
+                const auto weight=[](int d,double f){return d?f:1.-f;};
+                support.index[a][k]=i;
+                support.weight[a][k]=weight(dx,q.x-x)*weight(dy,q.y-y)*weight(dz,q.z-z);
+            }
+        }
+        return support;
+    }
+    // Conservative union of all component stencils intersecting the
+    // swept center AABB, not just the endpoints or a fixed-step sample.
+    static bool swept(const G& g,Vec from,Vec to,const scalevr::LabWorld* world=nullptr,bool palm=false){
+        if(!finite(from)||!finite(to)||!std::isfinite(g.h)||g.h<=0.)return false;
+        const Vec lo{std::min(from.x,to.x),std::min(from.y,to.y),std::min(from.z,to.z)};
+        const Vec hi{std::max(from.x,to.x),std::max(from.y,to.y),std::max(from.z,to.z)};
+        if(world){
+            const auto& w=g.footprint;
+            const scalevr::WetFootprint wet{w[0],w[1],w[2],w[3],w[4]};
+            const Vec radius=palm?Vec{.05,.05,.05}:Vec{};
+            const auto clearance=scalevr::wetClearance(*world,wet,{lo-radius,hi+radius});
+            if(!clearance.valid||!clearance.insideFootprint||!clearance.aboveBed||
+               !clearance.clearConstruction||hi.y>wet.surface)return false;
+            if(palm){
+                const auto immersion=scalevr::measureWetBox(*world,wet,{to-radius,to+radius});
+                if(!immersion.valid||immersion.volume<=0.)return false;
+            }
+        }
+        for(int a=0;a<3;++a){
+            Vec q0=(lo-g.origin)/g.h-Vec{.5,.5,.5},q1=(hi-g.origin)/g.h-Vec{.5,.5,.5};
+            q0[a]-=.5;q1[a]-=.5;
+            std::array<int,3> first{},last{};
+            for(int d=0;d<3;++d){
+                if(!std::isfinite(q0[d])||!std::isfinite(q1[d])||q0[d]<0.||q1[d]>=G::S-1)return false;
+                first[d]=int(q0[d]);last[d]=int(q1[d])+1;
+            }
+            for(int z=first[2];z<=last[2];++z)for(int y=first[1];y<=last[1];++y)for(int x=first[0];x<=last[0];++x){
+                const int i=LocalWater::index(x,y,z);
+                if(g.boundary[a][i]!=Boundary::Open||g.apertureArea[a][i]<=0.||g.dualMass[a][i]<=0.)return false;
+            }
+        }
+        return true;
+    }
+    enum class Kind : unsigned { HumanSection, Palm, Fish, Hull };
+    struct Load { unsigned actor{};Kind kind{};Vec from{},to{};double gain{}; };
+    struct Sections {
+        std::array<Load,HumanVolume.size()> loads{};
+        unsigned count{},wet{},excluded{};
+    };
+    static Sections human(const G& g,const scalevr::LabWorld& world,const RigidSwimBody& human,unsigned actor){
+        Sections out;
+        if(g.source!=&world||!human.valid())return out;
+        for(auto s:HumanVolume){
+            const Vec at=human.body.position+scalevr::rotate(human.orientation,{0,s.y,0});
+            if(at.x<g.footprint[0]||at.x>g.footprint[1]||at.z<g.footprint[2]||at.z>g.footprint[3])continue;
+            const double wet=s.fraction*canonicalSectionWet(world,at,s.radius,g.footprint[4]);
+            if(wet<=1e-8)continue;
+            ++out.wet;
+            if(!stencil(g,at)){++out.excluded;continue;}
+            out.loads[out.count++]={actor,Kind::HumanSection,at,at,wet*.32};
+        }
+        return out;
+    }
+    struct State {
+        explicit State(const Pressure& op):water(Transport::still(op)),initialGeometry_(op.geometry()){}
+        Transport::State water;
+        std::array<RigidSwimBody,4> actors{};
+        unsigned activeActors{};
+        std::uint64_t ticks{};
+    private:
+        G initialGeometry_;
+        friend class ActorTick;
+    };
+    enum class Failure { None,GeometryChanged,InvalidInput,Impulse,Pressure,Transport,Pose,Ledger };
+    struct Report {
+        bool accepted{};
+        Failure failure=Failure::InvalidInput;
+        std::array<unsigned,4> loads{},excluded{};
+        Transport::Totals before{},after{};
+        Vec wallReaction{},wallTorque{};
+        double linearResidual{},angularResidual{};
+        int pressureIterations{},transportSubsteps{};
+    };
+    static Report advance(const Pressure& op,State& live,std::span<const Load> loads,
+                          const scalevr::LabWorld* world=nullptr,int transportLimit=128,int pressureLimit=256){
+        Report r;
+        const auto& g=op.geometry();
+        if(!(live.initialGeometry_==g)||g.source!=world||
+           (world&&(g.generation!=world->pageGeneration||g.loadGeneration!=world->loadGeneration))){
+            r.failure=Failure::GeometryChanged; return r;
+        }
+        if(live.activeActors>live.actors.size()||loads.size()>64||live.ticks==std::numeric_limits<std::uint64_t>::max())return r;
+        auto field=live.water;
+        auto actors=live.actors;
+        for(unsigned i=0;i<live.activeActors;++i)if(!actors[i].valid())return r;
+        for(int i=0;i<G::N;++i)if(!finite(field.velocity[i]))return r;
+        const auto total=[&](){
+            auto t=Transport::totals(op,field);
+            for(unsigned i=0;i<live.activeActors;++i){
+                const auto& a=actors[i];
+                const Vec p=a.body.velocity*a.body.mass;
+                t.momentum+=p;t.angular+=a.angularMomentum+cross(a.body.position-g.origin,p);
+                t.kinetic+=a.energy();
+            }
+            return t;
+        };
+        r.before=total();
+        if(!std::isfinite(r.before.kinetic)||!finite(r.before.momentum)||!finite(r.before.angular))return r;
+        for(const auto& load:loads){
+            const unsigned kind=unsigned(load.kind);
+            const double travel=length(load.to-load.from);
+            if(load.actor>=live.activeActors||kind>=r.loads.size()||!finite(load.from)||!finite(load.to)||
+               !std::isfinite(travel)||travel>4.*g.h||!std::isfinite(load.gain)||load.gain<0.||load.gain>1.)return r;
+            if(!swept(g,load.from,load.to,world,load.kind==Kind::Palm)){
+                ++r.excluded[kind];continue;
+            }
+            // Pair passive drag and its fluid reaction at the midpoint
+            // only after certifying the entire center sweep.
+            const Vec point=(load.from+load.to)*.5;
+            const auto support=stencil(g,point);
+            if(!support){++r.excluded[kind];continue;}
+            auto& body=actors[load.actor];
+            const Vec lever=point-body.body.position;
+            r.failure=Failure::Impulse;
+            for(int a=0;a<3;++a){
+                Vec axis{};axis[a]=1.;
+                const Vec torque=cross(lever,axis);
+                double speed=body.pointVelocity(lever)[a];
+                double invMass=1./body.body.mass+dot(torque,body.inverseInertia(torque));
+                for(int k=0;k<8;++k){
+                    const int j=support->index[a][k];const double w=support->weight[a][k];
+                    speed-=w*field.velocity[j][a];invMass+=w*w/g.dualMass[a][j];
+                }
+                if(!std::isfinite(invMass)||invMass<=0.||!std::isfinite(speed))return r;
+                const double impulse=-load.gain*speed/invMass;
+                body.body.velocity[a]+=impulse/body.body.mass;
+                body.angularMomentum+=torque*impulse;
+                for(int k=0;k<8;++k){
+                    const int j=support->index[a][k];
+                    field.velocity[j][a]-=support->weight[a][k]*impulse/g.dualMass[a][j];
+                }
+            }
+            ++r.loads[kind];
+        }
+        const auto project=[&](){
+            const auto p0=Transport::totals(op,field);
+            const auto p=op.project(field.velocity,Step,SurfaceMode::RigidLid,pressureLimit);
+            if(!p.accepted)return false;
+            r.pressureIterations+=p.iterations;
+            r.wallReaction+=p.wallReaction;
+            r.wallTorque+=p0.angular-Transport::totals(op,field).angular;
+            return true;
+        };
+        r.failure=Failure::Pressure;
+        if(!project())return r;
+        r.failure=Failure::Transport;
+        const auto transport=Transport::advance(op,field,Step,transportLimit);
+        if(!transport.accepted)return r;
+        r.transportSubsteps=transport.substeps;
+        r.failure=Failure::Pressure;
+        if(!project())return r;
+        r.failure=Failure::Pose;
+        for(unsigned i=0;i<live.activeActors;++i)if(!actors[i].advance(Step))return r;
+        r.failure=Failure::Ledger;
+        r.after=total();
+        r.linearResidual=length(r.after.momentum+r.wallReaction-r.before.momentum);
+        r.angularResidual=length(r.after.angular+r.wallTorque-r.before.angular);
+        if(!std::isfinite(r.after.kinetic)||!std::isfinite(r.linearResidual)||!std::isfinite(r.angularResidual)||
+           std::abs(r.after.mass-r.before.mass)>1e-10*std::max(1.,r.before.mass)||
+           r.after.kinetic>r.before.kinetic+1e-9*std::max(1.,r.before.kinetic)||
+           r.linearResidual>1e-9*std::max(1.,length(r.before.momentum))||
+           r.angularResidual>1e-9*std::max(1.,length(r.before.angular)))return r;
+        live.water=field;live.actors=actors;++live.ticks;r.accepted=true;r.failure=Failure::None;return r;
     }
 };
 }
