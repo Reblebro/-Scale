@@ -30,6 +30,7 @@
 #include "goblin-rig.hpp"
 #include "atmosphere.hpp"
 #include <chrono>
+#include <functional>
 #include <optional>
 #include <string>
 #include <set>
@@ -634,6 +635,7 @@ public:
     void smoke(std::filesystem::path prefix);
     void benchmark();
     void benchmarkGoblins();
+    void benchmarkCampaign(int width,int height,const std::function<void()>& present);
     void verifyModern(const std::filesystem::path& data);
     void previewWitness(const std::filesystem::path& path);
     void previewGoblin(const std::filesystem::path& path);

@@ -8049,6 +8049,90 @@ void Game::benchmark(){
     world.stream(floorCell(feet),2);recoverPosition();measure("Shrink traversal",true);
 }
 
+// Deterministic full-scene benchmark; no gameplay save and no per-frame
+// forced GPU drain. Swap and driver backpressure are part of the measurement.
+// Phase bins are CPU intervals (including any implicit driver waits).
+void Game::benchmarkCampaign(int width,int height,const std::function<void()>& present){
+    using Clock=std::chrono::steady_clock;
+    if(!modernWorld||!world.seed||!surveyReady||!worldThreadSites.coast)
+        throw std::runtime_error("Campaign benchmark requires a seeded coastal world.");
+    if(!horizon::profile.enabled)
+        throw std::runtime_error("Set SCALE_HORIZON_PROFILE=1 for fence timing.");
+    readOnly();level=family=-1;combatEnabled=false;witness.active=false;
+    armed=night=flashlight=crouched=false;flying=true;swimming.reset();
+    const auto site=worldThreadSites.at(threads::Place::Shore);
+    world.stream(floorCell(site),2);
+    const auto ground=surveyGround(site);
+    if(!ground)throw std::runtime_error("Campaign benchmark shoreline anchor missing.");
+    const auto inland=worldThreadSites.at(threads::Place::Camp)-*ground;
+    const double heading=std::atan2(inland.x,-inland.z);
+    // FXAA exercises the actual post-composition path at native resolution.
+    // All other selected preset settings remain unchanged.
+    renderer.graphics().aa=1;
+    constexpr int frames=300,warmup=90;
+    std::cout<<"CAMPAIGN seed="<<*world.seed<<" shore="<<ground->x<<","<<ground->y<<","<<ground->z
+             <<" output="<<width<<"x"<<height<<" render_scale="<<renderer.renderScale()
+             <<" shadows="<<renderer.graphics().shadows<<" foliage="<<renderer.graphics().foliage
+             <<" aa="<<renderer.graphics().aa<<"\n";
+    const auto mean=[](const auto& a){return std::accumulate(a.begin(),a.end(),0.)/a.size();};
+    const auto percentile=[](auto a,double p){
+        std::sort(a.begin(),a.end());
+        return a[std::min(a.size()-1,std::size_t(std::ceil(p*a.size())-1))];
+    };
+    for(int tier:{0,2,5}){
+        precision=tier;zoom=goalZoom=double(tier);
+        feet=*ground+Vec{0,body()*.22,0};recoverPosition();
+        const Vec anchor=feet;
+        solarClock=solarcycle::CycleSeconds*.5;playTime=0.;
+        world.stream(floorCell(feet),2);
+        auto drawFrame=[&](int i){
+            // Steady rendering and fixed 120 Hz animation cadence. Keep the
+            // camera on its real dry anchor; do not simulate a forced quest.
+            feet=anchor;playTime=i/120.;
+            yaw=heading+std::sin(i*.019)*.18;pitch=-.16;
+            endPhase(FramePhase::Simulation);
+            draw(width,height);
+            present();
+            endPhase(FramePhase::Drain);
+        };
+        for(int i=0;i<warmup;++i)drawFrame(i);
+        renderer.settle();
+        std::array<double,frames> elapsed{},fences{},fallback{};
+        std::array<PhaseRow,frames> phases{};
+        const auto initialTimeouts=horizon::profile.fenceTimeouts;
+        const auto initialFailures=horizon::profile.fenceFailures;
+        const auto initialCreationFailures=horizon::profile.fenceCreationFailures;
+        const auto allStart=Clock::now();
+        for(int i=0;i<frames;++i){
+            const auto wait=horizon::profile.milliseconds[horizon::GpuFenceWait];
+            const auto drain=horizon::profile.milliseconds[horizon::GpuFenceDrain];
+            FrameBreakdown breakdown;const auto start=Clock::now();
+            {MeasureFrame sample(breakdown);drawFrame(i+warmup);}
+            elapsed[i]=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+            phases[i]=breakdown.elapsed;
+            fences[i]=horizon::profile.milliseconds[horizon::GpuFenceWait]-wait;
+            fallback[i]=horizon::profile.milliseconds[horizon::GpuFenceDrain]-drain;
+        }
+        renderer.settle();
+        const double total=std::chrono::duration<double,std::milli>(Clock::now()-allStart).count();
+        const auto hits=std::count_if(elapsed.begin(),elapsed.end(),[](double v){return v<=1000./120.;});
+        std::cout<<std::fixed<<std::setprecision(4)
+            <<"CAMPAIGN zoom="<<tier<<" frames="<<frames<<" completed_fps="<<1000.*frames/total
+            <<" mean_ms="<<mean(elapsed)<<" p95_ms="<<percentile(elapsed,.95)
+            <<" p99_ms="<<percentile(elapsed,.99)<<" budget_hits="<<hits
+            <<" fence_timeouts="<<horizon::profile.fenceTimeouts-initialTimeouts
+            <<" fence_failures="<<horizon::profile.fenceFailures-initialFailures
+            <<" fence_creation_failures="<<horizon::profile.fenceCreationFailures-initialCreationFailures<<"\n";
+        for(std::size_t p=0;p<phaseNames.size();++p){
+            std::array<double,frames> bucket{};
+            for(int i=0;i<frames;++i)bucket[i]=phases[i][p];
+            std::cout<<"phase "<<phaseNames[p]<<" mean_ms="<<mean(bucket)<<" p95_ms="<<percentile(bucket,.95)<<"\n";
+        }
+        std::cout<<"phase gpu_fence_wait mean_ms="<<mean(fences)<<" p95_ms="<<percentile(fences,.95)<<"\n"
+                 <<"phase gpu_fence_fallback mean_ms="<<mean(fallback)<<" p95_ms="<<percentile(fallback,.95)<<"\n"<<std::flush;
+    }
+}
+
 void Game::benchmarkGoblins(){
     if(!modernWorld || !world.seed)throw std::runtime_error("Goblin benchmark requires seeded terrain");
     using Clock=std::chrono::steady_clock;

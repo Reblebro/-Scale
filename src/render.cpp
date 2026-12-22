@@ -204,12 +204,24 @@ vec3 canopyAir(vec3 ray,float travel){
     vec3 increment=vec3(dot(ray,sunRight)/(2.0*shadowRadius),
         dot(ray,sunUp)/(2.0*shadowRadius),-dot(ray,sunDir)/200.0)*stepLength;
     float attenuation=exp(-first*.032),decay=exp(-stepLength*.032);
-    for(int i=0;i<32;i++,uv+=increment,attenuation*=decay){
-        if(i>=steps)break;
-        float edge=mapEdge(uv);
-        if(edge<=0.0 || uv.z<=0.0 || uv.z>=1.0)continue;
-        float lit=shadowTap(uv,vec2(0.0),.0008);
-        sum+=lit*edge*attenuation;
+    // All sample positions form a line in atlas space. The inner .43
+    // rectangle has exactly unit edge weight, so when the whole segment
+    // lies safely inside it we can remove the repeated edge/depth tests.
+    // Keep a margin for FP accumulation; border rays retain the full path.
+    vec3 last=uv+increment*float(steps-1);
+    vec3 lo=min(uv,last),hi=max(uv,last);
+    bool interior=all(greaterThan(lo,vec3(.0701,.0701,.0001))) &&
+                  all(lessThan(hi,vec3(.9299,.9299,.9999)));
+    if(interior){
+        for(int i=0;i<steps;i++,uv+=increment,attenuation*=decay)
+            sum+=shadowTap(uv,vec2(0.0),.0008)*attenuation;
+    }else{
+        for(int i=0;i<steps;i++,uv+=increment,attenuation*=decay){
+            float edge=mapEdge(uv);
+            if(edge<=0.0 || uv.z<=0.0 || uv.z>=1.0)continue;
+            float lit=shadowTap(uv,vec2(0.0),.0008);
+            sum+=lit*edge*attenuation;
+        }
     }
     float phase=.43+.57*pow(max(dot(ray,sunDir),0.0),3.0);
     return mix(vec3(1.0,.81,.48),vec3(1.0,.46,.20),solarTwilight)*sum*stepLength*.025*phase*shadowWeight;
@@ -1035,6 +1047,16 @@ void main(){
             vec3 outer=.5*inner+.25*(texture(scene,uv-direction*.5).rgb+texture(scene,uv+direction*.5).rgb);
             float y=luma(outer);result=(y<low || y>high)?inner:outer;
         }
+    }
+    // Common native/scale-only FXAA path: all later operations would be
+    // disabled or identity. Avoid executing color pow, depth and glow logic
+    // on every output pixel. Non-neutral settings keep the original path.
+    if(dofMode==0 && sharpenMode==0 && (occlusion==0 || aoStrength==0.) &&
+       (bloom==0 || bloomIntensity==0.) && hdr==0 && vignetteMode==0 &&
+       grainMode==0 && debandMode==0 && saturationScale==1. && contrastScale==1. &&
+       gammaScale==1. && warmShift==0.){
+        pixel=vec4(clamp(result,0.,1.),1.);
+        return;
     }
     // Bounded focus-plane depth blur. The aim point at screen center remains
     // sharp; optional out-of-focus surroundings sample only 6 directions.

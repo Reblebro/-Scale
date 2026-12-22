@@ -232,7 +232,7 @@ struct Window {
     SDL_Window* handle{};
     SDL_GLContext context{};
     bool fullscreen=false,offscreen=false;
-    explicit Window(bool windowed,bool hidden,bool capture) {
+    explicit Window(bool windowed,bool hidden,bool capture,bool campaignProfile=false) {
         std::vector<const char*> choices{nullptr};
         if(!hidden && !std::getenv("SDL_VIDEODRIVER") && std::getenv("DISPLAY") && std::getenv("WAYLAND_DISPLAY"))
             choices={"x11","wayland"};
@@ -244,7 +244,7 @@ struct Window {
                 SDL_GL_SetAttribute(17,3);SDL_GL_SetAttribute(18,3);SDL_GL_SetAttribute(21,1);
                 SDL_GL_SetAttribute(5,1);SDL_GL_SetAttribute(6,24);
                 const auto flags=platform::OpenGL|platform::Resizable|platform::HighDpi|(hidden?platform::Hidden:0);
-                handle=SDL_CreateWindow("!Scale",platform::Center,platform::Center,capture?2560:1280,capture?1440:720,flags);
+                handle=SDL_CreateWindow("!Scale",platform::Center,platform::Center,campaignProfile?1920:capture?2560:1280,campaignProfile?1080:capture?1440:720,flags);
                 if(handle)context=SDL_GL_CreateContext(handle);
                 if(context){
                     offscreen=std::string_view(SDL_GetCurrentVideoDriver())=="offscreen";
@@ -436,7 +436,7 @@ int main(int argc,char* argv[]) {
         std::filesystem::path smoke;
         int renderPercent=100,benchmarkPreset=-1;bool explicitRenderScale=false;
         bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
-        bool worldThreadTest=false,generatedHorrorTest=false,windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
+        bool worldThreadTest=false,generatedHorrorTest=false,windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,campaignBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
         for(int i=1;i<argc;i++) {
             std::string_view arg=argv[i];
             if(arg=="--windowed")windowed=true;
@@ -451,6 +451,7 @@ int main(int argc,char* argv[]) {
             else if(arg=="--startup-test")startup=true;
             else if(arg=="--benchmark")benchmark=true;
             else if(arg=="--benchmark-goblins")benchmark=goblinBenchmark=true;
+            else if(arg=="--benchmark-campaign")benchmark=campaignBenchmark=true;
             else if(arg=="--benchmark-preset" && i+1<argc){
                 const std::string_view value=argv[++i];
                 if(value=="standard")benchmarkPreset=1;
@@ -504,6 +505,7 @@ int main(int argc,char* argv[]) {
                     "  --play-test    Exercise the tutorial, shrinking and expedition in a hidden context\n"
                     "  --benchmark    Report frame times in the surface, quarry and Elderbough\n"
                     "  --benchmark-goblins  Measure an active citadel against the 120 FPS frame budget\n"
+                    "  --benchmark-campaign  300 measured full-scene frames at each of zoom 0, 2, 5 (1920 x 1080)\n"
                     "  --benchmark-preset standard|pace120  Use an isolated preset for a benchmark\n"
                     "  --render-scale 25-200  Set 3D render resolution without scaling the HUD\n"
                     "  --renderer opengl|vulkan|d3d11|d3d12  Select API (unported APIs run OpenGL fallback)\n"
@@ -557,7 +559,7 @@ int main(int argc,char* argv[]) {
         if(requestedBackend==BackendRequest::VulkanZink){
             try{
                 mesa.start();
-                auto attempt=std::make_unique<Window>(windowed,hidden,!smoke.empty() && !startup);
+                auto attempt=std::make_unique<Window>(windowed,hidden,!smoke.empty() && !startup,campaignBenchmark);
                 if(!isZinkContext())throw std::runtime_error("Mesa Zink OpenGL-to-Vulkan driver not active");
                 auto gpu=std::make_unique<Renderer>(base/"assets");
                 activeRenderer=std::move(gpu);
@@ -578,7 +580,7 @@ int main(int argc,char* argv[]) {
             std::cerr<<"!Scale: native Vulkan drawing on Windows is not ready; using OpenGL 3.3 for this launch.\n";
 #endif
         if(!activeRenderer){
-            auto attempt=std::make_unique<Window>(windowed,hidden,!smoke.empty() && !startup);
+            auto attempt=std::make_unique<Window>(windowed,hidden,!smoke.empty() && !startup,campaignBenchmark);
             auto gpu=std::make_unique<Renderer>(base/"assets");
             activeRenderer=std::move(gpu);
             activeWindow=std::move(attempt);
@@ -616,6 +618,14 @@ int main(int argc,char* argv[]) {
                 Game scout(renderer,data,{},false,true);
                 scout.verifyCampaignScout();
             }else if(horrorVerify)game.verifyHorror(smoke);
+            else if(campaignBenchmark){
+                int w=0,h=0;SDL_GL_GetDrawableSize(window.handle,&w,&h);
+                if(w!=1920||h!=1080)throw std::runtime_error("Campaign profile requires a real 1920x1080 drawable.");
+                using GetString=const unsigned char*(*)(unsigned);
+                const auto get=reinterpret_cast<GetString>(SDL_GL_GetProcAddress("glGetString"));
+                if(get){const auto* bytes=get(0x1f01);if(bytes)std::cout<<"GL_RENDERER="<<bytes<<'\n';}
+                game.benchmarkCampaign(w,h,[&]{SDL_GL_SwapWindow(window.handle);});
+            }
             else if(goblinBenchmark)game.benchmarkGoblins();
             else if(benchmark)game.benchmark();
             else if(startup){
