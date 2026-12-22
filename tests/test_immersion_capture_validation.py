@@ -41,3 +41,35 @@ class ImmersionCaptureValidation(unittest.TestCase):
         p.write_bytes(self.file("coast", "noon").read_bytes())
         with self.assertRaises(ValueError):
             capture.verify(self.prefix, self.size)
+
+    def test_fixture_sentinel_rejected_but_legitimate_magenta_allowed(self):
+        size=(32,32)
+        path=Path(self.temp.name)/"marker.ppm"
+        pixels=bytearray((i%251 for i in range(32*32*3)))
+        def write():
+            path.write_bytes(b"P6\n32 32\n255\n"+pixels)
+        def patch(x,y,c):
+            for yy in range(y,y+14):
+                for xx in range(x,x+14):
+                    i=(yy*32+xx)*3
+                    pixels[i:i+3]=bytes(c)
+        patch(0,0,(255,0,255))
+        write()
+        capture.ppm(path,size) # wrong footprint, legitimate art
+        patch(5,5,(255,0,255))
+        write()
+        with self.assertRaises(ValueError):
+            capture.ppm(path,size)
+        patch(5,5,(250,6,251))
+        write()
+        with self.assertRaisesRegex(ValueError,"fixture-only HUD sentinel"):
+            capture.ppm(path,size)
+
+    def test_preset_capture_set_must_be_complete_and_distinct(self):
+        for n,name in enumerate(("low","high","ultra")):
+            Path(f"{self.prefix}-{name}.ppm").write_bytes(
+                b"P6\n4 4\n255\n"+bytes((i+n*13)%256 for i in range(48)))
+        self.assertEqual(len(capture.verify_presets(self.prefix,self.size)),3)
+        Path(f"{self.prefix}-ultra.ppm").write_bytes(Path(f"{self.prefix}-high.ppm").read_bytes())
+        with self.assertRaises(ValueError):
+            capture.verify_presets(self.prefix,self.size)

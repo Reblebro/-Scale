@@ -28,6 +28,17 @@ def ppm(path, size=SIZE):
     # A blank or solid color is not meaningful native visual evidence.
     if len(set(data[::3])) < 2 and len(set(data[1::3])) < 2 and len(set(data[2::3])) < 2:
         raise ValueError(f"solid color frame: {path.name}")
+    # The standalone graphics fixture draws an exact 14x14 top-left
+    # magenta HUD sentinel to prove color isolation. It is never game art.
+    # Recognize that footprint (including small quantization variations)
+    # without banning other legitimate magenta colors in the world.
+    if size[0]>=19 and size[1]>=19 and all(
+        data[(y*size[0]+x)*3]>=245 and
+        data[(y*size[0]+x)*3+1]<=10 and
+        data[(y*size[0]+x)*3+2]>=245
+        for y in range(5,19) for x in range(5,19)
+    ):
+        raise ValueError(f"fixture-only HUD sentinel in game capture: {path.name}")
     return hashlib.sha256(data).hexdigest()
 
 
@@ -44,12 +55,28 @@ def verify(prefix, size=SIZE):
     return frames
 
 
+def verify_presets(prefix, size=(1920,1080)):
+    frames = {name: ppm(Path(f"{prefix}-{name}.ppm"), size)
+              for name in ("low","high","ultra")}
+    if len(set(frames.values())) != 3:
+        raise ValueError("preset gameplay captures are not distinct")
+    return frames
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prefix", type=Path)
     parser.add_argument("--before", type=Path, help="optional separately verified baseline prefix")
+    parser.add_argument("--presets", action="store_true", help="verify three 1080p game preset captures")
     args = parser.parse_args(argv)
     try:
+        if args.presets:
+            if args.before:
+                raise ValueError("--before is only for the immersion matrix")
+            for name,digest in verify_presets(args.prefix).items():
+                print(f"{name}: {digest}")
+            print("PASS three distinct 1080p game preset captures without fixture HUD sentinel")
+            return
         current = verify(args.prefix)
         if args.before:
             previous = verify(args.before)

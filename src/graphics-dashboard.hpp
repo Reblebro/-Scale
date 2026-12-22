@@ -4,10 +4,11 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
+#include "render-target-policy.hpp"
 
 namespace graphicsui {
 constexpr int Columns=3, Rows=12, Count=Columns*Rows;
-constexpr int Presets=5;
+constexpr int Presets=int(graphicsbackend::PresetRenderPercents.size());
 inline constexpr std::array<const char*,Presets> PresetNames{"1   LOW","2   STANDARD","3   HIGH","4   ULTRA","5   PACE 120"};
 constexpr float Width=1200.f, Height=665.f;
 inline constexpr std::array<int,Count> VisualOrder{{
@@ -33,7 +34,7 @@ inline constexpr std::array<const char*,Count> Names{{
 // Context-sensitive guidance keeps the full grid self-explanatory without
 // forcing a scrolling help pane or misleading GPU-performance promises.
 inline constexpr std::array<const char*,Count> Hints{{
-    "Resolution: GPU-heavy. 100% is native; higher values supersample.",
+    "Resolution: Low 70%, High 100%, Ultra 200% (4K at 1080p). Adjust anytime.",
     "Anti-aliasing: MSAA is true hardware multisampling where supported.",
     "Bloom: optional HDR glow around bright lights and muzzle flashes.",
     "Canopy shadows: atlas capability limits are shown; settings stay saved.",

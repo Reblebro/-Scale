@@ -12,6 +12,8 @@ int main(int argc,char** argv){
     namespace fs=std::filesystem;
     const fs::path out=argc>1?argv[1]:fs::temp_directory_path()/"scale-graphics-options-smoke";
     fs::create_directories(out);
+    const bool proof1080=argc>2 && std::string_view(argv[2])=="--1080p-proof";
+    const int width=proof1080?1920:640,height=proof1080?1080:360;
     GraphicsOptions settings;
     settings.preset(3);settings.adjust(0,1);settings.fps=3;
     settings.depthOfField=1;settings.grain=2;
@@ -52,7 +54,8 @@ int main(int argc,char** argv){
     }
     const auto selected=picture;picture.preset(12);
     check(picture==selected,"invalid preset changed an existing picture profile");
-    GraphicsOptions high;high.preset(2);
+    GraphicsOptions low;low.preset(0);check(low.resolution==70,"Low must set 70%");
+    GraphicsOptions high;high.preset(2);check(high.resolution==100,"High must set 100%");
     check(high.detail==3&&high.foliage==3&&high.rays==3&&high.shadowFilter==2&&high.shadows==3,
           "High no longer selects detailed terrain, foliage and canopy shafts");
     GraphicsOptions pace;pace.backend=2;pace.fovScale=3;pace.preset(4);
@@ -60,15 +63,29 @@ int main(int argc,char** argv){
           pace.detail==GraphicsOptions{}.detail && pace.distance==GraphicsOptions{}.distance &&
           pace.rays==0 && pace.shadows==1 && pace.motionBlur==0 && pace.backend==2 && pace.fovScale==3,
           "PACE 120 must reduce GPU work without overriding renderer or character detail");
-    GraphicsOptions ultra;ultra.preset(3);
+    GraphicsOptions ultra;ultra.preset(3);check(ultra.resolution==200,"Ultra must set 200%");
+    ultra.adjust(0,-1);check(ultra.resolution==190,"Ultra manual override not available");
+    ultra.save(out/"manual.txt");GraphicsOptions manual;manual.load(out/"manual.txt");
+    check(manual==ultra && manual.resolution==190,"manual override lost on reload");
+    fs::remove(out/"manual.txt");
     check(ultra.motionBlur==0 && ultra.depthOfField==0 && ultra.grain==0,
           "Ultra preset must not force cinematic blur or grain");
     fs::remove(out/"graphics.txt");fs::remove(out/"bad.txt");fs::remove(out/"v4.txt");
     check(SDL_Init(platform::InitVideo)==0,SDL_GetError());
     SDL_GL_SetAttribute(17,3);SDL_GL_SetAttribute(18,3);SDL_GL_SetAttribute(21,1);SDL_GL_SetAttribute(6,24);
-    auto* window=SDL_CreateWindow("graphics smoke",0,0,640,360,platform::OpenGL|platform::Hidden);check(window,SDL_GetError());
+    auto* window=SDL_CreateWindow("graphics smoke",0,0,width,height,platform::OpenGL|platform::Hidden);check(window,SDL_GetError());
     auto ctx=SDL_GL_CreateContext(window);check(ctx,SDL_GetError());
     auto error=reinterpret_cast<unsigned(*)()>(SDL_GL_GetProcAddress("glGetError"));check(error,"glGetError missing");
+    auto get=reinterpret_cast<void(*)(unsigned,int*)>(SDL_GL_GetProcAddress("glGetIntegerv"));
+    auto fbo=reinterpret_cast<unsigned(*)(unsigned)>(SDL_GL_GetProcAddress("glCheckFramebufferStatus"));
+    auto attach=reinterpret_cast<void(*)(unsigned,unsigned,unsigned,int*)>(SDL_GL_GetProcAddress("glGetFramebufferAttachmentParameteriv"));
+    auto bindTex=reinterpret_cast<void(*)(unsigned,unsigned)>(SDL_GL_GetProcAddress("glBindTexture"));
+    auto texDim=reinterpret_cast<void(*)(unsigned,int,unsigned,int*)>(SDL_GL_GetProcAddress("glGetTexLevelParameteriv"));
+    auto bindRB=reinterpret_cast<void(*)(unsigned,unsigned)>(SDL_GL_GetProcAddress("glBindRenderbuffer"));
+    auto rbDim=reinterpret_cast<void(*)(unsigned,unsigned,int*)>(SDL_GL_GetProcAddress("glGetRenderbufferParameteriv"));
+    check(get&&fbo&&attach&&bindTex&&texDim&&bindRB&&rbDim,"GL FBO query missing");
+    int drawableW=0,drawableH=0;SDL_GL_GetDrawableSize(window,&drawableW,&drawableH);
+    check(drawableW==width&&drawableH==height,"drawable is not requested resolution");
     {
         Renderer r("assets");
         Geometry earth,trees,posts,flames;
@@ -99,21 +116,62 @@ int main(int argc,char** argv){
         View v;v.camera={natural::trailX(lane,31,seed),natural::surfaceHeight(natural::trailX(lane,31,seed),31,seed)+1.7,31};
         v.forward=unit(Vec{natural::trailX(lane,48,seed)-v.camera.x,-.12,17});v.right=unit(cross(v.forward,{0,1,0}));v.up=cross(v.right,v.forward);
         v.forestLighting=true;v.skyMode=1;v.ambient=.70f;v.fog=70;
-        auto render=[&](const char* name,std::uint64_t revision){
-            r.start(v,640,360);if(r.beginCanopy(revision)){r.shadowTree(t,{});r.endCanopy();}
+        auto render=[&](const char* name,std::uint64_t revision,bool probe=true){
+            r.start(v,width,height);
+            // Verify the driver-attached storage itself, not just a config label.
+            const int w=r.internalRenderWidth(),h=r.internalRenderHeight();
+            int viewport[4]{},bound=0;get(0x0ba2,viewport);get(0x8ca6,&bound);
+            check(viewport[2]==w&&viewport[3]==h,"internal GL viewport mismatch");
+            check(fbo(0x8d40)==0x8cd5,"incomplete scene framebuffer");
+            if(bound){
+                for(unsigned attachment:{0x8ce0u,0x8d00u}){
+                    int type=0,object=0,actualW=0,actualH=0,saved=0;
+                    attach(0x8d40,attachment,0x8cd0,&type);
+                    attach(0x8d40,attachment,0x8cd1,&object);
+                    if(type==0x1702){
+                        get(0x8069,&saved);bindTex(0x0de1,unsigned(object));
+                        texDim(0x0de1,0,0x1000,&actualW);texDim(0x0de1,0,0x1001,&actualH);
+                        bindTex(0x0de1,unsigned(saved));
+                    }else if(type==0x8d41){
+                        get(0x8ca7,&saved);bindRB(0x8d41,unsigned(object));
+                        rbDim(0x8d41,0x8d42,&actualW);rbDim(0x8d41,0x8d43,&actualH);
+                        bindRB(0x8d41,unsigned(saved));
+                    }
+                    check(actualW==w&&actualH==h,"actual GL attachment dimensions differ");
+                }
+            }
+            if(r.beginCanopy(revision)){r.shadowTree(t,{});r.endCanopy();}
             r.draw(g);r.draw(t);r.draw(p);r.draw(f,{},1,0,nullptr,2.4f);r.drawSky();
-            // Draw the HUD after the effects; the exact color must survive.
-            r.rect(5,5,14,14,{1,0,1});r.finishHud();r.settle();r.screenshot(out/name);
+            // Explicit fixture-only HUD sentinel; never on clean comparison frames.
+            if(probe)r.rect(5,5,14,14,{1,0,1});
+            r.finishHud();r.settle();r.screenshot(out/name);
             check(error()==0,"OpenGL error in a graphics mode");
         };
-        auto pixels=[&](const char* name){
+        auto pixels=[&](const char* name,bool probe=true){
             std::ifstream f(out/name,std::ios::binary);std::string s;int w,h,max;f>>s>>w>>h>>max;f.get();
-            check(w==640 && h==360 && max==255,"invalid output size");
+            check(w==width && h==height && max==255,"invalid output size");
             std::vector<unsigned char> p((std::istreambuf_iterator<char>(f)),{});
-            check(p.size()==640*360*3,"invalid output pixels");
-            const auto i=(10*640+10)*3;check(p[i]>250 && p[i+1]<5 && p[i+2]>250,"HUD changed by post effect");
+            check(p.size()==std::size_t(width)*height*3,"invalid output pixels");
+            const auto i=(10*width+10)*3;
+            const bool magenta=p[i]>250 && p[i+1]<5 && p[i+2]>250;
+            check(magenta==probe,probe?"HUD changed by post effect":"fixture sentinel leaked into clean capture");
             return p;
         };
+        if(proof1080){
+            for(const auto& [preset,name]:std::array<std::pair<int,const char*>,3>{{{0,"low"},{2,"high"},{3,"ultra"}}}){
+                r.graphics().preset(preset);
+                const int pct=graphicsbackend::PresetRenderPercents[std::size_t(preset)];
+                const auto clean=std::string(name)+".ppm";
+                render(clean.c_str(),1,false);pixels(clean.c_str(),false);
+                check(!r.postprocessingUnavailable()&&!r.renderScaleLimitedByDriver()&&
+                    r.internalRenderWidth()==width*pct/100&&r.internalRenderHeight()==height*pct/100,
+                    "1080p preset did not allocate exact scene dimensions");
+                std::cout<<name<<" actual scene "<<r.internalRenderWidth()<<"x"<<r.internalRenderHeight()
+                         <<" -> "<<r.width()<<"x"<<r.height()<<", "<<r.activeSamples()<<" samples\n";
+                render((std::string(name)+"-hud-probe.ppm").c_str(),1);pixels((std::string(name)+"-hud-probe.ppm").c_str());
+            }
+            std::cout<<"PASS actual 1080p/4K color+depth allocations, native HUD and clean comparisons\n";
+        }else{
         render("default.ppm",1);auto base=pixels("default.ppm");
         r.graphics().motionBlur=3;render("legacy-blur-disabled.ppm",1);
         check(pixels("legacy-blur-disabled.ppm")==base,"legacy motion field affected actual pixels");
@@ -139,10 +197,13 @@ int main(int argc,char** argv){
         check(pixels("vignette.ppm")!=base,"vignette setting did not change rendered image");
         r.graphics().preset(1);r.graphics().grain=2;render("grain.ppm",1);
         check(pixels("grain.ppm")!=base,"film grain setting did not change rendered image");
-        r.graphics().preset(2);render("high.ppm",1);auto highPixels=pixels("high.ppm");
-        r.graphics().preset(3);render("ultra.ppm",1);auto ultraPixels=pixels("ultra.ppm");
+        r.graphics().preset(2);render("high.ppm",1,false);auto highPixels=pixels("high.ppm",false);
+        check(r.internalRenderWidth()==width&&r.internalRenderHeight()==height,"High FBO size");
+        r.graphics().preset(3);render("ultra.ppm",1,false);auto ultraPixels=pixels("ultra.ppm",false);
+        check(r.internalRenderWidth()==width*2&&r.internalRenderHeight()==height*2,"Ultra FBO size");
         check(r.graphicsLabel(3)!="Unavailable","Ultra canopy failed to allocate a usable atlas");
-        r.graphics().preset(0);render("low.ppm",1);auto lowPixels=pixels("low.ppm");
+        r.graphics().preset(0);render("low.ppm",1,false);auto lowPixels=pixels("low.ppm",false);
+        check(r.internalRenderWidth()==width*70/100&&r.internalRenderHeight()==height*70/100,"Low FBO size");
         check(highPixels!=lowPixels&&ultraPixels!=highPixels,"presets did not differ in actual rendering");
         r.graphics().preset(4);render("pace120.ppm",1);pixels("pace120.ppm");
         check(r.effectiveRenderScale()==75,"PACE 120 did not apply the actual render scale");
@@ -150,6 +211,7 @@ int main(int argc,char** argv){
         r.graphics().preset(1);render("restored.ppm",1);check(pixels("restored.ppm")==base,"default did not restore baseline");
         r.graphics().preset(3);v.near=.000002;v.far=90;render("log-depth.ppm",2);pixels("log-depth.ppm");
         r.graphics().shadows=0;r.graphics().rays=0;render("shadows-off.ppm",2);pixels("shadows-off.ppm");
+        }
     }
     SDL_GL_DeleteContext(ctx);SDL_DestroyWindow(window);SDL_Quit();
     std::cout<<"PASS: persisted/clamped settings, FXAA, bloom, depth-aware AO, native/low/supersampled resolution, shadow quality changes, log depth, identical restored default and unfiltered HUD\n";

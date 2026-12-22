@@ -1089,7 +1089,8 @@ void main(){
     vec3 result=center;
     // Four stratified samples cover the destination pixel at supersampled
     // resolutions. Default native resolution is untouched.
-    if(outputTexel.x>texel.x*1.01){
+    bool supersampled=outputTexel.x>texel.x*1.01 && outputTexel.y>texel.y*1.01;
+    if(supersampled){
         vec2 d=outputTexel*.25;
         result=.25*(texture(scene,uv+vec2(d.x,d.y)).rgb+texture(scene,uv+vec2(-d.x,d.y)).rgb+
             texture(scene,uv+vec2(d.x,-d.y)).rgb+texture(scene,uv-d).rgb);
@@ -1121,7 +1122,10 @@ void main(){
             direction=clamp(direction/(min(abs(direction.x),abs(direction.y))+reduce),vec2(-8),vec2(8))*texel;
             vec3 inner=.5*(texture(scene,uv-direction/6.0).rgb+texture(scene,uv+direction/6.0).rgb);
             vec3 outer=.5*inner+.25*(texture(scene,uv-direction*.5).rgb+texture(scene,uv+direction*.5).rgb);
-            float y=luma(outer);result=(y<low || y>high)?inner:outer;
+            float y=luma(outer);vec3 filtered=(y<low || y>high)?inner:outer;
+            // Keep the four-sample reconstruction even if FXAA is enabled
+            // (or the requested MSAA target was unavailable).
+            result=supersampled?mix(result,filtered,.25):filtered;
         }
     }
     // Bounded focus-plane depth blur. The aim point at screen center remains
@@ -1815,21 +1819,22 @@ std::string GraphicsOptions::label(int row) const{
     return {};
 }
 void GraphicsOptions::preset(int level){
-    if(level<0||level>4)return;
+    if(level<0||level>=int(graphicsbackend::PresetRenderPercents.size()))return;
     // Keep eye comfort, presentation timing and the requested renderer.
     // Only the explicitly named PACE 120 preset changes the pacing knobs.
     const int savedBackend=backend,savedFov=fovScale,savedVsync=vsync,savedFps=fps;
     *this=GraphicsOptions{};
     backend=savedBackend;fovScale=savedFov;vsync=savedVsync;fps=savedFps;
-    if(level==0){resolution=70;shadows=1;rays=0;distance=1;detail=1;foliage=1;shadowRange=1;shadowFilter=0;weaponFX=1;}
+    resolution=graphicsbackend::PresetRenderPercents[std::size_t(level)];
+    if(level==0){shadows=1;rays=0;distance=1;detail=1;foliage=1;shadowRange=1;shadowFilter=0;weaponFX=1;}
     if(level==2){
         aa=1;bloom=1;occlusion=1;shadows=3;rays=3;
         detail=3;foliage=3;anisotropy=3;shadowFilter=2;weaponFX=3;
     }
-    if(level==3){resolution=100;aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=3;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;weaponFX=3;aoPower=3;aoRadius=3;bloomPower=3;bloomRadius=2;}
+    if(level==3){aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=3;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;weaponFX=3;aoPower=3;aoRadius=3;bloomPower=3;bloomRadius=2;}
     // Keep normal view distance and character detail at a lower GPU budget.
     // 120 is a cap, not a claim about the player's display or hardware.
-    if(level==4){resolution=75;shadows=1;rays=0;foliage=1;shadowRange=1;shadowFilter=0;fps=4;vsync=0;}
+    if(level==4){shadows=1;rays=0;foliage=1;shadowRange=1;shadowFilter=0;fps=4;vsync=0;}
     // Motion blur is permanently removed; depth of field and grain remain opt-in.
 }
 void GraphicsOptions::load(const std::filesystem::path& file){

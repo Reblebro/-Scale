@@ -155,3 +155,45 @@ Native baseline: all 14 valid; 288 Python tests after harness addition.
   building, character encounters, Scout save/helm, and keyboard/controller
   goblin greeting, cancellation and trade. All 288 Python checks passed
   again after the workflow and documentation changes.
+
+## Follow-up: real render-scale presets and marker isolation
+
+- Explicitly choosing Low, Standard, High, Ultra or Pace 120 selects 70%,
+  100%, 100%, 200% or 75% respectively. Manual 25–200% adjustments remain
+  available and saved values load as written; no settings-schema migration
+  or automatic preset reapplication on startup. Camera, frame pacing and
+  requested rendering API preferences remain preserved by picture presets.
+- The Graphics dashboard reports actual last-frame 3D scene dimensions and
+  native HUD dimensions, with a truthful limit/fallback label. Four
+  stratified samples reconstruct the supersampled image, and any FXAA
+  contribution is blended without replacing the supersampled resolve.
+- Scene textures respect the driver's texture-size limit plus an 8K
+  (33,177,600-pixel) scene budget; the separate multisample path respects both
+  renderbuffer limits and the existing 40M sample-pixel budget. A failed
+  multisample allocation can keep the supersampled single-sample texture.
+  A failed scene allocation is latched and falls back to native output,
+  without rewriting the player's requested resolution.
+- On actual Intel integrated OpenGL hardware, the 1920x1080 fixture
+  queried real active color and depth attachment storage and GL viewport:
+  Low 1344x756 (1 sample), High 1920x1080 (1 sample), Ultra 3840x2160
+  (4 samples). All three resolved to native 1920x1080 HUD/output with no
+  GL errors. The actual seeded game and Graphics menu independently
+  verified these same dimensions and a manual 190% override.
+- The small prior magenta square was a test-only HUD sentinel from
+  `tests/graphics-options-smoke.cpp`, compiled into a separate fixture,
+  absent from the production entry point. Independent pixel audit: 22
+  old fixture captures had exactly 196 magenta pixels at (5,5)–(18,18);
+  all 24 actual game captures had zero exact magenta pixels. Clean
+  comparison captures now omit the sentinel; positive probe images
+  still verify its native-resolution color. The capture validator
+  rejects its contiguous 14x14 footprint, not arbitrary magenta art.
+  All new actual 1080p game and clean 1080p fixture preset images contained
+  zero exact magenta pixels; the three positive probes retained all 196.
+- Native renderer stability, deliberate FBO allocation failure/repair,
+  sky and ocean optical fixtures, 14-frame immersion matrix, and the
+  normal generated-world Graphics menu acceptance passed. Both native
+  hosted packages now have a 1080p preset gameplay acceptance gate,
+  including 4K Ultra, manual scale override, and marker-free captures.
+  Linux additionally runs the independent actual-attachment 4K fixture
+  and allocation fault-injection regression. No RTX physical test or
+  FPS guarantee; stable release feeds and live saves remain unchanged.

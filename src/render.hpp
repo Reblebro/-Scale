@@ -199,6 +199,10 @@ public:
     std::string graphicsLabel(int row) const;
     int renderScale() const {return graphics_.resolution;}
     int effectiveRenderScale() const {return effectiveResolutionPercent_;}
+    // Dimensions actually used for the last successfully allocated scene;
+    // direct rendering/fallback correctly reports the native drawable.
+    int internalRenderWidth() const {return scaledScene?sceneWidth:width_;}
+    int internalRenderHeight() const {return scaledScene?sceneHeight:height_;}
     bool postprocessingUnavailable() const {return postprocessingUnavailable_;}
     bool renderScaleLimitedByDriver() const {return limitedByDriver_;}
     GraphicsOptions& graphics(){return graphics_;}

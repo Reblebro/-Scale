@@ -8,6 +8,22 @@ int main(){
     assert(canopyAtlasSize(5,1024)==768 && canopyAtlasSize(5,767)==384);
     assert(canopyAtlasSize(5,383)==0 && canopyAtlasSize(0,16384)==0);
     assert(canopyAtlasSize(1,16384)==384);
+    using graphicsbackend::PresetRenderPercents;
+    auto low=planTargets(1920,1080,PresetRenderPercents[0],8192,8192,4,0);
+    auto high=planTargets(1920,1080,PresetRenderPercents[2],8192,8192,4,1);
+    auto ultra=planTargets(1920,1080,PresetRenderPercents[3],8192,8192,4,3);
+    assert(low.width==1344 && low.height==756 && low.effectivePercent==70);
+    assert(high.width==1920 && high.height==1080 && high.effectivePercent==100);
+    assert(ultra.width==3840 && ultra.height==2160 && ultra.effectivePercent==200 && ultra.samples==4);
+    ultra=planTargets(1920,1080,200,8192,2048,4,3);
+    assert(ultra.width==3840 && ultra.height==2160 && ultra.samples==1);
+    ultra=planTargets(1920,1080,200,2048,2048,4,3);
+    assert(ultra.width==2048 && ultra.height==1152 && ultra.driverLimited);
+    ultra=planTargets(7680,4320,200,32768,32768,8,4);
+    assert(ultra.width==7680 && ultra.height==4320 && ultra.driverLimited && ultra.samples==1);
+    auto enormous=planTargets(50000,30000,200,32768,32768,8,4);
+    assert(std::int64_t(enormous.width)*enormous.height<=graphicsbackend::MaxScenePixels);
+    assert(enormous.width<=32768 && enormous.height<=32768 && enormous.driverLimited);
     // Exact texture dimensions and aspect ratio are retained when supported.
     auto p=planTargets(2560,1440,200,16384,16384,8,4);
     assert(p.width==5120 && p.height==2880 && p.samples==2);

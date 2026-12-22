@@ -69,9 +69,12 @@ jobs:
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/living-sky-render.cpp immersion-render.o immersion-atmosphere.o -Wl,-l:libSDL2-2.0.so.0 -o living-sky-render
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/ocean-optics-render.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o ocean-optics-render
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/graphics-options-smoke.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o graphics-options-smoke
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/renderer-allocation-regression.cpp immersion-render.o -Wl,--wrap=SDL_GL_GetProcAddress -Wl,-l:libSDL2-2.0.so.0 -o renderer-allocation-regression
+          timeout 120 xvfb-run -a ./renderer-allocation-regression
           timeout 120 xvfb-run -a ./living-sky-render "$PWD/sky-fixture-proof"
           timeout 120 xvfb-run -a ./ocean-optics-render "$PWD/ocean-fixture-proof"
           timeout 150 xvfb-run -a ./graphics-options-smoke "$PWD/preset-fixture-proof"
+          timeout 240 xvfb-run -a -s '-screen 0 2560x1440x24' ./graphics-options-smoke "$PWD/preset-1080-fixture-proof" --1080p-proof
           ./scale-frontier --dx-scene-report
           for check in pressure transport actor; do
             c++ -std=c++20 -O1 -g -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Isrc -fno-omit-frame-pointer -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all "tests/leviathan-cut-cell-$check-test.cpp" -o "$check-sanitized"
@@ -128,11 +131,18 @@ jobs:
           SCALE_IMMERSION_CAPTURE_ONLY=1 timeout 180 xvfb-run -a ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/immersion-proof/frame" | tee immersion-native.txt
           grep -Fq 'PASS immersion camera proof:' immersion-native.txt
           python3 ../tools/verify_immersion_captures.py immersion-proof/frame
+          mkdir -p preset-proof
+          SCALE_PRESET_CAPTURE_ONLY=1 timeout 300 xvfb-run -a -s '-screen 0 2560x1440x24' ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/preset-proof/frame" | tee preset-native.txt
+          grep -Fq 'PRESET ultra: 3840x2160 -> 1920x1080' preset-native.txt
+          grep -Fq 'PASS actual 1080p preset allocations and manual render-scale override' preset-native.txt
+          python3 ../tools/verify_immersion_captures.py preset-proof/frame --presets
       - name: Retain native Linux immersion proof
         uses: actions/upload-artifact@v4
         with:
           name: immersion-linux-native-proof
-          path: installed/immersion-proof/*.ppm
+          path: |
+            installed/immersion-proof/*.ppm
+            installed/preset-proof/*.ppm
           if-no-files-found: error
       - name: Rehearse exact Linux picker updates from stable and preview, with rollback
         env:
@@ -298,6 +308,10 @@ jobs:
             New-Item -ItemType Directory -Force $immersionDir | Out-Null
             $immersionPrefix=Join-Path $immersionDir 'frame'
             $immersionArgs='--renderer opengl --no-save --preview-graphics "' + $immersionPrefix + '"'
+            $presetDir=Join-Path (Get-Location).Path 'preset-proof'
+            New-Item -ItemType Directory -Force $presetDir | Out-Null
+            $presetPrefix=Join-Path $presetDir 'frame'
+            $presetArgs='--renderer opengl --no-save --preview-graphics "' + $presetPrefix + '"'
             foreach ($argsLine in @('--no-save --verify-goblin-ai',
                                     '--no-save --verify-goblin-animation',
                                     '--no-save --verify-horror horror-native',
@@ -305,11 +319,15 @@ jobs:
                                     '--campaign-sub-test',
                                     '--renderer opengl --no-save --campaign-sub-play-test',
                                     $journalArgs,
-                                    $immersionArgs)) {
+                                    $immersionArgs,
+                                    $presetArgs)) {
               $info.Arguments=$argsLine
               if ($argsLine -eq $immersionArgs) {
                 $info.EnvironmentVariables['SCALE_IMMERSION_CAPTURE_ONLY']='1'
               } else { $info.EnvironmentVariables.Remove('SCALE_IMMERSION_CAPTURE_ONLY') }
+              if ($argsLine -eq $presetArgs) {
+                $info.EnvironmentVariables['SCALE_PRESET_CAPTURE_ONLY']='1'
+              } else { $info.EnvironmentVariables.Remove('SCALE_PRESET_CAPTURE_ONLY') }
               $check=[Diagnostics.Process]::new()
               $check.StartInfo=$info
               try {
@@ -334,6 +352,14 @@ jobs:
                   if ($output -notlike '*PASS immersion camera proof:*') { throw 'Windows immersion capture proof is missing' }
                   python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_immersion_captures.py') $immersionPrefix
                   if ($LASTEXITCODE -ne 0) { throw 'Windows immersion capture matrix invalid' }
+                }
+                if ($argsLine -eq $presetArgs) {
+                  if ($output -notlike '*PRESET ultra: 3840x2160 -> 1920x1080*' -or
+                      $output -notlike '*PASS actual 1080p preset allocations and manual render-scale override*') {
+                    throw 'Windows actual 4K preset allocation proof missing'
+                  }
+                  python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_immersion_captures.py') $presetPrefix --presets
+                  if ($LASTEXITCODE -ne 0) { throw 'Windows preset screenshots invalid' }
                 }
                 if ($argsLine -like '*--verify-world-threads*') {
                   if ($output -notlike '*PASS Keeper Dispatches:*' -or !(Test-Path -LiteralPath "$journalProof.dispatch.ppm" -PathType Leaf)) {
@@ -404,7 +430,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: immersion-windows-native-proof
-          path: installed/immersion-proof/*.ppm
+          path: |
+            installed/immersion-proof/*.ppm
+            installed/preset-proof/*.ppm
           if-no-files-found: error
       - name: Rehearse installed stable Windows update without publishing
         shell: pwsh

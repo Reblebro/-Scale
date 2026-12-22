@@ -5412,10 +5412,13 @@ void Game::drawSettings(float s){
         renderer.text(x+24*k,y+634*k,
                       "UP/DOWN Select    LEFT/RIGHT Adjust    TAB Next column    ESC Back   |   Motion blur removed",
                       subduedInk,.66f*k);
-        std::string status="Changes are saved automatically";
+        const std::string dimensions=std::to_string(renderer.internalRenderWidth())+"x"+
+            std::to_string(renderer.internalRenderHeight());
+        std::string status="3D "+dimensions+"  |  HUD "+std::to_string(renderer.width())+
+            "x"+std::to_string(renderer.height());
         if(renderer.postprocessingUnavailable())status="Post effects bypassed: framebuffer unavailable";
         else if(renderer.renderScaleLimitedByDriver())
-            status="GPU limit: effective resolution "+std::to_string(renderer.effectiveRenderScale())+"%";
+            status="GPU limit: "+dimensions+" ("+std::to_string(renderer.effectiveRenderScale())+"%)";
         else if(graphicsRow==18 || renderer.graphics().backend!=renderer.activeBackend())
             status="Rendering API requires restart; DX11/DX12 still experimental";
         const float statusScale=std::min(.57f*k,360*k/std::max(1.f,renderer.textWidth(status)));
@@ -6592,6 +6595,35 @@ void Game::previewGraphics(const std::filesystem::path& path){
     if(const auto* roof=world.roof(floorCell(feet)))feet.y=roof->height(x-std::floor(x),z-std::floor(z))+.01;
     yaw=std::atan2(natural::trailX(0,z+18,seed)-x,-18.0);pitch=-.12;
     solarClock=solarcycle::CycleSeconds*.5;night=false;witness.active=false;
+    if(const char* presetProof=std::getenv("SCALE_PRESET_CAPTURE_ONLY");
+       presetProof && std::string_view(presetProof)=="1"){
+        readOnly();
+        constexpr int width=1920,height=1080;
+        renderer.graphics().preset(1);
+        for(int i=0;i<12;++i)draw(width,height);
+        key(platform::Escape);key(T);key(G);
+        if(!paused||settingsPage!=3)throw std::runtime_error("Preset proof could not open Graphics");
+        for(const auto& [preset,name]:std::array<std::pair<int,const char*>,3>{{{0,"low"},{2,"high"},{3,"ultra"}}}){
+            key(One+preset);
+            draw(width,height);renderer.settle();
+            const int percent=graphicsbackend::PresetRenderPercents[std::size_t(preset)];
+            if(renderer.graphics().resolution!=percent||renderer.postprocessingUnavailable()||
+               renderer.renderScaleLimitedByDriver()||renderer.internalRenderWidth()!=width*percent/100||
+               renderer.internalRenderHeight()!=height*percent/100)
+                throw std::runtime_error(std::string("Preset did not allocate requested scene: ")+name);
+            capture(path.string()+"-"+name+".ppm");
+            std::cout<<"PRESET "<<name<<": "<<renderer.internalRenderWidth()<<"x"<<
+                renderer.internalRenderHeight()<<" -> "<<renderer.width()<<"x"<<renderer.height()<<
+                ", "<<renderer.activeSamples()<<" samples\n";
+        }
+        graphicsRow=0;key(Left);
+        draw(width,height);
+        if(renderer.graphics().resolution!=190||renderer.internalRenderWidth()!=3648||
+           renderer.internalRenderHeight()!=2052)throw std::runtime_error("Manual supersampling override failed");
+        renderer.graphics()=previous;
+        std::cout<<"PASS actual 1080p preset allocations and manual render-scale override\n";
+        return;
+    }
     renderer.graphics().preset(1);image("trail-day",18);
     // Real view-model integration, including a fresh rifle with no crafted sight.
     armed=false;weapon=PulseRifle;bag[PulseRifle]=FullBlock;bag[QuartzSight]=0;sightOn=false;

@@ -6,8 +6,15 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cmath>
 
 namespace graphicsbackend {
+// One source of truth for picture preset render scales. The player's
+// manually adjusted or loaded percentage is not recomputed per frame.
+inline constexpr std::array<int,5> PresetRenderPercents{70,100,100,200,75};
+// An 8K-sized scene is the upper allocation budget, even if a driver
+// advertises a much larger maximum texture dimension.
+inline constexpr std::int64_t MaxScenePixels=7680LL*4320;
 // Depth atlas quality ladder, separate from the game's configured quality.
 // Use whole tiers when a driver cannot represent the requested size.
 inline constexpr std::array<int,6> CanopyAtlasSizes{0,384,768,1536,2048,4096};
@@ -33,10 +40,11 @@ inline TargetPlan planTargets(int outputWidth,int outputHeight,int requestedPerc
     const auto pct=std::clamp(requestedPercent,25,200);
     const auto wantedW=std::max<std::int64_t>(1,std::int64_t(dw)*pct/100);
     const auto wantedH=std::max<std::int64_t>(1,std::int64_t(dh)*pct/100);
-    // Only restrict to actual driver-advertised dimensions.  Fit both axes
+    // Restrict to actual driver dimensions and bounded scene storage. Fit both axes
     // by the same ratio; clipping only the larger axis distorts the image.
     const auto limit=std::max(1,maxTextureSize);
-    const double factor=std::min({1.0,double(limit)/wantedW,double(limit)/wantedH});
+    const double factor=std::min({1.0,double(limit)/wantedW,double(limit)/wantedH,
+        std::sqrt(double(MaxScenePixels)/(double(wantedW)*double(wantedH)))});
     TargetPlan result;
     result.width=std::max(1,int(double(wantedW)*factor));
     result.height=std::max(1,int(double(wantedH)*factor));

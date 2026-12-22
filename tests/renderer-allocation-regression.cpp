@@ -43,7 +43,8 @@ int main(){
         frame();
         require(r.activeSamples()>1,"software context needs MSAA for this test");
         failDepth=true;g.resolution=125;frame();
-        require(r.postprocessingUnavailable()&&r.effectiveRenderScale()==100&&r.renderScale()==125,
+        require(r.postprocessingUnavailable()&&r.effectiveRenderScale()==100&&r.renderScale()==125&&
+                r.internalRenderWidth()==w&&r.internalRenderHeight()==h,
                 "direct fallback reports requested scale instead of actual scale");
         const int latched=depthRequests;frame();
         require(depthRequests==latched&&r.effectiveRenderScale()==100,"failed scene config was not latched");
@@ -53,7 +54,8 @@ int main(){
         require(depthRequests>latched&&!r.postprocessingUnavailable(),"failed resize poisoned the old scene size");
 
         failMs=true;g.resolution=150;frame();
-        require(r.activeSamples()==1,"failed MSAA target did not fall back");
+        require(r.activeSamples()==1&&r.internalRenderWidth()==w*150/100&&r.internalRenderHeight()==h*150/100,
+                "failed MSAA did not preserve supersampled scene target");
         const int failedRequests=msRequests;frame();
         require(msRequests==failedRequests,"failed MSAA config was not latched");
         failMs=false;g.bloom=g.bloom?0:1;frame();

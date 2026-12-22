@@ -4,6 +4,12 @@
 #include <iostream>
 int main(){
     static_assert(graphicsui::Count==36);
+    static_assert(graphicsui::Presets==5);
+    static_assert(graphicsbackend::PresetRenderPercents==std::array<int,5>{70,100,100,200,75});
+    for(int i=0;i<graphicsui::Presets;++i){
+        const auto r=graphicsui::preset(graphicsui::frame(1920,1080),i);
+        assert(r.w>0 && r.h>0);
+    }
     std::array<int,graphicsui::Count> counts{};
     for(int i=0;i<graphicsui::Count;++i){
         const int option=graphicsui::VisualOrder[i];
