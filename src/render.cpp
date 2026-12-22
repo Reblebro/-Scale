@@ -213,16 +213,13 @@ vec3 canopyAir(vec3 ray,float travel){
     vec3 lo=min(uv,last),hi=max(uv,last);
     bool interior=all(greaterThan(lo,vec3(.0701,.0701,.0001))) &&
                   all(lessThan(hi,vec3(.9299,.9299,.9999)));
-    if(interior){
-        for(int i=0;i<steps;i++,uv+=increment,attenuation*=decay)
-            sum+=shadowTap(uv,vec2(0.0),.0008)*attenuation;
-    }else{
-        for(int i=0;i<steps;i++,uv+=increment,attenuation*=decay){
-            float edge=mapEdge(uv);
+    for(int i=0;i<steps;i++,uv+=increment,attenuation*=decay){
+        float edge=1.0;
+        if(!interior){
+            edge=mapEdge(uv);
             if(edge<=0.0 || uv.z<=0.0 || uv.z>=1.0)continue;
-            float lit=shadowTap(uv,vec2(0.0),.0008);
-            sum+=lit*edge*attenuation;
         }
+        sum+=shadowTap(uv,vec2(0.0),.0008)*edge*attenuation;
     }
     float phase=.43+.57*pow(max(dot(ray,sunDir),0.0),3.0);
     return mix(vec3(1.0,.81,.48),vec3(1.0,.46,.20),solarTwilight)*sum*stepLength*.025*phase*shadowWeight;
@@ -1075,16 +1072,6 @@ void main(){
             float y=luma(outer);result=(y<low || y>high)?inner:outer;
         }
     }
-    // Common native/scale-only FXAA path: all later operations would be
-    // disabled or identity. Avoid executing color pow, depth and glow logic
-    // on every output pixel. Non-neutral settings keep the original path.
-    if(dofMode==0 && sharpenMode==0 && (occlusion==0 || aoStrength==0.) &&
-       (bloom==0 || bloomIntensity==0.) && hdr==0 && vignetteMode==0 &&
-       grainMode==0 && debandMode==0 && saturationScale==1. && contrastScale==1. &&
-       gammaScale==1. && warmShift==0.){
-        pixel=vec4(clamp(result,0.,1.),1.);
-        return;
-    }
     // Bounded focus-plane depth blur. The aim point at screen center remains
     // sharp; optional out-of-focus surroundings sample only 6 directions.
     if(dofMode>0){
@@ -1142,11 +1129,11 @@ void main(){
     }
     // Color grading only when non-neutral: exact existing imagery remains
     // unchanged after loading a v4 settings file.
-    result=(result-.5)*contrastScale+.5;
-    float luminance=luma(result);
-    result=mix(vec3(luminance),result,saturationScale);
-    result*=vec3(1.+warmShift,1.0,1.-warmShift);
-    result=pow(max(result,vec3(0.)),vec3(1./gammaScale));
+    // Preserve non-neutral grading while avoiding identity transforms.
+    if(contrastScale!=1.)result=(result-.5)*contrastScale+.5;
+    if(saturationScale!=1.)result=mix(vec3(luma(result)),result,saturationScale);
+    if(warmShift!=0.)result*=vec3(1.+warmShift,1.0,1.-warmShift);
+    if(gammaScale!=1.)result=pow(max(result,vec3(0.)),vec3(1./gammaScale));
     if(vignetteMode>0){
         vec2 centered=uv*2.-1.;
         float edge=smoothstep(.35,1.65,dot(centered,centered));

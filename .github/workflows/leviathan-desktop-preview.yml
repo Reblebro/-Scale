@@ -49,10 +49,21 @@ jobs:
           export SCALE_DISABLE_UPDATE_CHECKS=1 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
           c++ -std=c++20 -O2 -Isrc tests/shore-waterline-render.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o shore-waterline-render
           timeout 90 xvfb-run -a ./shore-waterline-render "$PWD/shore-render-proof"
-          for check in campaign-water-polish leviathan-coupled-solid; do
-            c++ -std=c++20 -O2 -Wall -Wextra -Werror "tests/${check}-test.cpp" -o "$check-test"
+          ulimit -s 32768
+          for check in campaign-water-polish campaign-water-sensory leviathan-coupled-solid leviathan-cut-cell-pressure leviathan-cut-cell-transport leviathan-cut-cell-actor; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Isrc "tests/${check}-test.cpp" -o "$check-test"
             "./$check-test"
           done
+          c++ -std=c++20 -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -Wall -Wextra -Werror -pthread tests/tide-pool-marks-test.cpp src/world.cpp src/settlement.cpp -o tide-pool-marks-test
+          ./tide-pool-marks-test
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/dx-geometry-bridge-smoke.cpp -o dx-geometry-bridge-smoke
+          ./dx-geometry-bridge-smoke
+          ./scale-frontier --dx-scene-report
+          for check in pressure transport actor; do
+            c++ -std=c++20 -O1 -g -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Isrc -fno-omit-frame-pointer -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all "tests/leviathan-cut-cell-$check-test.cpp" -o "$check-sanitized"
+            ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "./$check-sanitized"
+          done
+          python3 -m unittest discover -s tests -p 'test_*.py'
           cd installed
           test -x Play-Leviathan-Lab.sh
           ./scale-frontier --check-install
@@ -88,6 +99,9 @@ jobs:
           grep -Fq 'PASS Keeper Trail:' journal-native.txt
           grep -Fq 'PASS coastal scout wake:' journal-native.txt
           grep -Fq 'PASS shore waterline:' journal-native.txt
+          grep -Fq 'PASS Echo Wreck sensory cues:' journal-native.txt
+          test -s field-journal.ppm.wreck-cues.ppm
+          grep -Fq 'PASS Tide-pool marks:' journal-native.txt
           test -s field-journal.ppm.shore-waterline.ppm
           test -s field-journal.ppm.keeper-trail.ppm
           test -s field-journal.ppm.glass-crown.ppm
@@ -152,14 +166,16 @@ jobs:
           if errorlevel 1 exit /b 1
           powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "verified\desktop-worlds.zip" -OutputDirectory release -Channel preview -RunDirectXValidation
           if errorlevel 1 exit /b 1
-          cl /nologo /std:c++20 /O2 /EHsc tests\campaign-water-polish-test.cpp /Fe:campaign-water-polish-test.exe
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\dx-geometry-bridge-smoke.cpp /Fe:dx-geometry-bridge-smoke.exe
           if errorlevel 1 exit /b 1
-          campaign-water-polish-test.exe
+          dx-geometry-bridge-smoke.exe
           if errorlevel 1 exit /b 1
-          cl /nologo /std:c++20 /O2 /EHsc tests\leviathan-coupled-solid-test.cpp /Fe:leviathan-coupled-solid-test.exe
-          if errorlevel 1 exit /b 1
-          leviathan-coupled-solid-test.exe
-          if errorlevel 1 exit /b 1
+          for %%i in (campaign-water-polish campaign-water-sensory leviathan-coupled-solid leviathan-cut-cell-pressure leviathan-cut-cell-transport leviathan-cut-cell-actor) do (
+            cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc /DSCALE_LEVIATHAN_REFERENCE_NO_SAVE /Isrc tests\%%i-test.cpp /Fe:%%i-test.exe /link /STACK:33554432
+            if errorlevel 1 exit /b 1
+            %%i-test.exe
+            if errorlevel 1 exit /b 1
+          )
       - name: Record the exact compiled Windows ZIP before smoke tests
         uses: actions/upload-artifact@v4
         with:
@@ -291,6 +307,13 @@ jobs:
                     throw 'Windows Lantern Gardens acceptance did not produce proof'
                   }
                   if ($output -notlike '*PASS coastal scout wake:*') { throw 'Windows scout wake acceptance missing' }
+                  if ($output -notlike '*PASS Tide-pool marks:*') { throw 'Windows tide-pool acceptance missing' }
+                  $cuesProof="$journalProof.wreck-cues.ppm"
+                  if ($output -notlike '*PASS Echo Wreck sensory cues:*' -or
+                      !(Test-Path -LiteralPath $cuesProof -PathType Leaf) -or
+                      (Get-Item -LiteralPath $cuesProof).Length -le 0) {
+                    throw 'Windows submerged swim cue acceptance missing'
+                  }
                   $shoreProof="$journalProof.shore-waterline.ppm"
                   if ($output -notlike '*PASS shore waterline:*' -or
                       !(Test-Path -LiteralPath $shoreProof -PathType Leaf) -or
