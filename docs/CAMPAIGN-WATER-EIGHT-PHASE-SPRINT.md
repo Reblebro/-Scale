@@ -185,3 +185,14 @@ zero whole-world cost.
 | 5 | 15.4008 / 17.2379 | 16.0539 / 18.0756 | 64.6766 / 62.0739 |
 
 Zero fence timeouts, fence failures and fallback drains in these samples. The observed mean cost is about 1.5–4.2%, not a demonstrated zero-regression result.
+
+
+## Follow-on: evolving-surface Leviathan lab
+
+The follow-on adds a standalone `FreeSurface` entry point with an explicit
+liquid fraction of the geometrically open cell capacity. It remains
+disconnected from the runtime. See the
+[cut-cell acceptance contract](LEVIATHAN-NATIVE-CUT-CELL-PRESSURE-ACCEPTANCE.md)
+for the atmospheric gauge, conservative shared-face transport and fail-closed
+limits. The original rigid-lid API and its canonical runtime contracts remain
+unchanged, and no production water or physical headset certification is made.

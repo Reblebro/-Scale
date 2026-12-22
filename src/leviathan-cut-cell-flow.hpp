@@ -560,4 +560,326 @@ public:
         live.water=field;live.actors=actors;++live.ticks;r.accepted=true;r.failure=Failure::None;return r;
     }
 };
+// A separate one-fluid, single-valued VOF lab. The supplied immutable
+// geometry is OPEN CAPACITY (including overlying air), not an inventory
+// pre-clipped at the water level. No change to rigid-lid Pressure or runtime.
+class FreeSurface {
+public:
+    using G=CutFaceGeometry;
+    using Scalar=G::Scalar;
+    using Field=Pressure::Field;
+    struct State {
+        Scalar alpha{},pressure{}; // liquid fill fraction, gauge pascals
+        Field velocity{};           // staggered normal m/s
+        std::uint64_t ticks{};
+        bool operator==(const State&)const=default;
+    };
+    enum class Failure {None,Geometry,Input,NoAtmosphere,Pressure,Cfl,Transport,Conservation};
+    struct Report {
+        bool accepted{};
+        Failure failure=Failure::Input;
+        unsigned surfaces{},iterations{},transportSteps{};
+        double volumeBefore{},volumeAfter{},volumeResidual{},maxCfl{},divergence{},advancedSeconds{};
+        double momentumTransportResidual{};
+        Vec gravityImpulse{},pressureImpulse{};
+    };
+    static double liquidVolume(const Pressure& open,const State& state){
+        double volume=0.;
+        for(int i=0;i<G::N;++i)volume+=open.geometry().cellVolume[i]*state.alpha[i];
+        return volume;
+    }
+    static double waterHeight(const Pressure& open,const State& state,int x,int z){
+        if(x<0||x>=G::S||z<0||z>=G::S)return 0.;
+        const auto& g=open.geometry();
+        double height=g.origin.y;
+        for(int y=0;y<G::S;++y){
+            const int i=LocalWater::index(x,y,z);
+            if(state.alpha[i]>0.)height=g.origin.y+(y+state.alpha[i])*g.h;
+        }
+        return height;
+    }
+    // Extend the footprint ceiling beyond the open lattice. The static
+    // cut geometry still owns bed and lateral wall apertures; this must not
+    // depend on the instantaneous liquid surface.
+    static G measureOpenCapacity(const scalevr::LabWorld& world,scalevr::WetFootprint footprint,
+                                 const LocalWater& lattice,Vec worldOffset={}){
+        if(!lattice.validMetadata()||!finite(worldOffset))return {};
+        footprint.surface=lattice.origin.y+worldOffset.y+(G::S+1)*lattice.cellSize;
+        return measure(world,footprint,lattice,worldOffset);
+    }
+    // Geometric height-fraction initialization. The solver subsequently
+    // evolves alpha from conserved volume, not from this height function.
+    template<class Surface> static State initialize(const Pressure& open,Surface height){
+        State s;const auto& g=open.geometry();
+        for(int z=0;z<G::S;++z)for(int x=0;x<G::S;++x)for(int y=0;y<G::S;++y){
+            const int i=LocalWater::index(x,y,z);
+            const double h=height(x,z);
+            if(g.cellVolume[i]>0.)s.alpha[i]=std::clamp((h-g.origin.y)/g.h-y,0.,1.);
+        }
+        return s;
+    }
+    static Report advance(const Pressure& open,State& live,double dt=Step,double gravity=Gravity,
+                          int limit=256,double tolerance=1e-8,const scalevr::LabWorld* world=nullptr){
+        Report r;
+        const auto& g=open.geometry();
+        r.failure=Failure::Geometry;
+        if(g.source!=world||(world&&(g.generation!=world->pageGeneration||g.loadGeneration!=world->loadGeneration)))return r;
+        // A source snapshot pre-clipped at its old free surface cannot be
+        // reused as open capacity: it has nowhere to accept displaced fluid.
+        for(double a:g.freeSurfaceArea)if(a>0.)return r;
+        // The bottom-up volume reconstruction cannot jump a construction
+        // shelf or move a lower pool through a closed vertical aperture.
+        for(int z=0;z<G::S;++z)for(int x=0;x<G::S;++x){
+            int previous=-1;
+            for(int y=0;y<G::S;++y){
+                const int i=LocalWater::index(x,y,z);
+                if(g.cellVolume[i]<=0.)continue;
+                if(previous>=0&&(G::next(previous,1)!=i||g.boundary[1][previous]!=Boundary::Open))return r;
+                previous=i;
+            }
+        }
+        r.failure=Failure::Input;
+        if(!std::isfinite(dt)||dt<=0.||dt>.05||!std::isfinite(gravity)||gravity<0.||gravity>100.||
+           !std::isfinite(tolerance)||tolerance<=0.||limit<1||limit>1024||
+           live.ticks==std::numeric_limits<std::uint64_t>::max())return r;
+        for(int z=0;z<G::S;++z)for(int x=0;x<G::S;++x){
+            bool headspace=false;
+            for(int y=0;y<G::S;++y){
+                const int i=LocalWater::index(x,y,z);
+                const double a=live.alpha[i];
+                if(!std::isfinite(a)||a<0.||a>1.||(g.cellVolume[i]==0.&&a!=0.)||
+                   !finite(live.velocity[i])||length(live.velocity[i])>1000.||
+                   !std::isfinite(live.pressure[i]))return r;
+                for(int axis=0;axis<3;++axis)
+                    if(g.boundary[axis][i]!=Boundary::Open&&live.velocity[i][axis]!=0.)return r;
+                if(g.cellVolume[i]==0.)continue;
+                if(headspace&&a>0.)return r; // no overturned surface in this lab
+                headspace|=a<1.;
+            }
+        }
+        State trial=live;
+        r.volumeBefore=liquidVolume(open,live);
+        const Grid initial(open,trial);
+        r.failure=Failure::NoAtmosphere;
+        if(!initial.surfaces)return r;
+        r.surfaces=initial.surfaces;
+        for(const auto& f:open.faces())
+            if(initial.masses[f.i][f.a]==0.&&trial.velocity[f.i][f.a]!=0.){r.failure=Failure::Input;return r;}
+        r.failure=Failure::Pressure;
+        if(!project(initial,trial,dt,g.density*gravity,limit,tolerance,r))return r;
+        r.failure=Failure::Cfl;
+        Scalar outgoing{};
+        std::array<double,G::S*G::S> columns{},capacity{};
+        const auto column=[](int i){return i/(G::S*G::S)*G::S+i%G::S;};
+        for(int i=0;i<G::N;++i){
+            columns[column(i)]+=trial.alpha[i]*g.cellVolume[i];
+            capacity[column(i)]+=g.cellVolume[i];
+        }
+        for(const auto& f:initial.faces()){
+            const double q=f.area*trial.velocity[f.i][f.a]*dt;
+            if(!std::isfinite(q))return r;
+            if(f.a==1){
+                if(f.wetI)outgoing[f.i]+=std::max(0.,q);
+                if(f.wetJ)outgoing[f.j]+=std::max(0.,-q);
+            }else{
+                const int donor=q>=0.?f.i:f.j;
+                outgoing[donor]+=std::abs(q);
+                // Share each face volume once. Vertical intra-column VOF
+                // rearrangement is the conservative bottom-up remap below.
+                columns[column(f.i)]-=q;columns[column(f.j)]+=q;
+            }
+        }
+        for(int i=0;i<G::N;++i){
+            const double v=trial.alpha[i]*g.cellVolume[i];
+            if(v>0.)r.maxCfl=std::max(r.maxCfl,outgoing[i]/v);
+        }
+        if(!std::isfinite(r.maxCfl)||r.maxCfl>.35)return r;
+        for(std::size_t i=0;i<columns.size();++i)
+            if(columns[i]<-1e-14*capacity[i]||columns[i]>capacity[i]*(1.+1e-14))return r;
+        r.failure=Failure::Transport;
+        // Feed the same wet/wet subgraph, apertures, and fluid dual masses
+        // to the existing conservative staggered transport. Atmosphere
+        // has no material mass; top ghost velocities are not scenery flow.
+        CutFaceGeometry wet=g;
+        wet.freeSurfaceArea.fill(0.);
+        for(int i=0;i<G::N;++i){
+            wet.cellVolume[i]=trial.alpha[i]*g.cellVolume[i];
+            for(int a=0;a<3;++a)if(wet.boundary[a][i]==Boundary::Open){
+                const int j=G::next(i,a);
+                if(wet.cellVolume[i]==0.||trial.alpha[j]==0.){
+                    wet.boundary[a][i]=Boundary::Closed;
+                    wet.apertureArea[a][i]=wet.dualVolume[a][i]=wet.dualMass[a][i]=0.;
+                }
+            }
+        }
+        for(const auto& f:initial.faces())if(f.wetI&&f.wetJ){
+            wet.apertureArea[f.a][f.i]=f.area;wet.dualMass[f.a][f.i]=f.mass;
+            wet.dualVolume[f.a][f.i]=f.mass/g.density;
+        }
+        const auto active=Pressure::build(wet);
+        if(!active)return r;
+        auto transported=Transport::still(*active);
+        for(const auto& f:active->faces())transported.velocity[f.i][f.a]=trial.velocity[f.i][f.a];
+        const auto advected=Transport::advance(*active,transported,dt,64);
+        if(!advected.accepted)return r;
+        r.transportSteps=advected.substeps;
+        for(const auto& f:active->faces())trial.velocity[f.i][f.a]=transported.velocity[f.i][f.a];
+        for(int z=0;z<G::S;++z)for(int x=0;x<G::S;++x){
+            double remaining=columns[std::size_t(z)*G::S+x];
+            for(int y=0;y<G::S;++y){
+                const int i=LocalWater::index(x,y,z);
+                const double cap=g.cellVolume[i];
+                if(cap==0.)continue;
+                const double fill=std::clamp(remaining,0.,cap);
+                trial.alpha[i]=fill/cap;remaining-=fill;
+            }
+        }
+        const Grid updated(open,trial);
+        if(!updated.surfaces){r.failure=Failure::NoAtmosphere;return r;}
+        // Carry the advected staggered momentum through the change in wet
+        // dual mass. Reject unresolved drying of any loaded degree of
+        // freedom; never delete its momentum or divide by zero.
+        Vec p0{},p1{};
+        double scale=0.;
+        for(const auto& f:open.faces()){
+            const double m0=initial.masses[f.i][f.a],m1=updated.masses[f.i][f.a];
+            const double p=m0*trial.velocity[f.i][f.a];
+            p0[f.a]+=p;scale+=std::abs(p);
+            if(m1==0.&&std::abs(p)>1e-12)return r;
+            trial.velocity[f.i][f.a]=m1>0.?p/m1:0.;
+            if(!std::isfinite(trial.velocity[f.i][f.a])||std::abs(trial.velocity[f.i][f.a])>1000.)return r;
+            p1[f.a]+=m1*trial.velocity[f.i][f.a];
+        }
+        r.momentumTransportResidual=std::max(length(p1-p0),length(advected.after.momentum-advected.before.momentum));
+        r.failure=Failure::Conservation;
+        r.volumeAfter=liquidVolume(open,trial);
+        r.volumeResidual=std::abs(r.volumeAfter-r.volumeBefore);
+        if(!std::isfinite(r.volumeAfter)||!std::isfinite(r.momentumTransportResidual)||
+           r.volumeResidual>1e-11*std::max(1.,r.volumeBefore)||r.momentumTransportResidual>1e-9*std::max(1.,scale))return r;
+        r.failure=Failure::Pressure;
+        // Keep the time-step pressure as the reported physical pressure.
+        // A second, gravity-free correction closes the residual on the
+        // advected geometry; its pressure increment is not hydrostatic.
+        const auto physicalPressure=trial.pressure;
+        if(!project(updated,trial,dt,0.,limit,tolerance,r))return r;
+        trial.pressure=physicalPressure;
+        for(int i=0;i<G::N;++i)if(trial.alpha[i]==0.)trial.pressure[i]=0.;
+        ++trial.ticks;live=trial;
+        r.accepted=true;r.failure=Failure::None;r.advancedSeconds=dt;return r;
+    }
+private:
+    struct Face {int i,j,a;double area,mass,yI,yJ;bool wetI,wetJ;};
+    struct Grid {
+        std::array<Face,3*G::N> edge{};
+        Field masses{};
+        Scalar volume{},root{},diagonal{};
+        unsigned count{},surfaces{};
+        Grid(const Pressure& open,const State& state){
+            const auto& g=open.geometry();
+            for(int i=0;i<G::N;++i){
+                volume[i]=g.cellVolume[i]*state.alpha[i];
+                root[i]=std::sqrt(volume[i]);
+            }
+            for(const auto& f:open.faces()){
+                const bool iWet=volume[f.i]>0.,jWet=volume[f.j]>0.;
+                const double ai=state.alpha[f.i],aj=state.alpha[f.j];
+                if(!iWet&&!jWet)continue;
+                // Only the upward face of a wet column is atmospheric.
+                // Non-open bed and shell faces are absent (sealed Neumann).
+                if(iWet!=jWet && (f.a!=1 || !iWet))continue;
+                const double yi=g.origin.y+(f.i/G::S%G::S+.5*ai)*g.h;
+                const double yj=jWet?g.origin.y+(f.j/G::S%G::S+.5*aj)*g.h:yi+.5*ai*g.h;
+                const double factor=f.a!=1?std::min(ai,aj):jWet?.5*(ai+aj):.5*ai;
+                const double area=f.a==1?f.area:f.area*factor;
+                const double mass=f.mass*factor;
+                edge[count++]={f.i,f.j,f.a,area,mass,yi,yj,iWet,jWet};
+                masses[f.i][f.a]=mass;
+                const double conduct=area*area/mass;
+                diagonal[f.i]+=conduct/volume[f.i];
+                if(jWet)diagonal[f.j]+=conduct/volume[f.j];else ++surfaces;
+            }
+        }
+        std::span<const Face> faces()const{return {edge.data(),count};}
+        Scalar fluxResidual(const Field& u)const{
+            Scalar d{};
+            for(const auto& f:faces()){
+                const double q=f.area*u[f.i][f.a];
+                d[f.i]+=q;if(f.wetJ)d[f.j]-=q;
+            }
+            return d;
+        }
+    };
+    static double maximumDivergence(const Grid& grid,const Scalar& flux){
+        double d=0.;
+        for(int i=0;i<G::N;++i)if(grid.volume[i]>0.){
+            const double local=std::abs(flux[i]/grid.volume[i]);
+            if(!std::isfinite(local))return std::numeric_limits<double>::infinity();
+            d=std::max(d,local);
+        }
+        return d;
+    }
+    static bool project(const Grid& grid,State& state,double dt,double gravity,int limit,double tolerance,Report& report){
+        for(const auto& f:grid.faces()){
+            if(!std::isfinite(f.mass)||f.mass<=0.)return false;
+            // Add the discrete potential gradient using the same area,
+            // dual mass and representative elevations as the pressure
+            // impulse. This is well-balanced for p=rho*g*(H-y).
+            const double impulse=-dt*f.area*gravity*(f.yJ-f.yI);
+            state.velocity[f.i][f.a]+=impulse/f.mass;
+            report.gravityImpulse[f.a]+=impulse;
+        }
+        Scalar b=grid.fluxResidual(state.velocity),x{},z{},d{};
+        if(!std::isfinite(maximumDivergence(grid,b)))return false;
+        for(int i=0;i<G::N;++i)if(grid.root[i]>0.){
+            b[i]/=-grid.root[i];
+            if(grid.diagonal[i]>0.)z[i]=b[i]/(dt*grid.diagonal[i]);
+        }
+        const auto residual=[&](){
+            double m=0.;
+            for(int i=0;i<G::N;++i)if(grid.root[i]>0.){
+                const double a=std::abs(b[i]/grid.root[i]);
+                if(!std::isfinite(a))return std::numeric_limits<double>::infinity();
+                m=std::max(m,a);
+            }
+            return m;
+        };
+        d=z;double rho=Pressure::inner(b,z);
+        for(int k=0;k<limit&&residual()>tolerance*.25;++k){
+            Scalar ax{};
+            for(const auto& f:grid.faces()){
+                const double j=f.wetJ?d[f.j]/grid.root[f.j]:0.;
+                const double impulse=dt*f.area*f.area/f.mass*(d[f.i]/grid.root[f.i]-j);
+                ax[f.i]+=impulse/grid.root[f.i];
+                if(f.wetJ)ax[f.j]-=impulse/grid.root[f.j];
+            }
+            const double dd=Pressure::inner(d,ax);
+            if(!std::isfinite(dd)||dd<=0.||!std::isfinite(rho)||rho<=0.)return false;
+            const double a=rho/dd;
+            for(int i=0;i<G::N;++i){
+                x[i]+=a*d[i];b[i]-=a*ax[i];
+                if(grid.diagonal[i]>0.)z[i]=b[i]/(dt*grid.diagonal[i]);
+            }
+            ++report.iterations;
+            if(residual()<=tolerance*.25)break;
+            const double next=Pressure::inner(b,z);
+            if(!std::isfinite(next)||next<=0.)return false;
+            for(int i=0;i<G::N;++i)d[i]=z[i]+next/rho*d[i];
+            rho=next;
+        }
+        state.pressure.fill(0.);
+        for(int i=0;i<G::N;++i)if(grid.root[i]>0.){
+            state.pressure[i]=x[i]/grid.root[i];
+            if(!std::isfinite(state.pressure[i]))return false;
+        }
+        for(const auto& f:grid.faces()){
+            const double pn=f.wetJ?state.pressure[f.j]:0.;
+            const double impulse=dt*f.area*(state.pressure[f.i]-pn);
+            state.velocity[f.i][f.a]+=impulse/f.mass;
+            report.pressureImpulse[f.a]+=impulse;
+            if(!std::isfinite(state.velocity[f.i][f.a])||std::abs(state.velocity[f.i][f.a])>1000.)return false;
+        }
+        report.divergence=maximumDivergence(grid,grid.fluxResidual(state.velocity));
+        return report.divergence<=tolerance&&finite(report.gravityImpulse)&&finite(report.pressureImpulse);
+    }
+};
 }
