@@ -120,7 +120,10 @@ inline Vec radial(double angle){return {std::cos(angle),0,std::sin(angle)};}
 // Shared patch variation makes neighboring stems read as one stand, not
 // a repeating row of identical six-point stars. The rendered support and
 // trail test remain authoritative; this only chooses decorative blades.
-inline void tuft(Geometry& mesh,Vec p,std::uint32_t key,double dry,double cluster,Vec patchLean){
+inline constexpr double BladeWidthMin=.020,BladeWidthMax=.040,BladeRootSink=.036;
+struct BladeSupport {Vec surface;Vec normal;};
+template<class Support>
+inline void tuft(Geometry& mesh,Vec p,std::uint32_t key,double dry,double cluster,Vec patchLean,Support support){
     const double height=(.14+.45*random(key,13))*(.82+.27*cluster);
     const double spin=2.*Pi*random(key,14);
     const int blades=3+int(random(key,52)>.42 || cluster>.70);
@@ -130,10 +133,14 @@ inline void tuft(Geometry& mesh,Vec p,std::uint32_t key,double dry,double cluste
         const double angle=spin+(2.*Pi/blades)*(n+.56*(random(key,salt)-.5));
         const Vec d=radial(angle),side{-d.z,0,d.x};
         const double h=height*(.60+.55*random(key,salt+1));
-        const double w=(.034+.042*random(key,salt+2))*(.56+h);
+        const double w=.5*std::lerp(BladeWidthMin,BladeWidthMax,random(key,salt+2));
         const double reach=std::min(.54,h*(.25+1.15*shape+.50*random(key,salt+3)));
         const double tilt=random(key,salt+4)-.5;
-        const Vec at=p+d*(.025+.085*random(key,salt+5))-Vec{0,.026,0};
+        // Sample the exact rendered roof triangle under this blade, not
+        // the tuft center. Sink along its normal so roots can't hover
+        // over downhill facets, even where the clump crosses a cell seam.
+        const auto [at,normal]=support(p+d*(.025+.085*random(key,salt+5)));
+        const Vec buried=at-normal*BladeRootSink;
         const Vec lower=at+Vec{0,h*.40,0}+d*(reach*.14)+patchLean*(h*.12);
         const Vec knee=at+Vec{0,h*(.74+tilt*.16),0}+d*(reach*.49)+patchLean*(h*.29);
         // Tips of broad, mature blades droop; spring shoots stay erect.
@@ -141,17 +148,17 @@ inline void tuft(Geometry& mesh,Vec p,std::uint32_t key,double dry,double cluste
         const Vec tip=at+Vec{0,h*(1.01-.42*shape+tilt*.20),0}
                           +d*(reach*.84)+side*(h*tilt*.22)+patchLean*(h*.29);
         const Vec lowerA=lower-side*w,lowerB=lower+side*w;
-        const Vec upperA=knee-(side*.88+d*tilt*.45)*(w*.57);
-        const Vec upperB=knee+(side*.88+d*tilt*.45)*(w*.57);
+        const Vec upperA=knee-(side*.88+d*tilt*.45)*(w*.44);
+        const Vec upperB=knee+(side*.88+d*tilt*.45)*(w*.44);
         const bool straw=dry+.49*(random(key,salt+6)-.5)>.70;
         const double olive=.22+.48*dry+.30*random(key,salt+7);
         const double light=.78+.27*random(key,salt+8);
         const int material=straw?Sand:Leaves;
-        const Color stem=straw?Color{float(.78*light),float(.66*light),float(.49*light)}:
-            Color{float((.65+.25*olive)*light),float((.79-.18*olive)*light),float((.56-.25*olive)*light)};
-        const Color gold=straw?Color{.96f,.86f,.65f}:
+        const Color stem=straw?Color{float(.52*light),float(.41*light),float(.29*light)}:
+            Color{float((.47+.20*olive)*light),float((.60-.13*olive)*light),float((.40-.15*olive)*light)};
+        const Color gold=straw?Color{.83f,.75f,.57f}:
             Color{float(std::lerp(.80,1.30,olive)),float(std::lerp(.99,.89,olive)),float(std::lerp(.70,.39,olive))};
-        mesh.triangle(at,lowerB,lowerA,material,stem);
+        mesh.triangle(buried,lowerB,lowerA,material,stem);
         mesh.triangle(lowerA,lowerB,upperA,material,stem);
         mesh.triangle(lowerB,upperB,upperA,material,gold);
         mesh.triangle(upperA,upperB,tip,material,gold);
@@ -235,9 +242,25 @@ inline int emitFloor(Geometry& mesh,const World& world,int tx,int tz,std::uint64
         const double dry=std::clamp(random(patch,2)*1.09+.10*double(stone)-.20*double(roots),0.,1.);
         const double kind=random(key,4);
         const auto first=mesh.points.size();
-        if(kind<(verge?.83:roots?.83:stone?.75:.69))
-            tuft(mesh,at,key,dry,cluster,radial(random(patch,3)*2.*Pi));
-        else if(kind<(verge?.91:.82) && !roots)flower(mesh,at,key);
+        if(kind<(verge?.83:roots?.83:stone?.75:.69)){
+            const auto anchor=[&](Vec foot)->BladeSupport{
+                const double fx=tx*32.+foot.x,fz=tz*32.+foot.z;
+                const int ix=int(std::floor(fx)),iz=int(std::floor(fz));
+                const auto* actual=ix==gx&&iz==gz?roof:world.roof({ix,0,iz});
+                if(actual){
+                    const double y=actual->height(fx-ix,fz-iz);
+                    // A missing or altered neighbor is not authority for a
+                    // separate floating stem. Keep that blade at the valid
+                    // tuft anchor rather than extending across an edit.
+                    if((ix==gx&&iz==gz)||(!world.altered({ix,int(std::ceil(y))-1,iz})&&std::abs(y-height)<.4)){
+                        foot.y=y;
+                        return {foot,actual->normal(fx-ix,fz-iz)};
+                    }
+                }
+                return {{x,height,z},roof->normal(wx-gx,wz-gz)};
+            };
+            tuft(mesh,at,key,dry,cluster,radial(random(patch,3)*2.*Pi),anchor);
+        }else if(kind<(verge?.91:.82) && !roots)flower(mesh,at,key);
         else pebble(mesh,at,key,roots);
         if(edge> -1.25&&std::any_of(mesh.points.begin()+first,mesh.points.end(),[&](const Vertex& v){
             return natural::trailSurface(tx*32.+v.x,tz*32.+v.z,seed);

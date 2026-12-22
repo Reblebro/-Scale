@@ -37,3 +37,30 @@ class ArtCaptureValidation(unittest.TestCase):
                     data[i:i+3]=bytes((190,170,140))
             path.write_bytes(f"P6\n{w} {h}\n255\n".encode()+data)
             self.assertGreater(art.night_crust_p90(path),85)
+
+    def test_height_hud_requires_dark_backing_and_ink(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"height.ppm"
+            w,h=art.SIZE
+            data=bytearray(bytes((190,200,210))*w*h)
+            for y in range(200,400):
+                for x in range(400,700):
+                    i=(y*w+x)*3
+                    data[i:i+3]=bytes((80,115,145))
+            header=f"P6\n{w} {h}\n255\n".encode()
+            path.write_bytes(header+data)
+            luma,ink=art.height_hud_metrics(path)
+            self.assertGreater(luma,50)
+            self.assertLess(ink,100)
+            for y in range(60,90):
+                for x in range(15,165):
+                    i=(y*w+x)*3
+                    data[i:i+3]=bytes((26,30,34))
+            for y in range(68,79):
+                for x in range(30,42):
+                    i=(y*w+x)*3
+                    data[i:i+3]=bytes((250,232,199))
+            path.write_bytes(header+data)
+            luma,ink=art.height_hud_metrics(path)
+            self.assertLess(luma,50)
+            self.assertEqual(ink,132)

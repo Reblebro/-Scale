@@ -4,6 +4,7 @@
 #include "terrain-view-budget.hpp"
 #include "homestead.hpp"
 #include "graphics-dashboard.hpp"
+#include "height-hud.hpp"
 #include "menu-hit-test.hpp"
 #include "god-identity.hpp"
 #include "platform.hpp"
@@ -1902,14 +1903,21 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
         return world.uneditedTreeMaterial(root);
     };
     const auto treeRevision=world.treeVersion(chunk);
-    const bool richTrees=!proxyOnly&&arbor::richFoliage(renderer.graphics().foliage);
+    const int crownTier=proxyOnly?0:arbor::crownTier(renderer.graphics().foliage);
     const bool rebuildTrees=forestMesh && (!mesh.treeReady || mesh.treeVersion!=treeRevision ||
                                           (!proxyOnly && !mesh.treeDetail) ||
-                                          (richTrees && !mesh.richTreeDetail));
+                                          (crownTier && crownTier!=mesh.treeCrownTier));
     if(rebuildTrees){
         const Bounds area{origin,origin+Cell{32,world.heightLimit(),32}};
         arbor::mesh(trees,leafSprigs,area,treeSample,!proxyOnly);
-        if(richTrees)arbor::mesh(openCrown,openSprigs,area,treeSample,true,&crownFlourishes);
+        if(crownTier){
+            const auto rootRoof=[&](Vec p)->std::optional<double>{
+                const Cell c=floorCell(p);
+                if(const auto* roof=world.roof(c))return roof->height(p.x-c.x,p.z-c.z);
+                return {};
+            };
+            arbor::mesh(openCrown,openSprigs,area,treeSample,true,&crownFlourishes,crownTier==4,rootRoof);
+        }
     }
     // Repeated height, face and proxy queries share the same root-cell
     // samples. This cache is local to one rebuild, never stale after editing.
@@ -2243,13 +2251,13 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     if(rebuildTrees){
         mesh.trees.upload(trees);mesh.trees.terrainSurface=true;
         mesh.leafSprigs.upload(leafSprigs);mesh.leafSprigs.terrainSurface=true;mesh.leafSprigs.twoSidedLeaf=true;
-        if(richTrees||mesh.richTreeDetail){
+        if(crownTier||mesh.treeCrownTier){
             mesh.openCrown.upload(openCrown);mesh.openCrown.terrainSurface=true;
             mesh.openSprigs.upload(openSprigs);mesh.openSprigs.terrainSurface=true;mesh.openSprigs.twoSidedLeaf=true;
             mesh.crownFlourishes.upload(crownFlourishes);
         }
         mesh.crownFlourishes.terrainSurface=true;mesh.crownFlourishes.twoSidedLeaf=true;
-        mesh.treeVersion=treeRevision;mesh.treeReady=true;mesh.treeDetail=!proxyOnly;mesh.richTreeDetail=richTrees;
+        mesh.treeVersion=treeRevision;mesh.treeReady=true;mesh.treeDetail=!proxyOnly;mesh.treeCrownTier=crownTier;
     }
     groundCoverMesh(mesh,chunk,proxyOnly);
     if(forestMesh)for(Vec p:cachedTrail(chunk)){
@@ -2974,6 +2982,14 @@ void Game::drawField(){
     const auto now=std::chrono::steady_clock::now();
     const auto editTile=parent(floorCell(lastPlayerTerrainPoint),32);
     const auto floorTier=grounddetail::detail(renderer.graphics());
+    const int selectedCrown=precision==0?arbor::crownTier(renderer.graphics().foliage):0;
+    const auto selectedOpen=[&](const Chunks& mesh){return selectedCrown&&mesh.treeCrownTier==selectedCrown;};
+    const auto canopyTileDistance=[&](Cell tile){
+        const double x=std::max({0.0,tile.x*32.0-eye.x,eye.x-(tile.x+1)*32.0});
+        const double z=std::max({0.0,tile.z*32.0-eye.z,eye.z-(tile.z+1)*32.0});
+        return x*x+z*z;
+    };
+    constexpr double crownTipRangeSquared=60.*60.;
     for(int radius=0;radius<=drawRadius;radius++)for(int dz=-radius;dz<=radius;dz++)for(int dx=-radius;dx<=radius;dx++){
         if(std::max(std::abs(dx),std::abs(dz))!=radius)continue;
         Cell tile{current.x+dx,0,current.z+dz};
@@ -2984,9 +3000,7 @@ void Game::drawField(){
         const auto macroVersion=world.meshVersion(tile),fineVersion=world.exactMeshVersion(tile);
         const bool edited=mesh.depth>=0 && mesh.version!=macroVersion;
         const bool exactEdited=!outer && mesh.depth>=0 && mesh.exactVersion!=fineVersion;
-        const double nearX=std::max({0.0,tile.x*32.0-eye.x,eye.x-(tile.x+1)*32.0});
-        const double nearZ=std::max({0.0,tile.z*32.0-eye.z,eye.z-(tile.z+1)*32.0});
-        const double distanceSquared=nearX*nearX+nearZ*nearZ;
+        const double distanceSquared=canopyTileDistance(tile);
         const bool proxy=terrain_view_budget::proxyBuild(outer,precision,distanceSquared,
             macroVersion!=0||fineVersion!=0,mesh.depth>=0,mesh.proxyOnly);
         const bool localPlayer=lastPlayerTerrainRevision &&
@@ -2999,7 +3013,7 @@ void Game::drawField(){
         const bool exactDue=(exactEdited || treeEdited) && now-mesh.lastTerrainUpload>=
             std::chrono::milliseconds(localPlayer?32:180);
         const bool newCrown=modernWorld&&world.seed&&world.sculptedTerrain&&!proxy&&
-            arbor::richFoliage(renderer.graphics().foliage)&&!mesh.richTreeDetail;
+            selectedCrown&&mesh.treeCrownTier!=selectedCrown;
         const bool remake=mesh.depth<0 || edited || exactDue ||
             (!proxy && (mesh.proxyOnly || depth+4<mesh.depth)) || newCrown;
         // Only a mesh actually queued for rebuild needs a ready stencil.
@@ -3030,23 +3044,35 @@ void Game::drawField(){
         // Use exactly the visible crown variant for sunlight occlusion.
         // A quality switch or a newly admitted open crown invalidates the
         // cached shadow atlas, even if the editable world did not change.
-        const bool openQuality=precision==0&&arbor::richFoliage(renderer.graphics().foliage);
         const auto caster=[&](const Chunks& mesh)->const Mesh&{
-            return openQuality&&mesh.richTreeDetail?mesh.openCrown:mesh.trees;
+            return selectedOpen(mesh)?mesh.openCrown:mesh.trees;
+        };
+        const auto tipsCast=[&](Cell tile,const Chunks& mesh){
+            return selectedCrown==4&&selectedOpen(mesh)&&mesh.crownFlourishes.vertices&&
+                canopyTileDistance(tile)<=crownTipRangeSquared;
         };
         for(const auto& [tile,mesh]:chunks){
+            if(mesh.depth<0)continue;
             const auto& tree=caster(mesh);
-            if(mesh.depth<0 || !tree.vertices)continue;
+            const bool open=selectedOpen(mesh);
+            const bool tips=tipsCast(tile,mesh);
+            const auto cards=open&&selectedCrown==4?mesh.openSprigs.vertices:0;
+            if(!tree.vertices&&!cards&&!tips)continue;
             const std::uint64_t key=CellHash{}(tile);
-            const unsigned variant=openQuality&&mesh.richTreeDetail?0x57107u:0u;
-            revision+=((key<<32)|mix(std::uint32_t(mesh.treeVersion)^std::uint32_t(tree.vertices)^variant)) * 0x9e3779b97f4a7c15ull;
+            const unsigned variant=open?std::uint32_t(selectedCrown)*0x57107u:0u;
+            const auto streams=std::uint32_t(tree.vertices)^mix(std::uint32_t(cards))^
+                (tips?mix(std::uint32_t(mesh.crownFlourishes.vertices)^0x4c277u):0u);
+            revision+=((key<<32)|mix(std::uint32_t(mesh.treeVersion)^streams^variant)) * 0x9e3779b97f4a7c15ull;
         }
         if(renderer.beginCanopy(revision)){
             for(const auto& [tile,mesh]:chunks){
                 if(mesh.depth<0)continue;
                 const Vec origin{double(tile.x*32),0,double(tile.z*32)};
-                if(renderer.canopyIntersects({origin-Vec{1,1,1},origin+Vec{33,double(world.heightLimit()+1),33}}))
+                if(renderer.canopyIntersects({origin-Vec{2,2,2},origin+Vec{34,double(world.heightLimit()+2),34}})){
                     renderer.shadowTree(caster(mesh),origin);
+                    if(selectedCrown==4&&selectedOpen(mesh))renderer.shadowTree(mesh.openSprigs,origin);
+                    if(tipsCast(tile,mesh))renderer.shadowTree(mesh.crownFlourishes,origin);
+                }
             }
             renderer.endCanopy();
         }
@@ -3100,12 +3126,12 @@ void Game::drawField(){
             1,0,visibleDepth?&cuts[0]:nullptr,0,0,distant?1.5f:visibleDepth?0.65f:0);
         if(!distant)renderer.draw(mesh.contours,location);
         const auto foliage=renderer.graphics().foliage;
-        const bool useOpen=precision==0&&arbor::richFoliage(foliage)&&mesh.richTreeDetail;
+        const bool useOpen=selectedOpen(mesh);
         const Mesh& treeShell=useOpen?mesh.openCrown:mesh.trees;
         const Mesh& sprigs=useOpen?mesh.openSprigs:mesh.leafSprigs;
         renderer.draw(treeShell,location,1,0,visibleDepth?&cuts[0]:nullptr);
-        const bool richCrown=useOpen&&mesh.crownFlourishes.vertices&&distanceSquared<=60.*60.;
-        if((!distant || foliage==3) && (sprigs.vertices||richCrown) && foliage>0 &&
+        const bool richCrown=useOpen&&mesh.crownFlourishes.vertices&&distanceSquared<=crownTipRangeSquared;
+        if((!distant || foliage>=3) && (sprigs.vertices||richCrown) && foliage>0 &&
             (foliage>=2 || length(eye-location-Vec{16,0,16})<38)){
             renderer.faceCulling(false);
             if(sprigs.vertices)renderer.draw(sprigs,location,1,0,visibleDepth?&cuts[0]:nullptr);
@@ -4885,7 +4911,7 @@ void Game::drawHud(){
     renderer.text(width-m-renderer.textWidth(seconds,0.89f*s),8*s,seconds,white,0.89f*s);
     const float px=m,py=64*s;
     const double heightMeters=level>=0?micro::details(level).cellMeters*innerSize():body();
-    renderer.text(px,py,meters(hullHeight()*heightMeters)+" tall",creamInk,0.88f*s);
+    heighthud::draw(renderer,px,py,s,meters(hullHeight()*heightMeters)+" tall");
     if(level>=0)renderer.text(px,py+26*s,micro::details(level).name,soft,0.78f*s);
     else if(scoutSub.piloting && wantsCapture()){
         const auto hatch=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):bindings->name(platform::E);
@@ -6788,15 +6814,17 @@ void Game::previewGraphics(const std::filesystem::path& path){
             solarClock=solarcycle::CycleSeconds*scene.hours/24.;
             night=solarcycle::at(solarClock).night;playTime=12.5;
             renderer.graphics().preset(1);
-            for(int i=0;i<18;++i)draw(1280,720);
+            // Mesh streaming does not need a full native framebuffer.
+            for(int i=0;i<18;++i)draw(480,270);
             for(const auto& [preset,name]:std::array<std::pair<int,const char*>,3>{{{0,"low"},{2,"high"},{3,"ultra"}}}){
                 renderer.graphics().preset(preset);
                 // Warm the shared incremental tile budget at a smaller
                 // framebuffer, then capture the exact native drawable.
-                for(int i=0;i<18;++i)draw(640,360);
+                for(int i=0;i<18;++i)draw(320,180);
                 for(int i=0;i<2;++i)draw(1280,720);
                 renderer.settle();
                 capture(path.string()+"-"+scene.label+"-"+name+".ppm");
+                std::cout<<"ART FRAME "<<scene.label<<"/"<<name<<" native 1280x720"<<std::endl;
             }
             std::cout<<"ART "<<scene.label<<": "<<feet.x<<","<<feet.y<<","<<feet.z<<" / solar "<<scene.hours<<"\n";
         }

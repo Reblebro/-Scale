@@ -65,7 +65,8 @@ struct Chunks {
     Mesh terrain,proxy,exact,contours,trees,leafSprigs,openCrown,openSprigs,crownFlourishes,groundCover,trailPosts,trailFlames,trailGlass;
     std::uint64_t version=0,treeVersion=0,exactVersion=0;
     std::chrono::steady_clock::time_point lastTerrainUpload{};
-    bool treeReady=false,treeDetail=false,richTreeDetail=false;
+    bool treeReady=false,treeDetail=false;
+    int treeCrownTier=0; // one cached rich crown: 3 High or 4 Ultra
     int depth=-1;
     int groundCoverTier=-1;
     unsigned shoreWaterFaces{},coastalOpticsVertices{};

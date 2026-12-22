@@ -40,39 +40,44 @@ int main(int argc,char** argv){
             r.faceCulling(false);r.finishHud();r.settle();
             if(argc>1)r.screenshot(std::filesystem::path(argv[1])/(optimized?"single.ppm":"double.ppm"));
         }
-        Geometry tierShell,tierLow,tierOpen,tierOpenLeaves,tierHigh;
+        std::array<Geometry,3> shells,leaves,tips;
         const auto woodland=[](Cell p){
             if(p.y>=1&&p.y<7&&std::max(std::abs(p.x-6),std::abs(p.z-6))<=1)return int(Timber);
             return p.y>=5&&length(p.v()-Vec{6.,8.,6.})<4.1?int(Leaves):int(Air);
         };
-        arbor::mesh(tierShell,tierLow,{{0,0,0},{12,13,12}},woodland,true);
-        arbor::mesh(tierOpen,tierOpenLeaves,{{0,0,0},{12,13,12}},woodland,true,&tierHigh);
-        Mesh tierTrunk,tierLeaves,tierOpenTrunk,tierOpenSprigs,tierAccents;
-        tierTrunk.upload(tierShell);tierLeaves.upload(tierLow);tierAccents.upload(tierHigh);
-        tierOpenTrunk.upload(tierOpen);tierOpenSprigs.upload(tierOpenLeaves);
-        tierTrunk.terrainSurface=tierLeaves.terrainSurface=tierOpenTrunk.terrainSurface=tierOpenSprigs.terrainSurface=tierAccents.terrainSurface=true;
-        tierLeaves.twoSidedLeaf=tierOpenSprigs.twoSidedLeaf=tierAccents.twoSidedLeaf=true;
-        assert(tierAccents.vertices>0&&tierAccents.vertices<=2*tierLeaves.vertices);
+        std::array<Mesh,3> trunks,blades,accents;
+        for(int tier=0;tier<3;++tier){
+            arbor::mesh(shells[tier],leaves[tier],{{0,0,0},{12,13,12}},woodland,true,
+                        tier?&tips[tier]:nullptr,tier==2);
+            trunks[tier].upload(shells[tier]);blades[tier].upload(leaves[tier]);accents[tier].upload(tips[tier]);
+            trunks[tier].terrainSurface=blades[tier].terrainSurface=accents[tier].terrainSurface=true;
+            blades[tier].twoSidedLeaf=accents[tier].twoSidedLeaf=true;
+        }
+        assert(accents[2].vertices>0&&accents[2].vertices<=2*blades[0].vertices);
+        assert(leaves[1].points.size()!=leaves[2].points.size());
         v.camera={-1,4,-4};v.forward=unit(Vec{6,5.8,6}-v.camera);
         v.right=unit(cross(v.forward,{0,1,0}));v.up=cross(v.right,v.forward);
-        for(bool rich:{false,true}){
-            r.graphics().detail=rich?3:1;
+        for(int tier:{0,1,2,1}){
+            r.graphics().detail=tier?3:1;
             r.start(v,480,320);
             // Match the rendered shell to its actual shadow caster, and
             // ensure changing the quality revision rebuilds the atlas.
-            const auto revision=rich?334u:333u;
+            const auto revision=333u+unsigned(tier);
             if(!r.beginCanopy(revision))throw std::runtime_error("canopy quality did not invalidate atlas");
-            r.shadowTree(rich?tierOpenTrunk:tierTrunk,{});r.endCanopy();
+            r.shadowTree(trunks[tier],{});
+            if(tier==2){r.shadowTree(blades[tier],{});r.shadowTree(accents[tier],{});}
+            r.endCanopy();
             if(r.beginCanopy(revision))throw std::runtime_error("unchanged canopy atlas rebuilt");
-            r.faceCulling(true);r.draw(rich?tierOpenTrunk:tierTrunk);
-            r.faceCulling(false);r.draw(rich?tierOpenSprigs:tierLeaves);
-            if(rich)r.draw(tierAccents);
+            r.faceCulling(true);r.draw(trunks[tier]);
+            r.faceCulling(false);r.draw(blades[tier]);
+            if(tier)r.draw(accents[tier]);
             r.finishHud();r.settle();
             if(glError()!=0)throw std::runtime_error("GL error in open canopy witness");
-            if(argc>1)r.screenshot(std::filesystem::path(argv[1])/(rich?"woodland-high.ppm":"woodland-low.ppm"));
+            if(argc>1)r.screenshot(std::filesystem::path(argv[1])/
+                std::array{"woodland-low.ppm","woodland-high.ppm","woodland-ultra.ppm"}[tier]);
         }
         std::cout<<"PASS: leaf vertices "<<both.vertices<<" -> "<<single.vertices
-                 <<", conservative shadow culling, extra crown "<<tierAccents.vertices/3<<" triangles\n";
+                 <<", conservative shadow culling, extra crown "<<accents[2].vertices/3<<" triangles\n";
     }
     SDL_GL_DeleteContext(context);SDL_DestroyWindow(window);SDL_Quit();
 }

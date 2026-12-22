@@ -64,6 +64,10 @@ int main(int argc,char** argv){
           pace.rays==0 && pace.shadows==1 && pace.motionBlur==0 && pace.backend==2 && pace.fovScale==3,
           "PACE 120 must reduce GPU work without overriding renderer or character detail");
     GraphicsOptions ultra;ultra.preset(3);check(ultra.resolution==200,"Ultra must set 200%");
+    check(ultra.foliage==4 && ultra.label(7)=="Ultra","Ultra foliage did not select dense crown");
+    ultra.adjust(7,1);check(ultra.foliage==4,"Foliage upper limit not clamped");
+    ultra.adjust(7,-1);check(ultra.foliage==3 && ultra.label(7)=="High","Manual High fallback unavailable");
+    ultra.adjust(7,1);
     ultra.adjust(0,-1);check(ultra.resolution==190,"Ultra manual override not available");
     ultra.save(out/"manual.txt");GraphicsOptions manual;manual.load(out/"manual.txt");
     check(manual==ultra && manual.resolution==190,"manual override lost on reload");

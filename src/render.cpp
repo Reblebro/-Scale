@@ -1886,7 +1886,7 @@ constexpr std::array<int,GraphicsOptions::Count> low={
     25,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
 constexpr std::array<int,GraphicsOptions::Count> high={
-    200,5,3,5,4,3,3,3,1,4,4,3,4,3,1,4,4,2,3,
+    200,5,3,5,4,3,3,4,1,4,4,3,4,3,1,4,4,2,3,
     4,4,4,4,4,3,3,0,3,4,3,4,4,4,3,2,3};
 constexpr std::array<const char*,4> quality={"Off","Low","Standard","High"};
 bool extraPost(const GraphicsOptions& g){
@@ -1911,7 +1911,8 @@ std::string GraphicsOptions::label(int row) const{
     switch(row){
         case 0:return std::to_string(v)+"%";
         case 1:return std::array<const char*,6>{"Off","FXAA","2x MSAA","4x MSAA","8x MSAA","4x + FXAA"}[v];
-        case 2:case 6:case 7:return quality[v];
+        case 2:case 6:return quality[v];
+        case 7:return v==4?"Ultra":quality[v];
         case 10:return v==4?"Ultra":quality[v];
         case 3:return v?std::to_string(graphicsbackend::CanopyAtlasSizes[v]):"Off";
         case 4:return v==4?"Ultra":quality[v];
@@ -1954,7 +1955,7 @@ void GraphicsOptions::preset(int level){
         aa=1;bloom=1;occlusion=1;shadows=3;rays=3;
         detail=3;foliage=3;anisotropy=3;shadowFilter=2;weaponFX=3;
     }
-    if(level==3){aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=3;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;weaponFX=3;aoPower=3;aoRadius=3;bloomPower=3;bloomRadius=2;}
+    if(level==3){aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=4;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;weaponFX=3;aoPower=3;aoRadius=3;bloomPower=3;bloomRadius=2;}
     // Keep normal view distance and character detail at a lower GPU budget.
     // 120 is a cap, not a claim about the player's display or hardware.
     if(level==4){shadows=1;rays=0;foliage=1;shadowRange=1;shadowFilter=0;fps=4;vsync=0;}

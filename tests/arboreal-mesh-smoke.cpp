@@ -43,6 +43,7 @@ int main(){
     leavesMerged.insert(leavesRight.begin(),leavesRight.end());assert(leavesMerged==triangles(wholeLeaves,{}));
     assert(!whole.points.empty() && !wholeLeaves.points.empty());
     assert(!arbor::richFoliage(0)&&!arbor::richFoliage(1)&&!arbor::richFoliage(2)&&arbor::richFoliage(3));
+    assert(arbor::crownTier(2)==0&&arbor::crownTier(3)==3&&arbor::crownTier(4)==4);
     // Use a connected trunk and crown crossing the test tile boundary.
     const auto tree=[](Cell p){
         if(p.y>=1&&p.y<=8&&std::abs(p.x-8)<=1&&std::abs(p.z-7)<=1)return int(Timber);
@@ -52,7 +53,7 @@ int main(){
     Geometry low,lowSprigs,high,highSprigs,flourish,repeat,repeatSprigs;
     const Bounds site{{0,0,0},{16,16,16}};
     arbor::mesh(low,lowSprigs,site,tree,true);
-    arbor::mesh(high,highSprigs,site,tree,true,&flourish);
+    arbor::mesh(high,highSprigs,site,tree,true,&flourish,true);
     arbor::mesh(repeat,repeatSprigs,site,tree,true);
     const auto same=[](const Geometry& a,const Geometry& b){
         return a.points.size()==b.points.size()&&
@@ -60,6 +61,23 @@ int main(){
     };
     assert(same(low,repeat)&&same(lowSprigs,repeatSprigs));
     assert(!same(low,high)); // shell geometry, not just tinted leaves
+    assert(highSprigs.points.size()+flourish.points.size()<=3*lowSprigs.points.size());
+    // A clean block has no corners for the test to misinterpret: Ultra's
+    // opaque core retreats a full cell, but actual cards occupy the shell
+    // space that was removed. The immutable raw voxel sampler is shared.
+    Geometry bookBlock,bookSprigs,bookCore,bookCards,bookTips;
+    const auto leafBlock=[](Cell p){
+        return p.x>=2&&p.x<10&&p.y>=2&&p.y<10&&p.z>=2&&p.z<10?int(Leaves):int(Air);
+    };
+    arbor::mesh(bookBlock,bookSprigs,site,leafBlock,true);
+    arbor::mesh(bookCore,bookCards,site,leafBlock,true,&bookTips,true);
+    const auto minX=[](const Geometry& g){
+        return std::min_element(g.points.begin(),g.points.end(),[](const Vertex& a,const Vertex& b){
+            return a.x<b.x;
+        })->x;
+    };
+    assert(!bookCore.points.empty()&&!bookCards.points.empty());
+    assert(minX(bookBlock)==2.f&&minX(bookCore)>=3.f&&minX(bookCards)<3.f);
     assert(!flourish.points.empty()&&flourish.points.size()<=2*lowSprigs.points.size());
     assert(std::all_of(flourish.points.begin(),flourish.points.end(),
         [](const Vertex& p){return p.id==float(Leaves);}));
@@ -102,19 +120,56 @@ int main(){
     }
     assert(visibleBranchRays>=20);
     Geometry loHigh,loSprigs,loDetail,hiHigh,hiSprigs,hiDetail;
-    arbor::mesh(loHigh,loSprigs,{{0,0,0},{8,16,16}},tree,true,&loDetail);
-    arbor::mesh(hiHigh,hiSprigs,{{8,0,0},{16,16,16}},tree,true,&hiDetail);
+    arbor::mesh(loHigh,loSprigs,{{0,0,0},{8,16,16}},tree,true,&loDetail,true);
+    arbor::mesh(hiHigh,hiSprigs,{{8,0,0},{16,16,16}},tree,true,&hiDetail,true);
     const auto seam=[&](const Geometry& lhs,const Geometry& rhs,const Geometry& joined){
         auto leftFaces=triangles(lhs,{});const auto rightFaces=triangles(rhs,{8,0,0});
         leftFaces.insert(rightFaces.begin(),rightFaces.end());return leftFaces==triangles(joined,{});
     };
     assert(seam(loHigh,hiHigh,high)&&seam(loSprigs,hiSprigs,highSprigs)&&seam(loDetail,hiDetail,flourish));
     Geometry minedHigh,minedSprigs,minedFlourish;
-    arbor::mesh(minedHigh,minedSprigs,site,[&](Cell p){return p.x<8?tree(p):int(Air);},true,&minedFlourish);
+    arbor::mesh(minedHigh,minedSprigs,site,[&](Cell p){return p.x<8?tree(p):int(Air);},true,&minedFlourish,true);
     for(const auto& v:minedHigh.points)assert(v.x<=8.00001f);
-    std::cout<<"PASS deterministic Low tree streams, split-tile open shell, High mining, no root debris, "
+    std::cout<<"PASS deterministic Low tree streams, split-tile open shell, Ultra mining, no root debris, "
              <<visibleBranchRays<<" canopy rays newly seeing timber\n";
 
+    // Render-only rounding of a steep collar and sloping, ground-following
+    // ribs. Deliberately put the bore and a buttress across a tile boundary.
+    {
+        const Bounds bounds{{0,0,0},{16,11,16}};
+        const auto roof=[](Vec p){return std::optional<double>{2.5+.04*(p.x-8.)+.06*(p.z-7.)};};
+        const auto buttress=[&](Cell p){
+            if(p.y<1||p.y>7)return int(Air);
+            const double x=p.x-8.,z=p.z-7.,h=p.y-2.;
+            if(std::hypot(x,z)<=1.5+2.25*std::exp(-std::max(0.,h)*1.05))return int(Timber);
+            if(x>=0.&&x<=6.&&std::abs(z)<1.4-.11*x&&std::abs(p.y+.5-*roof(p.v()))<.65)return int(Timber);
+            return int(Air);
+        };
+        Geometry plain,plainLeaves,plainDetail,rounded,roundedLeaves,roundedDetail;
+        arbor::mesh(plain,plainLeaves,bounds,buttress,true,&plainDetail);
+        arbor::mesh(rounded,roundedLeaves,bounds,buttress,true,&roundedDetail,false,roof);
+        assert(rounded.points.size()>plain.points.size());
+        assert(rounded.points.size()<=4*plain.points.size());
+        assert(roundedDetail.points.empty()&&roundedLeaves.points.empty());
+        Geometry proxy,proxyRoof,unusedA,unusedB;
+        arbor::mesh(proxy,unusedA,bounds,buttress,true);
+        arbor::mesh(proxyRoof,unusedB,bounds,buttress,true,nullptr,false,roof);
+        assert(same(proxy,proxyRoof));
+        Geometry l,r,ls,rs,ld,rd;
+        arbor::mesh(l,ls,{{0,0,0},{8,11,16}},buttress,true,&ld,false,roof);
+        arbor::mesh(r,rs,{{8,0,0},{16,11,16}},buttress,true,&rd,false,roof);
+        assert(seam(l,r,rounded));
+        Geometry mined,ms,md;
+        arbor::mesh(mined,ms,bounds,[&](Cell p){return p.x<8?buttress(p):int(Air);},true,&md,false,roof);
+        for(const auto& v:mined.points)assert(v.x<=8.16f);
+        const Vec a{0,2,0},b{1,1.75,0},na{0,1,0},nb=unit(Vec{1,1,0});
+        const Vec midpoint=arbor::rootEdgePoint(a,b,na,nb,1.,1.);
+        assert(length(midpoint-arbor::rootEdgePoint(b,a,nb,na,1.,1.))<1.e-10);
+        assert(length(midpoint-(a+b)*.5)>.10&&length(midpoint-(a+b)*.5)<=.16);
+        assert(length(arbor::rootEdgePoint(a,b,na,nb,1.,0.)-(a+b)*.5)<1.e-10);
+        std::cout<<"PASS rounded collar "<<plain.points.size()/3<<" -> "<<rounded.points.size()/3
+                 <<" owned triangles; seams, edit cut and shared bounded edge displacement\n";
+    }
     // Closed manifold for a simple rounded volume, no exposed cube corners.
     using Point=std::array<int,3>;std::map<std::pair<Point,Point>,int> edges;
     bool rounded=false;

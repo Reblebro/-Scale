@@ -1,6 +1,7 @@
 // c++ -std=c++20 -O1 -Isrc tests/renderer-hud-regression.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o /tmp/hud-check
 // xvfb-run -a /tmp/hud-check /tmp/hud-evidence
 #include "render.hpp"
+#include "height-hud.hpp"
 #include "platform.hpp"
 #include <array>
 #include <fstream>
@@ -45,6 +46,38 @@ int main(int argc,char** argv){
         auto ordinary=frame("ascii.ppm","it's here",false);
         require(ordinary==frame("typographic.ppm","it’s here",false),"curly apostrophe did not render as ASCII");
         require(ordinary==frame("cull.ppm","it's here",true),"world culling affected HUD pixels");
+        // Exercise the gameplay badge through the real HUD shader. The
+        // scene is downscaled, but the ink and backing are still native.
+        g.resolution=70;
+        for(bool bright:{false,true}){
+            v.sky=bright?Color{1,1,1}:Color{.03f,.05f,.09f};
+            r.start(v,w,h);
+            heighthud::draw(r,24,64,1,"1.50 m tall");
+            r.finishHud();r.settle();
+            const auto path=out/(bright?"height-cloud.ppm":"height-night.ppm");
+            r.screenshot(path);
+            std::ifstream f(path,std::ios::binary);std::string magic;int width,height,max;
+            f>>magic>>width>>height>>max;f.get();
+            require(magic=="P6"&&width==w&&height==h&&max==255,"invalid HUD proof frame");
+            std::vector<unsigned char> pixels((std::istreambuf_iterator<char>(f)),{});
+            require(pixels.size()==std::size_t(w)*h*3,"incorrect native HUD output dimensions");
+            const auto pixel=[&](int x,int y){return (y*w+x)*3;};
+            const int backing=pixel(19,75),outside=pixel(19,96);
+            require(pixels[backing]<45&&pixels[backing+1]<45&&pixels[backing+2]<45,
+                    "height badge lost its dark backing");
+            require(bright?pixels[outside]>240:pixels[outside]<15,
+                    "height badge bleeds outside its compact footprint");
+            int ink=0;
+            for(int y=66;y<89;++y)for(int x=24;x<145;++x){
+                const int at=pixel(x,y);
+                if(pixels[at]>=230&&pixels[at+1]>=210&&pixels[at+2]>=175)++ink;
+            }
+            require(ink>100,"height badge lost its readable cream glyphs");
+            std::cout<<"Height readout "<<(bright?"white cloud":"dark sky")<<": "<<ink
+                     <<" bright glyph pixels, backing RGB "<<int(pixels[backing])<<','
+                     <<int(pixels[backing+1])<<','<<int(pixels[backing+2])<<'\n';
+        }
+        g.resolution=100;v.sky={.1f,.2f,.3f};
         r.translucent(true);setDepth(.25);r.start(v,w,h);
         float depth=0;read(2,2,1,1,0x1902,0x1406,&depth);
         require(depth>.23f&&depth<.27f,"previous translucent pass prevented next frame depth clear");

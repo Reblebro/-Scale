@@ -60,12 +60,28 @@ int main(){
     }
     assert(grasses&&flowers&&stones&&straw);
     Geometry bent;
-    tuft(bent,{0,0,0},12345,1.,1.,{1,0,0});
+    TerrainRoof slope;slope.elevation={.06,.31,.91,.18};
+    const auto anchor=[&](Vec p){
+        p.y=slope.height(p.x,p.z);
+        return BladeSupport{p,slope.normal(p.x,p.z)};
+    };
+    tuft(bent,{.50,0,.50},12345,1.,1.,{1,0,0},anchor);
     assert(bent.points.size()==48);
     // A bent silhouette takes several distinct normals/sections, not the
     // two triangles meeting at one flat, symmetrical blade cross-section.
     assert(bent.points[3].y!=bent.points[5].y);
     assert(bent.points[0].nx!=bent.points[6].nx);
+    const auto point=[](const Vertex& v){return Vec{v.x,v.y,v.z};};
+    for(std::size_t i=0;i<bent.points.size();i+=12){
+        const auto root=point(bent.points[i]);
+        const auto support=anchor(root);
+        assert(root.y<support.surface.y-.028);
+        const auto lower=length(point(bent.points[i+1])-point(bent.points[i+2]));
+        const auto upper=length(point(bent.points[i+7])-point(bent.points[i+8]));
+        assert(lower>=BladeWidthMin-1e-6 && lower<=BladeWidthMax+1e-6);
+        assert(upper<lower*.49);
+        assert(bent.points[i].r<bent.points[i+9].r);
+    }
     // High's exact set is present unmodified in Ultra; only extra sites appear.
     std::size_t match=0;
     for(const auto& v:ultra.points)if(match<high.points.size() &&
