@@ -76,6 +76,10 @@ jobs:
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/trail-lantern-render-smoke.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o trail-lantern-render-smoke
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Isrc tests/world-scale-smoke.cpp immersion-render.o src/world.cpp src/settlement.cpp -Wl,-l:libSDL2-2.0.so.0 -o world-scale-smoke
           ./world-scale-smoke
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Isrc tests/terra-tree-ownership.cpp immersion-render.o src/world.cpp src/settlement.cpp -Wl,-l:libSDL2-2.0.so.0 -o terra-tree-ownership
+          timeout 180 ./terra-tree-ownership
+          c++ -std=c++20 -O2 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/terrain-stream-cache-smoke.cpp src/world.cpp -o terrain-stream-cache-smoke
+          timeout 180 ./terrain-stream-cache-smoke
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Isrc tests/shore-story-smoke.cpp immersion-render.o src/world.cpp src/settlement.cpp -Wl,-l:libSDL2-2.0.so.0 -o shore-story-smoke
           story_world="$(mktemp -d)"
           for row in $(seq -64 63); do truncate -s 8388608 "$story_world/row-$row.bin"; done
