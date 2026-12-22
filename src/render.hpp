@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include <unordered_map>
+#include <memory>
 
 enum SurfaceTexture { SkinTexture=32,ClothTexture,LeatherTexture,BrassTexture,FluxTexture,RoofingTexture,TextureCount,NorthSkinTexture=TextureCount,WitnessSkinTexture,WitnessBoneTexture,WitnessToothTexture,TrailSurfaceTexture,WitnessEyeTexture,WitnessMantleTexture,RifleMetalTexture,RifleGlowTexture,RifleGripTexture,RifleLensTexture,SuitWeaveTexture,SuitArmorTexture,SuitRubberTexture,SuitLightTexture,GoblinSkinTexture,GoblinHairTexture,GoblinLeatherTexture,GoblinBronzeTexture,GoblinClothTexture,GoblinAmberTexture,GoblinEyeTexture,DeerFurTexture,FeedingBloodTexture,NorthMaskTexture,NorthMetalTexture,NorthClothTexture,NorthGlowTexture,GateStoneTexture,GateEnergyTexture,GateRuneTexture,FortressMasonryTexture,FortressWoodTexture,FortressShingleTexture,LanternGlassTexture };
 static_assert(LanternGlassTexture==72);
@@ -23,11 +24,13 @@ public:
     void tube(Vec from,Vec to,double radius,int material,Color shade={1,1,1},int sides=8);
     void stone(Vec position,double radius,int material,Color shade={1,1,1},int rings=5,int sides=8);
 };
+namespace renderpacket { struct GeometryRevision; struct Frame; class Recorder; enum class Target; }
 struct Mesh {
     unsigned vao{},buffer{},indexBuffer{};
     int vertices{};
     viewvisibility::Sphere localSphere{};
     bool terrainSurface{},twoSidedLeaf{};
+    std::shared_ptr<const renderpacket::GeometryRevision> packetGeometry; // null in ordinary GL
     Mesh()=default;
     Mesh(const Mesh&)=delete;
     Mesh& operator=(const Mesh&)=delete;
@@ -124,6 +127,8 @@ struct Light {
     Color tint{1.f,.79f,.49f};
 };
 class Renderer {
+    renderpacket::Recorder* packetRecorder{}; // non-owning, opt-in proof scope
+    void packetDraw(const Mesh&,renderpacket::Target,Vec,double,double,const Cut*,float,float,float,bool,double,double);
     std::array<unsigned,4> worldPrograms{};
     // Object numbers are local to the active OpenGL context, not process-wide.
     std::unordered_map<unsigned,std::unordered_map<std::string_view,int>> uniformCache;
@@ -197,6 +202,9 @@ class Renderer {
     std::size_t frameIndex{};
     void glyph(float x,float y,float w,float h,int character,Color tint,bool menu=false);
 public:
+    // Caller retains ownership until detached; attach between frames.
+    void recordPackets(renderpacket::Recorder* recorder){packetRecorder=recorder;}
+    const renderpacket::Frame* lastRecordedFrame() const;
     void activeBackend(int backend){activeBackend_=backend;}
     int activeBackend() const{return activeBackend_;}
     explicit Renderer(const std::filesystem::path& assets);

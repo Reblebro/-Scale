@@ -3,6 +3,7 @@
 #include <emmintrin.h>
 #endif
 #include "render.hpp"
+#include "render-command-packet.hpp"
 #include "fractal-rootheart-art.hpp"
 #include "shore-waterline.hpp"
 #include "terrain-normals.hpp"
@@ -2238,7 +2239,7 @@ Mesh::Mesh(Mesh&& other) noexcept
     :vao(std::exchange(other.vao,0)),buffer(std::exchange(other.buffer,0)),
      indexBuffer(std::exchange(other.indexBuffer,0)),vertices(std::exchange(other.vertices,0)),
      localSphere(std::exchange(other.localSphere,{})),terrainSurface(std::exchange(other.terrainSurface,false)),
-     twoSidedLeaf(std::exchange(other.twoSidedLeaf,false)) {}
+     twoSidedLeaf(std::exchange(other.twoSidedLeaf,false)),packetGeometry(std::move(other.packetGeometry)) {}
 Mesh& Mesh::operator=(Mesh&& other) noexcept {
     if(this!=&other){
         clear();
@@ -2247,6 +2248,7 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
         localSphere=std::exchange(other.localSphere,{});
         terrainSurface=std::exchange(other.terrainSurface,false);
         twoSidedLeaf=std::exchange(other.twoSidedLeaf,false);
+        packetGeometry=std::move(other.packetGeometry);
     }
     return *this;
 }
@@ -2256,6 +2258,7 @@ void Mesh::clear() {
     if(buffer)glDeleteBuffers(1,&buffer);
     if(vao)glDeleteVertexArrays(1,&vao);
     indexBuffer=buffer=vao=0;vertices=0;localSphere={};terrainSurface=twoSidedLeaf=false;
+    if(packetGeometry)packetGeometry.reset();
 }
 void Mesh::uploadTerrain(Geometry& data){
     {
@@ -2278,6 +2281,9 @@ void Mesh::upload(const Geometry& data,bool stream) {
     localSphere=meshBounds(data.points);
     glBindVertexArray(vao);glBindBuffer(ArrayBuffer,buffer);
     glBufferData(ArrayBuffer,data.points.size()*sizeof(Vertex),data.points.data(),stream?Stream:Static);
+    if(renderpacket::RetainGeometry::enabled())
+        packetGeometry=std::make_shared<const renderpacket::GeometryRevision>(renderpacket::GeometryRevision{data.points,{},stream});
+    else if(packetGeometry)packetGeometry.reset();
     if(!fresh)return;
     attribute(0,3,sizeof(Vertex),0);attribute(1,3,sizeof(Vertex),3*sizeof(float));
     attribute(2,2,sizeof(Vertex),6*sizeof(float));attribute(3,1,sizeof(Vertex),8*sizeof(float));attribute(4,3,sizeof(Vertex),9*sizeof(float));
@@ -2291,11 +2297,19 @@ void Mesh::uploadIndexed(const Geometry& data,const std::vector<unsigned>& indic
     glBindVertexArray(vao);glBindBuffer(ArrayBuffer,buffer);
     glBufferData(ArrayBuffer,data.points.size()*sizeof(Vertex),data.points.data(),Stream);
     // The rig's topology is immutable. Only positions/normals change per pose.
-    if(!indexBuffer || vertices!=int(indices.size())){
+    const bool replaceIndices=!indexBuffer || vertices!=int(indices.size());
+    if(replaceIndices){
         if(!indexBuffer)glGenBuffers(1,&indexBuffer);
         glBindBuffer(0x8893,indexBuffer);
         glBufferData(0x8893,indices.size()*sizeof(unsigned),indices.data(),Static);
     }
+    if(renderpacket::RetainGeometry::enabled() && (replaceIndices||packetGeometry)){
+        // The GPU keeps its prior topology for same-count reuploads. Never
+        // report the new argument when it was not actually uploaded.
+        const auto& actual=replaceIndices?indices:packetGeometry->indices;
+        packetGeometry=std::make_shared<const renderpacket::GeometryRevision>(
+            renderpacket::GeometryRevision{data.points,actual,true});
+    }else if(packetGeometry)packetGeometry.reset();
     vertices=int(indices.size());
     localSphere=meshBounds(data.points);
     if(fresh){attribute(0,3,sizeof(Vertex),0);attribute(1,3,sizeof(Vertex),3*sizeof(float));
@@ -2721,6 +2735,21 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
     fieldLights=lights;
     viewFog=v.fog;
     logarithmicDepth=v.far/v.near>2e6;
+    if(packetRecorder){
+        renderpacket::Frame frame;
+        frame.view=v;frame.settings=graphics_;frame.lights=lights;
+        frame.drawableWidth=width_;frame.drawableHeight=height_;
+        frame.sceneWidth=internalRenderWidth();frame.sceneHeight=internalRenderHeight();
+        frame.samples=activeSamples();frame.offscreen=scaledScene;frame.logarithmicDepth=logarithmicDepth;
+        frame.northSkin=northAtlas?renderpacket::NorthSkinSource::Dedicated:renderpacket::NorthSkinSource::FontFallback;
+        // These two GL states survive start(); query only in proof mode.
+        int cull{},compare{};
+        glGetIntegerv(CullFace,&cull);
+        glGetIntegerv(0x0b74,&compare); // GL_DEPTH_FUNC
+        const auto depth=compare==0x0201?renderpacket::DepthCompare::Less:
+            compare==0x0203?renderpacket::DepthCompare::LessEqual:renderpacket::DepthCompare::Other;
+        packetRecorder->start(std::move(frame),{true,true,cull!=0,depth,renderpacket::BlendMode::Disabled});
+    }
 }
 
 void Renderer::prepareCanopy(int requested){
@@ -2765,7 +2794,16 @@ bool Renderer::beginCanopy(std::uint64_t revision){
     if(radius!=shadowRadius){shadowRadius=radius;canopyValid=false;}
     const Vec center{std::floor(view.camera.x/8.0)*8.0,32.0,std::floor(view.camera.z/8.0)*8.0};
     canopyActive=true;
-    if(canopyValid && center==canopyCenter && revision==canopyRevision && view.shadowSun==canopySunDirection)return false;
+    if(canopyValid && center==canopyCenter && revision==canopyRevision && view.shadowSun==canopySunDirection){
+        if(packetRecorder){
+            const Vec right=shadowRight(canopySunDirection);
+            packetRecorder->cachedCanopy();
+            packetRecorder->record(renderpacket::ShadowPass{renderpacket::Target::CanopyDepth,
+                renderpacket::ShadowPass::Action::Reuse,canopyCenter,canopySunDirection,right,
+                cross(canopySunDirection,right),shadowRadius,100.,shadowSize,canopyRevision});
+        }
+        return false;
+    }
     canopyCenter=center;canopyRevision=revision;canopySunDirection=view.shadowSun;
     glActiveTexture(0x84c4);glBindTexture(Texture,0);
     glBindFramebuffer(Framebuffer,canopyTarget);glViewport(0,0,shadowSize,shadowSize);
@@ -2778,6 +2816,13 @@ bool Renderer::beginCanopy(std::uint64_t revision){
     glUniform1f(uni(canopyProgram,"shadowDepthRange"),100.f);
     glUniform1f(uni(canopyProgram,"modelScale"),1);
     glUniform2f(uni(canopyProgram,"modelYaw"),1,0);glUniform2f(uni(canopyProgram,"modelPitch"),1,0);
+    if(packetRecorder){
+        auto& state=packetRecorder->state;state.depthTest=state.depthWrite=true;state.cullBack=false;
+        state.compare=renderpacket::DepthCompare::Less;
+        packetRecorder->record(renderpacket::ShadowPass{renderpacket::Target::CanopyDepth,
+            renderpacket::ShadowPass::Action::Begin,canopyCenter,canopySunDirection,right,
+            cross(canopySunDirection,right),shadowRadius,100.,shadowSize,canopyRevision});
+    }
     return true;
 }
 bool Renderer::canopyIntersects(Box bounds) const{
@@ -2794,12 +2839,15 @@ bool Renderer::canopyIntersects(Box bounds) const{
 }
 void Renderer::shadowTree(const Mesh& mesh,Vec origin){
     if(!mesh.vertices)return;
+    if(packetRecorder)packetDraw(mesh,renderpacket::Target::CanopyDepth,origin,1,0,nullptr,0,0,0,false,0,0);
     uvec(canopyProgram,"offset",origin-canopyCenter);
     glBindVertexArray(mesh.vao);
     if(mesh.indexBuffer)glDrawElements(Triangles,mesh.vertices,0x1405,nullptr);
     else glDrawArrays(Triangles,0,mesh.vertices);
 }
 void Renderer::endCanopy(){
+    if(packetRecorder)packetRecorder->record(renderpacket::ShadowPass{
+        renderpacket::Target::CanopyDepth,renderpacket::ShadowPass::Action::End});
     canopyValid=true;
     beginScene();
     glActiveTexture(0x84c4);glBindTexture(Texture,canopyDepth);
@@ -2820,10 +2868,18 @@ bool Renderer::beginCreatureShadow(Vec center,double radius){
     uvec(canopyProgram,"sunDir",canopySunDirection);uvec(canopyProgram,"sunRight",right);uvec(canopyProgram,"sunUp",cross(canopySunDirection,right));
     glUniform1f(uni(canopyProgram,"shadowRadius"),creatureRadius);
     glUniform1f(uni(canopyProgram,"shadowDepthRange"),creatureDepthRange);
+    if(packetRecorder){
+        auto& state=packetRecorder->state;state.depthTest=state.depthWrite=true;state.cullBack=false;
+        state.compare=renderpacket::DepthCompare::Less;
+        packetRecorder->record(renderpacket::ShadowPass{renderpacket::Target::CreatureDepth,
+            renderpacket::ShadowPass::Action::Begin,creatureCenter,canopySunDirection,right,
+            cross(canopySunDirection,right),creatureRadius,creatureDepthRange,size,0});
+    }
     creatureActive=true;return true;
 }
 void Renderer::shadowCreature(const Mesh& mesh,Vec origin,double scale,double heading,double pitch){
     if(!mesh.vertices)return;
+    if(packetRecorder)packetDraw(mesh,renderpacket::Target::CreatureDepth,origin,scale,heading,nullptr,0,0,0,false,pitch,0);
     uvec(canopyProgram,"offset",origin-creatureCenter);
     glUniform1f(uni(canopyProgram,"modelScale"),scale);
     glUniform2f(uni(canopyProgram,"modelYaw"),cos(heading),sin(heading));
@@ -2833,6 +2889,8 @@ void Renderer::shadowCreature(const Mesh& mesh,Vec origin,double scale,double he
     else glDrawArrays(Triangles,0,mesh.vertices);
 }
 void Renderer::endCreatureShadow(){
+    if(packetRecorder)packetRecorder->record(renderpacket::ShadowPass{
+        renderpacket::Target::CreatureDepth,renderpacket::ShadowPass::Action::End});
     beginScene();glActiveTexture(0x84c7);glBindTexture(Texture,creatureDepth);glActiveTexture(0x84c0);
     activeField=0;fieldState={};
 }
@@ -2914,6 +2972,13 @@ void Renderer::setNorthTexture(){
 
 void Renderer::drawSky(){
     if(!view.skyMode)return;
+    if(packetRecorder){
+        auto state=packetRecorder->state;
+        state.depthWrite=false;state.compare=renderpacket::DepthCompare::LessEqual;
+        packetRecorder->record(renderpacket::SkyPass{state});
+        packetRecorder->state.depthWrite=true;
+        packetRecorder->state.compare=renderpacket::DepthCompare::Less;
+    }
     glDepthMask(0);
     glDepthFunc(0x0203);
     glUseProgram(skyProgram);
@@ -3113,6 +3178,21 @@ void Renderer::configureField(unsigned shader){
     }
 }
 
+const renderpacket::Frame* Renderer::lastRecordedFrame() const{
+    return packetRecorder?packetRecorder->frame():nullptr;
+}
+void Renderer::packetDraw(const Mesh& mesh,renderpacket::Target target,Vec origin,double scale,double yaw,
+                          const Cut* cut,float emissive,float grid,float bias,bool inside,double tilt,double gait){
+    renderpacket::MeshDraw item;
+    item.geometry=mesh.packetGeometry;item.target=target;item.state=packetRecorder->state;
+    item.localBounds=mesh.localSphere;item.origin=origin;item.scale=scale;item.yaw=yaw;item.pitch=tilt;
+    item.gait=gait;item.fog=viewFog;item.emissive=emissive;item.cellGrid=grid;item.lodBias=bias;
+    item.elementCount=mesh.vertices;item.indexed=mesh.indexBuffer!=0;
+    item.terrain=mesh.terrainSurface;item.twoSidedLeaf=mesh.twoSidedLeaf;item.insideCut=inside&&cut;
+    if(cut)item.cut=*cut;
+    item.northSkin=northAtlas?renderpacket::NorthSkinSource::Dedicated:renderpacket::NorthSkinSource::FontFallback;
+    packetRecorder->mesh(std::move(item));
+}
 void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const Cut* cut,float emissive,
                     float cellGrid,float lodBias,bool insideCut,double pitch,double gait){
     if(!mesh.vertices)return;
@@ -3142,6 +3222,7 @@ void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const 
     // the separate canopy/creature shadow passes remain unchanged.
     if(!cut && width_>0 && height_>0 && mesh.localSphere.valid &&
        !viewvisibility::visible(sphere,colorFrustum))return;
+    if(packetRecorder)packetDraw(mesh,renderpacket::Target::Scene,origin,scale,angle,cut,emissive,cellGrid,lodBias,insideCut,pitch,gait);
     const int index=(logarithmicDepth?2:0)+(cut?1:0);
     const unsigned shader=worldPrograms[index];
     auto& state=fieldState[index];
@@ -3211,11 +3292,21 @@ void Renderer::glyph(float x,float y,float w,float h,int character,Color tint,bo
 }
 void Renderer::rect(float x,float y,float w,float h,Color color){glyph(x,y,w,h,0,color);}
 void Renderer::translucent(bool enabled){
+    if(packetRecorder){
+        packetRecorder->state.blend=enabled?renderpacket::BlendMode::StraightAlpha:renderpacket::BlendMode::Disabled;
+        packetRecorder->state.depthWrite=!enabled;
+    }
     if(enabled){glEnable(Blend);glBlendFunc(0x0302,0x0303);glDepthMask(0);}
     else {glDepthMask(1);glDisable(Blend);}
 }
-void Renderer::overlay(bool enabled){if(enabled)glDisable(Depth);else glEnable(Depth);}
-void Renderer::faceCulling(bool enabled){if(enabled)glEnable(CullFace);else glDisable(CullFace);}
+void Renderer::overlay(bool enabled){
+    if(packetRecorder)packetRecorder->state.depthTest=!enabled;
+    if(enabled)glDisable(Depth);else glEnable(Depth);
+}
+void Renderer::faceCulling(bool enabled){
+    if(packetRecorder)packetRecorder->state.cullBack=enabled;
+    if(enabled)glEnable(CullFace);else glDisable(CullFace);
+}
 void Renderer::distanceFog(double distance){viewFog=distance;}
 void Renderer::vellum(float x,float y,float w,float h,Color color){
     const auto add=[&](float X,float Y,float u,float v){
@@ -3345,6 +3436,8 @@ void Renderer::finishHud() {
                 prior.settings=graphics_;
             }
             const int antiAlias=!msActive && graphics_.aa>=2?1:graphics_.aa;
+            if(packetRecorder)packetRecorder->record(renderpacket::PostPass{width_,height_,sceneWidth,sceneHeight,
+                activeSamples(),antiAlias,msActive,logarithmicDepth,graphics_});
             if(prior.aa!=antiAlias){
                 glUniform1i(uni(postProgram,"aa"),antiAlias);
                 prior.aa=antiAlias;
@@ -3382,6 +3475,15 @@ void Renderer::finishHud() {
     }
     if(bytes)glBufferSubData(ArrayBuffer,0,bytes,hud.data());
     glDrawArrays(Triangles,0,int(hud.size()));
+    if(packetRecorder){
+        renderpacket::HudPass pass;
+        pass.state=packetRecorder->state;pass.state.depthTest=false;pass.state.cullBack=false;
+        pass.state.blend=renderpacket::BlendMode::StraightAlpha;
+        pass.triangles.reserve(hud.size());
+        for(const auto& v:hud)pass.triangles.push_back({v.x,v.y,v.u,v.v,v.r,v.g,v.b,v.a,v.font});
+        packetRecorder->record(std::move(pass));
+        packetRecorder->finish();
+    }
     frameFences[frameIndex]=glFenceSync(0x9117,0);
     if(!frameFences[frameIndex]){
         if(horizon::profile.enabled)++horizon::profile.fenceCreationFailures;

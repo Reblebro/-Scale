@@ -245,11 +245,11 @@ struct Dx11 final : Surface {
         check(device->CreateVertexShader(shaderVS->GetBufferPointer(),shaderVS->GetBufferSize(),nullptr,&vs),"CreateVertexShader");
         check(device->CreatePixelShader(shaderPS->GetBufferPointer(),shaderPS->GetBufferSize(),nullptr,&ps),"CreatePixelShader");
         D3D11_INPUT_ELEMENT_DESC attr[]={
-            {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,offsetof(Vertex,position),D3D11_INPUT_PER_VERTEX_DATA,0},
-            {"NORMAL",0,DXGI_FORMAT_R32G32B32_FLOAT,0,offsetof(Vertex,normal),D3D11_INPUT_PER_VERTEX_DATA,0},
-            {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,offsetof(Vertex,uv),D3D11_INPUT_PER_VERTEX_DATA,0},
-            {"TEXCOORD",1,DXGI_FORMAT_R32_FLOAT,0,offsetof(Vertex,material),D3D11_INPUT_PER_VERTEX_DATA,0},
-            {"COLOR",0,DXGI_FORMAT_R32G32B32_FLOAT,0,offsetof(Vertex,color),D3D11_INPUT_PER_VERTEX_DATA,0}
+            {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,static_cast<UINT>(offsetof(Vertex,position)),D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"NORMAL",0,DXGI_FORMAT_R32G32B32_FLOAT,0,static_cast<UINT>(offsetof(Vertex,normal)),D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,static_cast<UINT>(offsetof(Vertex,uv)),D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"TEXCOORD",1,DXGI_FORMAT_R32_FLOAT,0,static_cast<UINT>(offsetof(Vertex,material)),D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"COLOR",0,DXGI_FORMAT_R32G32B32_FLOAT,0,static_cast<UINT>(offsetof(Vertex,color)),D3D11_INPUT_PER_VERTEX_DATA,0}
         };
         check(device->CreateInputLayout(attr,5,shaderVS->GetBufferPointer(),shaderVS->GetBufferSize(),&input),"CreateInputLayout");
         const auto& mesh=previewMesh();
@@ -597,11 +597,11 @@ struct Dx12 final : Surface {
         check(device->CreateRootSignature(0,signature->GetBufferPointer(),signature->GetBufferSize(),IID_PPV_ARGS(&roots)),
               "D3D12 CreateRootSignature");
         D3D12_INPUT_ELEMENT_DESC attr[]={
-            {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,offsetof(Vertex,position),D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
-            {"NORMAL",0,DXGI_FORMAT_R32G32B32_FLOAT,0,offsetof(Vertex,normal),D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
-            {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,offsetof(Vertex,uv),D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
-            {"TEXCOORD",1,DXGI_FORMAT_R32_FLOAT,0,offsetof(Vertex,material),D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
-            {"COLOR",0,DXGI_FORMAT_R32G32B32_FLOAT,0,offsetof(Vertex,color),D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0}
+            {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,static_cast<UINT>(offsetof(Vertex,position)),D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+            {"NORMAL",0,DXGI_FORMAT_R32G32B32_FLOAT,0,static_cast<UINT>(offsetof(Vertex,normal)),D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+            {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,static_cast<UINT>(offsetof(Vertex,uv)),D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+            {"TEXCOORD",1,DXGI_FORMAT_R32_FLOAT,0,static_cast<UINT>(offsetof(Vertex,material)),D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+            {"COLOR",0,DXGI_FORMAT_R32G32B32_FLOAT,0,static_cast<UINT>(offsetof(Vertex,color)),D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0}
         };
         D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
         p.pRootSignature=roots.Get();

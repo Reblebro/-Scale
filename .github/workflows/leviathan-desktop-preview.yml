@@ -60,7 +60,7 @@ jobs:
           ./dx-geometry-bridge-smoke
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/terrain-view-budget-test.cpp -o terrain-view-budget-test
           ./terrain-view-budget-test
-          for check in ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke field-weather-test tactile-effects-smoke fractal-dimensions-test fractal-nested-test fractal-fauna-smoke fractal-vault-test; do
+          for check in ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke field-weather-test tactile-effects-smoke fractal-dimensions-test fractal-nested-test fractal-fauna-smoke fractal-vault-test dx-captured-frame-test; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc "tests/$check.cpp" -o "$check"
             "./$check"
           done
@@ -105,6 +105,8 @@ jobs:
           done
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/renderer-hud-regression.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o renderer-hud-regression
           timeout 120 xvfb-run -a ./renderer-hud-regression "$PWD/hud-fixture-proof"
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/render-command-packet.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o render-command-packet
+          timeout 120 xvfb-run -a ./render-command-packet "$PWD/command-packet-proof"
           timeout 120 xvfb-run -a ./renderer-allocation-regression
           timeout 120 xvfb-run -a ./living-sky-render "$PWD/sky-fixture-proof"
           timeout 120 xvfb-run -a ./ocean-optics-render "$PWD/ocean-fixture-proof"

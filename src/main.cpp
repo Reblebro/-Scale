@@ -13,6 +13,7 @@
 #include "dlss-integration.hpp"
 #include "native-backend-probe.hpp"
 #include "dx-native.hpp"
+#include "render-command-packet.hpp"
 #include <chrono>
 #include <charconv>
 #include <cstdlib>
@@ -436,11 +437,12 @@ int main(int argc,char* argv[]) {
         std::filesystem::path smoke;
         int renderPercent=100,benchmarkPreset=-1;bool explicitRenderScale=false;
         bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
-        bool fractalTest=false,worldThreadTest=false,generatedHorrorTest=false,windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,campaignBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
+        bool renderPacketProof=false,fractalTest=false,worldThreadTest=false,generatedHorrorTest=false,windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,campaignBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
         for(int i=1;i<argc;i++) {
             std::string_view arg=argv[i];
             if(arg=="--windowed")windowed=true;
             else if(arg=="--no-save")noSave=true;
+            else if(arg=="--render-packet-proof")renderPacketProof=true;
             else if(arg=="--self-test")verify=true;
             else if(arg=="--play-test")playTest=true;
             else if(arg=="--campaign-sub-play-test")scoutPlayTest=true;
@@ -521,6 +523,7 @@ int main(int argc,char* argv[]) {
                     "  --verify-horror-generated  Test seeded citadel defense and natural Witness hunt\n"
                     "  --verify-horror PREFIX  Test Witness encounters, rewards and persistence in a temporary world\n"
                     "  --verify-fractal PREFIX  Verify seeded miniature worlds, transitions and persistence\n"
+                    "  --render-packet-proof  Record actual frame-command receipts in isolated verification only\n"
                     "  --preview-goblin PREFIX  Render the articulated goblin in a temporary world\n"
                     "  --preview-fortress PREFIX  Render the micro fortress and its patrols\n"
                     "  --preview-district PREFIX  Render a populated territory near an arbitrary finest-scale zoom point\n"
@@ -531,6 +534,11 @@ int main(int argc,char* argv[]) {
         if(benchmarkPreset>=0 && !benchmark)throw std::runtime_error("--benchmark-preset requires a benchmark.");
         const bool hidden=generatedHorrorTest || !smoke.empty() || playTest || scoutPlayTest || patrolTest || startup || benchmark || witnessRecoilTest;
         interactive=!hidden && !verify && !installation;
+        if(renderPacketProof&&(!noSave||(!fractalTest&&!graphicsPreview)||smoke.empty()))
+            throw std::runtime_error("--render-packet-proof requires --no-save with --verify-fractal or --preview-graphics.");
+        std::optional<renderpacket::RetainGeometry> retainedPacketGeometry;
+        std::optional<renderpacket::Recorder> packetRecorder;
+        if(renderPacketProof){retainedPacketGeometry.emplace();packetRecorder.emplace();}
         if(verify){campaignSwimChecks();modelTests(data);terrainStressTests(data);worldLibraryTests();overworldFortressTests(data);return 0;}
         // Unsupported native APIs must report accurately even if an asset ZIP
         // is not installed yet. Do not silently label OpenGL as Direct3D.
@@ -589,6 +597,7 @@ int main(int argc,char* argv[]) {
         }
         Window& window=*activeWindow;
         Renderer& renderer=*activeRenderer;
+        if(packetRecorder)renderer.recordPackets(&*packetRecorder);
         loadCreatureVoices(base/"assets");
         renderer.graphics()=savedGraphics;
         // Keep the player's REQUESTED backend independent of the API drawing

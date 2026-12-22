@@ -70,10 +70,19 @@ struct alignas(256) FrameConstants {
 };
 static_assert(std::is_standard_layout_v<FrameConstants>);
 static_assert(sizeof(FrameConstants)==256 && alignof(FrameConstants)==256);
+// The WinSDK's older UCRT offsetof macro uses a reinterpret_cast under
+// clang-cl. Use clang's constant-expression builtin for this ABI proof.
+#if defined(__clang__)
+static_assert(__builtin_offsetof(FrameConstants,cameraAndTime)==64);
+static_assert(__builtin_offsetof(FrameConstants,sunAndAmbient)==80);
+static_assert(__builtin_offsetof(FrameConstants,fogAndExposure)==96);
+static_assert(__builtin_offsetof(FrameConstants,skyColor)==112);
+#else
 static_assert(offsetof(FrameConstants,cameraAndTime)==64);
 static_assert(offsetof(FrameConstants,sunAndAmbient)==80);
 static_assert(offsetof(FrameConstants,fogAndExposure)==96);
 static_assert(offsetof(FrameConstants,skyColor)==112);
+#endif
 inline FrameConstants fromView(const View& view,unsigned width,unsigned height,float elapsedSeconds){
     if(!width||!height)throw std::invalid_argument("cannot render a zero-area DX frame");
     if(!finite(view.sun)||!std::isfinite(view.ambient)||!std::isfinite(view.fog)||
@@ -101,6 +110,74 @@ inline FrameConstants fromView(const View& view,unsigned width,unsigned height,f
     result.skyColor[0]=view.sky.r;result.skyColor[1]=view.sky.g;
     result.skyColor[2]=view.sky.b;result.skyColor[3]=1.f;
     return result;
+}
+// Live captured gameplay uses the exact orthonormal frame already adopted
+// by the GL renderer. Do not reconstruct its right axis through a different
+// handedness convention, especially at nearly vertical camera pitch.
+inline Matrix capturedBasis(const View& v){
+    if(!finite(v.forward)||!finite(v.right)||!finite(v.up)||!finite(v.camera))
+        throw std::invalid_argument("non-finite captured view");
+    constexpr double tolerance=1e-5;
+    for(Vec axis:{v.forward,v.right,v.up})
+        if(std::abs(length(axis)-1.)>tolerance)
+            throw std::invalid_argument("captured view basis is not unit length");
+    if(std::abs(dot(v.forward,v.right))>tolerance||std::abs(dot(v.forward,v.up))>tolerance||
+       std::abs(dot(v.right,v.up))>tolerance)
+        throw std::invalid_argument("captured view basis is not orthogonal");
+    Matrix m{};
+    m.at(0,0)=float(v.right.x);m.at(1,0)=float(v.right.y);m.at(2,0)=float(v.right.z);
+    m.at(0,1)=float(v.up.x);m.at(1,1)=float(v.up.y);m.at(2,1)=float(v.up.z);
+    m.at(0,2)=float(v.forward.x);m.at(1,2)=float(v.forward.y);m.at(2,2)=float(v.forward.z);
+    m.at(3,3)=1.f;
+    return m;
+}
+inline Matrix capturedRelativeVP(const View& v,unsigned width,unsigned height){
+    if(!width||!height)throw std::invalid_argument("captured viewport is empty");
+    return product(capturedBasis(v),projection(v.fov,float(width)/float(height),
+        float(v.near),float(v.far)));
+}
+inline FrameConstants fromCapturedView(const View& v,unsigned width,unsigned height,float elapsedSeconds){
+    auto result=fromView(v,width,height,elapsedSeconds);
+    const auto vp=capturedRelativeVP(v,width,height);
+    std::copy(std::begin(vp.m),std::end(vp.m),result.viewProjection);
+    result.cameraAndTime[0]=result.cameraAndTime[1]=result.cameraAndTime[2]=0.f;
+    return result;
+}
+inline Vec orientCaptured(Vec p,double yaw,double pitch){
+    if(!finite(p)||!std::isfinite(yaw)||!std::isfinite(pitch))
+        throw std::invalid_argument("invalid captured geometry pose");
+    const double c=std::cos(pitch),s=std::sin(pitch);
+    p={p.x,c*p.y+s*p.z,-s*p.y+c*p.z};
+    const double cy=std::cos(yaw),sy=std::sin(yaw);
+    return {cy*p.x+sy*p.z,p.y,-sy*p.x+cy*p.z};
+}
+// Model-space gait and exact draw pose are applied before casting to floats.
+// The 44um fractal grain and tiny hulls must never add local millimetres to a
+// float absolute world coordinate.
+inline Vec capturedPosition(const View& v,Vec origin,Vec local,double scale,
+        double yaw,double pitch,double gait=0.){
+    if(!finite(origin)||!finite(local)||!finite(v.camera)||!std::isfinite(scale)||
+       scale<=0||!std::isfinite(gait))
+        throw std::invalid_argument("invalid captured geometry position");
+    if(gait!=0.)local.z+=gait*double((local.x>0.)-(local.x<0.))*
+        std::clamp((.68-local.y)/.68,0.,1.);
+    return (origin-v.camera)+orientCaptured(local,yaw,pitch)*scale;
+}
+inline std::array<float,4> projectCaptured(const View& v,unsigned w,unsigned h,Vec relative){
+    if(!finite(relative))throw std::invalid_argument("non-finite eye-relative vertex");
+    return transform({float(relative.x),float(relative.y),float(relative.z),1.f},
+        capturedRelativeVP(v,w,h));
+}
+inline bool logarithmicDepth(const View& v){
+    return std::isfinite(v.near)&&std::isfinite(v.far)&&v.near>0.&&v.far/v.near>2.e6;
+}
+inline double capturedDepth(const View& v,double forwardDistance){
+    if(!(v.near>0.)||!(v.far>v.near)||!std::isfinite(v.near)||
+       !std::isfinite(v.far)||!std::isfinite(forwardDistance)||forwardDistance<=0.)
+        throw std::invalid_argument("invalid captured depth");
+    if(logarithmicDepth(v))return std::clamp(
+        std::log2(std::max(forwardDistance/v.near,1.))/std::log2(v.far/v.near),0.,1.);
+    return std::clamp(v.far/(v.far-v.near)*(1.-v.near/forwardDistance),0.,1.);
 }
 // The native preview is a small !Scale Geometry scene, not a world renderer.
 // Keep it expressed through the same View contract that drives GL gameplay.

@@ -21,6 +21,7 @@
 #include "shore-story.hpp"
 #include "fractal-macro-clues.hpp"
 #include "fractal-vault-art.hpp"
+#include "render-packet-report.hpp"
 #include "fractal-rootheart-art.hpp"
 #include "scenic-lighting.hpp"
 #include "lantern-art.hpp"
@@ -6587,7 +6588,12 @@ void Game::load(){
         keepDamaged("Recovered part of an incomplete save. Original kept intact.");
     }
 }
-void Game::capture(std::filesystem::path p){renderer.screenshot(p);}
+void Game::capture(std::filesystem::path p){
+    renderer.screenshot(p);
+    if(const auto* submitted=renderer.lastRecordedFrame()){
+        p+= ".packet.txt";renderpacket::writeReceipt(*submitted,p);
+    }
+}
 void Game::smoke(std::filesystem::path prefix){
     auto show=[&](const std::string& name){
         for(int i=0;i<15;i++)draw(1280,720);

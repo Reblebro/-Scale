@@ -1,6 +1,6 @@
 # Rendering backend status and integration seams
 
-Current source: v0.8.13. This document separates backend *requests*, actual scene rendering, runtime hardware probing, and features that have not been implemented.
+Current source: v0.8.28 candidate (experimental renderer work). This document separates backend *requests*, actual scene rendering, runtime hardware probing, and features that have not been implemented.
 
 | Choice in Graphics settings | Actual drawing path | Next integration boundary |
 | --- | --- | --- |
@@ -41,3 +41,22 @@ DX12 texture uploads use `GetCopyableFootprints` and a tested row-pitch-aware co
 `dx-scene.hpp` can prepare independent world-space `Geometry` sections as verified indexed draw packets, preserving their normals, UVs, material IDs, and vertex colors. Both Windows native previews use the same camera-to-clip-volume visibility routine before issuing `DrawIndexed`/`DrawIndexedInstanced`. Packets crossing the frustum planes remain submitted conservatively; only entire packets outside one clip plane are culled. The packed GPU vertex/index stream stays stable while the visible packet list changes per frame.
 
 `dx-preview-scene.hpp` builds the shared 6-part test scene. `--dx-scene-report` inspects the geometry, byte counts, and visibility on any platform without graphics initialization. This is a stepping stone toward world chunk/LOD submission, not yet integration with streamed terrain or normal gameplay. Windows compilation/GPU runtime still needs testing.
+
+## v0.8.28 feature branch — real desktop command boundary
+
+The new optional [render command packet](RENDER-COMMAND-PACKET.md) records actual accepted GL submissions with immutable retained geometry, exact per-draw poses and clipping, light and weather state, shadow pass provenance, post and HUD. Ordinary gameplay retains no proof mesh payload. The capture is a portable engine-side interface for a native backend, **not** a native backend switch.
+
+| Pass | OpenGL 3.3 live | DirectX 12 live | Portable packet status |
+| --- | --- | --- | --- |
+| Voxel/roof terrain and mining cuts | Yes | Not ported | Real accepted cuts, poses, indices, material and terrain tags |
+| Water/waves/caustics | Yes | Not ported | Geometry and water/weather View fields |
+| Atmosphere and sky | Yes | Not ported | Pass and complete View sky/celestial state |
+| Trees, roots, grass and litter | Yes | Not ported | Real caster/scene geometry and tags; GLSL wind and foliage not ported |
+| Trail glass and transparent objects | Yes | Not ported | Ordered straight-alpha draws, depth write state |
+| Fractal vaults and creatures | Yes | Not ported | Exact camera-relative pose basis, material tags, lights |
+| Post / supersampling / AO | Yes | Not ported | Actual target dimensions, MSAA resolve, settings |
+| Native-pixel HUD | Yes | Not ported | Exact packed terminal screen triangles, font selector |
+| DLSS / temporal reconstruction | Not active | Not active | Contract only; no SDK dispatch or motion-vector resources |
+| Native preview DX11/DX12 | Separate Windows test | Separate Windows test | Prior WARP preview verified in existing hosted gate; not gameplay parity |
+
+Run `--no-save --verify-fractal PREFIX --render-packet-proof` in an isolated profile to collect actual per-capture command receipts. It is deliberately not possible to request recording in an ordinary saved-world session. All published save schemas and release feeds stay unchanged.
