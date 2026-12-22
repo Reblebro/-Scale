@@ -85,12 +85,48 @@ def verify_height_hud(prefix):
                 raise ValueError(f"height HUD lacks dark backing or readable glyphs: {scene}/{preset}")
 
 
+def map_hud_metrics(path):
+    """Sample the mirrored right-aligned map hint at native HUD size."""
+    ppm(path, SIZE)
+    with path.open("rb") as f:
+        for _ in range(3):
+            f.readline()
+        data=f.read()
+    w=SIZE[0]
+    backdrop=sorted(.2126*data[i]+.7152*data[i+1]+.0722*data[i+2]
+                    for y in range(67,83) for x in range(1257,1262)
+                    for i in [(y*w+x)*3])
+    ink=sum(data[i]>=230 and data[i+1]>=210 and data[i+2]>=175
+            for y in range(66,89) for x in range(1020,1256)
+            for i in [(y*w+x)*3])
+    return backdrop[len(backdrop)//2],ink
+
+
+def verify_map_hud(prefix):
+    for scene in SCENES:
+        for preset in PRESETS:
+            luma,ink=map_hud_metrics(Path(f"{prefix}-{scene}-{preset}.ppm"))
+            print(f"Map HUD {scene}/{preset}: backing {luma:.1f}, bright ink {ink}")
+            if luma>50 or ink<100:
+                raise ValueError(f"map HUD lacks dark backing or readable glyphs: {scene}/{preset}")
+
+
+def verify_shore_polish(prefix):
+    result={p:ppm(Path(f"{prefix}.shore-polish-{p}.ppm"),SIZE) for p in PRESETS}
+    if len(set(result.values())) != len(PRESETS):
+        raise ValueError("shoreline tier captures are indistinguishable")
+    print("PASS three distinct, nonblank native shoreline tier captures")
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prefix", type=Path)
     parser.add_argument("--before", type=Path)
     parser.add_argument("--night-crust", action="store_true", help="check lighting in the known seeded night crust region")
     parser.add_argument("--height-hud", action="store_true", help="require readable native field height badge in all seeded scenes")
+    parser.add_argument("--map-hud", action="store_true", help="require readable mirrored map badge in all seeded scenes")
+    parser.add_argument("--shore-prefix", type=Path, help="same-camera native shoreline trio from world-thread proof")
     args = parser.parse_args()
     try:
         result = verify(args.prefix)
@@ -104,6 +140,10 @@ def main():
             verify_night_crust(args.prefix,args.before)
         if args.height_hud:
             verify_height_hud(args.prefix)
+        if args.map_hud:
+            verify_map_hud(args.prefix)
+        if args.shore_prefix:
+            verify_shore_polish(args.shore_prefix)
         print(f"PASS {len(result)} genuine art proof captures, distinct presets and no fixture-only HUD sentinel")
     except (OSError, ValueError) as exc:
         parser.exit(1, f"FAIL: {exc}\n")

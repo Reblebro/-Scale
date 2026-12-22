@@ -65,8 +65,85 @@ inline void shrub(Geometry& mesh,Vec p,double height,double radius,std::uint32_t
         }
     }
 }
+// One arched rachis, separate swept pinnae with open gaps, and a narrow
+// terminal leaf. Silhouette is geometric; no alpha sorting/extra draw.
+inline constexpr unsigned FernFrondVertexLimit=54,ShrubForkVertexLimit=96;
+inline Color foliageTone(Color tint,double gain){
+    return {float(tint.r*gain),float(tint.g*gain),float(tint.b*gain)};
+}
+inline void pinnaFrond(Geometry& mesh,Vec root,double length,double width,double angle,
+                       double arch,std::uint32_t key,Color tint){
+    const Vec dir{std::cos(angle),0,std::sin(angle)},side{-dir.z,0,dir.x};
+    const auto curve=[&](double t){
+        return root+dir*(length*(.08*t+.94*t*t))+
+            Vec{0,length*((2.16+arch*.25)*t-(1.59+arch*.36)*t*t),0}+
+            side*(length*(random(key,92)-.5)*t*t*.20);
+    };
+    Vec last=root;
+    for(int i=0;i<4;++i){
+        const double t=.20+i*.19;
+        const Vec joint=curve(t);
+        const Vec rib=side*(width*(.030-.004*i));
+        // Three visible narrow rachis links plus the basal link. Skin
+        // is muted at the base and catches more light out toward the tip.
+        mesh.quad(last-rib,last+rib,joint+rib,joint-rib,Leaves,foliageTone(tint,.67+i*.12));
+        last=joint;
+        const double span=width*(.47+.65*(1.-t));
+        for(int sign:{-1,1}){
+            const double skew=random(key,unsigned(101+i*2+(sign>0)));
+            const Vec next=curve(t+.10+.036*skew);
+            const Vec tip=curve(t+.073)+side*(sign*span*(.83+.24*skew))+
+                dir*(length*(.060+.064*skew))+Vec{0,span*(.15*skew-.19),0};
+            mesh.triangle(joint,tip,next,Leaves,foliageTone(tint,.73+.44*t+.09*skew));
+        }
+    }
+    // Midrib continuation lies inside the terminal pinnule rather than
+    // making a dark line around its silhouette.
+    const Vec tip=curve(1.),mid=curve(.90),lip=side*(width*.15);
+    mesh.triangle(last,mid-lip,tip,Leaves,foliageTone(tint,1.10));
+    mesh.triangle(last,tip,mid+lip,Leaves,foliageTone(tint,1.24));
+}
+inline void fineFern(Geometry& mesh,Vec p,double height,double radius,std::uint32_t key){
+    const int count=6+int((key>>3)%4);
+    const double rotation=2.*Pi*random(key,1);
+    for(int i=0;i<count;++i){
+        const double angle=rotation+2.*Pi*(i+random(key,unsigned(i)+2)*.24)/count;
+        const double ratio=.70+.48*random(key,unsigned(i)+11);
+        pinnaFrond(mesh,p,height*ratio,radius*(.29+.17*ratio),angle,
+                   random(key,unsigned(i)+20)-.5,mix(key+unsigned(i)),
+                   {float(.58+.18*ratio),float(.79+.15*ratio),float(.44+.10*ratio)});
+    }
+}
+inline void fineShrub(Geometry& mesh,Vec p,double height,double radius,std::uint32_t key){
+    const int forks=5+int((key>>7)%4);
+    const double rotation=2.*Pi*random(key,29);
+    for(int i=0;i<forks;++i){
+        const double angle=rotation+2.*Pi*(i+.20*random(key,unsigned(i)+31))/forks;
+        const Vec dir{std::cos(angle),0,std::sin(angle)},side{-dir.z,0,dir.x};
+        const Vec end=p+dir*(radius*(.55+.29*random(key,unsigned(i)+34)))+
+            Vec{0,height*(.62+.35*random(key,unsigned(i)+42)),0};
+        mesh.tube(p,end,.011,Timber,{.48f,.39f,.28f},4);
+        for(int n=0;n<4;++n){
+            const auto tag=unsigned(i*12+n*3+71);
+            const Vec stem=p+(end-p)*(.57+n*.13);
+            const double sign=n&1?1.:-1.;
+            const double reach=radius*(.31+.21*random(key,tag));
+            const Vec sweep=dir*.74+side*(sign*(.53+.26*random(key,tag+1)));
+            const Vec edge{-sweep.z,0,sweep.x};
+            const auto center=stem+sweep*(reach*.49)+Vec{0,reach*.34,0};
+            const auto tip=stem+sweep*reach+Vec{0,reach*(.12+.37*random(key,tag+2)),0};
+            const auto left=center-edge*(reach*.25)-Vec{0,reach*.13,0};
+            const auto right=center+edge*(reach*.25)-Vec{0,reach*.12,0};
+            const Color base{.62f,.83f,.53f};
+            mesh.triangle(stem,left,center,Leaves,foliageTone(base,.74));
+            mesh.triangle(stem,center,right,Leaves,foliageTone(base,.91));
+            mesh.triangle(left,tip,center,Leaves,foliageTone(base,1.03));
+            mesh.triangle(center,tip,right,Leaves,foliageTone(base,1.20));
+        }
+    }
+}
 // Return count for deterministic, non-graphics unit tests.
-inline int emit(Geometry& mesh,const World& world,int tx,int tz,std::uint64_t seed){
+inline int emit(Geometry& mesh,const World& world,int tx,int tz,std::uint64_t seed,bool fine=false){
     const double spacing=32.0/Grid;
     int placed=0;
     for(int iz=0;iz<Grid;++iz)for(int ix=0;ix<Grid;++ix){
@@ -87,13 +164,19 @@ inline int emit(Geometry& mesh,const World& world,int tx,int tz,std::uint64_t se
         // A stem must not grow out of a solid tree root or a manually placed block.
         if(world.sample(0,{gx,groundY+1,gz}).solid())continue;
         Vec at{wx-tx*32.,h+.012,wz-tz*32.};
+        if(fine){
+            if(world.waterAt({wx,h+.04,wz}))continue;
+            at=at-roof->normal(wx-gx,wz-gz)*.058;
+        }
         const bool bush=random(key,4)>.61;
         if(bush){
             const double height=ShrubHeightMin+(ShrubHeightMax-ShrubHeightMin)*random(key,5);
-            shrub(mesh,at,height,.29+.26*random(key,6),key);
+            if(fine)fineShrub(mesh,at,height,.29+.26*random(key,6),key);
+            else shrub(mesh,at,height,.29+.26*random(key,6),key);
         }else{
             const double height=FernHeightMin+(FernHeightMax-FernHeightMin)*random(key,5);
-            fern(mesh,at,height,.30+.29*random(key,6),key);
+            if(fine)fineFern(mesh,at,height,.30+.29*random(key,6),key);
+            else fern(mesh,at,height,.30+.29*random(key,6),key);
         }
         ++placed;
     }

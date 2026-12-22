@@ -14,6 +14,7 @@
 #include "atmosphere.hpp"
 #include "ocean-optics.hpp"
 #include "shore-waterline.hpp"
+#include "shore-surface-taper.hpp"
 #include "trail-world.hpp"
 #include "ground-detail.hpp"
 #include "scenic-lighting.hpp"
@@ -1890,7 +1891,7 @@ const std::vector<Vec>& Game::cachedTrail(Cell tile){
 
 void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     horizon::Scope timing(horizon::TerrainMesh);
-    Geometry near,far,exact,contours,trees,leafSprigs,openCrown,openSprigs,crownFlourishes,trailPosts,trailFlames,trailGlass;
+    Geometry near,far,exact,contours,shoreTaper,trees,leafSprigs,openCrown,openSprigs,crownFlourishes,trailPosts,trailFlames,trailGlass;
     mesh.rootContacts.clear();mesh.postContacts.clear();
     const Cell origin{chunk.x*32,0,chunk.z*32};
     const bool forestMesh=modernWorld && world.seed && world.sculptedTerrain;
@@ -2000,6 +2001,48 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
             });
         return float(corner);
     };
+    std::unordered_map<Cell,shore_surface::Column,CellHash> shoreColumns;
+    const auto shoreColumn=[&](Cell p){
+        if(const auto found=shoreColumns.find(p);found!=shoreColumns.end())return found->second;
+        shore_surface::Column col;
+        const Cell above=p+Cell{0,1,0};
+        if(!world.altered(p)&&!world.altered(above)&&!world.altered(p-Cell{0,1,0})){
+            const auto block=coarse(p);
+            if(block.id==Water&&block.amount==FullVolume&&!coarse(above).amount)
+                col.water=true;
+            else if(block.id==Sand||block.id==Grass||block.id==Dirt||block.id==Stone||block.id==Clay){
+                if(const auto* roof=world.roof(p);roof&&shore_surface::taperBank(*roof))
+                    col.bank=*roof;
+            }
+        }
+        return shoreColumns.emplace(p,col).first->second;
+    };
+    const auto taperWaterline=[&](int x,int z){
+        const Cell p=origin+Cell{x,shore_waterline::WaterCell,z};
+        const auto col=shoreColumn(p);
+        if(!col.bank)return;
+        std::array<float,4> contact{},bed{};
+        for(std::size_t i=0;i<shore_surface::Corners.size();++i){
+            const auto c=shore_surface::Corners[i];
+            contact[i]=shoreCorner(x+c.x,z+c.z);
+            bed[i]=bedCorner(x+c.x,z+c.z);
+        }
+        for(unsigned side=0;side<TerrainRoof::faces.size();++side){
+            const auto poly=shore_surface::clip(*col.bank,side);
+            if(poly.count<3||!shore_surface::connected({p,side},shoreColumn))continue;
+            const Vec horizontal{double(x),0.,double(z)};
+            const auto first=shoreTaper.points.size();
+            for(int i=1;i+1<poly.count;++i)
+                shoreTaper.triangle(horizontal+poly.points[0],horizontal+poly.points[i],
+                    horizontal+poly.points[i+1],Water,{1,1,1});
+            for(std::size_t i=first;i<shoreTaper.points.size();++i){
+                auto& vertex=shoreTaper.points[i];
+                const double u=vertex.x-x,v=vertex.z-z;
+                vertex.u=float(shore_surface::weightedCorner(u,v,contact));
+                vertex.v=shore_waterline::WaterTag+float(shore_surface::weightedCorner(u,v,bed));
+            }
+        }
+    };
     const auto wetNeighbor=[&](Cell cell){
         return forestMesh&&shore_waterline::wetNeighbor(cell,coarse,[&](Cell p){return world.altered(p);},
             Water,FullVolume);
@@ -2035,6 +2078,8 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
         if(proxyOnly)continue;
         const Cell column=origin+Cell{x,0,z};
         const auto* profile=world.roof(column);
+        if(forestMesh&&profile&&shore_surface::taperBank(*profile))
+            taperWaterline(x,z);
         int firstY=std::max(1,std::min(top-10,depth-11));
         // Looking down from the canopy must not drop the ground below it.
         if(forestMesh && profile)firstY=std::min(firstY,std::max(1,int(std::floor(profile->low()))-1));
@@ -2247,6 +2292,7 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
         }
     }
     mesh.terrain.uploadTerrain(near);mesh.proxy.uploadTerrain(far);mesh.exact.uploadTerrain(exact);mesh.contours.uploadTerrain(contours);
+    if(!shoreTaper.points.empty()||mesh.shoreTaper.vertices)mesh.shoreTaper.uploadTerrain(shoreTaper);
     // Preserve cross-tile normals computed from the identical dual stencil.
     if(rebuildTrees){
         mesh.trees.upload(trees);mesh.trees.terrainSurface=true;
@@ -2274,7 +2320,7 @@ void Game::groundCoverMesh(Chunks& mesh,Cell chunk,bool proxyOnly){
     Geometry cover;
     const auto tier=grounddetail::detail(renderer.graphics());
     if(!proxyOnly && modernWorld && world.seed && world.sculptedTerrain){
-        grounddetail::emit(cover,world,chunk.x,chunk.z,*world.seed);
+        grounddetail::emit(cover,world,chunk.x,chunk.z,*world.seed,tier!=grounddetail::Detail::Sparse);
         if(tier!=grounddetail::Detail::Sparse)
             grounddetail::emitFloor(cover,world,chunk.x,chunk.z,*world.seed,tier);
     }
@@ -3124,7 +3170,11 @@ void Game::drawField(){
         const Vec location{double(tile.x*32),0,double(tile.z*32)};
         renderer.draw(distant?mesh.proxy:mesh.terrain,location,
             1,0,visibleDepth?&cuts[0]:nullptr,0,0,distant?1.5f:visibleDepth?0.65f:0);
-        if(!distant)renderer.draw(mesh.contours,location);
+        if(!distant){
+            renderer.draw(mesh.contours,location);
+            if(renderer.graphics().detail>=3&&mesh.shoreTaper.vertices)
+                renderer.draw(mesh.shoreTaper,location,1,0,visibleDepth?&cuts[0]:nullptr,0,0,visibleDepth?.65f:0);
+        }
         const auto foliage=renderer.graphics().foliage;
         const bool useOpen=selectedOpen(mesh);
         const Mesh& treeShell=useOpen?mesh.openCrown:mesh.trees;
@@ -4910,6 +4960,7 @@ void Game::drawHud(){
     const std::string seconds=number(playTime,1)+" s   "+rateText.str()+"x";
     renderer.text(width-m-renderer.textWidth(seconds,0.89f*s),8*s,seconds,white,0.89f*s);
     const float px=m,py=64*s;
+    const bool scoutTelemetry=scoutSub.piloting&&scoutSub.position&&modernWorld&&world.seed&&world.sculptedTerrain;
     const double heightMeters=level>=0?micro::details(level).cellMeters*innerSize():body();
     heighthud::draw(renderer,px,py,s,meters(hullHeight()*heightMeters)+" tall");
     if(level>=0)renderer.text(px,py+26*s,micro::details(level).name,soft,0.78f*s);
@@ -4918,7 +4969,7 @@ void Game::drawHud(){
         const auto up=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(0)):bindings->name(platform::Space);
         const auto down=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(8)):bindings->name(platform::Q);
         renderer.text(px,py+26*s,up+" rise  |  "+down+" dive  |  "+hatch+" exit at low speed",mint,0.78f*s);
-        if(scoutSub.position && modernWorld && world.seed && world.sculptedTerrain){
+        if(scoutTelemetry){
             const double depth=ocean_optics::seaDepth(shore_waterline::SeaY,scoutSub.position->y);
             const auto depthText=number(depth,1)+" M";
             const auto course=bearing(scoutSub.yaw);
@@ -5171,9 +5222,14 @@ void Game::drawHud(){
             renderer.text(x,64*s,title,creamInk,.79f*s);
             renderer.text(x,85*s,guide,personal?Color{1.f,.59f,.94f}:mint,.70f*s);
             renderer.text(x,103*s,hint,creamInk,.68f*s);
-        }else if(!worldThreads.anyComplete())
-            renderer.text(fieldWidth-m-148*s,64*s,
-                gamepadConnected?"Map / Field Journal":keyName(platform::M)+" Map / Journal",menuMuted,.65f*s);
+        }else if(!worldThreads.anyComplete()){
+            const auto mapBinding=gamepadConnected?
+                gamepad::physicalName(gamepadBindings->physical(11)):keyName(platform::M);
+            const auto hint=mapBinding+(gamepadConnected?" Map / Field Journal":" Map / Journal");
+            // The Scout instrument panel ends at 107*s. When it's present,
+            // keep the hint underneath it instead of covering the gauges.
+            heighthud::drawRight(renderer,width-m,scoutTelemetry?115*s:py,s,hint);
+        }
     }
     if(map)drawMap(s);
     if(crafting)drawCraft(s);
@@ -7335,6 +7391,33 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         }),"real coast emits verified wet-material receiver faces");
         auto shoreProof=output;shoreProof+=".shore-waterline.ppm";capture(shoreProof);
         std::cout<<"PASS shore waterline: native bank-contact faces in the seeded ocean\n";
+        // Match the same physical waterline camera across quality presets.
+        // Only the requested proof run draws these extra frames; gameplay
+        // and normal regression runs keep their original presentation.
+        if(const char* polish=std::getenv("SCALE_SHORE_POLISH_CAPTURE");
+           polish&&std::string_view(polish)=="1"){
+            const auto priorGraphics=renderer.graphics();
+            solarClock=solarcycle::CycleSeconds*.5;
+            for(const auto& [preset,name]:std::array<std::pair<int,const char*>,3>{{{0,"low"},{2,"high"},{3,"ultra"}}}){
+                renderer.graphics().preset(preset);
+                for(int i=0;i<18;++i)draw(320,180);
+                for(int i=0;i<2;++i)draw(1280,720);
+                renderer.settle();
+                const Cell viewTile=parent(floorCell(feet),32);
+                std::size_t taperVertices=0;
+                for(const auto& [tile,mesh]:chunks)
+                    if(mesh.depth>=0&&!mesh.proxyOnly&&std::abs(tile.x-viewTile.x)<=1&&std::abs(tile.z-viewTile.z)<=1)
+                        taperVertices+=mesh.shoreTaper.vertices;
+                if(preset!=0)require(taperVertices>0,"seeded natural coast loads a clipped water surface");
+                std::cout<<"SHORE TAPER MESH "<<name<<": "<<taperVertices<<" nearby vertices\n";
+                auto image=output;image+=".shore-polish-"+std::string(name)+".ppm";
+                capture(image);
+                std::cout<<"SHORE POLISH "<<name<<": "<<feet.x<<","<<feet.y<<","<<feet.z<<std::endl;
+            }
+            renderer.graphics()=priorGraphics;
+            solarClock=priorClock;
+            std::cout<<"PASS same-camera native shoreline polish matrix (Low/High/Ultra)\n";
+        }
     }
     travel(threads::Place::Camp);
     require(worldThreads.stage[1]==2&&progression.balance()==0,"walking through camp does not file the tide recorder");

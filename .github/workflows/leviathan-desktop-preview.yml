@@ -112,8 +112,10 @@ jobs:
           ./scale-frontier --campaign-sub-test
           timeout 240 xvfb-run -a ./scale-frontier --software --no-save --campaign-sub-play-test | tee scout-native.txt
           grep -Fq 'PASS native scout:' scout-native.txt
-          timeout 240 xvfb-run -a ./scale-frontier --software --no-save --verify-world-threads field-journal.ppm | tee journal-native.txt
+          SCALE_SHORE_POLISH_CAPTURE=1 timeout 300 xvfb-run -a ./scale-frontier --software --no-save --verify-world-threads field-journal.ppm | tee journal-native.txt
           grep -Fq 'PASS native field stations' journal-native.txt
+          grep -Fq 'PASS same-camera native shoreline polish matrix' journal-native.txt
+          for tier in low high ultra; do test -s "field-journal.ppm.shore-polish-$tier.ppm"; done
           test -s field-journal.ppm
           test -s field-journal.ppm.small-road.ppm
           test -s field-journal.ppm.beacon-off.ppm
@@ -152,7 +154,7 @@ jobs:
           mkdir -p art-proof
           SCALE_ART_CAPTURE_ONLY=1 timeout 360 xvfb-run -a -s '-screen 0 2560x1440x24' ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/art-proof/frame" | tee art-native.txt
           grep -Fq 'PASS actual generated-world art matrix:' art-native.txt
-          python3 ../tools/verify_art_captures.py art-proof/frame --night-crust --height-hud
+          python3 ../tools/verify_art_captures.py art-proof/frame --night-crust --height-hud --map-hud --shore-prefix field-journal.ppm
           mkdir -p floor-proof
           SCALE_FOREST_FLOOR_CAPTURE_ONLY=1 timeout 240 xvfb-run -a ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/floor-proof/frame" | tee floor-native.txt
           grep -Fq 'PASS native forest floor tier switches at one shared rebuild per frame' floor-native.txt
@@ -165,6 +167,7 @@ jobs:
             installed/preset-proof/*.ppm
             installed/art-proof/*.ppm
             installed/floor-proof/*.ppm
+            installed/field-journal.ppm.shore-polish-*.ppm
           if-no-files-found: error
       - name: Rehearse exact Linux picker updates from stable and preview, with rollback
         env:
@@ -363,6 +366,9 @@ jobs:
               if ($argsLine -eq $artArgs) {
                 $info.EnvironmentVariables['SCALE_ART_CAPTURE_ONLY']='1'
               } else { $info.EnvironmentVariables.Remove('SCALE_ART_CAPTURE_ONLY') }
+              if ($argsLine -eq $journalArgs) {
+                $info.EnvironmentVariables['SCALE_SHORE_POLISH_CAPTURE']='1'
+              } else { $info.EnvironmentVariables.Remove('SCALE_SHORE_POLISH_CAPTURE') }
               if ($argsLine -eq $floorArgs) {
                 $info.EnvironmentVariables['SCALE_FOREST_FLOOR_CAPTURE_ONLY']='1'
               } else { $info.EnvironmentVariables.Remove('SCALE_FOREST_FLOOR_CAPTURE_ONLY') }
@@ -407,13 +413,17 @@ jobs:
                 }
                 if ($argsLine -eq $artArgs) {
                   if ($output -notlike '*PASS actual generated-world art matrix:*') { throw 'Windows real art proof missing' }
-                  python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_art_captures.py') $artPrefix --night-crust --height-hud
+                  python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_art_captures.py') $artPrefix --night-crust --height-hud --map-hud --shore-prefix $journalProof
                   if ($LASTEXITCODE -ne 0) { throw 'Windows art screenshots invalid' }
                 }
                 if ($argsLine -eq $floorArgs -and $output -notlike '*PASS native forest floor tier switches at one shared rebuild per frame*') {
                   throw 'Windows real ground-cover tier proof missing'
                 }
                 if ($argsLine -like '*--verify-world-threads*') {
+                  if ($output -notlike '*PASS same-camera native shoreline polish matrix*') { throw 'Windows shoreline matrix missing' }
+                  foreach ($tier in @('low','high','ultra')) {
+                    if (!(Test-Path -LiteralPath "$journalProof.shore-polish-$tier.ppm" -PathType Leaf)) { throw "Missing shoreline $tier frame" }
+                  }
                   if ($output -notlike '*PASS Keeper Dispatches:*' -or !(Test-Path -LiteralPath "$journalProof.dispatch.ppm" -PathType Leaf)) {
                     throw 'Windows optional quest and contract acceptance missing'
                   }
@@ -487,6 +497,7 @@ jobs:
             installed/preset-proof/*.ppm
             installed/art-proof/*.ppm
             installed/floor-proof/*.ppm
+            installed/field-journal.ppm.shore-polish-*.ppm
           if-no-files-found: error
       - name: Rehearse installed stable Windows update without publishing
         shell: pwsh

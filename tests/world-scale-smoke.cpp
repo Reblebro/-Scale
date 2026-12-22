@@ -33,6 +33,25 @@ int main(){
         assert(a.points[i].z==b.points[i].z);
         assert(a.points[i].y>28.99f && a.points[i].y<31.5f);
     }
+    Geometry fine,repeatFine,fernMesh,shrubMesh;
+    assert(emit(fine,world,tx,tz,seed,true)==first);
+    assert(emit(repeatFine,world,tx,tz,seed,true)==first);
+    assert(fine.points.size()>a.points.size() && repeatFine.points.size()==fine.points.size());
+    assert(std::memcmp(fine.points.data(),repeatFine.points.data(),fine.points.size()*sizeof(Vertex))==0);
+    bool embedded=false;
+    for(const auto& v:fine.points){
+        assert(!natural::trailSurface(tx*32.+v.x,tz*32.+v.z,seed));
+        embedded|=v.y<29.;
+    }
+    assert(embedded);
+    fineFern(fernMesh,{0,0,0},.75,.50,12345);
+    fineShrub(shrubMesh,{0,0,0},1.15,.50,12345);
+    assert(fernMesh.points.size()<=9*FernFrondVertexLimit);
+    assert(shrubMesh.points.size()<=8*ShrubForkVertexLimit);
+    assert(fernMesh.points.front().r!=fernMesh.points.back().r);
+    assert(int(shrubMesh.points.front().id)==Timber && int(shrubMesh.points.back().id)==Leaves);
+    std::cout<<"Segmented legacy plants: "<<a.points.size()<<" -> "<<fine.points.size()
+             <<" vertices at same "<<first<<" plant anchors; no trail overlap\n";
     GraphicsOptions options;
     for(int preset:{0,1,4}){options.preset(preset);assert(detail(options)==Detail::Sparse);}
     options.preset(2);assert(detail(options)==Detail::High);

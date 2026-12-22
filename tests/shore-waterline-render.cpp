@@ -2,6 +2,7 @@
 #include "render.hpp"
 #include "platform.hpp"
 #include "shore-waterline.hpp"
+#include "shore-surface-taper.hpp"
 #include "mesh-faces.hpp"
 #include "world.hpp"
 #include <fstream>
@@ -28,6 +29,79 @@ int main(int argc,char** argv){
             &&!shore_waterline::wetNeighbor(Cell{4,23,1},sample,edited,Water,FullVolume)
             &&!shore_waterline::wetNeighbor(Cell{0,24,1},sample,edited,Water,FullVolume),
             "only verified full water contact enables coastal optics");
+    // Two clipped roof triangles share both the true diagonal and the
+    // water fill on the world-column boundary, including at negative tiles.
+    const TerrainRoof sloped{{23.6,24.25,24.52,23.75}};
+    const auto p0=shore_surface::clip(sloped,0),p1=shore_surface::clip(sloped,1);
+    require(p0.count==4&&p1.count==3,"expected independent triangle clips for the bank");
+    unsigned sameDiagonal=0;
+    for(int i=0;i<p0.count;++i)for(int j=0;j<p1.count;++j){
+        const auto a=p0.points[i],b=p1.points[j];
+        if(std::abs(a.x-a.z)<1.e-12&&length(a-b)<1.e-12)++sameDiagonal;
+    }
+    require(sameDiagonal==2,"the diagonal's two wet points must be shared exactly");
+    for(auto poly:{p0,p1})for(int i=0;i<poly.count;++i){
+        const auto p=poly.points[i];
+        require(p.y==shore_waterline::SeaY&&sloped.height(p.x,p.z)<=shore_surface::ClipY+1.e-10,
+                "taper must not paint through an above-water slope");
+    }
+    const auto exactCoast=[&](Cell p)->shore_surface::Column{
+        if(p.z!=3)return {};
+        if(p.x==-2)return {{},true};
+        if(p.x==-1)return {sloped,false};
+        return {};
+    };
+    require(shore_surface::connected({{-1,23,3},0},exactCoast)&&
+            shore_surface::connected({{-1,23,3},1},exactCoast),
+            "reachable bank fills beside real water across a negative tile seam");
+    // Real seed 62108432 trail ray (470,385) hits this classification:
+    // cap low/high 22.82/23.27, physical y=23 sample Sand. The true roof
+    // is wholly below 24.0, but owns a full sea-layer solid voxel.
+    const TerrainRoof capBelowSea{{22.8242,23.2694,23.2738,22.8623}};
+    require(shore_surface::taperBank(capBelowSea)&&shore_surface::clip(capBelowSea,0).count==3&&
+            shore_surface::clip(capBelowSea,1).count==3,"partly occupied final sea voxel needs both complete top triangles");
+    require(!shore_surface::taperBank(TerrainRoof{{22.1,22.5,22.9,22.7}})&&
+            !shore_surface::taperBank(TerrainRoof{{24.1,24.2,25.,24.3}}),
+            "no replacement over actual deep water or dry roof");
+    const auto submergedCap=[&](Cell p)->shore_surface::Column{
+        if(p.z!=3)return {};
+        if(p.x==-2)return {{},true};
+        if(p.x==-1)return {capBelowSea,false};
+        if(p.x==0)return {TerrainRoof{{23.27,24.2,24.42,23.27}},false};
+        return {};
+    };
+    require(shore_surface::connected({{-1,23,3},1},submergedCap)&&
+            shore_surface::connected({{0,23,3},1},submergedCap),
+            "whole shallow tile joins the true diagonal bank and original sea with no square step");
+    const auto wideBank=[&](Cell p)->shore_surface::Column{
+        if(p.z!=3)return {};
+        if(p.x==-6)return {{},true};
+        if(p.x>=-5&&p.x<0)return {capBelowSea,false};
+        if(p.x==0)return {TerrainRoof{{23.27,24.2,24.42,23.27}},false};
+        return {};
+    };
+    require(shore_surface::connected({{0,23,3},1},wideBank),
+            "five submerged cap columns must reach the partly clipped bank within the budget");
+    const auto hugeBank=[&](Cell p)->shore_surface::Column{
+        if(p.x==-30)return {{},true};
+        return {capBelowSea,false};
+    };
+    require(!shore_surface::connected({{0,23,3},0},hugeBank),
+            "no unbounded flooding or evidence acquired outside the bounded frontier");
+    const auto disconnected=[&](Cell p)->shore_surface::Column{
+        auto result=exactCoast(p);result.water=false;return result;
+    };
+    require(!shore_surface::connected({{-1,23,3},0},disconnected),
+            "roof alone cannot invent an inland water patch or edit spill");
+    const auto splitRidge=[&](Cell p)->shore_surface::Column{
+        if(p.z!=3)return {};
+        if(p.x==-2)return {{},true};
+        if(p.x==-1)return {TerrainRoof{{24.35,23.55,24.36,23.55}},false};
+        return {};
+    };
+    require(shore_surface::connected({{-1,23,3},0},splitRidge)&&
+            !shore_surface::connected({{-1,23,3},1},splitRidge),
+            "do not flood an isolated triangle across a dry diagonal ridge");
     TerrainFaces merged({{0,0,0},{3,3,3}});
     merged.add({0,0,0},3,Sand,true);merged.add({1,0,0},3,Sand,false);
     Geometry taggedFaces;merged.draw(taggedFaces,{});
@@ -63,6 +137,42 @@ int main(int argc,char** argv){
             require(bool(f.read(reinterpret_cast<char*>(bytes.data()),bytes.size())),"short proof image");
             return bytes;
         };
+        {
+            Geometry slope,blockSurface,taper;
+            for(int z=-3;z<6;++z){
+                const double low=23.61+.02*(z+3),next=low+.02;
+                const TerrainRoof plane{{low,24.5,24.5,next}};
+                const Vec offset{0,0,double(z)};
+                const auto v=plane.vertices();
+                for(unsigned side=0;side<TerrainRoof::faces.size();++side){
+                    const auto tri=TerrainRoof::faces[side];
+                    slope.triangle(offset+v[tri[0]],offset+v[tri[1]],offset+v[tri[2]],Sand,{1,1,1});
+                    const auto cut=shore_surface::clip(plane,side);
+                    for(int i=1;i+1<cut.count;++i)
+                        taper.triangle(offset+cut.points[0],offset+cut.points[i],offset+cut.points[i+1],Water,{1,1,1});
+                }
+                blockSurface.quad({-3,24,double(z)},{-3,24,double(z+1)},{0,24,double(z+1)},
+                    {0,24,double(z)},Water,{1,1,1});
+            }
+            Mesh slopeDraw,blockDraw,taperDraw;
+            slopeDraw.upload(slope);blockDraw.upload(blockSurface);taperDraw.upload(taper);
+            const auto saved=view;view.camera={-1.1,26.,-4.};view.forward=unit(Vec{.2,-.31,1.});
+            view.right=unit(cross(view.forward,{0,1,0}));view.up=cross(view.right,view.forward);
+            auto capture=[&](bool refined){
+                r.start(view,w,h,lights);r.draw(slopeDraw);r.draw(blockDraw);
+                if(refined)r.draw(taperDraw);
+                r.finishHud();r.settle();
+                const auto path=out/(refined?"diagonal-coast.ppm":"stepped-coast.ppm");
+                r.screenshot(path);
+                std::ifstream f(path,std::ios::binary);return std::string(std::istreambuf_iterator<char>(f),{});
+            };
+            const auto a=capture(false),b=capture(true);
+            require(a.size()==b.size()&&a.size()>w*h*3,"real coastline capture missing");
+            unsigned coast=0;for(std::size_t i=0;i<a.size();++i)coast+=a[i]!=b[i];
+            require(coast>512&&coast<w*h,"clipped taper must affect a visible, limited band");
+            std::cout<<"PASS diagonal coastal taper: "<<coast<<" changed RGB channels in real GL, exact cut and dry ridge exclusion\n";
+            view=saved;
+        }
         const auto original=draw("open-water.ppm",ocean);
         const auto shore=draw("shore-waterline.ppm",foamy);
         require(original==draw("seam.ppm",outer),"zero-contact water seam must not change a pixel");

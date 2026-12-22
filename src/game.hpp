@@ -62,7 +62,7 @@ struct GeneratorState {
 };
 struct Chunks {
     bool proxyOnly=false;
-    Mesh terrain,proxy,exact,contours,trees,leafSprigs,openCrown,openSprigs,crownFlourishes,groundCover,trailPosts,trailFlames,trailGlass;
+    Mesh terrain,proxy,exact,contours,shoreTaper,trees,leafSprigs,openCrown,openSprigs,crownFlourishes,groundCover,trailPosts,trailFlames,trailGlass;
     std::uint64_t version=0,treeVersion=0,exactVersion=0;
     std::chrono::steady_clock::time_point lastTerrainUpload{};
     bool treeReady=false,treeDetail=false;

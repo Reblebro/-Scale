@@ -77,6 +77,40 @@ int main(int argc,char** argv){
                      <<" bright glyph pixels, backing RGB "<<int(pixels[backing])<<','
                      <<int(pixels[backing+1])<<','<<int(pixels[backing+2])<<'\n';
         }
+        // Both map bindings must fill to the left from a shared right edge.
+        // Use a compact output and the native HUD path over a downscaled sky.
+        v.sky={1,1,1};
+        constexpr float ui=.70f;
+        constexpr float right=w-24.f;
+        const auto mapFrame=[&](std::string_view label,const char* name,int y){
+            r.start(v,w,h);
+            heighthud::drawRight(r,right,float(y),ui,label);
+            r.finishHud();r.settle();r.screenshot(out/name);
+            std::ifstream f(out/name,std::ios::binary);std::string magic;int width,height,max;
+            f>>magic>>width>>height>>max;f.get();
+            require(magic=="P6"&&width==w&&height==h&&max==255,"invalid map HUD proof frame");
+            const std::vector<unsigned char> data((std::istreambuf_iterator<char>(f)),{});
+            require(data.size()==std::size_t(w)*h*3,"map badge lost native output resolution");
+            const auto px=[&](int x,int yy){return (yy*w+x)*3;};
+            const int left=int(right-r.textWidth(label,.88f*ui));
+            const int inside=px(int(right+3.f),y+6),outside=px(int(right+10.f),y+6);
+            require(data[inside]<45&&data[inside+1]<45&&data[inside+2]<45,
+                    "map badge lost dark backing at its anchored right edge");
+            require(data[outside]>245&&data[px(left-10,y+6)]>245&&data[px(left,y-5)]>245,
+                    "map badge extends outside its compact native footprint");
+            unsigned ink=0;
+            for(int xx=left;xx<int(right);++xx)for(int yy=y+2;yy<y+16;++yy){
+                const int at=px(xx,yy);
+                if(data[at]>=230&&data[at+1]>=210&&data[at+2]>=175)++ink;
+            }
+            require(ink>50,"map badge lost readable cream text over white cloud");
+            return left;
+        };
+        const int keyboard=mapFrame("M Map / Journal","map-keyboard-cloud.ppm",64);
+        const int controller=mapFrame("D-PAD UP Map / Field Journal","map-controller-cloud.ppm",115);
+        require(controller<keyboard,"controller map badge did not grow inward");
+        std::cout<<"Map readout keyboard left="<<keyboard<<" controller left="<<controller
+                 <<" fixed right="<<right<<'\n';
         g.resolution=100;v.sky={.1f,.2f,.3f};
         r.translucent(true);setDepth(.25);r.start(v,w,h);
         float depth=0;read(2,2,1,1,0x1902,0x1406,&depth);
