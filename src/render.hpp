@@ -1,4 +1,5 @@
 #pragma once
+#include "field-weather.hpp"
 #include "math.hpp"
 #include "render-target-policy.hpp"
 #include "view-visibility.hpp"
@@ -57,6 +58,7 @@ struct View {
     Vec sun=unit({.42,.61,.67}),shadowSun=sun;
     float daylight=1,twilight=0,shadowWeight=1;
     double effectTime{};
+    fieldweather::State weather{};
     std::array<Vec,2> gateLights{};
     int gateLightCount{};
     bool submerged=false; // camera is inside actual campaign water; rendering only

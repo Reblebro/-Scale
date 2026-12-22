@@ -106,6 +106,13 @@ inline double trailSway(double time,Vec pivot){
     const double phase=std::remainder(pivot.x*.46+pivot.z*.73,2*Pi);
     return .055*std::sin(time*1.75+phase)+.018*std::sin(time*2.72+phase*.43);
 }
+
+inline double weatherSway(double time,Vec pivot,const fieldweather::State& weather){
+    if(!weather.active)return trailSway(time,pivot);
+    // Precisely the same hinge transform for glass, cage, wick and emitter.
+    // The common weather clock accelerates gently under a moving front.
+    return trailSway(time+weather.shift,pivot)*std::clamp(weather.wind,.66,1.36);
+}
 inline Vec swayPoint(Vec local,double tilt){
     const auto c=std::cos(tilt),s=std::sin(tilt);
     return {local.x,c*local.y+s*local.z,-s*local.y+c*local.z};

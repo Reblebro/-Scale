@@ -130,6 +130,34 @@ uniform vec3 shadowOffset,sunDir,sunRight,sunUp;
 uniform float shadowRadius;
 uniform int canopySteps,shadowFilter;
 uniform float shadowWeight,solarTwilight;
+// Optical density, eye height above sea, fog horizon range, cloud cover.
+uniform vec4 fieldWeather;
+uniform vec4 mistPhase; // advected x/z phase, daylight, solar elevation
+vec3 weatherAir(vec3 color,vec3 ray,float travel){
+    if(fieldWeather.x<=0. || travel<=.01)return color;
+    // Integrate only inside the shallow coastal/valley slab; sky, terrain
+    // and water use the same camera-relative world phase and far endpoint.
+    float y=fieldWeather.y,dy=ray.y;
+    const float low=-.3,high=10.8;
+    float start=0.,end=min(travel,fieldWeather.z);
+    if(abs(dy)>1e-4){
+        float a=(low-y)/dy,b=(high-y)/dy;
+        start=max(start,min(a,b));end=min(end,max(a,b));
+    }else if(y<=low||y>=high)return color;
+    float span=end-start;
+    if(span<=0.)return color;
+    float a=start+span*.23,b=start+span*.71;
+    vec2 q=vec2(dot(ray.xz,vec2(.092,.048)),dot(ray.xz,vec2(-.041,.083)));
+    vec2 phase=q*vec2(a,b)+mistPhase.xy;
+    float left=smoothstep(low,low+1.3,y+a*dy)*(1.-smoothstep(2.4,high,y+a*dy));
+    float right=smoothstep(low,low+1.3,y+b*dy)*(1.-smoothstep(2.4,high,y+b*dy));
+    float mass=span*(left*(.64+.27*sin(phase.x))+right*(.64+.27*sin(phase.y)))*.5;
+    float blend=min(.61,1.-exp2(-fieldWeather.x*mass*.12));
+    float face=pow(max(0.,dot(ray,sunDir)),3.);
+    vec3 colorDay=mix(vec3(.54,.65,.67),vec3(.84,.65,.45),solarTwilight*(.16+.59*face));
+    vec3 tint=mix(vec3(.060,.100,.147),colorDay,mistPhase.z);
+    return mix(color,tint,blend);
+}
 vec3 canopyCoord(vec3 point){
     vec3 p=point+shadowOffset;
     return vec3(vec2(dot(p,sunRight),dot(p,sunUp))/(2.0*shadowRadius)+.5,
@@ -222,7 +250,14 @@ vec3 canopyAir(vec3 ray,float travel){
         sum+=shadowTap(uv,vec2(0.0),.0008)*edge*attenuation;
     }
     float phase=.43+.57*pow(max(dot(ray,sunDir),0.0),3.0);
-    return mix(vec3(1.0,.81,.48),vec3(1.0,.46,.20),solarTwilight)*sum*stepLength*.025*phase*shadowWeight;
+    float brightness=.025;
+    if(fieldWeather.x>0.){
+        // Retain the original canopy visibility samples and multiply only
+        // real sunlight. Wet low sun makes the occlusion shafts more legible.
+        float lowSun=smoothstep(.075,.23,mistPhase.w)*(1.-smoothstep(.27,.52,mistPhase.w));
+        brightness*=1.+2.5*lowSun*fieldWeather.x*(1.-.66*fieldWeather.w);
+    }
+    return mix(vec3(1.0,.81,.48),vec3(1.0,.46,.20),solarTwilight)*sum*stepLength*brightness*phase*shadowWeight;
 }
 )GLSL";
 std::string withCanopy(const char* shader){
@@ -242,6 +277,7 @@ uniform vec2 rotation,tilt;
 uniform float gait;
 uniform vec3 rustleCenter;
 uniform vec2 rustle;
+uniform vec4 grassBreeze; // direction, world phase and bounded amplitude
 uniform float scale, aspect, zNear, zFar, fov, ambient;
 out vec3 surface,terrainPosition,n,sunlight;
 flat out vec3 tint;
@@ -269,6 +305,16 @@ void main() {
         vec2 away=relative.xz/max(dist,.012);
         vec3 displacement=vec3(away.x,-.42,away.y)*(blade*8.*rustle.y*falloff);
         surface+=displacement;terrainPosition+=displacement;
+    }
+    if(grassBreeze.w>0. && blade>0. && blade<.20){
+        float distance2=dot(surface,surface);
+        if(distance2<900.){
+            float air=.55+.45*sin(dot(surface.xz,vec2(.64,.39))+grassBreeze.z);
+            float tip=blade*8.;
+            float amount=tip*tip*grassBreeze.w*air*(1.-smoothstep(230.,900.,distance2));
+            vec3 bend=vec3(grassBreeze.x,-.23,grassBreeze.y)*amount;
+            surface+=bend;terrainPosition+=bend;
+        }
     }
     float d=dot(surface,forward);
     gl_Position=vec4(dot(surface,right)*fov/aspect,dot(surface,up)*fov,
@@ -715,13 +761,25 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         vec3 farRay=normalize(surface);
         float scatter=max(0.,dot(farRay,fieldSun));scatter*=scatter;scatter*=scatter;
         vec3 air=submerged?vec3(0.):canopyAir(farRay,45.0)+vec3(.16,.064,.022)*solarTwilight*scatter;
-        pixel=vec4(sky+air,1);return;
+        vec3 farColor=sky+air;
+        if(!submerged)farColor=weatherAir(farColor,farRay,fieldWeather.z);
+        pixel=vec4(farColor,1);return;
     }
     if(layer==14){ // Material::Water, shared by near, far and clipped terrain
         float travel=length(surface);
         vec3 color=waterColor(geometricNormal,-surface/max(travel,.0001),surfaceDx.xz,surfaceDy.xz);
         float fogAmount=smoothstep(fog*.44,fog,distanceToEye);
-        pixel=vec4(submerged?underwaterColumn(color,travel):mix(color,sky,fogAmount),1.);
+        if(submerged)color=underwaterColumn(color,travel);
+        else{
+            vec3 farColor=sky;
+            vec3 ray=surface/max(travel,.0001);
+            if(fieldWeather.x>0. && fogAmount>0.){
+                float scatter=pow(max(0.,dot(ray,fieldSun)),4.);
+                farColor+=canopyAir(ray,45.)+vec3(.16,.064,.022)*solarTwilight*scatter;
+            }
+            color=weatherAir(mix(color,farColor,fogAmount),ray,mix(travel,fieldWeather.z,fogAmount));
+        }
+        pixel=vec4(color,1.);
         return;
     }
     // Dedicated first-person artwork materials. Only the rifle uses these
@@ -1261,6 +1319,10 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         vec3 air=canopyAir(surface/max(travel,.001),travel);
         color+=air;
     }
+    if(!submerged && fieldWeather.x>0.){
+        float travel=length(surface);
+        color=weatherAir(color,surface/max(travel,.001),mix(travel,fieldWeather.z,haze));
+    }
     pixel=vec4(color,1.0);
 }
 )GLSL");
@@ -1503,7 +1565,7 @@ vec3 weatherSky(vec3 color,vec3 ray,vec3 sun,float day,float facing){
     float folds=skyCloudNoise(p*3.,.33);
     float shape=.74*broad+.26*folds;
     if(skyWeatherDetail>=3)shape=.90*shape+.10*skyCloudNoise(p*7.,.72);
-    float cover=smoothstep(.43,.64,shape)*horizonFade;
+    float cover=smoothstep(.43-.12*fieldWeather.w,.64-.09*fieldWeather.w,shape)*horizonFade;
     // A fixed sample towards the light source shades the windward edge.
     // This is direct single-shell lighting, not unbounded ray marching.
     vec2 key=mix(moon.xz,sun.xz,smoothstep(.15,.55,day))*.008;
@@ -1514,6 +1576,7 @@ vec3 weatherSky(vec3 color,vec3 ray,vec3 sun,float day,float facing){
     vec3 lowInk=mix(vec3(.25,.34,.46),vec3(.90,.93,.97),body);
     lowInk=mix(lowInk,vec3(.92,.49,.29)*(.54+.46*body),haze*(.42+.58*facing));
     lowInk=mix(lowInk,vec3(.62,.73,.79),air*.20*(1.-haze));
+    lowInk=mix(lowInk,vec3(.42,.48,.56)*(.77+.24*rim),fieldWeather.w*.47);
     vec3 cloudNight=nightInk*(.55+.45*rim);
     return mix(color,mix(cloudNight,lowInk,day),cover*.89);
 }
@@ -1688,7 +1751,7 @@ void main(){
     }
     outputColor=weatherSky(outputColor,ray,solar,day,sun);
     if(canopyActive)outputColor+=canopyAir(ray,45.0);
-    pixel=vec4(outputColor,1.0);
+    pixel=vec4(weatherAir(outputColor,ray,fieldWeather.z),1.0);
 }
 )GLSL";
 constexpr const char* hudVertex=R"GLSL(#version 330 core
@@ -2551,6 +2614,18 @@ void Renderer::configureCanopy(unsigned shader){
     glUniform1f(uni(shader,"shadowWeight"),view.shadowWeight);
     glUniform1f(uni(shader,"solarTwilight"),view.twilight);
     glUniform1f(uni(shader,"shadowRadius"),shadowRadius);
+    const bool weather=view.weather.active&&!view.submerged&&graphics_.detail>=3;
+    const F weatherState[]{weather?F(fieldweather::mist(view.weather,view.daylight,view.sun)):0.f,
+        F(view.camera.y-shore_waterline::SeaY),F(view.fog),weather?F(view.weather.overcast):0.f};
+    glUniform4fv(uni(shader,"fieldWeather"),1,weatherState);
+    if(weather){
+        const double age=std::remainder(view.effectTime+view.weather.shift,fieldweather::Period);
+        const double clock=age*(2*Pi/fieldweather::Period);
+        const F phase[]{F(std::remainder(view.camera.x*.092+view.camera.z*.048-clock*9,2*Pi)),
+            F(std::remainder(-view.camera.x*.041+view.camera.z*.083+clock*7,2*Pi)),
+            view.daylight,F(view.sun.y)};
+        glUniform4fv(uni(shader,"mistPhase"),1,phase);
+    }
 }
 
 void Renderer::setNorthTexture(){
@@ -2609,7 +2684,7 @@ void Renderer::drawSky(){
     glUniform1f(uni(skyProgram,"daylight"),view.daylight);
     // Derive world-anchored cloud phase in double precision, retaining
     // continuity under large camera moves and smooth repeat at 1200 s.
-    const double age=std::fmod(view.effectTime,1200.)/1200.;
+    const double age=std::fmod(view.effectTime+(view.weather.active&&graphics_.detail>=3?view.weather.shift:0.),1200.)/1200.;
     const auto repeat=[](double value){return float(value-std::floor(value));};
     const F strata[]{
         repeat(view.camera.x*.000040+age),repeat(view.camera.z*.000040-age),
@@ -2633,6 +2708,14 @@ void Renderer::configureField(unsigned shader){
     configureCanopy(shader);
     uvec(shader,"rustleCenter",view.rustleCenter);
     glUniform2f(uni(shader,"rustle"),view.rustleRadius,view.rustleStrength);
+    F breeze[4]{};
+    if(view.weather.active&&!view.submerged&&graphics_.detail>=3){
+        const double phase=std::remainder(view.effectTime+view.weather.shift,fieldweather::Period)*(2*Pi/fieldweather::Period);
+        breeze[0]=F(view.weather.direction.x);breeze[1]=F(view.weather.direction.z);
+        breeze[2]=F(std::remainder(view.camera.x*.64+view.camera.z*.39-phase*271,2*Pi));
+        breeze[3]=F(.025+.035*(view.weather.wind-.64));
+    }
+    glUniform4fv(uni(shader,"grassBreeze"),1,breeze);
     uvec(shader,"fieldSun",(view.dayCycle || view.forestLighting)?view.sun:unit({.42,.86,.27}));
     uvec(shader,"sunTint",{view.sunTint.r,view.sunTint.g,view.sunTint.b});
     const Vec moon=view.dayCycle?view.sun*-1.:Vec{-.474,.449,-.757};
@@ -2715,9 +2798,11 @@ void Renderer::configureField(unsigned shader){
     const bool organicOcean=view.coastalOptics&&graphics_.detail>=3;
     glUniform1i(uni(shader,"organicOcean"),organicOcean);
     if(organicOcean){
-        glUniform2f(uni(shader,"oceanCurlPhase"),wavePhase(.43,.28,83),wavePhase(-.26,.48,-139));
-        const F phases[]{F(wavePhase(1.06,.56,271)),F(wavePhase(-.94,1.42,-389)),
-                         F(wavePhase(3.13,-2.92,619)),F(wavePhase(-5.03,-2.58,991))};
+        const double drift=(view.weather.active?view.weather.shift:0.)*(tau/fieldweather::Period);
+        const auto chopPhase=[&](double x,double z,int cycle){return wavePhase(x,z,cycle)-drift*cycle;};
+        glUniform2f(uni(shader,"oceanCurlPhase"),chopPhase(.43,.28,83),chopPhase(-.26,.48,-139));
+        const F phases[]{F(std::remainder(chopPhase(1.06,.56,271),tau)),F(std::remainder(chopPhase(-.94,1.42,-389),tau)),
+                         F(std::remainder(chopPhase(3.13,-2.92,619),tau)),F(std::remainder(chopPhase(-5.03,-2.58,991),tau))};
         glUniform4fv(uni(shader,"oceanChopPhase"),1,phases);
     }
     glUniform2f(uni(shader,"coastOptics"),view.coastalOptics?1.f:0.f,shore_waterline::SeaY-view.camera.y);

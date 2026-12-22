@@ -321,6 +321,8 @@ class Game {
     int sceneryFamily=-1,sceneryLevel=-1,villageFamily=-1;
     int health=100;
     double rustleMotion{};
+    fieldweather::State frameWeather{};
+    bool neutralWeatherProof=false; // private native capture control only
     double hurtCooldown{},battery{},recoil{},walkCycle{},weaponSway{},sightBlend{},frameSeconds{};
     resonance::Gait footstepGait;
     unsigned footstepAlternation{};

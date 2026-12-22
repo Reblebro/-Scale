@@ -33,8 +33,11 @@ int main(int argc,char** argv){
         beach.quad({-30.,24.,-16.},{-30.,24.,60.},{-5.,24.,60.},{-5.,24.,-16.},Sand,{1,1,1});
         ocean.quad({-5.,24.,-16.},{-5.,24.,130.},{90.,24.,130.},{90.,24.,-16.},Water,{1,1,1});
         Mesh terrain,water;terrain.uploadTerrain(beach);water.upload(ocean);
-        auto frame=[&](const char* name,bool composition=true){
+        auto frame=[&](const char* name,bool composition=true,const Mesh* crown=nullptr){
             renderer.start(v,w,h);
+            if(crown&&renderer.beginCanopy(93)){
+                renderer.shadowTree(*crown,{});renderer.endCanopy();
+            }
             if(composition){renderer.draw(terrain,{},1.);renderer.draw(water,{},1.);}
             renderer.drawSky();renderer.finishHud();renderer.settle();renderer.screenshot(out/name);
             std::ifstream file(out/name,std::ios::binary);std::string magic;int x,y,max;
@@ -76,6 +79,54 @@ int main(int argc,char** argv){
                 changed(sunset,twilight)>w*h/8 && changed(twilight,night)>w*h/8,
                 "solar transitions are visibly distinct");
         require(night==frame("night-replay.ppm"),"stars and moon remain deterministic");
+        // Same geometry, projection and exposure, only weather changes.
+        v.forward=unit({0,.03,1});v.right=unit(cross(v.forward,{0,1,0}));v.up=cross(v.right,v.forward);
+        solar({.86,.24,.40},.84f,.83f,{.42f,.52f,.60f},.64f,{1.,.81,.60});
+        v.effectTime=252.;v.coastalOptics=true;
+        constexpr std::uint64_t weatherSeed=62108432;
+        graphics.detail=1;
+        const auto low=frame("weather-low-before.ppm");
+        v.weather=fieldweather::at(weatherSeed,v.effectTime);
+        require(low==frame("weather-low-after.ppm"),"Low shader is not affected by optional climate");
+        graphics.detail=3;
+        v.weather={};const auto dryHorizon=frame("weather-dry.ppm");
+        v.weather=fieldweather::at(weatherSeed,v.effectTime);
+        const auto dampHorizon=frame("weather-damp.ppm");
+        require(changed(dampHorizon,dryHorizon,4)>w*h/12,"native low-angle haze should be visible");
+        require(dampHorizon==frame("weather-replay.ppm"),"weather renders deterministically");
+        v.effectTime+=fieldweather::Period;v.weather=fieldweather::at(weatherSeed,v.effectTime);
+        require(dampHorizon==frame("weather-full-wrap.ppm"),"weather phase remains periodic");
+        v.effectTime=252.001;v.weather=fieldweather::at(weatherSeed,v.effectTime);
+        require(changed(dampHorizon,frame("weather-transition.ppm"),3)<w*h/65,"front should not jump");
+        v.submerged=true;v.skyMode=0;v.weather={};
+        const auto wetControl=frame("weather-submerged-before.ppm");
+        v.weather=fieldweather::at(weatherSeed,v.effectTime);
+        // Weather can drive tiny visible water-normal movement, but not air
+        // fog: opaque terrain is an exact underwater control. Remove water.
+        v.coastalOptics=false;
+        v.weather={};const auto enclosed=frame("weather-enclosed-before.ppm");
+        v.weather=fieldweather::at(weatherSeed,v.effectTime);
+        require(enclosed==frame("weather-enclosed-after.ppm"),"weather never colors enclosed water");
+        require(!wetControl.empty(),"submerged GL path captured");
+        v.weather={};v.submerged=false;v.skyMode=1;v.coastalOptics=false;
+        // An actual depth caster blocks selected sun directions. The same
+        // FBO/scene with ray samples disabled is the negative control.
+        solar({0.,.24,.97},.84f,.74f,{.42f,.52f,.60f},.64f,{1.,.81,.60});
+        v.shadowWeight=.87f;v.effectTime=52.;
+        v.weather=fieldweather::at(weatherSeed,v.effectTime);
+        Geometry crownGeo;
+        crownGeo.box({4.,29.,-1.},{7.1,37.,4.},Timber);
+        crownGeo.box({8.5,30.,-1.},{10.2,39.,4.},Timber);
+        Mesh forest;forest.upload(crownGeo);
+        graphics.shadows=2;graphics.rays=0;
+        const auto noShafts=frame("weather-canopy-off.ppm",true,&forest);
+        graphics.rays=3;
+        const auto shafts=frame("weather-canopy-on.ppm",true,&forest);
+        require(changed(noShafts,shafts,4)>w*h/60,"native shadow-map air must affect visible pixels");
+        require(!renderer.postprocessingUnavailable()&&!renderer.renderScaleLimitedByDriver(),"native scene target");
+        graphics.rays=0;v.weather={};
+        std::cout<<"PASS native deterministic weather; byte-exact Low, enclosed water and full wrap; "
+                 <<changed(noShafts,shafts,4)<<" canopy shaft pixels\n";
         // Fixed ray through the right crust plate, away from the fault and
         // foliage. Isolate its lighting from clouds, moon and scene exposure.
         const Vec splitWorld=unit({.4833,.4214,-.7674});

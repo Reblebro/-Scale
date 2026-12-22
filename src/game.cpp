@@ -2876,6 +2876,10 @@ void Game::drawField(){
     const double scale=body();
     const bool underground=feet.y<23&&feet.x>63&&feet.x<83&&std::abs(feet.z-24)<6;
     View view{eye,dir,right,frame.up};
+    frameWeather=(!neutralWeatherProof && modernWorld && world.seed && world.sculptedTerrain &&
+                  !underground && renderer.graphics().detail>=3)?
+        fieldweather::at(*world.seed,playTime):fieldweather::State{};
+    view.weather=frameWeather;
     view.near=std::max(2e-7,scale*0.034);
     view.detailBody=scale;
     // The former 90-degree vertical lens miniaturized everyday props beside
@@ -2901,7 +2905,8 @@ void Game::drawField(){
         view.dayCycle=true;view.sun=solar.sun;view.shadowSun=solarcycle::shadowSun(solarClock);
         view.daylight=float(solar.day);view.twilight=float(solar.twilight);
         view.shadowWeight=float(solarcycle::smooth(.08,.32,solar.sun.y));
-        const auto palette=sceniclighting::at(solar.day,solar.twilight);
+        const auto palette=sceniclighting::clouded(sceniclighting::at(solar.day,solar.twilight),
+                                                 view.weather,solar.day);
         view.ambient=palette.ambient;
         view.sky=palette.sky;
         view.sunTint=palette.sunlight;
@@ -2948,7 +2953,7 @@ void Game::drawField(){
                 p=lanternart::trailLightSource(p,2.20,trailHand(p));
                 if(renderer.graphics().foliage>=4 &&
                    length(eye-Vec{double((tile.x+dx)*32+16),eye.y,double((tile.z+dz)*32+16)})<42.)
-                    p=pivot+lanternart::swayPoint(p-pivot,lanternart::trailSway(playTime,pivot));
+                    p=pivot+lanternart::swayPoint(p-pivot,lanternart::weatherSway(playTime,pivot,frameWeather));
                 const double d=length(p-eye);
                 if(d<27)nearby.emplace_back(d,p);
             }
@@ -3240,7 +3245,7 @@ void Game::drawField(){
         if(renderer.graphics().foliage>=4 &&
            length(eye-Vec{location.x+16,eye.y,location.z+16})<42.){
             for(const Vec pivot:mesh.lanternPivots){
-                const double sway=lanternart::trailSway(playTime,pivot);
+                const double sway=lanternart::weatherSway(playTime,pivot,frameWeather);
                 renderer.draw(trailHanging,pivot,1,0,nullptr,0,0,0,false,sway);
                 renderer.draw(trailWick,pivot,1,0,nullptr,glow,0,0,false,sway);
             }
@@ -5911,7 +5916,7 @@ void Game::draw(int width,int height) {
                 if(renderer.graphics().foliage>=4 &&
                    length(eye-Vec{origin.x+16,eye.y,origin.z+16})<42.){
                     for(const auto pivot:mesh.lanternPivots)
-                        renderer.draw(trailPane,pivot,1,0,nullptr,0,0,0,false,lanternart::trailSway(playTime,pivot));
+                        renderer.draw(trailPane,pivot,1,0,nullptr,0,0,0,false,lanternart::weatherSway(playTime,pivot,frameWeather));
                 }else renderer.draw(mesh.trailGlass,origin);
             }
             renderer.translucent(false);renderer.faceCulling(false);
@@ -7033,6 +7038,82 @@ void Game::previewGraphics(const std::filesystem::path& path){
         }
         renderer.graphics()=previous;
         std::cout<<"PASS generated-world coastal dressing: natural dry, submerged, and trail owners, no save writes\n";
+        return;
+    }
+    if(const char* weatherProof=std::getenv("SCALE_WEATHER_CAPTURE_ONLY");
+       weatherProof&&std::string_view(weatherProof)=="1"){
+        readOnly();level=family=-1;precision=0;zoom=goalZoom=0.;
+        witness.active=armed=flashlight=crouched=flying=false;swimming.reset();
+        const Vec trail=feet;
+        const double trailYaw=yaw;
+        const auto station=worldThreadSites.at(threads::Place::Shore);
+        world.stream(floorCell(station),3);
+        std::optional<Vec> coast;
+        for(double r:{4.,6.,8.,12.})for(int n=0;n<16&&!coast;++n){
+            const double angle=n*Pi/8.;
+            if(const auto ground=surveyGround(station+Vec{r*std::sin(angle),0,r*std::cos(angle)})){
+                Vec point=*ground+Vec{0,1.45,0};
+                if(overlapsField(point,1.))continue;
+                const double drop=sweepField(point,1.,1,-2.,PlayerHeight);
+                if(drop<=-2.+1e-6)continue;
+                point.y+=drop+.004;
+                if(!overlapsField(point,1.)&&!world.waterAt(point+Vec{0,EyeHeight,0}))coast=point;
+            }
+        }
+        if(!coast)throw std::runtime_error("Weather witness: no unobstructed coastal camera.");
+        const auto sea=worldThreadSites.at(threads::Place::Sounding);
+        const double coastYaw=std::atan2(sea.x-coast->x,coast->z-sea.z);
+        world.stream(floorCell(trail),3);
+        constexpr double shaftHour=7.12;
+        const auto lowSun=solarcycle::at(solarcycle::CycleSeconds*shaftHour/24.).sun;
+        const double sunYaw=std::atan2(lowSun.x,-lowSun.z);
+        struct WeatherShot{const char* label;Vec place;double heading,pitch,hour,time;};
+        const auto strongest=[&](bool overcast){
+            double best=overcast?-1.:2.,time=0.;
+            for(int i=0;i<120;++i){
+                const auto weather=fieldweather::at(seed,i*10.);
+                const double score=overcast?.72*weather.overcast+.28*weather.moisture:weather.overcast;
+                if((overcast&&score>best)||(!overcast&&score<best)){best=score;time=i*10.;}
+            }
+            return time;
+        };
+        const auto damp=strongest(true),clear=strongest(false);
+        const std::array shots{
+            WeatherShot{"coastal-mist",*coast,coastYaw,-.027,6.75,damp},
+            WeatherShot{"forest-shafts",trail,sunYaw,.10,shaftHour,std::lerp(clear,damp,.14)},
+            WeatherShot{"dawn",trail,trailYaw,.045,6.42,damp},
+            WeatherShot{"night",trail,trailYaw,.050,0.,damp},
+            WeatherShot{"front-clear",trail,trailYaw,.19,12.,clear},
+            WeatherShot{"front-overcast",trail,trailYaw,.19,12.,damp}
+        };
+        for(const auto& scene:shots){
+            feet=scene.place;yaw=scene.heading;pitch=scene.pitch;
+            world.stream(floorCell(feet),3);
+            solarClock=solarcycle::CycleSeconds*scene.hour/24.;
+            night=solarcycle::at(solarClock).night;playTime=scene.time;
+            const auto climate=fieldweather::at(seed,playTime);
+            for(const auto& [preset,label]:std::array<std::pair<int,const char*>,3>{{{0,"low"},{2,"high"},{3,"ultra"}}}){
+                renderer.graphics().preset(preset);
+                neutralWeatherProof=true;
+                for(int i=0;i<18;++i)draw(640,360);
+                for(int i=0;i<2;++i)draw(1280,720);
+                renderer.settle();capture(path.string()+"-"+scene.label+"-"+label+"-base.ppm");
+                neutralWeatherProof=false;
+                for(int i=0;i<2;++i)draw(1280,720);
+                renderer.settle();
+                const int percent=renderer.graphics().resolution;
+                if(renderer.renderScaleLimitedByDriver()||renderer.postprocessingUnavailable()||
+                   renderer.internalRenderWidth()!=1280*percent/100||
+                   renderer.internalRenderHeight()!=720*percent/100)
+                    throw std::runtime_error("Weather witness: native render target cannot satisfy graphics preset.");
+                capture(path.string()+"-"+scene.label+"-"+label+"-live.ppm");
+            }
+            std::cout<<"WEATHER "<<scene.label<<" at "<<feet.x<<","<<feet.y<<","<<feet.z
+                     <<" clock "<<playTime<<" overcast "<<climate.overcast
+                     <<" wind "<<climate.wind<<std::endl;
+        }
+        renderer.graphics()=previous;
+        std::cout<<"PASS seeded weather capture matrix: six native camera/time cases, Low/High/Ultra with matched controls\n";
         return;
     }
     if(const char* artProof=std::getenv("SCALE_ART_CAPTURE_ONLY");
