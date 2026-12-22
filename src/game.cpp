@@ -272,8 +272,10 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
     if(modernWorld && world.seed){
         worldThreadSites=threads::layout(*world.seed);
         keeperTrail=keeper_trail::layout(worldThreadSites,*world.seed);
-        if(worldThreadSites.coast)
+        if(worldThreadSites.coast){
             gardenSites=lantern_gardens::layout(worldThreadSites.at(threads::Place::Sounding),*world.seed);
+            tidePoolSites=tide_pool_marks::layout(worldThreadSites.at(threads::Place::Shore),*world.seed);
+        }
         surveyReady=true;
     }
     world.stream(floorCell(feet),2);
@@ -1536,7 +1538,7 @@ void Game::key(int key) {
     }
     if(key==B && level>=0){ascend();return;}
     if(key==E){
-        if(recoverKeelPlate() || recoverEchoRecorder() || scoutInteract() || useSignalStation() || useTideDesk() || readSmallRoad() || useRefuge() || observeGarden() || readKeeperSign())return;
+        if(recoverKeelPlate() || recoverEchoRecorder() || scoutInteract() || useSignalStation() || useTideDesk() || readSmallRoad() || useRefuge() || observeGarden() || observeTidePoolMark() || readKeeperSign())return;
         const int oldFamily=family,oldLevel=level;
         const Vec point=deviceTarget?deviceTarget->v()+Vec{.5,.5,.5}:camera();
         if(interact(true)){if(oldFamily==family && oldLevel==level)noticeWitness(point);return;}
@@ -2912,7 +2914,7 @@ void Game::drawField(){
         }
     }
     renderer.draw(grid);
-    if(surveyReady){drawSignalStations(eye);drawTideDesk(eye);drawEchoWreck(eye);drawCoastalFish(eye);drawLanternGardens(eye);drawSmallRoad(eye);drawRefuge(eye);drawKeeperTrail(eye);}
+    if(surveyReady){drawSignalStations(eye);drawTideDesk(eye);drawEchoWreck(eye);drawCoastalFish(eye);drawLanternGardens(eye);drawTidePoolMarks(eye);drawSmallRoad(eye);drawRefuge(eye);drawKeeperTrail(eye);}
     if(view.submerged&&!scoutSub.piloting)drawWaterCues(view);
     if(warning)drawWarningPost(*warning);
     if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(eye-*scoutSub.position)<100.){
@@ -3356,6 +3358,76 @@ bool Game::observeGarden(){
         message(name+" logged on the Survey Map. The colony brightens as you swim near.");
     else message(name+" / Already logged. Leave the colony intact.");
     return true;
+}
+bool Game::activeTidePoolMark(int id) const{
+    if(id<0||id>=tide_pool_marks::Count||!tidePoolSites[id])return false;
+    const Vec at=*tidePoolSites[id];
+    const Cell c=floorCell(at),tile=parent(c,32);
+    if(!world.tileReady(tile.x,tile.z))return false;
+    // The feature is decorative geometry, never a collider. If a player
+    // removes its supporting column or fills its water, hide the decoration.
+    for(int y=c.y-2;y<=c.y;++y)
+        if(world.altered({c.x,y,c.z}))return false;
+    constexpr double r=tide_pool_marks::Radius;
+    return world.waterAt(at)&&!world.overlaps(Box{at-Vec{r,.17,r},at+Vec{r,.17,r}});
+}
+std::optional<int> Game::aimedTidePoolMark() const{
+    if(!surveyReady||level>=0||flying||!swimming.active||scoutSub.piloting||precision<1)return {};
+    const Vec eye=camera(),dir=viewDirection(yaw,pitch);
+    constexpr double r=tide_pool_marks::Radius,reach=tide_pool_marks::Reach;
+    std::optional<int> closest;
+    double distance=reach;
+    for(int id=0;id<tide_pool_marks::Count;++id){
+        if(!tidePoolSites[id]||length(eye-*tidePoolSites[id])>reach+r||!activeTidePoolMark(id))continue;
+        if(!world.waterAt(eye))return {};
+        const auto at=*tidePoolSites[id];
+        const double hit=rayBox(eye,dir,at-Vec{r,.17,r},at+Vec{r,.17,r},reach);
+        if(hit<distance&&!world.ray(eye,dir,FineDepth,hit)){closest=id;distance=hit;}
+    }
+    return closest;
+}
+bool Game::observeTidePoolMark(){
+    const auto id=aimedTidePoolMark();
+    if(!id)return false;
+    focus();
+    if(deviceTarget||gateTarget)return false;
+    const auto name=std::string(tide_pool_marks::Names[*id]);
+    if(tidePoolLog.see(*id))message(name+" / Logged on the Survey Map.");
+    else message(name+" / Already logged. Leave the formation intact.");
+    return true;
+}
+void Game::drawTidePoolMarks(Vec eye){
+    // A submerged glint is visible at ordinary scale. Details and logging
+    // reward shrinking, while the exact same water and terrain remain solid.
+    for(int id=0;id<tide_pool_marks::Count;++id){
+        if(!tidePoolSites[id]||length(eye-*tidePoolSites[id])>3.5||!activeTidePoolMark(id))continue;
+        const auto at=*tidePoolSites[id];
+        if(!tidePoolMeshes[id].vertices){
+            Geometry geo;
+            constexpr std::array<Color,3> Inks{{{.39f,.87f,.9f},{.89f,.58f,.34f},{.74f,.72f,.55f}}};
+            const auto ink=Inks[id];
+            // A low mineral stalk visually anchors the feature to the bed.
+            const auto cell=floorCell(at);
+            const auto* roof=world.roof(cell);
+            if(!roof)continue;
+            const double base=roof->height(.5,.5)-at.y;
+            geo.tube({0,base,0},{0,-.09,0},.048,Copper,ink,6);
+            for(int j=0;j<7;++j){
+                const double angle=(j*2.399963)+(id*.71);
+                const Vec to{.129*std::cos(angle),.013*(j-3),.129*std::sin(angle)};
+                geo.tube({0,-.075,0},to,.012,Quartz,ink,5);
+                geo.stone(to,.023,Quartz,ink,3,6);
+            }
+            if(id==2){
+                geo.box({-.073,-.06,-.036},{.073,.066,.036},Stone,ink);
+                for(int k=0;k<3;++k)
+                    geo.tube({-.046,.038-k*.029,.038},{.039,.038-k*.029,.038},.005,Copper,{.99f,.82f,.54f},4);
+            }
+            tidePoolMeshes[id].upload(geo);
+        }
+        renderer.draw(tidePoolMeshes[id],at,1.,0.,nullptr,
+            float(.31+.11*std::sin(playTime*2.1+id*1.4)));
+    }
 }
 void Game::drawLanternGardens(Vec eye){
     if(!worldThreadSites.coast||precision>2)return;
@@ -4196,6 +4268,9 @@ std::vector<Game::AtlasLandmark> Game::surveyLandmarks() const{
     for(int id=0;id<lantern_gardens::Count;++id)
         if(gardenLog.seen(id)&&gardenSites[id])
             landmarks.push_back({*gardenSites[id],lantern_gardens::Names[id],{.45f,.94f,.81f}});
+    for(int id=0;id<tide_pool_marks::Count;++id)
+        if(tidePoolLog.seen(id)&&tidePoolSites[id])
+            landmarks.push_back({*tidePoolSites[id],tide_pool_marks::Names[id],{.84f,.72f,.48f}});
     for(const auto& gate:gates)if(gate)landmarks.push_back({*gate,"Gate",mint});
     return landmarks;
 }
@@ -4533,6 +4608,9 @@ void Game::drawHud(){
             else if(const auto garden=aimedGarden())
                 hit=interactButton()+std::string(gardenLog.seen(*garden)?"  Inspect ":"  Log ")+
                     std::string(lantern_gardens::Names[*garden]);
+            else if(const auto marker=aimedTidePoolMark())
+                hit=interactButton()+std::string(tidePoolLog.seen(*marker)?"  Inspect ":"  Log ")+
+                    std::string(tide_pool_marks::Names[*marker]);
             else if(aimsAtTideDesk())hit=interactButton()+std::string(
                 keelSurvey.stage()==keel_survey::Stage::Return?"  File keel plate":
                 worldThreads.tideLogFiled()?(keelSurvey.stage()==keel_survey::Stage::Offer?"  Take Keel Survey":"  Read crew log"):
@@ -5342,7 +5420,7 @@ bool Game::save(bool durable) try {
     out<<"rifleloaded "<<rifleLoaded<<"\n";
     wardrobe.write(out);
     progression.write(out);
-    if(modernWorld){threads::write(out,worldThreads);fieldKits.write(out);keelSurvey.write(out);personalWaypoint.write(out);gardenLog.write(out);}
+    if(modernWorld){threads::write(out,worldThreads);fieldKits.write(out);keelSurvey.write(out);personalWaypoint.write(out);gardenLog.write(out);tidePoolLog.write(out);}
     out<<"goblinreputation";
     for(int trust:goblinReputation)out<<" "<<std::clamp(trust,0,100);
     out<<"\n";
@@ -5418,7 +5496,7 @@ void Game::load(){
     swimming.reset();
     worldThreads={};
     personalWaypoint={};waypointPicking=false;surveyMapScale=survey_nav::Scale::Overview;
-    visited.clear();surveyAtlas.clear();gardenLog={};
+    visited.clear();surveyAtlas.clear();gardenLog={};tidePoolLog={};
     fieldKits={};
     keelSurvey={};
     echoShoal.reset();fishMeshRevision=0;coastalFish.clear();
@@ -5442,7 +5520,7 @@ void Game::load(){
         return;
     }
     progression={}; // historical saves have no Lifebloom economy record
-    bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false,keelSeen=false,waypointSeen=false,gardenSeen=false;
+    bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false,keelSeen=false,waypointSeen=false,gardenSeen=false,tidePoolSeen=false;
     bool complete=false,positionSeen=false,scoutSeen=false,seedSeen=false;
     bool modeSeen=false,rollSeen=false,lessonSeen=false,realmSeen=false,reputationSeen=false;
     std::bitset<ItemLimit> savedStacks;
@@ -5472,6 +5550,10 @@ void Game::load(){
             if(gardenSeen||!gardenLog.read(entry))
                 keepDamaged("Reef field log is invalid. Original save kept intact.");
             gardenSeen=true;
+        }else if(key=="tide_pool_marks"){
+            if(tidePoolSeen||!tidePoolLog.read(entry))
+                keepDamaged("Tide-pool marks are invalid. Original save kept intact.");
+            tidePoolSeen=true;
         }else if(key=="survey_waypoint"){
             if(waypointSeen||!personalWaypoint.read(entry))
                 keepDamaged("Personal waypoint is invalid. Original save kept intact.");
@@ -6666,6 +6748,40 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     require(std::any_of(flora.begin(),flora.end(),[&](const auto& p){
         return p.name==lantern_gardens::Names[garden];}),
         "observed colony appears as a named destination on the atlas");
+    // Coastal micro-marks are independent of the journal's quests or payout.
+    int tideMark=-1;
+    for(int id=0;id<tide_pool_marks::Count;++id)if(tidePoolSites[id]){
+        world.stream(floorCell(*tidePoolSites[id]),1);
+        if(activeTidePoolMark(id)){tideMark=id;break;}
+    }
+    require(tideMark>=0,"the native coast has a tide-pool observation volume");
+    const auto tideAnchor=*tidePoolSites[tideMark];
+    const auto previousFeet=feet;
+    const auto previousYaw=yaw,previousPitch=pitch,previousZoom=zoom,previousGoal=goalZoom;
+    const auto previousPrecision=precision;
+    const bool previousCrouched=crouched;
+    crouched=false;
+    feet=tideAnchor+Vec{.34,-EyeHeight*body(),0};
+    yaw=-Pi*.5;pitch=0.;
+    require(!aimedTidePoolMark()&&!tidePoolLog.seen(tideMark),"ordinary scale cannot resolve micro-marks");
+    zoom=goalZoom=2;precision=surfaceTier();
+    feet=tideAnchor+Vec{.34,-EyeHeight*body(),0};
+    require(!overlapsField(feet,body())&&aimedTidePoolMark()==tideMark,
+        "a shrunk swimmer can read the micro-mark from clear water");
+    draw(1280,720);
+    require(tidePoolMeshes[tideMark].vertices>0,"native terrain flight draws the tide-pool decoration");
+    const auto beforeTideMark=world.revision();
+    yaw+=Pi;key(E);yaw-=Pi;
+    require(!tidePoolLog.seen(tideMark),"micro-marks need an aimed interact");
+    key(E);key(E);
+    require(tidePoolLog.seen(tideMark)&&world.revision()==beforeTideMark&&progression.balance()==18,
+        "micro-mark observation does not move terrain or pay currency");
+    const auto tideAtlas=surveyLandmarks();
+    require(std::any_of(tideAtlas.begin(),tideAtlas.end(),[&](const auto& q){
+        return q.name==tide_pool_marks::Names[tideMark]&&q.at==tideAnchor;}),
+        "a logged micro-mark resolves to the correct atlas position");
+    feet=previousFeet;yaw=previousYaw;pitch=previousPitch;
+    zoom=previousZoom;goalZoom=previousGoal;precision=previousPrecision;crouched=previousCrouched;
     const auto faceStation=[&](threads::Place site){
         const auto post=site==threads::Place::Camp?
             surveyGround(threads::warningPost(worldThreadSites)):std::optional{worldThreadSites.at(site)};
@@ -6890,6 +7006,9 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         require(restored.gardenLog.seen(garden)&&restored.gardenSites[garden]==gardenSites[garden],
             "Lantern Garden observation and its seed anchor survive reload");
         std::cout<<"PASS Lantern Gardens: native reef render, submerged observation, atlas discovery and save reload\n";
+        require(restored.tidePoolLog.seen(tideMark)&&restored.tidePoolSites[tideMark]==tidePoolSites[tideMark],
+            "Tide-pool discovery and its stable atlas anchor survive reload");
+        std::cout<<"PASS Tide-pool marks: scale-gated discovery, optional atlas marker, save reload\n";
         require(!threads::observe(restored.worldThreads,restored.worldThreadSites,
             {feet,1.,true,true,false,false},restored.progression).paid&&
             restored.progression.balance()==24,"refuge reward cannot be paid again after reload");

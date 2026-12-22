@@ -23,6 +23,7 @@
 #include "keel-survey.hpp"
 #include "coastal-shoal.hpp"
 #include "lantern-gardens.hpp"
+#include "tide-pool-marks.hpp"
 #include "keeper-trail.hpp"
 #include "controls.hpp"
 #include "gamepad-bindings.hpp"
@@ -516,6 +517,13 @@ class Game {
     std::array<Mesh,lantern_gardens::Count> gardenStems,gardenLights;
     lantern_gardens::Sites gardenSites{};
     lantern_gardens::Log gardenLog;
+    tide_pool_marks::Sites tidePoolSites{};
+    tide_pool_marks::Log tidePoolLog;
+    std::array<Mesh,tide_pool_marks::Count> tidePoolMeshes;
+    bool activeTidePoolMark(int id) const;
+    std::optional<int> aimedTidePoolMark() const;
+    bool observeTidePoolMark();
+    void drawTidePoolMarks(Vec eye);
     std::optional<Vec> submergedGarden(int id) const;
     std::optional<int> aimedGarden() const;
     bool observeGarden();
