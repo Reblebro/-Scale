@@ -56,6 +56,7 @@ struct View {
     std::array<Vec,2> gateLights{};
     int gateLightCount{};
     bool submerged=false; // camera is inside actual campaign water; rendering only
+    bool coastalOptics=false; // seeded campaign sea plane, not lab/legacy maps
 
     bool sees(Box bounds,double aspect,double distance) const;
 };

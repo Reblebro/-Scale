@@ -1927,7 +1927,7 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
         if(result<0.f)result=shore_waterline::bedCorner(origin.x+x,origin.z+z,bedColumn);
         return result;
     };
-    mesh.shoreWaterFaces=0;
+    mesh.shoreWaterFaces=mesh.coastalOpticsVertices=0;
     const auto shoreCorner=[&](int x,int z){
         auto& corner=shoreCorners[z*33+x];
         if(corner>=0)return float(corner);
@@ -1946,6 +1946,21 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
                 return sample.amount==FullVolume;
             });
         return float(corner);
+    };
+    const auto wetNeighbor=[&](Cell cell){
+        return forestMesh&&shore_waterline::wetNeighbor(cell,coarse,[&](Cell p){return world.altered(p);},
+            Water,FullVolume);
+    };
+    const auto wetLip=[&](Cell root){
+        if(!forestMesh || root.y<shore_waterline::WaterCell ||
+           root.y>shore_waterline::WaterCell+1)return false;
+        root.y=shore_waterline::WaterCell;
+        return wetNeighbor(root+Sides[0])||wetNeighbor(root+Sides[1])||
+               wetNeighbor(root+Sides[4])||wetNeighbor(root+Sides[5]);
+    };
+    const auto markCoastalOptics=[&](Geometry& g,std::size_t begin){
+        mesh.coastalOpticsVertices+=unsigned(g.points.size()-begin);
+        for(std::size_t i=begin;i<g.points.size();++i)g.points[i].id+=shore_waterline::OpticsTag;
     };
     std::optional<TerrainFaces> faces;
     if(!proxyOnly)faces.emplace(Bounds{{0,0,0},{32,world.heightLimit(),32}});
@@ -1992,6 +2007,10 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
                     terrain::roofTop(contours,*profile,{double(x),0,double(z)},roofMaterial,tint);
                 else terrain::roofFragment(contours,*profile,{root,0,roofMaterial},origin.v(),tint);
                 shadePath(contours,roofStart,x,z,roofMaterial);
+                // Resolve wet-contact from actual neighboring water, not
+                // height alone. A dry cavern at sea level remains dry.
+                if(wetNeighbor(root+Sides[3])||wetLip(root))
+                    markCoastalOptics(contours,roofStart);
                 for(int side:{0,1,4,5}){
                     const Cell next=root+Sides[side];
                     if(world.altered(next)){
@@ -2000,7 +2019,10 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
                     }
                     const auto* adjacent=world.roof(next);
                     if(!adjacent && coarse(next).solid())continue;
+                    const auto wallStart=contours.points.size();
                     terrain::roofWall(contours,*profile,adjacent,root,origin.v(),side,roofMaterial,tint);
+                    if(wetNeighbor(next)||(next.y==shore_waterline::WaterCell+1&&
+                       wetNeighbor(next+Sides[2])))markCoastalOptics(contours,wallStart);
                 }
                 continue;
             }
@@ -2062,12 +2084,15 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
                     }
                     if(bevel && terrain::beveled(air,side))
                         terrain::face(near,local.v(),1.0,side,material,tint,hash,air);
-                    else faces->add(local,side,material);
+                    else faces->add(local,side,material,block.id!=Water&&
+                        (wetNeighbor(neighbor)||(side==3&&wetLip(root))||
+                         (side!=2&&side!=3&&neighbor.y==shore_waterline::WaterCell+1&&
+                          wetNeighbor(neighbor+Sides[2]))));
                 }
             }
         }
     }
-    if(faces)faces->draw(near,origin,1.0,0.91f,0.14f,1.0f,64,world.sculptedTerrain);
+    if(faces)mesh.coastalOpticsVertices+=faces->draw(near,origin,1.0,0.91f,0.14f,1.0f,64,world.sculptedTerrain);
     const auto proxyHeight=[&](int x,int z){
         if(x>=0 && x<32 && z>=0 && z<32)return elevations[z*32+x]+1;
         int top=world.heightLimit()-1;
@@ -2665,6 +2690,7 @@ void Game::drawField(){
     flashLight(lamps);
     view.effectTime=playTime;
     view.submerged=world.waterAt(eye);
+    view.coastalOptics=modernWorld && world.seed && world.sculptedTerrain;
     if(view.submerged){
         view.skyMode=0;
         const float light=.30f+.70f*(view.dayCycle?view.daylight:night?0.f:1.f);
@@ -3319,6 +3345,9 @@ void Game::drawLanternGardens(Vec eye){
                     }
                 }
             }
+            // The habitat placement is validated against actual underwater
+            // cells, so nonemissive stems can receive the same caustics as terrain.
+            for(auto& v:stem.points)v.id+=shore_waterline::OpticsTag;
             gardenStems[id].upload(stem);gardenLights[id].upload(glow);
         }
         const double range=length(eye-(*at+GardenCenter));
@@ -6437,6 +6466,9 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         require(std::any_of(chunks.begin(),chunks.end(),[](const auto& entry){
             return entry.second.depth>=0&&entry.second.shoreWaterFaces>0;
         }),"real coast emits a bank-only surface mesh");
+        require(std::any_of(chunks.begin(),chunks.end(),[](const auto& entry){
+            return entry.second.depth>=0&&entry.second.coastalOpticsVertices>0;
+        }),"real coast emits verified wet-material receiver faces");
         auto shoreProof=output;shoreProof+=".shore-waterline.ppm";capture(shoreProof);
         std::cout<<"PASS shore waterline: native bank-contact faces in the seeded ocean\n";
     }

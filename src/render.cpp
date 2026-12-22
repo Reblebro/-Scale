@@ -3,6 +3,7 @@
 #include <emmintrin.h>
 #endif
 #include "render.hpp"
+#include "shore-waterline.hpp"
 #include "terrain-normals.hpp"
 #include "horizon-performance.hpp"
 #include "platform.hpp"
@@ -250,6 +251,7 @@ uniform vec3 terrainOrigin;
 uniform vec3 fieldSun,sunTint;
 out vec2 tex;
 flat out int layer;
+flat out float coastalReceiver;
 out float distanceToEye;
 void main() {
     mat3 rot=mat3(rotation.x,0,-rotation.y, 0,1,0, rotation.y,0,rotation.x);
@@ -261,7 +263,7 @@ void main() {
     float d=dot(surface,forward);
     gl_Position=vec4(dot(surface,right)*fov/aspect,dot(surface,up)*fov,
         (zFar+zNear)/(zFar-zNear)*d-(2*zFar*zNear)/(zFar-zNear),d);
-    n=rot*incline*normal; tint=shade; skinTint=shade; tex=uv; layer=int(material);
+    n=rot*incline*normal; tint=shade; skinTint=shade; tex=uv; layer=int(material); coastalReceiver=fract(material);
     float sun=max(dot(n,fieldSun),0.0);
     vec3 bounce=mix(vec3(0.68,0.59,0.51),vec3(0.80,0.88,0.98),0.5+0.5*n.y);
     sunlight=ambient*(bounce+vec3(0.41,0.36,0.29)*sunTint*sun);
@@ -281,6 +283,7 @@ uniform int surfaceQuality;
 
 in vec2 tex;
 flat in int layer;
+flat in float coastalReceiver;
 in float distanceToEye;
 uniform sampler2DArray materials;
 uniform sampler2D northSkin;
@@ -296,6 +299,8 @@ uniform vec3 waterEyePhase;
 uniform vec4 rippleEyePhase;
 uniform float rippleFrequency,rippleBlend,rippleAmount;
 uniform bool submerged;
+uniform vec2 causticEyePhase;
+uniform vec2 coastOptics; // enabled, sea plane relative to the eye
 uniform vec3 beamDirection;
 uniform float beamReach;
 #ifdef CLIPPED
@@ -810,6 +815,12 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         float sharpness=1.0-clamp(max(fwidth(tex.x),fwidth(tex.y))*1.2,0.0,1.0);
         albedo*=1.0-cellGrid*sharpness*(1-smoothstep(0.005,0.055,distanceToEdge));
     }
+    float depth=coastOptics.y-surface.y;
+    bool coast=coastOptics.x>.5 && coastalReceiver>.25;
+    if(coast && depth>=-.35 && depth<=.25){
+        float damp=(1.-smoothstep(.02,.35,-depth))*(1.-smoothstep(0.,.25,depth));
+        albedo*=mix(vec3(1.),vec3(.65,.73,.77),damp*.75);
+    }
     vec3 light=sunlight;
     if(layer==40 || layer==43){
         vec3 normal=normalize(faceNormal);
@@ -831,6 +842,22 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         // Retain cool sky bounce in shadow; warm direct light only through
         // openings. Local lamps and the torch are added afterwards.
         light*=mix(vec3(1.0),mix(vec3(.25,.32,.38),vec3(1.04,1.00,.93),direct),shadowWeight);
+    }
+    if(coast && submerged && depth>0. && depth<8. && fieldSun.y>.06){
+        // Camera-relative projection of the same world-anchored surface
+        // waves. Derivatives attenuate bands beyond the pixel footprint.
+        vec2 tilt=fieldSun.xz*(.55/max(.25,fieldSun.y));
+        vec2 p=surface.xz+depth*tilt;
+        vec2 dx=surfaceDx.xz-surfaceDx.y*tilt,dy=surfaceDy.xz-surfaceDy.y*tilt;
+        const vec2 a=vec2(4.1,2.7),b=vec2(-3.6,4.9);
+        vec2 extent=max(abs(vec2(dot(dx,a),dot(dx,b))),abs(vec2(dot(dy,a),dot(dy,b))));
+        vec2 fade=1.-smoothstep(vec2(.45),vec2(2.25),extent);
+        vec2 wave=cos(vec2(dot(p,a),dot(p,b))+causticEyePhase);
+        float crest=clamp(.5+.25*dot(fade,wave),0.,1.);
+        float focus=crest*crest;focus*=focus;
+        float gain=(1.-smoothstep(0.,8.,depth))*smoothstep(.06,.40,fieldSun.y);
+        gain*=max(0.,dot(geometricNormal,fieldSun))*ambient*directLight;
+        light+=vec3(.49,.72,.64)*focus*gain*.82;
     }
     for(int i=0;i<lightCount;i++) {
         vec3 delta=lamps[i].xyz-surface;
@@ -2258,6 +2285,9 @@ void Renderer::configureField(unsigned shader){
         return std::remainder(view.camera.x*x+view.camera.z*z-waveTime*cycles,tau);
     };
     uvec(shader,"waterEyePhase",{wavePhase(.67,.39,151),wavePhase(-1.37,1.75,397),wavePhase(5.7,2.8,953)});
+    glUniform2f(uni(shader,"coastOptics"),view.coastalOptics?1.f:0.f,shore_waterline::SeaY-view.camera.y);
+    if(view.coastalOptics&&view.submerged)
+        glUniform2f(uni(shader,"causticEyePhase"),wavePhase(4.1,2.7,397),wavePhase(-3.6,4.9,-953));
     // Each octave keeps the same world-space phase when it becomes the next
     // octave's lower band. Reduce each coordinate before multiplying to avoid
     // large world coordinates losing the phase in single precision.

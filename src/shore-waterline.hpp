@@ -3,6 +3,18 @@
 
 namespace shore_waterline {
 inline constexpr int WaterCell=23; // seeded sea plane y=24
+inline constexpr double SeaY=WaterCell+1.;
+inline constexpr float OpticsTag=.5f; // fractional material; integer layer stays unchanged
+inline constexpr unsigned OpticsBit=128; // private TerrainFaces mask, never a material ID
+
+// Only tag an exposed solid face whose adjacent root is a complete water
+// cell. Presence/depth is additionally constrained by the fragment's height.
+template<class Sample,class Edited> bool wetNeighbor(Cell c,const Sample& sample,const Edited& edited,
+                                                     int water,long long full){
+    if(c.y<WaterCell-7 || c.y>WaterCell || edited(c))return false;
+    const auto v=sample(c);
+    return v.id==water && v.amount==full;
+}
 inline constexpr float WaterTag=-128.f; // reserved v range [WaterTag,WaterTag+1] on top faces only
 // Shared vertex signal: bed proximity, not a transparency or collision claim.
 // A conservative column query supplies 0 for unknown/edited geometry.

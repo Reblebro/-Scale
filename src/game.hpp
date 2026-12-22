@@ -64,7 +64,7 @@ struct Chunks {
     std::chrono::steady_clock::time_point lastTerrainUpload{};
     bool treeReady=false,treeDetail=false;
     int depth=-1;
-    unsigned shoreWaterFaces{};
+    unsigned shoreWaterFaces{},coastalOpticsVertices{};
 };
 struct DetailMesh {
     Bounds area;

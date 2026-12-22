@@ -2,8 +2,10 @@
 #include "render.hpp"
 #include "platform.hpp"
 #include "shore-waterline.hpp"
+#include "mesh-faces.hpp"
 #include "world.hpp"
 #include <fstream>
+#include <numeric>
 #include <iostream>
 #include <stdexcept>
 
@@ -18,6 +20,19 @@ int main(int argc,char** argv){
                 "bank contact must be local and shared across a tile seam");
     require(shore_waterline::bedCorner(0,4,[](Cell c){return c.x==-1&&c.z==3?1.f:0.f;})==.25f,
             "bed signal uses the same four absolute columns at chunk boundaries");
+    const auto sample=[](Cell p){return p.z==1?Sample{Water,FullVolume}:p.z==2?
+        Sample{Water,FullVolume/2}:Sample{Stone,FullVolume};};
+    const auto edited=[](Cell p){return p.x==4;};
+    require(shore_waterline::wetNeighbor(Cell{0,23,1},sample,edited,Water,FullVolume)
+            &&!shore_waterline::wetNeighbor(Cell{0,23,2},sample,edited,Water,FullVolume)
+            &&!shore_waterline::wetNeighbor(Cell{4,23,1},sample,edited,Water,FullVolume)
+            &&!shore_waterline::wetNeighbor(Cell{0,24,1},sample,edited,Water,FullVolume),
+            "only verified full water contact enables coastal optics");
+    TerrainFaces merged({{0,0,0},{3,3,3}});
+    merged.add({0,0,0},3,Sand,true);merged.add({1,0,0},3,Sand,false);
+    Geometry taggedFaces;merged.draw(taggedFaces,{});
+    require(taggedFaces.points.size()>=12,"adjacent dry and wet faces must not merge their masks");
+    for(const auto& v:taggedFaces.points)require(int(v.id)==Sand,"metadata retains original texture layer");
     require(SDL_Init(platform::InitVideo)==0,SDL_GetError());
     SDL_GL_SetAttribute(17,3);SDL_GL_SetAttribute(18,3);SDL_GL_SetAttribute(21,1);SDL_GL_SetAttribute(6,24);
     constexpr int w=640,h=360;
@@ -115,6 +130,113 @@ int main(int argc,char** argv){
             std::cout<<"PASS scale-aware capillary ripples, body="<<size<<", pixels="<<ripplePixels
                      <<", octave discontinuities="<<discontinuity<<'\n';
         }
+        const auto difference=[](const auto& a,const auto& b){
+            unsigned n=0;
+            for(std::size_t i=0;i<a.size();i+=3)
+                n+=std::abs(int(a[i])-int(b[i]))>2||std::abs(int(a[i+1])-int(b[i+1]))>2||
+                   std::abs(int(a[i+2])-int(b[i+2]))>2;
+            return n;
+        };
+        Geometry floor,ground,bankWall,bankContact,deep;
+        floor.quad({-5,22,-3},{-5,22,6},{5,22,6},{5,22,-3},Sand,{1,1,1});
+        ground=floor;
+        for(auto& v:ground.points)v.id+=shore_waterline::OpticsTag;
+        deep=ground;for(auto& v:deep.points)v.y-=8;
+        bankWall.quad({-5,23.6,3},{5,23.6,3},{5,25.2,3},{-5,25.2,3},Sand,{1,1,1});
+        bankContact=bankWall;for(auto& v:bankContact.points)v.id+=shore_waterline::OpticsTag;
+        Mesh bare,coastal,floorDeep,dryBank,wetBank;
+        bare.uploadTerrain(floor);coastal.uploadTerrain(ground);floorDeep.uploadTerrain(deep);
+        dryBank.uploadTerrain(bankWall);wetBank.uploadTerrain(bankContact);
+        r.faceCulling(false);view.detailBody=1.;view.near=.02;view.camera={0,23,-2.5};
+        view.forward=unit({0,-.37,1});view.right=unit(cross(view.forward,{0,1,0}));
+        view.up=cross(view.right,view.forward);view.submerged=true;
+        view.forestLighting=true;view.sun=unit({.26,.91,.1});view.effectTime=.5;
+        view.sky={.018f,.11f,.18f};
+        view.coastalOptics=false;
+        const auto beforeCaustics=draw("subsurface-before.ppm",coastal);
+        view.coastalOptics=true;
+        require(beforeCaustics==draw("dry-underwater-control.ppm",bare),
+                "untagged dry geometry remains exact");
+        const auto afterCaustics=draw("subsurface-caustics.ppm",coastal);
+        const auto causticPixels=difference(beforeCaustics,afterCaustics);
+        require(causticPixels>300,"caustics must light the actual seabed, not the water surface");
+        view.effectTime+=.71;
+        require(difference(afterCaustics,draw("subsurface-caustics-later.ppm",coastal))>250,
+                "underwater terrain pattern must animate");
+        view.near=.000002;view.effectTime=.5;
+        Cut through{{-5,21,-3},{0,23,6},.001};
+        view.coastalOptics=false;
+        const auto cutBefore=draw("log-cut-sub-before.ppm",coastal,&through);
+        view.coastalOptics=true;
+        require(difference(cutBefore,draw("log-cut-sub-after.ppm",coastal,&through))>150,
+                "true clipped and logarithmic GL world program retains caustics");
+        view.near=.025;view.camera.y=15;view.coastalOptics=false;
+        const auto deepBefore=draw("deep-before.ppm",floorDeep);
+        view.coastalOptics=true;
+        require(deepBefore==draw("deep-after.ppm",floorDeep),"caustics stop at verified depth bound");
+        view.submerged=false;view.camera={0,24.57,-1};
+        view.forward={0,0,1};view.right={1,0,0};view.up={0,1,0};
+        const auto dry=draw("bank-before.ppm",dryBank);
+        const auto wet=draw("bank-wetness.ppm",wetBank);
+        const auto wetPixels=difference(dry,wet);
+        require(wetPixels>300 && wetPixels<w*h/3,"wetness must stay in a narrow bank band");
+        view.camera.y=24.15+1./128.;view.detailBody=1./256.;view.near=.000001;
+        view.camera.z=2.951;view.forward={0,0,1};
+        require(difference(draw("micro-bank-before.ppm",dryBank),draw("micro-bank-after.ppm",wetBank))>50,
+                "damp bank remains spatially stable on a shrunk camera");
+        if(argc>2&&std::string_view(argv[2])=="--profile"){
+            // The same static seabed, camera, and time sequence with only its
+            // receiver effects switched. GL timer queries do not measure CPU
+            // terrain streaming or constitute a full campaign FPS claim.
+            using QueryInit=void(*)(int,unsigned*);
+            using QueryBegin=void(*)(unsigned,unsigned);
+            using QueryEnd=void(*)(unsigned);
+            using QueryRead=void(*)(unsigned,unsigned,std::uint64_t*);
+            const auto gen=reinterpret_cast<QueryInit>(SDL_GL_GetProcAddress("glGenQueries"));
+            const auto del=reinterpret_cast<void(*)(int,const unsigned*)>(SDL_GL_GetProcAddress("glDeleteQueries"));
+            const auto begin=reinterpret_cast<QueryBegin>(SDL_GL_GetProcAddress("glBeginQuery"));
+            const auto end=reinterpret_cast<QueryEnd>(SDL_GL_GetProcAddress("glEndQuery"));
+            const auto read=reinterpret_cast<QueryRead>(SDL_GL_GetProcAddress("glGetQueryObjectui64v"));
+            require(gen&&del&&begin&&end&&read,"3.3 timer queries are required for --profile");
+            view.camera={0,23,-2.5};view.forward=unit({0,-.37,1});
+            view.right=unit(cross(view.forward,{0,1,0}));view.up=cross(view.right,view.forward);
+            view.near=.02;view.detailBody=1.;view.submerged=true;
+            constexpr unsigned GL_TIME_ELAPSED=0x88bf,GL_QUERY_RESULT=0x8866;
+            std::array<unsigned,64> queries{};
+            gen(int(queries.size()),queries.data());
+            const auto batch=[&](bool optics,bool measure){
+                view.coastalOptics=optics;
+                for(std::size_t n=0;n<queries.size();++n){
+                    view.effectTime=n/120.;
+                    if(measure)begin(GL_TIME_ELAPSED,queries[n]);
+                    r.start(view,w,h);r.draw(coastal,{},1);r.finishHud();
+                    if(measure)end(GL_TIME_ELAPSED);
+                }
+                r.settle();
+                std::vector<double> timing;
+                if(measure)for(const auto q:queries){
+                    std::uint64_t elapsed=0;
+                    read(q,GL_QUERY_RESULT,&elapsed);timing.push_back(elapsed/1e6);
+                }
+                return timing;
+            };
+            batch(false,false);batch(true,false);
+            std::array<std::vector<double>,2> samples;
+            for(int repeat=0;repeat<2;++repeat)for(int j=0;j<2;++j){
+                const auto mode=(repeat+j)%2;
+                auto t=batch(mode!=0,true);samples[mode].insert(samples[mode].end(),t.begin(),t.end());
+            }
+            del(int(queries.size()),queries.data());
+            for(int mode=0;mode<2;++mode){
+                auto& t=samples[mode];
+                std::sort(t.begin(),t.end());
+                std::cout<<"PHASE2_GPU "<<(mode?"caustics":"reference")<<" resolution="<<w<<"x"<<h
+                        <<" n="<<t.size()<<" mean_ms="<<std::accumulate(t.begin(),t.end(),0.)/t.size()
+                        <<" p95_ms="<<t[std::size_t(.95*t.size())]<<'\n';
+            }
+        }
+        std::cout<<"PASS terrain caustics ("<<causticPixels<<" pixels) and damp bank ("<<wetPixels
+                 <<" pixels), dry/deep controls exact\n";
         std::cout<<"PASS shallow-water tint and lamp glint: "<<reflected<<" affected pixels\n";
         std::cout<<"PASS shoreline render: "<<changed<<" bright shore pixels, exact seam and underwater parity\n";
     }
