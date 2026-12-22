@@ -284,6 +284,7 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
         surveyReady=true;
     }
     world.stream(floorCell(feet),2);
+    refreshFractal();
     recoverPosition();
     makeRig();
     makeExpeditionModels();
@@ -508,6 +509,7 @@ void Game::movement(double dt,const Motion& controls) {
     checkRestoredScout();
     const auto flow=[&](Vec p){return modernWorld&&world.seed?campaign_water::current(p,*world.seed):Vec{};};
     if(scoutSub.piloting){
+        clearFractal();
         campaign_sub::advance(scoutSub,dt,controls.ahead,controls.across,
             controls.rise-(controls.crouch?1.:0.),yaw,
             [&](Vec p){return world.waterAt(p);},[&](Box b){return scoutClear(b);},flow,fieldKits.boost(fieldkit::Kit::Scout));
@@ -531,6 +533,7 @@ void Game::movement(double dt,const Motion& controls) {
         length(smoothInput)*.84,std::abs(zoom-beforeRustleZoom)}),0.,1.);
     if(nextZoom<zoom-1e-5 && statusTime<=0)message("Move clear of the material to grow");
     precision=surfaceTier();
+    refreshFractal();
     const double scale=body();
     const Vec beforeStep=feet;
     Vec wish=planar*controls.ahead+right*controls.across;
@@ -600,6 +603,7 @@ void Game::recoverPosition(){
 
 void Game::focus() {
     gateTarget.reset();
+    fractalRelicTarget=false;
     if(level>=0){
         deviceTarget.reset();
         const int detailLevel=realmTier();
@@ -612,6 +616,12 @@ void Game::focus() {
     double reach=5.0*std::pow(body(),0.65);
     if(precision)reach=std::min(reach,(precision>=3?2.0:3.0)/subdivisions(precision-1));
     target=world.ray(eye,dir,precision,reach);
+    if(fractalActive && fractalSite){
+        const bool found=fractalJournal.contains(fractalSite->anchor);
+        if(const auto hit=fractal::ray(*fractalSite,eye,dir,reach,found,&fractalDeferred);hit&&(!target||hit->first<target->distance)){
+            target.reset();fractalRelicTarget=hit->second;
+        }
+    }
     deviceTarget.reset();
     if(precision>0)return;
     double best=target?target->distance:reach;
@@ -1563,6 +1573,7 @@ void Game::key(int key) {
     }
     if(key==B && level>=0){ascend();return;}
     if(key==E){
+        if(useFractal())return;
         if(recoverKeelPlate() || recoverEchoRecorder() || scoutInteract() || useSignalStation() || useTideDesk() || readSmallRoad() || useRefuge() || observeGarden() || observeTidePoolMark() || readKeeperSign())return;
         const int oldFamily=family,oldLevel=level;
         const Vec point=deviceTarget?deviceTarget->v()+Vec{.5,.5,.5}:camera();
@@ -3035,6 +3046,11 @@ void Game::drawField(){
         for(const auto* ranked:{&roots,&posts})for(const auto& [d2,contact]:*ranked)
             if(contact.radius>0.f)view.groundContacts[view.groundContactCount++]=contact;
     }
+    if(fractalActive&&zoom>=fractal::RevealTier&&fractalSite&&
+       !fractalDeferred.test(fractalSite->count-1)&&!fractalJournal.contains(fractalSite->anchor)){
+        view.fractalLight=fractalSite->anchor.base+fractalSite->relic;
+        view.fractalLightRadius=.18f;
+    }
     renderer.start(view,fieldWidth,fieldHeight,lamps);
     endPhase(FramePhase::Setup);
     std::array<Cut,FineDepth> cuts{};
@@ -3265,6 +3281,7 @@ void Game::drawField(){
     }
     drawMatterDetails(detail,visibleDepth,cuts);
     renderer.faceCulling(false);
+    drawFractal();
     endPhase(FramePhase::Terrain);
     if(built){
         if(legacyRig && length(eye-Rig)<105){
@@ -3515,6 +3532,7 @@ void Game::returnToCamp(){
     feet=*landing;
     yaw=Pi;pitch=-.16;
     zoom=goalZoom=0;precision=0;
+    clearFractal();
     flying=crouched=aiming=portalZoom=false;
     sightBlend=0;
     vertical.reset();smoothInput={};wheelCarry=0;
@@ -5011,6 +5029,7 @@ void Game::drawHud(){
                 "  /  "+std::to_string(cells)+" CELLS  "+std::to_string(bearing)+" DEG";
         }else territoryLabel="MICRO SURFACE  /  EXPLORING";
     }
+    if(fractalActive&&fractalSite)territoryLabel=fractal::name(fractalSite->anchor.kind);
     if(level<0 && !flying && swimming.active)
         territoryLabel=world.waterAt(camera())?"DIVING":"SWIMMING";
     if(scoutSub.piloting)territoryLabel="SCOUT SUB  /  HELM";
@@ -5128,7 +5147,8 @@ void Game::drawHud(){
             const auto interactButton=[&](){
                 return gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):keyName(platform::E);
             };
-            if(aimsAtSmallRoad())hit=interactButton()+"  Copy brass rubbing";
+            if(fractalRelicTarget)hit=interactButton()+"  Discover miniature relic";
+            else if(aimsAtSmallRoad())hit=interactButton()+"  Copy brass rubbing";
             else if(aimsAtKeelPlate())hit=interactButton()+"  Lift bronze keel plate";
             else if(aimsAtEchoRecorder())hit=interactButton()+"  Recover tide recorder";
             else if(const auto garden=aimedGarden())
@@ -5995,6 +6015,7 @@ bool Game::save(bool durable) try {
     out<<"rifleloaded "<<rifleLoaded<<"\n";
     wardrobe.write(out);
     progression.write(out);
+    if(modernWorld)fractalJournal.write(out);
     if(modernWorld){threads::write(out,worldThreads);fieldKits.write(out);keelSurvey.write(out);personalWaypoint.write(out);gardenLog.write(out);tidePoolLog.write(out);dispatchLog.write(out);}
     out<<"goblinreputation";
     for(int trust:goblinReputation)out<<" "<<std::clamp(trust,0,100);
@@ -6067,6 +6088,7 @@ bool Game::save(bool durable) try {
 }
 void Game::load(){
     scoutSub.reset();
+    clearFractal();fractalJournal={};
     scoutReturnTracked=false;
     swimming.reset();
     worldThreads={};
@@ -6096,7 +6118,7 @@ void Game::load(){
     }
     progression={}; // historical saves have no Lifebloom economy record
     bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false,keelSeen=false,waypointSeen=false,gardenSeen=false,tidePoolSeen=false,dispatchSeen=false;
-    bool complete=false,positionSeen=false,scoutSeen=false,seedSeen=false;
+    bool complete=false,positionSeen=false,scoutSeen=false,seedSeen=false,fractalSeen=false;
     bool modeSeen=false,rollSeen=false,lessonSeen=false,realmSeen=false,reputationSeen=false;
     std::bitset<ItemLimit> savedStacks;
     std::bitset<micro::Count> savedRopes;
@@ -6116,6 +6138,9 @@ void Game::load(){
                 keepDamaged("Progression record is invalid or newer. Original save kept intact.");
             }
             progressionSeen=true;
+        }else if(key=="fractal1"){
+            if(fractalSeen||!fractalJournal.read(entry))keepDamaged("Miniature discoveries are invalid. Original save kept intact.");
+            fractalSeen=true;
         }else if(key=="world_threads"){
             if(threadsSeen || !threads::read(entry,worldThreads)){
                 keepDamaged("Quest record is invalid or newer. Original save kept intact.");
@@ -10691,6 +10716,7 @@ bool Game::descend(bool shortcut){
     else rope[level]={innerFeet,yaw,pitch,innerZoom};
     // A successful portal crossing ends the previous realm's audio session.
     resetWorldAudio();footstepGait.reset();ambientGain=0;
+    clearFractal();
     family=gate;level=child;
     innerFeet=micro::Arrival;
     innerZoom=innerGoal=0;
@@ -11392,4 +11418,367 @@ void Game::verifyHorror(const std::filesystem::path& path){
     }
     if(visual)std::cout<<"Natural trail feeding and flash render captured.\n";
     else std::cout<<"Natural trail visual setup did not find a valid pose; logic tests already passed.\n";
+}
+
+// Fractal sites are spatial overlays, not realms: feet, camera, macro matter,
+// world time and the existing streaming owner never change coordinate systems.
+void Game::clearFractal(){
+    fractalActive=fractalRelicTarget=false;fractalDeferred.reset();
+    fractalSite.reset();fractalScan.reset();fractalRevision=0;
+    if(fractalStone.vertices)fractalStone.clear();
+    if(fractalRelic.vertices)fractalRelic.clear();
+}
+bool Game::fractalOverlaps(Box box,double size) const{
+    return fractalActive&&fractalSite&&fractal::collisionTier(size)&&
+        fractal::overlaps(*fractalSite,box,fractalJournal.contains(fractalSite->anchor),&fractalDeferred);
+}
+double Game::fractalSweep(Box box,double size,int axis,double distance) const{
+    if(!fractalActive||!fractalSite||!fractal::collisionTier(size))return distance;
+    return fractal::sweep(*fractalSite,box,axis,distance,size,fractalJournal.contains(fractalSite->anchor),&fractalDeferred);
+}
+std::vector<fractal::Anchor> Game::nearbyFractalAnchors(Vec at) const{
+    std::vector<fractal::Anchor> result;
+    if(!world.seed||!world.sculptedTerrain)return result;
+    const auto tile=parent(floorCell(at),32);
+    // Only inspect tiles adjacent to a seam when the bounded query reaches it.
+    for(int dz=-1;dz<=1;++dz)for(int dx=-1;dx<=1;++dx){
+        const Cell k{tile.x+dx,0,tile.z+dz};
+        if(!world.tileReady(k.x,k.z))continue;
+        if(at.x<k.x*32.-2.||at.x>(k.x+1)*32.+2.||
+           at.z<k.z*32.-2.||at.z>(k.z+1)*32.+2.)continue;
+        for(const auto& p:shorestory::places(world,k.x,k.z,*world.seed)){
+            if(p.kind!=shorestory::Kind::Boulder&&p.kind!=shorestory::Kind::Waystone)continue;
+            if(std::hypot(p.base.x-at.x,p.base.z-at.z)>2.)continue;
+            result.push_back({p.kind==shorestory::Kind::Boulder?fractal::Kind::Coast:fractal::Kind::Waystone,p.base,p.key});
+        }
+    }
+    const Cell c=floorCell(at);
+    for(int dz=-2;dz<=2;++dz)for(int dx=-2;dx<=2;++dx){
+        const Cell col{c.x+dx,0,c.z+dz};
+        // Fixed 3 m owner lattice: neighboring roots cannot offer overlapping
+        // miniature layouts and never duplicate the same discovery.
+        if(col.x-divFloor(col.x,3)*3!=1||col.z-divFloor(col.z,3)*3!=1)continue;
+        const auto* roof=world.roof(col);if(!roof)continue;
+        const int y=int(roof->height(.5,.5));
+        for(int rise=0;rise<=2;++rise){
+            const Cell root{col.x,y+rise,col.z};
+            if(world.uneditedTreeMaterial(root)!=Timber)continue;
+            const auto key=fractal::rootKey(root,unsigned(*world.seed)^unsigned(*world.seed>>32));
+            // One seeded hollow per owner, not a world of overlapping courts.
+            {
+                const int turn=int(key&3);
+                const Vec side=shorestory::polar(turn*Pi*.5);
+                Vec point=Vec{col.x+.5,double(y),col.z+.5}+side*.87;
+                point.y=shorestory::roofAt(world,point);
+                if(std::isfinite(point.y)&&std::hypot(point.x-at.x,point.z-at.z)<=2.)
+                    result.push_back({fractal::Kind::Root,point,mix(key^unsigned(turn))});
+            }
+            break;
+        }
+    }
+    std::sort(result.begin(),result.end(),[&](const auto& a,const auto& b){
+        const double da=length(a.base-at),db=length(b.base-at);
+        if(da!=db)return da<db;
+        return fractal::identity(a)<fractal::identity(b);
+    });
+    return result;
+}
+std::optional<fractal::Site> Game::admitFractal(fractal::Anchor anchor) const{
+    // Follow the real roof at nine points and never excavate/replace a macro
+    // block. Reject steep, submerged or player-authored ground.
+    double low=1e9,high=-1e9;
+    for(double z:{-.23,0.,.295})for(double x:{-.23,0.,.23}){
+        Vec p=anchor.base+Vec{x,0,z};
+        const double y=shorestory::roofAt(world,p);
+        if(!std::isfinite(y)||world.waterAt({p.x,y+.008,p.z}))return {};
+        const auto c=floorCell(Vec{p.x,y-.006,p.z});
+        if(world.altered(c)||world.editedChildren(c))return {};
+        const auto contact=world.ray({p.x,y+.18,p.z},{0,-1,0},0,.24);
+        if(!contact||contact->id==Timber||std::abs(.18-contact->distance)>.025)return {};
+        low=std::min(low,y);high=std::max(high,y);
+    }
+    if(high-low>.26)return {};
+    const auto site=fractal::conform(anchor,[&](double x,double z){
+        return shorestory::roofAt(world,{x,0,z});
+    });
+    if(!site)return {};
+    // Reject all above-roof obstructions except the floor foundation, which
+    // intentionally beds into the existing terrain. No macro matter is edited.
+    for(std::size_t i=0;i<site->count;++i){
+        const auto& part=site->parts[i];
+        auto box=fractal::global(*site,part);
+        if(i<fractal::TerraceCount)box.lo.y=box.hi.y-.00015; // top of each terrace
+        if(world.overlaps(box))return {};
+        const auto foundation=fractal::global(*site,part);
+        for(int z=int(std::floor(box.lo.z));z<=int(std::floor(box.hi.z));++z)
+            for(int x=int(std::floor(box.lo.x));x<=int(std::floor(box.hi.x));++x)
+                for(int y=int(std::floor(foundation.lo.y-.01));y<=int(std::floor(box.hi.y));++y){
+                    const Cell occupied{x,y,z};
+                    if(devices.contains(occupied)||world.altered(occupied)||world.editedChildren(occupied))return {};
+                }
+    }
+    return site;
+}
+void Game::refreshFractal(){
+    if(!modernWorld||!world.seed||!world.sculptedTerrain||level>=0||
+       scoutSub.piloting||zoom<fractal::WarmTier){
+        if(fractalSite||fractalScan)clearFractal();
+        return;
+    }
+    const auto c=floorCell(feet*2.);
+    const auto t=parent(floorCell(fractalSite?fractalSite->anchor.base:feet),32);
+    // Local terrain/structure revisions only, not global simulation churn.
+    const auto stamp=[&](Cell owner){
+        std::uint64_t rev=0;
+        for(int dz=-1;dz<=1;++dz)for(int dx=-1;dx<=1;++dx){
+            Cell k{owner.x+dx,0,owner.z+dz};
+            rev+=world.meshVersion(k)*17+world.exactMeshVersion(k)*31+
+                (world.tileReady(k.x,k.z)?std::uint64_t(CellHash{}(k)):0);
+        }
+        return rev;
+    };
+    auto rev=stamp(t);
+    if(fractalSite&&(!fractalSite->near(feet,fractal::LeaveRadius)||rev!=fractalRevision)){
+        clearFractal();rev=stamp(parent(floorCell(feet),32));
+    }
+    if(!fractalSite&&(!fractalScan||*fractalScan!=c||rev!=fractalRevision)){
+        fractalScan=c;fractalRevision=rev;
+        for(const auto& a:nearbyFractalAnchors(feet)){
+            if(length(a.base-feet)>fractal::LeaveRadius-.07)continue;
+            if(auto site=admitFractal(a)){
+                fractalSite=std::move(site);
+                fractalRevision=stamp(parent(floorCell(fractalSite->anchor.base),32));
+                break;
+            }
+        }
+    }
+    if(!fractalSite)return;
+    const auto rebuild=[&]{fractalStone.clear();fractalRelic.clear();};
+    if(zoom<fractal::RevealTier){
+        fractalActive=false;fractalRelicTarget=false;
+        if(fractalDeferred.any()){fractalDeferred.reset();rebuild();}
+        return;
+    }
+    // The world reveals even when the player is standing inside a proposed
+    // slab or prop. Hold only intersecting parts out of both draw and collision;
+    // admit them as soon as the player clears. Never nudge the player.
+    if(!fractalActive&&fractalSite->near(feet,fractal::EnterRadius)){
+        fractalActive=true;
+        fractalDeferred=fractal::occupiedParts(*fractalSite,World::playerBox(feet,body(),hullHeight()),
+            fractalJournal.contains(fractalSite->anchor));
+        if(fractalDeferred.any())rebuild();
+        message(std::string(fractal::name(fractalSite->anchor.kind))+"  |  A world within the world");
+    }else if(fractalActive&&fractalDeferred.any()){
+        const auto keep=fractalDeferred & fractal::occupiedParts(*fractalSite,World::playerBox(feet,body(),hullHeight()),
+            fractalJournal.contains(fractalSite->anchor));
+        if(keep!=fractalDeferred){fractalDeferred=keep;rebuild();}
+    }
+}
+void Game::drawFractal(){
+    if(!fractalSite||zoom<fractal::WarmTier)return;
+    if(!fractalStone.vertices){
+        Geometry structure,relic;
+        for(std::size_t i=0;i<fractalSite->count;++i){
+            if(fractalDeferred.test(i))continue;
+            const auto& p=fractalSite->parts[i];
+            Color shade=p.material==Quartz?Color{.58f,.93f,.93f}:
+                p.material==Timber?Color{.58f,.42f,.28f}:
+                p.material==Leaves?Color{.36f,.65f,.27f}:
+                p.material==Copper?Color{.83f,.56f,.30f}:
+                p.material==Enamel?Color{.47f,.65f,.73f}:Color{.76f,.79f,.75f};
+            (p.relic?relic:structure).box(p.box.lo,p.box.hi,p.material,shade);
+        }
+        fractalStone.upload(structure);fractalRelic.upload(relic);
+    }
+    if(!fractalActive)return;
+    renderer.draw(fractalStone,fractalSite->anchor.base);
+    if(!fractalJournal.contains(fractalSite->anchor))
+        renderer.draw(fractalRelic,fractalSite->anchor.base,1.,0.,nullptr,1.1f);
+}
+bool Game::useFractal(){
+    if(!fractalActive||!fractalSite)return false;
+    focus();
+    if(!fractalRelicTarget||!fractalJournal.discover(fractalSite->anchor))return false;
+    message(std::string("Discovered: ")+fractal::name(fractalSite->anchor.kind));
+    fractalRelicTarget=false;
+    return true;
+}
+
+void Game::verifyFractal(const std::filesystem::path& data,const std::filesystem::path& output){
+    readOnly();level=family=-1;zoom=goalZoom=0;precision=0;
+    witness.active=armed=flashlight=crouched=flying=false;swimming.reset();
+    const auto require=[](bool pass,const char* why){
+        if(!pass)throw std::runtime_error(std::string("Fractal: ")+why);
+    };
+    require(world.seed.has_value()&&world.sculptedTerrain,"seeded campaign required");
+    std::array<std::optional<fractal::Site>,3> sites;
+    const auto select=[&](fractal::Anchor a){
+        auto& slot=sites[std::size_t(a.kind)];if(slot)return;
+        if(auto s=admitFractal(a)){
+            // Same literal feet coordinate must fit at 1.5 m and at 2.34 cm.
+            Vec start=s->anchor.base+Vec{0,.006,.335};
+            double top=shorestory::roofAt(world,start);
+            for(double dx:{-.24,0.,.24})for(double dz:{-.24,0.,.24})
+                top=std::max(top,shorestory::roofAt(world,start+Vec{dx,0,dz}));
+            start.y=top+.005;
+            if(!world.overlaps(start,1.,PlayerHeight)&&!world.waterAt(start)&&
+                !fractal::overlaps(*s,World::playerBox(start,fractal::RevealSize),false))
+                {
+                    const auto choices=nearbyFractalAnchors(start);
+                    for(const auto& candidate:choices){
+                        if(length(candidate.base-start)>fractal::LeaveRadius-.07)continue;
+                        if(auto admitted=admitFractal(candidate)){
+                            if(fractal::identity(admitted->anchor)==fractal::identity(s->anchor))slot=std::move(s);
+                            break;
+                        }
+                    }
+                }
+        }
+    };
+    // Search only the real procedural world, never manufacture a test host.
+    for(int ring=0;ring<=5&&(!sites[0]||!sites[1]||!sites[2]);++ring)
+        for(int z=-ring;z<=ring;++z)for(int x=-ring;x<=ring;++x){
+            if(std::max(std::abs(x),std::abs(z))!=ring)continue;
+            world.require(x,z);
+            for(const auto& p:shorestory::places(world,x,z,*world.seed)){
+                if(p.kind==shorestory::Kind::Boulder||p.kind==shorestory::Kind::Waystone)
+                    select({p.kind==shorestory::Kind::Boulder?fractal::Kind::Coast:fractal::Kind::Waystone,p.base,p.key});
+            }
+            if(!sites[1]){
+                for(int iz=2;iz<30&&!sites[1];++iz)for(int ix=2;ix<30&&!sites[1];++ix){
+                    Vec p{x*32.+ix+.5,0,z*32.+iz+.5};
+                    p.y=shorestory::roofAt(world,p);
+                    if(!std::isfinite(p.y))continue;
+                    const Cell root=floorCell(p);
+                    if(world.uneditedTreeMaterial(root)!=Timber&&
+                        world.uneditedTreeMaterial(root+Cell{0,1,0})!=Timber)continue;
+                    for(const auto& a:nearbyFractalAnchors(p))if(a.kind==fractal::Kind::Root)select(a);
+                }
+            }
+        }
+    constexpr const char* labels[]{"coastal-boulder","root-hollow","waystone"};
+    renderer.graphics().preset(3);
+    for(std::size_t kind=0;kind<sites.size();++kind){
+        require(bool(sites[kind]),labels[kind]);
+        const auto site=*sites[kind];
+        clearFractal();feet=site.anchor.base+Vec{0,.006,.335};yaw=0;
+        status.clear();statusTime=0.;
+        pitch=kind==1?-.78:-1.14;
+        double top=shorestory::roofAt(world,feet);
+        for(double dx:{-.24,0.,.24})for(double dz:{-.24,0.,.24})
+            top=std::max(top,shorestory::roofAt(world,feet+Vec{dx,0,dz}));
+        feet.y=top+.005;
+        zoom=goalZoom=0;precision=0;vertical.reset();smoothInput={};grounded=false;
+        world.stream(floorCell(feet),2);
+        const Vec fixed=feet;const auto revision=world.revision();
+        const double macroSweep=sweepField(feet,1.,2,-.10);
+        for(int i=0;i<15;++i)draw(480,270);
+        draw(1280,720);renderer.settle();capture(output.string()+"-"+labels[kind]+"-macro.ppm");
+        require(!fractalSite&&!fractalActive&&!fractalStone.vertices,"macro has no allocation");
+        wheel(2);movement(0.,{});
+        require(feet==fixed&&zoom==2.&&fractalSite&&!fractalActive,"warm tier remains in place and nonphysical");
+        require(fractal::identity(fractalSite->anchor)==fractal::identity(site.anchor),"runtime resolves same seeded host");
+        draw(320,180);renderer.settle();
+        require(fractalStone.vertices>0,"bounded mesh prewarmed");
+        pitch=-.19;
+        draw(1280,720);renderer.settle();
+        capture(output.string()+"-"+labels[kind]+"-warm.ppm");
+        const auto start=std::chrono::steady_clock::now();
+        wheel(1);movement(0.,{});
+        const auto elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+        require(feet==fixed&&zoom==3.&&fractalActive&&!overlapsField(feet,body()),"in-place reveal without collision");
+        const auto firstFrameStart=std::chrono::steady_clock::now();
+        draw(1280,720);renderer.settle();
+        const double firstFrame=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-firstFrameStart).count();
+        std::array<double,7> frameTimes{};
+        for(auto& ms:frameTimes){
+            const auto begin=std::chrono::steady_clock::now();
+            draw(1280,720);renderer.settle();
+            ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+        }
+        std::sort(frameTimes.begin(),frameTimes.end());
+        capture(output.string()+"-"+labels[kind]+"-micro.ppm");
+        const auto size=body();
+        auto stand=[&](double x,double z){
+            Vec p=site.anchor.base+Vec{x,.30,z};
+            p.y+=sweepField(p,size,1,-.48);
+            return p+Vec{0,.0002,0};
+        };
+        const Vec court=stand(0,.13);
+        require(!overlapsField(court,size),"court floor has headroom");
+        const double step=sweepField(court,size,2,-.4);
+        require(step>-.4&&step<0.,"court wall physically stops movement");
+        const double down=sweepField(court,size,1,-.1);
+        require(down>-.004&&down<=0.,"micro paving supports the player");
+        // Same actual collision path used by play: cross an open side, then grow.
+        const Vec exit=stand(0,.004);
+        require(!overlapsField(exit,size),"side passage is open at real roof height");
+        feet=court;grounded=true;vertical.reset();smoothInput={};
+        Motion walking;walking.ahead=1.;
+        const Vec before=feet;
+        for(int step=0;step<55;++step){
+            movement(1./60.,walking);
+            require(!overlapsField(feet,size),"walking collision never penetrates miniature terrain");
+        }
+        require(length(feet-before)>.002,"ordinary movement can explore the court");
+        const Vec aim=site.anchor.base+site.relic;
+        bool aimed=false;
+        for(int k=0;k<8&&!aimed;++k){
+            const Vec offset=shorestory::polar(k*Pi/4.)*.046;
+            feet=aim+offset-Vec{0,EyeHeight*size,0};
+            if(overlapsField(feet,size))continue;
+            const Vec dir=unit(aim-camera());
+            yaw=std::atan2(dir.x,-dir.z);pitch=0;focus();aimed=fractalRelicTarget;
+        }
+        require(aimed,"real focus ray reaches discovery from a clear approach");
+        key(platform::E);require(fractalJournal.contains(site.anchor),"normal interact records discovery");
+        require(!fractalRelicTarget,"collected relic disappears");
+        draw(1280,720);renderer.settle();capture(output.string()+"-"+labels[kind]+"-explored.ppm");
+        feet=fixed;wheel(-3);movement(0.,{});
+        require(feet==fixed&&zoom==0.&&!fractalSite&&!fractalActive&&!fractalStone.vertices,"in-place grow releases geometry and collision");
+        require(world.revision()==revision,"dimension never edits macro matter");
+        require(sweepField(feet,1.,2,-.1)==macroSweep,"grown macro sweep remains identical");
+        // Also test a direct three-tier step without prewarm; the same geometry
+        // is admitted synchronously, with no positional correction.
+        const auto coldStart=std::chrono::steady_clock::now();
+        wheel(3);movement(0.,{});
+        const double cold=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-coldStart).count();
+        require(feet==fixed&&fractalActive,"direct reveal remains in place");
+        wheel(-3);movement(0.,{});
+        require(feet==fixed&&!fractalSite,"direct grow frees the site");
+        // Start at an actual solid miniature volume while it is absent.
+        // Reveal around the same player and defer only intersecting parts.
+        bool heldCase=false;
+        for(std::size_t i=fractal::TerraceCount;i<site.count&&!heldCase;++i){
+            const auto b=fractal::global(site,site.parts[i]);
+            const Vec here=(b.lo+b.hi)*.5-Vec{0,.006,0};
+            if(world.overlaps(here,.0625,PlayerHeight)||world.overlaps(here,size,PlayerHeight))continue;
+            clearFractal();feet=here;zoom=goalZoom=2.;precision=2;refreshFractal();
+            if(!fractalSite||fractal::identity(fractalSite->anchor)!=fractal::identity(site.anchor))continue;
+            wheel(1);movement(0.,{});
+            if(!fractalDeferred.any())continue;
+            require(feet==here&&fractalActive&&!overlapsField(feet,size),"occupied reveal holds intersecting parts, without moving player");
+            feet=fixed;refreshFractal();require(fractalDeferred.none(),"cleared parts rejoin render and collision");
+            heldCase=true;
+        }
+        require(heldCase,"native occupied-reveal scenario exercised");
+        feet=fixed;zoom=goalZoom=0;precision=0;clearFractal();
+        std::cout<<"FRACTAL "<<labels[kind]<<" anchor "<<site.anchor.base.x<<","<<site.anchor.base.y<<","<<site.anchor.base.z
+            <<" parts "<<site.count<<" warm shrink "<<elapsed<<" ms, cold admission "<<cold
+            <<" ms, first 720p frame "<<firstFrame<<" ms, median "<<frameTimes[3]<<" ms"<<std::endl;
+    }
+    // Exercise the real save writer/reader, using an isolated test pathname.
+    auto scratch=output;scratch+=".temporary-save";
+    require(!std::filesystem::exists(scratch),"test save path must not already exist");
+    // Repeat save while shrunk at the last admitted entrance, not only after growing.
+    wheel(3);movement(0.,{});require(fractalActive&&zoom==3.,"last miniature reopened before save");
+    saveFile=scratch;require(save(),"real campaign save");readOnly();
+    {
+        Game restored(renderer,data,scratch,true,true);restored.readOnly();
+        require(restored.fractalJournal.found==fractalJournal.found,"reopened discoveries survive native save/load");
+        require(restored.feet==feet&&restored.zoom==zoom&&restored.fractalActive,
+            "ordinary position, zoom and physical miniature reconstructed after reopen");
+    }
+    std::filesystem::remove(scratch);
+    std::cout<<"PASS fractal seeded host discovery, same coordinates, authoritative floor/walls, side exits, native journal and macro release\n";
 }

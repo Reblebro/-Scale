@@ -436,7 +436,7 @@ int main(int argc,char* argv[]) {
         std::filesystem::path smoke;
         int renderPercent=100,benchmarkPreset=-1;bool explicitRenderScale=false;
         bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
-        bool worldThreadTest=false,generatedHorrorTest=false,windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,campaignBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
+        bool fractalTest=false,worldThreadTest=false,generatedHorrorTest=false,windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,campaignBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
         for(int i=1;i<argc;i++) {
             std::string_view arg=argv[i];
             if(arg=="--windowed")windowed=true;
@@ -480,6 +480,7 @@ int main(int argc,char* argv[]) {
             else if(arg=="--save" && i+1<argc){save=argv[++i];explicitSave=true;}
             else if(arg=="--smoke" && i+1<argc)smoke=argv[++i];
             else if(arg=="--preview-menu" && i+1<argc){smoke=argv[++i];menuPreview=true;}
+            else if(arg=="--verify-fractal" && i+1<argc){smoke=argv[++i];modernPreview=fractalTest=true;}
             else if(arg=="--verify-world-threads" && i+1<argc){smoke=argv[++i];modernPreview=worldThreadTest=true;}
             else if(arg=="--verify-horror-generated")generatedHorrorTest=true;
             else if(arg=="--verify-horror" && i+1<argc){smoke=argv[++i];modernPreview=horrorVerify=true;}
@@ -519,6 +520,7 @@ int main(int argc,char* argv[]) {
                     "  --preview-graphics PREFIX  Render modern trail and graphics settings test images\n"
                     "  --verify-horror-generated  Test seeded citadel defense and natural Witness hunt\n"
                     "  --verify-horror PREFIX  Test Witness encounters, rewards and persistence in a temporary world\n"
+                    "  --verify-fractal PREFIX  Verify seeded miniature worlds, transitions and persistence\n"
                     "  --preview-goblin PREFIX  Render the articulated goblin in a temporary world\n"
                     "  --preview-fortress PREFIX  Render the micro fortress and its patrols\n"
                     "  --preview-district PREFIX  Render a populated territory near an arbitrary finest-scale zoom point\n"
@@ -604,6 +606,7 @@ int main(int argc,char* argv[]) {
                 patrol.verifyGoblinPatrol();return 0;
             }
             Game game(renderer,data,startup&&!noSave?save:std::filesystem::path{},startup&&!noSave,modernPreview || benchmark || scoutPlayTest || witnessRecoilTest || generatedHorrorTest);
+            if(fractalTest){game.verifyFractal(data,smoke);return 0;}
             if(worldThreadTest){game.verifyWorldThreads(data,smoke);return 0;}
             if(scoutPlayTest){game.verifyCampaignScout();return 0;}
             if(generatedHorrorTest){game.verifyHorrorGenerated();return 0;}

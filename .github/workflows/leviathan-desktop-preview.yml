@@ -1,7 +1,7 @@
 name: Leviathan desktop preview
 on:
   push:
-    branches: [release/leviathan-desktop-preview, john/field-journal-water]
+    branches: [release/leviathan-desktop-preview, john/field-journal-water, john/fractal-scale-dimensions]
   pull_request:
     branches: [release/leviathan-desktop-preview]
     paths: [src/scale-version.hpp]
@@ -60,7 +60,7 @@ jobs:
           ./dx-geometry-bridge-smoke
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/terrain-view-budget-test.cpp -o terrain-view-budget-test
           ./terrain-view-budget-test
-          for check in ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke field-weather-test tactile-effects-smoke; do
+          for check in ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke field-weather-test tactile-effects-smoke fractal-dimensions-test; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc "tests/$check.cpp" -o "$check"
             "./$check"
           done
@@ -174,6 +174,10 @@ jobs:
           SCALE_WEATHER_CAPTURE_ONLY=1 timeout 720 xvfb-run -a -s '-screen 0 2560x1440x24' ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/weather-proof/frame" | tee weather-native.txt
           grep -Fq 'PASS seeded weather capture matrix:' weather-native.txt
           python3 ../tools/verify_realism_sprint.py --weather weather-proof/frame --story story-proof/frame --tactile tactile-proof/frame --floor floor-proof/frame
+          mkdir -p fractal-proof
+          timeout 600 xvfb-run -a ./scale-frontier --renderer opengl --no-save --verify-fractal "$PWD/fractal-proof/frame" | tee fractal-native.txt
+          grep -Fq 'PASS fractal seeded host discovery' fractal-native.txt
+          python3 ../tools/verify_fractal_captures.py fractal-proof/frame
       - name: Retain native Linux immersion proof
         uses: actions/upload-artifact@v4
         with:
@@ -186,6 +190,7 @@ jobs:
             installed/story-proof/*.ppm
             installed/tactile-proof/*.ppm
             installed/weather-proof/*.ppm
+            installed/fractal-proof/*.ppm
             installed/field-journal.ppm.shore-polish-*.ppm
           if-no-files-found: error
       - name: Rehearse exact Linux picker updates from stable and preview, with rollback
@@ -374,6 +379,10 @@ jobs:
             $storyArgs='--renderer opengl --no-save --preview-graphics "' + $storyPrefix + '"'
             $tactileArgs='--renderer opengl --no-save --preview-graphics "' + $tactilePrefix + '"'
             $weatherArgs='--renderer opengl --no-save --preview-graphics "' + $weatherPrefix + '"'
+            $fractalDir=Join-Path (Get-Location).Path 'fractal-proof'
+            New-Item -ItemType Directory -Force $fractalDir | Out-Null
+            $fractalPrefix=Join-Path $fractalDir 'frame'
+            $fractalArgs='--renderer opengl --no-save --verify-fractal "' + $fractalPrefix + '"'
             foreach ($argsLine in @('--no-save --verify-goblin-ai',
                                     '--no-save --verify-goblin-animation',
                                     '--no-save --verify-horror horror-native',
@@ -387,7 +396,8 @@ jobs:
                                     $floorArgs,
                                     $storyArgs,
                                     $tactileArgs,
-                                    $weatherArgs)) {
+                                    $weatherArgs,
+                                    $fractalArgs)) {
               $info.Arguments=$argsLine
               if ($argsLine -eq $immersionArgs) {
                 $info.EnvironmentVariables['SCALE_IMMERSION_CAPTURE_ONLY']='1'
@@ -417,11 +427,9 @@ jobs:
                 $null=$check.Handle
                 $stdout=$check.StandardOutput.ReadToEndAsync()
                 $stderr=$check.StandardError.ReadToEndAsync()
-                # The Windows software GL runner twice completed 11 of the 12
-                # native art frames within eight minutes. Permit the same bounded
-                # twelve-minute budget already used for weather; every capture,
-                # native preset and pixel validation remains mandatory.
-                $timeout=if ($argsLine -in @($weatherArgs,$artArgs)) { 720000 } elseif ($argsLine -in @($storyArgs,$tactileArgs)) { 480000 } else { 300000 }
+                # Retain the cleanup gate's bounded twelve-minute Windows
+                # software GL art/weather allowance; every image is required.
+                $timeout=if ($argsLine -in @($weatherArgs,$artArgs)) { 720000 } elseif ($argsLine -eq $fractalArgs) { 600000 } elseif ($argsLine -in @($storyArgs,$tactileArgs)) { 480000 } else { 300000 }
                 if (!$check.WaitForExit($timeout)) {
                   $check.Kill(); $check.WaitForExit()
                   $stdout.GetAwaiter().GetResult() | Write-Host
@@ -467,6 +475,11 @@ jobs:
                   if ($output -notlike '*PASS seeded weather capture matrix:*') { throw 'Windows weather proof missing' }
                   python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_realism_sprint.py') --weather $weatherPrefix --story $storyPrefix --tactile $tactilePrefix --floor $floorPrefix
                   if ($LASTEXITCODE -ne 0) { throw 'Windows realism screenshots invalid' }
+                }
+                if ($argsLine -eq $fractalArgs) {
+                  if ($output -notlike '*PASS fractal seeded host discovery*') { throw 'Windows native fractal verification missing' }
+                  python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_fractal_captures.py') $fractalPrefix
+                  if ($LASTEXITCODE -ne 0) { throw 'Windows fractal screenshots invalid' }
                 }
                 if ($argsLine -like '*--verify-world-threads*') {
                   if ($output -notlike '*PASS same-camera native shoreline polish matrix*') { throw 'Windows shoreline matrix missing' }
@@ -549,6 +562,7 @@ jobs:
             installed/story-proof/*.ppm
             installed/tactile-proof/*.ppm
             installed/weather-proof/*.ppm
+            installed/fractal-proof/*.ppm
             installed/field-journal.ppm.shore-polish-*.ppm
           if-no-files-found: error
       - name: Rehearse installed stable Windows update without publishing

@@ -348,6 +348,7 @@ uniform vec4 lamps[8];
 uniform vec3 lampTint[8];
 uniform float trailRadius;
 uniform int lightCount;
+uniform vec4 fractalLight; // xyz camera-relative, w radius; zero for macro/legacy
 uniform vec4 groundContacts[8]; // camera-relative world positions, W = footprint radius
 uniform int groundContactCount;
 uniform float materialDaylight;
@@ -1202,6 +1203,15 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         // Only the strongest front-side lamp gets a sheen evaluation.
         if(materialGloss && power>glossLampPower && d2>.0001 && dot(glossNormal,delta)>0.){
             glossLampPower=power;glossLampRay=delta*inversesqrt(d2);glossLampColor=lampTint[i];
+        }
+    }
+    if(fractalLight.w>0.){
+        vec3 delta=fractalLight.xyz-surface;float d2=dot(delta,delta);
+        float r2=fractalLight.w*fractalLight.w;
+        if(d2<r2){
+            float fall=1.-d2/r2;
+            float facing=.28+.72*max(0.,dot(normalize(faceNormal),delta/max(sqrt(d2),.0001)));
+            light+=vec3(.28,.83,.76)*fall*fall*facing*.85;
         }
     }
     for(int i=0;i<gateLightCount;i++){
@@ -2811,6 +2821,9 @@ void Renderer::configureField(unsigned shader){
     }
     glUniform1f(uni(shader,"trailRadius"),float(natural::TrailLightRadius));
     glUniform1i(uni(shader,"lightCount"),count);
+    const Vec microLight=view.fractalLight-view.camera;
+    const F microLamp[4]{F(microLight.x),F(microLight.y),F(microLight.z),view.fractalLightRadius};
+    glUniform4fv(uni(shader,"fractalLight"),1,microLamp);
     glUniform1f(uni(shader,"materialDaylight"),view.dayCycle?view.daylight:1.f);
     const int contacts=graphics_.detail==3?std::clamp(view.groundContactCount,0,MaxGroundContacts):0;
     glUniform1i(uni(shader,"groundContactCount"),contacts);

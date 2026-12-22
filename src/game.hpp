@@ -26,6 +26,7 @@
 #include "tide-pool-marks.hpp"
 #include "keeper-dispatch.hpp"
 #include "keeper-trail.hpp"
+#include "fractal-dimensions.hpp"
 #include "controls.hpp"
 #include "gamepad-bindings.hpp"
 #include "settlement.hpp"
@@ -88,6 +89,22 @@ struct DetailMesh {
 class Game {
     Renderer& renderer;
     World world;
+    fractal::Journal fractalJournal;
+    std::optional<fractal::Site> fractalSite;
+    std::optional<Cell> fractalScan;
+    std::uint64_t fractalRevision{};
+    bool fractalActive{},fractalRelicTarget{};
+    fractal::Deferred fractalDeferred; // only parts currently intersecting the player are held back
+    Mesh fractalStone,fractalRelic;
+    std::optional<fractal::Site> admitFractal(fractal::Anchor anchor) const;
+    std::vector<fractal::Anchor> nearbyFractalAnchors(Vec at) const;
+    void refreshFractal();
+    void clearFractal();
+    void drawFractal();
+    bool useFractal();
+    bool fractalOverlaps(Box box,double size) const;
+    double fractalSweep(Box box,double size,int axis,double distance) const;
+
     std::filesystem::path saveFile;
     bool modernWorld{};
     double wheelCarry{},rollCooldown{};
@@ -682,6 +699,7 @@ public:
     void benchmarkGoblins();
     void benchmarkCampaign(int width,int height,const std::function<void()>& present);
     void verifyModern(const std::filesystem::path& data);
+    void verifyFractal(const std::filesystem::path& data,const std::filesystem::path& output);
     void previewWitness(const std::filesystem::path& path);
     void previewGoblin(const std::filesystem::path& path);
     void previewNorth(const std::filesystem::path& path);

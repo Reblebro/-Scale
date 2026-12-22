@@ -69,6 +69,8 @@ struct View {
     float rustleRadius{},rustleStrength{};
     std::array<GroundContact,MaxGroundContacts> groundContacts{};
     int groundContactCount{};
+    Vec fractalLight{}; // camera-relative in the shader, radius in world metres
+    float fractalLightRadius{};
     bool sees(Box bounds,double aspect,double distance) const;
 };
 // User-selectable graphics settings, independent of saves and simulation.

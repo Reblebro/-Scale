@@ -37,6 +37,7 @@ void Game::stance(bool requested){
 bool Game::overlapsField(Vec pos,double scale,double height) const{
     if(world.overlaps(pos,scale,height))return true;
     const auto body=World::playerBox(pos,scale,height);
+    if(fractalOverlaps(body,scale))return true;
     const auto lo=floorCell(body.lo),hi=floorCell(body.hi);
     for(int z=lo.z;z<=hi.z;z++)for(int y=lo.y;y<=hi.y;y++)for(int x=lo.x;x<=hi.x;x++){
         const Cell cell{x,y,z};
@@ -49,8 +50,10 @@ bool Game::overlapsField(Vec pos,double scale,double height) const{
 
 double Game::sweepField(Vec pos,double scale,int axis,double distance,double height) const{
     auto permitted=world.sweep(pos,scale,axis,distance,height);
-    if(std::abs(permitted)<1e-12 || devices.empty())return permitted;
+    if(std::abs(permitted)<1e-12)return permitted;
     const auto body=World::playerBox(pos,scale,height);
+    permitted=fractalSweep(body,scale,axis,permitted);
+    if(std::abs(permitted)<1e-12 || devices.empty())return permitted;
     auto path=body;
     if(permitted>0)path.hi[axis]+=permitted;
     else path.lo[axis]+=permitted;
