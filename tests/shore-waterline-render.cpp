@@ -294,6 +294,35 @@ int main(int argc,char** argv){
         view.camera.z=2.951;view.forward={0,0,1};
         require(difference(draw("micro-bank-before.ppm",dryBank),draw("micro-bank-after.ppm",wetBank))>50,
                 "damp bank remains spatially stable on a shrunk camera");
+        {
+            const View saved=view;
+            const auto options=opt;
+            view.coastalOptics=true;view.submerged=false;view.ambient=.92;
+            view.forward=unit({0,-.66,1});view.right=unit(cross(view.forward,{0,1,0}));
+            view.up=cross(view.right,view.forward);
+            opt.detail=3;
+            for(int tier=0;tier<9;++tier){
+                const double size=std::pow(.25,tier);
+                view.detailBody=size;view.near=std::max(2e-7,size*.034);
+                view.camera={0,24+size*.72,-.5};view.effectTime=0.;
+                const auto early=draw("organic-tier.ppm",ocean);
+                require(early==draw("organic-tier-seam.ppm",outer),
+                        "organic water cannot introduce a seam in zero-contact water");
+                view.effectTime=1200.;
+                require(early==draw("organic-tier-wrap.ppm",ocean),
+                        "all nine scale tiers close their procedural wave period");
+                if(tier==0){
+                    view.effectTime=.8;
+                    require(difference(early,draw("organic-tier-later.ppm",ocean))>600,
+                            "cross-wave chop must animate on open water");
+                    const auto moving=draw("organic-open-later.ppm",ocean);
+                    require(difference(moving,draw("organic-shallow.ppm",bed))>120,
+                            "organic shallows are visible only on real bed-tagged water");
+                }
+            }
+            view=saved;opt=options;
+            std::cout<<"PASS organic ocean seam and exact 1200s phase wrap across nine player tiers\n";
+        }
         if(argc>2&&std::string_view(argv[2])=="--profile"){
             // The same static seabed, camera, and time sequence with only its
             // receiver effects switched. GL timer queries do not measure CPU
