@@ -356,8 +356,9 @@ uniform int gateLightCount;
 uniform float effectTime;
 uniform vec3 waterEyePhase;
 uniform bool organicOcean;
-uniform vec2 oceanCurlPhase;
+uniform vec3 oceanCurlPhase;
 uniform vec4 oceanChopPhase;
+uniform vec2 oceanFinePhase;
 uniform vec4 rippleEyePhase;
 uniform float rippleFrequency,rippleBlend,rippleAmount;
 uniform bool submerged;
@@ -576,31 +577,39 @@ vec2 capillarySlope(float frequency,vec2 phase,vec2 dx,vec2 dy){
     // Constant directions (k0 and k1 share a positive scalar frequency).
     return vec2(.855004,.518622)*slopes.x*.105+vec2(-.476283,.879291)*slopes.y*.075;
 }
-// Two low-frequency, divergence-free displacements. Each component
-// moves perpendicular to its phase gradient; their cross-flow bends and
-// breaks wave crests. Different integer cycle rates close at the same
-// 1200 s period without moving the sea mesh or the gameplay surface.
-void oceanDomain(inout vec2 p,inout vec2 dx,inout vec2 dy){
-    const vec2 k0=vec2(.43,.28),k1=vec2(-.26,.48);
-    const vec2 u0=vec2(-.546,.838)*1.22,u1=vec2(-.879,-.476)*1.04;
-    vec2 ext=max(abs(vec2(dot(k0,dx),dot(k1,dx))),abs(vec2(dot(k0,dy),dot(k1,dy))));
-    vec2 weight=1.-smoothstep(vec2(.40),vec2(1.80),ext);
-    vec2 wave=vec2(dot(k0,p),dot(k1,p))+oceanCurlPhase;
-    vec2 gain=cos(wave)*weight;
-    p+=u0*(sin(wave.x)*weight.x)+u1*(sin(wave.y)*weight.y);
-    dx+=u0*(dot(k0,dx)*gain.x)+u1*(dot(k1,dx)*gain.y);
-    dy+=u0*(dot(k0,dy)*gain.x)+u1*(dot(k1,dy)*gain.y);
+// Sequential perpendicular shears sculpt an aperiodic-looking patchwork
+// without folding the domain. Transform the pixel footprint after each
+// octave, then transform the final slope back by the chain rule.
+void oceanShear(inout vec2 p,inout mat2 J,vec2 dx,vec2 dy,vec2 k,float phase,float amplitude){
+    float footprint=max(abs(dot(k,J*dx)),abs(dot(k,J*dy)));
+    float retain=1.-smoothstep(.38,1.90,footprint);
+    vec2 sideways=vec2(-k.y,k.x)*(amplitude/length(k));
+    float t=dot(k,p)+phase;
+    p+=sideways*(sin(t)*retain);
+    J=(mat2(1.)+outerProduct(sideways,k)*(cos(t)*retain))*J;
 }
-vec4 oceanModes(vec2 p,vec2 dx,vec2 dy,out vec4 filtered){
-    const vec4 kx=vec4(1.06,-.94,3.13,-5.03),kz=vec4(.56,1.42,-2.92,-2.58);
-    vec4 dxPhase=kx*dx.x+kz*dx.y,dyPhase=kx*dy.x+kz*dy.y;
-    filtered=1.-smoothstep(vec4(.48),vec4(2.18),max(abs(dxPhase),abs(dyPhase)));
-    return kx*p.x+kz*p.y+oceanChopPhase;
-}
-vec2 oceanSlope(vec4 phase,vec4 filtered){
-    vec4 slopes=cos(phase)*filtered*vec4(.061,.062,.049,.036);
-    return vec2(dot(slopes,vec4(.884,-.552,.731,-.890)),
-                dot(slopes,vec4(.467,.834,-.682,-.456)));
+vec2 oceanChop(vec2 p,vec2 dx,vec2 dy,out vec4 crest,out vec2 micro){
+    mat2 J=mat2(1.);
+    oceanShear(p,J,dx,dy,vec2(.36,.19),oceanCurlPhase.x,2.12);
+    oceanShear(p,J,dx,dy,vec2(-.31,.57),oceanCurlPhase.y,1.36);
+    oceanShear(p,J,dx,dy,vec2(.79,-.49),oceanCurlPhase.z,.58);
+    vec2 fx=J*dx,fy=J*dy;
+    // Directions step by about 180/phi degrees with staggered bearings,
+    // and wave-number magnitude grows by phi^0.60 rather than doubling.
+    const vec4 kx=vec4(.9550,-.9899,-.7464,2.3169),kz=vec4(.3288,.9151,-1.6372,-.6322);
+    const vec2 sx=vec2(-.6656,-3.0657),sz=vec2(3.1356,-2.9844);
+    vec4 window=1.-smoothstep(vec4(.43),vec4(2.14),max(abs(kx*fx.x+kz*fx.y),abs(kx*fy.x+kz*fy.y)));
+    vec2 fineWindow=1.-smoothstep(vec2(.42),vec2(2.13),max(abs(sx*fx.x+sz*fx.y),abs(sx*fy.x+sz*fy.y)));
+    vec4 phase=kx*p.x+kz*p.y+oceanChopPhase;
+    vec2 fine=sx*p.x+sz*p.y+oceanFinePhase;
+    crest=sin(phase)*window;
+    micro=sin(fine)*fineWindow;
+    vec4 coarseSlope=cos(phase)*window*vec4(.046,.054,.050,.032);
+    vec2 fineSlope=cos(fine)*fineWindow*vec2(.026,.020);
+    vec2 slope=transpose(J)*vec2(
+        dot(coarseSlope,vec4(.94552,-.73428,-.41482,.96473))+dot(fineSlope,vec2(-.20765,-.71654)),
+        dot(coarseSlope,vec4(.32557,.67885,-.90991,-.26323))+dot(fineSlope,vec2(.97820,-.69755)));
+    return slope/(1.+2.25*dot(slope,slope));
 }
 vec3 underwaterColumn(vec3 radiance,float path){
     vec3 transmission=exp2(-path*waterExtinction);
@@ -610,16 +619,12 @@ vec3 underwaterColumn(vec3 radiance,float path){
 }
 vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     vec3 N=geometry;
-    vec4 modePhase=vec4(0.),modeFade=vec4(0.);
+    vec4 crest=vec4(0.);vec2 micro=vec2(0.);
     bool organic=organicOcean && abs(geometry.y)>.65;
     if(abs(geometry.y)>.65){
         vec2 slope;
         if(organic){
-            vec2 p=surface.xz;
-            vec2 warpedDx=dx,warpedDy=dy;
-            oceanDomain(p,warpedDx,warpedDy);
-            modePhase=oceanModes(p,warpedDx,warpedDy,modeFade);
-            slope=oceanSlope(modePhase,modeFade);
+            slope=oceanChop(surface.xz,dx,dy,crest,micro);
         }else{
             vec3 phases=vec3(dot(surface.xz,vec2(.67,.39)),
                 dot(surface.xz,vec2(-1.37,1.75)),dot(surface.xz,vec2(5.7,2.8)))
@@ -666,10 +671,9 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         // Visual hint of confirmed shallow bed, never a claim of transparency.
         if(bed>0.)body=mix(body,vec3(.16,.24,.19)*(.18+.82*ambient),bed*.67);
         if(organic && bed>0.){
-            vec4 crest=sin(modePhase)*modeFade;
             // Faint refracted light on confirmed shallows, not fake depth or
             // an invented terrain reflection. Crossings form moving cells.
-            float focus=clamp(.39+.34*(crest.x+crest.y)+.19*crest.z,0.,1.);
+            float focus=clamp(.39+dot(crest,vec4(.18,.22,.16,.11))+dot(micro,vec2(.11,.09)),0.,1.);
             focus*=focus;focus*=focus;
             body+=vec3(.105,.132,.095)*focus*bed*lit*(1.-fresnel)*.48;
         }
@@ -714,12 +718,11 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         float swash=smoothstep(.65+.10*drift,.94+.035*drift,shore);
         float viewFade=1.-smoothstep(.07,.32,max(length(dx),length(dy)));
         if(organic){
-            vec4 crest=sin(modePhase)*modeFade;
             // Narrow filigree follows the mapped bank and cross-crest
             // interference; no foam is generated over open/deep faces.
-            float pulse=.48*crest.x+.52*crest.y;
+            float pulse=dot(crest,vec4(.34,.28,.22,.16));
             swash=smoothstep(.66+.072*pulse,.96+.025*pulse,shore);
-            scatter=clamp(.49+.31*crest.z+.23*crest.w+.12*pulse,0.,1.);
+            scatter=clamp(.49+.22*crest.z+.20*crest.w+dot(micro,vec2(.17,.15))+.12*pulse,0.,1.);
         }
         float foam=swash*(.18+.68*smoothstep(.22,.88,scatter))*viewFade;
         vec3 fizz=mix(vec3(.081,.13,.16),vec3(.62,.81,.78),smoothstep(.18,.92,ambient));
@@ -1132,11 +1135,9 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         vec2 wave=cos(vec2(dot(p,a),dot(p,b))+causticEyePhase);
         float crest=clamp(.5+.25*dot(fade,wave),0.,1.);
         if(organicOcean){
-            oceanDomain(p,dx,dy);
-            vec4 retained;
-            vec4 phase=oceanModes(p,dx,dy,retained);
-            vec4 crossing=cos(phase)*retained;
-            crest=clamp(.46+dot(crossing,vec4(.26,.25,.20,.12)),0.,1.);
+            vec4 crossing;vec2 fine;
+            oceanChop(p,dx,dy,crossing,fine);
+            crest=clamp(.46+dot(crossing,vec4(.17,.20,.18,.13))+dot(fine,vec2(.11,.09)),0.,1.);
         }
         float focus=crest*crest;focus*=focus;
         float gain=(1.-smoothstep(0.,8.,depth))*smoothstep(.06,.40,fieldSun.y);
@@ -2799,11 +2800,12 @@ void Renderer::configureField(unsigned shader){
     glUniform1i(uni(shader,"organicOcean"),organicOcean);
     if(organicOcean){
         const double drift=(view.weather.active?view.weather.shift:0.)*(tau/fieldweather::Period);
-        const auto chopPhase=[&](double x,double z,int cycle){return wavePhase(x,z,cycle)-drift*cycle;};
-        glUniform2f(uni(shader,"oceanCurlPhase"),chopPhase(.43,.28,83),chopPhase(-.26,.48,-139));
-        const F phases[]{F(std::remainder(chopPhase(1.06,.56,271),tau)),F(std::remainder(chopPhase(-.94,1.42,-389),tau)),
-                         F(std::remainder(chopPhase(3.13,-2.92,619),tau)),F(std::remainder(chopPhase(-5.03,-2.58,991),tau))};
+        const auto chopPhase=[&](double x,double z,int cycle){return F(std::remainder(wavePhase(x,z,cycle)-drift*cycle,tau));};
+        uvec(shader,"oceanCurlPhase",{chopPhase(.36,.19,71),chopPhase(-.31,.57,-137),chopPhase(.79,-.49,229)});
+        const F phases[]{chopPhase(.9550,.3288,269),chopPhase(-.9899,.9151,-383),
+                         chopPhase(-.7464,-1.6372,487),chopPhase(2.3169,-.6322,-641)};
         glUniform4fv(uni(shader,"oceanChopPhase"),1,phases);
+        glUniform2f(uni(shader,"oceanFinePhase"),chopPhase(-.6656,3.1356,857),chopPhase(-3.0657,-2.9844,-1093));
     }
     glUniform2f(uni(shader,"coastOptics"),view.coastalOptics?1.f:0.f,shore_waterline::SeaY-view.camera.y);
     if(view.coastalOptics&&view.submerged)
