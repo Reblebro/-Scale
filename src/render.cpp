@@ -308,6 +308,7 @@ uniform float cutOwnerInset;
 uniform float fog,emissive,cellGrid,lodBias;
 uniform float ambient;
 uniform vec3 fieldSun,sunTint;
+uniform vec4 fieldLunar; // sky moon direction and night contribution
 #ifdef LOG_DEPTH
 uniform float depthNear,depthNormalization;
 #endif
@@ -502,6 +503,14 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         if(bed>0.)body=mix(body,vec3(.16,.24,.19)*(.18+.82*ambient),bed*.67);
     }
     vec3 color=mix(body,skyReflection,fresnel)+sunTint*glint*.55;
+    if(fieldLunar.w>0. && geometry.y>.65){
+        // A subdued blue specular path, aligned with the sky moon rather
+        // than the hidden sun, follows the same anti-aliased wave normal.
+        vec3 lunarHalf=normalize(eye+fieldLunar.xyz+vec3(1e-6));
+        float shine=max(0.,dot(N,lunarHalf));
+        shine*=shine;shine*=shine;shine*=shine;
+        color+=vec3(.12,.20,.34)*fieldLunar.w*shine*shine*(.42+.58*fresnel);
+    }
     // The daytime sun dominates; the light loop is reserved for dusk/night.
     if(geometry.y>.65 && ambient<.72 && lightCount>0){
         float dusk=1.-smoothstep(.45,.72,ambient);
@@ -559,7 +568,12 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
 #ifdef LOG_DEPTH
     gl_FragDepth=clamp(log2(max(distanceToEye/depthNear,1.0))*depthNormalization,0.0,1.0);
 #endif
-    if(distanceToEye>=fog){pixel=vec4(sky+(submerged?vec3(0.):canopyAir(normalize(surface),45.0)),1);return;}
+    if(distanceToEye>=fog){
+        vec3 farRay=normalize(surface);
+        float scatter=max(0.,dot(farRay,fieldSun));scatter*=scatter;scatter*=scatter;
+        vec3 air=submerged?vec3(0.):canopyAir(farRay,45.0)+vec3(.16,.064,.022)*solarTwilight*scatter;
+        pixel=vec4(sky+air,1);return;
+    }
     if(layer==14){ // Material::Water, shared by near, far and clipped terrain
         float travel=length(surface);
         vec3 color=waterColor(geometricNormal,-surface/max(travel,.0001),surfaceDx.xz,surfaceDy.xz);
@@ -840,6 +854,12 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         // openings. Local lamps and the torch are added afterwards.
         light*=mix(vec3(1.0),mix(vec3(.25,.32,.38),vec3(1.04,1.00,.93),direct),shadowWeight);
     }
+    if(fieldLunar.w>0. && !submerged && terrainSurface){
+        // Use the same moon direction as the sky. Keep solar shadow maps and
+        // daytime lighting unchanged; this is soft unshadowed night bounce.
+        float lunarFacing=max(0.,dot(geometricNormal,fieldLunar.xyz));
+        light+=vec3(.14,.22,.36)*fieldLunar.w*(.18+.82*lunarFacing);
+    }
     if(coast && submerged && depth>0. && depth<8. && fieldSun.y>.06){
         // Camera-relative projection of the same world-anchored surface
         // waves. Derivatives attenuate bands beyond the pixel footprint.
@@ -954,7 +974,13 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     vec3 graded=lit*(vec3(1.06,1.04,1.025)-0.08*min(lit,1.0));
     if(emissive<.8 && layer!=58 && layer!=65 && layer!=68)
         graded/=1.+.40*max(0.,peak-.80);
-    vec3 color=mix(graded,sky,haze);
+    vec3 airSky=sky;
+    if(!submerged && solarTwilight>0. && haze>0.){
+        float forwardScatter=max(0.,dot(normalize(surface),fieldSun));
+        forwardScatter*=forwardScatter;forwardScatter*=forwardScatter;
+        airSky+=vec3(.16,.064,.022)*solarTwilight*forwardScatter;
+    }
+    vec3 color=mix(graded,airSky,haze);
     if(submerged){
         // Red is absorbed faster than green or blue as the sightline lengthens.
         vec3 transmission=exp2(-length(surface)*vec3(.185,.085,.052));
@@ -1160,6 +1186,8 @@ uniform int mode;
 uniform bool dayCycle;
 uniform float daylight;
 uniform vec3 skySun;
+uniform int skyWeatherDetail;
+uniform vec4 skyWeatherPhase;
 uniform sampler3D geology;
 vec3 hash(vec2 p){
     vec3 q=fract(vec3(p.xyx)*vec3(0.1031,0.1030,0.0973));
@@ -1174,6 +1202,45 @@ float stars(vec2 coordinate,float frequency,float rarity){
     float d=length(fract(site)-center);
     float feather=clamp(max(fwidth(site.x),fwidth(site.y)),0.018,0.108);
     return (1.0-smoothstep(0.025,0.045+feather,d))*attributes.z;
+}
+// Two thin, projected strata sample the existing mipmapped 3D noise.
+// Integer octave multipliers respect the repeating tile at phase wrapping.
+float skyCloudNoise(vec2 uv,float layer){
+    return texture(geology,vec3(uv,layer)).r;
+}
+vec3 weatherSky(vec3 color,vec3 ray,vec3 sun,float day,float facing){
+    if(skyWeatherDetail==0 || ray.y<=.006)return color;
+    const vec3 moonFallback=vec3(-.474,.449,-.757);
+    vec3 moon=dayCycle?-sun:moonFallback;
+    float horizonFade=smoothstep(.065,.17,ray.y);
+    float air=exp(-ray.y*5.);
+    float haze=smoothstep(-.11,.13,sun.y)*(1.-smoothstep(.14,.48,sun.y));
+    // Cirrus flows faster and is stretched across the wind, above cumulus.
+    vec2 high=ray.xz*(.058/max(ray.y,.068))*vec2(.54,1.8)+skyWeatherPhase.zw;
+    float highNoise=.78*skyCloudNoise(high,.61)+.22*skyCloudNoise(high*3.,.43);
+    float cirrus=smoothstep(.45,.79,highNoise)*horizonFade*.38;
+    vec3 nightInk=vec3(.038,.055,.090)+vec3(.11,.14,.22)*pow(max(0.,dot(ray,moon)),12.);
+    vec3 highInk=mix(vec3(.73,.81,.90),vec3(.95,.52,.30),haze*(.45+.55*facing));
+    color=mix(color,mix(nightInk,highInk,day),cirrus*(.6+.4*day));
+    if(skyWeatherDetail==1)return color;
+    vec2 p=ray.xz*(.044/max(ray.y,.065))+skyWeatherPhase.xy;
+    float broad=skyCloudNoise(p,.20);
+    float folds=skyCloudNoise(p*3.,.33);
+    float shape=.74*broad+.26*folds;
+    if(skyWeatherDetail>=3)shape=.90*shape+.10*skyCloudNoise(p*7.,.72);
+    float cover=smoothstep(.43,.64,shape)*horizonFade;
+    // A fixed sample towards the light source shades the windward edge.
+    // This is direct single-shell lighting, not unbounded ray marching.
+    vec2 key=mix(moon.xz,sun.xz,smoothstep(.15,.55,day))*.008;
+    float ahead=skyCloudNoise(p+key,.20);
+    float rim=clamp(.50+(broad-ahead)*1.9,0.,1.);
+    float silver=(1.-smoothstep(.49,.66,shape))*facing*facing;
+    float body=clamp(.26+.40*rim+.44*silver,0.,1.);
+    vec3 lowInk=mix(vec3(.25,.34,.46),vec3(.90,.93,.97),body);
+    lowInk=mix(lowInk,vec3(.92,.49,.29)*(.54+.46*body),haze*(.42+.58*facing));
+    lowInk=mix(lowInk,vec3(.62,.73,.79),air*.20*(1.-haze));
+    vec3 cloudNight=nightInk*(.55+.45*rim);
+    return mix(color,mix(cloudNight,lowInk,day),cover*.89);
 }
 // Seeded piecewise-linear fault instead of the smooth wavy ribbon.
 float riftNoise(float y){
@@ -1212,18 +1279,34 @@ void main(){
     float day=dayCycle?daylight:(mode==1?1.0:0.0);
     vec3 solar=dayCycle?skySun:normalize(vec3(.42,.61,.67));
     float sun=max(dot(ray,solar),0.0);
-    vec3 daySky=mix(sky,vec3(.13,.34,.57),sqrt(h));
-    daySky+=mix(vec3(.23,.14,.03),vec3(.56,.17,.035),solarTwilight)*pow(sun,12.0);
+    // Keep the tangent horizon tied to distant terrain fog. Warmth begins
+    // just above the meeting line and gradually rolls into the zenith.
+    float horizon=smoothstep(0.,.115,h)*(1.-smoothstep(.12,.58,h));
+    float sunset=dayCycle?(1.-smoothstep(.06,.47,abs(solar.y))):0.;
+    vec3 blueZenith=mix(vec3(.075,.24,.45),vec3(.12,.27,.49),sunset);
+    vec3 warmLine=mix(vec3(.46,.61,.70),vec3(.93,.45,.23),sunset*(.24+.76*sun*sun));
+    vec3 daySky=mix(mix(sky,blueZenith,smoothstep(0.,.82,h)),warmLine,horizon*(.18+.65*sunset));
+    float aerial=solarTwilight*pow(sun,4.0);
+    vec3 airVeil=vec3(.16,.064,.022)*aerial;
+    daySky+=mix(airVeil,mix(vec3(.23,.14,.03),vec3(.56,.17,.035),solarTwilight)*
+        pow(sun,12.0),smoothstep(0.,.12,h));
     daySky+=vec3(1.0,.79,.44)*smoothstep(.9992,.9998,sun)*smoothstep(-.06,.04,solar.y);
-    vec3 nightSky=mix(sky,vec3(.004,.011,.032),smoothstep(0.0,.80,h));
+    vec3 nightSky=mix(sky,vec3(.004,.011,.032),smoothstep(0.0,.80,h))+airVeil*(1.-smoothstep(0.,.12,h));
+    float starVisibility=1.-smoothstep(.095,.48,day);
     if(ray.y>0.0 && day<.999){
         float galactic=abs(dot(ray,normalize(vec3(.56,.55,-.65))));
         float band=1.0-smoothstep(.024,.35,galactic);
-        nightSky+=vec3(.046,.051,.079)*band*band;
+        float dust=1.;
+        if(skyWeatherDetail>=2 && band>.04){
+            float stained=texture(geology,ray*.12+vec3(.26,.37,.51)).r;
+            float knots=texture(geology,ray*.42+vec3(.39,.13,.19)).r;
+            dust=.35+1.15*smoothstep(.25,.78,.72*stained+.28*knots);
+        }
+        nightSky+=vec3(.046,.051,.079)*band*band*dust*smoothstep(0.,.19,h)*starVisibility;
         vec2 coordinates=vec2(atan(ray.z,ray.x)/6.283185+.5,asin(ray.y)/3.141593+.5);
         float field=stars(coordinates,270.0,.91)*.62;
         field+=stars(coordinates+vec2(.13,-.04),850.0,.960-band*.021)*(.19+.35*band);
-        nightSky+=vec3(.76,.87,1.0)*field*smoothstep(0.0,.14,h);
+        nightSky+=vec3(.76,.87,1.0)*field*smoothstep(0.0,.14,h)*starVisibility;
         vec3 moon=dayCycle?-solar:vec3(-.474,.449,-.757);
         float proximity=dot(ray,moon);
         float disk=smoothstep(.99910,.99922,proximity);
@@ -1319,6 +1402,7 @@ void main(){
         }
         if(closest>-9.)outputColor=mix(outputColor,rockColor,mix(.99,.76,day));
     }
+    outputColor=weatherSky(outputColor,ray,solar,day,sun);
     if(canopyActive)outputColor+=canopyAir(ray,45.0);
     pixel=vec4(outputColor,1.0);
 }
@@ -2197,6 +2281,15 @@ void Renderer::drawSky(){
     glUniform1i(uni(skyProgram,"geology"),3);
     glUniform1i(uni(skyProgram,"dayCycle"),view.dayCycle);
     glUniform1f(uni(skyProgram,"daylight"),view.daylight);
+    // Derive world-anchored cloud phase in double precision, retaining
+    // continuity under large camera moves and smooth repeat at 1200 s.
+    const double age=std::fmod(view.effectTime,1200.)/1200.;
+    const auto repeat=[](double value){return float(value-std::floor(value));};
+    const F strata[]{
+        repeat(view.camera.x*.000040+age),repeat(view.camera.z*.000040-age),
+        repeat(view.camera.x*.000022*.54-age),repeat(view.camera.z*.000022*1.8+age)};
+    glUniform1i(uni(skyProgram,"skyWeatherDetail"),graphics_.detail);
+    glUniform4fv(uni(skyProgram,"skyWeatherPhase"),1,strata);
     uvec(skyProgram,"skySun",view.sun);
     glUniform1f(uni(skyProgram,"aspect"),double(width_)/height_);
     glUniform1f(uni(skyProgram,"fov"),view.fov);
@@ -2214,6 +2307,11 @@ void Renderer::configureField(unsigned shader){
     configureCanopy(shader);
     uvec(shader,"fieldSun",(view.dayCycle || view.forestLighting)?view.sun:unit({.42,.86,.27}));
     uvec(shader,"sunTint",{view.sunTint.r,view.sunTint.g,view.sunTint.b});
+    const Vec moon=view.dayCycle?view.sun*-1.:Vec{-.474,.449,-.757};
+    const double night=view.dayCycle?std::clamp(1.-view.daylight,0.,1.):double(view.skyMode==2);
+    const double strength=view.skyMode?night*std::clamp(moon.y*2.,0.,1.):0.;
+    const F lunar[]{float(moon.x),float(moon.y),float(moon.z),float(strength)};
+    glUniform4fv(uni(shader,"fieldLunar"),1,lunar);
     glUniform1i(uni(shader,"materials"),0);
     glUniform1i(uni(shader,"northSkin"),2);
     glUniform1i(uni(shader,"geology"),3);
