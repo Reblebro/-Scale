@@ -58,4 +58,43 @@ int main(){
     }
     require(found,"seeded corner tree fixture");
     std::cout<<"PASS: natural tree corner invalidates all four dual-stencil tiles\n";
+    // A natural root three cells west of x=64 contributes to the east
+    // chunk's Ultra collar, although it cannot contribute exact geometry
+    // or a coarse tile face there. Test both actual write paths.
+    for(int depth:{0,FineDepth}){
+        World collar("unused-ultra-collar-archive");collar.setSeed(62108432);collar.sculptedTerrain=true;
+        const Cell editRoot{61,31,42},owner{2,0,1};
+        collar.stream(editRoot,1);
+        const Bounds area{{64,27,38},{70,38,47}};
+        require(collar.uneditedTreeMaterial(editRoot)==Timber,"frozen natural collar fixture");
+        const auto drawCollar=[&]{
+            Geometry shell,sprigs,detail;
+            arbor::mesh(shell,sprigs,area,[&](Cell p){return collar.uneditedTreeMaterial(p);},true,&detail,true,
+                [&](Vec p)->std::optional<double>{
+                    const Cell cell=floorCell(p);
+                    if(auto roof=collar.roof(cell))return roof->height(p.x-cell.x,p.z-cell.z);
+                    return {};
+                });
+            return shell;
+        };
+        const auto cached=drawCollar();
+        require(!cached.points.empty(),"frozen east-owner Ultra mesh");
+        const auto macroBefore=collar.meshVersion(owner),exactBefore=collar.exactMeshVersion(owner);
+        const auto dormantBefore=collar.treeVersion({3,0,1});
+        const Cell cut=depth==0?editRoot:editRoot*n+Cell{n/2,n-1,n/2};
+        require(collar.apply({depth,cut,Air})<0,"actual collar timber edit");
+        require(!collar.sample(depth,cut).amount,"authoritative removed timber stays absent");
+        const auto fresh=drawCollar();
+        bool differs=cached.points.size()!=fresh.points.size();
+        for(std::size_t i=0;i<cached.points.size()&&!differs;++i){
+            const auto& a=cached.points[i];const auto& b=fresh.points[i];
+            differs=a.x!=b.x||a.y!=b.y||a.z!=b.z||a.nx!=b.nx||a.ny!=b.ny||a.nz!=b.nz;
+        }
+        require(differs,"real east Ultra mesh depends on non-boundary west root");
+        require(collar.treeVersion(owner)==collar.revision(),"east Ultra tree cache left stale by out-of-tile edit");
+        require(collar.meshVersion(owner)==macroBefore&&collar.exactMeshVersion(owner)==exactBefore,
+                "extended tree dependency must not invalidate other geometry owners");
+        require(collar.treeVersion({3,0,1})==dormantBefore,"far tree owner spuriously invalidated");
+    }
+    std::cout<<"PASS: seeded extended Ultra collar dependency, root and fine edits invalidate only neighboring tree owners\n";
 }

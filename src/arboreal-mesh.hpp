@@ -166,7 +166,7 @@ template<class SampleTree,class RootRoof=NoRootRoof>
 void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool detail,
           Geometry* rich=nullptr,bool denseCrown=false,const RootRoof& rootRoof={}){
     const bool dense=rich&&denseCrown;
-    const int dualHalo=dense?3:rich?2:1;
+    const int dualHalo=dense?ForestVisualStencilHalo-2:rich?2:1;
     const Cell halo{dualHalo,dualHalo,dualHalo};
     const Cell lo=bounds.lo-halo;
     const Cell dim=bounds.hi-bounds.lo+halo+halo;
@@ -174,7 +174,7 @@ void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool 
     const auto count=std::size_t(dim.x)*dim.y*dim.z;
     // Ultra alone gets the wider immutable neighbor stencil. Recess the
     // opaque core two cells while the leaf boughs own the original silhouette.
-    const int rawHalo=dense?dualHalo+2:1;
+    const int rawHalo=dense?ForestVisualStencilHalo:1;
     const Cell rawLo=bounds.lo-Cell{rawHalo,rawHalo,rawHalo};
     const Cell rawDim=bounds.hi-bounds.lo+Cell{2*rawHalo,2*rawHalo,2*rawHalo};
     const auto rawIndex=[&](Cell p){p=p-rawLo;return (std::size_t(p.z)*rawDim.y+p.y)*rawDim.x+p.x;};
