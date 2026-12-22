@@ -17,6 +17,7 @@
 #include "shore-surface-taper.hpp"
 #include "trail-world.hpp"
 #include "ground-detail.hpp"
+#include "shore-story.hpp"
 #include "scenic-lighting.hpp"
 #include "lantern-art.hpp"
 #include <charconv>
@@ -2317,17 +2318,21 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
 }
 
 void Game::groundCoverMesh(Chunks& mesh,Cell chunk,bool proxyOnly){
-    Geometry cover;
+    Geometry cover,stories;
     const auto tier=grounddetail::detail(renderer.graphics());
     if(!proxyOnly && modernWorld && world.seed && world.sculptedTerrain){
         grounddetail::emit(cover,world,chunk.x,chunk.z,*world.seed,tier!=grounddetail::Detail::Sparse);
-        if(tier!=grounddetail::Detail::Sparse)
+        if(tier!=grounddetail::Detail::Sparse){
             grounddetail::emitFloor(cover,world,chunk.x,chunk.z,*world.seed,tier);
+            shorestory::emit(stories,world,chunk.x,chunk.z,*world.seed);
+        }
     }
     mesh.groundCover.upload(cover);
     mesh.groundCover.terrainSurface=true;
     mesh.groundCover.twoSidedLeaf=true;
     mesh.groundCoverTier=int(tier);
+    if(!stories.points.empty()||mesh.shoreStories.vertices)mesh.shoreStories.upload(stories);
+    mesh.shoreStories.terrainSurface=true;mesh.shoreStories.twoSidedLeaf=true;
 }
 
 
@@ -3193,6 +3198,15 @@ void Game::drawField(){
            distanceSquared<=grounddetail::radius(floorTier)*grounddetail::radius(floorTier)){
             renderer.faceCulling(false);
             renderer.draw(mesh.groundCover,location);
+            renderer.faceCulling(true);
+        }
+        if(!distant&&precision<=2&&floorTier!=grounddetail::Detail::Sparse&&
+           mesh.shoreStories.vertices&&distanceSquared<=43.*43.&&
+           mesh.version==world.meshVersion(tile)&&mesh.exactVersion==world.exactMeshVersion(tile)){
+            // Hide any stale owner immediately after a shovel/build edit,
+            // then honor the same one-upload budget as the rest of the roof.
+            renderer.faceCulling(false);
+            renderer.draw(mesh.shoreStories,location,1,0,visibleDepth?&cuts[0]:nullptr);
             renderer.faceCulling(true);
         }
         renderer.draw(mesh.exact,location,1,0,nullptr,0,precision?0.14f:0);
@@ -6793,6 +6807,64 @@ void Game::previewGraphics(const std::filesystem::path& path){
     if(const auto* roof=world.roof(floorCell(feet)))feet.y=roof->height(x-std::floor(x),z-std::floor(z))+.01;
     yaw=std::atan2(natural::trailX(0,z+18,seed)-x,-18.0);pitch=-.12;
     solarClock=solarcycle::CycleSeconds*.5;night=false;witness.active=false;
+    if(const char* storyProof=std::getenv("SCALE_STORY_CAPTURE_ONLY");
+       storyProof&&std::string_view(storyProof)=="1"){
+        readOnly();level=family=-1;precision=0;zoom=goalZoom=0.;
+        witness.active=armed=flashlight=crouched=false;swimming.reset();flying=true;
+        const Vec trail=feet;
+        struct Camera {shorestory::Place prop;Vec eye;};
+        std::array<std::optional<Camera>,4> best;
+        for(int dz=-4;dz<=4;++dz)for(int dx=-4;dx<=4;++dx){
+            world.require(dx,dz);
+            for(const auto& p:shorestory::places(world,dx,dz,seed)){
+                auto& slot=best[std::size_t(p.kind)];
+                if(slot&&length(slot->prop.base-trail)<=length(p.base-trail))continue;
+                const bool underwater=p.kind==shorestory::Kind::Reef;
+                const double reach=underwater?1.8:p.kind==shorestory::Kind::Driftwood?2.35:2.0;
+                const auto aim=p.base+Vec{0,p.kind==shorestory::Kind::Waystone?.35:.25,0};
+                for(int i=0;i<12;++i){
+                    Vec camera=p.base+shorestory::polar(p.angle+Pi*.43+i*Pi/6.)*reach;
+                    const double y=shorestory::roofAt(world,camera);
+                    if(!std::isfinite(y))continue;
+                    camera.y=std::max(p.base.y+(underwater?1.31:1.20),y+.65);
+                    if(underwater){
+                        const Vec inland=unit(Vec{p.base.x-camera.x,0,p.base.z-camera.z});
+                        const double behind=shorestory::roofAt(world,p.base+inland*2.2);
+                        if(std::isfinite(behind)&&behind>p.base.y+.14)continue;
+                    }
+                    if(world.overlaps(camera,.16,1.)||world.waterAt(camera)!=underwater)continue;
+                    const auto dir=aim-camera;const double dist=length(dir);
+                    if(dist>4.3||world.ray(camera,unit(dir),FineDepth,dist-.16))continue;
+                    slot=Camera{p,camera};break;
+                }
+            }
+        }
+        constexpr const char* labels[]{"driftwood","boulder","reef","waystone"};
+        for(std::size_t i=0;i<best.size();++i){
+            if(!best[i])throw std::runtime_error(std::string("No safe natural story camera: ")+labels[i]);
+            const auto [prop,eye]=*best[i];
+            const auto dir=prop.base+Vec{0,i==3?.35:.25,0}-eye;
+            feet=eye-Vec{0,EyeHeight,0};
+            yaw=std::atan2(dir.x,-dir.z);pitch=std::atan2(dir.y,std::hypot(dir.x,dir.z));
+            world.stream(floorCell(feet),3);
+            const auto owner=parent(floorCell(prop.base),32);
+            for(int tier:{0,3}){
+                renderer.graphics().preset(tier);
+                for(int frame=0;frame<22;++frame)draw(480,270);
+                for(int frame=0;frame<2;++frame)draw(1280,720);
+                renderer.settle();
+                const auto tile=chunks.find({owner.x,0,owner.z});
+                if(tile==chunks.end() || (tier==3&&!tile->second.shoreStories.vertices))
+                    throw std::runtime_error("Natural story prop wasn't uploaded in its owner tile");
+                capture(path.string()+"-"+labels[i]+(tier==3?"-ultra.ppm":"-low.ppm"));
+            }
+            std::cout<<"STORY "<<labels[i]<<" exact seed "<<seed<<" at "<<prop.base.x<<","<<prop.base.y
+                <<","<<prop.base.z<<" camera "<<eye.x<<","<<eye.y<<","<<eye.z<<std::endl;
+        }
+        renderer.graphics()=previous;
+        std::cout<<"PASS generated-world coastal dressing: natural dry, submerged, and trail owners, no save writes\n";
+        return;
+    }
     if(const char* artProof=std::getenv("SCALE_ART_CAPTURE_ONLY");
        artProof && std::string_view(artProof)=="1"){
         readOnly();level=family=-1;precision=0;zoom=goalZoom=0.;
