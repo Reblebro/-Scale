@@ -61,9 +61,11 @@ int main(){
     };
     assert(same(low,repeat)&&same(lowSprigs,repeatSprigs));
     assert(!same(low,high)); // shell geometry, not just tinted leaves
+    assert(std::any_of(high.points.begin(),high.points.end(),[](const Vertex& v){return v.id==float(Timber)+.5f;}));
+    assert(std::none_of(low.points.begin(),low.points.end(),[](const Vertex& v){return v.id==float(Timber)+.5f;}));
     assert(highSprigs.points.size()+flourish.points.size()<=3*lowSprigs.points.size());
     // A clean block has no corners for the test to misinterpret: Ultra's
-    // opaque core retreats a full cell, but actual cards occupy the shell
+    // opaque core retreats by two cells, but actual cards occupy the shell
     // space that was removed. The immutable raw voxel sampler is shared.
     Geometry bookBlock,bookSprigs,bookCore,bookCards,bookTips;
     const auto leafBlock=[](Cell p){
@@ -77,10 +79,10 @@ int main(){
         })->x;
     };
     assert(!bookCore.points.empty()&&!bookCards.points.empty());
-    assert(minX(bookBlock)==2.f&&minX(bookCore)>=3.f&&minX(bookCards)<3.f);
+    assert(minX(bookBlock)==2.f&&minX(bookCore)>=4.f&&minX(bookCards)<3.f);
     assert(!flourish.points.empty()&&flourish.points.size()<=2*lowSprigs.points.size());
     assert(std::all_of(flourish.points.begin(),flourish.points.end(),
-        [](const Vertex& p){return p.id==float(Leaves);}));
+        [](const Vertex& p){return int(p.id)==Leaves;}));
     const auto lowerWood=[](const Geometry& g){
         Geometry result;for(const auto& v:g.points)if(v.id==float(Timber)&&v.y<5)result.points.push_back(v);
         return result;
@@ -97,7 +99,8 @@ int main(){
         const auto [it,inserted]=sharedBark.emplace(key,normal);
         if(!inserted)assert(it->second==normal); // no face-dependent shading step
     }
-    int visibleBranchRays=0;
+    assert(std::any_of(highSprigs.points.begin(),highSprigs.points.end(),[](const Vertex& v){return v.id==float(Leaves)+.5f;}));
+    int visibleBranchRays=0,visibleSkyRays=0;
     // A high view must reveal actual branch triangles previously hidden by
     // foliage (not merely reshade them). Include opaque exterior sprigs.
     const auto ray=[](const Geometry& g,Vec eye,Vec dir,double& near,int& material){
@@ -117,8 +120,9 @@ int main(){
         ray(low,eye,dir,l,lm);ray(lowSprigs,eye,dir,l,lm);
         ray(high,eye,dir,h,hm);ray(highSprigs,eye,dir,h,hm);ray(flourish,eye,dir,h,hm);
         if(lm==Leaves&&hm==Timber)++visibleBranchRays;
+        if(lm==Leaves&&hm==Air)++visibleSkyRays;
     }
-    assert(visibleBranchRays>=20);
+    assert(visibleBranchRays>=20&&visibleSkyRays>=20);
     Geometry loHigh,loSprigs,loDetail,hiHigh,hiSprigs,hiDetail;
     arbor::mesh(loHigh,loSprigs,{{0,0,0},{8,16,16}},tree,true,&loDetail,true);
     arbor::mesh(hiHigh,hiSprigs,{{8,0,0},{16,16,16}},tree,true,&hiDetail,true);
@@ -131,7 +135,7 @@ int main(){
     arbor::mesh(minedHigh,minedSprigs,site,[&](Cell p){return p.x<8?tree(p):int(Air);},true,&minedFlourish,true);
     for(const auto& v:minedHigh.points)assert(v.x<=8.00001f);
     std::cout<<"PASS deterministic Low tree streams, split-tile open shell, Ultra mining, no root debris, "
-             <<visibleBranchRays<<" canopy rays newly seeing timber\n";
+             <<visibleBranchRays<<" canopy rays newly seeing timber, "<<visibleSkyRays<<" newly seeing sky\n";
 
     // Render-only rounding of a steep collar and sloping, ground-following
     // ribs. Deliberately put the bore and a buttress across a tile boundary.

@@ -995,7 +995,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             }
         }else albedo=tint*vec3(.95,.90,.83);
     }else albedo=texture(materials,vec3(tex,float(layer)),lodBias).rgb*tint;
-    if(terrainSurface && layer==9)albedo*=tint;
+    if(terrainSurface && (layer==9 || (layer==8 && coastalReceiver>.25)))albedo*=tint;
     // Sand is reused only as a dry blade pigment in the two-sided foliage
     // draw. Ordinary sandy terrain must retain its own original color.
     if(terrainSurface && twoSidedLeaf && layer==12)
@@ -1008,7 +1008,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         albedo*=1.0-cellGrid*sharpness*(1-smoothstep(0.005,0.055,distanceToEdge));
     }
     float depth=coastOptics.y-surface.y;
-    bool coast=coastOptics.x>.5 && coastalReceiver>.25;
+    bool coast=coastOptics.x>.5 && coastalReceiver>.25 && layer!=8 && layer!=9;
     if(coast && depth>=-.35 && depth<=.25){
         float damp=(1.-smoothstep(.02,.35,-depth))*(1.-smoothstep(0.,.25,depth));
         albedo*=mix(vec3(1.),vec3(.65,.73,.77),damp*.75);
@@ -1034,6 +1034,14 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         // Retain cool sky bounce in shadow; warm direct light only through
         // openings. Local lamps and the torch are added afterwards.
         light*=mix(vec3(1.0),mix(vec3(.25,.32,.38),vec3(1.04,1.00,.93),direct),shadowWeight);
+    }
+    // Ultra's marked thin leaf cards transmit a little warm green light
+    // toward the observer. No alpha blend; sky holes are actual geometry.
+    if(layer==9 && twoSidedLeaf && coastalReceiver>.25 && fieldSun.y>.03 && !submerged){
+        float back=max(0.,dot(-geometricNormal,fieldSun));
+        float toward=max(0.,dot(normalize(surface),fieldSun));
+        float transmit=back*mix(.38,1.,toward)*mix(.34,1.,directLight)*smoothstep(.03,.22,fieldSun.y);
+        light+=vec3(.31,.41,.08)*transmit*ambient;
     }
     if(fieldLunar.w>0. && !submerged && terrainSurface){
         // Use the same moon direction as the sky. Keep solar shadow maps and

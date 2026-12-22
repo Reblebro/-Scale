@@ -50,6 +50,45 @@ inline void crownAccent(Geometry& target,Vec center,Vec n,Vec tangent,Vec bitang
              .29+.13*tone-.029*k,.068-.009*k,.029,{.94f+.16f*tone,1.09f+.10f*tone,.84f+.16f*tone});
     }
 }
+// Sight-line-safe render geometry: only original timber owners with
+// foliage ahead grow secondary and tertiary wood. Collision remains voxel
+// authored. A small tapered pentagon gives each branch actual depth.
+inline Vec crownSnap(Vec p){return Vec{std::floor(p.x*16384.+.5)/16384.,
+    std::floor(p.y*16384.+.5)/16384.,std::floor(p.z*16384.+.5)/16384.};}
+inline void crownBranchSegment(Geometry& wood,Vec a,Vec b,double ra,double rb){
+    const Vec axis=unit(b-a),u=unit(cross(axis,std::abs(axis.y)>.8?Vec{1,0,0}:Vec{0,1,0}));
+    const Vec v=cross(axis,u);
+    for(int i=0;i<5;i++){
+        const auto ring=[&](int n){const double t=n*2.*Pi/5.;return u*std::cos(t)+v*std::sin(t);};
+        const Vec p=ring(i),q=ring(i+1);
+        const Vec c=crownSnap(a+p*ra),d=crownSnap(a+q*ra),e=crownSnap(b+q*rb),f=crownSnap(b+p*rb);
+        const auto first=wood.points.size();
+        wood.triangle(c,d,e,Timber,{.77f,.68f,.55f});
+        wood.triangle(c,e,f,Timber,{.77f,.68f,.55f});
+        for(std::size_t j=first;j<wood.points.size();++j)wood.points[j].id+=.5f;
+    }
+}
+template<class Sample>
+void crownBranch(Geometry& wood,Cell p,Cell origin,Sample rawId){
+    const std::uint32_t seed=mix(std::uint32_t(CellHash{}(p))^0x745db48u);
+    if(seed%5u!=0)return;
+    for(int i=0;i<4;i++){
+        constexpr std::array lateral{Sides[0],Sides[1],Sides[4],Sides[5]};
+        const Cell n=lateral[(i+seed%4u)%lateral.size()];
+        if(rawId(p+n)!=Leaves||rawId(p+n+n)!=Leaves)continue;
+        const Vec nrm=n.v(),side=cross(Vec{0,1,0},nrm);
+        const double wind=(double((seed>>8)&255u)/255.-.5)*.39;
+        const Vec base=(p-origin).v()+Vec{.5,.5,.5}+nrm*.20;
+        const Vec elbow=base+nrm*.92+Vec{0,.14,0}+side*wind;
+        const Vec tip=base+nrm*2.02+Vec{0,.41,0}+side*wind*1.8;
+        crownBranchSegment(wood,base,elbow,.125,.075);
+        crownBranchSegment(wood,elbow,tip,.075,.015);
+        const double sign=(seed&1024u)?1.:-1.;
+        const Vec fork=elbow+nrm*.54+side*sign*.42+Vec{0,.29,0};
+        crownBranchSegment(wood,elbow,fork,.035,.008);
+        break; // bounded to one three-segment assembly per owner
+    }
+}
 // Crossed, folded leaves populate the exterior of the recessed crown.
 // Face ownership and entropy come from the original world cells (not dual
 // core vertices), so adjacent tiles agree even if a narrow leaf lobe is all cards.
@@ -65,30 +104,31 @@ inline void crownCluster(Geometry& cards,Geometry& tips,Vec center,Vec n,Vec tan
     const Vec foot=center+axis*(random(seed,8)-.5)*.68+across*(random(seed,16)-.5)*.60;
     // Binary sub-voxel grid keeps world-space float vertices and normals
     // identical when the same owner is emitted relative to another tile.
-    const auto snap=[](Vec p){return Vec{std::floor(p.x*16384.+.5)/16384.,
-        std::floor(p.y*16384.+.5)/16384.,std::floor(p.z*16384.+.5)/16384.};};
-    const auto leaf=[&](Geometry& out,Vec stem,Vec along,double roll,double size,double width,Color tint){
+
+    const auto leaf=[&](Geometry& out,Vec stem,Vec along,double roll,double size,double width,Color tint,bool thin){
         const Vec sideAxis=unit(cross(n,along));
         const Vec top=unit(cross(along,sideAxis));
         const Vec widthAxis=sideAxis*std::cos(roll)+top*std::sin(roll);
-        const Vec rib=snap(stem+along*(size*.49)+n*(size*.11));
-        const Vec end=snap(stem+along*size+n*(size*.035));
+        const Vec rib=crownSnap(stem+along*(size*.49)+n*(size*.11));
+        const Vec end=crownSnap(stem+along*size+n*(size*.035));
         const Vec edge=stem+along*(size*.36);
-        const Vec left=snap(edge-widthAxis*width),right=snap(edge+widthAxis*(.77+.22*std::abs(roll))*width);
-        stem=snap(stem);
+        const Vec left=crownSnap(edge-widthAxis*width),right=crownSnap(edge+widthAxis*(.77+.22*std::abs(roll))*width);
+        stem=crownSnap(stem);
+        const auto start=out.points.size();
         out.triangle(stem,left,rib,Leaves,tint);out.triangle(left,end,rib,Leaves,tint);
         out.triangle(end,right,rib,Leaves,tint);out.triangle(right,stem,rib,Leaves,tint);
+        if(thin)for(std::size_t i=start;i<out.points.size();++i)out.points[i].id+=.5f;
     };
-    for(int i=0;i<5;++i){
+    for(int i=0;i<6;++i){
         const auto k=mix(seed+std::uint32_t(i)*0x9e3779b9u);
         const double turn=(i*.37+random(k,0)*.17)*2.*Pi;
         const double roll=(random(k,8)-.5)*2.18;
-        const double reach=(large?.52:.40)+.29*random(k,16);
+        const double reach=(large?.63:.42)+.36*random(k,16);
         const Vec along=unit(axis*std::cos(turn)+across*std::sin(turn)+n*(.24+.56*random(k,24)));
         const auto stage=float(random(k,16));
         const Color ink{.72f+.30f*stage,.78f+.27f*stage,.64f+.35f*stage};
-        const Vec stem=foot+axis*((i-2)*.11)+n*(.03+.12*random(k,8));
-        leaf(cards,stem,along,roll,reach,reach*(.22+.11*random(k,0)),ink);
+        const Vec stem=foot+axis*((i%3-1)*.18)+n*((i/3)*.24-.14+.12*random(k,8));
+        leaf(cards,stem,along,roll,reach,reach*(.17+.12*random(k,0)),ink,i>=3);
     }
     // Outer spritz is a separate, distance-bounded detail stream. Smaller
     // tips point across the bigger blades rather than making one planar fan.
@@ -97,7 +137,7 @@ inline void crownCluster(Geometry& cards,Geometry& tips,Vec center,Vec n,Vec tan
     for(int i=0;i<3;++i){
         const double f=.3+i*.26,sign=i%2?-1.:1.;
         leaf(tips,foot+(shoot-foot)*f,unit(axis*.46+across*sign+n*(.12+i*.17)),
-             sign*(.46+i*.22),.36+i*.09,.069+i*.014,{.96f,1.07f,.88f});
+             sign*(.46+i*.22),.36+i*.09,.069+i*.014,{.96f,1.07f,.88f},true);
     }
 }
 // A broad, coherent archipelago of openings. Stretched in Y so openings
@@ -132,9 +172,9 @@ void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool 
     const Cell dim=bounds.hi-bounds.lo+halo+halo;
     const auto index=[&](Cell p){p=p-lo;return (std::size_t(p.z)*dim.y+p.y)*dim.x+p.x;};
     const auto count=std::size_t(dim.x)*dim.y*dim.z;
-    // Ultra alone needs a second halo: erode the original leaf shell by one
-    // world cell without diverging at tile borders or changing source matter.
-    const int rawHalo=dense?dualHalo+1:1;
+    // Ultra alone gets the wider immutable neighbor stencil. Recess the
+    // opaque core two cells while the leaf boughs own the original silhouette.
+    const int rawHalo=dense?dualHalo+2:1;
     const Cell rawLo=bounds.lo-Cell{rawHalo,rawHalo,rawHalo};
     const Cell rawDim=bounds.hi-bounds.lo+Cell{2*rawHalo,2*rawHalo,2*rawHalo};
     const auto rawIndex=[&](Cell p){p=p-rawLo;return (std::size_t(p.z)*rawDim.y+p.y)*rawDim.x+p.x;};
@@ -147,7 +187,8 @@ void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool 
         for(int x=lo.x;x<lo.x+dim.x;++x){
             const Cell p{x,y,z};const int m=dense?int(rawId(p)):int(sample(p));
             bool exposed=false;
-            if(dense&&m==Leaves)for(Cell d:Sides)if(rawId(p+d)==Air){exposed=true;break;}
+            if(dense&&m==Leaves)for(Cell d:Sides)
+                if(rawId(p+d)==Air || rawId(p+d*2)==Air){exposed=true;break;}
             matter[index(p)]=rich&&m==Leaves&&(exposed||canopyWindow(p))?Air:m;
         }
     const auto id=[&](Cell p){return matter[index(p)];};
@@ -252,6 +293,7 @@ void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool 
                                  std::uint32_t(CellHash{}(p+Sides[side]*97)));
                 }
             }
+            if(dense&&detail&&rawId(p)==Timber)crownBranch(shell,p,bounds.lo,rawId);
             const int material=id(p);if(!material)continue;
             for(int side=0;side<6;++side){
                 if(id(p+Sides[side]))continue;
