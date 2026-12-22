@@ -226,4 +226,132 @@ private:
     std::array<Face,3*G::N> faces_{};
     int count_{};
 };
+// Material mass lives in the exact primal volumes while velocity and
+// momentum use the same inertial dual volumes as pressure. The boundary
+// of each volume is static for this rigid-lid reference experiment.
+class Transport {
+public:
+    using G=CutFaceGeometry;
+    using Field=Pressure::Field;
+    struct State {
+        Field velocity{};
+        G::Scalar mass{};
+        bool operator==(const State&)const=default;
+    };
+    struct Totals { double mass{},kinetic{};Vec momentum{},angular{}; };
+    enum class Failure { None, InvalidInput, SubstepBudget, Positivity, Conservation };
+    struct Report {
+        bool accepted{};
+        Failure failure=Failure::InvalidInput;
+        int substeps{};
+        double maxCfl{},advancedSeconds{};
+        Totals before{},after{};
+    };
+    static State still(const Pressure& pressure){
+        State out;
+        const auto& g=pressure.geometry();
+        for(int i=0;i<G::N;++i)out.mass[i]=g.density*g.cellVolume[i];
+        return out;
+    }
+    static Vec faceCenter(const G& g,int i,int axis){
+        auto r=G::position(i,g.h,g.origin)+Vec{.5*g.h,.5*g.h,.5*g.h};
+        r[axis]+=.5*g.h;return r;
+    }
+    static Totals totals(const Pressure& op,const State& s){
+        Totals t;
+        for(double m:s.mass)t.mass+=m;
+        for(const auto& f:op.faces()){
+            Vec p{};p[f.a]=f.mass*s.velocity[f.i][f.a];t.momentum+=p;
+            t.angular+=cross(faceCenter(op.geometry(),f.i,f.a)-op.geometry().origin,p);
+            t.kinetic+=.5*p[f.a]*s.velocity[f.i][f.a];
+        }
+        return t;
+    }
+    static Report advance(const Pressure& op,State& live,double dt,int limit=128){
+        Report report;
+        if(!std::isfinite(dt)||dt<=0.||limit<1||limit>4096)return report;
+        const auto& g=op.geometry();
+        for(int i=0;i<G::N;++i){
+            if(!finite(live.velocity[i])||length(live.velocity[i])>1000.||
+               !std::isfinite(live.mass[i])||
+               (g.cellVolume[i]>0.?live.mass[i]<=0.:live.mass[i]!=0.))return report;
+            for(int a=0;a<3;++a)if(g.boundary[a][i]!=Boundary::Open&&live.velocity[i][a]!=0.)return report;
+        }
+        auto trial=live;
+        report.before=totals(op,trial);
+        double remaining=dt;
+        constexpr double maxCfl=.35;
+        while(remaining>0.){
+            if(report.substeps==limit){report.failure=Failure::SubstepBudget;return report;}
+            Field flux{},force{},dualRate{};
+            G::Scalar volumeOut{},massRate{};
+            for(const auto& f:op.faces()){
+                const double q=f.area*trial.velocity[f.i][f.a];
+                flux[f.i][f.a]=q;
+                const int donor=q>=0.?f.i:f.j;
+                volumeOut[donor]+=std::abs(q);
+                const double transported=q*(trial.mass[donor]/g.cellVolume[donor]);
+                massRate[f.i]-=transported;massRate[f.j]+=transported;
+            }
+            const auto open=[&](int i,int a){ return i>=0&&g.boundary[a][i]==Boundary::Open; };
+            const auto transfer=[&](int i,int j,int a,double impulseRate,double rate){
+                force[i][a]-=impulseRate;force[j][a]+=impulseRate;
+                dualRate[i][a]+=rate;dualRate[j][a]+=rate;
+            };
+            for(const auto& f:op.faces()){
+                const int i=f.i,j=f.j,a=f.a;
+                if(open(j,a)){
+                    // Same-component exchange along its own axis has no
+                    // torque. Interpolate volume flux at the dual face.
+                    const double q=.5*(flux[i][a]+flux[j][a]);
+                    transfer(i,j,a,g.density*q*trial.velocity[q>=0.?i:j][a],g.density*std::abs(q));
+                }
+                for(int b=a+1;b<3;++b){
+                    const int k=G::next(i,b);
+                    if(!open(i,b)||!open(j,b)||!open(k,a))continue;
+                    // Shear at a shared edge uses one symmetric stress.
+                    // The two momentum exchanges exert opposite torques.
+                    // No borrowing from a missing component stencil.
+                    const double qb=.5*(flux[i][b]+flux[j][b]);
+                    const double qa=.5*(flux[i][a]+flux[k][a]);
+                    const double st=.5*g.density*(qb*trial.velocity[qb>=0.?i:k][a]+
+                                                    qa*trial.velocity[qa>=0.?i:j][b]);
+                    const double rate=.5*g.density*(std::abs(qa)+std::abs(qb));
+                    transfer(i,k,a,st,rate);transfer(i,j,b,st,rate);
+                }
+            }
+            double freq=0.;
+            for(int i=0;i<G::N;++i)if(g.cellVolume[i]>0.)freq=std::max(freq,volumeOut[i]/g.cellVolume[i]);
+            for(const auto& f:op.faces())freq=std::max(freq,dualRate[f.i][f.a]/f.mass);
+            if(!std::isfinite(freq)){report.failure=Failure::Positivity;return report;}
+            const double step=freq>0.?std::min(remaining,maxCfl/freq):remaining;
+            if(step<=0.||remaining-step==remaining){report.failure=Failure::SubstepBudget;return report;}
+            report.maxCfl=std::max(report.maxCfl,step*freq);
+            for(int i=0;i<G::N;++i)if(g.cellVolume[i]>0.){
+                trial.mass[i]+=step*massRate[i];
+                if(!std::isfinite(trial.mass[i])||trial.mass[i]<=0.){report.failure=Failure::Positivity;return report;}
+            }
+            for(const auto& f:op.faces()){
+                double& u=trial.velocity[f.i][f.a];
+                u+=step*(force[f.i][f.a]/f.mass);
+                if(!std::isfinite(u)||std::abs(u)>1000.){report.failure=Failure::Positivity;return report;}
+            }
+            remaining-=step;++report.substeps;
+        }
+        report.after=totals(op,trial);
+        // Cauchy bounds the magnitude before cancellation when the net
+        // conserved quantities are near zero.
+        double dualMass=0.;for(const auto& f:op.faces())dualMass+=f.mass;
+        const double scale=std::sqrt(2.*std::max(report.before.kinetic,report.after.kinetic))*std::sqrt(dualMass);
+        const double radius=std::sqrt(3.)*G::S*g.h;
+        if(!std::isfinite(report.after.mass)||!std::isfinite(report.after.kinetic)||!std::isfinite(scale)||
+           !finite(report.after.momentum)||!finite(report.after.angular)||
+           std::abs(report.after.mass-report.before.mass)>1e-11*std::max(1.,report.before.mass)||
+           length(report.after.momentum-report.before.momentum)>1e-11*std::max(1.,scale)||
+           length(report.after.angular-report.before.angular)>1e-11*std::max(1.,scale*radius)){
+            report.failure=Failure::Conservation;return report;
+        }
+        live=trial;report.accepted=true;report.failure=Failure::None;report.advancedSeconds=dt;return report;
+    }
+};
 }
