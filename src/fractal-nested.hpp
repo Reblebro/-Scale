@@ -76,6 +76,10 @@ inline std::optional<Nested> nest(const Site& parent){
         put({-.003,.00055,-.020},{.003,.0025,-.014},trim);
         s.relic={0,.0041,-.017};
         put(s.relic-Vec{.0012,.0012,.0012},s.relic+Vec{.0012,.0012,.0012},Quartz,true);
+        // All nine physical low walls stay inside the original plinth;
+        // the north corridor includes the verified x=14mm escape route.
+        if(!addVaultWalls(s,{w,-d,d,.00055,
+               extent.y*.79,extent.y*.17,.0012,.011,.008,true}))return {};
         return out;
     }
     return {};

@@ -25,9 +25,27 @@ inline const char* name(Kind kind){
 }
 struct Anchor { Kind kind{}; Vec base{}; unsigned key{}; };
 struct Part { Box box{}; int material{}; bool relic{}; bool nestedHost{}; };
+// A bounded interior envelope, derived from actual admitted architecture.
+// Side/portal wall panels use the ordinary physical Part path. The arched
+// overhead shell is render-only, above the normal walking clearance.
+struct VaultPlan {
+    double halfX{},north{},south{},bottom{},spring{},rise{},thickness{};
+    double sideGap{},endGap{};
+    bool nested{};
+    double ceiling(double x) const {
+        const double u=std::clamp(x/halfX,-1.,1.);
+        return spring+rise*std::sqrt(std::max(0.,1.-u*u));
+    }
+    bool contains(Vec relative) const {
+        return std::abs(relative.x)<halfX-thickness &&
+            relative.z>north+thickness && relative.z<south-thickness &&
+            relative.y>=bottom && relative.y<ceiling(relative.x);
+    }
+};
 struct Site {
     Anchor anchor{}; std::array<Part,MaxParts> parts{}; std::size_t count{};
     Vec relic{};
+    std::optional<VaultPlan> vault;
     void add(Vec a,Vec b,int material,bool discovery=false,bool nestedHost=false){
         if(count<parts.size())parts[count++]={{a,b},material,discovery,nestedHost};
     }
@@ -118,6 +136,51 @@ inline Site layout(Anchor anchor){
     s.relic=p(0,.038,-.171);
     s.add(s.relic-Vec{.012,.012,.012},s.relic+Vec{.012,.012,.012},Quartz,true);
     return s;
+}
+// Portals in all four directions must remain continuous with the older
+// court exits. Wall panels are part of the normal collision/deferred path;
+// the relic remains last (save, discovery and mask ownership invariant).
+inline bool addVaultWalls(Site& s,VaultPlan v){
+    if(!s.count||!s.parts[s.count-1].relic||s.count+(v.nested?9:8)>s.parts.size())return false;
+    const Part relic=s.parts[--s.count];
+    const int mat=s.anchor.kind==Kind::Root?Timber:Stone;
+    for(int sign:{-1,1}){
+        const double x0=sign<0?-v.halfX:v.halfX-v.thickness;
+        const double x1=x0+v.thickness;
+        s.add({x0,v.bottom,v.north},{x1,v.spring,-v.sideGap},mat);
+        s.add({x0,v.bottom,v.sideGap},{x1,v.spring,v.south},mat);
+        const double z0=sign<0?v.north:v.south-v.thickness,z1=z0+v.thickness;
+        auto panel=[&](double lo,double hi){
+            if(hi>lo)s.add({lo,v.bottom,z0},{hi,v.spring,z1},mat);
+        };
+        if(v.nested){
+            // The original north x=14mm and south bypass x=38mm
+            // traversals remain open. Rear portal is offset rather than a
+            // giant black window behind the altar. South retains a central
+            // entrance as well as its original side bypass.
+            if(sign<0){
+                const double center=v.halfX*.30;
+                panel(-v.halfX,center-v.endGap);panel(center+v.endGap,v.halfX);
+            }else{
+                const double center=v.halfX*.81,half=v.halfX*.14;
+                panel(-v.halfX,-v.endGap);panel(v.endGap,center-half);
+                panel(center+half,v.halfX);
+            }
+        }else{
+            panel(-v.halfX,-v.endGap);panel(v.endGap,v.halfX);
+        }
+    }
+    s.parts[s.count++]=relic;
+    s.vault=v;return true;
+}
+inline bool addParentVault(Site& s){
+    double bottom=0.,top=0.;
+    for(std::size_t i=0;i<s.count;++i){
+        bottom=std::min(bottom,s.parts[i].box.lo.y);
+        top=std::max(top,s.parts[i].box.hi.y);
+    }
+    return addVaultWalls(s,{.286,-.294,.323,bottom-.018,top+.012,.100,.016,
+                           .065,.075,false});
 }
 // Adapt a court to an actual sloping roof. Tile tops are bounded by the
 // highest terrain sample at each footprint; no invisible ramp or changed
@@ -215,6 +278,7 @@ std::optional<Site> conform(Anchor anchor,const Roof& roof){
         }
         break;
     }
+    if(!addParentVault(result))return {};
     return result;
 }
 inline Box global(const Site& s,const Part& p){

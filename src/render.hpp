@@ -52,6 +52,8 @@ struct View {
     float fov=1.0f;
     int skyMode=0;
     float torchRange=0;
+    bool microTorch=false; // visual beam profile; does not change gameplay visibility
+
     double detailBody=1.0; // local player scale, independent of render mesh tier
     bool forestLighting=false;
     bool dayCycle=false;
@@ -71,6 +73,8 @@ struct View {
     int groundContactCount{};
     Vec fractalLight{}; // camera-relative in the shader, radius in world metres
     float fractalLightRadius{};
+    std::array<Vec,2> fractalCracks{};
+    float fractalCrackRadius{},fractalCrackStrength{};
     Vec fractalHostAnchor{};
     float fractalHostFade{};
     int fractalHostMode{}; // 1: owner dissolve, 2: admit only its tagged story mesh

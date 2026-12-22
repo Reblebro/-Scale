@@ -1,5 +1,6 @@
 #include "scale-version.hpp"
 #include "game.hpp"
+#include "fractal-fauna-art.hpp"
 #include "campaign-save.hpp"
 #include "terrain-view-budget.hpp"
 #include "homestead.hpp"
@@ -19,6 +20,7 @@
 #include "ground-detail.hpp"
 #include "shore-story.hpp"
 #include "fractal-macro-clues.hpp"
+#include "fractal-vault-art.hpp"
 #include "scenic-lighting.hpp"
 #include "lantern-art.hpp"
 #include <charconv>
@@ -3000,6 +3002,7 @@ void Game::drawField(){
         }
     }
     view.torchRange=flashlight?float(25*body()):0;
+    view.microTorch=fractalActive && fractalSite.has_value() && precision>=fractal::RevealTier;
     flashLight(lamps);
     view.effectTime=playTime;
     if(renderer.graphics().foliage>=4 && rustleMotion>.001 && !flying){
@@ -3070,6 +3073,30 @@ void Game::drawField(){
        !fractalDeferred.test(fractalSite->count-1)&&!fractalJournal.contains(fractalSite->anchor)){
         view.fractalLight=fractalSite->anchor.base+fractalSite->relic;
         view.fractalLightRadius=.18f;
+    }
+    // Admission hysteresis is not interior occupancy. Fog and light are
+    // scoped to the actual camera inside either vault, not its resident band.
+    if(renderer.graphics().detail==3&&fractalActive&&fractalSite){
+        const fractal::Site* cavity=fractalNestedActive&&fractalNested?
+            &fractalNested->chamber:&*fractalSite;
+        if(cavity->vault&&cavity->vault->contains(eye-cavity->anchor.base)){
+            const bool nested=cavity->vault->nested;
+            // Keep global far/depth/streaming constraints; only the interior
+            // atmosphere attenuates distant macro props behind the vault.
+            view.ambient*=nested?.48f:.68f;
+            view.forestLighting=false;
+            const auto slits=fractal::vaultart::slits(*cavity->vault);
+            for(std::size_t i=0;i<slits.size();++i)
+                view.fractalCracks[i]=cavity->anchor.base+fractal::vaultart::crack(*cavity,slits[i]);
+            view.fractalCrackRadius=nested?.016f:.13f;
+            view.fractalCrackStrength=.07f+.65f*view.daylight;
+            if(nested){
+                view.fog=.175;
+                view.sky={.042f,.053f,.063f};
+                view.weather={};
+                view.skyMode=0;
+            }
+        }
     }
     std::optional<Cell> dissolveTile;
     if(renderer.graphics().detail==3&&fractalHostFade.owner&&fractalHostFade.phase>0. &&
@@ -10887,6 +10914,7 @@ void Game::drawMicro(){
         lights[3]={{28.4,7,20.5},1.22f};
     }
     view.torchRange=flashlight?float(25*innerSize()):0;
+    view.microTorch=true;
     flashLight(lights);
     view.effectTime=playTime;view.gateLightCount=2;
     view.gateLights={micro::Arrival+Vec{0,1,-2},micro::Descent+Vec{0,1,0}};
@@ -11570,13 +11598,17 @@ std::optional<fractal::Site> Game::admitFractal(fractal::Anchor anchor) const{
         low=std::min(low,y);high=std::max(high,y);
     }
     if(high-low>.26)return {};
-    const auto site=fractal::conform(anchor,[&](double x,double z){
+    auto site=fractal::conform(anchor,[&](double x,double z){
         return shorestory::roofAt(world,{x,0,z});
     });
     if(!site)return {};
     // Reject all above-roof obstructions except the floor foundation, which
     // intentionally beds into the existing terrain. No macro matter is edited.
+    const std::size_t firstWall=site->count-9; // eight new perimeter panels, then relic
     for(std::size_t i=0;i<site->count;++i){
+        // Existing host admission must remain byte-for-byte in spirit: an
+        // exterior embellishment must never invalidate an old discovered site.
+        if(i>=firstWall&&i<site->count-1)continue;
         const auto& part=site->parts[i];
         auto box=fractal::global(*site,part);
         if(i<fractal::TerraceCount)box.lo.y=box.hi.y-.00015; // top of each terrace
@@ -11589,6 +11621,36 @@ std::optional<fractal::Site> Game::admitFractal(fractal::Anchor anchor) const{
                     if(devices.contains(occupied)||world.altered(occupied)||world.editedChildren(occupied))return {};
                 }
     }
+    // New peripheral wall panels bed into the actual sloping terrain just
+    // like terraces. Reject only the individual conflicting embellishment,
+    // never the already-admitted parent identity or any user-built matter.
+    const auto relic=site->parts[site->count-1];
+    const auto end=site->count-1;
+    std::size_t write=firstWall;
+    for(std::size_t i=firstWall;i<end;++i){
+        auto panel=site->parts[i];auto b=fractal::global(*site,panel);
+        double roof=-1e9;
+        bool valid=true;
+        for(int x=0;x<=4;++x)for(int z=0;z<=4;++z){
+            const double y=shorestory::roofAt(world,{std::lerp(b.lo.x,b.hi.x,x/4.),0,
+                std::lerp(b.lo.z,b.hi.z,z/4.)});
+            if(!std::isfinite(y)){valid=false;continue;}
+            roof=std::max(roof,y);
+        }
+        if(!valid)continue;
+        b.lo.y=std::max(b.lo.y,roof+.001);
+        if(b.lo.y>=b.hi.y||world.overlaps(b))continue;
+        for(int z=int(std::floor(b.lo.z));z<=int(std::floor(b.hi.z));++z)
+            for(int x=int(std::floor(b.lo.x));x<=int(std::floor(b.hi.x));++x)
+                for(int y=int(std::floor(roof-.01));y<=int(std::floor(b.hi.y));++y){
+                    const Cell cell{x,y,z};
+                    if(devices.contains(cell)||world.altered(cell)||world.editedChildren(cell))valid=false;
+                }
+        if(!valid)continue;
+        panel.box.lo.y=b.lo.y-site->anchor.base.y;
+        site->parts[write++]=panel;
+    }
+    site->parts[write++]=relic;site->count=write;
     return site;
 }
 void Game::refreshFractal(){
@@ -11717,10 +11779,9 @@ void Game::drawFractal(){
                     else structure.quad(a,t,r,q,p.material,shade,2.);
                 });
             }else (p.relic?relic:structure).box(p.box.lo,p.box.hi,p.material,shade);
-            if(masonry&&p.material==Stone&&!p.relic)
-                for(std::size_t v=first;v<structure.points.size();++v)
-                    structure.points[v].id+=fractal::CourtStoneTag;
+            if(masonry&&!p.relic)fractal::vaultart::markBoxFaces(structure,first);
         }
+        fractal::vaultart::build(structure,*fractalSite);
         fractalStone.upload(structure);fractalRelic.upload(relic);
     }
     if(!fractalActive)return;
@@ -11804,9 +11865,10 @@ void Game::drawNestedFractal(){
                 p.material==Enamel?Color{.36f,.51f,.61f}:Color{.69f,.73f,.79f};
             const auto first=architecture.points.size();
             (p.relic?relic:architecture).box(p.box.lo,p.box.hi,p.material,shade);
-            if(renderer.graphics().detail==3&&p.material==Stone&&!p.relic)
+            if(renderer.graphics().detail==3&&!p.relic)
                 for(std::size_t v=first;v<architecture.points.size();++v)architecture.points[v].id+=fractal::CourtStoneTag;
         }
+        fractal::vaultart::build(architecture,child);
         fractalNestedStone.upload(architecture);fractalNestedRelic.upload(relic);
     }
     if(!fractalNestedActive)return;
@@ -11922,6 +11984,11 @@ void Game::verifyFractal(const std::filesystem::path& data,const std::filesystem
         };
         const Vec court=stand(0,.13);
         require(!overlapsField(court,size),"court floor has headroom");
+        feet=court;yaw=0;pitch=.12;
+        for(int i=0;i<3;++i)draw(480,270);
+        draw(1280,720);renderer.settle();
+        capture(output.string()+"-"+labels[kind]+"-court-interior.ppm");
+
         if(const char* proof=std::getenv("SCALE_VERIFY_FRACTAL_FAUNA");proof&&std::string_view(proof)=="1")
             verifyFractalFaunaAtCourt(court,output.string()+"-"+labels[kind]+"-fauna.ppm");
         const double step=sweepField(court,size,2,-.4);
@@ -12047,6 +12114,21 @@ void Game::verifyFractal(const std::filesystem::path& data,const std::filesystem
             std::filesystem::remove(bandSave);
             feet=savedInside;refreshFractal();
         }
+        // The original south bypass is a distinct physical route. Do not
+        // let new decorative enclosures silently close a previous escape.
+        feet={nested->center.x+.038,nested->host.lo.y+.018,nested->host.hi.z-.006};
+        feet.y+=sweepField(feet,tiny,1,-.03);feet.y+=.00006;
+        require(!overlapsField(feet,tiny),"nested south bypass has clear footing");
+        yaw=Pi;pitch=0;grounded=true;smoothInput={};vertical.reset();
+        Motion south; south.ahead=1.;
+        for(int frame=0;frame<600&&feet.z<nested->host.hi.z+.006;++frame){
+            movement(1./60.,south);
+            require(!overlapsField(feet,tiny),"south bypass walking remains clear");
+        }
+        require(feet.z>=nested->host.hi.z+.006,"south bypass stays open behind vault walls");
+        require(!overlapsField(feet,1./256.)&&!overlapsField(feet,fractal::RevealSize),
+                "south bypass leaves room to grow safely");
+        std::cout<<"PASS nested south bypass "<<labels[kind]<<std::endl;
         // Reach the opening through normal movement, then release the second
         // layer only after the full prospective parent body can fit.
         feet={nested->center.x+.014,nested->host.lo.y+.018,nested->host.lo.z+.006};
@@ -12145,21 +12227,9 @@ void Game::drawFractalFauna(){
        fractalColony.siteID!=fractal::identity(fractalSite->anchor))return;
     if(!fractalFaunaModels[0].vertices){
         Geometry tail,mite,mote;
-        const Color violet{.55f,.29f,.57f},terracotta{.85f,.52f,.32f};
-        tail.stone({0,.0026,-.0006},.00245,Enamel,violet,4,6);
-        tail.stone({0,.0026,.0019},.00130,Enamel,{.77f,.60f,.67f},3,5);
-        mite.stone({0,.0016,0},.0020,Copper,terracotta,3,6);
-        mite.stone({0,.0017,-.0011},.0018,Enamel,{.69f,.26f,.18f},3,6);
-        for(double side:{-1.,1.})for(int j=0;j<3;++j){
-            const double z=(j-1)*.00135;
-            tail.tube({side*.0009,.0018,z},{side*.0031,.00005,z+.0008},.00026,Timber,{.71f,.64f,.54f},4);
-            mite.tube({side*.0009,.0016,z},{side*.0029,.00004,z-.00065},.00022,Enamel,terracotta,4);
-        }
-        for(double side:{-1.,1.}){
-            tail.tube({side*.0010,.0031,.0025},{side*.0022,.0052,.0032},.00021,BrassTexture,{.91f,.81f,.64f},4);
-            mote.triangle({side*.00045,.0010,0},{side*.0023,.0018,0},{side*.00058,.00275,-.0013},Lamp,{.60f,.92f,1.23f});
-        }
-        mote.stone({0,.0016,0},.00125,Lamp,{.60f,1.2f,1.45f},3,5);
+        fractal_fauna_art::springtail(tail);
+        fractal_fauna_art::tideMite(mite);
+        fractal_fauna_art::mote(mote);
         fractalFaunaModels[0].upload(tail);fractalFaunaModels[1].upload(mite);fractalFaunaModels[2].upload(mote);
     }
     for(const auto& a:fractalColony.animals)if(a.alive){

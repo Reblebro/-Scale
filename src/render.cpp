@@ -282,7 +282,8 @@ uniform float scale, aspect, zNear, zFar, fov, ambient;
 out vec3 surface,terrainPosition,n,sunlight;
 flat out vec3 tint;
 out vec3 skinTint;
-uniform vec3 terrainOrigin;
+uniform vec3 terrainOrigin,fractalGrainOrigin;
+out vec3 fractalGrainPosition;
 uniform vec3 fieldSun,sunTint;
 out vec2 tex;
 flat out int layer;
@@ -293,8 +294,9 @@ void main() {
     mat3 incline=mat3(1,0,0, 0,tilt.x,-tilt.y, 0,tilt.y,tilt.x);
     vec3 local=position;
     if(gait!=0.0)local.z+=gait*sign(local.x)*clamp((0.68-local.y)/0.68,0.0,1.0);
-    surface=(origin+rot*incline*local*scale)+originRemainder;
-    terrainPosition=terrainOrigin+rot*incline*local*scale;
+    vec3 oriented=rot*incline*local*scale;
+    surface=(origin+oriented)+originRemainder;
+    terrainPosition=terrainOrigin+oriented;
     // Ground-cover tags are intentionally below the .25 coastal/canopy marker.
     float blade=fract(material);
     if(rustle.y>0. && blade>0. && blade<.20){
@@ -319,6 +321,8 @@ void main() {
     float d=dot(surface,forward);
     gl_Position=vec4(dot(surface,right)*fov/aspect,dot(surface,up)*fov,
         (zFar+zNear)/(zFar-zNear)*d-(2*zFar*zNear)/(zFar-zNear),d);
+    // World phase modulo one metre, before camera or wind displacement.
+    fractalGrainPosition=fractalGrainOrigin+oriented;
     n=rot*incline*normal; tint=shade; skinTint=shade; tex=uv; layer=int(material); coastalReceiver=fract(material);
     float sun=max(dot(n,fieldSun),0.0);
     vec3 bounce=mix(vec3(0.68,0.59,0.51),vec3(0.80,0.88,0.98),0.5+0.5*n.y);
@@ -329,6 +333,7 @@ void main() {
 const std::string fieldFragmentStorage =
     std::string(R"GLSL(#version 330 core
 in vec3 surface,terrainPosition,n,sunlight;
+in vec3 fractalGrainPosition;
 flat in vec3 tint;
 in vec3 skinTint;
 uniform bool terrainSurface,twoSidedLeaf,ultraRootReceiver;
@@ -349,6 +354,8 @@ uniform vec3 lampTint[8];
 uniform float trailRadius;
 uniform int lightCount;
 uniform vec4 fractalLight; // xyz camera-relative, w radius; zero for macro/legacy
+uniform vec4 fractalCracks[2]; // local roof opening, w projected penumbra radius
+uniform float fractalCrackStrength;
 uniform vec4 fractalHost; // xyz camera-relative, w coverage
 uniform int fractalHostMode;
 uniform vec4 groundContacts[8]; // camera-relative world positions, W = footprint radius
@@ -370,6 +377,7 @@ uniform vec2 causticEyePhase;
 uniform vec2 coastOptics; // enabled, sea plane relative to the eye
 uniform vec3 beamDirection;
 uniform float beamReach;
+uniform bool microBeam;
 #ifdef CLIPPED
 uniform vec3 cutLo,cutHi;
 uniform int cut;
@@ -874,18 +882,87 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     }
     vec3 albedo;
     float materialMicro=.5,groundRoughnessBias=0.;
-    if(surfaceQuality==3&&!terrainSurface&&layer==3&&
-       coastalReceiver>.229&&coastalReceiver<.24){
-        // Masonry inside a miniature has its own scale of pitting. The
-        // macro terrain atlas's metre-scale mining veins look like a dark
-        // overlaid host silhouette at this viewpoint.
-        vec3 q=terrainPosition*77.;
-        vec3 qx=surfaceDx*77.,qy=surfaceDy*77.;
-        float body=textureGrad(geology,q+vec3(.54,.33,.81),qx,qy).r;
-        float small=textureGrad(geology,q*2.3+vec3(.17,.64,.28),qx*2.3,qy*2.3).r;
-        float speck=(body-.5)*.16+(small-.5)*.08;
-        albedo=vec3(.50,.505,.46)*tint*(1.+speck);
-        faceNormal=materialNormal(surface,normalize(faceNormal),body*.65+small*.35,.012);
+    // The authored tag, not scale alone, distinguishes miniature masonry
+    // from terrain, coast host dissolve, player builds and wind-blown leaves.
+    bool fractalSurface=surfaceQuality==3&&!terrainSurface&&
+        coastalReceiver>.229&&coastalReceiver<.24;
+    if(fractalSurface){
+        bool stone=layer==3,wood=layer==8,brine=layer==13,amber=layer==18,marker=layer==28;
+        vec3 q=fractalGrainPosition;
+        vec3 axis=wood?vec3(3.,1.,3.):marker?vec3(2.,1.,2.):vec3(1.);
+        vec3 dx=surfaceDx*axis,dy=surfaceDy*axis;
+        q*=axis;
+        float pixelWidth=max(length(dx),length(dy));
+        // These world-fixed octaves share the same 64^3 mipmapped volume.
+        // Isotropic finest grain has 704 texels/m (~1.42 mm); finer bands
+        // contribute only as their texels become resolvable, never hard-switch.
+        float broad=textureGrad(geology,q+vec3(.54,.33,.81),dx,dy).r-.5;
+        float body=textureGrad(geology,q*3.+vec3(.17,.64,.28),dx*3.,dy*3.).r-.5;
+        float fine=textureGrad(geology,q*11.+vec3(.37,.21,.53),dx*11.,dy*11.).r-.5;
+        broad*=1.-smoothstep(.5,1.55,pixelWidth*64.);
+        body*=1.-smoothstep(.5,1.55,pixelWidth*192.);
+        fine*=1.-smoothstep(.5,1.55,pixelWidth*704.);
+        // The 1.46mm player still resolves surface structure much finer
+        // than one body height at contact. Two extra sub-mm octaves fade by
+        // footprint, so no crawl/alias is introduced at parent or macro size.
+        float minute=textureGrad(geology,q*89.+vec3(.21,.03,.77),dx*89.,dy*89.).r-.5;
+        float dust=textureGrad(geology,q*353.+vec3(.67,.33,.15),dx*353.,dy*353.).r-.5;
+        minute*=1.-smoothstep(.5,1.55,pixelWidth*5696.);
+        dust*=1.-smoothstep(.5,1.55,pixelWidth*22592.);
+        float relief=broad*.43+body*.27+fine*.15+minute*.10+dust*.05;
+        float strength=.0052;
+        albedo=tint;
+        if(stone){
+            float quartzFleck=smoothstep(.13,.29,body+fine*.44);
+            albedo*=vec3(.64,.66,.67)*(1.+broad*.36+body*.24+fine*.14);
+            albedo+=vec3(.080,.066,.042)*quartzFleck;
+        }else if(brine){
+            float deposit=smoothstep(.03,.24,broad+.68*body);
+            albedo*=mix(vec3(.31,.49,.48),vec3(.60,.85,.75),deposit);
+            albedo*=1.+fine*.13;
+            strength=.0025;
+        }else if(amber){
+            albedo*=vec3(.81,.59,.31)*(1.+.40*broad+.22*body+.10*fine);
+            strength=.0028;
+        }else if(marker){
+            float fleck=smoothstep(.12,.28,body+fine*.35);
+            albedo*=vec3(.55,.67,.76)*(1.+.26*broad+.18*body);
+            albedo+=vec3(.073,.081,.071)*fleck;
+        }else if(wood){
+            albedo*=vec3(.61,.52,.40)*(1.+.54*broad+.35*body+.16*fine);
+        }else{
+            albedo*=.83+.29*broad+.18*body+.09*fine;
+            strength=.003;
+        }
+        albedo*=1.+minute*.28+dust*.15;
+        // Preserve small angular highlights on mineral flecks without large
+        // feature-scale plastic gloss.
+        if(stone||brine||marker)albedo+=vec3(.055,.063,.060)*
+            smoothstep(.09,.22,minute+dust*.55);
+        vec3 viewRay=-surface/max(length(surface),1e-8);
+        float grazing=1.-clamp(abs(dot(geometricNormal,viewRay)),0.,1.);
+        // Optical edge lift for brine glass/amber; granite has a dry edge.
+        // No fake transparent layer, geometry, bevel or extra depth pass.
+        float edge=grazing*grazing*grazing;
+        albedo+=edge*(brine?vec3(.10,.17,.14):amber?vec3(.16,.075,.022):
+                       marker?vec3(.036,.055,.067):vec3(.021,.024,.026))*
+                       (.48+.52*ambient);
+        faceNormal=materialNormal(surface,normalize(faceNormal),relief,strength);
+        if(coastalReceiver>.236){
+            // Authored box UVs now locate each real face edge, rather than
+            // an arbitrary texture repeat. Tiny eased bevel/edge occlusion
+            // remains physically sized and filtered at both scale tiers.
+            vec2 uv=clamp(tex,vec2(0.),vec2(1.));
+            vec2 edgeUV=min(uv,1.-uv);
+            float d=min(edgeUV.x,edgeUV.y);
+            float footprint=max(length(dFdx(uv)),length(dFdy(uv)));
+            float aa=min(footprint,.035);
+            float ao=1.-smoothstep(.004-aa,.045+aa,d);
+            float ridge=smoothstep(.006-aa,.020+aa,d)*(1.-smoothstep(.023-aa,.052+aa,d));
+            albedo*=1.-.16*ao+.10*ridge;
+            float faceMetres=clamp(max(length(surfaceDx),length(surfaceDy))/max(footprint,1e-7),1e-5,.5);
+            faceNormal=materialNormal(surface,normalize(faceNormal),smoothstep(0.,.050,d),faceMetres*.018);
+        }
     }
     else if(terrainSurface && ((layer>=1 && layer<=13 && layer!=11) || layer==15 || layer==42)){
         float relief,microHeight,microInfluence;
@@ -1123,7 +1200,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         albedo*=mix(vec3(1.),vec3(.65,.73,.77),damp*.75);
     }
     vec3 light=sunlight;
-    if(layer==40 || layer==43){
+    if(layer==40 || layer==43 || fractalSurface){
         vec3 normal=normalize(faceNormal);
         vec3 bounce=mix(vec3(.68,.59,.51),vec3(.80,.88,.98),.5+.5*normal.y);
         light=ambient*(bounce+vec3(.41,.36,.29)*sunTint*max(dot(normal,fieldSun),0.0));
@@ -1243,12 +1320,42 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             light+=vec3(.28,.83,.76)*fall*fall*facing*.85;
         }
     }
+)GLSL") +
+    std::string(R"GLSL(    if(fractalSurface&&fractalCrackStrength>0.){
+        for(int i=0;i<2;i++){
+            vec3 delta=fractalCracks[i].xyz-surface;
+            float radius=fractalCracks[i].w;
+            if(radius<=0. || delta.y<=0.)continue;
+            // Two roof openings project oblique feathered slit pools. Bound
+            // the depth and penumbra in host metres, not camera distance.
+            vec2 drift=delta.xz-vec2(.27,-.18)*delta.y;
+            float lateral=length(drift)/radius;
+            float reach=1.-smoothstep(radius*.85,radius*2.5,delta.y);
+            float dapple=1.-smoothstep(.14,.85,lateral);
+            float facing=.18+.82*max(0.,dot(normalize(faceNormal),normalize(delta)));
+            light+=vec3(1.,.84,.57)*fractalCrackStrength*dapple*dapple*reach*facing;
+        }
+    }
     for(int i=0;i<gateLightCount;i++){
         vec3 delta=gateLights[i]-surface;float d2=dot(delta,delta);
         if(d2<30.){float fall=1.-d2/30.;float facing=.32+.68*max(0.,dot(normalize(faceNormal),delta/max(sqrt(d2),.001)));
             light+=vec3(.13,.65,.81)*fall*fall*facing*(1.0+.09*sin(effectTime*2.1));}
     }
-    if(beamReach>0.0){
+    float microWeight=0.0;
+    if(microBeam && beamReach>0.0){
+        // Normalize by reach before measuring distance: the smallest chambers
+        // must not inherit a fixed world-unit lower bound. Sample derivatives
+        // outside the per-fragment range cutoff so the terminal band is stable.
+        vec3 scaled=surface/beamReach;
+        float radius=length(scaled);
+        vec3 ray=scaled/max(radius,1e-5);
+        float alignment=dot(ray,beamDirection);
+        float pixelWidth=clamp(.5*fwidth(alignment),0.0,.018);
+        float edge=smoothstep(.78-pixelWidth,.975+pixelWidth,alignment);
+        float tail=1.0-smoothstep(.46,1.0,radius);
+        microWeight=edge*tail*(1.0-.30*min(radius*radius,1.0));
+        light+=vec3(1.18,1.08,0.90)*microWeight*(0.24+0.76*max(dot(faceNormal,-ray),0.0));
+    }else if(beamReach>0.0){
         float d2=dot(surface,surface);
         if(d2<beamReach*beamReach && d2>1e-16){
             vec3 ray=surface*inversesqrt(d2);
@@ -1265,7 +1372,9 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         vec3 halfVector=halfSum/max(length(halfSum),.0001);
         float direct=directLight;
         float glint=pow(max(0.0,dot(halfVector,eyeNormal)),160.0)*ambient*direct*.42;
-        if(beamReach>0.0){
+        if(microBeam){
+            glint+=pow(max(0.0,dot(v,eyeNormal)),110.0)*microWeight*.32;
+        }else if(beamReach>0.0){
             float d2=dot(surface,surface);
             if(d2>1e-16 && d2<beamReach*beamReach){
                 float cone=smoothstep(.84,.965,dot(-v,beamDirection));
@@ -2833,6 +2942,7 @@ void Renderer::configureField(unsigned shader){
     uvec(shader,"forward",view.forward);
     uvec(shader,"beamDirection",view.forward);
     glUniform1f(uni(shader,"beamReach"),view.torchRange);
+    glUniform1i(uni(shader,"microBeam"),view.microTorch);
     uvec(shader,"right",view.right);
     uvec(shader,"up",view.up);
     uvec(shader,"sky",{view.sky.r,view.sky.g,view.sky.b});
@@ -2853,6 +2963,14 @@ void Renderer::configureField(unsigned shader){
     const Vec microLight=view.fractalLight-view.camera;
     const F microLamp[4]{F(microLight.x),F(microLight.y),F(microLight.z),view.fractalLightRadius};
     glUniform4fv(uni(shader,"fractalLight"),1,microLamp);
+    F crackLamps[8]{};
+    for(int i=0;i<2;++i){
+        const auto d=view.fractalCracks[i]-view.camera;
+        crackLamps[i*4]=F(d.x);crackLamps[i*4+1]=F(d.y);
+        crackLamps[i*4+2]=F(d.z);crackLamps[i*4+3]=view.fractalCrackRadius;
+    }
+    glUniform4fv(uni(shader,"fractalCracks"),2,crackLamps);
+    glUniform1f(uni(shader,"fractalCrackStrength"),view.fractalCrackStrength);
     glUniform1i(uni(shader,"fractalHostMode"),view.fractalHostMode);
     if(view.fractalHostMode){
         const auto d=view.fractalHostAnchor-view.camera;
@@ -2979,6 +3097,9 @@ void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const 
         uvec(shader,"origin",high);
         uvec(shader,"originRemainder",relative-high);
         uvec(shader,"terrainOrigin",origin);
+        // Modulo in double before upload; world phase stays stable even
+        // where float absolute coordinates cannot distinguish millimetres.
+        uvec(shader,"fractalGrainOrigin",origin-Vec{std::floor(origin.x),std::floor(origin.y),std::floor(origin.z)});
         state.origin=origin;
     }
     if(fresh || state.terrain!=mesh.terrainSurface){

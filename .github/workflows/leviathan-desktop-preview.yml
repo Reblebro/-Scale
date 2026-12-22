@@ -60,11 +60,13 @@ jobs:
           ./dx-geometry-bridge-smoke
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/terrain-view-budget-test.cpp -o terrain-view-budget-test
           ./terrain-view-budget-test
-          for check in ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke field-weather-test tactile-effects-smoke fractal-dimensions-test fractal-nested-test fractal-fauna-smoke; do
+          for check in ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke field-weather-test tactile-effects-smoke fractal-dimensions-test fractal-nested-test fractal-fauna-smoke fractal-vault-test; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc "tests/$check.cpp" -o "$check"
             "./$check"
           done
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -c src/render.cpp -o immersion-render.o
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/fractal-fauna-art-smoke.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o fractal-fauna-art-smoke
+          ./fractal-fauna-art-smoke
           c++ -std=c++20 -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -Wall -Wextra -Werror -pthread -Isrc tests/fractal-macro-clues-test.cpp src/world.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o fractal-macro-clues-test
           ./fractal-macro-clues-test
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -c src/atmosphere.cpp -o immersion-atmosphere.o
@@ -93,6 +95,10 @@ jobs:
           timeout 120 xvfb-run -a ./realism-material-smoke "$PWD/material-fixture-proof"
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/fractal-host-render.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o fractal-host-render
           timeout 90 xvfb-run -a ./fractal-host-render "$PWD/fractal-host-fixture-proof"
+          for check in fractal-material-render micro-flashlight-render; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc "tests/$check.cpp" immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o "$check"
+            timeout 120 xvfb-run -a "./$check" "$PWD/$check-proof"
+          done
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/renderer-hud-regression.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o renderer-hud-regression
           timeout 120 xvfb-run -a ./renderer-hud-regression "$PWD/hud-fixture-proof"
           timeout 120 xvfb-run -a ./renderer-allocation-regression
@@ -184,7 +190,7 @@ jobs:
           grep -Fq 'PASS nested fractal three hosts' fractal-native.txt
           test "$(grep -c 'PASS FRACTAL FAUNA' fractal-native.txt)" = 3
           test "$(grep -c 'PASS fractal macro clue' fractal-native.txt)" = 3
-          python3 ../tools/verify_fractal_captures.py fractal-proof/frame --nested
+          python3 ../tools/verify_fractal_captures.py fractal-proof/frame --nested --vault
       - name: Retain native Linux immersion proof
         uses: actions/upload-artifact@v4
         with:
@@ -492,7 +498,7 @@ jobs:
                 }
                 if ($argsLine -eq $fractalArgs) {
                   if ($output -notlike '*PASS fractal seeded host discovery*' -or $output -notlike '*PASS nested fractal three hosts*' -or [regex]::Matches($output,'PASS FRACTAL FAUNA').Count -ne 3 -or [regex]::Matches($output,'PASS fractal macro clue').Count -ne 3) { throw 'Windows native fractal verification missing' }
-                  python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_fractal_captures.py') $fractalPrefix --nested
+                  python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_fractal_captures.py') $fractalPrefix --nested --vault
                   if ($LASTEXITCODE -ne 0) { throw 'Windows fractal screenshots invalid' }
                 }
                 if ($argsLine -like '*--verify-world-threads*') {
