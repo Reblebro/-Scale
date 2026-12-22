@@ -1,5 +1,7 @@
 #pragma once
 
+#include "input-config-write.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -77,19 +79,11 @@ struct Bindings {
         return true;
     }
     bool save() const {
-        if(file.empty())return true;
-        std::error_code error;
-        if(!file.parent_path().empty())
-            std::filesystem::create_directories(file.parent_path(),error);
-        if(error)return false;
-        auto pending=file;pending+=".tmp";
-        std::ofstream output(pending);
-        output<<"SCALE-GAMEPAD-1\n";
-        for(const auto& action:actions)output<<mapping[action.role]<<' ';
-        output<<'\n';output.close();
-        if(!output)return false;
-        std::filesystem::rename(pending,file,error);
-        return !error;
+        return input_config::save(file,[&](std::ofstream& output){
+            output<<"SCALE-GAMEPAD-1\n";
+            for(const auto& action:actions)output<<mapping[action.role]<<' ';
+            output<<'\n';
+        });
     }
     void load(){
         if(file.empty())return;
@@ -105,6 +99,10 @@ struct Bindings {
             }else if(!validPhysical(code))return;
             incoming.mapping[actions[i].role]=code;
         }
+        // The versioned format has exactly one binding per action. Reject
+        // a trailing token (including a suffix parsed after the final number).
+        input>>std::ws;
+        if(input.bad() || !input.eof())return;
         for(std::size_t i=0;i<actions.size();i++)
             for(std::size_t j=i+1;j<actions.size();j++)
                 if(incoming.mapping[actions[i].role]==incoming.mapping[actions[j].role])

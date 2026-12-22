@@ -13,10 +13,14 @@
 class Controller {
     SDL_GameController* pad{};
     gamepad::Bindings defaults{},*mapping=&defaults;
-    std::uint64_t mappingRevision=0;
+    std::uint64_t mappingRevision=0,deviceRevision=0;
+    bool lastAttached=false;
     std::array<bool,18> previous{},current{},blockedGameplay{};
     // 0..20 = SDL buttons; 21/22 = LT/RT digital threshold crossings.
     std::array<bool,23> rawPrevious{},rawCurrent{};
+    std::array<bool,15> tapDown{},tapComplete{};
+    std::array<bool,18> transientPressed{};
+    bool allowTaps=false;
     bool captureActive=false,captureNeutral=false;
     enum class Mode { Idle, One, Two, Locked };
     enum class DualMode { Undecided, Scrub };
@@ -28,7 +32,8 @@ class Controller {
     struct FingerContact {bool active=false;float x=0,y=0;};
     std::array<FingerContact,8> streamedFingers{};
     bool sawTouchEvent=false,sawButtonRelease=false,frameStarted=false;
-    bool releaseEventAwaitingPolledState=false;
+    bool releaseEventAwaitingPolledState=false,touchClickArmed=false;
+    bool pendingDeviceTouchCancel=false;
     bool commandHeld=false,commandStarted=false,commandReleased=false;
     double touchHoldSeconds=0;
     float touchCursorX=.5f,touchCursorY=.5f;
@@ -98,7 +103,7 @@ private:
             std::chrono::steady_clock::now()-lastGyroEvent<std::chrono::milliseconds(150);
         if(!gyroReading.streaming && receivedGyroEvent)clearGyroTrace();
     }
-    SDL_GameController* open(bool requireGyro=false){
+    SDL_GameController* open(){
         SDL_GameController* fallback=nullptr;
         for(int i=0;i<SDL_NumJoysticks();++i){
             if(!SDL_IsGameController(i))continue;
@@ -108,7 +113,7 @@ private:
                 if(fallback)SDL_GameControllerClose(fallback);
                 return candidate;
             }
-            if(!requireGyro && !fallback)fallback=candidate;
+            if(!fallback)fallback=candidate;
             else SDL_GameControllerClose(candidate);
         }
         return fallback;
@@ -116,7 +121,7 @@ private:
     void resetTouch(bool block){
         mode=Mode::Idle;dualMode=DualMode::Undecided;
         blocked=block;suppressClick=block;pendingClick=false;
-        clickEvent=false;gesture=Swipe::None;lastStep=scrubEvent=touchCount=0;
+        clickEvent=false;touchClickArmed=false;gesture=Swipe::None;lastStep=scrubEvent=touchCount=0;
         streamedFingers.fill({});
         commandHeld=commandStarted=commandReleased=false;
         touchHoldSeconds=0;commandDirection=-1;
@@ -158,11 +163,14 @@ private:
             if(mode==Mode::Idle){mode=Mode::One;originX=x;originY=y;}
             else if(mode==Mode::One){
                 const float dx=x-originX,dy=y-originY;
+                if(std::hypot(dx,dy)>.09f)touchHoldSeconds=0;
+                Swipe next=Swipe::None;
                 if(std::abs(dx)>=.28f && std::abs(dx)>std::abs(dy)*1.3f)
-                    gesture=dx<0?Swipe::PreviousMaterial:Swipe::NextMaterial;
+                    next=dx<0?Swipe::PreviousMaterial:Swipe::NextMaterial;
                 else if(std::abs(dy)>=.28f && std::abs(dy)>std::abs(dx)*1.3f)
-                    gesture=dy<0?Swipe::Day:Swipe::Night;
-                if(gesture!=Swipe::None){
+                    next=dy<0?Swipe::Day:Swipe::Night;
+                if(next!=Swipe::None){
+                    gesture=next;
                     mode=Mode::Locked;blocked=suppressClick=true;pendingClick=false;
                     touchHoldSeconds=0;
                 }
@@ -189,22 +197,47 @@ private:
             }
         }
     }
+    void cancelTouchSequence(){
+        const bool cancel=commandHeld||commandReleased;
+        resetTouch(true);
+        commandReleased=cancel;
+    }
+    void deliverDeviceTouchCancel(){
+        if(!pendingDeviceTouchCancel)return;
+        pendingDeviceTouchCancel=false;
+        // A device change is never a deliberate release/selection, but
+        // the UI still needs a release edge to close its touch-opened wheel.
+        resetTouch(true);
+        commandReleased=true;
+    }
     void sampleTouch(){
+        // The snapshot is authoritative on a frame with no touch events.
+        // Synchronize the per-finger event cache as well as the centroid.
+        streamedFingers.fill({});
         int contacts=0;
         float x=0,y=0;
         if(SDL_GameControllerGetNumTouchpads(pad)>0){
             const int fingers=std::clamp(SDL_GameControllerGetNumTouchpadFingers(pad,0),0,8);
+            if(fingers==0 && commandHeld){cancelTouchSequence();return;}
             for(int i=0;i<fingers;++i){
                 Uint8 state=0;
                 float px=0,py=0,pressure=0;
-                if(SDL_GameControllerGetTouchpadFinger(pad,0,i,&state,&px,&py,&pressure)==0 &&
-                   state && std::isfinite(px) && std::isfinite(py)){
-                    x+=std::clamp(px,0.f,1.f);
-                    y+=std::clamp(py,0.f,1.f);
+                if(SDL_GameControllerGetTouchpadFinger(pad,0,i,&state,&px,&py,&pressure)!=0 ||
+                   (state && (!std::isfinite(px)||!std::isfinite(py)))){
+                    // A missed or malformed read isn't a finger release;
+                    // never fire the last selected command on bad input.
+                    cancelTouchSequence();
+                    return;
+                }
+                if(state){
+                    auto& contact=streamedFingers[std::size_t(i)];
+                    contact={true,std::clamp(px,0.f,1.f),std::clamp(py,0.f,1.f)};
+                    x+=contact.x;
+                    y+=contact.y;
                     ++contacts;
                 }
             }
-        }
+        }else if(commandHeld){cancelTouchSequence();return;}
         scanTouch(contacts,x,y);
     }
     bool ownsEvent(std::int32_t which) const{
@@ -221,6 +254,7 @@ public:
         SDL_version version{};SDL_GetVersion(&version);
         hardwareTimestamp=version.major==2 && version.minor>=26;
         if(SDL_InitSubSystem(0x2000)==0)pad=open();
+        lastAttached=connected();
         discoverGyro();
     }
     ~Controller(){disableGyro();if(pad)SDL_GameControllerClose(pad);}
@@ -243,23 +277,28 @@ public:
                 disableGyro();
                 gyroReading.available=available;
             }
-            if(available)return;
-            auto* candidate=open(true);
-            if(!candidate)return;
-            disableGyro();SDL_GameControllerClose(pad);pad=candidate;
-        }else{
-            disableGyro();
-            if(pad)SDL_GameControllerClose(pad);
-            pad=open();
+            // An unrelated, gyro-capable pad joining must not steal an
+            // attached player's controls. Startup/fallback still chooses
+            // a gyro-capable pad first when nobody is active.
+            return;
         }
+        disableGyro();
+        if(pad)SDL_GameControllerClose(pad);
+        pad=open();
+        lastAttached=connected();
+        ++deviceRevision;
         discoverGyro();previous.fill(false);current.fill(false);
         rawPrevious.fill(false);rawCurrent.fill(false);
         captureActive=captureNeutral=false;
-        blockedGameplay.fill(false);resetTouch(true);
+        blockedGameplay.fill(false);
+        pendingDeviceTouchCancel|=commandHeld||commandReleased;
+        resetTouch(true);
         // A new controller can connect with a button already held. Treat
         // its first sample as the baseline, never as a new button press.
         scope=Scope::None;
         sawTouchEvent=sawButtonRelease=releaseEventAwaitingPolledState=false;
+        tapDown.fill(false);tapComplete.fill(false);transientPressed.fill(false);
+        allowTaps=false;
     }
     double axis(int index) const{
         if(!pad || !SDL_GameControllerGetAttached(pad))return 0;
@@ -270,6 +309,8 @@ public:
     // Begin before SDL_PollEvent() so even a complete down/move/up in one
     // rendered frame survives as one gesture instead of vanishing on release.
     void beginFrame(){
+        tapDown.fill(false);tapComplete.fill(false);transientPressed.fill(false);
+        allowTaps=false;
         gyroStream.beginFrame();
         frameStarted=true;gesture=Swipe::None;scrubEvent=0;clickEvent=false;
         commandStarted=commandReleased=false;
@@ -283,30 +324,81 @@ public:
         }else clearGyroTrace();
     }
     void suspendGyro(){disableGyro();}
+    // Invoke on the focus event itself. Polling can see focus already
+    // restored when loss and regain both occur before the next sample.
+    void suspendInput(){
+        suspendGyro();
+        pendingDeviceTouchCancel|=commandHeld||commandReleased;
+        resetTouch(true);
+        scope=Scope::None;
+        previous.fill(false);current.fill(false);blockedGameplay.fill(false);
+        rawPrevious.fill(false);rawCurrent.fill(false);
+        tapDown.fill(false);tapComplete.fill(false);transientPressed.fill(false);
+        captureActive=captureNeutral=allowTaps=false;
+        sawTouchEvent=sawButtonRelease=releaseEventAwaitingPolledState=false;
+    }
+    bool mappingChanged(std::int32_t which){
+        if(!ownsEvent(which))return false;
+        suspendInput();
+        discoverGyro();
+        return true;
+    }
     const gamepad::GyroStream& gyroTrace() const{return gyroStream;}
     void touchEvent(const SDL_ControllerTouchpadEvent& event){
         if(!ownsEvent(event.which) || event.touchpad!=0 ||
            event.finger<0 || event.finger>=int(streamedFingers.size()))return;
-        if(!std::isfinite(event.x) || !std::isfinite(event.y)){
-            resetTouch(true);return;
-        }
         sawTouchEvent=true;
-        auto& contact=streamedFingers[std::size_t(event.finger)];
-        contact.active=event.type!=platform::ControllerTouchpadUp;
-        contact.x=std::clamp(event.x,0.f,1.f);
-        contact.y=std::clamp(event.y,0.f,1.f);
-        int count=0;float x=0,y=0;
-        for(const auto& finger:streamedFingers)if(finger.active){
-            ++count;x+=finger.x;y+=finger.y;
+        if(!std::isfinite(event.x) || !std::isfinite(event.y)){
+            cancelTouchSequence();
+            return;
         }
-        scanTouch(count,x,y);
+        auto& contact=streamedFingers[std::size_t(event.finger)];
+        const bool lifted=event.type==platform::ControllerTouchpadUp;
+        const float xPos=std::clamp(event.x,0.f,1.f),yPos=std::clamp(event.y,0.f,1.f);
+        contact.x=xPos;
+        contact.y=yPos;
+        const auto scanStream=[&](){
+            int count=0;float x=0,y=0;
+            for(const auto& finger:streamedFingers)if(finger.active){
+                ++count;x+=finger.x;y+=finger.y;
+            }
+            scanTouch(count,x,y);
+        };
+        // A driver's Lift packet can hold the only final coordinate.
+        // Apply it before dropping the contact, for both a quick swipe
+        // and the selected command on a held wheel.
+        if(lifted && contact.active)scanStream();
+        contact.active=!lifted;
+        scanStream();
+    }
+    bool quickDigitalTap(int physical) const{
+        return allowTaps && physical>=0 && physical<int(tapDown.size()) &&
+            tapComplete[physical] && !tapDown[physical] &&
+            !rawPrevious[physical] && !rawCurrent[physical];
     }
     void buttonEvent(const SDL_ControllerButtonEvent& event){
-        if(event.button==20 && event.type==platform::ControllerButtonUp &&
-           ownsEvent(event.which)){
-            sawButtonRelease=true;
-            // SDL's current button state may update on the following frame.
-            releaseEventAwaitingPolledState=true;
+        if(!ownsEvent(event.which))return;
+        if(event.button<tapDown.size()){
+            // Preserve a real press+release that fits entirely between
+            // snapshots. A lone delayed release cannot synthesize a tap.
+            if(event.type==platform::ControllerButtonDown)tapDown[event.button]=true;
+            else if(event.type==platform::ControllerButtonUp && tapDown[event.button]){
+                tapComplete[event.button]=true;
+                tapDown[event.button]=false;
+            }
+        }
+        if(event.button==20){
+            if(event.type==platform::ControllerButtonDown)touchClickArmed=true;
+            if(event.type==platform::ControllerButtonUp){
+                // A release seen after hotplug/focus or duplicate delivery
+                // cannot confirm a menu unless we've seen its press.
+                if((touchClickArmed||current[Touchpad]) && !releaseEventAwaitingPolledState){
+                    sawButtonRelease=true;
+                    // SDL may update its polled button on the next frame.
+                    releaseEventAwaitingPolledState=true;
+                }
+                touchClickArmed=false;
+            }
         }
     }
     void sample(bool focused,bool gameplay=false,bool menus=false){
@@ -316,12 +408,22 @@ public:
         rawPrevious=rawCurrent;rawCurrent.fill(false);
         // Poll capability and health; only timestamped sensor events drive aiming.
         sampleGyro(focused);
-        if(!pad || !focused || !SDL_GameControllerGetAttached(pad)){
-            resetTouch(true);scope=Scope::None;
+        const bool attached=connected();
+        if(attached!=lastAttached){
+            lastAttached=attached;
+            ++deviceRevision;
+        }
+        if(!focused || !attached){
+            cancelTouchSequence();
+            deliverDeviceTouchCancel();
+            scope=Scope::None;
             releaseEventAwaitingPolledState=false;return;}
         for(int i=0;i<15;++i)rawCurrent[i]=SDL_GameControllerGetButton(pad,i)!=0;
         rawCurrent[20]=SDL_GameControllerGetButton(pad,20)!=0;
-        rawCurrent[21]=axis(4)>.28;rawCurrent[22]=axis(5)>.28;
+        // Two thresholds prevent noisy trigger values from generating
+        // multiple digital presses when resting near the actuation point.
+        rawCurrent[21]=axis(4)>(rawPrevious[21]?.23:.28);
+        rawCurrent[22]=axis(5)>(rawPrevious[22]?.23:.28);
         // Game actions read logical roles, not hard-coded physical buttons.
         // Start and touchpad click remain dedicated recovery/gesture inputs.
         for(const auto& action:gamepad::actions){
@@ -331,7 +433,8 @@ public:
             current[action.role]=raw>=0 && raw<int(rawCurrent.size()) &&
                                  rawCurrent[raw];
         }
-        if(mappingRevision!=mapping->revision){
+        const bool remapped=mappingRevision!=mapping->revision;
+        if(remapped){
             // The button just used for rebinding remains physically down.
             // Re-baseline the logical roles so it is not interpreted as
             // a new menu confirmation, weapon action or gameplay press.
@@ -341,7 +444,8 @@ public:
                 if(current[i])blockedGameplay[i]=true;
         }
         const Scope next=gameplay?Scope::Gameplay:menus?Scope::Menu:Scope::None;
-        if(next!=scope){
+        const bool entered=next!=scope;
+        if(entered){
             resetTouch(true);
             scope=next;
             // Focus restoration and gameplay/menu transitions must not
@@ -355,16 +459,23 @@ public:
         }
         for(std::size_t i=0;i<current.size();++i)
             if(!current[i])blockedGameplay[i]=false;
-        if(scope==Scope::None){resetTouch(true);return;}
+        if(scope==Scope::None){resetTouch(true);deliverDeviceTouchCancel();return;}
+        allowTaps=!remapped && !entered;
+        if(allowTaps)for(const auto& action:gamepad::actions)
+            transientPressed[action.role]=quickDigitalTap(mapping->physical(action.role));
         if(!sawTouchEvent)sampleTouch(); // Snapshot fallback for SDL backends without events.
         const bool released=sawButtonRelease ||
             (previous[Touchpad] && !current[Touchpad] && !releaseEventAwaitingPolledState);
-        if(released && !suppressClick){
-            if(touchCount==0)clickEvent=true;
-            else pendingClick=true;
+        if(released){
+            touchClickArmed=false;
+            if(!suppressClick){
+                if(touchCount==0)clickEvent=true;
+                else pendingClick=true;
+            }
         }
         if(touchCount==0 && !current[Touchpad])suppressClick=false;
         if(!current[Touchpad])releaseEventAwaitingPolledState=false;
+        deliverDeviceTouchCancel();
     }
     // Capture arms only after all buttons/triggers have been released.
     // Pressing A to begin capture cannot bind A by accident.
@@ -377,35 +488,53 @@ public:
             captureActive=true;captureNeutral=false;
             return -1;
         }
-        bool neutral=true;
-        for(int code=0;code<int(rawCurrent.size());++code)
-            if(gamepad::validPhysical(code==21?gamepad::TriggerLeft:
-                                       code==22?gamepad::TriggerRight:code) &&
-               rawCurrent[code])neutral=false;
-        if(!captureNeutral){
-            if(neutral)captureNeutral=true;
+        // Start/Options is the hardwired capture cancel. In the same frame,
+        // the caller reads capture before routing Start, so never return
+        // another button from a chord with the cancel button.
+        if(rawCurrent[Start] || quickDigitalTap(Start)){
+            captureNeutral=false;
             return -1;
         }
+        int heldCount=0, candidate=-1;
         for(int code=0;code<int(rawCurrent.size());++code){
             const int physical=code==21?gamepad::TriggerLeft:
                                code==22?gamepad::TriggerRight:code;
-            if(gamepad::validPhysical(physical) &&
-               rawCurrent[code] && !rawPrevious[code]){
-                captureActive=captureNeutral=false;
-                return physical;
-            }
+            if(!gamepad::validPhysical(physical)||
+               !(rawCurrent[code]||quickDigitalTap(code)))continue;
+            ++heldCount;
+            if(!rawPrevious[code])candidate=physical;
         }
-        return -1;
+        if(heldCount>1){
+            captureNeutral=false; // don't make the lowest SDL code win a chord
+            return -1;
+        }
+        if(!captureNeutral){
+            if(heldCount==0)captureNeutral=true;
+            return -1;
+        }
+        if(candidate!=-1)captureActive=captureNeutral=false;
+        return candidate;
     }
     bool held(Button button) const{return current[button];}
     bool gameplayHeld(Button button) const{
         return scope==Scope::Gameplay && current[button] && !blockedGameplay[button];
     }
-    bool pressed(Button button) const{return current[button] && !previous[button];}
+    bool gameplayTapped(Button button) const{
+        return scope==Scope::Gameplay && transientPressed[button];
+    }
+    bool pressed(Button button) const{
+        return transientPressed[button] || (current[button] && !previous[button]);
+    }
+    bool timeTogglePressed() const{
+        // Both members must pass the same resume/remap gate as movement.
+        return gameplayHeld(Sprint) && gameplayHeld(Crouch) &&
+            (pressed(Sprint) || pressed(Crouch));
+    }
     Swipe swipe() const{return gesture;}
     int scrubSteps() const{return scrubEvent;}
     bool touchpadClicked() const{return clickEvent;}
     bool connected() const{return pad && SDL_GameControllerGetAttached(pad);}
+    std::uint64_t connectionRevision() const{return deviceRevision;}
     bool hasTouchSurface() const{return connected() &&
         SDL_GameControllerGetNumTouchpads(pad)>0;}
     // Long hold takes priority only after a stationary finger has remained
@@ -416,7 +545,7 @@ public:
         if(std::hypot(touchCursorX-originX,touchCursorY-originY)>.09f){
             touchHoldSeconds=0;return;
         }
-        touchHoldSeconds+=std::clamp(seconds,0.0,.10);
+        if(std::isfinite(seconds))touchHoldSeconds+=std::clamp(seconds,0.0,.10);
         if(touchHoldSeconds>=.38){
             commandHeld=commandStarted=true;
             suppressClick=true;pendingClick=false;

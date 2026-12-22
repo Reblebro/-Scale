@@ -1,4 +1,9 @@
+#include <cstring>
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 #include "render.hpp"
+#include "shore-waterline.hpp"
 #include "terrain-normals.hpp"
 #include "horizon-performance.hpp"
 #include "platform.hpp"
@@ -7,6 +12,7 @@
 #include <array>
 #include <fstream>
 #include <iostream>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -90,15 +96,6 @@ U program(const char* vertex,const char* fragment) {
     }
     return result;
 }
-std::unordered_map<U,std::unordered_map<std::string_view,I>> uniformCache;
-I uni(U program,const char* name) {
-    auto& known=uniformCache[program];
-    auto found=known.find(name);
-    if(found!=known.end())return found->second;
-    return known.emplace(name,glGetUniformLocation(program,name)).first->second;
-}
-void uvec(U program,const char* name,Vec value) { glUniform3f(uni(program,name),value.x,value.y,value.z); }
-
 // A small depth-only atlas for the nearby forest. Direction matches the sky.
 
 
@@ -133,6 +130,34 @@ uniform vec3 shadowOffset,sunDir,sunRight,sunUp;
 uniform float shadowRadius;
 uniform int canopySteps,shadowFilter;
 uniform float shadowWeight,solarTwilight;
+// Optical density, eye height above sea, fog horizon range, cloud cover.
+uniform vec4 fieldWeather;
+uniform vec4 mistPhase; // advected x/z phase, daylight, solar elevation
+vec3 weatherAir(vec3 color,vec3 ray,float travel){
+    if(fieldWeather.x<=0. || travel<=.01)return color;
+    // Integrate only inside the shallow coastal/valley slab; sky, terrain
+    // and water use the same camera-relative world phase and far endpoint.
+    float y=fieldWeather.y,dy=ray.y;
+    const float low=-.3,high=10.8;
+    float start=0.,end=min(travel,fieldWeather.z);
+    if(abs(dy)>1e-4){
+        float a=(low-y)/dy,b=(high-y)/dy;
+        start=max(start,min(a,b));end=min(end,max(a,b));
+    }else if(y<=low||y>=high)return color;
+    float span=end-start;
+    if(span<=0.)return color;
+    float a=start+span*.23,b=start+span*.71;
+    vec2 q=vec2(dot(ray.xz,vec2(.092,.048)),dot(ray.xz,vec2(-.041,.083)));
+    vec2 phase=q*vec2(a,b)+mistPhase.xy;
+    float left=smoothstep(low,low+1.3,y+a*dy)*(1.-smoothstep(2.4,high,y+a*dy));
+    float right=smoothstep(low,low+1.3,y+b*dy)*(1.-smoothstep(2.4,high,y+b*dy));
+    float mass=span*(left*(.64+.27*sin(phase.x))+right*(.64+.27*sin(phase.y)))*.5;
+    float blend=min(.61,1.-exp2(-fieldWeather.x*mass*.12));
+    float face=pow(max(0.,dot(ray,sunDir)),3.);
+    vec3 colorDay=mix(vec3(.54,.65,.67),vec3(.84,.65,.45),solarTwilight*(.16+.59*face));
+    vec3 tint=mix(vec3(.060,.100,.147),colorDay,mistPhase.z);
+    return mix(color,tint,blend);
+}
 vec3 canopyCoord(vec3 point){
     vec3 p=point+shadowOffset;
     return vec3(vec2(dot(p,sunRight),dot(p,sunUp))/(2.0*shadowRadius)+.5,
@@ -208,15 +233,31 @@ vec3 canopyAir(vec3 ray,float travel){
     vec3 increment=vec3(dot(ray,sunRight)/(2.0*shadowRadius),
         dot(ray,sunUp)/(2.0*shadowRadius),-dot(ray,sunDir)/200.0)*stepLength;
     float attenuation=exp(-first*.032),decay=exp(-stepLength*.032);
-    for(int i=0;i<32;i++,uv+=increment,attenuation*=decay){
-        if(i>=steps)break;
-        float edge=mapEdge(uv);
-        if(edge<=0.0 || uv.z<=0.0 || uv.z>=1.0)continue;
-        float lit=shadowTap(uv,vec2(0.0),.0008);
-        sum+=lit*edge*attenuation;
+    // All sample positions form a line in atlas space. The inner .43
+    // rectangle has exactly unit edge weight, so when the whole segment
+    // lies safely inside it we can remove the repeated edge/depth tests.
+    // Keep a margin for FP accumulation; border rays retain the full path.
+    vec3 last=uv+increment*float(steps-1);
+    vec3 lo=min(uv,last),hi=max(uv,last);
+    bool interior=all(greaterThan(lo,vec3(.0701,.0701,.0001))) &&
+                  all(lessThan(hi,vec3(.9299,.9299,.9999)));
+    for(int i=0;i<steps;i++,uv+=increment,attenuation*=decay){
+        float edge=1.0;
+        if(!interior){
+            edge=mapEdge(uv);
+            if(edge<=0.0 || uv.z<=0.0 || uv.z>=1.0)continue;
+        }
+        sum+=shadowTap(uv,vec2(0.0),.0008)*edge*attenuation;
     }
     float phase=.43+.57*pow(max(dot(ray,sunDir),0.0),3.0);
-    return mix(vec3(1.0,.81,.48),vec3(1.0,.46,.20),solarTwilight)*sum*stepLength*.025*phase*shadowWeight;
+    float brightness=.025;
+    if(fieldWeather.x>0.){
+        // Retain the original canopy visibility samples and multiply only
+        // real sunlight. Wet low sun makes the occlusion shafts more legible.
+        float lowSun=smoothstep(.075,.23,mistPhase.w)*(1.-smoothstep(.27,.52,mistPhase.w));
+        brightness*=1.+2.5*lowSun*fieldWeather.x*(1.-.66*fieldWeather.w);
+    }
+    return mix(vec3(1.0,.81,.48),vec3(1.0,.46,.20),solarTwilight)*sum*stepLength*brightness*phase*shadowWeight;
 }
 )GLSL";
 std::string withCanopy(const char* shader){
@@ -224,6 +265,7 @@ std::string withCanopy(const char* shader){
     source.insert(source.find('\n')+1,canopyLighting);
     return source;
 }
+static_assert(Water==14, "campaign water layer in the field shader");
 constexpr const char* fieldVertex=R"GLSL(#version 330 core
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
@@ -233,6 +275,9 @@ layout(location=4) in vec3 shade;
 uniform vec3 origin, originRemainder, forward, right, up;
 uniform vec2 rotation,tilt;
 uniform float gait;
+uniform vec3 rustleCenter;
+uniform vec2 rustle;
+uniform vec4 grassBreeze; // direction, world phase and bounded amplitude
 uniform float scale, aspect, zNear, zFar, fov, ambient;
 out vec3 surface,terrainPosition,n,sunlight;
 flat out vec3 tint;
@@ -241,6 +286,7 @@ uniform vec3 terrainOrigin;
 uniform vec3 fieldSun,sunTint;
 out vec2 tex;
 flat out int layer;
+flat out float coastalReceiver;
 out float distanceToEye;
 void main() {
     mat3 rot=mat3(rotation.x,0,-rotation.y, 0,1,0, rotation.y,0,rotation.x);
@@ -249,10 +295,31 @@ void main() {
     if(gait!=0.0)local.z+=gait*sign(local.x)*clamp((0.68-local.y)/0.68,0.0,1.0);
     surface=(origin+rot*incline*local*scale)+originRemainder;
     terrainPosition=terrainOrigin+rot*incline*local*scale;
+    // Ground-cover tags are intentionally below the .25 coastal/canopy marker.
+    float blade=fract(material);
+    if(rustle.y>0. && blade>0. && blade<.20){
+        vec3 relative=surface-rustleCenter;
+        float dist=length(relative.xz);
+        float falloff=(1.-smoothstep(0.,rustle.x,dist))*
+                      (1.-smoothstep(.60,1.30,abs(relative.y)));
+        vec2 away=relative.xz/max(dist,.012);
+        vec3 displacement=vec3(away.x,-.42,away.y)*(blade*8.*rustle.y*falloff);
+        surface+=displacement;terrainPosition+=displacement;
+    }
+    if(grassBreeze.w>0. && blade>0. && blade<.20){
+        float distance2=dot(surface,surface);
+        if(distance2<900.){
+            float air=.55+.45*sin(dot(surface.xz,vec2(.64,.39))+grassBreeze.z);
+            float tip=blade*8.;
+            float amount=tip*tip*grassBreeze.w*air*(1.-smoothstep(230.,900.,distance2));
+            vec3 bend=vec3(grassBreeze.x,-.23,grassBreeze.y)*amount;
+            surface+=bend;terrainPosition+=bend;
+        }
+    }
     float d=dot(surface,forward);
     gl_Position=vec4(dot(surface,right)*fov/aspect,dot(surface,up)*fov,
         (zFar+zNear)/(zFar-zNear)*d-(2*zFar*zNear)/(zFar-zNear),d);
-    n=rot*incline*normal; tint=shade; skinTint=shade; tex=uv; layer=int(material);
+    n=rot*incline*normal; tint=shade; skinTint=shade; tex=uv; layer=int(material); coastalReceiver=fract(material);
     float sun=max(dot(n,fieldSun),0.0);
     vec3 bounce=mix(vec3(0.68,0.59,0.51),vec3(0.80,0.88,0.98),0.5+0.5*n.y);
     sunlight=ambient*(bounce+vec3(0.41,0.36,0.29)*sunTint*sun);
@@ -264,7 +331,7 @@ const std::string fieldFragmentStorage =
 in vec3 surface,terrainPosition,n,sunlight;
 flat in vec3 tint;
 in vec3 skinTint;
-uniform bool terrainSurface,twoSidedLeaf;
+uniform bool terrainSurface,twoSidedLeaf,ultraRootReceiver;
 uniform sampler3D geology;
 uniform vec3 detailPhase0,detailPhase1,woodPhase0,woodPhase1;
 uniform float detailFrequency,detailBlend,detailAmount,detailInvBody;
@@ -272,6 +339,7 @@ uniform int surfaceQuality;
 
 in vec2 tex;
 flat in int layer;
+flat in float coastalReceiver;
 in float distanceToEye;
 uniform sampler2DArray materials;
 uniform sampler2D northSkin;
@@ -280,9 +348,23 @@ uniform vec4 lamps[8];
 uniform vec3 lampTint[8];
 uniform float trailRadius;
 uniform int lightCount;
+uniform vec4 groundContacts[8]; // camera-relative world positions, W = footprint radius
+uniform int groundContactCount;
+uniform float materialDaylight;
 uniform vec3 gateLights[2];
 uniform int gateLightCount;
 uniform float effectTime;
+uniform vec3 waterEyePhase;
+uniform bool organicOcean;
+uniform vec3 oceanCurlPhase;
+uniform vec4 oceanChopPhase;
+uniform vec2 oceanFinePhase;
+uniform vec4 rippleEyePhase;
+uniform float rippleFrequency,rippleBlend,rippleAmount;
+uniform bool submerged;
+uniform vec3 waterExtinction;
+uniform vec2 causticEyePhase;
+uniform vec2 coastOptics; // enabled, sea plane relative to the eye
 uniform vec3 beamDirection;
 uniform float beamReach;
 #ifdef CLIPPED
@@ -293,6 +375,7 @@ uniform float cutOwnerInset;
 uniform float fog,emissive,cellGrid,lodBias;
 uniform float ambient;
 uniform vec3 fieldSun,sunTint;
+uniform vec4 fieldLunar; // sky moon direction and night contribution
 #ifdef LOG_DEPTH
 uniform float depthNear,depthNormalization;
 #endif
@@ -300,22 +383,53 @@ out vec4 pixel;
 // The noise is a volume in world units. A newly cut wall samples the same
 // folded beds as its floor and neighboring chunks, at every mesh resolution.
 vec3 groundColor(vec3 p,vec3 normal,out float relief){
-    float drift=texture(geology,p*(1.8/64.0)).r;
     if(layer==8){
-        // Three scales of longitudinal bark, not isotropic brown rock.
-        float broad=texture(geology,p*vec3(1.35,.065,1.35)/64.0).r;
-        vec3 warp=p+vec3((broad-.5)*.31,0,(drift-.5)*.31);
-        float folds=texture(geology,warp*vec3(5.8,.19,5.8)/64.0).r;
-        float fibers=surfaceQuality>=2?texture(geology,warp*vec3(24.0,.95,24.0)/64.0).r:folds;
-        relief=folds*.65+fibers*.35;
-        float furrow=smoothstep(.20,.78,folds+.22*(fibers-.5));
-        vec3 darkBark=vec3(.19,.115,.065), lightBark=vec3(.49,.34,.22);
-        vec3 bark=mix(darkBark,lightBark,furrow)*(.84+.31*broad);
-        bark+=vec3(.10,.062,.031)*(fibers-.5);
-        float moss=smoothstep(.62,.82,texture(geology,p*(1.1/64.0)+vec3(.13,.43,.27)).r);
-        return mix(bark,vec3(.24,.29,.12),moss*(.22+.33*max(normal.y,0.0)))*(.84+.30*fibers);
+        // These are continuous absolute-world fields, not face UV tiles.
+        // The bole stretches its fibers vertically. On rising root shoulders,
+        // extend the same bands outward along the grain instead of exposing a
+        // round transverse noise cross section. Slope only blends fields; it
+        // never selects between two coordinate systems at a voxel boundary.
+        vec3 q=p/64.;
+        float bend=texture(geology,q*vec3(2.,.33,2.)+vec3(.23,.17,.62)).r-.5;
+        vec3 w=q+vec3(bend,0.,-bend)*.004;
+        vec3 along=vec3(10.,.32,10.);
+        float grain=texture(geology,w*along).r;
+        float fine=surfaceQuality>=2?texture(geology,w*along*4.2+vec3(.29,.21,.68)).r:grain;
+        float shoulder=smoothstep(.24,.83,normal.y);
+        if(shoulder>0.){
+            vec2 radial=normal.xz*normal.xz+vec2(.04);
+            float acrossX=radial.y/(radial.x+radial.y);
+            float x=texture(geology,w*vec3(1.5,.61,13.)+vec3(.18,.54,.11)).r;
+            float z=texture(geology,w*vec3(13.,.61,1.5)+vec3(.18,.54,.11)).r;
+            float root=mix(x,z,acrossX);
+            grain=mix(grain,root,shoulder*.93);
+            float rootFibers=root;
+            if(surfaceQuality>=2){
+                // Keep the fine octave elongated on the flare too, rather
+                // than washing it out with the broad root octave.
+                float xf=texture(geology,w*vec3(5.,1.5,44.)+vec3(.69,.12,.39)).r;
+                float zf=texture(geology,w*vec3(44.,1.5,5.)+vec3(.69,.12,.39)).r;
+                rootFibers=mix(xf,zf,acrossX);
+            }
+            fine=mix(fine,rootFibers,shoulder*.88);
+        }
+        float split=grain+.15*(fine-.5);
+        float plate=smoothstep(.27,.72,split);
+        float crease=1.-smoothstep(.22,.37,split);
+        float edge=smoothstep(.38,.48,split)*(1.-smoothstep(.48,.62,split));
+        float resolved=1.-smoothstep(.065,.24,fwidth(split));
+        vec3 bark=mix(vec3(.235,.154,.109),vec3(.434,.310,.220),plate);
+        float fiberContrast=(fine-.5)*(1.-smoothstep(.08,.29,fwidth(fine)));
+        bark+=fiberContrast*vec3(.142,.104,.073);
+        bark*=1.-crease*resolved*(surfaceQuality>=2?.27:.18);
+        bark+=edge*resolved*vec3(.029,.019,.013);
+        relief=.64*plate+.23*fiberContrast+.13*edge*resolved;
+        // No low-frequency green paste on the root flare. Moss, where wanted,
+        // belongs to discrete growth/ground-cover art, not a slope color mask.
+        return bark*(1.+bend*.07);
     }
-    else if(layer==9){
+    float drift=texture(geology,p*(1.8/64.0)).r;
+    if(layer==9){
         // Deep forest greens, fresh tips, small clusters and fine veins.
         float mass=texture(geology,p*vec3(.76,1.1,.76)/64.0).r;
         float sprays=texture(geology,p*vec3(4.8,6.5,4.8)/64.0+vec3(.1,.48,.23)).r;
@@ -410,10 +524,27 @@ vec3 microstructure(vec3 pigment,out float microHeight,out float microInfluence)
     microInfluence=detailAmount*distanceFade;
     float contrast=layer==1 || layer==9?.72:layer==8?.87:1.0;
     float amount=detailAmount*distanceFade*contrast;
+    // At human size the shaped cracks own bark color. Preserve finer
+    // world-phase detail on scaled-down inspection, not macro stipple.
+    if(layer==8)amount*=mix(.28,1.,smoothstep(5.,24.,detailInvBody));
     float relief=(grain-.5)*1.10;
     vec3 shade=vec3(relief*.95,relief,relief*1.05);
     if(layer==1 || layer==9)shade+=vec3(.06,.12,-.035)*(grain-.5);
     return max(vec3(0.0),pigment*(vec3(1.0)+amount*shade));
+}
+// Meter-space mineral chips and vegetation. Two independently displaced
+// granular bands instead of screen-space noise; their mip and shape masks
+// fade out as they pass Nyquist. The existing microstructure owns zoom.
+vec4 groundGrit(vec3 p,vec3 grainAxis){
+    vec3 q=p*grainAxis;
+    vec3 dx=dFdx(surface)*grainAxis,dy=dFdy(surface)*grainAxis;
+    float footprint=max(length(dx),length(dy));
+    float visible=1.-smoothstep(.011,.043,footprint);
+    vec3 coarseQ=q*.43;
+    float coarse=textureGrad(geology,coarseQ+vec3(.24,.72,.39),dx*.43,dy*.43).r;
+    float fine=textureGrad(geology,q+vec3(.63,.19,.48),dx,dy).r;
+    float spark=textureGrad(geology,q*2.12+vec3(.15,.47,.86),dx*2.12,dy*2.12).r;
+    return vec4(coarse,fine,spark,visible);
 }
 // Screen-space derivatives create relief without extra collision geometry.
 // Derivative fade keeps the grain stable as the player walks away.
@@ -434,12 +565,180 @@ vec3 materialNormal(vec3 p,vec3 normal,float height,float strength){
     return normalize(normal-slope*.75);
 }
 
-void main() {
+// These wave vectors are uploaded with a modulo-2pi eye offset. Working
+// in camera-relative coordinates retains ripples far from the world origin.
+// The octave has bounded slope (rather than height) so shrinking cannot
+// grow the normals without limit. Derivatives suppress unsampled bands.
+vec2 capillarySlope(float frequency,vec2 phase,vec2 dx,vec2 dy){
+    vec2 k0=vec2(6.1,3.7)*frequency,k1=vec2(-3.9,7.2)*frequency;
+    vec2 fx=vec2(dot(dx,k0),dot(dx,k1)),fy=vec2(dot(dy,k0),dot(dy,k1));
+    vec2 fade=1.-smoothstep(vec2(.45),vec2(2.25),max(abs(fx),abs(fy)));
+    vec2 slopes=cos(vec2(dot(surface.xz,k0),dot(surface.xz,k1))+phase)*fade;
+    // Constant directions (k0 and k1 share a positive scalar frequency).
+    return vec2(.855004,.518622)*slopes.x*.105+vec2(-.476283,.879291)*slopes.y*.075;
+}
+// Sequential perpendicular shears sculpt an aperiodic-looking patchwork
+// without folding the domain. Transform the pixel footprint after each
+// octave, then transform the final slope back by the chain rule.
+void oceanShear(inout vec2 p,inout mat2 J,vec2 dx,vec2 dy,vec2 k,float phase,float amplitude){
+    float footprint=max(abs(dot(k,J*dx)),abs(dot(k,J*dy)));
+    float retain=1.-smoothstep(.38,1.90,footprint);
+    vec2 sideways=vec2(-k.y,k.x)*(amplitude/length(k));
+    float t=dot(k,p)+phase;
+    p+=sideways*(sin(t)*retain);
+    J=(mat2(1.)+outerProduct(sideways,k)*(cos(t)*retain))*J;
+}
+vec2 oceanChop(vec2 p,vec2 dx,vec2 dy,out vec4 crest,out vec2 micro){
+    mat2 J=mat2(1.);
+    oceanShear(p,J,dx,dy,vec2(.36,.19),oceanCurlPhase.x,2.12);
+    oceanShear(p,J,dx,dy,vec2(-.31,.57),oceanCurlPhase.y,1.36);
+    oceanShear(p,J,dx,dy,vec2(.79,-.49),oceanCurlPhase.z,.58);
+    vec2 fx=J*dx,fy=J*dy;
+    // Directions step by about 180/phi degrees with staggered bearings,
+    // and wave-number magnitude grows by phi^0.60 rather than doubling.
+    const vec4 kx=vec4(.9550,-.9899,-.7464,2.3169),kz=vec4(.3288,.9151,-1.6372,-.6322);
+    const vec2 sx=vec2(-.6656,-3.0657),sz=vec2(3.1356,-2.9844);
+    vec4 window=1.-smoothstep(vec4(.43),vec4(2.14),max(abs(kx*fx.x+kz*fx.y),abs(kx*fy.x+kz*fy.y)));
+    vec2 fineWindow=1.-smoothstep(vec2(.42),vec2(2.13),max(abs(sx*fx.x+sz*fx.y),abs(sx*fy.x+sz*fy.y)));
+    vec4 phase=kx*p.x+kz*p.y+oceanChopPhase;
+    vec2 fine=sx*p.x+sz*p.y+oceanFinePhase;
+    crest=sin(phase)*window;
+    micro=sin(fine)*fineWindow;
+    vec4 coarseSlope=cos(phase)*window*vec4(.046,.054,.050,.032);
+    vec2 fineSlope=cos(fine)*fineWindow*vec2(.026,.020);
+    vec2 slope=transpose(J)*vec2(
+        dot(coarseSlope,vec4(.94552,-.73428,-.41482,.96473))+dot(fineSlope,vec2(-.20765,-.71654)),
+        dot(coarseSlope,vec4(.32557,.67885,-.90991,-.26323))+dot(fineSlope,vec2(.97820,-.69755)));
+    return slope/(1.+2.25*dot(slope,slope));
+}
+vec3 underwaterColumn(vec3 radiance,float path){
+    vec3 transmission=exp2(-path*waterExtinction);
+    // Blend to identical clear-color radiance before the finite render
+    // horizon; distant geometry cannot leave a hard edge against the medium.
+    return mix(mix(sky,radiance,transmission),sky,smoothstep(fog*.80,fog,path));
+}
+vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
+    vec3 N=geometry;
+    vec4 crest=vec4(0.);vec2 micro=vec2(0.);
+    bool organic=organicOcean && abs(geometry.y)>.65;
+    if(abs(geometry.y)>.65){
+        vec2 slope;
+        if(organic){
+            slope=oceanChop(surface.xz,dx,dy,crest,micro);
+        }else{
+            vec3 phases=vec3(dot(surface.xz,vec2(.67,.39)),
+                dot(surface.xz,vec2(-1.37,1.75)),dot(surface.xz,vec2(5.7,2.8)))
+                +waterEyePhase;
+            vec3 fx=vec3(dot(dx,vec2(.67,.39)),dot(dx,vec2(-1.37,1.75)),dot(dx,vec2(5.7,2.8)));
+            vec3 fy=vec3(dot(dy,vec2(.67,.39)),dot(dy,vec2(-1.37,1.75)),dot(dy,vec2(5.7,2.8)));
+            // Remove wave bands that cannot be sampled at the current pixel scale.
+            vec3 filtered=1.-smoothstep(vec3(.45),vec3(2.25),max(abs(fx),abs(fy)));
+            vec3 slopes=cos(phases)*filtered*vec3(.10,.035,.009);
+            slope=vec2(dot(slopes,vec3(.67,-1.37,5.7)),dot(slopes,vec3(.39,1.75,2.8)));
+        }
+        if(rippleAmount>0.){
+            vec2 ripples=capillarySlope(rippleFrequency,rippleEyePhase.xy,dx,dy);
+            if(rippleBlend>0.)ripples=mix(ripples,
+                capillarySlope(rippleFrequency*4.,rippleEyePhase.zw,dx,dy),rippleBlend);
+            slope+=ripples*rippleAmount;
+        }
+        N=normalize(vec3(-slope.x,1.,-slope.y));
+    }
+    float facing=abs(dot(N,eye));
+    float grazing=1.-facing, grazing2=grazing*grazing;
+    float fresnel=.0204+.9796*grazing2*grazing2*grazing;
+    if(submerged){
+        float window=smoothstep(.60,.71,facing);
+        vec3 water=mix(vec3(.015,.12,.18),vec3(.26,.51,.55),window)*(.36+.64*ambient);
+        // Surface transmission shimmer, not projected caustic geometry.
+        return water*(.94+.12*window);
+    }
+    float reflectionY=abs(reflect(-eye,N).y);
+    vec3 skyReflection=mix(sky,sky*vec3(.39,.63,.83),smoothstep(0.,.70,reflectionY));
+    if(organic){
+        // Give the shallow low-angle reflection a restrained horizon glow,
+        // not a mirrored landscape the renderer doesn't actually sample.
+        float horizon=(1.-smoothstep(.035,.52,reflectionY))*fresnel;
+        skyReflection=mix(skyReflection,sky*vec3(1.12,1.07,1.015),horizon*.70);
+    }
+    vec3 body=mix(vec3(.009,.058,.087),vec3(.035,.28,.325),clamp(ambient,0.,1.));
+    // A broad glint survives low-quality settings; omit the bright lobe at night.
+    vec3 halfVector=normalize(eye+normalize(fieldSun)+vec3(1e-6));
+    float lit=smoothstep(.02,.27,fieldSun.y)*smoothstep(.32,.65,ambient);
+    float glint=pow(max(0.,dot(N,halfVector)),56.)*lit;
+    if(tex.y<-120. && geometry.y>.65){
+        float bed=clamp((tex.y+128.-.0001)/.9999,0.,1.);
+        // Visual hint of confirmed shallow bed, never a claim of transparency.
+        if(bed>0.)body=mix(body,vec3(.16,.24,.19)*(.18+.82*ambient),bed*.67);
+        if(organic && bed>0.){
+            // Faint refracted light on confirmed shallows, not fake depth or
+            // an invented terrain reflection. Crossings form moving cells.
+            float focus=clamp(.39+dot(crest,vec4(.18,.22,.16,.11))+dot(micro,vec2(.11,.09)),0.,1.);
+            focus*=focus;focus*=focus;
+            body+=vec3(.105,.132,.095)*focus*bed*lit*(1.-fresnel)*.48;
+        }
+    }
+    vec3 color=mix(body,skyReflection,fresnel)+sunTint*glint*.55;
+    if(fieldLunar.w>0. && geometry.y>.65){
+        // A subdued blue specular path, aligned with the sky moon rather
+        // than the hidden sun, follows the same anti-aliased wave normal.
+        vec3 lunarHalf=normalize(eye+fieldLunar.xyz+vec3(1e-6));
+        float shine=max(0.,dot(N,lunarHalf));
+        shine*=shine;shine*=shine;shine*=shine;
+        color+=vec3(.12,.20,.34)*fieldLunar.w*shine*shine*(.42+.58*fresnel);
+    }
+    // The daytime sun dominates; the light loop is reserved for dusk/night.
+    if(geometry.y>.65 && ambient<.72 && lightCount>0){
+        float dusk=1.-smoothstep(.45,.72,ambient);
+        for(int i=0;i<lightCount;i++){
+            vec3 delta=lamps[i].xyz-surface;
+            float d2=dot(delta,delta);
+            float radius2=lamps[i].w<0.?trailRadius*trailRadius:30.303;
+            if(delta.y<=0.||d2>=radius2||d2<.0001)continue;
+            vec3 L=delta*inversesqrt(d2);
+            vec3 H=normalize(L+eye+vec3(1e-6));
+            float fall=1.-d2/radius2;
+            float power=abs(lamps[i].w)*fall*fall/(1.+.12*d2);
+            float spec=max(0.,dot(N,H));spec*=spec;spec*=spec;spec*=spec;
+            color+=lampTint[i]*min(power,1.5)*spec*spec*spec*.75*dusk;
+        }
+    }
+    if(tex.y<-120. && tex.x>0. && geometry.y>.65){
+        // Only the bank-contact signal produces swash, even on shallow tagged faces.
+        // Interpolation fades the effect to the unmodified water on shared
+        // edges. No extra draw, texture fetch, or physical sea displacement.
+        const vec2 roll=vec2(.67,.39),flecks=vec2(5.7,2.8);
+        float bands=dot(surface.xz,roll)+waterEyePhase.x;
+        float detail=dot(surface.xz,flecks)+waterEyePhase.z;
+        float drift=sin(bands);
+        float width=max(abs(dot(dx,flecks)),abs(dot(dy,flecks)));
+        float textureFade=1.-smoothstep(.55,1.80,width);
+        float scatter=mix(.45,.5+.5*sin(detail+drift*.9),textureFade);
+        float shore=clamp(tex.x,0.,1.);
+        float swash=smoothstep(.65+.10*drift,.94+.035*drift,shore);
+        float viewFade=1.-smoothstep(.07,.32,max(length(dx),length(dy)));
+        if(organic){
+            // Narrow filigree follows the mapped bank and cross-crest
+            // interference; no foam is generated over open/deep faces.
+            float pulse=dot(crest,vec4(.34,.28,.22,.16));
+            swash=smoothstep(.66+.072*pulse,.96+.025*pulse,shore);
+            scatter=clamp(.49+.22*crest.z+.20*crest.w+dot(micro,vec2(.17,.15))+.12*pulse,0.,1.);
+        }
+        float foam=swash*(.18+.68*smoothstep(.22,.88,scatter))*viewFade;
+        vec3 fizz=mix(vec3(.081,.13,.16),vec3(.62,.81,.78),smoothstep(.18,.92,ambient));
+        color=mix(color,fizz,foam*.74);
+    }
+    return color;
+}
+
+)GLSL") +
+    std::string(R"GLSL(void main() {
     // The duplicate reversed leaf triangles previously provided exactly this
     // normal. The canopy shell and all other geometry remain single sided.
     vec3 faceNormal=twoSidedLeaf && !gl_FrontFacing?-n:n;
     // Evaluate before material-dependent branching; use the true receiver plane.
-    vec3 plane=cross(dFdx(surface),dFdy(surface));
+    vec3 surfaceDx=dFdx(surface),surfaceDy=dFdy(surface);
+    vec3 plane=cross(surfaceDx,surfaceDy);
     vec3 geometricNormal=normalize(faceNormal);
     float planeLength=length(plane);
     if(planeLength>1e-20){plane/=planeLength;geometricNormal=dot(plane,geometricNormal)<0.?-plane:plane;}
@@ -452,7 +751,45 @@ void main() {
 #ifdef LOG_DEPTH
     gl_FragDepth=clamp(log2(max(distanceToEye/depthNear,1.0))*depthNormalization,0.0,1.0);
 #endif
-    if(distanceToEye>=fog){pixel=vec4(sky+canopyAir(normalize(surface),45.0),1);return;}
+    // Trail glass is a dedicated front-facing transparent pass after the
+    // opaque world and sky. It never writes depth or covers the wick opaquely.
+    if(layer==72){
+        float facing=abs(dot(geometricNormal,normalize(-surface)));
+        float rim=pow(1.-clamp(facing,0.,1.),3.);
+        float fade=1.-smoothstep(26.,40.,distanceToEye);
+        vec3 reflection=mix(tint*(.20+.40*ambient),sky*.70+vec3(.13,.095,.064),rim);
+        pixel=vec4(reflection,mix(.10,.28,rim)*fade);return;
+    }
+    if(distanceToEye>=fog){
+        vec3 farRay=normalize(surface);
+        float scatter=max(0.,dot(farRay,fieldSun));scatter*=scatter;scatter*=scatter;
+        vec3 air=submerged?vec3(0.):canopyAir(farRay,45.0)+vec3(.16,.064,.022)*solarTwilight*scatter;
+        vec3 farColor=sky+air;
+        if(!submerged)farColor=weatherAir(farColor,farRay,fieldWeather.z);
+        pixel=vec4(farColor,1);return;
+    }
+    if(layer==14){ // Material::Water, shared by near, far and clipped terrain
+        // Verified internal water faces are artifacts of the voxel fill,
+        // not real curtains. Reveal the continuous terrain roof through
+        // the original depth-attenuated water column; leave dry-side
+        // shoreline and all real/edited boundaries alone.
+        if(surfaceQuality==3 && submerged && tex.y<=-63.5 && tex.y>=-64.5)discard;
+        float travel=length(surface);
+        vec3 color=waterColor(geometricNormal,-surface/max(travel,.0001),surfaceDx.xz,surfaceDy.xz);
+        float fogAmount=smoothstep(fog*.44,fog,distanceToEye);
+        if(submerged)color=underwaterColumn(color,travel);
+        else{
+            vec3 farColor=sky;
+            vec3 ray=surface/max(travel,.0001);
+            if(fieldWeather.x>0. && fogAmount>0.){
+                float scatter=pow(max(0.,dot(ray,fieldSun)),4.);
+                farColor+=canopyAir(ray,45.)+vec3(.16,.064,.022)*solarTwilight*scatter;
+            }
+            color=weatherAir(mix(color,farColor,fogAmount),ray,mix(travel,fieldWeather.z,fogAmount));
+        }
+        pixel=vec4(color,1.);
+        return;
+    }
     // Dedicated first-person artwork materials. Only the rifle uses these
     // layers; they do not alter the world atlas or the environmental shaders.
     if(layer==48){pixel=vec4(tint,.14);return;}
@@ -519,6 +856,7 @@ void main() {
         pixel=vec4(mix(rgb,sky,smoothstep(fog*.46,fog,distanceToEye)),1.);return;
     }
     vec3 albedo;
+    float materialMicro=.5,groundRoughnessBias=0.;
     if(terrainSurface && ((layer>=1 && layer<=13 && layer!=11) || layer==15 || layer==42)){
         float relief,microHeight,microInfluence;
         albedo=microstructure(groundColor(terrainPosition,normalize(faceNormal),relief),
@@ -531,13 +869,13 @@ void main() {
             relief=mix(relief,microHeight,microBlend);
         }
         // Reuse pigment samples for normal relief rather than duplicate bark fetches.
-        if(surfaceQuality==3){
+        if(surfaceQuality==3 && layer!=8){
             // At full size, preserve the existing geological fine texture.
             // At very small sizes, reuse camera-relative microHeight rather
             // than sampling a nearly constant metre-scale geology volume.
             float grit=microHeight;
             if(detailInvBody<64.){
-                vec3 axis=layer==8?vec3(3.8,.16,3.8):vec3(2.5);
+                vec3 axis=vec3(2.5);
                 vec3 q=terrainPosition*axis;
                 vec3 qx=dFdx(surface)*axis,qy=dFdy(surface)*axis;
                 float macroGrain=textureGrad(geology,q+vec3(.19,.37,.67),qx,qy).r;
@@ -550,10 +888,56 @@ void main() {
             albedo*=1.+(grit-.5)*.34*fade;
             relief=mix(relief,grit,.22*fade);
         }
+)GLSL") +
+    std::string(R"GLSL(
+        if(surfaceQuality==3 && (layer==1 || layer==2 || layer==42 ||
+           layer==3 || layer==4 || layer==5 || layer==6 || layer==7 || layer==13 || layer==15)){
+            float distanceFade=1.-smoothstep(7.,22.,distanceToEye);
+            float scaleFade=1.-smoothstep(4.,16.,detailInvBody);
+            float mask=distanceFade*scaleFade;
+            if(mask>0.){
+                vec3 p=terrainPosition;
+                bool mineral=layer==3||layer==4||layer==5||layer==6||layer==7||layer==13||layer==15;
+                float wear=layer==42?smoothstep(-.43,.35,tex.x):0.;
+                float turf=(layer==1||layer==42)?(1.-wear)*smoothstep(.40,.81,geometricNormal.y):0.;
+                vec4 g=groundGrit(p,mineral?vec3(3.25,2.2,3.65):vec3(2.0,2.5,2.26));
+                float reliefFade=mask*g.w;
+                float grit=smoothstep(.58,.80,g.y)*smoothstep(.34,.68,g.x);
+                float micro=(g.z-.5)*(1.-smoothstep(.04,.27,fwidth(g.z)));
+                float dust=(g.x-.5)*.17+(g.y-.5)*.20;
+                albedo*=1.+mask*dust;
+                if(mineral){
+                    float crystal=smoothstep(.66,.87,g.z)*smoothstep(.48,.67,g.x);
+                    albedo*=1.+reliefFade*(micro*.24+grit*.26-.11);
+                    albedo+=vec3(.19,.19,.17)*crystal*reliefFade*.68;
+                    relief+=reliefFade*(.43*(grit-.42)+.29*micro);
+                    groundRoughnessBias+=reliefFade*(.08-.21*crystal);
+                }else{
+                    // Flatten worn dirt without leveling the actual roof.
+                    // Foot traffic compacts the shoulders of wheel tracks.
+                    float flecks=grit*smoothstep(.34,.63,g.z);
+                    float rut=layer==42?(.38+.55*g.x)*(1.-smoothstep(.12,.44,abs(tex.x-.79+(g.x-.5)*.32))):0.;
+                    float wet=layer==42?smoothstep(.47,.69,g.x)*
+                        (1.-smoothstep(.18,.67,abs(tex.x+.04))):0.;
+                    float earth=(1.-turf)*reliefFade;
+                    vec3 chipTint=mix(vec3(.41,.34,.27),vec3(.64,.58,.47),g.x);
+                    albedo=mix(albedo,chipTint,flecks*earth*.47);
+                    albedo*=1.-mask*(.14*rut+.24*wet)*(1.-turf*.38);
+                    float clover=smoothstep(.57,.77,g.x)*smoothstep(.40,.66,g.y);
+                    float velvet=smoothstep(.29,.70,g.z);
+                    albedo=mix(albedo,albedo*vec3(.79,1.16,.69)+vec3(.009,.016,.003),
+                        turf*reliefFade*clover*.70);
+                    relief+=earth*(.52*(flecks-.10)+.19*micro-.14*rut-.10*wet)
+                        +turf*reliefFade*(.30*clover+.21*velvet-.22);
+                    groundRoughnessBias+=mask*(.08*flecks-.22*wet-.06*rut+.08*turf*clover);
+                }
+            }
+        }
         if(surfaceQuality>0){
-            float strength=layer==8?.040:layer==9?.018:layer==1?.016:.025;
+            float strength=layer==8?.028:layer==9?.018:layer==1?.016:.025;
             faceNormal=materialNormal(surface,normalize(faceNormal),relief,strength*(surfaceQuality==3?1.45:1.));
         }
+        materialMicro=relief;
     }
     else if(layer==38 || layer==39){
         float patina=texture(northSkin,tex*0.38,lodBias).r;
@@ -690,13 +1074,23 @@ void main() {
             }
         }else albedo=tint*vec3(.95,.90,.83);
     }else albedo=texture(materials,vec3(tex,float(layer)),lodBias).rgb*tint;
-    if(terrainSurface && layer==9)albedo*=tint;
+    if(terrainSurface && (layer==9 || (layer==8 && coastalReceiver>.25)))albedo*=tint;
+    // Sand is reused only as a dry blade pigment in the two-sided foliage
+    // draw. Ordinary sandy terrain must retain its own original color.
+    if(terrainSurface && twoSidedLeaf && layer==12)
+        albedo*=tint*vec3(.60,.58,.50);
     if(cellGrid>0.0 && !terrainSurface) {
         vec2 uv=fract(tex);
         vec2 range=min(uv,1-uv);
         float distanceToEdge=min(range.x,range.y);
         float sharpness=1.0-clamp(max(fwidth(tex.x),fwidth(tex.y))*1.2,0.0,1.0);
         albedo*=1.0-cellGrid*sharpness*(1-smoothstep(0.005,0.055,distanceToEdge));
+    }
+    float depth=coastOptics.y-surface.y;
+    bool coast=coastOptics.x>.5 && coastalReceiver>.25 && layer!=8 && layer!=9;
+    if(coast && depth>=-.35 && depth<=.25){
+        float damp=(1.-smoothstep(.02,.35,-depth))*(1.-smoothstep(0.,.25,depth));
+        albedo*=mix(vec3(1.),vec3(.65,.73,.77),damp*.75);
     }
     vec3 light=sunlight;
     if(layer==40 || layer==43){
@@ -714,24 +1108,101 @@ void main() {
     }
     float directLight=1.0;
     if(canopyActive){
-        float direct=canopySun(surface,geometricNormal);
+        vec3 receiver=geometricNormal;
+        if(ultraRootReceiver && terrainSurface && layer==8 && coastalReceiver<.125){
+            // PCF receives the actual shadow map, but individual plane
+            // slopes jump across triangles on the gently rounded timber.
+            // Use a bounded part of the shared pre-relief vertex slope at
+            // the rising collar only, not on the bole or authored parts.
+            vec3 smoothNormal=normalize(n);
+            float collar=smoothstep(.055,.42,smoothNormal.y)*(1.-smoothstep(.72,.96,smoothNormal.y));
+            float aligned=smoothstep(.58,.88,dot(geometricNormal,smoothNormal));
+            receiver=normalize(mix(receiver,smoothNormal,.52*collar*aligned));
+        }
+        float direct=canopySun(surface,receiver);
         directLight=mix(1.0,direct,shadowWeight);
         // Retain cool sky bounce in shadow; warm direct light only through
         // openings. Local lamps and the torch are added afterwards.
         light*=mix(vec3(1.0),mix(vec3(.25,.32,.38),vec3(1.04,1.00,.93),direct),shadowWeight);
     }
+    // Ultra's marked thin leaf cards transmit a little warm green light
+    // toward the observer. No alpha blend; sky holes are actual geometry.
+    if(layer==9 && twoSidedLeaf && coastalReceiver>.25 && fieldSun.y>.03 && !submerged){
+        float back=max(0.,dot(-geometricNormal,fieldSun));
+        float toward=max(0.,dot(normalize(surface),fieldSun));
+        float transmit=back*mix(.38,1.,toward)*mix(.34,1.,directLight)*smoothstep(.03,.22,fieldSun.y);
+        light+=vec3(.31,.41,.08)*transmit*ambient;
+    }
+    if(fieldLunar.w>0. && !submerged && terrainSurface){
+        // Use the same moon direction as the sky. Keep solar shadow maps and
+        // daytime lighting unchanged; this is soft unshadowed night bounce.
+        float lunarFacing=max(0.,dot(geometricNormal,fieldLunar.xyz));
+        light+=vec3(.14,.22,.36)*fieldLunar.w*(.18+.82*lunarFacing);
+    }
+    if(coast && submerged && depth>0. && depth<8. && fieldSun.y>.06){
+        // Camera-relative projection of the same world-anchored surface
+        // waves. Derivatives attenuate bands beyond the pixel footprint.
+        vec2 tilt=fieldSun.xz*(.55/max(.25,fieldSun.y));
+        vec2 p=surface.xz+depth*tilt;
+        vec2 dx=surfaceDx.xz-surfaceDx.y*tilt,dy=surfaceDy.xz-surfaceDy.y*tilt;
+        const vec2 a=vec2(4.1,2.7),b=vec2(-3.6,4.9);
+        vec2 extent=max(abs(vec2(dot(dx,a),dot(dx,b))),abs(vec2(dot(dy,a),dot(dy,b))));
+        vec2 fade=1.-smoothstep(vec2(.45),vec2(2.25),extent);
+        vec2 wave=cos(vec2(dot(p,a),dot(p,b))+causticEyePhase);
+        float crest=clamp(.5+.25*dot(fade,wave),0.,1.);
+        if(organicOcean){
+            vec4 crossing;vec2 fine;
+            oceanChop(p,dx,dy,crossing,fine);
+            crest=clamp(.46+dot(crossing,vec4(.17,.20,.18,.13))+dot(fine,vec2(.11,.09)),0.,1.);
+        }
+        float focus=crest*crest;focus*=focus;
+        float gain=(1.-smoothstep(0.,8.,depth))*smoothstep(.06,.40,fieldSun.y);
+        gain*=max(0.,dot(geometricNormal,fieldSun))*ambient*directLight;
+        light+=vec3(.49,.72,.64)*focus*gain*.82;
+    }
+    bool footMaterial=layer==1 || layer==2 || layer==3 || layer==42 || layer==12;
+    // Local geometric contact, not screen AO. Two small world-space bounds
+    // restrict it to ground next to a supported stem or post. Max, not sum,
+    // avoids over-darkening where multiple exposed root samples overlap.
+    if(groundContactCount>0 && terrainSurface && footMaterial &&
+       geometricNormal.y>.22 && distanceToEye<14.){
+        float contact=0.;
+        for(int i=0;i<groundContactCount;++i){
+            vec3 d=surface-groundContacts[i].xyz;
+            float radius=groundContacts[i].w;
+            float radial=dot(d.xz,d.xz)/(radius*radius);
+            if(radial>=1. || abs(d.y)>.45)continue;
+            float shape=(1.-smoothstep(.16,1.,radial))*(1.-smoothstep(.10,.45,abs(d.y)));
+            contact=max(contact,shape);
+        }
+        albedo*=1.-.22*contact*smoothstep(.22,.62,geometricNormal.y);
+    }
+    bool castMetal=layer==19 || layer==29 || layer==35; // Iron, Steel, BrassTexture
+    bool vegetation=layer==1 || layer==9;
+    bool groundGloss=terrainSurface&&(vegetation || layer==2 || layer==42 ||
+        (surfaceQuality==3&&layer==3&&groundRoughnessBias!=0.));
+    bool materialGloss=surfaceQuality==3&&!submerged&&distanceToEye<26.&&(castMetal||groundGloss);
+    vec3 glossNormal=materialGloss?normalize(faceNormal):vec3(0.);
+    vec3 glossLampRay=vec3(0.),glossLampColor=vec3(0.);
+    float glossLampPower=0.;
     for(int i=0;i<lightCount;i++) {
         vec3 delta=lamps[i].xyz-surface;
-        float d2=dot(delta,delta);
-        // Trail lanterns are encoded as negative strength and use a shared
-        // 6.4m radius. Their overlap remains visibly lit at a 9m interval.
+        float d2=dot(delta,delta),power=0.;
+        // Use identical diffuse and sheen falloff on the actual light slots.
         if(lamps[i].w<0.0){
             if(d2>=trailRadius*trailRadius)continue;
             float fall=1.0-d2/(trailRadius*trailRadius);
             float facing=.48+.52*max(0.0,dot(normalize(faceNormal),delta/max(sqrt(d2),.001)));
+            power=(-lamps[i].w)*fall*fall;
             light+=lampTint[i]*(-lamps[i].w)*fall*fall*facing;
-        }else if(d2<30.303)
+        }else if(d2<30.303){
+            power=lamps[i].w*(1.0-d2*0.033)/(1.0+d2*0.4);
             light+=lampTint[i]*lamps[i].w*(1.0-d2*0.033)/(1.0+d2*0.4);
+        }
+        // Only the strongest front-side lamp gets a sheen evaluation.
+        if(materialGloss && power>glossLampPower && d2>.0001 && dot(glossNormal,delta)>0.){
+            glossLampPower=power;glossLampRay=delta*inversesqrt(d2);glossLampColor=lampTint[i];
+        }
     }
     for(int i=0;i<gateLightCount;i++){
         vec3 delta=gateLights[i]-surface;float d2=dot(delta,delta);
@@ -796,8 +1267,36 @@ void main() {
         vec3 N=normalize(faceNormal),V=normalize(-surface),H=normalize(V+fieldSun);
         lit+=vec3(.55,.42,.28)*pow(max(dot(N,H),0.),28.)*ambient*.15;
     }
-    // Bounded rough-surface specular response at high material quality.
-    if(surfaceQuality==3 && (terrainSurface || layer==40 || layer==62 || layer==66)){
+    if(materialGloss){
+        vec3 V=-surface*inversesqrt(max(dot(surface,surface),1e-8));
+        // Dampness comes only from the admitted coastal receiver mask.
+        float damp=coast?smoothstep(-.35,-.06,depth)*(1.-smoothstep(.0,.07,depth)):0.;
+        float micro=castMetal?clamp(dot(albedo,vec3(.30,.59,.11)),0.,1.):clamp(materialMicro,0.,1.);
+        float rough=castMetal?mix(.69,.46,micro):
+            vegetation?mix(.73,.55,micro):mix(.87,.68,micro);
+        if(groundRoughnessBias!=0.)rough=clamp(rough+groundRoughnessBias,.38,.96);
+        rough*=1.-.23*damp;
+        float p=clamp(2./(rough*rough)-2.,2.5,36.);
+        float grazing=1.-max(0.,dot(glossNormal,V));
+        float g2=grazing*grazing;
+        float f0=castMetal?.23:vegetation?.034:.045;
+        float fresnel=f0+(1.-f0)*g2*g2*grazing;
+        vec3 halfSun=V+fieldSun;
+        halfSun*=inversesqrt(max(dot(halfSun,halfSun),1e-8));
+        float ndl=max(0.,dot(glossNormal,fieldSun));
+        float sun=pow(max(dot(glossNormal,halfSun),0.),p)*ndl*directLight*materialDaylight;
+        vec3 reflectTint=castMetal?mix(vec3(.83,.88,.95),albedo,.35):vec3(.88,.95,.87);
+        vec3 sheen=sunTint*sun;
+        if(glossLampPower>0.){
+            vec3 halfLamp=V+glossLampRay;
+            halfLamp*=inversesqrt(max(dot(halfLamp,halfLamp),1e-8));
+            float lamp=pow(max(dot(glossNormal,halfLamp),0.),p)*max(0.,dot(glossNormal,glossLampRay));
+            sheen+=glossLampColor*(lamp*min(glossLampPower,2.5));
+        }
+        lit+=reflectTint*min(vec3(.19),sheen*fresnel*(castMetal?.76:.57));
+    }
+    // Existing rough response for the remaining materials.
+    if(surfaceQuality==3 && !materialGloss && (terrainSurface || layer==40 || layer==62 || layer==66)){
         vec3 N=normalize(faceNormal),V=normalize(-surface),L=normalize(fieldSun);
         vec3 H=normalize(V+L+vec3(1e-6));
         float rough=layer==40?.64:layer==8?.82:layer==9?.76:layer==66?.83:.91;
@@ -808,7 +1307,12 @@ void main() {
         float fresnel=.035+.965*pow(1.-clamp(dot(V,H),0.,1.),5.);
         float spec=min(.16,distribution*visibility*fresnel/max(4.*nv*nl,.04));
         lit+=vec3(1.,.88,.70)*spec*nl*ambient*directLight*.72;
-        if(layer==9)lit+=albedo*vec3(.58,.78,.19)*pow(max(0.,dot(-V,L)),3.)*ambient*directLight*.28;
+    }
+    if(surfaceQuality==3 && terrainSurface && layer==9){
+        // Grass blades and canopy leaves keep their existing thin-surface
+        // transmission in addition to the bounded cuticle sheen.
+        vec3 V=-surface*inversesqrt(max(dot(surface,surface),1e-8));
+        lit+=albedo*vec3(.58,.78,.19)*pow(max(0.,dot(-V,normalize(fieldSun))),3.)*ambient*directLight*.28;
     }
     if(layer==65)lit=max(lit,tint*(.70+.20*sin(effectTime*2.3+tex.y*4.)));
     if(layer==68)lit=max(lit,tint*(1.05+.30*sin(effectTime*1.8+tex.x*3.)));
@@ -818,11 +1322,23 @@ void main() {
     vec3 graded=lit*(vec3(1.06,1.04,1.025)-0.08*min(lit,1.0));
     if(emissive<.8 && layer!=58 && layer!=65 && layer!=68)
         graded/=1.+.40*max(0.,peak-.80);
-    vec3 color=mix(graded,sky,haze);
-    if(canopyActive){
+    vec3 airSky=sky;
+    if(!submerged && solarTwilight>0. && haze>0.){
+        float forwardScatter=max(0.,dot(normalize(surface),fieldSun));
+        forwardScatter*=forwardScatter;forwardScatter*=forwardScatter;
+        airSky+=vec3(.16,.064,.022)*solarTwilight*forwardScatter;
+    }
+    vec3 color=mix(graded,airSky,haze);
+    if(submerged){
+        color=underwaterColumn(graded,length(surface));
+    }else if(canopyActive){
         float travel=length(surface);
         vec3 air=canopyAir(surface/max(travel,.001),travel);
         color+=air;
+    }
+    if(!submerged && fieldWeather.x>0.){
+        float travel=length(surface);
+        color=weatherAir(color,surface/max(travel,.001),mix(travel,fieldWeather.z,haze));
     }
     pixel=vec4(color,1.0);
 }
@@ -897,7 +1413,8 @@ void main(){
     vec3 result=center;
     // Four stratified samples cover the destination pixel at supersampled
     // resolutions. Default native resolution is untouched.
-    if(outputTexel.x>texel.x*1.01){
+    bool supersampled=outputTexel.x>texel.x*1.01 && outputTexel.y>texel.y*1.01;
+    if(supersampled){
         vec2 d=outputTexel*.25;
         result=.25*(texture(scene,uv+vec2(d.x,d.y)).rgb+texture(scene,uv+vec2(-d.x,d.y)).rgb+
             texture(scene,uv+vec2(d.x,-d.y)).rgb+texture(scene,uv-d).rgb);
@@ -929,7 +1446,10 @@ void main(){
             direction=clamp(direction/(min(abs(direction.x),abs(direction.y))+reduce),vec2(-8),vec2(8))*texel;
             vec3 inner=.5*(texture(scene,uv-direction/6.0).rgb+texture(scene,uv+direction/6.0).rgb);
             vec3 outer=.5*inner+.25*(texture(scene,uv-direction*.5).rgb+texture(scene,uv+direction*.5).rgb);
-            float y=luma(outer);result=(y<low || y>high)?inner:outer;
+            float y=luma(outer);vec3 filtered=(y<low || y>high)?inner:outer;
+            // Keep the four-sample reconstruction even if FXAA is enabled
+            // (or the requested MSAA target was unavailable).
+            result=supersampled?mix(result,filtered,.25):filtered;
         }
     }
     // Bounded focus-plane depth blur. The aim point at screen center remains
@@ -989,11 +1509,11 @@ void main(){
     }
     // Color grading only when non-neutral: exact existing imagery remains
     // unchanged after loading a v4 settings file.
-    result=(result-.5)*contrastScale+.5;
-    float luminance=luma(result);
-    result=mix(vec3(luminance),result,saturationScale);
-    result*=vec3(1.+warmShift,1.0,1.-warmShift);
-    result=pow(max(result,vec3(0.)),vec3(1./gammaScale));
+    // Preserve non-neutral grading while avoiding identity transforms.
+    if(contrastScale!=1.)result=(result-.5)*contrastScale+.5;
+    if(saturationScale!=1.)result=mix(vec3(luma(result)),result,saturationScale);
+    if(warmShift!=0.)result*=vec3(1.+warmShift,1.0,1.-warmShift);
+    if(gammaScale!=1.)result=pow(max(result,vec3(0.)),vec3(1./gammaScale));
     if(vignetteMode>0){
         vec2 centered=uv*2.-1.;
         float edge=smoothstep(.35,1.65,dot(centered,centered));
@@ -1020,6 +1540,8 @@ uniform int mode;
 uniform bool dayCycle;
 uniform float daylight;
 uniform vec3 skySun;
+uniform int skyWeatherDetail;
+uniform vec4 skyWeatherPhase;
 uniform sampler3D geology;
 vec3 hash(vec2 p){
     vec3 q=fract(vec3(p.xyx)*vec3(0.1031,0.1030,0.0973));
@@ -1034,6 +1556,51 @@ float stars(vec2 coordinate,float frequency,float rarity){
     float d=length(fract(site)-center);
     float feather=clamp(max(fwidth(site.x),fwidth(site.y)),0.018,0.108);
     return (1.0-smoothstep(0.025,0.045+feather,d))*attributes.z;
+}
+// Two thin, projected strata sample the existing mipmapped 3D noise.
+// Integer octave multipliers respect the repeating tile at phase wrapping.
+float skyCloudNoise(vec2 uv,float layer){
+    return texture(geology,vec3(uv,layer)).r;
+}
+vec3 weatherSky(vec3 color,vec3 ray,vec3 sun,float day,float facing,out float transmittance){
+    transmittance=1.;
+    if(skyWeatherDetail==0 || ray.y<=.006)return color;
+    const vec3 moonFallback=vec3(-.474,.449,-.757);
+    vec3 moon=dayCycle?-sun:moonFallback;
+    float horizonFade=smoothstep(.065,.17,ray.y);
+    float air=exp(-ray.y*5.);
+    float haze=smoothstep(-.11,.13,sun.y)*(1.-smoothstep(.14,.48,sun.y));
+    // Cirrus flows faster and is stretched across the wind, above cumulus.
+    vec2 high=ray.xz*(.058/max(ray.y,.068))*vec2(.54,1.8)+skyWeatherPhase.zw;
+    float highNoise=.78*skyCloudNoise(high,.61)+.22*skyCloudNoise(high*3.,.43);
+    float cirrus=smoothstep(.45,.79,highNoise)*horizonFade*.38;
+    vec3 nightInk=vec3(.038,.055,.090)+vec3(.11,.14,.22)*pow(max(0.,dot(ray,moon)),12.);
+    vec3 highInk=mix(vec3(.73,.81,.90),vec3(.95,.52,.30),haze*(.45+.55*facing));
+    float cirrusAlpha=cirrus*(.6+.4*day);
+    transmittance=1.-cirrusAlpha;
+    color=mix(color,mix(nightInk,highInk,day),cirrusAlpha);
+    if(skyWeatherDetail==1)return color;
+    vec2 p=ray.xz*(.044/max(ray.y,.065))+skyWeatherPhase.xy;
+    float broad=skyCloudNoise(p,.20);
+    float folds=skyCloudNoise(p*3.,.33);
+    float shape=.74*broad+.26*folds;
+    if(skyWeatherDetail>=3)shape=.90*shape+.10*skyCloudNoise(p*7.,.72);
+    float cover=smoothstep(.43-.12*fieldWeather.w,.64-.09*fieldWeather.w,shape)*horizonFade;
+    // A fixed sample towards the light source shades the windward edge.
+    // This is direct single-shell lighting, not unbounded ray marching.
+    vec2 key=mix(moon.xz,sun.xz,smoothstep(.15,.55,day))*.008;
+    float ahead=skyCloudNoise(p+key,.20);
+    float rim=clamp(.50+(broad-ahead)*1.9,0.,1.);
+    float silver=(1.-smoothstep(.49,.66,shape))*facing*facing;
+    float body=clamp(.26+.40*rim+.44*silver,0.,1.);
+    vec3 lowInk=mix(vec3(.25,.34,.46),vec3(.90,.93,.97),body);
+    lowInk=mix(lowInk,vec3(.92,.49,.29)*(.54+.46*body),haze*(.42+.58*facing));
+    lowInk=mix(lowInk,vec3(.62,.73,.79),air*.20*(1.-haze));
+    lowInk=mix(lowInk,vec3(.42,.48,.56)*(.77+.24*rim),fieldWeather.w*.47);
+    vec3 cloudNight=nightInk*(.55+.45*rim);
+    float cumulusAlpha=cover*.89;
+    transmittance*=1.-cumulusAlpha;
+    return mix(color,mix(cloudNight,lowInk,day),cumulusAlpha);
 }
 // Seeded piecewise-linear fault instead of the smooth wavy ribbon.
 float riftNoise(float y){
@@ -1072,18 +1639,34 @@ void main(){
     float day=dayCycle?daylight:(mode==1?1.0:0.0);
     vec3 solar=dayCycle?skySun:normalize(vec3(.42,.61,.67));
     float sun=max(dot(ray,solar),0.0);
-    vec3 daySky=mix(sky,vec3(.13,.34,.57),sqrt(h));
-    daySky+=mix(vec3(.23,.14,.03),vec3(.56,.17,.035),solarTwilight)*pow(sun,12.0);
+    // Keep the tangent horizon tied to distant terrain fog. Warmth begins
+    // just above the meeting line and gradually rolls into the zenith.
+    float horizon=smoothstep(0.,.115,h)*(1.-smoothstep(.12,.58,h));
+    float sunset=dayCycle?(1.-smoothstep(.06,.47,abs(solar.y))):0.;
+    vec3 blueZenith=mix(vec3(.075,.24,.45),vec3(.12,.27,.49),sunset);
+    vec3 warmLine=mix(vec3(.46,.61,.70),vec3(.93,.45,.23),sunset*(.24+.76*sun*sun));
+    vec3 daySky=mix(mix(sky,blueZenith,smoothstep(0.,.82,h)),warmLine,horizon*(.18+.65*sunset));
+    float aerial=solarTwilight*pow(sun,4.0);
+    vec3 airVeil=vec3(.16,.064,.022)*aerial;
+    daySky+=mix(airVeil,mix(vec3(.23,.14,.03),vec3(.56,.17,.035),solarTwilight)*
+        pow(sun,12.0),smoothstep(0.,.12,h));
     daySky+=vec3(1.0,.79,.44)*smoothstep(.9992,.9998,sun)*smoothstep(-.06,.04,solar.y);
-    vec3 nightSky=mix(sky,vec3(.004,.011,.032),smoothstep(0.0,.80,h));
+    vec3 nightSky=mix(sky,vec3(.004,.011,.032),smoothstep(0.0,.80,h))+airVeil*(1.-smoothstep(0.,.12,h));
+    float starVisibility=1.-smoothstep(.095,.48,day);
     if(ray.y>0.0 && day<.999){
         float galactic=abs(dot(ray,normalize(vec3(.56,.55,-.65))));
         float band=1.0-smoothstep(.024,.35,galactic);
-        nightSky+=vec3(.046,.051,.079)*band*band;
+        float dust=1.;
+        if(skyWeatherDetail>=2 && band>.04){
+            float stained=texture(geology,ray*.12+vec3(.26,.37,.51)).r;
+            float knots=texture(geology,ray*.42+vec3(.39,.13,.19)).r;
+            dust=.35+1.15*smoothstep(.25,.78,.72*stained+.28*knots);
+        }
+        nightSky+=vec3(.046,.051,.079)*band*band*dust*smoothstep(0.,.19,h)*starVisibility;
         vec2 coordinates=vec2(atan(ray.z,ray.x)/6.283185+.5,asin(ray.y)/3.141593+.5);
         float field=stars(coordinates,270.0,.91)*.62;
         field+=stars(coordinates+vec2(.13,-.04),850.0,.960-band*.021)*(.19+.35*band);
-        nightSky+=vec3(.76,.87,1.0)*field*smoothstep(0.0,.14,h);
+        nightSky+=vec3(.76,.87,1.0)*field*smoothstep(0.0,.14,h)*starVisibility;
         vec3 moon=dayCycle?-solar:vec3(-.474,.449,-.757);
         float proximity=dot(ray,moon);
         float disk=smoothstep(.99910,.99922,proximity);
@@ -1095,6 +1678,8 @@ void main(){
     // Independent intersections with two displaced pieces of a sphere.
     // The missing wedge reveals sky and the inclined fault has real depth.
     const vec3 planet=vec3(0.4833,0.4214,-0.7674);
+    vec3 celestialDelta=vec3(0.);
+    bool celestialHit=false;
     float front=dot(ray,planet);
     if(front>.70 && ray.y>0.){
         vec3 side=normalize(cross(vec3(0,1,0),planet));
@@ -1177,10 +1762,33 @@ void main(){
                 closest=z;
             }
         }
-        if(closest>-9.)outputColor=mix(outputColor,rockColor,mix(.99,.76,day));
+        if(closest>-9.){
+            // Twilight removes the full daylight key from the visible crust.
+            // Leave cool reflected light and a restrained warm core signal;
+            // keep the actual fault/debris silhouettes and daylight untouched.
+            float nightSurface=1.-smoothstep(.09,.58,day);
+            float reflected=dot(rockColor,vec3(.2126,.7152,.0722));
+            float heat=clamp(rockColor.r-rockColor.g*1.45,0.,.8);
+            vec3 nightRock=vec3(.022,.032,.053)+reflected*vec3(.17,.225,.31)+heat*vec3(.16,.033,.005);
+            vec3 backdrop=outputColor;
+            outputColor=mix(outputColor,mix(rockColor,nightRock,nightSurface),mix(.99,.76,day));
+            celestialDelta=outputColor-backdrop;
+            celestialHit=true;
+        }
+    }
+    float skyTransmission;
+    outputColor=weatherSky(outputColor,ray,solar,day,sun,skyTransmission);
+    if(celestialHit && skyWeatherDetail>0 && day>.50){
+        // Clouds and the illuminated overcast layer sit in front of the
+        // split world. Extinguish the distant contrast, not the cloud ink:
+        // this preserves the base sky, the clear-view geometry and night.
+        float daylightScatter=smoothstep(.50,.86,day);
+        float opticalDepth=daylightScatter*((1.-skyTransmission)*2.6+
+            fieldWeather.w*2.4*smoothstep(.02,.24,h));
+        outputColor-=celestialDelta*(skyTransmission*(1.-exp(-opticalDepth)));
     }
     if(canopyActive)outputColor+=canopyAir(ray,45.0);
-    pixel=vec4(outputColor,1.0);
+    pixel=vec4(weatherAir(outputColor,ray,fieldWeather.z),1.0);
 }
 )GLSL";
 constexpr const char* hudVertex=R"GLSL(#version 330 core
@@ -1342,30 +1950,100 @@ void Geometry::box(Vec lo,Vec hi,int material,Color shade) {
     }
 }
 void Geometry::tube(Vec from,Vec to,double radius,int material,Color shade,int sides) {
+    if(sides<=0)return;
     const Vec dir=unit(to-from);
     if(length(dir)<0.5) return;
     const Vec x=unit(cross(dir,std::abs(dir.y)<0.85?Vec{0,1,0}:Vec{1,0,0}));
     const Vec y=cross(dir,x);
+    const float repeat=float(0.8/radius);
+    const auto edge=[&](int i){
+        const double a=2*Pi*i/sides;
+        return (x*std::cos(a)+y*std::sin(a))*radius;
+    };
+    auto p=edge(0);
     for(int i=0;i<sides;i++) {
-        const double a=2*Pi*i/sides,b=2*Pi*(i+1)/sides;
-        const Vec p=(x*std::cos(a)+y*std::sin(a))*radius,q=(x*std::cos(b)+y*std::sin(b))*radius;
-        quad(from+p,from+q,to+q,to+p,material,shade,float(0.8/radius));
-        triangle(from,from+q,from+p,material,shade,float(0.8/radius));
-        triangle(to,to+p,to+q,material,shade,float(0.8/radius));
+        const auto q=edge(i+1);
+        quad(from+p,from+q,to+q,to+p,material,shade,repeat);
+        triangle(from,from+q,from+p,material,shade,repeat);
+        triangle(to,to+p,to+q,material,shade,repeat);
+        p=q;
     }
 }
 void Geometry::stone(Vec position,double radius,int material,Color shade,int rings,int sides) {
-    for(int y=0;y<rings;y++) for(int x=0;x<sides;x++) {
-        auto p=[&](int a,int b){
-            double lat=Pi*a/rings, lon=2*Pi*b/sides;
-            return position+Vec{std::sin(lat)*std::cos(lon),std::cos(lat),std::sin(lat)*std::sin(lon)}*radius;
-        };
-        quad(p(y,x),p(y+1,x),p(y+1,x+1),p(y,x+1),material,shade,float(0.7/radius));
+    if(rings<=0 || sides<=0)return;
+    using Angle=std::array<double,2>;
+    // Most detail meshes (including fish eyes) have only a handful of
+    // sides. Keep those on the stack, while supporting larger model meshes.
+    std::array<Angle,33> small;
+    std::vector<Angle> extra;
+    const auto sampleCount=std::size_t(sides)+1;
+    Angle* azimuth=small.data();
+    if(sampleCount>small.size()){extra.resize(sampleCount);azimuth=extra.data();}
+    for(std::size_t i=0;i<sampleCount;++i){
+        const double lon=2*Pi*double(i)/sides;
+        azimuth[i]={std::cos(lon),std::sin(lon)};
+    }
+    const auto latitude=[&](int i){
+        const double lat=Pi*i/rings;
+        return Angle{std::sin(lat),std::cos(lat)};
+    };
+    const auto point=[&](const Angle& lat,const Angle& lon){
+        return position+Vec{lat[0]*lon[0],lat[1],lat[0]*lon[1]}*radius;
+    };
+    const float repeat=float(0.7/radius);
+    auto upper=latitude(0);
+    for(int y=0;y<rings;++y){
+        const auto lower=latitude(y+1);
+        auto a=point(upper,azimuth[0]),b=point(lower,azimuth[0]);
+        for(int x=0;x<sides;++x){
+            const auto c=point(lower,azimuth[x+1]),d=point(upper,azimuth[x+1]);
+            quad(a,b,c,d,material,shade,repeat);
+            a=d;b=c;
+        }
+        upper=lower;
     }
 }
-Mesh::Mesh(Mesh&& other) noexcept:vao(std::exchange(other.vao,0)),buffer(std::exchange(other.buffer,0)),indexBuffer(std::exchange(other.indexBuffer,0)),vertices(other.vertices),localSphere(other.localSphere),terrainSurface(other.terrainSurface),twoSidedLeaf(other.twoSidedLeaf) {}
+// Indexed poses and streamed effects recalculate their culling bounds during
+// uploads. Reduce the first three packed float coordinates together on x86;
+// the generic implementation remains the reference on other platforms.
+viewvisibility::Sphere meshBounds(const std::vector<Vertex>& points) {
+#if defined(__SSE2__) || defined(_M_X64)
+    if(points.empty())return {};
+    const auto infinity=std::numeric_limits<float>::infinity();
+    const auto sign=_mm_set1_ps(-0.f);
+    const auto max=_mm_set1_ps(std::numeric_limits<float>::max());
+    auto low=_mm_set1_ps(infinity),high=_mm_set1_ps(-infinity);
+    static_assert(offsetof(Vertex,nx)==3*sizeof(float));
+    for(const auto& p:points){
+        __m128 v;
+        std::memcpy(&v,&p,sizeof(v));
+        if((_mm_movemask_ps(_mm_cmple_ps(_mm_andnot_ps(sign,v),max))&7)!=7)return {};
+        // On a tie the second operand wins, matching the scalar reduction.
+        low=_mm_min_ps(v,low);
+        high=_mm_max_ps(v,high);
+    }
+    alignas(16) float lows[4],highs[4];
+    _mm_store_ps(lows,low);_mm_store_ps(highs,high);
+    const Vec lo{lows[0],lows[1],lows[2]},hi{highs[0],highs[1],highs[2]};
+    return {(lo+hi)*.5,length((hi-lo)*.5),true};
+#else
+    return viewvisibility::enclose(points);
+#endif
+}
+Mesh::Mesh(Mesh&& other) noexcept
+    :vao(std::exchange(other.vao,0)),buffer(std::exchange(other.buffer,0)),
+     indexBuffer(std::exchange(other.indexBuffer,0)),vertices(std::exchange(other.vertices,0)),
+     localSphere(std::exchange(other.localSphere,{})),terrainSurface(std::exchange(other.terrainSurface,false)),
+     twoSidedLeaf(std::exchange(other.twoSidedLeaf,false)) {}
 Mesh& Mesh::operator=(Mesh&& other) noexcept {
-    if(this!=&other){ clear();vao=std::exchange(other.vao,0);buffer=std::exchange(other.buffer,0);indexBuffer=std::exchange(other.indexBuffer,0);vertices=other.vertices;localSphere=other.localSphere;other.localSphere={};terrainSurface=other.terrainSurface;twoSidedLeaf=other.twoSidedLeaf; }
+    if(this!=&other){
+        clear();
+        vao=std::exchange(other.vao,0);buffer=std::exchange(other.buffer,0);
+        indexBuffer=std::exchange(other.indexBuffer,0);vertices=std::exchange(other.vertices,0);
+        localSphere=std::exchange(other.localSphere,{});
+        terrainSurface=std::exchange(other.terrainSurface,false);
+        twoSidedLeaf=std::exchange(other.twoSidedLeaf,false);
+    }
     return *this;
 }
 Mesh::~Mesh(){clear();}
@@ -1373,7 +2051,7 @@ void Mesh::clear() {
     if(indexBuffer)glDeleteBuffers(1,&indexBuffer);
     if(buffer)glDeleteBuffers(1,&buffer);
     if(vao)glDeleteVertexArrays(1,&vao);
-    indexBuffer=buffer=vao=0;vertices=0;localSphere={};
+    indexBuffer=buffer=vao=0;vertices=0;localSphere={};terrainSurface=twoSidedLeaf=false;
 }
 void Mesh::uploadTerrain(Geometry& data){
     {
@@ -1393,7 +2071,7 @@ void Mesh::upload(const Geometry& data,bool stream) {
     const bool fresh=!vao;
     if(fresh){glGenVertexArrays(1,&vao);glGenBuffers(1,&buffer);}
     vertices=int(data.points.size());
-    localSphere=viewvisibility::enclose(data.points);
+    localSphere=meshBounds(data.points);
     glBindVertexArray(vao);glBindBuffer(ArrayBuffer,buffer);
     glBufferData(ArrayBuffer,data.points.size()*sizeof(Vertex),data.points.data(),stream?Stream:Static);
     if(!fresh)return;
@@ -1415,7 +2093,7 @@ void Mesh::uploadIndexed(const Geometry& data,const std::vector<unsigned>& indic
         glBufferData(0x8893,indices.size()*sizeof(unsigned),indices.data(),Static);
     }
     vertices=int(indices.size());
-    localSphere=viewvisibility::enclose(data.points);
+    localSphere=meshBounds(data.points);
     if(fresh){attribute(0,3,sizeof(Vertex),0);attribute(1,3,sizeof(Vertex),3*sizeof(float));
         attribute(2,2,sizeof(Vertex),6*sizeof(float));attribute(3,1,sizeof(Vertex),8*sizeof(float));attribute(4,3,sizeof(Vertex),9*sizeof(float));}
 }
@@ -1439,13 +2117,17 @@ constexpr std::array<int,GraphicsOptions::Count> low={
     25,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
 constexpr std::array<int,GraphicsOptions::Count> high={
-    200,5,3,5,4,3,3,3,1,4,4,3,4,3,1,4,4,2,3,
+    200,5,3,5,4,3,3,4,1,4,4,3,4,3,1,4,4,2,3,
     4,4,4,4,4,3,3,0,3,4,3,4,4,4,3,2,3};
 constexpr std::array<const char*,4> quality={"Off","Low","Standard","High"};
 bool extraPost(const GraphicsOptions& g){
     return g.sharpen!=0 || g.saturation!=2 || g.contrast!=2 ||
         g.gamma!=2 || g.temperature!=2 || g.grain!=0 || g.vignette!=0 ||
         g.depthOfField!=0 || g.deband!=0;
+}
+bool needsPost(const GraphicsOptions& g){
+    return g.resolution!=100 || g.aa || (g.bloom && g.bloomPower) ||
+        (g.occlusion && g.aoPower) || g.hdr || extraPost(g);
 }
 }
 int GraphicsOptions::value(int row) const{return row==26?0:this->*options.at(row);}
@@ -1460,9 +2142,10 @@ std::string GraphicsOptions::label(int row) const{
     switch(row){
         case 0:return std::to_string(v)+"%";
         case 1:return std::array<const char*,6>{"Off","FXAA","2x MSAA","4x MSAA","8x MSAA","4x + FXAA"}[v];
-        case 2:case 6:case 7:return quality[v];
+        case 2:case 6:return quality[v];
+        case 7:return v==4?"Ultra":quality[v];
         case 10:return v==4?"Ultra":quality[v];
-        case 3:return std::array<const char*,6>{"Off","384","768","1536","2048","4096"}[v];
+        case 3:return v?std::to_string(graphicsbackend::CanopyAtlasSizes[v]):"Off";
         case 4:return v==4?"Ultra":quality[v];
         case 5:return std::array<const char*,4>{"Near","Reduced","Standard","Far"}[v];
         case 8:return v?"On":"Off";
@@ -1491,16 +2174,22 @@ std::string GraphicsOptions::label(int row) const{
     return {};
 }
 void GraphicsOptions::preset(int level){
-    // Presets affect picture quality, never the requested rendering API.
-    const int savedBackend=backend;
+    if(level<0||level>=int(graphicsbackend::PresetRenderPercents.size()))return;
+    // Keep eye comfort, presentation timing and the requested renderer.
+    // Only the explicitly named PACE 120 preset changes the pacing knobs.
+    const int savedBackend=backend,savedFov=fovScale,savedVsync=vsync,savedFps=fps;
     *this=GraphicsOptions{};
-    backend=savedBackend;
-    if(level==0){resolution=70;shadows=1;rays=0;distance=1;detail=1;foliage=1;fps=1;shadowRange=1;shadowFilter=0;weaponFX=1;}
-    if(level==2){aa=1;bloom=1;occlusion=1;shadows=3;rays=2;detail=3;anisotropy=3;shadowFilter=2;fps=3;weaponFX=3;}
-    if(level==3){resolution=100;aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=3;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;fps=3;weaponFX=3;aoPower=3;aoRadius=3;bloomPower=3;bloomRadius=2;}
+    backend=savedBackend;fovScale=savedFov;vsync=savedVsync;fps=savedFps;
+    resolution=graphicsbackend::PresetRenderPercents[std::size_t(level)];
+    if(level==0){shadows=1;rays=0;distance=1;detail=1;foliage=1;shadowRange=1;shadowFilter=0;weaponFX=1;}
+    if(level==2){
+        aa=1;bloom=1;occlusion=1;shadows=3;rays=3;
+        detail=3;foliage=3;anisotropy=3;shadowFilter=2;weaponFX=3;
+    }
+    if(level==3){aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=4;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;weaponFX=3;aoPower=3;aoRadius=3;bloomPower=3;bloomRadius=2;}
     // Keep normal view distance and character detail at a lower GPU budget.
     // 120 is a cap, not a claim about the player's display or hardware.
-    if(level==4){resolution=75;shadows=1;rays=0;foliage=1;shadowRange=1;shadowFilter=0;fps=4;vsync=0;}
+    if(level==4){shadows=1;rays=0;foliage=1;shadowRange=1;shadowFilter=0;fps=4;vsync=0;}
     // Motion blur is permanently removed; depth of field and grain remain opt-in.
 }
 void GraphicsOptions::load(const std::filesystem::path& file){
@@ -1632,26 +2321,32 @@ Renderer::~Renderer() {
     glDeleteTextures(1,&geology);
     glDeleteTextures(1,&canopyDepth);glDeleteFramebuffers(1,&canopyTarget);
     glDeleteTextures(1,&creatureDepth);glDeleteFramebuffers(1,&creatureTarget);
-    uniformCache.erase(canopyProgram);glDeleteProgram(canopyProgram);
+    glDeleteProgram(canopyProgram);
     if(northAtlas)glDeleteTextures(1,&northAtlas);
     if(msTarget)glDeleteFramebuffers(1,&msTarget);
     if(msColor)glDeleteRenderbuffers(1,&msColor);
     if(msDepth)glDeleteRenderbuffers(1,&msDepth);
     if(sceneTarget)glDeleteFramebuffers(1,&sceneTarget);
     if(sceneColor)glDeleteTextures(1,&sceneColor);
-    uniformCache.erase(postProgram);glDeleteProgram(postProgram);
+    glDeleteProgram(postProgram);
     if(sceneDepth)glDeleteTextures(1,&sceneDepth);
     for(auto fence:frameFences)if(fence)glDeleteSync(fence);
     glDeleteBuffers(1,&hudBuffer);glDeleteVertexArrays(1,&hudVao);
     glDeleteTextures(1,&menuFont);glDeleteTextures(1,&font);glDeleteTextures(1,&atlas);
     for(auto shader:worldPrograms){
-        uniformCache.erase(shader);
         glDeleteProgram(shader);
     }
-    uniformCache.erase(hudProgram);
     glDeleteProgram(hudProgram);
-    uniformCache.erase(skyProgram);
     glDeleteProgram(skyProgram);
+}
+int Renderer::uni(unsigned program,const char* name){
+    auto& known=uniformCache[program];
+    const auto found=known.find(name);
+    if(found!=known.end())return found->second;
+    return known.emplace(name,glGetUniformLocation(program,name)).first->second;
+}
+void Renderer::uvec(unsigned program,const char* name,Vec value){
+    glUniform3f(uni(program,name),value.x,value.y,value.z);
 }
 bool View::sees(Box bounds,double aspect,double distance) const{
     const Vec half=(bounds.hi-bounds.lo)*0.5;
@@ -1671,6 +2366,12 @@ std::string Renderer::graphicsLabel(int row) const{
         const int actual=activeSamples();
         if(actual<desired)return actual>1?std::to_string(actual)+"x (limited)":"FXAA fallback";
     }
+    if(row==3 && graphics_.shadows>0){
+        const int desired=graphicsbackend::CanopyAtlasSizes[graphics_.shadows];
+        const int plan=graphicsbackend::canopyAtlasSize(graphics_.shadows,maxTextureSize);
+        const int effective=shadowRequest==plan?(canopyAvailable&&shadowSize<=plan?shadowSize:0):plan;
+        if(effective<desired)return effective>0?std::to_string(effective)+" (limited)":"Unavailable";
+    }
     if(row==12 && graphics_.anisotropy>0){
         if(maxAnisotropy<=1)return "Unsupported";
         if(float(1<<graphics_.anisotropy)>maxAnisotropy)return std::to_string(int(maxAnisotropy))+"x (limited)";
@@ -1684,8 +2385,7 @@ void Renderer::beginScene(){
     const int width=plan.width,height=plan.height;
     effectiveResolutionPercent_=plan.effectivePercent;
     limitedByDriver_=plan.driverLimited;
-    scaledScene=graphics_.resolution!=100 || graphics_.aa || graphics_.bloom ||
-        graphics_.occlusion || graphics_.hdr || extraPost(graphics_);
+    scaledScene=needsPost(graphics_);
     if(!scaledScene){
         limitedByDriver_=false;
         effectiveResolutionPercent_=graphics_.resolution;
@@ -1697,7 +2397,11 @@ void Renderer::beginScene(){
     // A previously failed allocation is not retried 60+ times a second.
     // Resizing or changing relevant graphics options allows a fresh attempt.
     if(!scaledScene || failedTargets_.blocked(key)){
-        if(scaledScene)postprocessingUnavailable_=true;
+        if(scaledScene){
+            postprocessingUnavailable_=true;
+            limitedByDriver_=true;
+            effectiveResolutionPercent_=100;
+        }
         scaledScene=false;
         glBindFramebuffer(Framebuffer,0);
         glViewport(0,0,width_,height_);
@@ -1730,6 +2434,11 @@ void Renderer::beginScene(){
         if(sceneStatus!=Complete || sceneError!=0){
             failedTargets_.fail(key);
             postprocessingUnavailable_=true;
+            limitedByDriver_=true;
+            effectiveResolutionPercent_=100;
+            // The old texture storage may have been partially replaced.
+            // Never treat its previous dimensions as a complete target again.
+            sceneWidth=sceneHeight=0;
             scaledScene=false;
             std::cerr<<"!Scale renderer: offscreen color/depth target unavailable; using direct OpenGL for this configuration (saved quality settings preserved).\n";
             glBindFramebuffer(Framebuffer,0);
@@ -1752,16 +2461,19 @@ void Renderer::beginScene(){
             glRenderbufferStorageMultisample(Renderbuffer,samples,0x81a6,width,height);
             glFramebufferRenderbuffer(Framebuffer,DepthAttachment,Renderbuffer,msDepth);
             glBindRenderbuffer(Renderbuffer,0);
-            msWidth=width;msHeight=height;msSamples=samples;msHDR=graphics_.hdr;
         }
         const auto msStatus=glCheckFramebufferStatus(Framebuffer);
         const auto msError=glGetError();
         msActive=msStatus==Complete && msError==0;
         if(!msActive){
+            msWidth=msHeight=0;
             failedMsTargets_.fail(key);
             std::cerr<<"!Scale renderer: multisample target unavailable; using FXAA fallback without changing requested antialiasing.\n";
             glBindFramebuffer(Framebuffer,sceneTarget);
-        }else failedMsTargets_.reset();
+        }else{
+            msWidth=width;msHeight=height;msSamples=samples;msHDR=graphics_.hdr;
+            failedMsTargets_.reset();
+        }
     }
     glViewport(0,0,width,height);
 }
@@ -1770,14 +2482,28 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
     auto& fence=frameFences[frameIndex];
     if(fence){
         constexpr U waitExpired=0x911b,waitFailed=0x911d,flushCommands=1;
-        const U result=glClientWaitSync(fence,flushCommands,30'000'000);
-        if(result==waitExpired || result==waitFailed)glFinish();
+        U result;
+        {
+            horizon::Scope timing(horizon::GpuFenceWait);
+            result=glClientWaitSync(fence,flushCommands,30'000'000);
+        }
+        if(result==waitExpired || result==waitFailed){
+            if(horizon::profile.enabled){
+                horizon::profile.fenceTimeouts+=result==waitExpired;
+                horizon::profile.fenceFailures+=result==waitFailed;
+            }
+            horizon::Scope timing(horizon::GpuFenceDrain);
+            glFinish();
+        }
         glDeleteSync(fence);
         fence=nullptr;
     }
     view=v;width_=width;height_=height;hud.clear();
+    colorFrustum=viewvisibility::prepare(v.camera,v.forward,v.right,v.up,v.fov,
+        height>0?double(width)/height:0.,v.near,v.far,v.detailBody);
     canopyActive=false;creatureActive=false;
     beginScene();glClearColor(v.sky.r,v.sky.g,v.sky.b,1);
+    glDepthMask(1); // glClear respects the previous pass's depth write mask.
     glClear(0x4000|0x0100);glEnable(Depth);glDisable(Blend);
     glActiveTexture(0x84c3);glBindTexture(0x806f,geology);
     glActiveTexture(0x84c2);glBindTexture(Texture,northAtlas?northAtlas:font);
@@ -1793,17 +2519,46 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
     logarithmicDepth=v.far/v.near>2e6;
 }
 
+void Renderer::prepareCanopy(int requested){
+    if(shadowRequest==requested)return; // an unsupported request is not retried per frame
+    shadowRequest=requested;
+    if(canopyAvailable && shadowSize==requested)return;
+    glActiveTexture(0x84c4);
+    for(auto it=graphicsbackend::CanopyAtlasSizes.rbegin();it!=graphicsbackend::CanopyAtlasSizes.rend();++it){
+        const int size=*it;
+        if(size<=0 || size>requested)continue;
+        if(size==shadowSize && canopyAvailable)break;
+        // Validate a replacement before throwing away the last working map.
+        // A failed allocation cannot be mistaken for a completed shadow pass.
+        for(int i=0;i<16 && glGetError()!=0;++i){}
+        unsigned attempt{};glGenTextures(1,&attempt);glBindTexture(Texture,attempt);
+        glTexImage2D(Texture,0,0x81a6,size,size,0,0x1902,0x1405,nullptr);
+        glTexParameteri(Texture,FilterMin,Linear);glTexParameteri(Texture,FilterMag,Linear);
+        glTexParameteri(Texture,0x884c,0x884e);glTexParameteri(Texture,0x884d,0x0203);
+        glTexParameteri(Texture,WrapS,Edge);glTexParameteri(Texture,WrapT,Edge);
+        glBindFramebuffer(Framebuffer,canopyTarget);
+        glFramebufferTexture2D(Framebuffer,DepthAttachment,Texture,attempt,0);
+        const auto status=glCheckFramebufferStatus(Framebuffer);
+        if(glGetError()==0 && status==Complete && attempt){
+            glDeleteTextures(1,&canopyDepth);canopyDepth=attempt;
+            shadowSize=size;canopyAvailable=true;canopyValid=false;
+            break;
+        }
+        glFramebufferTexture2D(Framebuffer,DepthAttachment,Texture,canopyDepth,0);
+        glDeleteTextures(1,&attempt);
+    }
+    glBindTexture(Texture,canopyAvailable?canopyDepth:0);glActiveTexture(0x84c0);
+    beginScene();
+}
 bool Renderer::beginCanopy(std::uint64_t revision){
-    if(!canopyAvailable || !view.forestLighting || graphics_.shadows==0)return false;
-    const int size=std::array<int,6>{0,384,768,1536,2048,4096}[graphics_.shadows];
+    if(!view.forestLighting || graphics_.shadows==0)return false;
+    const int requested=graphicsbackend::canopyAtlasSize(graphics_.shadows,maxTextureSize);
+    if(!requested)return false;
+    prepareCanopy(requested);
+    // If a downsize failed, do not silently use a more expensive atlas.
+    if(!canopyAvailable || shadowSize>requested)return false;
     const double radius=std::array<double,4>{24.,40.,58.,80.}[graphics_.shadowRange];
     if(radius!=shadowRadius){shadowRadius=radius;canopyValid=false;}
-    if(size!=shadowSize){
-        glActiveTexture(0x84c4);glBindTexture(Texture,canopyDepth);
-        glTexImage2D(Texture,0,0x81a6,size,size,0,0x1902,0x1405,nullptr);
-        glBindTexture(Texture,0);glActiveTexture(0x84c0);
-        shadowSize=size;canopyValid=false;
-    }
     const Vec center{std::floor(view.camera.x/8.0)*8.0,32.0,std::floor(view.camera.z/8.0)*8.0};
     canopyActive=true;
     if(canopyValid && center==canopyCenter && revision==canopyRevision && view.shadowSun==canopySunDirection)return false;
@@ -1896,30 +2651,60 @@ void Renderer::configureCanopy(unsigned shader){
     glUniform1f(uni(shader,"shadowWeight"),view.shadowWeight);
     glUniform1f(uni(shader,"solarTwilight"),view.twilight);
     glUniform1f(uni(shader,"shadowRadius"),shadowRadius);
+    const bool weather=view.weather.active&&!view.submerged&&graphics_.detail>=3;
+    const F weatherState[]{weather?F(fieldweather::mist(view.weather,view.daylight,view.sun)):0.f,
+        F(view.camera.y-shore_waterline::SeaY),F(view.fog),weather?F(view.weather.overcast):0.f};
+    glUniform4fv(uni(shader,"fieldWeather"),1,weatherState);
+    if(weather){
+        const double age=std::remainder(view.effectTime+view.weather.shift,fieldweather::Period);
+        const double clock=age*(2*Pi/fieldweather::Period);
+        const F phase[]{F(std::remainder(view.camera.x*.092+view.camera.z*.048-clock*9,2*Pi)),
+            F(std::remainder(-view.camera.x*.041+view.camera.z*.083+clock*7,2*Pi)),
+            view.daylight,F(view.sun.y)};
+        glUniform4fv(uni(shader,"mistPhase"),1,phase);
+    }
 }
 
 void Renderer::setNorthTexture(){
-    if(northAtlas)return;
-    constexpr int width=4096;
-    std::vector<B> texture(std::size_t(width)*width);
-    for(int y=0;y<width;y++){
-        const float warp=14*std::sin(y*0.019)+9*std::sin(y*0.034);
-        for(int x=0;x<width;x++){
-            const auto pore=mix(std::uint32_t(x)*97169u^std::uint32_t(y)*150919u);
-            const auto grain=mix(std::uint32_t(x/7)*34759u^std::uint32_t(y/6)*84493u);
-            const auto ridge=(x+int(warp))&63;
-            const int flecks=static_cast<int>(pore&31);
-            const int skin=151+static_cast<int>(grain&45)+flecks-(ridge<2?23:0)-(pore%997<4?69:0);
-            texture[std::size_t(y)*width+x]=static_cast<B>(skin);
-        }
-    }
-    glGenTextures(1,&northAtlas);
+    if(northAtlasAttempted)return;
+    northAtlasAttempted=true;
+    constexpr int sourceWidth=4096;
+    const int preferred=std::clamp(maxTextureSize,1,sourceWidth);
     glActiveTexture(0x84c2);
-    glBindTexture(Texture,northAtlas);
-    glTexImage2D(Texture,0,0x8229,width,width,0,Red,Byte,texture.data());
-    glTexParameteri(Texture,FilterMin,0x2703);
-    glTexParameteri(Texture,FilterMag,Linear);
-    glGenerateMipmap(Texture);
+    for(int width:{preferred,std::max(1,preferred/2)}){
+        std::vector<B> texture;
+        try{texture.resize(std::size_t(width)*width);}
+        catch(const std::bad_alloc&){continue;}
+        for(int y=0;y<width;y++){
+            const int sy=y*sourceWidth/width;
+            const float warp=14*std::sin(sy*0.019)+9*std::sin(sy*0.034);
+            for(int x=0;x<width;x++){
+                const int sx=x*sourceWidth/width;
+                const auto pore=mix(std::uint32_t(sx)*97169u^std::uint32_t(sy)*150919u);
+                const auto grain=mix(std::uint32_t(sx/7)*34759u^std::uint32_t(sy/6)*84493u);
+                const auto ridge=(sx+int(warp))&63;
+                const int flecks=static_cast<int>(pore&31);
+                const int skin=151+static_cast<int>(grain&45)+flecks-(ridge<2?23:0)-(pore%997<4?69:0);
+                texture[std::size_t(y)*width+x]=static_cast<B>(skin);
+            }
+        }
+        U attempt=0;
+        for(int i=0;i<16&&glGetError()!=0;++i){}
+        glGenTextures(1,&attempt);
+        if(!attempt)continue;
+        glBindTexture(Texture,attempt);
+        glTexImage2D(Texture,0,0x8229,width,width,0,Red,Byte,texture.data());
+        glTexParameteri(Texture,FilterMin,0x2703);
+        glTexParameteri(Texture,FilterMag,Linear);
+        glGenerateMipmap(Texture);
+        if(glGetError()==0){northAtlas=attempt;break;}
+        glDeleteTextures(1,&attempt);
+        if(width==1)break;
+    }
+    if(!northAtlas){
+        glBindTexture(Texture,font);
+        std::cerr<<"!Scale renderer: character detail atlas unavailable; keeping fallback texture.\n";
+    }
     glActiveTexture(0x84c0);
 }
 
@@ -1934,6 +2719,15 @@ void Renderer::drawSky(){
     glUniform1i(uni(skyProgram,"geology"),3);
     glUniform1i(uni(skyProgram,"dayCycle"),view.dayCycle);
     glUniform1f(uni(skyProgram,"daylight"),view.daylight);
+    // Derive world-anchored cloud phase in double precision, retaining
+    // continuity under large camera moves and smooth repeat at 1200 s.
+    const double age=std::fmod(view.effectTime+(view.weather.active&&graphics_.detail>=3?view.weather.shift:0.),1200.)/1200.;
+    const auto repeat=[](double value){return float(value-std::floor(value));};
+    const F strata[]{
+        repeat(view.camera.x*.000040+age),repeat(view.camera.z*.000040-age),
+        repeat(view.camera.x*.000022*.54-age),repeat(view.camera.z*.000022*1.8+age)};
+    glUniform1i(uni(skyProgram,"skyWeatherDetail"),graphics_.detail);
+    glUniform4fv(uni(skyProgram,"skyWeatherPhase"),1,strata);
     uvec(skyProgram,"skySun",view.sun);
     glUniform1f(uni(skyProgram,"aspect"),double(width_)/height_);
     glUniform1f(uni(skyProgram,"fov"),view.fov);
@@ -1949,8 +2743,24 @@ void Renderer::drawSky(){
 
 void Renderer::configureField(unsigned shader){
     configureCanopy(shader);
+    glUniform1i(uni(shader,"ultraRootReceiver"),graphics_.foliage>=4);
+    uvec(shader,"rustleCenter",view.rustleCenter);
+    glUniform2f(uni(shader,"rustle"),view.rustleRadius,view.rustleStrength);
+    F breeze[4]{};
+    if(view.weather.active&&!view.submerged&&graphics_.detail>=3){
+        const double phase=std::remainder(view.effectTime+view.weather.shift,fieldweather::Period)*(2*Pi/fieldweather::Period);
+        breeze[0]=F(view.weather.direction.x);breeze[1]=F(view.weather.direction.z);
+        breeze[2]=F(std::remainder(view.camera.x*.64+view.camera.z*.39-phase*271,2*Pi));
+        breeze[3]=F(.025+.035*(view.weather.wind-.64));
+    }
+    glUniform4fv(uni(shader,"grassBreeze"),1,breeze);
     uvec(shader,"fieldSun",(view.dayCycle || view.forestLighting)?view.sun:unit({.42,.86,.27}));
     uvec(shader,"sunTint",{view.sunTint.r,view.sunTint.g,view.sunTint.b});
+    const Vec moon=view.dayCycle?view.sun*-1.:Vec{-.474,.449,-.757};
+    const double night=view.dayCycle?std::clamp(1.-view.daylight,0.,1.):double(view.skyMode==2);
+    const double strength=view.skyMode?night*std::clamp(moon.y*2.,0.,1.):0.;
+    const F lunar[]{float(moon.x),float(moon.y),float(moon.z),float(strength)};
+    glUniform4fv(uni(shader,"fieldLunar"),1,lunar);
     glUniform1i(uni(shader,"materials"),0);
     glUniform1i(uni(shader,"northSkin"),2);
     glUniform1i(uni(shader,"geology"),3);
@@ -2001,7 +2811,68 @@ void Renderer::configureField(unsigned shader){
     }
     glUniform1f(uni(shader,"trailRadius"),float(natural::TrailLightRadius));
     glUniform1i(uni(shader,"lightCount"),count);
+    glUniform1f(uni(shader,"materialDaylight"),view.dayCycle?view.daylight:1.f);
+    const int contacts=graphics_.detail==3?std::clamp(view.groundContactCount,0,MaxGroundContacts):0;
+    glUniform1i(uni(shader,"groundContactCount"),contacts);
+    if(contacts){
+        F positions[MaxGroundContacts*4]{};
+        for(int i=0;i<contacts;++i){
+            const auto& contact=view.groundContacts[i];
+            const Vec rel=contact.center-view.camera;
+            positions[4*i]=rel.x;positions[4*i+1]=rel.y;positions[4*i+2]=rel.z;
+            positions[4*i+3]=std::clamp(contact.radius,.05f,1.f);
+        }
+        glUniform4fv(uni(shader,"groundContacts"),contacts,positions);
+    }
     glUniform1f(uni(shader,"effectTime"),float(std::fmod(view.effectTime,1200.)));
+    glUniform1i(uni(shader,"submerged"),view.submerged?1:0);
+    if(view.submerged)uvec(shader,"waterExtinction",view.waterExtinction);
+    constexpr double tau=6.28318530717958647692;
+    const double waveTime=std::fmod(view.effectTime,1200.)*(tau/1200.);
+    const auto wavePhase=[&](double x,double z,int cycles){
+        return std::remainder(view.camera.x*x+view.camera.z*z-waveTime*cycles,tau);
+    };
+    uvec(shader,"waterEyePhase",{wavePhase(.67,.39,151),wavePhase(-1.37,1.75,397),wavePhase(5.7,2.8,953)});
+    const bool organicOcean=view.coastalOptics&&graphics_.detail>=3;
+    glUniform1i(uni(shader,"organicOcean"),organicOcean);
+    if(organicOcean){
+        const double drift=(view.weather.active?view.weather.shift:0.)*(tau/fieldweather::Period);
+        const auto chopPhase=[&](double x,double z,int cycle){return F(std::remainder(wavePhase(x,z,cycle)-drift*cycle,tau));};
+        uvec(shader,"oceanCurlPhase",{chopPhase(.36,.19,71),chopPhase(-.31,.57,-137),chopPhase(.79,-.49,229)});
+        const F phases[]{chopPhase(.9550,.3288,269),chopPhase(-.9899,.9151,-383),
+                         chopPhase(-.7464,-1.6372,487),chopPhase(2.3169,-.6322,-641)};
+        glUniform4fv(uni(shader,"oceanChopPhase"),1,phases);
+        glUniform2f(uni(shader,"oceanFinePhase"),chopPhase(-.6656,3.1356,857),chopPhase(-3.0657,-2.9844,-1093));
+    }
+    glUniform2f(uni(shader,"coastOptics"),view.coastalOptics?1.f:0.f,shore_waterline::SeaY-view.camera.y);
+    if(view.coastalOptics&&view.submerged)
+        glUniform2f(uni(shader,"causticEyePhase"),wavePhase(4.1,2.7,397),wavePhase(-3.6,4.9,-953));
+    // Each octave keeps the same world-space phase when it becomes the next
+    // octave's lower band. Reduce each coordinate before multiplying to avoid
+    // large world coordinates losing the phase in single precision.
+    const double rippleOctave=std::min(octave,10.);
+    const double rippleFrequency=std::pow(4.,rippleOctave);
+    const auto capillaryPhase=[&](double x,double z,double f,int cycles){
+        x*=f;z*=f;
+        return float(std::remainder(std::remainder(view.camera.x,tau/std::abs(x))*x+
+            std::remainder(view.camera.z,tau/std::abs(z))*z-waveTime*cycles,tau));
+    };
+    // Cap temporal frequencies at 4/6 Hz; even the tiniest player at
+    // low frame rates must not see a 256 Hz wave strobe.
+    const auto cycles=[](double o){return int(std::min(4800.,1200*std::pow(2.,o)));};
+    const int c0=cycles(rippleOctave),c1=cycles(rippleOctave+1);
+    const double rippleAmount=std::min(1.,zoom)*std::array<float,4>{0.f,.65f,1.f,1.f}[graphics_.detail];
+    if(rippleAmount>0.){
+        const F ripplePhases[]{
+            capillaryPhase(6.1,3.7,rippleFrequency,c0),
+            capillaryPhase(-3.9,7.2,rippleFrequency,c0+ c0/2),
+            capillaryPhase(6.1,3.7,rippleFrequency*4.,c1),
+            capillaryPhase(-3.9,7.2,rippleFrequency*4.,c1+c1/2)};
+        glUniform4fv(uni(shader,"rippleEyePhase"),1,ripplePhases);
+        glUniform1f(uni(shader,"rippleFrequency"),rippleFrequency);
+        glUniform1f(uni(shader,"rippleBlend"),octave>=10.?0.:fraction*fraction*(3-2*fraction));
+    }
+    glUniform1f(uni(shader,"rippleAmount"),rippleAmount);
     glUniform1i(uni(shader,"gateLightCount"),std::clamp(view.gateLightCount,0,2));
     for(int i=0;i<std::clamp(view.gateLightCount,0,2);i++)uvec(shader,i?"gateLights[1]":"gateLights[0]",view.gateLights[i]-view.camera);
     if(count){
@@ -2013,8 +2884,9 @@ void Renderer::configureField(unsigned shader){
 void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const Cut* cut,float emissive,
                     float cellGrid,float lodBias,bool insideCut,double pitch,double gait){
     if(!mesh.vertices)return;
+    const auto sphere=mesh.localSphere.valid && (cut || colorFrustum.valid)?
+        viewvisibility::placed(mesh.localSphere,origin,scale,angle,pitch,gait):viewvisibility::Sphere{};
     if(cut && mesh.localSphere.valid){
-        const auto sphere=viewvisibility::placed(mesh.localSphere,origin,scale,angle,pitch,gait);
         // The shader only discards fragments; it never relocates vertices.
         // Include floating-point transform error and owner-normal inset in
         // the enclosing sphere. Intersecting/uncertain meshes keep clipping.
@@ -2037,9 +2909,7 @@ void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const 
     // This only suppresses an off-camera draw. GPU buffers, gameplay, and
     // the separate canopy/creature shadow passes remain unchanged.
     if(!cut && width_>0 && height_>0 && mesh.localSphere.valid &&
-       !viewvisibility::visible(viewvisibility::placed(mesh.localSphere,origin,scale,angle,pitch,gait),
-           view.camera,view.forward,view.right,view.up,view.fov,
-           double(width_)/height_,view.near,view.far,view.detailBody))return;
+       !viewvisibility::visible(sphere,colorFrustum))return;
     const int index=(logarithmicDepth?2:0)+(cut?1:0);
     const unsigned shader=worldPrograms[index];
     auto& state=fieldState[index];
@@ -2125,14 +2995,50 @@ void Renderer::diamond(float x,float y,float w,float h,Color color){
     add(x,y-h);add(x,y+h);add(x-w,y);
 }
 void Renderer::line(float x,float y,float w,float h,Color color){rect(x,y,w,h,color);}
+namespace {
+// The shipped font atlases are ASCII. Decode UTF-8 once for both layout
+// and drawing; fold common typography to glyphs present in those atlases.
+unsigned char hudLetter(std::string_view& text){
+    const auto first=static_cast<unsigned char>(text.front());
+    text.remove_prefix(1);
+    if(first<128)return first>=32&&first<=126?first:' ';
+    const int n=first>=0xc2&&first<=0xdf?1:first>=0xe0&&first<=0xef?2:first>=0xf0&&first<=0xf4?3:0;
+    if(n==0||text.size()<std::size_t(n))return '?';
+    unsigned code=first&((1u<<(6-n))-1u);
+    for(int i=0;i<n;++i){
+        const auto b=static_cast<unsigned char>(text[i]);
+        if((b&0xc0u)!=0x80u)return '?';
+        code=(code<<6u)|(b&0x3fu);
+    }
+    if((n==2&&code<0x800)||(n==3&&code<0x10000)||
+       (code>=0xd800&&code<=0xdfff)||code>0x10ffff)return '?';
+    text.remove_prefix(n);
+    switch(code){
+        case 0xa0: case 0x202f: return ' ';
+        case 0x2018: case 0x2019: case 0x02bc: return 39;
+        case 0x201c: case 0x201d: return '"';
+        case 0x2010: case 0x2011: case 0x2013: case 0x2014: case 0x2212: return '-';
+        case 0x2022: case 0xb7: return '*';
+        case 0xd7: return 'x';
+        default: return '?';
+    }
+}
+}
+float Renderer::textWidth(std::string_view value,float scale) const{
+    std::size_t count=0;
+    while(!value.empty()){hudLetter(value);++count;}
+    return float(count)*13.f*scale;
+}
 void Renderer::text(float x,float y,std::string_view value,Color tint,float scale) {
-    for (unsigned char letter:value) {
+    while(!value.empty()) {
+        const auto letter=hudLetter(value);
         if(letter!=' ')glyph(x,y,16*scale,30*scale,letter,tint);
         x+=13*scale;
     }
 }
 void Renderer::title(float x,float y,std::string_view value,Color tint,float scale){
-    for(unsigned char letter:value){
+    while(!value.empty()){
+        const auto letter=hudLetter(value);
         const float advance=(letter==' '?9:std::string_view("!iIl.,:;'").find(letter)!=std::string_view::npos?8:
             std::string_view("MWmw").find(letter)!=std::string_view::npos?23:
             letter>='A' && letter<='Z'?17:14)*scale;
@@ -2150,54 +3056,88 @@ void Renderer::finishHud() {
             glBindFramebuffer(ReadFramebuffer,msTarget);glBindFramebuffer(DrawFramebuffer,sceneTarget);
             glBlitFramebuffer(0,0,sceneWidth,sceneHeight,0,0,sceneWidth,sceneHeight,0x4000|0x0100,0x2600);
         }
-        if(graphics_.aa || graphics_.bloom || graphics_.occlusion ||
-           graphics_.hdr || graphics_.resolution!=100 || extraPost(graphics_)){
+        {
             glBindFramebuffer(Framebuffer,0);glViewport(0,0,width_,height_);
             glDisable(Depth);glDisable(Blend);glDisable(CullFace);glUseProgram(postProgram);
             glActiveTexture(0x84c5);glBindTexture(Texture,sceneColor);
-            glUniform1i(uni(postProgram,"scene"),5);
             glActiveTexture(0x84c6);glBindTexture(Texture,sceneDepth);
-            glUniform1i(uni(postProgram,"sceneDepth"),6);
-            glUniform1i(uni(postProgram,"occlusion"),graphics_.occlusion);
-            glUniform1i(uni(postProgram,"logDepth"),logarithmicDepth);
-            glUniform1f(uni(postProgram,"nearPlane"),view.near);glUniform1f(uni(postProgram,"farPlane"),view.far);
-            glUniform1f(uni(postProgram,"aspect"),double(width_)/height_);glUniform1f(uni(postProgram,"fov"),view.fov);
-            glUniform2f(uni(postProgram,"texel"),1.f/sceneWidth,1.f/sceneHeight);
-            glUniform2f(uni(postProgram,"outputTexel"),1.f/width_,1.f/height_);
-            glUniform1i(uni(postProgram,"hdr"),graphics_.hdr);
-            glUniform1i(uni(postProgram,"bloomQuality"),graphics_.bloomQuality);
-            glUniform1f(uni(postProgram,"exposure"),std::array<float,5>{.65f,.8f,1.f,1.25f,1.5f}[graphics_.exposure]);
-            glUniform1f(uni(postProgram,"bloomThreshold"),std::array<float,5>{.40f,.53f,.66f,.80f,1.f}[graphics_.bloomThreshold]);
-            glUniform1i(uni(postProgram,"aa"),!msActive && graphics_.aa>=2?1:graphics_.aa);glUniform1i(uni(postProgram,"bloom"),graphics_.bloom);
-            glUniform1i(uni(postProgram,"sharpenMode"),graphics_.sharpen);
-            glUniform1i(uni(postProgram,"grainMode"),graphics_.grain);
-            glUniform1i(uni(postProgram,"vignetteMode"),graphics_.vignette);
-            glUniform1i(uni(postProgram,"dofMode"),graphics_.depthOfField);
-            glUniform1i(uni(postProgram,"debandMode"),graphics_.deband);
-            glUniform1i(uni(postProgram,"toneMode"),graphics_.toneCurve);
-            glUniform1f(uni(postProgram,"aoStrength"),.5f*graphics_.aoPower);
-            glUniform1f(uni(postProgram,"aoScale"),.5f*graphics_.aoRadius);
-            glUniform1f(uni(postProgram,"bloomIntensity"),.5f*graphics_.bloomPower);
-            glUniform1f(uni(postProgram,"bloomSpread"),
-                std::array<float,4>{.70f,1.f,1.5f,2.f}[graphics_.bloomRadius]);
-            glUniform1f(uni(postProgram,"saturationScale"),1.f+.15f*(graphics_.saturation-2));
-            glUniform1f(uni(postProgram,"contrastScale"),1.f+.15f*(graphics_.contrast-2));
-            glUniform1f(uni(postProgram,"gammaScale"),1.f+.12f*(graphics_.gamma-2));
-            glUniform1f(uni(postProgram,"warmShift"),.035f*(graphics_.temperature-2));
-            glUniform1f(uni(postProgram,"framePhase"),float(std::fmod(view.effectTime*60.0,4096.)));
+            auto& prior=postUniforms;
+            const bool first=!prior.configured;
+            if(first){
+                glUniform1i(uni(postProgram,"scene"),5);
+                glUniform1i(uni(postProgram,"sceneDepth"),6);
+            }
+            if(first || prior.logarithmic!=logarithmicDepth || prior.near!=view.near ||
+               prior.far!=view.far || prior.fov!=view.fov ||
+               prior.width!=width_ || prior.height!=height_){
+                glUniform1i(uni(postProgram,"logDepth"),logarithmicDepth);
+                glUniform1f(uni(postProgram,"nearPlane"),view.near);
+                glUniform1f(uni(postProgram,"farPlane"),view.far);
+                glUniform1f(uni(postProgram,"aspect"),double(width_)/height_);
+                glUniform1f(uni(postProgram,"fov"),view.fov);
+                prior.logarithmic=logarithmicDepth;prior.near=view.near;prior.far=view.far;prior.fov=view.fov;
+            }
+            if(first || prior.sceneWidth!=sceneWidth || prior.sceneHeight!=sceneHeight){
+                glUniform2f(uni(postProgram,"texel"),1.f/sceneWidth,1.f/sceneHeight);
+                prior.sceneWidth=sceneWidth;prior.sceneHeight=sceneHeight;
+            }
+            if(first || prior.width!=width_ || prior.height!=height_){
+                glUniform2f(uni(postProgram,"outputTexel"),1.f/width_,1.f/height_);
+                prior.width=width_;prior.height=height_;
+            }
+            if(first || prior.settings!=graphics_){
+                glUniform1i(uni(postProgram,"occlusion"),graphics_.occlusion);
+                glUniform1i(uni(postProgram,"hdr"),graphics_.hdr);
+                glUniform1i(uni(postProgram,"bloomQuality"),graphics_.bloomQuality);
+                glUniform1f(uni(postProgram,"exposure"),std::array<float,5>{.65f,.8f,1.f,1.25f,1.5f}[graphics_.exposure]);
+                glUniform1f(uni(postProgram,"bloomThreshold"),std::array<float,5>{.40f,.53f,.66f,.80f,1.f}[graphics_.bloomThreshold]);
+                glUniform1i(uni(postProgram,"bloom"),graphics_.bloom);
+                glUniform1i(uni(postProgram,"sharpenMode"),graphics_.sharpen);
+                glUniform1i(uni(postProgram,"grainMode"),graphics_.grain);
+                glUniform1i(uni(postProgram,"vignetteMode"),graphics_.vignette);
+                glUniform1i(uni(postProgram,"dofMode"),graphics_.depthOfField);
+                glUniform1i(uni(postProgram,"debandMode"),graphics_.deband);
+                glUniform1i(uni(postProgram,"toneMode"),graphics_.toneCurve);
+                glUniform1f(uni(postProgram,"aoStrength"),.5f*graphics_.aoPower);
+                glUniform1f(uni(postProgram,"aoScale"),.5f*graphics_.aoRadius);
+                glUniform1f(uni(postProgram,"bloomIntensity"),.5f*graphics_.bloomPower);
+                glUniform1f(uni(postProgram,"bloomSpread"),
+                    std::array<float,4>{.70f,1.f,1.5f,2.f}[graphics_.bloomRadius]);
+                glUniform1f(uni(postProgram,"saturationScale"),1.f+.15f*(graphics_.saturation-2));
+                glUniform1f(uni(postProgram,"contrastScale"),1.f+.15f*(graphics_.contrast-2));
+                glUniform1f(uni(postProgram,"gammaScale"),1.f+.12f*(graphics_.gamma-2));
+                glUniform1f(uni(postProgram,"warmShift"),.035f*(graphics_.temperature-2));
+                prior.settings=graphics_;
+            }
+            const int antiAlias=!msActive && graphics_.aa>=2?1:graphics_.aa;
+            if(prior.aa!=antiAlias){
+                glUniform1i(uni(postProgram,"aa"),antiAlias);
+                prior.aa=antiAlias;
+            }
+            if(graphics_.grain){
+                const auto phase=float(std::fmod(view.effectTime*60.0,4096.));
+                if(!prior.phaseSet || prior.phase!=phase){
+                    glUniform1f(uni(postProgram,"framePhase"),phase);
+                    prior.phase=phase;prior.phaseSet=true;
+                }
+            }
+            prior.configured=true;
             glBindVertexArray(hudVao);glDrawArrays(Triangles,0,3);
             glBindTexture(Texture,0);glActiveTexture(0x84c5);glBindTexture(Texture,0);glActiveTexture(0x84c0);
-        }else{
-            glBindFramebuffer(ReadFramebuffer,sceneTarget);
-            glBindFramebuffer(DrawFramebuffer,0);
-            glBlitFramebuffer(0,0,sceneWidth,sceneHeight,0,0,width_,height_,0x4000,Linear);
-            glBindFramebuffer(Framebuffer,0);glViewport(0,0,width_,height_);
         }
     }
-    glDisable(Depth);glEnable(Blend);glUseProgram(hudProgram);
-    glUniform2f(uni(hudProgram,"size"),width_,height_);
-    glActiveTexture(0x84c0);glBindTexture(Texture,font);glUniform1i(uni(hudProgram,"atlas"),0);
-    glActiveTexture(0x84c1);glBindTexture(Texture,menuFont);glUniform1i(uni(hudProgram,"menuAtlas"),1);
+    glDisable(Depth);glDisable(CullFace);glEnable(Blend);glUseProgram(hudProgram);
+    if(hudUniformWidth!=width_ || hudUniformHeight!=height_){
+        glUniform2f(uni(hudProgram,"size"),width_,height_);
+        hudUniformWidth=width_;hudUniformHeight=height_;
+    }
+    if(!hudSamplersConfigured){
+        glUniform1i(uni(hudProgram,"atlas"),0);
+        glUniform1i(uni(hudProgram,"menuAtlas"),1);
+        hudSamplersConfigured=true;
+    }
+    glActiveTexture(0x84c0);glBindTexture(Texture,font);
+    glActiveTexture(0x84c1);glBindTexture(Texture,menuFont);
     glBindVertexArray(hudVao);glBindBuffer(ArrayBuffer,hudBuffer);
     const auto bytes=hud.size()*sizeof(HudVertex);
     if(bytes>hudCapacity){
@@ -2208,14 +3148,30 @@ void Renderer::finishHud() {
     if(bytes)glBufferSubData(ArrayBuffer,0,bytes,hud.data());
     glDrawArrays(Triangles,0,int(hud.size()));
     frameFences[frameIndex]=glFenceSync(0x9117,0);
-    if(!frameFences[frameIndex])glFinish();
+    if(!frameFences[frameIndex]){
+        if(horizon::profile.enabled)++horizon::profile.fenceCreationFailures;
+        horizon::Scope timing(horizon::GpuFenceDrain);
+        glFinish();
+    }
     frameIndex=(frameIndex+1)%frameFences.size();
 }
 void Renderer::settle(){glFinish();}
 void Renderer::screenshot(const std::filesystem::path& file) const {
+    if(width_<=0||height_<=0)throw std::runtime_error("Cannot capture an empty drawable.");
     std::vector<B> pixels(std::size_t(width_)*height_*3);
-    glPixelStorei(0x0d05,1);glReadPixels(0,0,width_,height_,RGB,Byte,pixels.data());
+    constexpr std::array<U,4> pack{0x0d05,0x0d02,0x0d03,0x0d04};
+    std::array<I,pack.size()> original{};
+    for(std::size_t i=0;i<pack.size();++i){
+        glGetIntegerv(pack[i],&original[i]);
+        glPixelStorei(pack[i],i==0?1:0);
+    }
+    glReadPixels(0,0,width_,height_,RGB,Byte,pixels.data());
+    for(std::size_t i=0;i<pack.size();++i)glPixelStorei(pack[i],original[i]);
     std::ofstream output(file,std::ios::binary);
     output<<"P6\n"<<width_<<" "<<height_<<"\n255\n";
-    for(int row=height_-1;row>=0;row--)output.write(reinterpret_cast<char*>(pixels.data()+row*width_*3),width_*3);
+    const auto stride=std::size_t(width_)*3;
+    for(int row=height_-1;row>=0;--row)
+        output.write(reinterpret_cast<char*>(pixels.data()+std::size_t(row)*stride),stride);
+    output.close();
+    if(!output)throw std::runtime_error("Could not write screenshot: "+file.string());
 }

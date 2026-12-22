@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform.hpp"
+#include "input-config-write.hpp"
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -97,8 +98,11 @@ struct Bindings {
         const int code=physical(logical);
         if(code>=Primary && code<=517)return (buttons&(1u<<(code-Primary)))!=0;
         if(code<=0 || code>=FirstMouse)return false;
-        return keyboard[code] || (code==Control && keyboard[RControl]) ||
-            (code==Shift && keyboard[229]);
+        if(keyboard[code])return true;
+        // The right modifier is an alias only when no action explicitly
+        // owns it. Match the key-down event lookup when polling held keys.
+        const int alternate=code==Control?RControl:code==Shift?229:0;
+        return alternate && keyboard[alternate] && this->logical(alternate)==logical;
     }
     std::string name(int action) const{
         const int code=physical(action);
@@ -138,6 +142,8 @@ struct Bindings {
         const std::size_t count=tag=="SCALE-CONTROLS-4"?actions.size():LegacyActionCount;
         for(std::size_t i=0;i<count;i++)
             if(!(config>>parsed[i]) || !assignable(parsed[i]))return;
+        config>>std::ws;
+        if(config.bad() || !config.eof())return;
         for(std::size_t i=0;i<count;i++)
             if(std::find(parsed.begin(),parsed.begin()+i,parsed[i])!=parsed.begin()+i)return;
         if(tag=="SCALE-CONTROLS-2"){
@@ -167,14 +173,18 @@ struct Bindings {
         // choices and give the newly bindable commands free fallback keys.
         for(std::size_t i=count;i<parsed.size();i++){
             if(std::find(parsed.begin(),parsed.begin()+i,parsed[i])!=parsed.begin()+i){
+                const auto free=[&](int code){
+                    // Don't take a later new action's otherwise free default
+                    // while searching for a fallback for an earlier action.
+                    return std::find(parsed.begin(),parsed.begin()+i,code)==parsed.begin()+i &&
+                           std::find(parsed.begin()+i+1,parsed.end(),code)==parsed.end();
+                };
                 const int preferred=i==LegacyActionCount?66:67; // F9 / F10
-                if(std::find(parsed.begin(),parsed.begin()+i,preferred)==parsed.begin()+i)
-                    parsed[i]=preferred;
+                if(free(preferred))parsed[i]=preferred;
                 else {
                     bool found=false;
                     for(int code=4;code<512;code++){
-                        if(assignable(code) &&
-                           std::find(parsed.begin(),parsed.begin()+i,code)==parsed.begin()+i){
+                        if(assignable(code) && free(code)){
                             parsed[i]=code;found=true;break;
                         }
                     }
@@ -187,20 +197,11 @@ struct Bindings {
         keys=parsed;
     }
     bool save() const{
-        if(file.empty())return true;
-        std::error_code error;
-        if(!file.parent_path().empty())std::filesystem::create_directories(file.parent_path(),error);
-        if(error)return false;
-        auto pending=file;
-        pending+=".tmp";
-        std::ofstream config(pending);
-        config<<"SCALE-CONTROLS-4\n";
-        for(int key:keys)config<<key<<' ';
-        config<<'\n';
-        config.close();
-        if(!config)return false;
-        std::filesystem::rename(pending,file,error);
-        return !error;
+        return input_config::save(file,[&](std::ofstream& config){
+            config<<"SCALE-CONTROLS-4\n";
+            for(int key:keys)config<<key<<' ';
+            config<<'\n';
+        });
     }
 };
 }

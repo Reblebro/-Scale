@@ -22,8 +22,11 @@ class ControllerSettingsNavigation(unittest.TestCase):
         self.assertIn("menuActive=focused && controller.connected() &&",main)
         self.assertIn("!(game && game->remapping()) && (picker ||",main)
         self.assertIn("else if(!game->remapping() || key==platform::Escape)game->key(key);",main)
-        self.assertIn("if(controller.pressed(Pad::Back) || controller.pressed(Pad::Start))menuKey(platform::Escape);",main)
-        self.assertIn("if(controller.touchpadClicked())menuKey(platform::Enter);",main)
+        self.assertIn("controller.pressed(Pad::Back)||controller.pressed(Pad::Start)",main)
+        self.assertIn("case Cancel:menuKey(platform::Escape);",main)
+        self.assertIn("else if(focused&&(picker || (game && game->navigating())))",main)
+        self.assertIn("controller.pressed(Pad::Jump)||controller.touchpadClicked()",main)
+        self.assertIn("case Confirm:menuKey(platform::Enter);",main)
 
     def test_button_baseline_after_focus_or_reconnect(self):
         controller=(ROOT/"src/controller.hpp").read_text()
@@ -44,6 +47,9 @@ class ControllerSettingsNavigation(unittest.TestCase):
         self.assertIn("blockedGameplay[i]=next==Scope::Gameplay && current[i];",controller)
         for button in ("Aim","Fire","Crouch","Sprint","Jump"):
             self.assertIn("controller.gameplayHeld(Pad::"+button+")",main)
+        self.assertIn("controller.gameplayTapped(Pad::Jump)",main)
+        self.assertIn("controls.jump|=padJump;",main)
+        self.assertIn("if(padJump)controls.rise=1;",main)
         self.assertIn("!pad.gameplayHeld(Controller::Jump)",smoke)
         self.assertIn("!pad.gameplayHeld(Controller::Fire)",smoke)
         self.assertIn("if(focused && !cancel)game->executeCommandWheel();",main)

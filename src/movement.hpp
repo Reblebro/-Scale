@@ -16,11 +16,13 @@ inline int surfaceDetail(double zoom){
     if(zoom>=8.0)return 7;
     if(zoom>=6.4)return 6;
     if(zoom>=5.1)return 5;
-    return std::clamp(int(std::floor(zoom+0.60)),0,4);
+    if(!std::isfinite(zoom)||zoom<=0.)return 0;
+    return int(std::clamp(std::floor(zoom+0.60),0.,4.));
 }
 
 inline int realmDetail(double zoom){
-    return std::clamp(int(std::floor(zoom*0.625769+0.12)),0,6);
+    if(std::isnan(zoom)||zoom<=0.)return 0;
+    return int(std::clamp(std::floor(zoom*0.625769+0.12),0.,6.));
 }
 
 inline double speed(double size,bool realm,bool flying,bool crouched,bool brisk){
@@ -53,6 +55,14 @@ struct Vertical {
 template<class Sweep>
 void advance(Vec& position,double size,Vec move,double dt,double stepHeight,double fallScale,
              bool flying,bool jump,bool& previousJump,bool& grounded,Vertical& vertical,const Sweep& sweep){
+    if(!std::isfinite(dt)||dt<=0.||!std::isfinite(size)||size<=0.||
+       !std::isfinite(stepHeight)||stepHeight<0.||!std::isfinite(fallScale)||fallScale<=0.)return;
+    for(int axis:{0,1,2}){
+        if(!std::isfinite(position[axis]))return;
+        if(!std::isfinite(move[axis]))move[axis]=0.;
+    }
+    if(!std::isfinite(vertical.velocity)||!std::isfinite(vertical.grace)||!std::isfinite(vertical.queued))
+        vertical.reset();
     const double epsilon=std::max(3e-10,size*2e-6);
     if(flying){
         for(int axis:{0,2,1})
@@ -103,12 +113,30 @@ void advance(Vec& position,double size,Vec move,double dt,double stepHeight,doub
         }
         grounded=false;
     }
-    vertical.velocity=std::max(-20.0,vertical.velocity-dt*15.0);
-    const double desired=vertical.velocity*fallScale*dt;
-    const double actual=sweep(position,size,1,desired);
-    position.y+=actual;
-    const bool contact=std::abs(actual-desired)>epsilon;
-    grounded=contact && desired<0;
-    if(contact)vertical.velocity=0;
+    // Integrate over the interval rather than using only its ending speed.
+    // Split at the top of a jump so a ceiling still gets checked when a
+    // slow frame spans both ascent and descent.
+    constexpr double gravity=15.,terminal=-20.;
+    const auto verticalMove=[&](double desired){
+        const double actual=sweep(position,size,1,desired);
+        position.y+=actual;
+        return std::abs(actual-desired)>epsilon;
+    };
+    double remaining=dt;
+    if(vertical.velocity>0.){
+        const double ascent=std::min(dt,vertical.velocity/gravity);
+        const double end=std::max(0.,vertical.velocity-gravity*ascent);
+        const double desired=(vertical.velocity+end)*.5*ascent*fallScale;
+        const bool hit=verticalMove(desired);
+        vertical.velocity=hit?0.:end;
+        remaining-=ascent;
+        if(remaining<=1e-12){grounded=false;return;}
+    }
+    const double velocity=std::max(terminal,vertical.velocity);
+    const double accelerating=std::clamp((velocity-terminal)/gravity,0.,remaining);
+    const double end=velocity-gravity*accelerating;
+    const double desired=((velocity+end)*.5*accelerating+terminal*(remaining-accelerating))*fallScale;
+    grounded=verticalMove(desired)&&desired<0.;
+    vertical.velocity=grounded?0.:end;
 }
 }

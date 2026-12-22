@@ -169,6 +169,48 @@ class RetryAndRollbackTests(unittest.TestCase):
         self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
         self.assertEqual((self.root/'.scale-updates/status.txt').read_text().strip(), 'activated v0.7.21')
 
+    def test_invalid_pending_bytes_do_not_escape_offline_activation(self):
+        folder = self.root / '.scale-updates'
+        folder.mkdir(exist_ok=True)
+        (folder / 'pending.txt').write_bytes(b'v0.7.\xff\n')
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activation-failed')
+        self.assertFalse((folder / 'pending.txt').exists())
+        self.assertFalse((folder / 'blocked.txt').exists())
+        self.assertEqual(u.installed(self.root, 'linux')[0], self.root)
+
+    def test_activated_pointer_survives_directory_flush_error_without_quarantine(self):
+        self.stage()
+        folder = self.root / '.scale-updates'
+        write = u._atomic_state_text
+
+        def write_then_fail(path, data):
+            write(path, data)
+            if path.name == 'current.txt':
+                raise OSError('simulated directory flush failure after atomic rename')
+
+        with patch.object(u, '_atomic_state_text', side_effect=write_then_fail):
+            self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 21))
+        self.assertFalse((folder / 'blocked.txt').exists())
+        self.assertEqual((folder / 'startup-check.txt').read_text().strip(), 'v0.7.21')
+        self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.21'), 'rolled-back v0.7.21')
+
+    def test_post_commit_cleanup_error_does_not_quarantine_active_update(self):
+        self.stage()
+        folder = self.root / '.scale-updates'
+        unlink = Path.unlink
+
+        def reject_pending_cleanup(path, *args, **kwargs):
+            if path == folder / 'pending.txt':
+                raise PermissionError('simulated pending cleanup failure')
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, 'unlink', reject_pending_cleanup):
+            self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 21))
+        self.assertFalse((folder / 'blocked.txt').exists())
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'already-current')
+
     def test_rollback_after_failed_launch_preserves_base(self):
         self.stage()
         self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
@@ -194,6 +236,136 @@ class RetryAndRollbackTests(unittest.TestCase):
         self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.22'), 'rolled-back v0.7.22')
         self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 21))
 
+    def test_wrong_shape_base_manifest_does_not_hide_active_install(self):
+        self.stage()
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        for wrong_shape in ('[]', '"legacy"', 'null', '{"schema":1,"version":42}'):
+            with self.subTest(manifest=wrong_shape):
+                (self.root / 'scale-update.json').write_text(wrong_shape)
+                self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 21))
+                self.assertEqual(u.release_channel(self.root, u.installed(self.root, 'linux')[0]), 'stable')
+
+    def test_rolled_back_build_cannot_reactivate_from_leftover_pending_marker(self):
+        self.stage()
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        folder = self.root / '.scale-updates'
+        (folder / 'pending.txt').write_text('v0.7.21\n', encoding='ascii')
+        self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.21'), 'rolled-back v0.7.21')
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'blocked-release')
+        self.assertEqual(u.installed(self.root, 'linux')[0], self.root)
+        self.assertFalse((folder / 'pending.txt').exists())
+        self.stage('v0.7.22')
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.22')
+
+    def test_rollback_committed_pointer_survives_receipt_cleanup_and_log_errors(self):
+        self.stage()
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        self.stage('v0.7.22')
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.22')
+        folder = self.root / '.scale-updates'
+        unlink, write = Path.unlink, u._atomic_state_text
+
+        def reject_receipt_unlink(path, *args, **kwargs):
+            if path == folder / 'startup-check.txt':
+                raise OSError('simulated receipt cleanup failure')
+            return unlink(path, *args, **kwargs)
+
+        def write_then_fail_sync(path, data):
+            write(path, data)
+            if path == folder / 'current.txt':
+                raise OSError('simulated post-rename directory flush failure')
+
+        def fail_before_pointer_rename(path, data):
+            if path == folder / 'current.txt':
+                raise OSError('simulated write failure before rename')
+            write(path, data)
+
+        with patch.object(u, '_atomic_state_text', side_effect=fail_before_pointer_rename):
+            self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.22'), 'rollback-write-failed')
+        self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 22))
+        self.assertEqual((folder / 'startup-check.txt').read_text().strip(), 'v0.7.22')
+        self.assertFalse((folder / 'blocked.txt').exists())
+
+        with patch.object(Path, 'unlink', reject_receipt_unlink), \
+             patch.object(u, '_atomic_state_text', side_effect=write_then_fail_sync), \
+             patch.object(u, 'log', side_effect=OSError('simulated log failure')):
+            self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.22'), 'rolled-back v0.7.22')
+        self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 21))
+        self.assertEqual((folder / 'blocked.txt').read_text().strip(), 'v0.7.22')
+        self.assertEqual((folder / 'status.txt').read_text().strip(), 'rolled-back v0.7.22')
+        self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.22'), 'version-changed')
+
+    def test_corrupt_recovery_markers_prevent_recovery_without_crashing(self):
+        self.stage()
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        folder = self.root / '.scale-updates'
+        receipt = folder / 'startup-check.txt'
+        previous = folder / 'previous.txt'
+        receipt.write_bytes(b'v0.7.\xff\n')
+        self.assertEqual(u.confirm_healthy_launch(self.root, 'linux', 'v0.7.21'), 'invalid-recovery-state')
+        self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.21'), 'invalid-recovery-state')
+        receipt.write_text('v0.7.21\n', encoding='ascii')
+        previous.write_bytes(b' ' * 66 + b'root\n')
+        self.assertEqual(u.rollback_failed_launch(self.root, 'linux', 'v0.7.21'), 'invalid-recovery-state')
+        self.assertEqual(u.installed(self.root, 'linux')[1], (0, 7, 21))
+        self.assertEqual(receipt.read_text().strip(), 'v0.7.21')
+        self.assertFalse((folder / 'blocked.txt').exists())
+        self.assertEqual(u.confirm_healthy_launch(self.root, 'linux', 'v0.7.21'), 'confirmed v0.7.21')
+
+    def test_update_reads_active_version_after_acquiring_lock(self):
+        release = self.stage()
+        folder = self.root / '.scale-updates'
+        original_flock = u.fcntl.flock
+        switched = False
+
+        def activate_just_before_lock(fd, action):
+            nonlocal switched
+            if not switched:
+                switched = True
+                self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+            return original_flock(fd, action)
+
+        with patch.object(u.fcntl, 'flock', side_effect=activate_just_before_lock):
+            self.assertEqual(u.update(self.root, 'linux', get=lambda: release, force=True), 'up-to-date')
+        self.assertTrue(switched)
+        self.assertFalse((folder / 'pending.txt').exists())
+
+    def test_linux_first_launch_does_not_race_own_background_check(self):
+        self.stage()
+        self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
+        folder = self.root / '.scale-updates'
+        updater = self.root / 'updater'
+        updater.mkdir()
+        shutil.copy2(Path(u.__file__), updater / 'actual.py')
+        # Reproduce a slow checker with the real lock without any network.
+        # All other operations still invoke the shipped updater's CLI.
+        (updater / 'scale_update.py').write_text(
+            'import fcntl, pathlib, sys, time\n'
+            'from actual import main\n'
+            'if not any(arg.startswith("--") and arg not in ("--root", "--force") for arg in sys.argv[1:]):\n'
+            '    state = pathlib.Path(sys.argv[2]) / ".scale-updates"\n'
+            '    with (state / "update.lock").open("a+b") as lock:\n'
+            '        fcntl.flock(lock, fcntl.LOCK_EX)\n'
+            '        (state / "background-ready").touch()\n'
+            '        for _ in range(240):\n'
+            '            if (state / "end-test").exists(): break\n'
+            '            time.sleep(.025)\n'
+            'else:\n'
+            '    raise SystemExit(main())\n', encoding='utf-8')
+        launcher = self.root / 'Play-!Scale.sh'
+        shutil.copy2(Path(__file__).resolve().parents[1] / 'Play-!Scale.sh', launcher)
+        bad = folder / 'versions/v0.7.21/scale-frontier'
+        bad.write_text('#!/bin/sh\ni=0\nwhile [ ! -f .scale-updates/background-ready ] && [ "$i" -lt 30 ]; do\n'
+                       '  sleep .05\n  i=$((i+1))\ndone\nexit 37\n')
+        bad.chmod(0o755)
+        try:
+            result = subprocess.run(['sh', str(launcher)], cwd=self.root, timeout=10)
+            self.assertEqual(result.returncode, 37)
+            self.assertFalse((folder / 'current.txt').exists(), 'first-launch rollback lost the update lock')
+            self.assertEqual((folder / 'blocked.txt').read_text().strip(), 'v0.7.21')
+        finally:
+            (folder / 'end-test').touch()
+
     def test_linux_launcher_rolls_back_quick_failure(self):
         self.stage()
         self.assertEqual(u.activate_pending(self.root, 'linux'), 'activated v0.7.21')
@@ -211,6 +383,16 @@ class RetryAndRollbackTests(unittest.TestCase):
         self.assertEqual(result.returncode, 37)
         self.assertFalse((self.root/'.scale-updates/current.txt').exists())
         self.assertEqual((self.root/'.scale-updates/blocked.txt').read_text().strip(), 'v0.7.21')
+        # Imitate a failed pending-marker cleanup. SteamAppId keeps the
+        # separate network checker offline while direct activation still runs.
+        (self.root/'.scale-updates/pending.txt').write_text('v0.7.21\n')
+        result = subprocess.run([str(launcher)], cwd=self.root, timeout=8,
+                                capture_output=True, text=True,
+                                env={**os.environ, 'SteamAppId': 'test-fixture'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'old')
+        self.assertFalse((self.root/'.scale-updates/current.txt').exists())
+        self.assertFalse((self.root/'.scale-updates/pending.txt').exists())
 
 
 if __name__ == '__main__':

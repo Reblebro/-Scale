@@ -18,6 +18,39 @@ int main(){
         for(int i=0;i<LocalWater::Count;++i)for(int a=0;a<3;++a)if(inside(i)!=inside(WaterFlow::neighbor(i,a,1)))assert(w.velocity[i][a]==b.velocity[a]);
         std::cout<<"mass="<<mass<<" axis="<<axis<<" speed="<<b.velocity[axis]<<" divergence="<<report.after<<" residual="<<report.momentumResidual<<" J="<<report.bodyImpulse[axis]<<" iterations="<<report.iterations<<"\n";
     }
+    // Audit witness: a body one twentieth of the mass assigned to a free
+    // face must still project at high translation, without accepting a
+    // deliberately incomplete solve or adding kinetic energy.
+    {
+        SolidWater obstacle;assert(obstacle.setBox({0,0,0},{11,4,4},{}));
+        LocalWater w;Body light;light.mass=w.cellMass*.05;light.velocity={250.,-25.,3.};
+        for(int i=0;i<LocalWater::Count;++i)
+            w.velocity[i]={.3*std::sin(i*.623),.2*std::cos(i*.989),.7*std::sin(i*.731)};
+        const auto previous=w.velocity;const auto velocity=light.velocity;
+        assert(!obstacle.projectCoupled(w,light,1).accepted&&w.velocity==previous&&light.velocity==velocity);
+        const auto solve=obstacle.projectCoupled(w,light,128);
+        assert(solve.accepted&&solve.after<3e-8&&solve.energyAfter<=solve.energyBefore);
+        assert(solve.momentumResidual<1e-7);
+        std::cout<<"light fast body: iterations="<<solve.iterations
+                 <<" divergence="<<solve.after<<" momentum residual="<<solve.momentumResidual<<"\n";
+    }
+    // A one-cell-wide periodic fluid layer has both solid-wall faces on
+    // its thin axis. Their pressure forces cancel analytically. A huge
+    // mass ratio is an intentional numerical stress, not a gameplay value.
+    for(int axis=0;axis<3;++axis){
+        SolidWater channel;
+        std::array<int,3> hi{LocalWater::Side,LocalWater::Side,LocalWater::Side};
+        --hi[axis];assert(channel.setBox({0,0,0},hi,{}));
+        LocalWater w;Body light;light.mass=w.cellMass*1e-15;light.velocity[axis]=250.;
+        for(int i=0;i<LocalWater::Count;++i)
+            w.velocity[i]={.3*std::sin(i*.623),.2*std::cos(i*.989),.7*std::sin(i*.731)};
+        const auto velocity=light.velocity;
+        const auto solve=channel.projectCoupled(w,light);
+        assert(solve.accepted&&solve.after<3e-8&&solve.energyAfter<=solve.energyBefore);
+        assert(solve.bodyImpulse==Vec{}&&light.velocity==velocity);
+        std::cout<<"opposing wall cancellation: axis="<<axis<<" iterations="<<solve.iterations
+                 <<" impulse="<<length(solve.bodyImpulse)<<"\n";
+    }
     SolidWater wall;assert(wall.setBox({4,4,4},{8,8,8},{}));
     LocalWater w;Body b;b.velocity={.5,-.3,.2};w.velocity.fill(b.velocity);
     auto report=wall.projectCoupled(w,b);assert(report.accepted&&report.before==0.&&report.bodyImpulse==Vec{});

@@ -8,6 +8,18 @@ namespace weaponpose {
 inline constexpr double Scale=.64, Forward=.72, Side=.49, Drop=.32;
 inline constexpr Vec OpticCenter{0,.316,-.224};
 inline constexpr double RearZ=-.98, UpperY=.44, Clearance=.025;
+// Aim progress advances in seconds; easing is applied only at presentation.
+inline double advanceAim(double progress,bool aim,double dt){
+    return std::clamp(progress+std::max(0.,dt)*(aim?1./.13:-1./.105),0.,1.);
+}
+inline double easeAim(double progress){
+    const double t=std::clamp(progress,0.,1.);
+    return t*t*(3.-2.*t);
+}
+inline double visualKick(double remaining){
+    const double t=std::clamp(remaining,0.,1.);
+    return t*t;
+}
 struct Pose {
     Vec origin;
     double heading, incline, scale;
@@ -19,7 +31,7 @@ struct Pose {
     }
 };
 inline Pose make(Vec eye,double yaw,double pitch,double size,double nearPlane,
-                 bool ads,double recoil,double sway,double walkCycle) {
+                 double ads,double recoil,double sway,double walkCycle) {
     const Vec forward=viewDirection(yaw,pitch);
     const Vec right{std::cos(yaw),0,std::sin(yaw)};
     const Vec up=cross(right,forward);
@@ -30,12 +42,13 @@ inline Pose make(Vec eye,double yaw,double pitch,double size,double nearPlane,
     double x=Side+std::sin(walkCycle)*bob;
     double y=-Drop-std::cos(walkCycle)*bob+.022*kick;
     double z=Forward-.085*kick;
-    if(ads){
+    if(ads>0){
+        const double blend=easeAim(ads);
         // Keep the optic centered while the receiver kicks around it.
         // Hip bob is intentionally suppressed while aiming down sights.
-        x=0;
-        y=-Scale*(c*OpticCenter.y+s*OpticCenter.z);
-        z+=Scale*(OpticCenter.z-(-s*OpticCenter.y+c*OpticCenter.z));
+        x=std::lerp(x,0.,blend);
+        y=std::lerp(y,-Scale*(c*OpticCenter.y+s*OpticCenter.z),blend);
+        z+=blend*Scale*(OpticCenter.z-(-s*OpticCenter.y+c*OpticCenter.z));
     }
     // The stock has a finite rear extent. Bound its nearest possible depth
     // in camera space, including recoil, instead of changing model scale or

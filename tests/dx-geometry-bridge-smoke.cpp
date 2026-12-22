@@ -1,4 +1,5 @@
 #include "../src/dx-geometry-bridge.hpp"
+#include "../src/shore-waterline.hpp"
 #include <cassert>
 #include <cmath>
 #include <iostream>
@@ -16,6 +17,19 @@ int main(){
  assert(good.triangles[1].normal[2]==1.f && good.triangles[1].uv[0]==.2f);
  assert(good.triangles[1].material==3.f);
  assert(sizeof(dxbridge::Vertex)==sizeof(::Vertex));
+ // The coastal receiver uses fractional metadata in the shared vertex.
+ // DX preview's uint(abs(material)) % 16 must keep its original atlas ID;
+ // do not claim that the DX shader draws the OpenGL wetness/caustic effect.
+ Geometry tagged=g;
+ for(auto& v:tagged.points)v.id+=shore_waterline::OpticsTag;
+ const auto coastal=dxbridge::pack(tagged);
+ assert(coastal.triangles.size()==good.triangles.size()&&coastal.discarded==0);
+ for(std::size_t i=0;i<coastal.triangles.size();++i){
+    const auto actual=coastal.triangles[i].material,base=good.triangles[i].material;
+    assert(actual==base+shore_waterline::OpticsTag);
+    assert(unsigned(std::abs(actual))%16==unsigned(std::abs(base))%16);
+ }
+
  g.points.push_back(g.points[0]); // reject incomplete triangles
  auto partial=dxbridge::pack(g);
  assert(partial.triangles.size()==3 && partial.discarded==1);

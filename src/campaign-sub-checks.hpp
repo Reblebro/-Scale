@@ -37,6 +37,31 @@ inline void campaignSubChecks(){
     check(!exitPoint(sub,[](Vec){return false;},path),"unusable egress did not keep the player inside");
     const auto exit=exitPoint(sub,[&](Vec p){return !basin.overlaps(p,1.)&&wet(p+Vec{0,.87,0});},path);
     check(exit.has_value() && length(*exit-*sub.position)>HullRadius,"no safe egress returned to swimming");
+    const auto tide=[](Vec){return Vec{.52,0,0};};
+    State drifting;
+    drifting.position=Vec{1,4,-8};
+    const auto start=*drifting.position;
+    advance(drifting,1./60.,0,0,0,0,wet,clear,tide);
+    check(*drifting.position==start,"current moved a parked scout");
+    drifting.piloting=true;
+    for(int i=0;i<240;++i)advance(drifting,1./120.,0,0,0,0,wet,clear,tide);
+    check(drifting.position->x>1.50 && drifting.position->y==start.y &&
+          length(drifting.velocity)<.72,"passive drift must be visible but still allow safe egress");
+    for(int i=0;i<2400;++i)advance(drifting,1./120.,0,0,0,0,wet,clear,tide);
+    check(drifting.position->x<8-HullRadius&&navigable(*drifting.position,wet,clear),
+        "current pushed the scout through a solid wall");
+    for(int i=0;i<120;++i)advance(drifting,1./120.,0,-.4,0,0,wet,clear,tide);
+    check(drifting.position->x<5.25,"scout thrust could not overcome passive flow");
+    State baseline,upgraded;
+    baseline.position=upgraded.position=Vec{0,4,-8};
+    baseline.piloting=upgraded.piloting=true;
+    for(int i=0;i<120;++i){
+        advance(baseline,1./120.,1,0,0,0,wet,clear,tide,1.);
+        advance(upgraded,1./120.,1,0,0,0,wet,clear,tide,1.20);
+    }
+    check(upgraded.position->z<baseline.position->z-.55&&
+          std::abs(upgraded.position->x-baseline.position->x)<1e-10,
+        "impeller must boost hull thrust without changing the current");
     check(basin.revision()==0,"scout modified world data");
     std::stringstream saved;
     saved.precision(16);

@@ -1,4 +1,7 @@
 #pragma once
+#include "field-panel.hpp"
+#include "survey-navigation.hpp"
+#include "survey-atlas.hpp"
 #include "resonance.hpp"
 #include "daylight.hpp"
 #include "player-identity.hpp"
@@ -13,7 +16,16 @@
 #include "expedition.hpp"
 #include "movement.hpp"
 #include "campaign-swim.hpp"
+#include "campaign-water-sensory.hpp"
 #include "campaign-sub.hpp"
+#include "world-threads.hpp"
+#include "field-kits.hpp"
+#include "keel-survey.hpp"
+#include "coastal-shoal.hpp"
+#include "lantern-gardens.hpp"
+#include "tide-pool-marks.hpp"
+#include "keeper-dispatch.hpp"
+#include "keeper-trail.hpp"
 #include "controls.hpp"
 #include "gamepad-bindings.hpp"
 #include "settlement.hpp"
@@ -21,6 +33,7 @@
 #include "goblin-rig.hpp"
 #include "atmosphere.hpp"
 #include <chrono>
+#include <functional>
 #include <optional>
 #include <string>
 #include <set>
@@ -49,11 +62,16 @@ struct GeneratorState {
 };
 struct Chunks {
     bool proxyOnly=false;
-    Mesh terrain,proxy,exact,contours,trees,leafSprigs,groundCover,trailPosts,trailFlames;
+    Mesh terrain,proxy,exact,contours,shoreTaper,trees,leafSprigs,openCrown,openSprigs,crownFlourishes,groundCover,shoreStories,trailPosts,trailSuspended,trailFlames,trailGlass;
+    std::vector<Vec> lanternPivots;
     std::uint64_t version=0,treeVersion=0,exactVersion=0;
     std::chrono::steady_clock::time_point lastTerrainUpload{};
     bool treeReady=false,treeDetail=false;
+    int treeCrownTier=0; // one cached rich crown: 3 High or 4 Ultra
     int depth=-1;
+    int groundCoverTier=-1;
+    unsigned shoreWaterFaces{},coastalOpticsVertices{};
+    std::vector<GroundContact> rootContacts,postContacts;
 };
 struct DetailMesh {
     Bounds area;
@@ -87,6 +105,11 @@ class Game {
     std::unordered_map<Cell,TrailCache,CellHash> trailCache;
     const std::vector<Vec>& cachedTrail(Cell tile);
     std::unordered_map<Cell,bool,CellHash> visited;
+    survey_atlas::Atlas surveyAtlas;
+    struct AtlasLandmark { Vec at; std::string_view name; Color ink; };
+    std::vector<AtlasLandmark> surveyLandmarks() const;
+    std::optional<AtlasLandmark> nearestSurveyLandmark(const std::vector<AtlasLandmark>& places,
+        const survey_nav::Chart& chart,double x,double z,double radius) const;
     std::array<DetailMesh,FineDepth> detail;
     // User-originated terrain edits refresh the local visual mesh sooner;
     // procedural fortress construction keeps its cheaper 90 ms coalescer.
@@ -114,6 +137,8 @@ class Game {
     Mesh hostileModel,hostileProxy,villagePath,rifle,sightModel,rifleGlow,rifleLens,roundModel,flashModel,parentScenery,northScreen;
     // Shared immutable high-detail VFX meshes, not per-frame uploads.
     Mesh pulseWake,pulseCore,pulseShock,pulseSparks,pulseEmber,pulseScorch,pulseMuzzle;
+    Mesh trailHanging,trailWick,trailPane;
+    Mesh pulseWoodMark,pulseMetalMark,pulseWaterRing,pulseDroplet;
     Mesh pulseSoil,pulseStone,pulseWood,pulseMetal,pulseCrystal,pulseFlesh;
     std::array<Mesh,2> northModels;
     std::array<northart::Rig,2> northRigs;
@@ -295,7 +320,10 @@ class Game {
     int prepareNorth(double range);
     int sceneryFamily=-1,sceneryLevel=-1,villageFamily=-1;
     int health=100;
-    double hurtCooldown{},battery{},recoil{},walkCycle{},weaponSway{},frameSeconds{};
+    double rustleMotion{};
+    fieldweather::State frameWeather{};
+    bool neutralWeatherProof=false; // private native capture control only
+    double hurtCooldown{},battery{},recoil{},walkCycle{},weaponSway{},sightBlend{},frameSeconds{};
     resonance::Gait footstepGait;
     unsigned footstepAlternation{};
     Vec smoothInput{};
@@ -317,10 +345,21 @@ class Game {
         Vec normal{};std::uint32_t seed{};
         pulsefx::SurfaceKind surface=pulsefx::SurfaceKind::Stone;
         double flight=pulsefx::Flight;
+        double waterFraction=-1;
     };
     std::uint32_t shotSequence{};
     std::array<Bolt,12> bolts{};
     std::size_t nextBolt{};
+    struct ToolChip {
+        Vec point{},normal{}; double age=1,scale=1;
+        int family=-2,level=-2;
+        pulsefx::SurfaceKind surface=pulsefx::SurfaceKind::Stone;
+        std::uint32_t seed{};
+    };
+    std::array<ToolChip,6> toolChips{};
+    std::size_t nextToolChip{};
+    void noteToolChips(Vec point,Vec normal,int material);
+    void drawToolChips();
     struct DepthPoint {Vec feet{};double yaw{},pitch{},zoom{};};
     std::array<DepthPoint,micro::Count> rope{};
     Vec innerFeet{};
@@ -346,11 +385,19 @@ class Game {
     double solarClock=solarcycle::InitialClock;
     mobility::Vertical vertical;
     campaign_swim::State swimming;
+    campaign_sensory::Cues waterCues;
+    Mesh waterBubbleMesh;
+    Geometry waterBubbleGeometry;
+    double marineSnowClock{}; // transient campaign presentation, never saved
+    void drawWaterCues(const View& view);
     campaign_sub::State scoutSub;
+    bool scoutReturnTracked{};
     Mesh scoutHull,scoutHelm;
     bool scoutClear(Box b) const;
     bool scoutPath(Vec from,Vec to) const;
     bool scoutInteract();
+    bool canBoardScout() const;
+    void toggleScoutReturn();
     void checkRestoredScout();
     Vec scoutSaveFeet() const;
     void buildScoutMeshes();
@@ -364,7 +411,7 @@ class Game {
     double gyroAimSensitivity=.8,gyroInspectSensitivity=.8;
     bool northTouchCursor=false;
     float northTouchX=.5f,northTouchY=.5f;
-    bool previousJump{},dirtyGrid=true,done{};
+    bool previousJump{},dirtyGrid=true,done{},autosaveFailed{};
     int fieldWidth=1280,fieldHeight=720;
     int usedTurns=0, pickUses=96;
     double sensitivity=1.0,joystickSensitivity=1.0;
@@ -382,7 +429,7 @@ class Game {
     std::string keyName(int action) const {return bindings->name(action);}
     std::string keyHint(int action) const {return " ["+keyName(action)+"]";}
     std::string status,worldTitle;
-    bool pickWorld{};
+    bool pickWorld{},saveRecovery{};
     double statusTime{};
     std::optional<Hit> target;
     Mesh slopeSelection,shovelOutline,buildPreviewValid,buildPreviewBlocked;
@@ -419,6 +466,7 @@ class Game {
     void updateExpedition(double dt);
     void drawExpedition(const View& view,double aspect);
     void drawWeapon();
+    void drawPulseConfirmation(float cx,float cy,float s);
     void fire();
     void reloadRifle();
     void purchaseNorth();
@@ -460,9 +508,106 @@ class Game {
     void drawMaterials(float scale);
     void drawMachine(float scale) const;
     void selectMaterial(int id);
+    threads::Progress worldThreads;
+    threads::Sites worldThreadSites;
+    fieldkit::Locker fieldKits;
+    keel_survey::Log keelSurvey;
+    using SurveyPage=field_ui::Page;
+    SurveyPage surveyPage=SurveyPage::Map;
+    survey_nav::Waypoint personalWaypoint;
+    int surveyMapAction{};
+    survey_nav::Scale surveyMapScale{survey_nav::Scale::Overview};
+    void setSurveyScale(survey_nav::Scale scale);
+    std::string surveyWaterReadout(Vec point) const;
+    bool waypointPicking{};
+    double waypointX=.5,waypointZ=.5;
+    survey_nav::Chart surveyChart() const;
+    void chooseSurveyAction(int action);
+    void commitSurveyWaypoint(double x,double z);
+    int fieldKitRow{};
+    std::string fieldKitNotice;
+    bool fieldKitService() const;
+    void buyFieldKit();
+    void drawFieldWorkshop(float scale);
+    int journalRow{};
+    int dispatchRow{};
+    std::string dispatchNotice;
+    keeper_dispatch::Log dispatchLog;
+    keeper_dispatch::Lead dispatchLead() const;
+    int tideDispatchObservations() const;
+    bool dispatchActionAvailable() const;
+    void activateDispatch();
+    double surveyPoll{};
+    bool surveyReady{};
+    Mesh signalTower,signalReceiver,signalLamp,echoWreck,echoRecorder,echoRecorderGlow,keelPlate;
+    Mesh warningFrame,warningLens,warningFlag,tideDesk,tideLog;
+    Mesh smallRoadMarker,smallRoadNail,smallRoadNotch,smallRoadSeal;
+    Mesh refugeFrame,refugeLens,crownCache,keeperTrailSign;
+    keeper_trail::Layout keeperTrail;
+    std::array<Mesh,lantern_gardens::Count> gardenStems,gardenLights;
+    lantern_gardens::Sites gardenSites{};
+    lantern_gardens::Log gardenLog;
+    tide_pool_marks::Sites tidePoolSites{};
+    tide_pool_marks::Log tidePoolLog;
+    std::array<Mesh,tide_pool_marks::Count> tidePoolMeshes;
+    bool activeTidePoolMark(int id) const;
+    std::optional<int> aimedTidePoolMark() const;
+    bool observeTidePoolMark();
+    void drawTidePoolMarks(Vec eye);
+    std::optional<Vec> submergedGarden(int id) const;
+    std::optional<int> aimedGarden() const;
+    bool observeGarden();
+    void drawLanternGardens(Vec eye);
+    coastfish::Shoal echoShoal;
+    Mesh coastalFish;
+    Geometry coastalFishGeometry;
+    unsigned fishMeshRevision{};
+    void advanceCoastalFish(double dt);
+    void drawCoastalFish(Vec eye);
+    void drawEchoWreck(Vec eye);
+    bool aimsAtEchoRecorder() const;
+    bool aimsAtKeelPlate() const;
+    bool recoverKeelPlate();
+    Vec keelPlateAt() const;
+    std::optional<Vec> keelSurveyGoal() const;
+    bool keelRoutePinned() const;
+    bool recoverEchoRecorder();
+    void drawTideDesk(Vec eye);
+    bool aimsAtTideDesk() const;
+    bool useTideDesk();
+    std::optional<Vec> surveyGround(Vec at) const;
+    void drawSmallRoad(Vec eye);
+    bool aimsAtSmallRoad() const;
+    bool readSmallRoad();
+    void drawRefuge(Vec eye);
+    std::optional<threads::Place> aimedRefuge() const;
+    bool useRefuge();
+    std::optional<Vec> keeperSignGround(const keeper_trail::Post& post) const;
+    void drawKeeperTrail(Vec eye);
+    bool aimsAtKeeperSign() const;
+    bool readKeeperSign();
+    void drawSignalStations(Vec eye);
+    void drawWarningPost(Vec at);
+    Vec journalGoal(int story,int stage) const;
+    std::optional<threads::Place> aimedSignalStation() const;
+    bool useSignalStation();
     void drawMap(float scale);
+    void drawJournal(float scale);
+    void drawDispatch();
+    void updateWorldThreads(double dt);
+    std::string routeBearing(int id) const;
+    std::string waypointName(threads::Place site) const;
+    void returnToCamp();
+    void openSurvey();
+    void setSurveyPage(SurveyPage page);
+    bool journalCanTrack(int row) const;
+    void toggleJournalTrack();
+    void drawSurveyTabs(const field_ui::Panel& view);
+    void surveyClick(float x,float y,int width,int height);
+
     void updateLesson();
     void terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly);
+    void groundCoverMesh(Chunks& mesh,Cell chunk,bool proxyOnly);
     void finerMesh(const World& matter,DetailMesh& mesh,Bounds area,int level,std::uint64_t revision);
     double lightAt(Cell location) const;
     int prepareMatterDetails(const World& matter,std::array<DetailMesh,FineDepth>& cache,
@@ -472,6 +617,7 @@ class Game {
 public:
     void verifyGoblinPatrol();
     void verifyCampaignScout();
+    void verifyWorldThreads(const std::filesystem::path& data,const std::filesystem::path& output);
     void previewFortress(const std::filesystem::path& prefix);
     void previewMicroDistrict(const std::filesystem::path& prefix);
     bool flashlight{},inventory{},legacyRig=true;
@@ -527,13 +673,14 @@ public:
     void update(double dt,const Motion& controls,double elapsed=-1);
     void draw(int width,int height);
     void frameDuration(double elapsed);
-    bool save();
+    bool save(bool durable=true);
     void load();
     void readOnly(){saveFile.clear();}
     void capture(std::filesystem::path path);
     void smoke(std::filesystem::path prefix);
     void benchmark();
     void benchmarkGoblins();
+    void benchmarkCampaign(int width,int height,const std::function<void()>& present);
     void verifyModern(const std::filesystem::path& data);
     void previewWitness(const std::filesystem::path& path);
     void previewGoblin(const std::filesystem::path& path);

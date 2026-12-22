@@ -13,6 +13,10 @@
 #include <vector>
 #include <future>
 
+// Largest edit dependency of any detailed forest mesh, including Ultra's
+// second root-relaxation ring and two near-crown erosion samples.
+inline constexpr int ForestVisualStencilHalo=5;
+
 enum Material : std::uint8_t {
     Air, Grass, Dirt, Stone, CopperOre, IronOre, Coal, Lodestone, Timber, Leaves, Clay,
     CampTile, Sand, Quartz, Water, Bedrock, Pick, Kiln, Copper, Iron, Coil, Crank, Magnet,

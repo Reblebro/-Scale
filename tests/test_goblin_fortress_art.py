@@ -66,7 +66,7 @@ class FortressArtTests(unittest.TestCase):
         self.assertIn('static Vec patrolTarget(Vec requested,Vec anchor)',self.structure)
         self.assertIn('const bool sourceInside=inside(f),goalInside=inside(t);',self.structure)
         self.assertIn('return point(outsideDoor.x,1,outsideDoor.z,seed);',self.structure)
-        self.assertIn('settlement::Fortress::patrolTarget(',self.art)
+        self.assertIn('settlement::Territories::patrolTarget(',self.art)
         self.assertIn('const bool guildWalk=',self.structure)
         self.assertIn('const bool forgeWalk=',self.structure)
 

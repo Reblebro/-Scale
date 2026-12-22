@@ -1,4 +1,5 @@
 #pragma once
+#include "field-weather.hpp"
 #include "math.hpp"
 #include "render-target-policy.hpp"
 #include "view-visibility.hpp"
@@ -6,8 +7,10 @@
 #include <string_view>
 #include <string>
 #include <vector>
+#include <unordered_map>
 
-enum SurfaceTexture { SkinTexture=32,ClothTexture,LeatherTexture,BrassTexture,FluxTexture,RoofingTexture,TextureCount,NorthSkinTexture=TextureCount,WitnessSkinTexture,WitnessBoneTexture,WitnessToothTexture,TrailSurfaceTexture,WitnessEyeTexture,WitnessMantleTexture,RifleMetalTexture,RifleGlowTexture,RifleGripTexture,RifleLensTexture,SuitWeaveTexture,SuitArmorTexture,SuitRubberTexture,SuitLightTexture,GoblinSkinTexture,GoblinHairTexture,GoblinLeatherTexture,GoblinBronzeTexture,GoblinClothTexture,GoblinAmberTexture,GoblinEyeTexture,DeerFurTexture,FeedingBloodTexture,NorthMaskTexture,NorthMetalTexture,NorthClothTexture,NorthGlowTexture,GateStoneTexture,GateEnergyTexture,GateRuneTexture,FortressMasonryTexture,FortressWoodTexture,FortressShingleTexture };
+enum SurfaceTexture { SkinTexture=32,ClothTexture,LeatherTexture,BrassTexture,FluxTexture,RoofingTexture,TextureCount,NorthSkinTexture=TextureCount,WitnessSkinTexture,WitnessBoneTexture,WitnessToothTexture,TrailSurfaceTexture,WitnessEyeTexture,WitnessMantleTexture,RifleMetalTexture,RifleGlowTexture,RifleGripTexture,RifleLensTexture,SuitWeaveTexture,SuitArmorTexture,SuitRubberTexture,SuitLightTexture,GoblinSkinTexture,GoblinHairTexture,GoblinLeatherTexture,GoblinBronzeTexture,GoblinClothTexture,GoblinAmberTexture,GoblinEyeTexture,DeerFurTexture,FeedingBloodTexture,NorthMaskTexture,NorthMetalTexture,NorthClothTexture,NorthGlowTexture,GateStoneTexture,GateEnergyTexture,GateRuneTexture,FortressMasonryTexture,FortressWoodTexture,FortressShingleTexture,LanternGlassTexture };
+static_assert(LanternGlassTexture==72);
 struct Color { float r,g,b,a=1; };
 struct Vertex { float x,y,z,nx,ny,nz,u,v,id,r,g,b; };
 class Geometry {
@@ -37,6 +40,9 @@ struct Mesh {
     void clear();
 };
 struct Cut { Vec lo,hi; double ownerInset{}; };
+// Camera-owned shading anchors copied from visible immutable chunk geometry.
+struct GroundContact {Vec center{};float radius{};};
+inline constexpr int MaxGroundContacts=8;
 struct View {
     Vec camera{},forward{0,0,1},right{1,0,0},up{0,1,0};
     double near=0.025,far=160,fog=75;
@@ -52,9 +58,17 @@ struct View {
     Vec sun=unit({.42,.61,.67}),shadowSun=sun;
     float daylight=1,twilight=0,shadowWeight=1;
     double effectTime{};
+    fieldweather::State weather{};
     std::array<Vec,2> gateLights{};
     int gateLightCount{};
+    bool submerged=false; // camera is inside actual campaign water; rendering only
+    bool coastalOptics=false; // seeded campaign sea plane, not lab/legacy maps
+    Vec waterExtinction{.185,.085,.052}; // Beer-Lambert exponent base 2 per metre
 
+    Vec rustleCenter{}; // camera-relative before any float conversion
+    float rustleRadius{},rustleStrength{};
+    std::array<GroundContact,MaxGroundContacts> groundContacts{};
+    int groundContactCount{};
     bool sees(Box bounds,double aspect,double distance) const;
 };
 // User-selectable graphics settings, independent of saves and simulation.
@@ -73,6 +87,19 @@ struct GraphicsOptions {
     int value(int row) const;
     void adjust(int row,int direction);
     void preset(int level);
+    int matchingPreset() const {
+        // Match the fields each preset owns, not a last-clicked button.
+        // preset() preserves FOV/renderer and picture presets preserve pacing;
+        // Pace 120 overwrites VSync/FPS, so a pacing override invalidates it.
+        auto actual=*this;
+        actual.motionBlur=0;
+        for(int level=0;level<int(graphicsbackend::PresetRenderPercents.size());++level){
+            auto expected=actual;
+            expected.preset(level);
+            if(expected==actual)return level;
+        }
+        return -1;
+    }
     std::string label(int row) const;
     void load(const std::filesystem::path& file);
     void save(const std::filesystem::path& file) const;
@@ -87,7 +114,13 @@ struct Light {
 };
 class Renderer {
     std::array<unsigned,4> worldPrograms{};
+    // Object numbers are local to the active OpenGL context, not process-wide.
+    std::unordered_map<unsigned,std::unordered_map<std::string_view,int>> uniformCache;
+    int uni(unsigned program,const char* name);
+    void uvec(unsigned program,const char* name,Vec value);
+
     unsigned hudProgram{},skyProgram{},atlas{},geology{},northAtlas{},font{},menuFont{},hudVao{},hudBuffer{};
+    bool northAtlasAttempted{};
     int width_{},height_{};
     unsigned sceneTarget{},sceneColor{},sceneDepth{};
     int sceneWidth{},sceneHeight{};
@@ -104,11 +137,23 @@ class Renderer {
     GraphicsOptions graphics_{};
     int activeBackend_=0; // the engine actually running, never conflated with requested backend
     unsigned postProgram{};
-    int shadowSize=768;
+    // GLSL uniforms retain their values until that program is relinked.
+    struct PostUniformState {
+        GraphicsOptions settings{};
+        int width{},height{},sceneWidth{},sceneHeight{},aa=-1;
+        double near{},far{};
+        float fov{},phase{};
+        bool logarithmic{},configured{},phaseSet{};
+    } postUniforms;
+    int hudUniformWidth{},hudUniformHeight{};
+    bool hudSamplersConfigured{};
+
+    int shadowSize=768,shadowRequest=-1;
     double shadowRadius=58.0;
     bool scaledScene=false;
     void beginScene();
     View view;
+    viewvisibility::Frustum colorFrustum;
     std::array<Light,8> fieldLights{};
     double viewFog{};
     unsigned activeField{};
@@ -130,6 +175,7 @@ class Renderer {
     bool canopyAvailable{},canopyValid{},canopyActive{};
     Vec canopyCenter{},canopySunDirection{};
     std::uint64_t canopyRevision{};
+    void prepareCanopy(int requested);
     void configureCanopy(unsigned shader);
 
     void configureField(unsigned program);
@@ -143,6 +189,9 @@ public:
     void activeBackend(int backend){activeBackend_=backend;}
     int activeBackend() const{return activeBackend_;}
     explicit Renderer(const std::filesystem::path& assets);
+    Renderer(const Renderer&)=delete;
+    Renderer& operator=(const Renderer&)=delete;
+
     ~Renderer();
     void start(const View& v,int width,int height,const std::array<Light,8>& lights={});
     void draw(const Mesh& mesh,Vec origin={},double scale=1,double angle=0,const Cut* cut=nullptr,float emissive=0,float cellGrid=0,float lodBias=0,bool insideCut=false,double pitch=0,double gait=0);
@@ -166,13 +215,17 @@ public:
     void line(float x,float y,float w,float h,Color color);
     void title(float x,float y,std::string_view value,Color tint,float scale=1);
     void text(float x,float y,std::string_view text,Color tint,float scale=1);
-    float textWidth(std::string_view s,float scale=1) const { return s.size()*13.0f*scale; }
+    float textWidth(std::string_view s,float scale=1) const;
     void finishHud();
     void renderScale(int percent){graphics_.resolution=std::clamp(percent,25,200);}
     int activeSamples() const{return msActive?msSamples:1;}
     std::string graphicsLabel(int row) const;
     int renderScale() const {return graphics_.resolution;}
     int effectiveRenderScale() const {return effectiveResolutionPercent_;}
+    // Dimensions actually used for the last successfully allocated scene;
+    // direct rendering/fallback correctly reports the native drawable.
+    int internalRenderWidth() const {return scaledScene?sceneWidth:width_;}
+    int internalRenderHeight() const {return scaledScene?sceneHeight:height_;}
     bool postprocessingUnavailable() const {return postprocessingUnavailable_;}
     bool renderScaleLimitedByDriver() const {return limitedByDriver_;}
     GraphicsOptions& graphics(){return graphics_;}

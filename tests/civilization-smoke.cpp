@@ -38,6 +38,54 @@ int main(){
         check(peaceful(armed,health,defending,attack)==(!armed&&health==110&&!defending&&attack<0),"unsafe peaceful eligibility");
         ++cases;
     }
+    {
+        bool defending=false;
+        double grace=0.;
+        check(!defenseUpdate(defending,grace,.1,false,true)&&!defending,"distant alarm locked trade");
+        check(!defenseUpdate(defending,grace,.1,true,false)&&!defending,"sight without cause triggered defense");
+        check(defenseUpdate(defending,grace,.1,true,true)&&defending,"nearby confirmed alarm did not trigger");
+        check(defenseUpdate(defending,grace,.1,true,false)&&defending,"local defender dropped its guard in encounter");
+        check(!defenseUpdate(defending,grace,.1,false,true)&&defending,"defender pursued out-of-range Witness");
+        check(!peaceful(false,110,defending,-1.),"guard accepted trade during stand-down");
+        check(!defenseUpdate(defending,grace,.5,false,true)&&!defending&&peaceful(false,110,defending,-1.),
+              "distant Witness left permanent unavailability");
+        cases+=7;
+    }
+    {
+        bool alert=false;
+        double quiet=0.;
+        check(chestAlert(alert,quiet,10.,false,.05)==ChestAlert::Entered,"chest alert not entered");
+        check(chestAlert(alert,quiet,10.,false,.05)==ChestAlert::Unchanged,"nearby visitor repeatedly reentered alert");
+        check(chestAlert(alert,quiet,17.,false,4.)==ChestAlert::Unchanged,"stand-down ended early");
+        check(chestAlert(alert,quiet,14.,false,3.)==ChestAlert::Unchanged&&quiet==0.,"middle range retained stale quiet time");
+        check(chestAlert(alert,quiet,17.,false,3.)==ChestAlert::Unchanged&&alert,"nonconsecutive quiet cleared alert");
+        check(chestAlert(alert,quiet,17.,true,3.)==ChestAlert::Unchanged&&quiet==0.,"fighting advanced stand-down");
+        check(chestAlert(alert,quiet,17.,false,6.)==ChestAlert::Cleared&&!alert,"full continuous quiet did not clear alert");
+        cases+=7;
+    }
+    {
+        double blocked=0.;
+        check(!obstructionStep(blocked,.75,false,false),"detour fired before the blocked window");
+        check(obstructionStep(blocked,.05,false,false),"stalled guard never requested sidestep");
+        check(!obstructionStep(blocked,1.3,false,true),"duplicate detour replaced a committed sidestep");
+        check(obstructionStep(blocked,.55,false,false)&&!patrolStalled(blocked),"stale detour could not retry");
+        check(!obstructionStep(blocked,.3,false,true)&&patrolStalled(blocked),
+              "failed detours prevented selecting a different patrol post");
+        check(!obstructionStep(blocked,.05,true,true)&&blocked==0.&&!patrolStalled(blocked),
+              "successful ground movement didn't reset the obstruction clock");
+        cases+=6;
+    }
+    check(socialPrompt("Sentinel",false,true,false,"Circle")=="Goblin Sentinel | Circle Greet",
+          "gamepad name not used for guardian greeting");
+    check(socialPrompt("Merchant",false,true,true,"F")=="Goblin Merchant | F Trade",
+          "remapped input not used for merchant trade");
+    check(socialPrompt("Forager",true,true,false,"E")=="Goblin Forager | Holster",
+          "armed prompt offers trade");
+    check(socialPrompt("Sentinel",false,false,true,"E")=="Goblin Sentinel | Unavailable",
+          "unavailable guardian still advertised trade");
+    check(coolSuspicion(1.,8.)==0. && std::abs(coolSuspicion(.7,2.)-.4)<1e-10,
+          "offscreen suspicion failed to decay at the active rate");
+    cases+=5;
     using goblinperception::canSeeDirection;
     check(canSeeDirection({0.,.3,1.},0.,0.),"forward target unseen");
     check(!canSeeDirection({0.,0.,-1.},0.,0.),"rear target seen");
@@ -71,6 +119,37 @@ int main(){
         blocked=true;
         check(!goblinperception::sees(eyes,eyes+Vec{0.,0.,4.*scale},0.,0.,scale,occluded)&&rays==2,
               "occluded target acquired");
+        cases+=4;
+    }
+    {
+        const Vec eyes{0.,1.,0.};
+        int rays=0;
+        double reach=0.;
+        const auto blocked=[&](Vec,Vec,double d){++rays;reach=d;return d>.04;};
+        check(!goblinperception::sees(eyes,eyes+Vec{0.,0.,.08},0.,0.,1.,blocked) &&
+              rays==1 && reach>.04,"nearby wall ignored by a zero-length eye ray");
+        check(!goblinperception::sees(eyes,eyes+Vec{0.,2.,.30},0.,0.,1.,blocked) && rays==1,
+              "guard raycast to almost vertical rooftop target");
+        check(!goblinperception::sees(eyes,eyes+Vec{0.,-2.,.30},0.,0.,1.,blocked) && rays==1,
+              "guard raycast to almost vertical cellar target");
+        const auto noBlock=[&](Vec,Vec,double){++rays;return false;};
+        check(goblinperception::sees(eyes,eyes+Vec{0.,2.,3.},0.,0.,1.,noBlock) && rays==2,
+              "guard cannot see ordinary uphill approaches");
+        cases+=4;
+    }
+    {
+        goblinperception::VisitorNotice glance;
+        const auto visible=[](){return true;};
+        const Vec visitor{1,0,2};
+        glance.update(1.,0,true,visitor,visible);
+        check(glance.pausing(1.),"first eligible sentinel glance did not stop");
+        glance.update(1.03,0,false,visitor,visible);
+        check(!glance.pausing(1.03) && !glance.watching(1.03),"left range but was still watched");
+        glance.update(1.10,0,true,visitor,visible);
+        check(glance.watching(1.10) && !glance.pausing(1.10),"boundary return froze the sentinel again");
+        glance.update(2.5,0,false,visitor,visible);
+        glance.update(2.55,0,true,visitor,visible);
+        check(glance.pausing(2.55),"later sentinel reacquisition never paused again");
         cases+=4;
     }
     for(int role=0;role<3;++role){

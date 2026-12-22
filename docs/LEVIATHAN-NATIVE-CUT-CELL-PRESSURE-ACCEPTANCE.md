@@ -3,7 +3,7 @@
 **Scope:** W02 cut-cell geometry + W10 pressure/transport + W07 canonical domain + W06 human loads  
 **Runtime target:** native Quest shared-water field, fixed 120 Hz tick  
 **Current verified baseline:** h = 0.30 m, LocalWater 12³, 400 admitted full cells  
-**Status:** NEXUS engineering contract; no cut-cell solver implementation is claimed here.
+**Status:** NEXUS engineering contract. Standalone rigid-lid and bounded evolving-surface witnesses exist; the Quest runtime remains full-cell.
 
 ## 1. Why this is the next blocker
 
@@ -146,3 +146,88 @@ Geometry edits must either be conservatively remapped or invalidate and reject t
 The physics superiority index remains 450/1000 until comparative, reproducible evidence exists for all eight benchmark games. A faster pressure solve on one host fixture is a performance improvement, not proof of overall physics superiority.
 
 No stable release is authorized by this contract. The existing binary full-cell solver remains the only accepted runtime pressure/transport path until the cut-cell operator passes the coupled witnesses above.
+
+
+## 7. Standalone witnesses
+
+`src/leviathan-cut-cell-flow.hpp` contains the isolated pressure, transport and
+actor experiments. The geometry snapshot derives both primal intersections and
+face-dual intersections from the existing exact W02 wet-box measure, records the
+six raw traces, and keeps actual free-surface area distinct from lateral and
+numerical boundaries. Snapshot identity includes world, page generations, load
+generation, footprint, transformed lattice, density and cell mass. There is no
+cross-edit geometry cache; stale actor transactions reject without remapping.
+Like the existing lab fixtures, the experiment assumes a single owning thread
+for the world and physics state.
+
+The original pressure solve uses the symmetric volume-scaled matrix and a rigid
+lid. A moving atmospheric-pressure request to that original API still rejects
+atomically because a velocity field alone cannot carry an interface. The
+separate evolving-surface API described below owns its explicit alpha field.
+The rigid-lid transport witness uses fixed geometric
+volumes, donor material-mass flux on primal faces, and momentum on the same
+face duals and masses as pressure. It uses a symmetric shear exchange on fully
+supported dual stencils, conserving opposing torques, with bounded local
+substeps and whole-step rejection. It is not a free-surface or variable-density
+Euler solver.
+
+The actor witness uses reduced-order passive exchanges, not the shipping
+locomotion, propulsion or contact model. It certifies complete staggered
+stencils for wet human sections and the swept palm center envelope, keeps
+unsupported loads out of the force model, and puts human, palm, fish and hull
+loads through one fixed-tick ledger. That test runs 400 fully supported
+four-section poses generated on the actual native geometry; it does not claim to
+replay the original off-branch W06 poses. Pressure impulse and torque against
+the rigid domain are booked separately from internal actor/transport exchange.
+
+Build the tests with C++20 and run
+`leviathan-cut-cell-pressure-test`, `leviathan-cut-cell-transport-test` and
+`leviathan-cut-cell-actor-test`. These are host witnesses, not headset timing,
+live Quest integration, or release certification.
+
+
+## 8. Evolving-surface laboratory
+
+`FreeSurface::advance` is a separate one-fluid, height-function VOF reference.
+It takes an immutable **open-capacity** geometry with air above the liquid,
+not the earlier wet-volume inventory clipped to a prescribed surface. Each
+state value `alpha_i` holds `V_liquid / V_open_capacity`; a completely flooded
+solid-cut bed cell is still `alpha=1`. `measureOpenCapacity` uses the original
+W02 intersections with a ceiling above the lattice to preserve that separation.
+
+The perturbation pressure is zero (atmospheric gauge) at the upward liquid-air
+interface of an open column. A ghost link ends at the reconstructed interface;
+its pressure and gravity forces use the same aperture, effective dual mass,
+and representative heights, exactly balancing a discrete hydrostatic
+pressure head to solver tolerance. Bed, lateral walls, and the numerical shell
+have zero normal flux. The projector applies the same volume-weighted
+symmetric transformation as the rigid-lid operator and checks divergence
+after the face update.
+
+The interface advects through equal-and-opposite horizontal volume fluxes
+from the projected velocity. Vertical redistribution reconstructs the
+column bottom-up from that conserved sum, without replacing tiny cut-cell
+capacities with a minimum empty volume. The original conservative face
+momentum transport runs on the wet/wet subset with those same dynamic
+apertures and masses. Its advected momenta are carried into the changed
+wet dual masses before a second pressure correction on the new interface.
+No live state, momentum, pressure, or tick commits when geometry changes,
+a CFL/residual/positivity/conservation check fails, or advancing the
+height-function would erase a loaded face.
+
+This deliberately does **not** model overturned surfaces, spray, capillary
+breakup, overhang-connected pools, or horizontal advance into wholly dry
+columns. A closed vertical aperture within an open column or a previously
+submerged-domain capacity is rejected. The geometry still uses exact cut
+volumes and apertures, but the moving interface treats each usable cut
+volume as an equivalent prismatic fill. It is a host laboratory, not
+production water, full three-dimensional interface reconstruction, or a
+Quest timing claim.
+
+`leviathan-cut-cell-free-surface-test` checks the analytical hydrostatic
+head, a 240-tick standing slosh on a solid-cut tank with a continuum timing
+comparison, and head closure and stale-load rejection on native h=.30 m W02
+geometry. It verifies mode separation, hard CFL/pressure-budget rejection,
+and unchanged invalid inputs. The Linux workflow sanitizes this and the
+original pressure/transport/actor/geometry witnesses; Windows reserves
+32 MiB of test stack. The Quest and campaign still use their existing paths.

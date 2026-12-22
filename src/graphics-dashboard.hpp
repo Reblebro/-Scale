@@ -4,10 +4,11 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
+#include "render-target-policy.hpp"
 
 namespace graphicsui {
 constexpr int Columns=3, Rows=12, Count=Columns*Rows;
-constexpr int Presets=5;
+constexpr int Presets=int(graphicsbackend::PresetRenderPercents.size());
 inline constexpr std::array<const char*,Presets> PresetNames{"1   LOW","2   STANDARD","3   HIGH","4   ULTRA","5   PACE 120"};
 constexpr float Width=1200.f, Height=665.f;
 inline constexpr std::array<int,Count> VisualOrder{{
@@ -33,16 +34,16 @@ inline constexpr std::array<const char*,Count> Names{{
 // Context-sensitive guidance keeps the full grid self-explanatory without
 // forcing a scrolling help pane or misleading GPU-performance promises.
 inline constexpr std::array<const char*,Count> Hints{{
-    "Resolution: GPU-heavy. 100% is native; higher values supersample.",
+    "Resolution: Low 70%, High 100%, Ultra 200% (4K at 1080p). Adjust anytime.",
     "Anti-aliasing: MSAA is true hardware multisampling where supported.",
     "Bloom: optional HDR glow around bright lights and muzzle flashes.",
-    "Canopy shadows: higher atlas sizes use more GPU memory.",
+    "Canopy shadows: atlas capability limits are shown; settings stay saved.",
     "Sun rays: atmospheric canopy shafts, NOT hardware ray tracing.",
     "Render distance: changes fog and visible world detail.",
-    "Micro detail: higher settings resolve smaller terrain patterns.",
+    "Micro detail: High adds near-field turf fibres and geological flecks.",
     "Foliage: controls leaf and undergrowth mesh density.",
     "VSync: prevents tearing; may increase input latency.",
-    "FPS cap: balance smoothness, GPU load and electricity.",
+    "FPS cap: picture presets keep your cap; PACE 120 sets a 120 cap.",
     "Ambient occlusion: more samples cost GPU time; optional.",
     "Shadow distance: longer ranges increase shadow workload.",
     "Texture filtering: sharper angled surfaces, little modern GPU cost.",
@@ -83,7 +84,8 @@ struct Layout { float s{},x{},y{},w{},h{}; };
 inline Layout frame(float width,float height){
     // Avoid the old fixed 570px scrolling sheet; all 36 values must be
     // visible even at the test renderer's 960x540 output.
-    const float s=std::clamp(std::min(width/1280.f,height/720.f),.25f,2.4f);
+    if(!std::isfinite(width)||!std::isfinite(height)||width<=0||height<=0)return {};
+    const float s=std::min({width/1280.f,height/720.f,2.4f});
     return {s,(width-Width*s)*.5f,(height-Height*s)*.5f,Width*s,Height*s};
 }
 inline int position(int option){
@@ -101,7 +103,10 @@ inline int hit(Layout l,float x,float y){
 inline int step(int option,int delta){
     const int at=position(option);
     if(at<0)return VisualOrder[0];
-    return VisualOrder[std::clamp(at+delta,0,Count-1)];
+    // Up/Down and wheel are vertical navigation. View/Tab explicitly
+    // changes columns, so a held direction never crosses into another group.
+    const int rowIndex=at%Rows;
+    return VisualOrder[at+std::clamp(delta,-rowIndex,Rows-1-rowIndex)];
 }
 inline int column(int option){
     const int at=position(option);

@@ -25,6 +25,18 @@ int main(){
     keyboard[229]=0;keyboard[RControl]=1;
     assert(modern.down(Shift,keyboard.data(),0));
     keyboard[RControl]=0;
+    // An explicitly assigned right modifier must not simultaneously act as
+    // its left modifier in the continuous polling path.
+    input::Bindings independent;
+    assert(independent.assign(0,229)); // Move forward on Right Shift
+    assert(independent.assign(2,RControl)); // Strafe left on Right Ctrl
+    keyboard[229]=1;
+    assert(independent.logical(229)==W && independent.down(W,keyboard.data(),0));
+    assert(!independent.down(Control,keyboard.data(),0));
+    keyboard[229]=0;keyboard[RControl]=1;
+    assert(independent.logical(RControl)==A && independent.down(A,keyboard.data(),0));
+    assert(!independent.down(Shift,keyboard.data(),0));
+    keyboard[RControl]=0;
 
     // The binding list is positional, and adding the two contextual actions
     // must never reshuffle existing saved mappings.
@@ -71,6 +83,40 @@ int main(){
     }
     input::Bindings restored(path);
     assert(restored.keys==migrated.keys);
+    {
+        std::ofstream bad(path,std::ios::app);
+        bad<<"unknown-current-format-data";
+    }
+    input::Bindings suffixed(path);
+    assert(suffixed.keys==modern.keys);
+    // If T and its preferred fallback F9 were already bound in v3, search
+    // for a free key without displacing the still-free new K binding.
+    auto crowded=old;
+    crowded[map]=M; // K remains available for Inspect
+    // Occupy every otherwise unused assignable code before K.
+    std::size_t spare=0;
+    for(int code=4;code<14;++code){
+        if(std::find(crowded.begin(),crowded.begin()+input::LegacyActionCount,code)
+           !=crowded.begin()+input::LegacyActionCount)continue;
+        while(spare<input::LegacyActionCount && crowded[spare]!=platform::One &&
+              crowded[spare]!=platform::Two && crowded[spare]!=platform::Three &&
+              crowded[spare]!=platform::Four && crowded[spare]!=platform::Five &&
+              crowded[spare]!=platform::Six && crowded[spare]!=platform::Seven)++spare;
+        assert(spare<input::LegacyActionCount);
+        crowded[spare++]=code;
+    }
+    const auto useF9=std::find(crowded.begin(),crowded.begin()+input::LegacyActionCount,platform::F3);
+    assert(useF9!=crowded.begin()+input::LegacyActionCount);
+    *useF9=66;
+    {
+        std::ofstream output(path);
+        output<<"SCALE-CONTROLS-3\n";
+        for(std::size_t i=0;i<input::LegacyActionCount;i++)output<<crowded[i]<<' ';
+    }
+    input::Bindings crowdedMigration(path);
+    assert(crowdedMigration.physical(F)==T && crowdedMigration.physical(F3)==66);
+    assert(crowdedMigration.physical(K)==K && crowdedMigration.physical(T)!=T);
+
     // Malformed files never partially overwrite valid default assignments.
     {
         std::ofstream bad(path);

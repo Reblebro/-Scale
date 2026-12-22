@@ -78,6 +78,9 @@ function Update-Channel {
         if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { continue }
         try {
             $metadata=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+            # Match Linux: an explicit setting in the root is authoritative.
+            # Only a legacy root without a channel inherits the active copy.
+            if ($metadata.schema -eq 1 -and $metadata.channel -ceq 'stable') { return 'stable' }
             if ($metadata.schema -eq 1 -and $metadata.channel -ceq 'preview') { return 'preview' }
         } catch { }
     }
@@ -521,7 +524,9 @@ function Check-Update {
         # bypass the blocked-release check, and a broken newest preview
         # must not conceal an older, valid Windows package.
         if ($channel -ne 'preview' -and ($release.draft -or $release.prerelease)) {
+            [IO.File]::WriteAllText($last,[string]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()))
             Clear-Retry-State
+            Set-UpdateStatus 'no-stable-release'
             return 'no-stable-release'
         }
         $compatible=Find-WindowsCompatibleRelease $release ($channel -eq 'preview')
@@ -722,6 +727,18 @@ function Promote-Pending {
                 Remove-Item -LiteralPath $pending -Force
                 return 'already-current'
             }
+            # Rollback may have left a staged marker behind. Offline
+            # promotion must honor the same quarantine as online staging.
+            $blocked = Join-Path $State 'blocked.txt'
+            if (Test-Path -LiteralPath $blocked -PathType Leaf) {
+                try { $blockedTag = ([IO.File]::ReadAllText($blocked)).Trim() }
+                catch { Set-UpdateStatus 'invalid-recovery-state'; return 'invalid-recovery-state' }
+                if ($blockedTag -ceq $tag) {
+                    Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue
+                    Set-UpdateStatus 'blocked-release'
+                    return 'blocked-release'
+                }
+            }
             $folder = Join-Path $Versions $tag
             $manifest = Join-Path $folder 'scale-update.json'
             if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { throw 'Missing staged release manifest' }
@@ -812,6 +829,18 @@ function Recover-From-FailedStartup([string]$gameDirectory,[switch]$Explicit) {
         Log-Update "Startup failure; rolled back $badTag to $oldTag. No automatic restart."
     } catch { try { Log-Update "Could not roll back failed startup: $($_.Exception.Message)" } catch { } }
     finally { $lockStream.Dispose() }
+}
+
+function Test-UnconfirmedStartup([string]$gameDirectory) {
+    if ($gameDirectory -eq $Root) { return $false }
+    $tag=Split-Path -Leaf $gameDirectory
+    if ($tag -cnotmatch '^v\d+\.\d+\.\d+$') { return $false }
+    $receipt=Join-Path $State 'startup-check.txt'
+    try {
+        if (-not (Test-Path -LiteralPath $receipt -PathType Leaf) -or
+            ([IO.FileInfo]::new($receipt)).Length -gt 64) { return $false }
+        return ([IO.File]::ReadAllText($receipt)).Trim() -ceq $tag
+    } catch { return $false }
 }
 
 function Confirm-HealthyStartup([string]$gameDirectory) {
@@ -939,7 +968,9 @@ if ($Launch) {
     $selected = Current-Game
     $game = Game-Exe $selected.Directory
     if (-not (Test-Path -LiteralPath $game -PathType Leaf)) { throw 'No runnable game found' }
-    if (-not $SkipUpdate -and -not $env:SCALE_DISABLE_UPDATE_CHECKS -and $launchAttempt -eq 0) {
+    # First-launch confirmation/rollback must not contend with our own fetch.
+    if (-not $SkipUpdate -and -not $env:SCALE_DISABLE_UPDATE_CHECKS -and $launchAttempt -eq 0 -and
+        -not (Test-UnconfirmedStartup $selected.Directory)) {
         try {
             # File paths on Windows cannot contain literal double quotes.
             $workerArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',

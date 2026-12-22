@@ -820,6 +820,15 @@ MatterVolume World::applyImpl(Edit edit,bool record,bool restore) {
                 changedExactTiles[{tile.x+dx,0,tile.z+dz}]=revision_;
     }
     for(int tier=firstDirty;tier<=FineDepth;++tier)tierVersions[tier]=revision_;
+    // Detail mesh owners can depend on edits several roots beyond their
+    // own border. This does not change exact/macro ownership or collision.
+    const auto invalidateForestOwners=[&]{
+        const int lx=root.x-tile.x*32,lz=root.z-tile.z*32;
+        constexpr int halo=ForestVisualStencilHalo;
+        for(int dz=(lz<halo?-1:0);dz<=(lz>=32-halo?1:0);++dz)
+            for(int dx=(lx<halo?-1:0);dx<=(lx>=32-halo?1:0);++dx)
+                changedTreeTiles[{tile.x+dx,0,tile.z+dz}]=revision_;
+    };
     // Deep edits leave the macro/proxy revision alone, but mark their exact
     // geometry owner and any adjoining tile; rendering coalesces uploads.
     if(edit.level<=3){
@@ -830,23 +839,14 @@ MatterVolume World::applyImpl(Edit edit,bool record,bool restore) {
         if(lz==0 || lz==31)changedTiles[{tile.x,0,tile.z+(lz==0?-1:1)}]=revision_;
         if((lx==0 || lx==31) && (lz==0 || lz==31))
             changedTiles[{tile.x+(lx==0?-1:1),0,tile.z+(lz==0?-1:1)}]=revision_;
-        if(edit.level<=3 && naturalTree(root)){
-            for(int dz=(lz==0?-1:0);dz<=(lz==31?1:0);++dz)
-                for(int dx=(lx==0?-1:0);dx<=(lx==31?1:0);++dx)
-                    changedTreeTiles[{tile.x+dx,0,tile.z+dz}]=revision_;
-        }
+        if(naturalTree(root))invalidateForestOwners();
     }
     // The first microscopic edit transfers a natural tree root from the
     // rounded forest shell to authoritative exact leaf geometry. Even if
     // the macro terrain revision remains unchanged, the old tree shell
-    // must not coexist with the new exact mesh. The dual stencil samples
-    // one adjacent root, including diagonals at tile corners.
-    if(leavesLivingMesh && uneditedTreeMaterial(root)==Air){
-        const int lx=root.x-tile.x*32,lz=root.z-tile.z*32;
-        for(int dz=(lz==0?-1:0);dz<=(lz==31?1:0);++dz)
-            for(int dx=(lx==0?-1:0);dx<=(lx==31?1:0);++dx)
-                changedTreeTiles[{tile.x+dx,0,tile.z+dz}]=revision_;
-    }
+    // must not coexist with the new exact mesh. Include diagonal owners
+    // when the edit can reach their extended visual stencil.
+    if(leavesLivingMesh && uneditedTreeMaterial(root)==Air)invalidateForestOwners();
     return delta;
 }
 

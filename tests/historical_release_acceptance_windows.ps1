@@ -340,6 +340,89 @@ exit $code
         Assert-Data $profile
         Write-Host 'PASS: repaired root and installed stable retain corrected updater; subsequent real GitHub menu check up-to-date'
     }
+    if ($Mode -eq 'shipped-candidate') {
+        # The old updater proved that installed players can reach this
+        # candidate. Now exercise the updater that is actually inside it.
+        $candidateDirectory=(Current-Game).Directory
+        $candidateUpdater=Join-Path $candidateDirectory 'updater/Scale-Updater.ps1'
+        . $candidateUpdater -Root $root -SkipUpdate -Delegated | Out-Null
+        $baseManifest=Join-Path $root 'scale-update.json'
+        $activeManifest=Join-Path $candidateDirectory 'scale-update.json'
+        $baseBytes=[IO.File]::ReadAllBytes($baseManifest)
+        $activeBytes=[IO.File]::ReadAllBytes($activeManifest)
+        try {
+            [IO.File]::WriteAllText($baseManifest,('{"schema":1,"version":"'+$OldTag+'","channel":"stable"}'))
+            [IO.File]::WriteAllText($activeManifest,('{"schema":1,"version":"'+$NewTag+'","channel":"preview"}'))
+            Assert-Outcome (Update-Channel) 'stable'
+            $priorFixture=$script:MetadataFixture
+            $priorForce=$Force
+            try {
+                $script:MetadataFixture=[pscustomobject]@{draft=$false;prerelease=$true;tag_name='v9.9.9-preview';assets=@()}
+                Remove-Item -LiteralPath (Join-Path $State 'last-check.txt') -Force -ErrorAction SilentlyContinue
+                $Force=$true
+                Assert-Outcome (Check-Update) 'no-stable-release'
+                Assert-Outcome ([IO.File]::ReadAllText((Join-Path $State 'status.txt')).Trim()) 'no-stable-release'
+                if (Test-Path -LiteralPath (Join-Path $State 'pending.txt')) { throw 'Rejected preview was staged' }
+                $Force=$false
+                Assert-Outcome (Check-Update) 'check-cached'
+                Write-Host 'PASS: Windows stable preview rejection is visible and briefly cached'
+            } finally {
+                $script:MetadataFixture=$priorFixture
+                $Force=$priorForce
+            }
+            [IO.File]::WriteAllText($baseManifest,('{"schema":1,"version":"'+$OldTag+'"}'))
+            Assert-Outcome (Update-Channel) 'preview'
+        } finally {
+            [IO.File]::WriteAllBytes($baseManifest,$baseBytes)
+            [IO.File]::WriteAllBytes($activeManifest,$activeBytes)
+        }
+        # Run the shipped candidate launcher without skipping updates.
+        # If it starts a checker before the first launch is confirmed, model
+        # that checker holding the real update lock until the game exits.
+        $receiptFile=Join-Path $State 'startup-check.txt'
+        [IO.File]::WriteAllText($receiptFile,"$NewTag`n")
+        $priorCheck=$env:SCALE_DISABLE_UPDATE_CHECKS
+        $startupRace=[pscustomobject]@{ Lock=$null; Started=$false }
+        try {
+            Remove-Item Env:SCALE_DISABLE_UPDATE_CHECKS -ErrorAction SilentlyContinue
+            $code=& {
+                function Start-Process {
+                    param($FilePath,$ArgumentList,$WindowStyle)
+                    if ($FilePath -cne 'powershell.exe' -or '-BackgroundCheck' -cnotin $ArgumentList) {
+                        throw "Unexpected test subprocess: $FilePath"
+                    }
+                    $startupRace.Started=$true
+                    $startupRace.Lock=[IO.File]::Open((Join-Path $State 'update.lock'),
+                        [IO.FileMode]::OpenOrCreate,[IO.FileAccess]::Write,[IO.FileShare]::None)
+                }
+                # An unknown argument makes the real game fail before opening
+                # a window or save. Keep its diagnostic separate from the code.
+                & $candidateUpdater -Root $root -Launch -Delegated -GameArguments '--qa-invalid-first-start' 2>&1 |
+                    ForEach-Object { Write-Host $_ }
+                $LASTEXITCODE
+            }
+        } finally {
+            $env:SCALE_DISABLE_UPDATE_CHECKS=$priorCheck
+            if ($startupRace.Lock) { $startupRace.Lock.Dispose() }
+        }
+        if ($code -eq 0 -or $startupRace.Started) { throw 'First Windows launch raced its own background updater' }
+        if (Test-Path -LiteralPath $receiptFile) { throw 'Failed startup receipt was not cleared after rollback' }
+        Assert-Outcome (Current-Game).Directory $root
+        Assert-Outcome ([IO.File]::ReadAllText((Join-Path $State 'blocked.txt')).Trim()) $NewTag
+        Write-Host 'PASS: Windows first launch rolls back without racing its own background fetch'
+        $staleMarker=Join-Path $State 'pending.txt'
+        [IO.File]::WriteAllText($staleMarker,"$NewTag`n")
+        $answer=& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $candidateUpdater -Root $root -Launch -Delegated -GameArguments '--version' 2>&1
+        $code=$LASTEXITCODE
+        if ($code -ne 0 -or -not (@($answer | ForEach-Object { ([string]$_).Trim() }) -ccontains ('!Scale '+$OldTag.Substring(1)))) {
+            throw "Candidate launcher selected a quarantined build after rollback: $answer"
+        }
+        if (Test-Path -LiteralPath $staleMarker) { throw 'Blocked pending marker was not cleared on launch' }
+        Assert-Outcome ([IO.File]::ReadAllText((Join-Path $State 'status.txt')).Trim()) 'blocked-release'
+        Assert-Data $profile
+        Assert-Data (Join-Path $env:LOCALAPPDATA "scale-frontier-update-backups/$NewTag")
+        Write-Host 'PASS: selected Windows channel stays explicit; a rolled-back build cannot reactivate on the real launcher'
+    }
     Write-Host "PASS: $Mode $OldTag -> $NewTag, production staging, actual launcher identity and healthy startup receipt"
  } catch {
     # The updater intentionally returns a short status to the player. Retain

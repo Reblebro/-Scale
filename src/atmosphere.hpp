@@ -11,9 +11,12 @@ Vec witnessSocket(int side);
 void witnessEye(Geometry& shape,bool clouded);
 void witnessSound(double pan,double strength);
 void forestAudio(bool enabled,double gain,bool night);
+// Set the listener medium on the shared SDL mixer before its next fill.
+void campaignWaterAudio(bool submerged,double scale,double stroke,double hullDrive=0.);
 // End the current world audio session without closing the shared menu device.
 void resetWorldAudio();
 // Procedural, soft surface footsteps. Uses the existing bounded SDL mixer.
+void pulseFeedbackSound(int cue);
 void footstepSound(int material,double strength,unsigned alternation,double scale=1);
 // Tuxedo kitten Settings button: one short original procedural meow.
 void tuxedoKittenMeow();

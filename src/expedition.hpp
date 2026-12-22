@@ -26,7 +26,9 @@ public:
     bool initialized{};
     revenant::Wave wave;
     std::array<std::optional<Creature>,Hostiles> restoredWaveMobs;
-    void beginWave(const micro::Area& area,Cell anchor);
+    // Returns whether a wave was started at a valid reachable anchor.
+    bool beginWave(const micro::Area& area,Cell anchor);
+    bool reconcileWave(int paid);
     void prepare(const micro::Area& area);
     int advance(const micro::Area& area,Vec player,double size,double dt,std::optional<Vec> predator={});
     bool hit(Vec eye,Vec ray,double reach,double& distance,int damage);
