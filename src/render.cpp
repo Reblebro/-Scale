@@ -525,7 +525,8 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     return color;
 }
 
-void main() {
+)GLSL") +
+    std::string(R"GLSL(void main() {
     // The duplicate reversed leaf triangles previously provided exactly this
     // normal. The canopy shell and all other geometry remain single sided.
     vec3 faceNormal=twoSidedLeaf && !gl_FrontFacing?-n:n;
