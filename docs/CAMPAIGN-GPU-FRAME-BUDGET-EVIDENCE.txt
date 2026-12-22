@@ -1,0 +1,739 @@
+Raw native benchmark lines (fixed generated campaign, no real saves).
+
+=== gpu-baseline ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 shore=-51.5,25.0672,-63.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 frames=300 completed_fps=29.3402 mean_ms=33.9551 p95_ms=36.2675 p99_ms=40.3069 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0644 p95_ms=0.0677
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=22.0504 p95_ms=24.2010
+gpu_stream actors mean_ms=10.5358 p95_ms=12.2229
+gpu_stream sky mean_ms=0.0779 p95_ms=0.1006
+gpu_stream hud_and_post mean_ms=1.3219 p95_ms=1.3464
+phase gpu_fence_wait mean_ms=0.0144 p95_ms=0.0206
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 frames=300 completed_fps=42.3913 mean_ms=23.5063 p95_ms=25.5830 p99_ms=28.8613 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0658 p95_ms=0.0671
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0109 p95_ms=0.0003
+gpu_stream terrain mean_ms=18.7220 p95_ms=20.8182
+gpu_stream actors mean_ms=3.1854 p95_ms=3.6216
+gpu_stream sky mean_ms=0.0446 p95_ms=0.0614
+gpu_stream hud_and_post mean_ms=1.3528 p95_ms=1.3718
+phase gpu_fence_wait mean_ms=0.0161 p95_ms=0.0219
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 frames=300 completed_fps=63.0203 mean_ms=15.8091 p95_ms=17.5181 p99_ms=18.5998 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0672 p95_ms=0.0668
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=12.7508 p95_ms=13.4455
+gpu_stream actors mean_ms=1.3926 p95_ms=1.8282
+gpu_stream sky mean_ms=0.0421 p95_ms=0.0542
+gpu_stream hud_and_post mean_ms=1.5647 p95_ms=1.5925
+phase gpu_fence_wait mean_ms=0.0182 p95_ms=0.0261
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== gpu-candidate ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 shore=-51.5,25.0672,-63.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 frames=300 completed_fps=29.4293 mean_ms=33.8597 p95_ms=36.2655 p99_ms=36.7274 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0684 p95_ms=0.0660
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=21.9444 p95_ms=24.0197
+gpu_stream actors mean_ms=10.5247 p95_ms=10.9352
+gpu_stream sky mean_ms=0.0776 p95_ms=0.0997
+gpu_stream hud_and_post mean_ms=1.3181 p95_ms=1.3394
+phase gpu_fence_wait mean_ms=0.0144 p95_ms=0.0184
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 frames=300 completed_fps=42.3263 mean_ms=23.5418 p95_ms=25.3699 p99_ms=26.1844 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0655 p95_ms=0.0673
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0094 p95_ms=0.0003
+gpu_stream terrain mean_ms=18.7805 p95_ms=20.6314
+gpu_stream actors mean_ms=3.2329 p95_ms=3.6708
+gpu_stream sky mean_ms=0.0449 p95_ms=0.0614
+gpu_stream hud_and_post mean_ms=1.3526 p95_ms=1.3953
+phase gpu_fence_wait mean_ms=0.0151 p95_ms=0.0217
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 frames=300 completed_fps=62.9808 mean_ms=15.8145 p95_ms=17.9617 p99_ms=18.9075 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0695 p95_ms=0.0670
+gpu_stream detail mean_ms=0.0003 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=12.7499 p95_ms=13.8937
+gpu_stream actors mean_ms=1.3982 p95_ms=1.7496
+gpu_stream sky mean_ms=0.0418 p95_ms=0.0528
+gpu_stream hud_and_post mean_ms=1.5731 p95_ms=1.5938
+phase gpu_fence_wait mean_ms=0.0177 p95_ms=0.0262
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== safe-land-baseline ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=land shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=46.1892 mean_ms=21.5720 p95_ms=23.8850 p99_ms=25.7304 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0618 p95_ms=0.0650
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=19.7849 p95_ms=22.0459
+gpu_stream actors mean_ms=0.2015 p95_ms=0.2178
+gpu_stream sky mean_ms=0.0918 p95_ms=0.1116
+gpu_stream hud_and_post mean_ms=1.4810 p95_ms=1.5403
+phase gpu_fence_wait mean_ms=0.0133 p95_ms=0.0177
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=55.6925 mean_ms=17.8927 p95_ms=19.7931 p99_ms=20.2052 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0643 p95_ms=0.0643
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0106 p95_ms=0.0003
+gpu_stream terrain mean_ms=16.1238 p95_ms=16.9407
+gpu_stream actors mean_ms=0.0184 p95_ms=0.0217
+gpu_stream sky mean_ms=0.1685 p95_ms=0.2150
+gpu_stream hud_and_post mean_ms=1.4138 p95_ms=1.4437
+phase gpu_fence_wait mean_ms=0.0164 p95_ms=0.0230
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=74.8589 mean_ms=13.3054 p95_ms=14.1963 p99_ms=15.7983 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0639 p95_ms=0.0650
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=11.5300 p95_ms=12.3909
+gpu_stream actors mean_ms=0.0115 p95_ms=0.0139
+gpu_stream sky mean_ms=0.1270 p95_ms=0.1646
+gpu_stream hud_and_post mean_ms=1.5887 p95_ms=1.6140
+phase gpu_fence_wait mean_ms=0.0190 p95_ms=0.0261
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== safe-land-candidate ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=land shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=46.0919 mean_ms=21.6209 p95_ms=24.9030 p99_ms=29.2538 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0652 p95_ms=0.0698
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=19.8098 p95_ms=22.8120
+gpu_stream actors mean_ms=0.2035 p95_ms=0.2266
+gpu_stream sky mean_ms=0.0883 p95_ms=0.1138
+gpu_stream hud_and_post mean_ms=1.4980 p95_ms=1.6225
+phase gpu_fence_wait mean_ms=0.0137 p95_ms=0.0203
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=56.7947 mean_ms=17.5442 p95_ms=18.2528 p99_ms=20.0417 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0757 p95_ms=0.0661
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0075 p95_ms=0.0003
+gpu_stream terrain mean_ms=15.7157 p95_ms=16.2733
+gpu_stream actors mean_ms=0.0189 p95_ms=0.0216
+gpu_stream sky mean_ms=0.1630 p95_ms=0.2063
+gpu_stream hud_and_post mean_ms=1.4079 p95_ms=1.4238
+phase gpu_fence_wait mean_ms=0.0169 p95_ms=0.0240
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=75.0827 mean_ms=13.2671 p95_ms=14.2544 p99_ms=15.6989 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0644 p95_ms=0.0654
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=11.4882 p95_ms=12.4442
+gpu_stream actors mean_ms=0.0121 p95_ms=0.0146
+gpu_stream sky mean_ms=0.1240 p95_ms=0.1615
+gpu_stream hud_and_post mean_ms=1.5916 p95_ms=1.6108
+phase gpu_fence_wait mean_ms=0.0195 p95_ms=0.0271
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== safe-land-baseline-2 ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=land shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=47.0210 mean_ms=21.1915 p95_ms=22.5475 p99_ms=24.0811 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0628 p95_ms=0.0640
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=19.4237 p95_ms=20.6953
+gpu_stream actors mean_ms=0.2005 p95_ms=0.2158
+gpu_stream sky mean_ms=0.0890 p95_ms=0.1108
+gpu_stream hud_and_post mean_ms=1.4637 p95_ms=1.4912
+phase gpu_fence_wait mean_ms=0.0147 p95_ms=0.0198
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=55.6856 mean_ms=17.8924 p95_ms=20.1029 p99_ms=24.7854 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0656 p95_ms=0.0707
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0096 p95_ms=0.0003
+gpu_stream terrain mean_ms=16.0518 p95_ms=18.3667
+gpu_stream actors mean_ms=0.0190 p95_ms=0.0222
+gpu_stream sky mean_ms=0.1674 p95_ms=0.2106
+gpu_stream hud_and_post mean_ms=1.4270 p95_ms=1.4462
+phase gpu_fence_wait mean_ms=0.0173 p95_ms=0.0243
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=73.0328 mean_ms=13.6407 p95_ms=15.4342 p99_ms=16.3536 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0653 p95_ms=0.0668
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=11.8306 p95_ms=12.9037
+gpu_stream actors mean_ms=0.0123 p95_ms=0.0147
+gpu_stream sky mean_ms=0.1282 p95_ms=0.1687
+gpu_stream hud_and_post mean_ms=1.6085 p95_ms=1.6458
+phase gpu_fence_wait mean_ms=0.0176 p95_ms=0.0250
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== safe-land-candidate-2 ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=land shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=46.7918 mean_ms=21.2978 p95_ms=22.8845 p99_ms=24.5325 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0631 p95_ms=0.0663
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=19.5237 p95_ms=21.0219
+gpu_stream actors mean_ms=0.1969 p95_ms=0.2138
+gpu_stream sky mean_ms=0.0896 p95_ms=0.1111
+gpu_stream hud_and_post mean_ms=1.4704 p95_ms=1.4961
+phase gpu_fence_wait mean_ms=0.0134 p95_ms=0.0190
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=55.6902 mean_ms=17.8922 p95_ms=21.3565 p99_ms=24.2674 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0641 p95_ms=0.0789
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0075 p95_ms=0.0003
+gpu_stream terrain mean_ms=16.0589 p95_ms=19.0019
+gpu_stream actors mean_ms=0.0179 p95_ms=0.0214
+gpu_stream sky mean_ms=0.1681 p95_ms=0.2131
+gpu_stream hud_and_post mean_ms=1.4353 p95_ms=1.5505
+phase gpu_fence_wait mean_ms=0.0169 p95_ms=0.0248
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=74.8523 mean_ms=13.3054 p95_ms=14.4301 p99_ms=16.0129 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0629 p95_ms=0.0674
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=11.5334 p95_ms=12.6376
+gpu_stream actors mean_ms=0.0113 p95_ms=0.0139
+gpu_stream sky mean_ms=0.1279 p95_ms=0.1657
+gpu_stream hud_and_post mean_ms=1.5893 p95_ms=1.6168
+phase gpu_fence_wait mean_ms=0.0177 p95_ms=0.0255
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== safe-land-baseline-3 ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=land shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=47.0045 mean_ms=21.2017 p95_ms=22.4970 p99_ms=24.3622 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0702 p95_ms=0.0650
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=19.4179 p95_ms=20.3788
+gpu_stream actors mean_ms=0.1967 p95_ms=0.2161
+gpu_stream sky mean_ms=0.0888 p95_ms=0.1084
+gpu_stream hud_and_post mean_ms=1.4635 p95_ms=1.4901
+phase gpu_fence_wait mean_ms=0.0145 p95_ms=0.0193
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=54.7849 mean_ms=18.1881 p95_ms=20.0096 p99_ms=21.9783 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0637 p95_ms=0.0659
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0078 p95_ms=0.0003
+gpu_stream terrain mean_ms=16.3613 p95_ms=18.2978
+gpu_stream actors mean_ms=0.0187 p95_ms=0.0216
+gpu_stream sky mean_ms=0.1683 p95_ms=0.2154
+gpu_stream hud_and_post mean_ms=1.4287 p95_ms=1.4638
+phase gpu_fence_wait mean_ms=0.0171 p95_ms=0.0245
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=73.6869 mean_ms=13.5078 p95_ms=14.9495 p99_ms=16.0977 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0650 p95_ms=0.0675
+gpu_stream detail mean_ms=0.0003 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=11.7093 p95_ms=12.5478
+gpu_stream actors mean_ms=0.0200 p95_ms=0.0143
+gpu_stream sky mean_ms=0.1257 p95_ms=0.1624
+gpu_stream hud_and_post mean_ms=1.5968 p95_ms=1.6288
+phase gpu_fence_wait mean_ms=0.0184 p95_ms=0.0267
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== safe-land-candidate-3 ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=land shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=46.8883 mean_ms=21.2522 p95_ms=23.2868 p99_ms=24.6601 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0669 p95_ms=0.0653
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=19.4542 p95_ms=20.5462
+gpu_stream actors mean_ms=0.1979 p95_ms=0.2153
+gpu_stream sky mean_ms=0.0884 p95_ms=0.1082
+gpu_stream hud_and_post mean_ms=1.4690 p95_ms=1.4892
+phase gpu_fence_wait mean_ms=0.0147 p95_ms=0.0197
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=56.9591 mean_ms=17.4928 p95_ms=18.3167 p99_ms=20.0793 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0641 p95_ms=0.0650
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0071 p95_ms=0.0003
+gpu_stream terrain mean_ms=15.7356 p95_ms=16.3573
+gpu_stream actors mean_ms=0.0183 p95_ms=0.0211
+gpu_stream sky mean_ms=0.1651 p95_ms=0.2063
+gpu_stream hud_and_post mean_ms=1.4066 p95_ms=1.4224
+phase gpu_fence_wait mean_ms=0.0175 p95_ms=0.0249
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=75.2307 mean_ms=13.2283 p95_ms=14.2063 p99_ms=15.6208 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0643 p95_ms=0.0652
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=11.4440 p95_ms=12.3534
+gpu_stream actors mean_ms=0.0120 p95_ms=0.0145
+gpu_stream sky mean_ms=0.1261 p95_ms=0.1631
+gpu_stream hud_and_post mean_ms=1.5844 p95_ms=1.6014
+phase gpu_fence_wait mean_ms=0.0196 p95_ms=0.0281
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== safe-coast-baseline ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=coast shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=63.7023 mean_ms=15.6334 p95_ms=17.4850 p99_ms=18.1622 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0751 p95_ms=0.0664
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=8.3779 p95_ms=9.7946
+gpu_stream actors mean_ms=0.8181 p95_ms=1.0748
+gpu_stream sky mean_ms=4.8907 p95_ms=5.2435
+gpu_stream hud_and_post mean_ms=1.4552 p95_ms=1.7976
+phase gpu_fence_wait mean_ms=0.0146 p95_ms=0.0185
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=64.9861 mean_ms=15.3259 p95_ms=17.3837 p99_ms=17.9541 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0688 p95_ms=0.0664
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=9.5029 p95_ms=10.6248
+gpu_stream actors mean_ms=0.4668 p95_ms=0.6116
+gpu_stream sky mean_ms=3.8618 p95_ms=4.4425
+gpu_stream hud_and_post mean_ms=1.4449 p95_ms=1.7861
+phase gpu_fence_wait mean_ms=0.0169 p95_ms=0.0263
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=85.5148 mean_ms=11.6467 p95_ms=12.3827 p99_ms=14.1351 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0701 p95_ms=0.0672
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=7.0516 p95_ms=7.9417
+gpu_stream actors mean_ms=0.3110 p95_ms=0.4108
+gpu_stream sky mean_ms=2.7473 p95_ms=3.1863
+gpu_stream hud_and_post mean_ms=1.4552 p95_ms=1.7871
+phase gpu_fence_wait mean_ms=0.0205 p95_ms=0.0290
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== safe-coast-candidate ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=coast shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=68.3701 mean_ms=14.5689 p95_ms=15.6509 p99_ms=17.1431 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0672 p95_ms=0.0663
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=7.3016 p95_ms=8.5995
+gpu_stream actors mean_ms=0.8276 p95_ms=1.0762
+gpu_stream sky mean_ms=4.8839 p95_ms=5.2396
+gpu_stream hud_and_post mean_ms=1.4460 p95_ms=1.8262
+phase gpu_fence_wait mean_ms=0.0142 p95_ms=0.0198
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=67.3470 mean_ms=14.7853 p95_ms=16.3009 p99_ms=17.2569 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0703 p95_ms=0.0674
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=8.9591 p95_ms=9.8799
+gpu_stream actors mean_ms=0.4705 p95_ms=0.6100
+gpu_stream sky mean_ms=3.8668 p95_ms=4.4482
+gpu_stream hud_and_post mean_ms=1.4369 p95_ms=1.7989
+phase gpu_fence_wait mean_ms=0.0172 p95_ms=0.0259
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=86.6670 mean_ms=11.4937 p95_ms=12.4468 p99_ms=13.9510 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0630 p95_ms=0.0667
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=6.8809 p95_ms=7.7794
+gpu_stream actors mean_ms=0.3129 p95_ms=0.4108
+gpu_stream sky mean_ms=2.7483 p95_ms=3.1923
+gpu_stream hud_and_post mean_ms=1.5020 p95_ms=1.8478
+phase gpu_fence_wait mean_ms=0.0197 p95_ms=0.0269
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== safe-coast-baseline-2 ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=coast shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=63.8472 mean_ms=15.6014 p95_ms=17.4126 p99_ms=18.4632 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0698 p95_ms=0.0670
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=8.3806 p95_ms=9.7529
+gpu_stream actors mean_ms=0.8197 p95_ms=1.0762
+gpu_stream sky mean_ms=4.8920 p95_ms=5.2503
+gpu_stream hud_and_post mean_ms=1.4528 p95_ms=1.7964
+phase gpu_fence_wait mean_ms=0.0142 p95_ms=0.0196
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=64.6337 mean_ms=15.4118 p95_ms=17.5189 p99_ms=19.6289 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0644 p95_ms=0.0683
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=9.5674 p95_ms=11.0503
+gpu_stream actors mean_ms=0.4780 p95_ms=0.6127
+gpu_stream sky mean_ms=3.8848 p95_ms=4.4437
+gpu_stream hud_and_post mean_ms=1.4398 p95_ms=1.8046
+phase gpu_fence_wait mean_ms=0.0162 p95_ms=0.0240
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=85.0873 mean_ms=11.7080 p95_ms=12.5541 p99_ms=15.2998 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0644 p95_ms=0.0682
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=7.1031 p95_ms=8.1092
+gpu_stream actors mean_ms=0.3190 p95_ms=0.4113
+gpu_stream sky mean_ms=2.7574 p95_ms=3.1862
+gpu_stream hud_and_post mean_ms=1.4725 p95_ms=1.8571
+phase gpu_fence_wait mean_ms=0.0191 p95_ms=0.0273
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== safe-coast-candidate-2 ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=coast shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=68.6033 mean_ms=14.5116 p95_ms=15.3687 p99_ms=16.9120 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0633 p95_ms=0.0665
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=7.2763 p95_ms=8.5937
+gpu_stream actors mean_ms=0.8118 p95_ms=1.0753
+gpu_stream sky mean_ms=4.8841 p95_ms=5.2453
+gpu_stream hud_and_post mean_ms=1.4602 p95_ms=1.8172
+phase gpu_fence_wait mean_ms=0.0150 p95_ms=0.0200
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=65.7299 mean_ms=15.1598 p95_ms=17.0512 p99_ms=28.1310 budget_hits=3 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0681 p95_ms=0.0710
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=9.0034 p95_ms=9.9332
+gpu_stream actors mean_ms=0.4607 p95_ms=0.6111
+gpu_stream sky mean_ms=3.8662 p95_ms=4.4528
+gpu_stream hud_and_post mean_ms=1.4507 p95_ms=1.8091
+phase gpu_fence_wait mean_ms=0.0172 p95_ms=0.0266
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=87.0463 mean_ms=11.4434 p95_ms=11.9756 p99_ms=13.6820 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0648 p95_ms=0.0665
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=6.8825 p95_ms=7.6663
+gpu_stream actors mean_ms=0.3059 p95_ms=0.4108
+gpu_stream sky mean_ms=2.7441 p95_ms=3.1922
+gpu_stream hud_and_post mean_ms=1.4601 p95_ms=1.8495
+phase gpu_fence_wait mean_ms=0.0203 p95_ms=0.0311
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== qualified-land ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=land shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=46.8332 mean_ms=21.2791 p95_ms=22.6872 p99_ms=24.5149 budget_hits=1 terrain_near_first_frames=0 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0652 p95_ms=0.0655
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=19.5013 p95_ms=20.7829
+gpu_stream actors mean_ms=0.1962 p95_ms=0.2153
+gpu_stream sky mean_ms=0.0886 p95_ms=0.1103
+gpu_stream hud_and_post mean_ms=1.4653 p95_ms=1.4917
+phase gpu_fence_wait mean_ms=0.0138 p95_ms=0.0201
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=55.3952 mean_ms=17.9850 p95_ms=19.8448 p99_ms=26.1848 budget_hits=1 terrain_near_first_frames=300 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0632 p95_ms=0.0670
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0003 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0107 p95_ms=0.0003
+gpu_stream terrain mean_ms=16.1732 p95_ms=18.0935
+gpu_stream actors mean_ms=0.0222 p95_ms=0.0226
+gpu_stream sky mean_ms=0.1681 p95_ms=0.2147
+gpu_stream hud_and_post mean_ms=1.4391 p95_ms=1.4682
+phase gpu_fence_wait mean_ms=0.0168 p95_ms=0.0236
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=73.4478 mean_ms=13.5519 p95_ms=14.4799 p99_ms=15.7924 budget_hits=1 terrain_near_first_frames=300 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0668 p95_ms=0.0647
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=11.7521 p95_ms=12.6355
+gpu_stream actors mean_ms=0.0123 p95_ms=0.0147
+gpu_stream sky mean_ms=0.1284 p95_ms=0.1651
+gpu_stream hud_and_post mean_ms=1.6142 p95_ms=1.6410
+phase gpu_fence_wait mean_ms=0.0188 p95_ms=0.0257
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== qualified-coast ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=coast shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=68.6217 mean_ms=14.5069 p95_ms=15.3976 p99_ms=17.1484 budget_hits=1 terrain_near_first_frames=300 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0658 p95_ms=0.0662
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=7.2994 p95_ms=8.5742
+gpu_stream actors mean_ms=0.8214 p95_ms=1.0760
+gpu_stream sky mean_ms=4.8853 p95_ms=5.2443
+gpu_stream hud_and_post mean_ms=1.4289 p95_ms=1.8317
+phase gpu_fence_wait mean_ms=0.0147 p95_ms=0.0196
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=67.3635 mean_ms=14.7915 p95_ms=15.3329 p99_ms=17.3085 budget_hits=1 terrain_near_first_frames=300 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0645 p95_ms=0.0661
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=8.9891 p95_ms=9.9881
+gpu_stream actors mean_ms=0.4611 p95_ms=0.6096
+gpu_stream sky mean_ms=3.8662 p95_ms=4.4442
+gpu_stream hud_and_post mean_ms=1.4354 p95_ms=1.8437
+phase gpu_fence_wait mean_ms=0.0156 p95_ms=0.0243
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=86.0381 mean_ms=11.5585 p95_ms=12.7046 p99_ms=14.5074 budget_hits=1 terrain_near_first_frames=300 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0627 p95_ms=0.0657
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=6.9629 p95_ms=8.0283
+gpu_stream actors mean_ms=0.3134 p95_ms=0.4114
+gpu_stream sky mean_ms=2.7552 p95_ms=3.1913
+gpu_stream hud_and_post mean_ms=1.4734 p95_ms=1.8864
+phase gpu_fence_wait mean_ms=0.0195 p95_ms=0.0277
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== qualified-land-2 ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=land shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=46.9477 mean_ms=21.2255 p95_ms=22.9314 p99_ms=24.0532 budget_hits=1 terrain_near_first_frames=0 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0619 p95_ms=0.0648
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=19.4493 p95_ms=20.9902
+gpu_stream actors mean_ms=0.1997 p95_ms=0.2122
+gpu_stream sky mean_ms=0.0874 p95_ms=0.1085
+gpu_stream hud_and_post mean_ms=1.4651 p95_ms=1.4946
+phase gpu_fence_wait mean_ms=0.0141 p95_ms=0.0174
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=55.4313 mean_ms=17.9736 p95_ms=19.7946 p99_ms=22.0143 budget_hits=1 terrain_near_first_frames=300 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0672 p95_ms=0.0649
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0115 p95_ms=0.0003
+gpu_stream terrain mean_ms=16.1565 p95_ms=18.0633
+gpu_stream actors mean_ms=0.0204 p95_ms=0.0217
+gpu_stream sky mean_ms=0.1669 p95_ms=0.2090
+gpu_stream hud_and_post mean_ms=1.4127 p95_ms=1.4391
+phase gpu_fence_wait mean_ms=0.0171 p95_ms=0.0228
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=74.5506 mean_ms=13.3607 p95_ms=14.3285 p99_ms=15.7913 budget_hits=1 terrain_near_first_frames=300 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0621 p95_ms=0.0653
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=11.5869 p95_ms=12.5496
+gpu_stream actors mean_ms=0.0122 p95_ms=0.0143
+gpu_stream sky mean_ms=0.1263 p95_ms=0.1639
+gpu_stream hud_and_post mean_ms=1.5864 p95_ms=1.6066
+phase gpu_fence_wait mean_ms=0.0186 p95_ms=0.0242
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== safe-land-baseline-4 ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=land shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=46.8179 mean_ms=21.2870 p95_ms=22.7628 p99_ms=24.4951 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0610 p95_ms=0.0643
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=19.5134 p95_ms=20.8853
+gpu_stream actors mean_ms=0.1947 p95_ms=0.2122
+gpu_stream sky mean_ms=0.0895 p95_ms=0.1132
+gpu_stream hud_and_post mean_ms=1.4675 p95_ms=1.4958
+phase gpu_fence_wait mean_ms=0.0137 p95_ms=0.0184
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=56.7449 mean_ms=17.5577 p95_ms=18.4146 p99_ms=20.2394 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0645 p95_ms=0.0638
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0114 p95_ms=0.0003
+gpu_stream terrain mean_ms=15.7460 p95_ms=16.3478
+gpu_stream actors mean_ms=0.0182 p95_ms=0.0213
+gpu_stream sky mean_ms=0.1651 p95_ms=0.2053
+gpu_stream hud_and_post mean_ms=1.4166 p95_ms=1.4271
+phase gpu_fence_wait mean_ms=0.0172 p95_ms=0.0227
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=75.2406 mean_ms=13.2393 p95_ms=14.2289 p99_ms=15.6488 budget_hits=1 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0627 p95_ms=0.0643
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=11.4799 p95_ms=12.4057
+gpu_stream actors mean_ms=0.0120 p95_ms=0.0143
+gpu_stream sky mean_ms=0.1266 p95_ms=0.1643
+gpu_stream hud_and_post mean_ms=1.5863 p95_ms=1.6073
+phase gpu_fence_wait mean_ms=0.0186 p95_ms=0.0254
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== final-land ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=land shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=46.8738 mean_ms=21.2611 p95_ms=23.0610 p99_ms=24.8011 budget_hits=1 terrain_near_first_frames=0 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0696 p95_ms=0.0648
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=19.4720 p95_ms=20.8663
+gpu_stream actors mean_ms=0.1973 p95_ms=0.2171
+gpu_stream sky mean_ms=0.0880 p95_ms=0.1103
+gpu_stream hud_and_post mean_ms=1.4672 p95_ms=1.4928
+phase gpu_fence_wait mean_ms=0.0141 p95_ms=0.0168
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=56.5103 mean_ms=17.6315 p95_ms=19.6221 p99_ms=21.9252 budget_hits=1 terrain_near_first_frames=0 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0757 p95_ms=0.0658
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0113 p95_ms=0.0003
+gpu_stream terrain mean_ms=15.7872 p95_ms=16.9863
+gpu_stream actors mean_ms=0.0211 p95_ms=0.0232
+gpu_stream sky mean_ms=0.1644 p95_ms=0.2037
+gpu_stream hud_and_post mean_ms=1.4109 p95_ms=1.4283
+phase gpu_fence_wait mean_ms=0.0176 p95_ms=0.0257
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=74.7145 mean_ms=13.3322 p95_ms=14.1712 p99_ms=16.1157 budget_hits=1 terrain_near_first_frames=0 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0634 p95_ms=0.0645
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=11.5633 p95_ms=12.3473
+gpu_stream actors mean_ms=0.0123 p95_ms=0.0147
+gpu_stream sky mean_ms=0.1244 p95_ms=0.1613
+gpu_stream hud_and_post mean_ms=1.5884 p95_ms=1.6127
+phase gpu_fence_wait mean_ms=0.0191 p95_ms=0.0268
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+
+=== final-coast ===
+!Scale 0.8.28 using x11 graphics.
+GL_RENDERER=Mesa Intel(R) UHD Graphics 620 (KBL GT2)
+CAMPAIGN seed=62108432 pose=coast shore=-51.5,26.1205,-59.5 output=1920x1080 render_scale=100 shadows=2 foliage=2 aa=1
+CAMPAIGN zoom=0 anchor=-51.5000000000,26.2417856301,-59.5000000000 frames=300 completed_fps=68.2542 mean_ms=14.5865 p95_ms=16.4162 p99_ms=17.2705 budget_hits=1 terrain_near_first_frames=300 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0629 p95_ms=0.0658
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=7.3784 p95_ms=8.8159
+gpu_stream actors mean_ms=0.8137 p95_ms=1.0769
+gpu_stream sky mean_ms=4.8957 p95_ms=5.2551
+gpu_stream hud_and_post mean_ms=1.4639 p95_ms=1.8282
+phase gpu_fence_wait mean_ms=0.0147 p95_ms=0.0197
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=2 anchor=-51.5000000000,26.1281015385,-59.5000000000 frames=300 completed_fps=67.2544 mean_ms=14.8068 p95_ms=15.4972 p99_ms=17.4670 budget_hits=1 terrain_near_first_frames=300 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0642 p95_ms=0.0664
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=8.9876 p95_ms=9.9125
+gpu_stream actors mean_ms=0.4604 p95_ms=0.6112
+gpu_stream sky mean_ms=3.8754 p95_ms=4.4564
+gpu_stream hud_and_post mean_ms=1.4272 p95_ms=1.8199
+phase gpu_fence_wait mean_ms=0.0161 p95_ms=0.0240
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000
+CAMPAIGN zoom=5 anchor=-51.5000000000,26.1206410200,-59.5000000000 frames=300 completed_fps=86.5645 mean_ms=11.5077 p95_ms=12.1219 p99_ms=14.0879 budget_hits=1 terrain_near_first_frames=300 fence_timeouts=0 fence_failures=0 fence_creation_failures=0
+gpu_stream simulation mean_ms=0.0002 p95_ms=0.0003
+gpu_stream setup mean_ms=0.0673 p95_ms=0.0663
+gpu_stream detail mean_ms=0.0002 p95_ms=0.0003
+gpu_stream chunks mean_ms=0.0002 p95_ms=0.0003
+gpu_stream shadows mean_ms=0.0002 p95_ms=0.0003
+gpu_stream terrain mean_ms=6.8990 p95_ms=7.7254
+gpu_stream actors mean_ms=0.3058 p95_ms=0.4098
+gpu_stream sky mean_ms=2.7439 p95_ms=3.1877
+gpu_stream hud_and_post mean_ms=1.4687 p95_ms=1.8706
+phase gpu_fence_wait mean_ms=0.0199 p95_ms=0.0269
+phase gpu_fence_fallback mean_ms=0.0000 p95_ms=0.0000

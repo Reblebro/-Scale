@@ -17,6 +17,7 @@
 #include "scenic-lighting.hpp"
 #include "lantern-art.hpp"
 #include <charconv>
+#include <cstdlib>
 #include <fstream>
 #include <chrono>
 #include <iomanip>
@@ -2606,9 +2607,79 @@ enum class FramePhase { Simulation, Setup, Detail, Chunks, Shadows, Terrain, Act
 constexpr std::array phaseNames{"simulation","setup","detail","chunks","shadows","terrain","actors","sky","hud_and_post","gpu_drain"};
 using ProfileClock=std::chrono::steady_clock;
 using PhaseRow=std::array<double,static_cast<std::size_t>(FramePhase::Count)>;
+// Optional diagnostic only. Timestamp commands are queued without waiting
+// for each pass. Read the complete batch only after the existing frame drain.
+// These are GPU command-stream intervals, which can include time spent idle
+// waiting for CPU submission, not isolated hardware execution counters.
+class CampaignGpuTimers {
+    static constexpr unsigned Timestamp=0x8e28,CounterBits=0x8864,Result=0x8866;
+    using Gen=void(*)(int,unsigned*);
+    using Del=void(*)(int,const unsigned*);
+    using Check=void(*)(unsigned,unsigned,int*);
+    using Mark=void(*)(unsigned,unsigned);
+    using Read=void(*)(unsigned,unsigned,std::uint64_t*);
+    Gen gen{};Del del{};Check check{};Mark mark{};Read read{};
+    std::vector<unsigned> queries;
+    std::vector<std::size_t> marked;
+    std::size_t offset{},current{};
+public:
+    static constexpr std::size_t Passes=std::size_t(FramePhase::Hud)+1;
+    explicit CampaignGpuTimers(std::size_t frames){
+        const char* requested=std::getenv("SCALE_CAMPAIGN_GPU_TIMERS");
+        if(!requested || std::string_view(requested)!="1")return;
+        gen=reinterpret_cast<Gen>(SDL_GL_GetProcAddress("glGenQueries"));
+        del=reinterpret_cast<Del>(SDL_GL_GetProcAddress("glDeleteQueries"));
+        check=reinterpret_cast<Check>(SDL_GL_GetProcAddress("glGetQueryiv"));
+        mark=reinterpret_cast<Mark>(SDL_GL_GetProcAddress("glQueryCounter"));
+        read=reinterpret_cast<Read>(SDL_GL_GetProcAddress("glGetQueryObjectui64v"));
+        int bits=0;
+        if(gen&&del&&check&&mark&&read)check(Timestamp,CounterBits,&bits);
+        if(bits<32){std::cout<<"GPU_TIMERS unavailable (timestamp counter)\n";return;}
+        queries.resize(frames*(Passes+1));
+        marked.resize(frames);
+        gen(int(queries.size()),queries.data());
+        if(std::any_of(queries.begin(),queries.end(),[](unsigned q){return q==0;})){
+            del(int(queries.size()),queries.data());queries.clear();
+            std::cout<<"GPU_TIMERS unavailable (query allocation)\n";
+        }
+    }
+    CampaignGpuTimers(const CampaignGpuTimers&)=delete;
+    CampaignGpuTimers& operator=(const CampaignGpuTimers&)=delete;
+    ~CampaignGpuTimers(){if(!queries.empty())del(int(queries.size()),queries.data());}
+    bool enabled() const{return !queries.empty();}
+    void begin(std::size_t frame){
+        if(!enabled())return;
+        current=frame;offset=frame*(Passes+1);marked.at(frame)=0;
+        mark(queries.at(offset),Timestamp);
+    }
+    void end(FramePhase phase){
+        const auto i=std::size_t(phase);
+        if(!enabled() || i>=Passes)return;
+        auto& count=marked.at(current);
+        // A missing, repeated or out-of-order phase cannot silently reuse
+        // stale query results left over from the previous zoom tier.
+        if(count!=i){count=Passes+1;return;}
+        mark(queries.at(offset+i+1),Timestamp);
+        ++count;
+    }
+    bool readFrame(std::size_t frame,PhaseRow& durations) const{
+        if(!enabled() || marked.at(frame)!=Passes)return false;
+        const auto first=frame*(Passes+1);
+        std::uint64_t previous=0;read(queries.at(first),Result,&previous);
+        for(std::size_t p=0;p<Passes;++p){
+            std::uint64_t next=0;read(queries.at(first+p+1),Result,&next);
+            if(next<previous || (previous==0 && next==0))return false;
+            durations[p]=double(next-previous)/1e6;
+            previous=next;
+        }
+        return true;
+    }
+};
 struct FrameBreakdown {
     PhaseRow elapsed{};
     ProfileClock::time_point last=ProfileClock::now();
+    CampaignGpuTimers* gpu{};
+    bool terrainNearFirst{};
 };
 thread_local FrameBreakdown* benchmarkFrame=nullptr;
 void endPhase(FramePhase phase){
@@ -2616,6 +2687,7 @@ void endPhase(FramePhase phase){
     const auto now=ProfileClock::now();
     benchmarkFrame->elapsed[std::size_t(phase)]+=std::chrono::duration<double,std::milli>(now-benchmarkFrame->last).count();
     benchmarkFrame->last=now;
+    if(benchmarkFrame->gpu)benchmarkFrame->gpu->end(phase);
 }
 struct MeasureFrame {
     FrameBreakdown& row;
@@ -2782,7 +2854,8 @@ void Game::drawField(){
     const int rebuildBudget=modernWorld?1:std::abs(goalZoom-zoom)>0.1?1:2;
     // Build visible chunks first, so the shadow and color passes use the
     // same meshes. Cached off-screen trees also cast into the visible scene.
-    std::array<std::pair<Cell,bool>,49> visibleTiles{};
+    struct VisibleTile { Cell tile{};bool distant{};double distanceSquared{}; };
+    std::array<VisibleTile,49> visibleTiles{};
     std::size_t visibleTileCount=0;
     const auto now=std::chrono::steady_clock::now();
     const auto editTile=parent(floorCell(lastPlayerTerrainPoint),32);
@@ -2824,7 +2897,7 @@ void Game::drawField(){
         if(mesh.depth<0 || (!radius && !inView(tile)))continue;
         const double farDistance=precision?18.:42.;
         const bool distant=outer || mesh.proxyOnly || distanceSquared>farDistance*farDistance;
-        visibleTiles[visibleTileCount++]={tile,distant};
+        visibleTiles[visibleTileCount++]={tile,distant,distanceSquared};
     }
     endPhase(FramePhase::Chunks);
     if(view.forestLighting){
@@ -2870,9 +2943,25 @@ void Game::drawField(){
         }
     }
     endPhase(FramePhase::Shadows);
+    // Submit nearest terrain first only in the measured dry sea-facing
+    // workload. Repeated inland measurements did not justify a change.
+    // Use actual loaded sea cells ahead rather than a quest or camera flag.
+    // Never generate a far tile just to choose draw order.
+    bool dryWaterAhead=false;
+    if(view.coastalOptics && !view.submerged &&
+       std::abs(eye.y-shore_waterline::SeaY)<12.){
+        for(double distance:{8.,16.,24.}){
+            const Vec point{eye.x+dir.x*distance,shore_waterline::SeaY-.5,eye.z+dir.z*distance};
+            const auto tile=parent(floorCell(point),32);
+            if(world.tileReady(tile.x,tile.z)&&world.waterAt(point)){dryWaterAhead=true;break;}
+        }
+    }
+    const bool nearFirst=terrain_view_budget::preferNearFirst(view.coastalOptics,dryWaterAhead);
+    if(nearFirst)terrain_view_budget::nearestFirst(visibleTiles.data(),visibleTileCount);
+    if(benchmarkFrame)benchmarkFrame->terrainNearFirst=nearFirst;
     renderer.faceCulling(true);
     for(std::size_t i=0;i<visibleTileCount;++i){
-        const auto& [tile,distant]=visibleTiles[i];
+        const auto& [tile,distant,distanceSquared]=visibleTiles[i];
         auto& mesh=chunks.at(tile);
         const Vec location{double(tile.x*32),0,double(tile.z*32)};
         renderer.draw(distant?mesh.proxy:mesh.terrain,location,
@@ -8304,15 +8393,75 @@ void Game::benchmarkCampaign(int width,int height,const std::function<void()>& p
     armed=night=flashlight=crouched=false;flying=true;swimming.reset();
     const auto site=worldThreadSites.at(threads::Place::Shore);
     world.stream(floorCell(site),2);
-    const auto ground=surveyGround(site);
-    if(!ground)throw std::runtime_error("Campaign benchmark shoreline anchor missing.");
-    const auto inland=worldThreadSites.at(threads::Place::Camp)-*ground;
-    const double heading=std::atan2(inland.x,-inland.z);
+    const auto station=surveyGround(site);
+    if(!station)throw std::runtime_error("Campaign benchmark shoreline anchor missing.");
+    // The legacy benchmark stood at the receiver's origin, inside its mesh.
+    // Keep that diagnostic opt-in only so prior timing series remain reproducible.
+    const char* pose=std::getenv("SCALE_CAMPAIGN_BENCHMARK_POSE");
+    const std::string_view scene=pose?pose:"land";
+    if(scene!="land" && scene!="coast" && scene!="legacy")
+        throw std::runtime_error("Campaign benchmark pose must be land, coast or legacy.");
+    const auto lookAt=worldThreadSites.at(scene=="coast"?threads::Place::Sounding:threads::Place::Camp);
+    const auto lookHeading=[&](Vec at){const Vec d=lookAt-at;return std::atan2(d.x,-d.z);};
+    Vec ground=*station;
+    std::array<Vec,3> standing{};
+    if(scene!="legacy"){
+        std::optional<Vec> approach;
+        for(double radius:{4.,6.,8.,10.,12.,16.,20.,24.}){
+            for(int k=0;k<16&&!approach;++k){
+                const double angle=double(k)*Pi/8.;
+                const auto candidate=surveyGround(*station+Vec{radius*std::sin(angle),0,radius*std::cos(angle)});
+                if(!candidate)continue;
+                // Avoid known landmark meshes even when they're not colliders.
+                bool propsClear=true;
+                for(std::size_t j=0;j<worldThreadSites.point.size();++j){
+                    const auto d=worldThreadSites.point[j]-*candidate;
+                    if(std::hypot(d.x,d.z)<3.){propsClear=false;break;}
+                }
+                if(!propsClear)continue;
+                bool dryClear=true;
+                const double heading=lookHeading(*candidate);
+                std::size_t slot=0;
+                for(int tier:{0,2,5}){
+                    const double size=std::pow(.25,tier);
+                    // The macro roof interpolation alone does not guarantee
+                    // contact with a tiny player's exact support geometry.
+                    // Sweep the actual hull down from a clear nearby height.
+                    Vec stand=*candidate+Vec{0,.45+size,0};
+                    if(overlapsField(stand,size,PlayerHeight)){dryClear=false;break;}
+                    const double drop=sweepField(stand,size,1,-(1.+size),PlayerHeight);
+                    if(drop<=-(1.+size)+1e-6){dryClear=false;break;}
+                    stand.y+=drop+.004*size;
+                    const Vec eye=stand+Vec{0,EyeHeight*size,0};
+                    if(overlapsField(stand,size,PlayerHeight)||world.waterAt(eye)){
+                        dryClear=false;break;
+                    }
+                    standing[slot++]=stand;
+                    // Verify the animation sweep doesn't intersect nearby
+                    // terrain in the viewing direction at any tested size.
+                    for(double turn:{-.18,0.,.18})
+                        if(world.ray(eye,aimFrame(heading+turn,-.16).forward,tier,.85*size)){
+                            dryClear=false;break;
+                        }
+                    if(!dryClear)break;
+                }
+                if(dryClear)approach=*candidate;
+            }
+            if(approach)break;
+        }
+        if(!approach)throw std::runtime_error("Campaign benchmark: no safe dry shoreline approach.");
+        ground=*approach;
+    }
+    const double heading=lookHeading(ground);
     // FXAA exercises the actual post-composition path at native resolution.
     // All other selected preset settings remain unchanged.
     renderer.graphics().aa=1;
     constexpr int frames=300,warmup=90;
-    std::cout<<"CAMPAIGN seed="<<*world.seed<<" shore="<<ground->x<<","<<ground->y<<","<<ground->z
+    CampaignGpuTimers gpu(frames);
+    const auto* captureDirectory=std::getenv("SCALE_CAMPAIGN_CAPTURE_DIR");
+    if(captureDirectory && !std::filesystem::is_directory(captureDirectory))
+        throw std::runtime_error("Campaign capture directory must already exist.");
+    std::cout<<"CAMPAIGN seed="<<*world.seed<<" pose="<<scene<<" shore="<<ground.x<<","<<ground.y<<","<<ground.z
              <<" output="<<width<<"x"<<height<<" render_scale="<<renderer.renderScale()
              <<" shadows="<<renderer.graphics().shadows<<" foliage="<<renderer.graphics().foliage
              <<" aa="<<renderer.graphics().aa<<"\n";
@@ -8321,19 +8470,25 @@ void Game::benchmarkCampaign(int width,int height,const std::function<void()>& p
         std::sort(a.begin(),a.end());
         return a[std::min(a.size()-1,std::size_t(std::ceil(p*a.size())-1))];
     };
+    std::size_t poseSlot=0;
     for(int tier:{0,2,5}){
         precision=tier;zoom=goalZoom=double(tier);
-        feet=*ground+Vec{0,body()*.22,0};recoverPosition();
+        feet=scene=="legacy"?ground+Vec{0,body()*.22,0}:standing[poseSlot];
+        ++poseSlot;
+        if(scene=="legacy")recoverPosition();
+        else if(overlapsField(feet,body())||world.waterAt(camera()))
+            throw std::runtime_error("Campaign benchmark camera pose became obstructed.");
         const Vec anchor=feet;
         solarClock=solarcycle::CycleSeconds*.5;playTime=0.;
         world.stream(floorCell(feet),2);
-        auto drawFrame=[&](int i){
+        auto drawFrame=[&](int i,bool capture=false){
             // Steady rendering and fixed 120 Hz animation cadence. Keep the
             // camera on its real dry anchor; do not simulate a forced quest.
             feet=anchor;playTime=i/120.;
             yaw=heading+std::sin(i*.019)*.18;pitch=-.16;
             endPhase(FramePhase::Simulation);
             draw(width,height);
+            if(capture)renderer.screenshot(std::filesystem::path(captureDirectory)/("zoom-"+std::to_string(tier)+".ppm"));
             present();
             endPhase(FramePhase::Drain);
         };
@@ -8341,6 +8496,7 @@ void Game::benchmarkCampaign(int width,int height,const std::function<void()>& p
         renderer.settle();
         std::array<double,frames> elapsed{},fences{},fallback{};
         std::array<PhaseRow,frames> phases{};
+        int nearFirstFrames=0;
         const auto initialTimeouts=horizon::profile.fenceTimeouts;
         const auto initialFailures=horizon::profile.fenceFailures;
         const auto initialCreationFailures=horizon::profile.fenceCreationFailures;
@@ -8348,10 +8504,13 @@ void Game::benchmarkCampaign(int width,int height,const std::function<void()>& p
         for(int i=0;i<frames;++i){
             const auto wait=horizon::profile.milliseconds[horizon::GpuFenceWait];
             const auto drain=horizon::profile.milliseconds[horizon::GpuFenceDrain];
-            FrameBreakdown breakdown;const auto start=Clock::now();
+            FrameBreakdown breakdown;
+            if(gpu.enabled()){gpu.begin(std::size_t(i));breakdown.gpu=&gpu;}
+            const auto start=Clock::now();
             {MeasureFrame sample(breakdown);drawFrame(i+warmup);}
             elapsed[i]=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
             phases[i]=breakdown.elapsed;
+            nearFirstFrames+=breakdown.terrainNearFirst;
             fences[i]=horizon::profile.milliseconds[horizon::GpuFenceWait]-wait;
             fallback[i]=horizon::profile.milliseconds[horizon::GpuFenceDrain]-drain;
         }
@@ -8359,9 +8518,11 @@ void Game::benchmarkCampaign(int width,int height,const std::function<void()>& p
         const double total=std::chrono::duration<double,std::milli>(Clock::now()-allStart).count();
         const auto hits=std::count_if(elapsed.begin(),elapsed.end(),[](double v){return v<=1000./120.;});
         std::cout<<std::fixed<<std::setprecision(4)
-            <<"CAMPAIGN zoom="<<tier<<" frames="<<frames<<" completed_fps="<<1000.*frames/total
+            <<"CAMPAIGN zoom="<<tier<<" anchor="<<std::setprecision(10)<<anchor.x<<","<<anchor.y<<","<<anchor.z<<std::setprecision(4)
+            <<" frames="<<frames<<" completed_fps="<<1000.*frames/total
             <<" mean_ms="<<mean(elapsed)<<" p95_ms="<<percentile(elapsed,.95)
             <<" p99_ms="<<percentile(elapsed,.99)<<" budget_hits="<<hits
+            <<" terrain_near_first_frames="<<nearFirstFrames
             <<" fence_timeouts="<<horizon::profile.fenceTimeouts-initialTimeouts
             <<" fence_failures="<<horizon::profile.fenceFailures-initialFailures
             <<" fence_creation_failures="<<horizon::profile.fenceCreationFailures-initialCreationFailures<<"\n";
@@ -8370,6 +8531,19 @@ void Game::benchmarkCampaign(int width,int height,const std::function<void()>& p
             for(int i=0;i<frames;++i)bucket[i]=phases[i][p];
             std::cout<<"phase "<<phaseNames[p]<<" mean_ms="<<mean(bucket)<<" p95_ms="<<percentile(bucket,.95)<<"\n";
         }
+        if(gpu.enabled()){
+            std::array<PhaseRow,frames> timings{};
+            bool valid=true;
+            for(std::size_t i=0;i<timings.size();++i)valid=gpu.readFrame(i,timings[i])&&valid;
+            if(valid){
+                for(std::size_t p=0;p<CampaignGpuTimers::Passes;++p){
+                    std::array<double,frames> bucket{};
+                    for(std::size_t i=0;i<timings.size();++i)bucket[i]=timings[i][p];
+                    std::cout<<"gpu_stream "<<phaseNames[p]<<" mean_ms="<<mean(bucket)<<" p95_ms="<<percentile(bucket,.95)<<"\n";
+                }
+            }else std::cout<<"GPU_TIMERS invalid (clock reset or incomplete timestamps)\n";
+        }
+        if(captureDirectory)drawFrame(warmup+frames-1,true);
         std::cout<<"phase gpu_fence_wait mean_ms="<<mean(fences)<<" p95_ms="<<percentile(fences,.95)<<"\n"
                  <<"phase gpu_fence_fallback mean_ms="<<mean(fallback)<<" p95_ms="<<percentile(fallback,.95)<<"\n"<<std::flush;
     }
