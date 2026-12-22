@@ -417,7 +417,11 @@ jobs:
                 $null=$check.Handle
                 $stdout=$check.StandardOutput.ReadToEndAsync()
                 $stderr=$check.StandardError.ReadToEndAsync()
-                $timeout=if ($argsLine -eq $weatherArgs) { 720000 } elseif ($argsLine -in @($artArgs,$storyArgs,$tactileArgs)) { 480000 } else { 300000 }
+                # The Windows software GL runner twice completed 11 of the 12
+                # native art frames within eight minutes. Permit the same bounded
+                # twelve-minute budget already used for weather; every capture,
+                # native preset and pixel validation remains mandatory.
+                $timeout=if ($argsLine -in @($weatherArgs,$artArgs)) { 720000 } elseif ($argsLine -in @($storyArgs,$tactileArgs)) { 480000 } else { 300000 }
                 if (!$check.WaitForExit($timeout)) {
                   $check.Kill(); $check.WaitForExit()
                   $stdout.GetAwaiter().GetResult() | Write-Host
