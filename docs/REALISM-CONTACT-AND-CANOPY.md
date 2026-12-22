@@ -11,3 +11,9 @@ Based on the previously verified art matrix at f2125e37. This is a draft preview
 The source uses the existing OpenGL 3.3 Core pipeline, not new graphics APIs. The same save schema applies. Do not equate a 4K allocation check with a claim of 120 FPS or desktop RTX performance.
 
 Local checks: 293 Python tests, arboreal geometry, world scale/ground cover, native foliage/shadow cache, contact shading, cast-iron sheen, lantern glass, living sky, ocean optics, and renderer stability at four scales. The native 1080p fixture also allocated 1344x756 Low, 1920x1080 High and 3840x2160 Ultra with 4x MSAA and native HUD.
+
+Matching local game captures passed the 12-scene matrix, the 1080p active preset pill and manual override gates, and the forest floor tier switch (8,766/39,258/70,836 buffered vertices for Sparse/High/Ultra). The game self-test passed 1,900 hierarchical edits, roof/collision checks, save replay, and 700 fast sweeps. Native field station and save-receipt verification passed as well. The seeded night crust 90th percentile luminance fell from 113.2/104.0/141.2 to 33.4/31.5/44.6 (Low/High/Ultra).
+
+Visual review identified a remaining silhouette/shading crease on the voxel-shaped upper buttress; it is reduced, not fully eliminated. Two alternate bark noise blends looked more blotchy in matched screenshots and were rejected. The next refinement should address the silhouette and receiver normal transition while retaining the true voxel shape and existing collision. The opened crown has more visible timber but still reads as a stylized canopy rather than individually modeled foliage.
+
+Final visual review also found the new dry blades too pale, so the shader now applies the intended earthy tint only to two-sided decorative Sand foliage, not real Sand terrain. The actual native material test measures ordinary Sand luminance 175.04 versus 71.94 on the dry blade draw.

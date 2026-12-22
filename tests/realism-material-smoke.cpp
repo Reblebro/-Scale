@@ -71,6 +71,24 @@ int main(int argc,char** argv){
                 "high material lacks angle-dependent real-lamp sheen");
         require(highMirror>nightMirror+5. && highOff>nightOff+5.,
                 "actual lamp did not illuminate both views");
+        Geometry dry;
+        dry.quad({-4,0,-4},{-4,0,4},{4,0,4},{4,0,-4},Sand,{.78f,.66f,.49f});
+        Mesh sand;sand.upload(dry);sand.terrainSurface=true;
+        const auto dryShot=[&](bool foliage,const char* name){
+            sand.twoSidedLeaf=foliage;
+            View v;v.camera={0,2,2};v.forward=unit(Vec{}-v.camera);
+            v.right=unit(cross(v.forward,{0,1,0}));v.up=cross(v.right,v.forward);
+            v.ambient=.85f;v.dayCycle=true;v.daylight=1;v.sun=unit({0.,1.,.3});
+            r.start(v,640,480);r.faceCulling(false);r.draw(sand);
+            r.finishHud();r.settle();const auto file=out/name;r.screenshot(file);
+            require(error()==0,"GL error in dry-blade proof");
+            return centerLuma(file);
+        };
+        const auto ordinary=dryShot(false,"sand-terrain.ppm");
+        const auto straw=dryShot(true,"dry-blade.ppm");
+        std::cout<<"Ordinary sand "<<ordinary<<" versus dry blade "<<straw<<std::endl;
+        require(straw<ordinary*.85 && straw>ordinary*.15,"dry blade pigment not subdued or lost");
+
     }
     SDL_GL_DeleteContext(ctx);SDL_DestroyWindow(win);SDL_Quit();
     std::cout<<"PASS true view-dependent cast-iron sheen driven by the actual lamp, not a constant color lift\n";

@@ -895,6 +895,10 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         }else albedo=tint*vec3(.95,.90,.83);
     }else albedo=texture(materials,vec3(tex,float(layer)),lodBias).rgb*tint;
     if(terrainSurface && layer==9)albedo*=tint;
+    // Sand is reused only as a dry blade pigment in the two-sided foliage
+    // draw. Ordinary sandy terrain must retain its own original color.
+    if(terrainSurface && twoSidedLeaf && layer==12)
+        albedo*=tint*vec3(.60,.58,.50);
     if(cellGrid>0.0 && !terrainSurface) {
         vec2 uv=fract(tex);
         vec2 range=min(uv,1-uv);
