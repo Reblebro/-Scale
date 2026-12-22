@@ -195,8 +195,9 @@ inline constexpr double radius(Detail tier){
     return tier==Detail::Ultra?42.:tier==Detail::High?33.:42.;
 }
 inline constexpr unsigned maxFloorVertices(Detail tier){
-    // No candidate emits more than 51 vertices. High has a fixed checkerboard.
-    return tier==Detail::Sparse?0u:(tier==Detail::Ultra?unsigned(FloorGrid*FloorGrid):unsigned(FloorGrid*FloorGrid/2))*51u;
+    // High has a fixed checkerboard; only Ultra can emit 90-vertex cones.
+    return tier==Detail::Sparse?0u:(tier==Detail::Ultra?unsigned(FloorGrid*FloorGrid)*90u:
+              unsigned(FloorGrid*FloorGrid/2)*51u);
 }
 inline Vec radial(double angle){return {std::cos(angle),0,std::sin(angle)};}
 
@@ -281,6 +282,80 @@ inline void pebble(Geometry& mesh,Vec p,std::uint32_t key,bool litter){
     const Vec corners[]{p+dir*length,p+side*length*.53,p-dir*length*.78,p-side*length*.65};
     for(int i=0;i<4;++i)mesh.triangle(corners[i],corners[(i+1)%4],peak,material,tint);
 }
+enum class Litter { Gravel, Twigs, Pinecone, Moss };
+template<class Support>
+bool litterProp(Geometry& mesh,Vec p,std::uint32_t key,Litter type,Support support){
+    const double spin=2.*Pi*random(key,301);
+    const Vec along=radial(spin),across=radial(spin+Pi*.5);
+    const auto anchor=[&](Vec sample,double offset)->std::optional<Vec>{
+        const auto y=support(sample);
+        if(!y)return {};
+        sample.y=*y+offset;return sample;
+    };
+    if(type==Litter::Twigs){
+        const double len=.11+.078*random(key,302);
+        const auto a=anchor(p-along*len,.007),b=anchor(p,.018);
+        const auto c=anchor(p+along*len,.012),d=anchor(p+along*len*.59+across*len*.54,.018);
+        if(!a||!b||!c||!d)return false;
+        // Junctions touch inside the thicker branch; only its exposed
+        // tips need cap triangles. Keep the whole fork under one cone.
+        const auto rod=[&](Vec from,Vec to,double r,Color ink,bool fromCap,bool toCap){
+            const Vec tangent=unit(to-from);
+            const Vec u=unit(cross(tangent,{0,1,0})),v=cross(tangent,u);
+            const auto rim=[&](int i){const double theta=i*2.*Pi/3.;
+                return (u*std::cos(theta)+v*std::sin(theta))*r;};
+            for(int i=0;i<3;++i){
+                const Vec first=rim(i),next=rim((i+1)%3);
+                mesh.quad(from+first,from+next,to+next*.67,to+first*.67,Timber,ink);
+                if(fromCap)mesh.triangle(from,from+next,from+first,Timber,ink);
+                if(toCap)mesh.triangle(to,to+first*.67,to+next*.67,Timber,ink);
+            }
+        };
+        rod(*a,*b,.014,{.67f,.49f,.29f},true,false);
+        rod(*b,*c,.010,{.84f,.66f,.43f},false,true);
+        rod(*b,*d,.007,{.86f,.68f,.40f},false,true);
+        return true;
+    }
+    const bool moss=type==Litter::Moss,cone=type==Litter::Pinecone;
+    const int sides=cone||moss?6:5;
+    const double reach=(cone?.056:moss?.125:.068)+random(key,303)*(moss?.07:.054);
+    const double aspect=cone?.62:moss?.76:.68+.25*random(key,304);
+    const double h=reach*(cone?1.04:moss?.28:.43+.25*random(key,305));
+    const int material=cone?Timber:moss?Grass:Stone;
+    const Color shade=cone?Color{.81f,.65f,.43f}:moss?Color{.75f,.91f,.44f}:Color{.92f,.88f,.77f};
+    std::array<Vec,6> rim{},lip{},upper{};
+    const auto cap=anchor(p+along*(.15*reach),h);
+    if(!cap)return false;
+    for(int i=0;i<sides;++i){
+        const auto salt=unsigned(i)*3u+310u;
+        const double bearing=i*2.*Pi/sides+.19*(random(key,salt)-.5);
+        const double jag=.82+.22*random(key,salt+1);
+        const Vec ray=(along*std::cos(bearing)+across*(aspect*std::sin(bearing)))*(reach*jag);
+        const auto first=anchor(p+ray,-.014);
+        const auto middle=anchor(p+ray*(cone?.88:.77),h*(.42+.25*random(key,salt+2)));
+        if(!first||!middle)return false;
+        rim[i]=*first;lip[i]=*middle;
+        if(cone){
+            const auto tip=anchor(p+ray*.56+across*.013,h*(.71+.15*(i&1)));
+            if(!tip)return false;
+            upper[i]=*tip;
+        }
+    }
+    for(int i=0;i<sides;++i){
+        const int next=(i+1)%sides;
+        const double shadeVar=.76+.30*random(key,unsigned(i)+332u);
+        mesh.quad(rim[next],rim[i],lip[i],lip[next],material,foliageTone(shade,shadeVar));
+        if(cone){
+            // Overlapping-looking chestnut bands, not a pyramid painted brown.
+            mesh.quad(lip[next],lip[i],upper[i],upper[next],material,foliageTone(shade,shadeVar*.76));
+            mesh.triangle(upper[next],upper[i],*cap,material,foliageTone(shade,shadeVar*1.15));
+        }else{
+            mesh.triangle(lip[next],lip[i],*cap,material,foliageTone(shade,shadeVar*1.14));
+        }
+    }
+    return true;
+}
+
 inline int emitFloor(Geometry& mesh,const World& world,int tx,int tz,std::uint64_t seed,Detail tier){
     if(tier==Detail::Sparse)return 0;
     int placed=0;
@@ -344,7 +419,27 @@ inline int emitFloor(Geometry& mesh,const World& world,int tx,int tz,std::uint64
             };
             tuft(mesh,at,key,dry,cluster,radial(random(patch,3)*2.*Pi),anchor);
         }else if(kind<(verge?.91:.82) && !roots)flower(mesh,at,key);
-        else pebble(mesh,at,key,roots);
+        else if(ultra&&((ix^iz)&1)){
+            const auto footprint=[&](Vec point)->std::optional<double>{
+                const double fx=tx*32.+point.x,fz=tz*32.+point.z;
+                if(natural::trailSurface(fx,fz,seed))return {};
+                const int ix=int(std::floor(fx)),iz=int(std::floor(fz));
+                const auto* floor=ix==gx&&iz==gz?roof:world.roof({ix,0,iz});
+                if(!floor||floor->low()<24.12)return {};
+                const double y=floor->height(fx-ix,fz-iz);
+                if(std::abs(y-height)>.18)return {};
+                if(ix!=gx||iz!=gz){
+                    const Cell solid{ix,int(std::ceil(y))-1,iz},head{ix,int(std::floor(y))+1,iz};
+                    if(world.altered(solid)||world.altered(head)||world.sample(0,head).solid()||
+                       world.naturalTree(solid)||world.naturalTree(head)||world.waterAt({fx,y+.04,fz}))return {};
+                }
+                return y;
+            };
+            const double pick=random(key,304);
+            const Litter type=roots?(pick<.33?Litter::Twigs:pick<.63?Litter::Pinecone:Litter::Moss):
+                pick<.15?Litter::Twigs:pick<.27?Litter::Pinecone:pick<.52?Litter::Moss:Litter::Gravel;
+            if(!litterProp(mesh,at,key,type,footprint))continue;
+        }else pebble(mesh,at,key,roots);
         if(edge> -1.25&&std::any_of(mesh.points.begin()+first,mesh.points.end(),[&](const Vertex& v){
             return natural::trailSurface(tx*32.+v.x,tz*32.+v.z,seed);
         })){mesh.points.resize(first);continue;}

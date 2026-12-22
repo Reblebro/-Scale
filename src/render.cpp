@@ -472,6 +472,20 @@ vec3 microstructure(vec3 pigment,out float microHeight,out float microInfluence)
     if(layer==1 || layer==9)shade+=vec3(.06,.12,-.035)*(grain-.5);
     return max(vec3(0.0),pigment*(vec3(1.0)+amount*shade));
 }
+// Meter-space mineral chips and vegetation. Two independently displaced
+// granular bands instead of screen-space noise; their mip and shape masks
+// fade out as they pass Nyquist. The existing microstructure owns zoom.
+vec4 groundGrit(vec3 p,vec3 grainAxis){
+    vec3 q=p*grainAxis;
+    vec3 dx=dFdx(surface)*grainAxis,dy=dFdy(surface)*grainAxis;
+    float footprint=max(length(dx),length(dy));
+    float visible=1.-smoothstep(.011,.043,footprint);
+    vec3 coarseQ=q*.43;
+    float coarse=textureGrad(geology,coarseQ+vec3(.24,.72,.39),dx*.43,dy*.43).r;
+    float fine=textureGrad(geology,q+vec3(.63,.19,.48),dx,dy).r;
+    float spark=textureGrad(geology,q*2.12+vec3(.15,.47,.86),dx*2.12,dy*2.12).r;
+    return vec4(coarse,fine,spark,visible);
+}
 // Screen-space derivatives create relief without extra collision geometry.
 // Derivative fade keeps the grain stable as the player walks away.
 vec3 materialNormal(vec3 p,vec3 normal,float height,float strength){
@@ -763,7 +777,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         pixel=vec4(mix(rgb,sky,smoothstep(fog*.46,fog,distanceToEye)),1.);return;
     }
     vec3 albedo;
-    float materialMicro=.5;
+    float materialMicro=.5,groundRoughnessBias=0.;
     if(terrainSurface && ((layer>=1 && layer<=13 && layer!=11) || layer==15 || layer==42)){
         float relief,microHeight,microInfluence;
         albedo=microstructure(groundColor(terrainPosition,normalize(faceNormal),relief),
@@ -795,25 +809,49 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             albedo*=1.+(grit-.5)*.34*fade;
             relief=mix(relief,grit,.22*fade);
         }
-        if(surfaceQuality==3 && (layer==1 || layer==2 || layer==3 || layer==42)){
-            // Short turf fibres and sparse weathered stones, anchored to the
-            // material (not the camera). Derivative fading keeps silhouettes
-            // and distant edges clean; the microscopic octave still owns zoom.
-            vec2 uv=terrainPosition.xz*vec2(16.,20.);
-            float pixelWidth=max(length(dFdx(uv)),length(dFdy(uv)));
-            float blend=(1.-smoothstep(.22,.95,pixelWidth))*(1.-smoothstep(4.,16.,detailInvBody));
-            vec3 q=vec3(uv.x,terrainPosition.y*.7,uv.y)/64.;
-            vec3 qx=dFdx(q),qy=dFdy(q);
-            if(blend>0.){
-                float ridge=textureGrad(geology,q+vec3(.76,.18,.42),qx,qy).r;
-                float grit=textureGrad(geology,q*1.7+vec3(.21,.62,.73),qx*1.7,qy*1.7).r;
-                float turf=layer==1?smoothstep(.44,.82,faceNormal.y):0.;
-                float thread=cos(uv.x*2.4+uv.y*.64+ridge*4.8);
-                float blade=smoothstep(.12,.82,thread)*smoothstep(.42,.68,ridge)*turf;
-                float gravel=smoothstep(.64,.82,grit)*smoothstep(.39,.62,ridge)*(1.-turf);
-                albedo=mix(albedo,albedo*vec3(.81,1.12,.74),blade*.63*blend);
-                albedo=mix(albedo,albedo*vec3(1.37,1.26,1.1)+vec3(.013),gravel*.69*blend);
-                relief=mix(relief,clamp(relief+.20*blade+.30*gravel,0.,1.),blend);
+)GLSL") +
+    std::string(R"GLSL(
+        if(surfaceQuality==3 && (layer==1 || layer==2 || layer==42 ||
+           layer==3 || layer==4 || layer==5 || layer==6 || layer==7 || layer==13 || layer==15)){
+            float distanceFade=1.-smoothstep(7.,22.,distanceToEye);
+            float scaleFade=1.-smoothstep(4.,16.,detailInvBody);
+            float mask=distanceFade*scaleFade;
+            if(mask>0.){
+                vec3 p=terrainPosition;
+                bool mineral=layer==3||layer==4||layer==5||layer==6||layer==7||layer==13||layer==15;
+                float wear=layer==42?smoothstep(-.43,.35,tex.x):0.;
+                float turf=(layer==1||layer==42)?(1.-wear)*smoothstep(.40,.81,geometricNormal.y):0.;
+                vec4 g=groundGrit(p,mineral?vec3(3.25,2.2,3.65):vec3(2.0,2.5,2.26));
+                float reliefFade=mask*g.w;
+                float grit=smoothstep(.58,.80,g.y)*smoothstep(.34,.68,g.x);
+                float micro=(g.z-.5)*(1.-smoothstep(.04,.27,fwidth(g.z)));
+                float dust=(g.x-.5)*.17+(g.y-.5)*.20;
+                albedo*=1.+mask*dust;
+                if(mineral){
+                    float crystal=smoothstep(.66,.87,g.z)*smoothstep(.48,.67,g.x);
+                    albedo*=1.+reliefFade*(micro*.24+grit*.26-.11);
+                    albedo+=vec3(.19,.19,.17)*crystal*reliefFade*.68;
+                    relief+=reliefFade*(.43*(grit-.42)+.29*micro);
+                    groundRoughnessBias+=reliefFade*(.08-.21*crystal);
+                }else{
+                    // Flatten worn dirt without leveling the actual roof.
+                    // Foot traffic compacts the shoulders of wheel tracks.
+                    float flecks=grit*smoothstep(.34,.63,g.z);
+                    float rut=layer==42?(.38+.55*g.x)*(1.-smoothstep(.12,.44,abs(tex.x-.79+(g.x-.5)*.32))):0.;
+                    float wet=layer==42?smoothstep(.47,.69,g.x)*
+                        (1.-smoothstep(.18,.67,abs(tex.x+.04))):0.;
+                    float earth=(1.-turf)*reliefFade;
+                    vec3 chipTint=mix(vec3(.41,.34,.27),vec3(.64,.58,.47),g.x);
+                    albedo=mix(albedo,chipTint,flecks*earth*.47);
+                    albedo*=1.-mask*(.14*rut+.24*wet)*(1.-turf*.38);
+                    float clover=smoothstep(.57,.77,g.x)*smoothstep(.40,.66,g.y);
+                    float velvet=smoothstep(.29,.70,g.z);
+                    albedo=mix(albedo,albedo*vec3(.79,1.16,.69)+vec3(.009,.016,.003),
+                        turf*reliefFade*clover*.70);
+                    relief+=earth*(.52*(flecks-.10)+.19*micro-.14*rut-.10*wet)
+                        +turf*reliefFade*(.30*clover+.21*velvet-.22);
+                    groundRoughnessBias+=mask*(.08*flecks-.22*wet-.06*rut+.08*turf*clover);
+                }
             }
         }
         if(surfaceQuality>0){
@@ -1045,7 +1083,8 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     }
     bool castMetal=layer==19 || layer==29 || layer==35; // Iron, Steel, BrassTexture
     bool vegetation=layer==1 || layer==9;
-    bool groundGloss=terrainSurface&&(vegetation || layer==2 || layer==42);
+    bool groundGloss=terrainSurface&&(vegetation || layer==2 || layer==42 ||
+        (surfaceQuality==3&&layer==3&&groundRoughnessBias!=0.));
     bool materialGloss=surfaceQuality==3&&!submerged&&distanceToEye<26.&&(castMetal||groundGloss);
     vec3 glossNormal=materialGloss?normalize(faceNormal):vec3(0.);
     vec3 glossLampRay=vec3(0.),glossLampColor=vec3(0.);
@@ -1139,6 +1178,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         float micro=castMetal?clamp(dot(albedo,vec3(.30,.59,.11)),0.,1.):clamp(materialMicro,0.,1.);
         float rough=castMetal?mix(.69,.46,micro):
             vegetation?mix(.73,.55,micro):mix(.87,.68,micro);
+        if(groundRoughnessBias!=0.)rough=clamp(rough+groundRoughnessBias,.38,.96);
         rough*=1.-.23*damp;
         float p=clamp(2./(rough*rough)-2.,2.5,36.);
         float grazing=1.-max(0.,dot(glossNormal,V));

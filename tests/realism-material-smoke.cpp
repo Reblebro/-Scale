@@ -89,6 +89,40 @@ int main(int argc,char** argv){
         std::cout<<"Ordinary sand "<<ordinary<<" versus dry blade "<<straw<<std::endl;
         require(straw<ordinary*.85 && straw>ordinary*.15,"dry blade pigment not subdued or lost");
 
+        Geometry geology;
+        geology.quad({-3,0,-3},{-3,0,3},{-1,0,3},{-1,0,-3},Grass,{1,1,1});
+        const auto first=geology.points.size();
+        geology.quad({-1,0,-3},{-1,0,3},{1,0,3},{1,0,-3},TrailSurfaceTexture,{1,1,1});
+        for(auto i=first;i<geology.points.size();++i)geology.points[i].u=.60f+geology.points[i].x*.7f;
+        geology.quad({1,0,-3},{1,0,3},{3,.8,3},{3,.8,-3},Stone,{1,1,1});
+        Mesh ground;ground.uploadTerrain(geology);
+        const auto gritShot=[&](int quality,const char* name){
+            r.graphics().preset(1);r.graphics().detail=quality;
+            View v;v.camera={0,2.75,2.};v.forward=unit(Vec{0,.0,-.7}-v.camera);
+            v.right=unit(cross(v.forward,{0,1,0}));v.up=cross(v.right,v.forward);
+            v.ambient=.84;v.sun=unit(Vec{-.4,.79,.51});v.dayCycle=true;v.daylight=1.;
+            r.start(v,640,480);r.faceCulling(false);r.draw(ground);
+            r.finishHud();r.settle();const auto file=out/name;r.screenshot(file);
+            require(error()==0,"GL error in near ground microgrit proof");
+            std::ifstream image(file,std::ios::binary);std::string magic;int w=0,h=0,max=0;
+            image>>magic>>w>>h>>max;image.get();
+            const std::vector<unsigned char> rgb((std::istreambuf_iterator<char>(image)),{});
+            require(magic=="P6"&&w==640&&h==480&&max==255&&rgb.size()==640u*480u*3u,"bad ground material proof");
+            return rgb;
+        };
+        const auto low=gritShot(1,"terrain-grit-low.ppm"),high=gritShot(3,"terrain-grit-high.ppm");
+        require(low==gritShot(1,"terrain-grit-low-repeat.ppm"),"isolated Low ground view is not deterministic");
+        std::array<unsigned,3> different{};
+        for(int y=210;y<330;++y)for(int x=130;x<510;++x){
+            const auto i=3*std::size_t(y*640+x);
+            const int change=std::abs(int(low[i])-high[i])+std::abs(int(low[i+1])-high[i+1])+
+                             std::abs(int(low[i+2])-high[i+2]);
+            different[x<240?0:x<400?1:2]+=(change>10);
+        }
+        require(different[0]>500&&different[1]>500&&different[2]>500,
+                "turf, tread, and mineral relief must be materially visible at native resolution");
+        std::cout<<"PASS ground microgrit: "<<different[0]<<","<<different[1]<<","<<different[2]
+                 <<" visibly changed samples (turf, worn path, rock)\n";
     }
     SDL_GL_DeleteContext(ctx);SDL_DestroyWindow(win);SDL_Quit();
     std::cout<<"PASS true view-dependent cast-iron sheen driven by the actual lamp, not a constant color lift\n";

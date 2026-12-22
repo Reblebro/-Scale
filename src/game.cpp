@@ -6912,6 +6912,15 @@ void Game::previewGraphics(const std::filesystem::path& path){
             previousVertices=vertices;
             renderer.settle();
             capture(path.string()+"-floor-"+name+".ppm");
+            // Same terrain and exposure, but look down far enough to show
+            // mineral relief and path wear rather than specks at the horizon.
+            const double priorPitch=pitch;
+            pitch=-.61;
+            renderer.graphics().detail=distance==1?1:3;
+            for(int i=0;i<3;++i)draw(1280,720);
+            renderer.settle();
+            capture(path.string()+"-ground-close-"+name+".ppm");
+            pitch=priorPitch;
             std::cout<<"FOREST FLOOR "<<name<<": "<<vertices<<" buffered ground vertices within 33 m of tile bounds\n";
         }
         renderer.graphics()=previous;

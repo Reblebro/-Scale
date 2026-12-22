@@ -101,6 +101,26 @@ int main(){
         assert(upper<lower*.49);
         assert(bent.points[i].r<bent.points[i+9].r);
     }
+    // Four actual volumetric shapes use a supported local footprint. A
+    // blocked sample rejects the entire prop rather than leaving scraps.
+    for(auto type:{Litter::Gravel,Litter::Twigs,Litter::Pinecone,Litter::Moss}){
+        Geometry litter,again,denied;
+        const auto slope=[](Vec p)->std::optional<double>{return 29.+.08*p.x+.11*p.z;};
+        const Vec origin{.50,29.,.50};
+        assert(litterProp(litter,origin,12345,type,slope)&&litterProp(again,origin,12345,type,slope));
+        assert(litter.points.size()>=45&&litter.points.size()<=90&&litter.points.size()==again.points.size());
+        assert(std::memcmp(litter.points.data(),again.points.data(),litter.points.size()*sizeof(Vertex))==0);
+        bool above=false,resting=false;
+        for(const auto& v:litter.points){
+            const double h=*slope({v.x,0,v.z});
+            const auto lift=v.y-h;
+            assert(lift>=-.03&&lift<=.15);
+            above|=lift>.02;resting|=lift<.012;
+        }
+        assert(above&&resting);
+        assert(!litterProp(denied,origin,12345,type,[](Vec)->std::optional<double>{return {};}));
+        assert(denied.points.empty());
+    }
     // High's exact set is present unmodified in Ultra; only extra sites appear.
     std::size_t match=0;
     for(const auto& v:ultra.points)if(match<high.points.size() &&
