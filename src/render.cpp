@@ -296,6 +296,7 @@ uniform vec3 waterEyePhase;
 uniform vec4 rippleEyePhase;
 uniform float rippleFrequency,rippleBlend,rippleAmount;
 uniform bool submerged;
+uniform vec3 waterExtinction;
 uniform vec2 causticEyePhase;
 uniform vec2 coastOptics; // enabled, sea plane relative to the eye
 uniform vec3 beamDirection;
@@ -462,6 +463,12 @@ vec2 capillarySlope(float frequency,vec2 phase,vec2 dx,vec2 dy){
     // Constant directions (k0 and k1 share a positive scalar frequency).
     return vec2(.855004,.518622)*slopes.x*.105+vec2(-.476283,.879291)*slopes.y*.075;
 }
+vec3 underwaterColumn(vec3 radiance,float path){
+    vec3 transmission=exp2(-path*waterExtinction);
+    // Blend to identical clear-color radiance before the finite render
+    // horizon; distant geometry cannot leave a hard edge against the medium.
+    return mix(mix(sky,radiance,transmission),sky,smoothstep(fog*.80,fog,path));
+}
 vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     vec3 N=geometry;
     if(abs(geometry.y)>.65){
@@ -577,8 +584,8 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     if(layer==14){ // Material::Water, shared by near, far and clipped terrain
         float travel=length(surface);
         vec3 color=waterColor(geometricNormal,-surface/max(travel,.0001),surfaceDx.xz,surfaceDy.xz);
-        float fogAmount=submerged?1.-exp2(-travel*.071):smoothstep(fog*.44,fog,distanceToEye);
-        pixel=vec4(mix(color,sky,fogAmount),1.);
+        float fogAmount=smoothstep(fog*.44,fog,distanceToEye);
+        pixel=vec4(submerged?underwaterColumn(color,travel):mix(color,sky,fogAmount),1.);
         return;
     }
     // Dedicated first-person artwork materials. Only the rifle uses these
@@ -982,9 +989,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     }
     vec3 color=mix(graded,airSky,haze);
     if(submerged){
-        // Red is absorbed faster than green or blue as the sightline lengthens.
-        vec3 transmission=exp2(-length(surface)*vec3(.185,.085,.052));
-        color=mix(sky,color,transmission);
+        color=underwaterColumn(graded,length(surface));
     }else if(canopyActive){
         float travel=length(surface);
         vec3 air=canopyAir(surface/max(travel,.001),travel);
@@ -2364,6 +2369,7 @@ void Renderer::configureField(unsigned shader){
     glUniform1i(uni(shader,"lightCount"),count);
     glUniform1f(uni(shader,"effectTime"),float(std::fmod(view.effectTime,1200.)));
     glUniform1i(uni(shader,"submerged"),view.submerged?1:0);
+    if(view.submerged)uvec(shader,"waterExtinction",view.waterExtinction);
     constexpr double tau=6.28318530717958647692;
     const double waveTime=std::fmod(view.effectTime,1200.)*(tau/1200.);
     const auto wavePhase=[&](double x,double z,int cycles){

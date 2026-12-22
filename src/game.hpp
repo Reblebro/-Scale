@@ -367,6 +367,7 @@ class Game {
     campaign_sensory::Cues waterCues;
     Mesh waterBubbleMesh;
     Geometry waterBubbleGeometry;
+    double marineSnowClock{}; // transient campaign presentation, never saved
     void drawWaterCues(const View& view);
     campaign_sub::State scoutSub;
     bool scoutReturnTracked{};

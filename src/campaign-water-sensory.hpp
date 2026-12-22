@@ -75,6 +75,10 @@ struct Audio {
     static constexpr int Rate=24000;
     double wet{},target{},tonePhase{},rush{},wash{},muffled{},alpha=.02;
     double strokeRemaining{},strokeStrength{},strokePhase{},strokeHz=110;
+    double hullGain{},hullTarget{},hullPhase{};
+    void hull(double speed){
+        hullTarget=std::isfinite(speed)?std::clamp(speed,0.,1.):0.;
+    }
     void set(bool submerged,double scale){
         target=submerged?1.:0.;
         alpha=1.-std::exp(-2.*Pi*std::lerp(170.,490.,micro(scale))/Rate);
@@ -86,7 +90,7 @@ struct Audio {
         strokeHz=std::lerp(96.,225.,micro(scale));
     }
     double sample(double ambient,double white){
-        if(target==0.&&wet<1e-5){wet=0.;strokeRemaining=0.;return ambient;}
+        if(target==0.&&wet<1e-5){wet=0.;strokeRemaining=0.;hullGain=0.;return ambient;}
         wet+=(target-wet)*.0011;
         muffled+=(ambient-muffled)*alpha;
         rush+=(white-rush)*alpha*.38;
@@ -101,7 +105,14 @@ struct Audio {
             const double attack=std::min(1.,strokePhase*.15);
             transient=strokeStrength*attack*tail*(.044*rush+.020*std::sin(strokePhase));
         }
-        const double underwater=muffled*.37+.16*rush+.23*wash*(.8+.2*std::sin(tonePhase))+transient;
+        double hullBody=0.;
+        if(hullTarget>0.||hullGain>1e-5){
+            hullGain+=(hullTarget-hullGain)*.00048;
+            hullPhase+=2.*Pi*(51.+34.*hullGain)/Rate;
+            if(hullPhase>2.*Pi)hullPhase-=2.*Pi;
+            hullBody=hullGain*(.031*std::sin(hullPhase)+.009*std::sin(2.*hullPhase)+.044*wash);
+        }
+        const double underwater=muffled*.37+.16*rush+.23*wash*(.8+.2*std::sin(tonePhase))+transient+hullBody;
         return std::lerp(ambient,underwater,wet);
     }
 };

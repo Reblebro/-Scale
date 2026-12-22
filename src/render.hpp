@@ -57,6 +57,7 @@ struct View {
     int gateLightCount{};
     bool submerged=false; // camera is inside actual campaign water; rendering only
     bool coastalOptics=false; // seeded campaign sea plane, not lab/legacy maps
+    Vec waterExtinction{.185,.085,.052}; // Beer-Lambert exponent base 2 per metre
 
     bool sees(Box bounds,double aspect,double distance) const;
 };

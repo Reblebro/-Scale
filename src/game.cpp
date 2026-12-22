@@ -11,6 +11,7 @@
 #include "arboreal-mesh.hpp"
 #include "edited-mesh.hpp"
 #include "atmosphere.hpp"
+#include "ocean-optics.hpp"
 #include "shore-waterline.hpp"
 #include "trail-world.hpp"
 #include "ground-detail.hpp"
@@ -1789,7 +1790,11 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
             [&](Vec p){return world.waterAt(p);},
             [&](Vec p){return world.seed?campaign_water::current(p,*world.seed):Vec{};});
     }else waterCues.clear();
-    campaignWaterAudio(submerged,body(),stroke);
+    if(submerged&&std::isfinite(dt)&&dt>0.)
+        marineSnowClock=std::fmod(marineSnowClock+std::min(dt,.05),32.);
+    const double hullDrive=submerged&&scoutSub.piloting?
+        std::clamp(length(scoutSub.velocity)/5.,0.,1.):0.;
+    campaignWaterAudio(submerged,body(),stroke,hullDrive);
     updateHorrorAudio(dt);
     updateLesson();
     if(!paused&&!saveFile.empty()&&(fileTimer+=dt)>7){
@@ -2696,7 +2701,9 @@ struct MeasureFrame {
 };
 }
 void Game::drawWaterCues(const View& view){
-    if(!waterCues.active()||renderer.graphics().detail==0)return;
+    const int quality=renderer.graphics().detail;
+    const bool drawSnow=quality>=2&&view.coastalOptics;
+    if(quality==0||(!drawSnow&&!waterCues.active()))return;
     auto& geometry=waterBubbleGeometry;
     geometry.points.clear();
     // Camera-relative vertices preserve precision at a microscopic scale.
@@ -2705,7 +2712,30 @@ void Game::drawWaterCues(const View& view){
         {1.,0.},{.70710678118,.70710678118},{0.,1.},{-.70710678118,.70710678118},
         {-1.,0.},{-.70710678118,-.70710678118},{0.,-1.},{.70710678118,-.70710678118}
     }};
-    for(const auto& bubble:waterCues.bubbles){
+    if(drawSnow){
+        const double size=ocean_optics::particleBody(view.detailBody);
+        const auto cell=floorCell(view.camera/ocean_optics::snowSpacing(size));
+        const Vec current=world.seed?campaign_water::current(view.camera,*world.seed):Vec{};
+        unsigned shown=0;
+        for(int z=-2;z<=2&&shown<18;++z)for(int x=-2;x<=2&&shown<18;++x)
+            for(int y=-1;y<=1&&shown<18;++y){
+                const auto fleck=ocean_optics::snow(cell+Cell{x,y,z},size,marineSnowClock,current);
+                const Vec local=fleck.position-view.camera;
+                const double ahead=dot(local,view.forward),range=length(local);
+                if(ahead<std::max(view.near*1.5,.14*size)||range>2.1*size||
+                   std::abs(dot(local,view.right))>ahead*1.8||
+                   std::abs(dot(local,view.up))>ahead*.9||!world.waterAt(fleck.position))continue;
+                const double beam=view.torchRange>0.?ocean_optics::smooth(.82,.99,ahead/range):0.;
+                const double fade=ocean_optics::smooth(.14,.43,range/size)*
+                    (1.-ocean_optics::smooth(1.30,2.10,range/size));
+                const float glow=float((.14+.64*beam)*fade);
+                if(glow<.015f)continue;
+                const Vec a=view.right*fleck.radius,b=view.up*(fleck.radius*.69);
+                geometry.triangle(local-a-b,local+a-b,local+b,Quartz,{glow*.54f,glow*.83f,glow});
+                ++shown;
+            }
+    }
+    if(!scoutSub.piloting)for(const auto& bubble:waterCues.bubbles){
         if(!bubble.live())continue;
         const Vec local=bubble.position-view.camera;
         if(dot(local,view.forward)<view.near+bubble.radius||length(local)>bubble.body*7.)continue;
@@ -2820,8 +2850,30 @@ void Game::drawField(){
     view.coastalOptics=modernWorld && world.seed && world.sculptedTerrain;
     if(view.submerged){
         view.skyMode=0;
-        const float light=.30f+.70f*(view.dayCycle?view.daylight:night?0.f:1.f);
-        view.sky={.015f*light,.117f*light,.157f*light};
+        const double light=view.dayCycle?view.daylight:night?0.:1.;
+        // Only use ocean depth when the water column has a verified sea
+        // surface in this loaded column. Enclosed pockets get neutral optics.
+        const bool seaColumn=view.coastalOptics&&eye.y<shore_waterline::SeaY&&
+            world.waterAt({eye.x,shore_waterline::SeaY-.06,eye.z});
+        const double depth=seaColumn?ocean_optics::seaDepth(shore_waterline::SeaY,eye.y):1.1;
+        const auto medium=ocean_optics::medium(depth,light);
+        view.sky={float(medium.scatter.x),float(medium.scatter.y),float(medium.scatter.z)};
+        view.waterExtinction=medium.extinction;
+        if(view.torchRange>0.f)view.torchRange*=float(1.-.36*medium.deep);
+        if(view.coastalOptics&&precision<=2&&renderer.graphics().detail>=1){
+            // Small local colored spill for actual admitted garden geometry;
+            // reuse existing slots, never relocate a lamp or force streaming.
+            constexpr std::array<Color,3> palette{{{.24f,.86f,.79f},{1.f,.57f,.19f},{.53f,.52f,1.f}}};
+            for(int id=0;id<lantern_gardens::Count&&id<int(palette.size());++id){
+                if(!gardenSites[id]||length(eye-*gardenSites[id])>7.)continue;
+                if(const auto at=submergedGarden(id)){
+                    auto slot=std::find_if(lamps.begin(),lamps.end(),[](const Light& lamp){return lamp.strength<=0.f;});
+                    if(slot==lamps.end())break;
+                    const float power=float(.62+.13*std::sin(std::fmod(playTime,8.)*Pi/4.+id*2.1));
+                    *slot={*at+Vec{0,.53,0},power,false,palette[id]};
+                }
+            }
+        }
     }
     for(const auto& gate:gates)if(gate && length(*gate-eye)<45)view.gateLights[view.gateLightCount++]=*gate+Vec{0,1,0};
     renderer.start(view,fieldWidth,fieldHeight,lamps);
@@ -3004,7 +3056,7 @@ void Game::drawField(){
     }
     renderer.draw(grid);
     if(surveyReady){drawSignalStations(eye);drawTideDesk(eye);drawEchoWreck(eye);drawCoastalFish(eye);drawLanternGardens(eye);drawTidePoolMarks(eye);drawSmallRoad(eye);drawRefuge(eye);drawKeeperTrail(eye);}
-    if(view.submerged&&!scoutSub.piloting)drawWaterCues(view);
+    if(view.submerged)drawWaterCues(view);
     if(warning)drawWarningPost(*warning);
     if(scoutSub.position && !scoutSub.awaitingWaterCheck && length(eye-*scoutSub.position)<100.){
         if(!scoutHull.vertices)buildScoutMeshes();
@@ -4614,6 +4666,23 @@ void Game::drawHud(){
         const auto up=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(0)):bindings->name(platform::Space);
         const auto down=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(8)):bindings->name(platform::Q);
         renderer.text(px,py+26*s,up+" rise  |  "+down+" dive  |  "+hatch+" exit at low speed",mint,0.78f*s);
+        if(scoutSub.position && modernWorld && world.seed && world.sculptedTerrain){
+            const double depth=ocean_optics::seaDepth(shore_waterline::SeaY,scoutSub.position->y);
+            const auto depthText=number(depth,1)+" M";
+            const auto course=bearing(scoutSub.yaw);
+            const auto velocity=number(length(scoutSub.velocity),1)+" M/S";
+            const float left=width-288*s,top=61*s;
+            renderer.rect(left,top,262*s,46*s,{.015f,.055f,.071f,.86f});
+            renderer.line(left,top,262*s,s,{.31f,.81f,.73f,.76f});
+            const std::array<std::string,3> readings{depthText,course,velocity};
+            constexpr std::array<const char*,3> titles{"BELOW SEA","HELM","SPEED"};
+            for(std::size_t i=0;i<readings.size();++i){
+                const float x=left+(10+87*i)*s;
+                if(i>0)renderer.line(x-8*s,top+8*s,s,30*s,{.19f,.34f,.40f,.75f});
+                renderer.text(x,top+6*s,titles[i],soft,.62f*s);
+                renderer.text(x,top+23*s,readings[i],mint,.86f*s);
+            }
+        }
     }else if(swimming.active && !flying && wantsCapture()){
         const auto up=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(0)):keyName(platform::Space);
         const auto down=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(8)):keyName(platform::Q);

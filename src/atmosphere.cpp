@@ -1145,8 +1145,9 @@ void forestAudio(bool enabled,double gain,bool night){
     }
     forestMixer.fill();
 }
-void campaignWaterAudio(bool submerged,double scale,double stroke){
+void campaignWaterAudio(bool submerged,double scale,double stroke,double hullDrive){
     forestMixer.water.set(submerged,scale);
+    forestMixer.water.hull(submerged?hullDrive:0.);
     if(submerged&&stroke>0.)forestMixer.water.stroke(stroke,scale);
 }
 void resetWorldAudio(){
