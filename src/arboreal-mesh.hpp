@@ -166,7 +166,7 @@ template<class SampleTree,class RootRoof=NoRootRoof>
 void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool detail,
           Geometry* rich=nullptr,bool denseCrown=false,const RootRoof& rootRoof={}){
     const bool dense=rich&&denseCrown;
-    const int dualHalo=rich?2:1;
+    const int dualHalo=dense?3:rich?2:1;
     const Cell halo{dualHalo,dualHalo,dualHalo};
     const Cell lo=bounds.lo-halo;
     const Cell dim=bounds.hi-bounds.lo+halo+halo;
@@ -212,7 +212,7 @@ void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool 
             v.p=sum/double(crossings);v.n=unit(normal);
             if(rich&&onlyTimber&&length(v.n)>1e-8){
                 const Vec world=v.p+bounds.lo.v();
-                if(const auto roof=rootRoof(world))v.rootWeight=rootSurfaceWeight(world,*roof);
+                if(const auto roof=rootRoof(world))v.rootWeight=dense?ultraRootSurfaceWeight(world,*roof):rootSurfaceWeight(world,*roof);
             }
         }
         v.ready=true;return v;
@@ -221,18 +221,21 @@ void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool 
     // to a crossing on the shared cube face: merely nearby timber is not
     // guaranteed to be the same continuous piece of bark.
     std::unordered_map<std::size_t,Dual> refined;
-    const auto vertex=[&](Cell c)->Dual{
+    const auto connected=[&](Cell c,int side){
+        const int axis=side/2,u=(axis+1)%3,w=(axis+2)%3;
+        Cell face=c;if(side%2)face[axis]++;
+        Cell a=face,b=face,d=face;a[u]++;b[w]++;d[u]++;d[w]++;
+        const bool state=id(face)!=Air;
+        return (id(a)!=Air)!=state||(id(b)!=Air)!=state||(id(d)!=Air)!=state;
+    };
+    const auto firstVertex=[&](Cell c)->Dual{
         Dual v=rawVertex(c);
         if(v.rootWeight<=0.)return v;
         const auto key=index(c);
         if(const auto i=refined.find(key);i!=refined.end())return i->second;
         Vec mean{},normal{};double total=0.;
         for(int side=0;side<6;++side){
-            const int axis=side/2,u=(axis+1)%3,w=(axis+2)%3;
-            Cell face=c;if(side%2)face[axis]++;
-            Cell a=face,b=face,d=face;a[u]++;b[w]++;d[u]++;d[w]++;
-            const bool state=id(face)!=Air;
-            if((id(a)!=Air)==state&&(id(b)!=Air)==state&&(id(d)!=Air)==state)continue;
+            if(!connected(c,side))continue;
             const Dual edge=rawVertex(c+Sides[side]);
             const double weight=std::min(v.rootWeight,edge.rootWeight)*
                 std::clamp((dot(v.n,edge.n)+.25)/1.25,0.,1.);
@@ -250,6 +253,38 @@ void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool 
             if(length(blended)>1e-8)v.n=blended;
         }
         refined.emplace(key,v);return v;
+    };
+    std::unordered_map<std::size_t,Dual> relaxed;
+    const auto vertex=[&](Cell c)->Dual{
+        const Dual first=firstVertex(c);
+        if(!dense||first.rootWeight<=0.)return first;
+        const auto key=index(c);
+        if(const auto i=relaxed.find(key);i!=relaxed.end())return i->second;
+        const Dual rawV=rawVertex(c);
+        Dual v=first;
+        Vec mean{},normal{};
+        double total=0.;
+        // The second ring takes the same topology-safe crossing path as
+        // the first. All reads are from a previous pass, never traversal order.
+        for(int side=0;side<6;++side){
+            if(!connected(c,side))continue;
+            const Dual edge=firstVertex(c+Sides[side]);
+            const double weight=std::min(first.rootWeight,edge.rootWeight)*
+                std::clamp((dot(first.n,edge.n)+.38)/1.38,0.,1.);
+            mean+=edge.p*weight;normal+=edge.n*weight;total+=weight;
+        }
+        if(total>1e-8){
+            const Vec delta=mean/total-v.p;
+            const Vec offset=(v.p-rawV.p)+(v.n*dot(delta,v.n)*.64+delta*.36)*(.68*v.rootWeight);
+            const double cap=.28*v.rootWeight,d=length(offset);
+            v.p=rawV.p+offset*(d>cap?cap/d:1.);
+            const Vec smoothed=unit(v.n+normal*(1.28*v.rootWeight/total));
+            if(length(smoothed)>1e-8)v.n=smoothed;
+        }
+        // Binary sub-voxel coordinate makes later float narrowing agree
+        // across split tile origins without touching unrefined trunk.
+        v.p=crownSnap(v.p);
+        relaxed.emplace(key,v);return v;
     };
     const auto triangle=[&](Dual a,Dual b,Dual c,int material,Vec face){
         const Vec geometric=unit(cross(b.p-a.p,c.p-a.p));
@@ -271,8 +306,10 @@ void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool 
            !(a.rootWeight+b.rootWeight+c.rootWeight>std::max({a.rootWeight,b.rootWeight,c.rootWeight}))){
             triangle(a,b,c,material,face);return;
         }
-        const auto midpoint=[](Dual u,Dual v){
-            return Dual{rootEdgePoint(u.p,v.p,u.n,v.n,u.rootWeight,v.rootWeight),unit(u.n+v.n)};
+        const auto midpoint=[&](Dual u,Dual v){
+            Vec p=rootEdgePoint(u.p,v.p,u.n,v.n,u.rootWeight,v.rootWeight);
+            if(dense&&u.rootWeight>0.&&v.rootWeight>0.)p=crownSnap(p);
+            return Dual{p,unit(u.n+v.n)};
         };
         const Dual ab=midpoint(a,b),bc=midpoint(b,c),ca=midpoint(c,a);
         triangle(a,ab,ca,material,face);triangle(ab,b,bc,material,face);

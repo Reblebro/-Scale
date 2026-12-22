@@ -19,6 +19,18 @@ inline Vec rootEdgePoint(Vec a,Vec b,Vec na,Vec nb,double wa,double wb){
     return mid+correction*(d>bound?bound/d:1.);
 }
 
+// A long, smooth shoulder removes the hard handover from a relaxed
+// buttress to coarse trunk bands. Use a C2 envelope on both ends.
+inline double ultraRootSurfaceWeight(Vec p,double roof){
+    if(!std::isfinite(roof))return 0.;
+    const auto ease=[](double t){
+        t=std::clamp(t,0.,1.);
+        return t*t*t*(10.+t*(-15.+6.*t));
+    };
+    const double h=p.y-roof;
+    return ease(h+2.75)*(1.-ease((h-.9)/5.4));
+}
+
 inline double rootSurfaceWeight(Vec p,double roof){
     if(!std::isfinite(roof))return 0.;
     const double t=std::clamp((p.y-roof-2.)/3.,0.,1.);

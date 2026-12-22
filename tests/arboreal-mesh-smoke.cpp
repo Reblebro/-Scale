@@ -163,6 +163,27 @@ int main(){
         arbor::mesh(l,ls,{{0,0,0},{8,11,16}},buttress,true,&ld,false,roof);
         arbor::mesh(r,rs,{{8,0,0},{16,11,16}},buttress,true,&rd,false,roof);
         assert(seam(l,r,rounded));
+        // Ultra adds a second visual relaxation pass without adding more
+        // cuts per input triangle. Split owners must recreate exact faces
+        // and edit cuts still must not sprout detached rounded tissue.
+        Geometry ultra,ultraLeaves,ultraTips,ul,ur,uls,urs,ult,urt;
+        arbor::mesh(ultra,ultraLeaves,bounds,buttress,true,&ultraTips,true,roof);
+        arbor::mesh(ul,uls,{{0,0,0},{8,11,16}},buttress,true,&ult,true,roof);
+        arbor::mesh(ur,urs,{{8,0,0},{16,11,16}},buttress,true,&urt,true,roof);
+        assert(!same(ultra,rounded)&&seam(ul,ur,ultra));
+        assert(ultra.points.size()<=4*plain.points.size());
+        assert(ultraLeaves.points.empty()&&ultraTips.points.empty());
+        Geometry uMined,uMinedLeaves,uMinedTips;
+        arbor::mesh(uMined,uMinedLeaves,bounds,[&](Cell p){return p.x<8?buttress(p):int(Air);},
+                    true,&uMinedTips,true,roof);
+        for(const auto& v:uMined.points)assert(v.x<=8.16f);
+        for(double h:{-2.75,-1.75,.9,6.30}){
+            const double a=arbor::ultraRootSurfaceWeight({0,h-.001,0},0.);
+            const double b=arbor::ultraRootSurfaceWeight({0,h+.001,0},0.);
+            assert(std::abs(b-a)<1.e-6);
+        }
+        std::cout<<"PASS second-pass Ultra collar: "<<ultra.points.size()/3
+                 <<" owned triangles; exact seams, continuous fade, authoritative edit cut\n";
         Geometry mined,ms,md;
         arbor::mesh(mined,ms,bounds,[&](Cell p){return p.x<8?buttress(p):int(Air);},true,&md,false,roof);
         for(const auto& v:mined.points)assert(v.x<=8.16f);
