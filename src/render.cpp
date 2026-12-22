@@ -1,9 +1,12 @@
+#include "dx-geology-volume.hpp"
+#include "world-material-textures.hpp"
 #include <cstring>
 #if defined(__SSE2__) || defined(_M_X64)
 #include <emmintrin.h>
 #endif
 #include "render.hpp"
 #include "render-command-packet.hpp"
+#include "water-frame.hpp"
 #include "fractal-rootheart-art.hpp"
 #include "shore-waterline.hpp"
 #include "terrain-normals.hpp"
@@ -2036,87 +2039,7 @@ void main(){
 }
 )GLSL";
 
-constexpr std::array<std::array<int,3>,TextureCount> palette={{
-    {110,120,120},{93,147,66},{116,83,55},{117,126,128},{152,99,64},{135,113,94},{53,60,65},
-    {78,102,112},{139,97,53},{73,116,58},{160,109,85},{120,104,78},{168,150,100},{160,134,189},
-    {48,117,150},{68,72,76},{155,154,147},{153,93,64},{198,105,59},{124,150,153},{204,116,56},
-    {122,152,148},{137,82,94},{94,116,108},{190,110,51},{255,201,93},{109,153,153},
-    {96,229,193},{114,52,42},{91,117,126},{216,119,61},{145,172,181},
-    {228,186,161},{177,167,159},{57,58,69},{209,151,79},{105,219,224},{165,99,77}
-}};
-constexpr int TextureSize=256;
-float rnd(int x,int y,int seed) {
-    return float(mix(std::uint32_t(x)*0x9e3779b9u ^ std::uint32_t(y)*0x7f4a7c15u ^ std::uint32_t(seed))&65535)/65535;
-}
-float noise(float x,float y,int grid,int seed) {
-    float gx=x*grid/TextureSize,gy=y*grid/TextureSize;
-    int i=int(gx),j=int(gy); float a=gx-i,b=gy-j;
-    a=a*a*(3-2*a);b=b*b*(3-2*b);
-    auto get=[&](int X,int Y){return rnd(X%grid,Y%grid,seed);};
-    return std::lerp(std::lerp(get(i,j),get(i+1,j),a),std::lerp(get(i,j+1),get(i+1,j+1),a),b);
-}
-std::vector<B> textures() {
-    std::vector<B> data;
-    data.reserve(TextureCount*TextureSize*TextureSize*3);
-    for(int id=0;id<TextureCount;id++)for(int y=0;y<TextureSize;y++)for(int x=0;x<TextureSize;x++) {
-        auto base=palette[id];
-        const float fleck=rnd(x,y,id), fine=noise(x,y,18,id*8), waves=noise(x,y,4,id+41);
-        const int px=x/2,py=y/2;
-        const float pores=noise(x,y,46,id*17+110);
-        float shade=0.77f+waves*0.23f+fine*0.11f+pores*0.12f+fleck*0.09f;
-        if(id==SkinTexture)shade=0.93f+0.04f*fine+0.025f*waves+0.015f*pores;
-        if(id==ClothTexture)shade=0.82f+fine*0.13f+0.055f*std::cos((px+py)*Pi/2)+0.045f*std::cos((px-py)*Pi/2);
-        if(id==LeatherTexture)shade=0.70f+pores*0.12f+fine*0.14f+waves*0.09f;
-        if(id==BrassTexture)shade=0.76f+fine*0.08f+0.15f*std::sin((py+0.8f*waves)*Pi/16);
-        if(id==FluxTexture)shade=0.84f+fine*0.12f+0.18f*std::sin((px+py*0.5f)*Pi/16);
-        if(id==RoofingTexture){
-            const int course=x*3/TextureSize;
-            const int tile=int(py+course*11)%43;
-            const double seam=std::sin((px%43)*Pi/43);
-            shade=0.74f+0.21f*seam+0.085f*fine+0.045f*pores;
-            if(tile<2)shade*=0.72f;
-            if(px%43<3)shade*=0.80f;
-        }
-        if(id==Grass || id==Leaves) {
-            shade+=0.25f*(noise(x,y,22,13)-0.45f);
-            if(fine>0.68f && fleck>0.5f) {base[0]+=40;base[1]+=24;}
-        }
-        if(id==CampTile){
-            shade*=0.80f+0.18f*fine+0.12f*std::sin((py+waves*3)*float(Pi)/10);
-            if(py%32<2)shade*=0.65f;
-        }
-        if(id==Timber) {
-            shade+=0.16f*std::sin((px+waves*4)*Pi/4)-0.09f*std::sin((px+fine)*Pi/2);
-        }
-        if(id==Stone || id==Quartz || id==IronOre || id==CopperOre || id==Coal || id==Lodestone) {
-            const float seam=std::abs(noise(x,y,6,id*11)-0.48f);
-            if (seam<0.035f) shade*=0.62f;
-            if (id==CopperOre && fine>0.51f && waves>0.47f) base={106,164,139};
-            if (id==IronOre && fine>0.56f) base={177,109,72};
-            if (id==Quartz && fine>0.48f) base={205,186,226};
-            if (fleck>0.975f) shade*=1.32f;
-        }
-        if(id==Dirt || id==Sand || id==Clay) {
-            if(fine>0.67f && fleck>0.44f) shade*=0.76f;
-            if(fleck>0.947f) shade*=1.28f;
-        }
-        if(id==Timber || id==Quartz || id==CopperOre || id==IronOre || id==Grass || id==Leaves){
-            const float grain=noise(x,y,31,id*61+18);
-            shade*=0.94f+0.13f*grain;
-            if((id==Quartz || id==CopperOre || id==IronOre) && fleck>0.97f)
-                shade*=1.12f;
-        }
-        if(id==CampTile) {
-            if(px%64<3 || py%64<3) shade*=0.56f;
-            if(((px/64)^(py/64))!=0) shade*=0.87f;
-        }
-        if(id>=Copper && id!=Enamel && id!=SampleCopper && id!=SampleIron) {
-            shade=0.81f+waves*0.15f+fleck*0.10f+0.08f*std::sin(px*Pi/2);
-        }
-        for(int i:base) data.push_back(B(std::clamp(int(i*shade),0,255)));
-    }
-    return data;
-}
+
 }
 
 void Geometry::triangle(Vec a,Vec b,Vec c,int material,Color shade,float repeat) {
@@ -2218,7 +2141,11 @@ viewvisibility::Sphere meshBounds(const std::vector<Vertex>& points) {
     const auto sign=_mm_set1_ps(-0.f);
     const auto max=_mm_set1_ps(std::numeric_limits<float>::max());
     auto low=_mm_set1_ps(infinity),high=_mm_set1_ps(-infinity);
+#if defined(__clang__)
+    static_assert(__builtin_offsetof(Vertex,nx)==3*sizeof(float));
+#else
     static_assert(offsetof(Vertex,nx)==3*sizeof(float));
+#endif
     for(const auto& p:points){
         __m128 v;
         std::memcpy(&v,&p,sizeof(v));
@@ -2273,6 +2200,13 @@ void Mesh::uploadTerrain(Geometry& data){
 }
 void Mesh::upload(const Geometry& data,bool stream) {
     terrainSurface=false;twoSidedLeaf=false;
+    if(renderpacket::RetainGeometry::packetOnly()){
+        if(vao||buffer||indexBuffer)throw std::logic_error("cannot upload a GL-owned mesh in packet-only mode");
+        if(data.points.empty()){clear();return;}
+        vertices=int(data.points.size());localSphere=meshBounds(data.points);
+        packetGeometry=std::make_shared<const renderpacket::GeometryRevision>(renderpacket::GeometryRevision{data.points,{},stream});
+        return;
+    }
     if(indexBuffer){glDeleteBuffers(1,&indexBuffer);indexBuffer=0;}
     if(data.points.empty()){clear();return;}
     const bool fresh=!vao;
@@ -2291,6 +2225,14 @@ void Mesh::upload(const Geometry& data,bool stream) {
 
 void Mesh::uploadIndexed(const Geometry& data,const std::vector<unsigned>& indices){
     terrainSurface=false;twoSidedLeaf=false;
+    if(renderpacket::RetainGeometry::packetOnly()){
+        if(vao||buffer||indexBuffer)throw std::logic_error("cannot upload a GL-owned mesh in packet-only mode");
+        if(data.points.empty()||indices.empty()){clear();return;}
+        const auto& actual=packetGeometry&&packetGeometry->indices.size()==indices.size()?packetGeometry->indices:indices;
+        packetGeometry=std::make_shared<const renderpacket::GeometryRevision>(renderpacket::GeometryRevision{data.points,actual,true});
+        vertices=int(indices.size());localSphere=meshBounds(data.points);
+        return;
+    }
     if(data.points.empty() || indices.empty()){clear();return;}
     const bool fresh=!vao;
     if(fresh){glGenVertexArrays(1,&vao);glGenBuffers(1,&buffer);}
@@ -2376,7 +2318,7 @@ std::string GraphicsOptions::label(int row) const{
         case 16:return std::array<const char*,5>{"0.40","0.53","0.66","0.80","1.00"}[v];
         case 17:return std::array<const char*,3>{"Low","Standard","High"}[v];
         case 18:return std::array<const char*,4>{
-            "OpenGL 3.3","Vulkan/Zink","DX11 preview","DX12 preview"}[v];
+            "OpenGL 3.3","Vulkan/Zink","DX11 preview","DX12 experimental"}[v];
         case 19:return std::array<const char*,5>{"Off","Subtle","Low","Medium","High"}[v];
         case 20:case 21:return std::to_string(100+(v-2)*15)+"%";
         case 22:return std::to_string(100+(v-2)*12)+"%";
@@ -2478,12 +2420,11 @@ Renderer::Renderer(const std::filesystem::path& assets) {
     glBindFramebuffer(Framebuffer,0);
     glPixelStorei(0x0cf5,1);
     glGenTextures(1,&atlas);glBindTexture(Layers,atlas);
-    const auto maps=textures();
-    glTexImage3D(Layers,0,0x8051,TextureSize,TextureSize,TextureCount,0,RGB,Byte,maps.data());
+    const auto maps=worldmaterial::baseRgb();
+    glTexImage3D(Layers,0,0x8051,worldmaterial::TextureSize,worldmaterial::TextureSize,worldmaterial::Layers,0,RGB,Byte,maps.data());
     glTexParameteri(Layers,FilterMin,0x2703); glTexParameteri(Layers,FilterMag,Linear); glGenerateMipmap(Layers);
     constexpr unsigned volumeTexture=0x806f;
-    std::vector<B> noise(64*64*64);
-    for(unsigned i=0;i<noise.size();i++)noise[i]=B(mix(i+3419u)>>24);
+    const auto noise=dxgeology::base();
     glGenTextures(1,&geology);glBindTexture(volumeTexture,geology);
     glTexImage3D(volumeTexture,0,0x8229,64,64,64,0,Red,Byte,noise.data());
     glTexParameteri(volumeTexture,FilterMin,0x2703);glTexParameteri(volumeTexture,FilterMag,Linear);
@@ -2499,6 +2440,11 @@ Renderer::Renderer(const std::filesystem::path& assets) {
     std::ifstream menuSource(assets/"menu.gray",std::ios::binary);
     if(!menuSource.read(reinterpret_cast<char*>(menuGlyphs.data()),menuGlyphs.size()))
         throw std::runtime_error("Missing menu font atlas.");
+    if(renderpacket::RetainGeometry::enabled()){
+        auto retained=std::make_shared<renderpacket::HudAtlases>();
+        retained->glyphs=glyphs;retained->menu=menuGlyphs;
+        packetHudAtlases=std::move(retained);
+    }
     glGenTextures(1,&menuFont);glBindTexture(Texture,menuFont);
     glTexImage2D(Texture,0,0x8229,384,204,0,Red,Byte,menuGlyphs.data());
     glTexParameteri(Texture,FilterMin,Linear);glTexParameteri(Texture,FilterMag,Linear);
@@ -2535,7 +2481,25 @@ Renderer::Renderer(const std::filesystem::path& assets) {
     glBindFramebuffer(Framebuffer,0);
     settle();
 }
+Renderer::Renderer(renderpacket::PacketOnlyTag tag,const std::filesystem::path& assets)
+    :Renderer(tag,assets,renderpacket::TargetCaps{}) {}
+Renderer::Renderer(renderpacket::PacketOnlyTag,const std::filesystem::path& assets,renderpacket::TargetCaps caps)
+    :packetScope(std::make_unique<renderpacket::RetainGeometry>(renderpacket::PacketMode::CpuOnly)),
+     ownedPacketRecorder(std::make_unique<renderpacket::Recorder>()),cpuPacketsOnly(true),
+     packetRecorder(ownedPacketRecorder.get()) {
+    maxTextureSize=std::clamp(caps.textureSize,1,16384);
+    maxRenderbufferSize=std::clamp(caps.renderbufferSize,1,16384);
+    maxSamples=std::clamp(caps.samples,1,8);
+    auto retained=std::make_shared<renderpacket::HudAtlases>();
+    std::ifstream fontSource(assets/"font.gray",std::ios::binary),menuSource(assets/"menu.gray",std::ios::binary);
+    if(!fontSource.read(reinterpret_cast<char*>(retained->glyphs.data()),retained->glyphs.size())||
+       !menuSource.read(reinterpret_cast<char*>(retained->menu.data()),retained->menu.size()))
+        throw std::runtime_error("Missing packet HUD atlases.");
+    packetHudAtlases=std::move(retained);
+    creatureAvailable=true; // commands only, not a claim of actual depth targets
+}
 Renderer::~Renderer() {
+    if(cpuPacketsOnly)return;
     glDeleteTextures(1,&geology);
     glDeleteTextures(1,&canopyDepth);glDeleteFramebuffers(1,&canopyTarget);
     glDeleteTextures(1,&creatureDepth);glDeleteFramebuffers(1,&creatureTarget);
@@ -2579,9 +2543,11 @@ bool View::sees(Box bounds,double aspect,double distance) const{
 
 std::string Renderer::graphicsLabel(int row) const{
     const auto label=graphics_.label(row);
+    if(activeBackend_==3&&row==18&&graphics_.backend==3)return "DX12 native experimental";
+    if(activeBackend_==3&&row==3&&graphics_.shadows>0&&!nativeShadowReady_)return "Native shadows pending";
     if(row==1 && graphics_.aa>=2){
         const int desired=graphics_.aa==2?2:graphics_.aa==4?8:4;
-        const int actual=activeSamples();
+        const int actual=activeBackend_==3?nativeSamples_:activeSamples();
         if(actual<desired)return actual>1?std::to_string(actual)+"x (limited)":"FXAA fallback";
     }
     if(row==3 && graphics_.shadows>0){
@@ -2610,6 +2576,11 @@ void Renderer::beginScene(){
     }
     msActive=false;
     postprocessingUnavailable_=false;
+    if(cpuPacketsOnly){
+        sceneWidth=width;sceneHeight=height;msSamples=plan.samples;
+        msActive=scaledScene&&plan.samples>1;
+        return;
+    }
     const graphicsbackend::TargetKey key{width_,height_,graphics_.resolution,
         graphics_.aa,graphics_.bloom,graphics_.occlusion,graphics_.hdr};
     // A previously failed allocation is not retried 60+ times a second.
@@ -2697,6 +2668,15 @@ void Renderer::beginScene(){
 }
 
 void Renderer::start(const View& v,int width,int height,const std::array<Light,8>& lights) {
+    if(cpuPacketsOnly){
+        view=v;width_=width;height_=height;hud.clear();
+        colorFrustum=viewvisibility::prepare(v.camera,v.forward,v.right,v.up,v.fov,
+            height>0?double(width)/height:0.,v.near,v.far,v.detailBody);
+        canopyActive=creatureActive=false;
+        beginScene();fieldLights=lights;viewFog=v.fog;logarithmicDepth=v.far/v.near>2e6;
+        beginPacketFrame();
+        return;
+    }
     auto& fence=frameFences[frameIndex];
     if(fence){
         constexpr U waitExpired=0x911b,waitFailed=0x911d,flushCommands=1;
@@ -2735,26 +2715,34 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
     fieldLights=lights;
     viewFog=v.fog;
     logarithmicDepth=v.far/v.near>2e6;
-    if(packetRecorder){
-        renderpacket::Frame frame;
-        frame.view=v;frame.settings=graphics_;frame.lights=lights;
-        frame.drawableWidth=width_;frame.drawableHeight=height_;
-        frame.sceneWidth=internalRenderWidth();frame.sceneHeight=internalRenderHeight();
-        frame.samples=activeSamples();frame.offscreen=scaledScene;frame.logarithmicDepth=logarithmicDepth;
-        frame.northSkin=northAtlas?renderpacket::NorthSkinSource::Dedicated:renderpacket::NorthSkinSource::FontFallback;
+    if(packetRecorder)beginPacketFrame();
+}
+void Renderer::beginPacketFrame(){
+    renderpacket::Frame frame;
+    frame.view=view;frame.settings=graphics_;frame.lights=fieldLights;
+    frame.drawableWidth=width_;frame.drawableHeight=height_;
+    frame.sceneWidth=internalRenderWidth();frame.sceneHeight=internalRenderHeight();
+    frame.samples=activeSamples();frame.offscreen=scaledScene;frame.logarithmicDepth=logarithmicDepth;
+    frame.plannedTargets=cpuPacketsOnly;
+    frame.northSkin=northAtlas?renderpacket::NorthSkinSource::Dedicated:renderpacket::NorthSkinSource::FontFallback;
+    auto state=packetRecorder->state;
+    state.depthTest=state.depthWrite=true;state.blend=renderpacket::BlendMode::Disabled;
+    if(!cpuPacketsOnly){
         // These two GL states survive start(); query only in proof mode.
         int cull{},compare{};
         glGetIntegerv(CullFace,&cull);
         glGetIntegerv(0x0b74,&compare); // GL_DEPTH_FUNC
-        const auto depth=compare==0x0201?renderpacket::DepthCompare::Less:
+        state.cullBack=cull!=0;
+        state.compare=compare==0x0201?renderpacket::DepthCompare::Less:
             compare==0x0203?renderpacket::DepthCompare::LessEqual:renderpacket::DepthCompare::Other;
-        packetRecorder->start(std::move(frame),{true,true,cull!=0,depth,renderpacket::BlendMode::Disabled});
     }
+    packetRecorder->start(std::move(frame),state);
 }
 
 void Renderer::prepareCanopy(int requested){
     if(shadowRequest==requested)return; // an unsupported request is not retried per frame
     shadowRequest=requested;
+    if(cpuPacketsOnly){shadowSize=requested;canopyAvailable=true;canopyValid=false;return;}
     if(canopyAvailable && shadowSize==requested)return;
     glActiveTexture(0x84c4);
     for(auto it=graphicsbackend::CanopyAtlasSizes.rbegin();it!=graphicsbackend::CanopyAtlasSizes.rend();++it){
@@ -2805,17 +2793,7 @@ bool Renderer::beginCanopy(std::uint64_t revision){
         return false;
     }
     canopyCenter=center;canopyRevision=revision;canopySunDirection=view.shadowSun;
-    glActiveTexture(0x84c4);glBindTexture(Texture,0);
-    glBindFramebuffer(Framebuffer,canopyTarget);glViewport(0,0,shadowSize,shadowSize);
-    glEnable(Depth);glDepthFunc(0x0201);glDepthMask(1);glDisable(CullFace);
-    glClear(0x0100);glUseProgram(canopyProgram);
     const Vec right=shadowRight(canopySunDirection);
-    uvec(canopyProgram,"sunDir",canopySunDirection);uvec(canopyProgram,"sunRight",right);
-    uvec(canopyProgram,"sunUp",cross(canopySunDirection,right));
-    glUniform1f(uni(canopyProgram,"shadowRadius"),shadowRadius);
-    glUniform1f(uni(canopyProgram,"shadowDepthRange"),100.f);
-    glUniform1f(uni(canopyProgram,"modelScale"),1);
-    glUniform2f(uni(canopyProgram,"modelYaw"),1,0);glUniform2f(uni(canopyProgram,"modelPitch"),1,0);
     if(packetRecorder){
         auto& state=packetRecorder->state;state.depthTest=state.depthWrite=true;state.cullBack=false;
         state.compare=renderpacket::DepthCompare::Less;
@@ -2823,6 +2801,17 @@ bool Renderer::beginCanopy(std::uint64_t revision){
             renderpacket::ShadowPass::Action::Begin,canopyCenter,canopySunDirection,right,
             cross(canopySunDirection,right),shadowRadius,100.,shadowSize,canopyRevision});
     }
+    if(cpuPacketsOnly)return true;
+    glActiveTexture(0x84c4);glBindTexture(Texture,0);
+    glBindFramebuffer(Framebuffer,canopyTarget);glViewport(0,0,shadowSize,shadowSize);
+    glEnable(Depth);glDepthFunc(0x0201);glDepthMask(1);glDisable(CullFace);
+    glClear(0x0100);glUseProgram(canopyProgram);
+    uvec(canopyProgram,"sunDir",canopySunDirection);uvec(canopyProgram,"sunRight",right);
+    uvec(canopyProgram,"sunUp",cross(canopySunDirection,right));
+    glUniform1f(uni(canopyProgram,"shadowRadius"),shadowRadius);
+    glUniform1f(uni(canopyProgram,"shadowDepthRange"),100.f);
+    glUniform1f(uni(canopyProgram,"modelScale"),1);
+    glUniform2f(uni(canopyProgram,"modelYaw"),1,0);glUniform2f(uni(canopyProgram,"modelPitch"),1,0);
     return true;
 }
 bool Renderer::canopyIntersects(Box bounds) const{
@@ -2840,6 +2829,7 @@ bool Renderer::canopyIntersects(Box bounds) const{
 void Renderer::shadowTree(const Mesh& mesh,Vec origin){
     if(!mesh.vertices)return;
     if(packetRecorder)packetDraw(mesh,renderpacket::Target::CanopyDepth,origin,1,0,nullptr,0,0,0,false,0,0);
+    if(cpuPacketsOnly)return;
     uvec(canopyProgram,"offset",origin-canopyCenter);
     glBindVertexArray(mesh.vao);
     if(mesh.indexBuffer)glDrawElements(Triangles,mesh.vertices,0x1405,nullptr);
@@ -2849,6 +2839,7 @@ void Renderer::endCanopy(){
     if(packetRecorder)packetRecorder->record(renderpacket::ShadowPass{
         renderpacket::Target::CanopyDepth,renderpacket::ShadowPass::Action::End});
     canopyValid=true;
+    if(cpuPacketsOnly)return;
     beginScene();
     glActiveTexture(0x84c4);glBindTexture(Texture,canopyDepth);
     glActiveTexture(0x84c0);
@@ -2859,15 +2850,7 @@ bool Renderer::beginCreatureShadow(Vec center,double radius){
     creatureCenter=center;creatureRadius=std::max(radius,.001);
     creatureDepthRange=std::max(creatureRadius*3.,.003);
     const int size=graphics_.shadows>=4?2048:1024;
-    glActiveTexture(0x84c7);glBindTexture(Texture,creatureDepth);
-    if(size!=creatureSize){glTexImage2D(Texture,0,0x81a6,size,size,0,0x1902,0x1405,nullptr);creatureSize=size;}
-    glBindTexture(Texture,0);glActiveTexture(0x84c0);
-    glBindFramebuffer(Framebuffer,creatureTarget);glViewport(0,0,size,size);
-    glEnable(Depth);glDepthFunc(0x0201);glDepthMask(1);glDisable(CullFace);glClear(0x0100);glUseProgram(canopyProgram);
     const Vec right=shadowRight(canopySunDirection);
-    uvec(canopyProgram,"sunDir",canopySunDirection);uvec(canopyProgram,"sunRight",right);uvec(canopyProgram,"sunUp",cross(canopySunDirection,right));
-    glUniform1f(uni(canopyProgram,"shadowRadius"),creatureRadius);
-    glUniform1f(uni(canopyProgram,"shadowDepthRange"),creatureDepthRange);
     if(packetRecorder){
         auto& state=packetRecorder->state;state.depthTest=state.depthWrite=true;state.cullBack=false;
         state.compare=renderpacket::DepthCompare::Less;
@@ -2875,11 +2858,22 @@ bool Renderer::beginCreatureShadow(Vec center,double radius){
             renderpacket::ShadowPass::Action::Begin,creatureCenter,canopySunDirection,right,
             cross(canopySunDirection,right),creatureRadius,creatureDepthRange,size,0});
     }
-    creatureActive=true;return true;
+    creatureActive=true;
+    if(cpuPacketsOnly)return true;
+    glActiveTexture(0x84c7);glBindTexture(Texture,creatureDepth);
+    if(size!=creatureSize){glTexImage2D(Texture,0,0x81a6,size,size,0,0x1902,0x1405,nullptr);creatureSize=size;}
+    glBindTexture(Texture,0);glActiveTexture(0x84c0);
+    glBindFramebuffer(Framebuffer,creatureTarget);glViewport(0,0,size,size);
+    glEnable(Depth);glDepthFunc(0x0201);glDepthMask(1);glDisable(CullFace);glClear(0x0100);glUseProgram(canopyProgram);
+    uvec(canopyProgram,"sunDir",canopySunDirection);uvec(canopyProgram,"sunRight",right);uvec(canopyProgram,"sunUp",cross(canopySunDirection,right));
+    glUniform1f(uni(canopyProgram,"shadowRadius"),creatureRadius);
+    glUniform1f(uni(canopyProgram,"shadowDepthRange"),creatureDepthRange);
+    return true;
 }
 void Renderer::shadowCreature(const Mesh& mesh,Vec origin,double scale,double heading,double pitch){
     if(!mesh.vertices)return;
     if(packetRecorder)packetDraw(mesh,renderpacket::Target::CreatureDepth,origin,scale,heading,nullptr,0,0,0,false,pitch,0);
+    if(cpuPacketsOnly)return;
     uvec(canopyProgram,"offset",origin-creatureCenter);
     glUniform1f(uni(canopyProgram,"modelScale"),scale);
     glUniform2f(uni(canopyProgram,"modelYaw"),cos(heading),sin(heading));
@@ -2891,6 +2885,7 @@ void Renderer::shadowCreature(const Mesh& mesh,Vec origin,double scale,double he
 void Renderer::endCreatureShadow(){
     if(packetRecorder)packetRecorder->record(renderpacket::ShadowPass{
         renderpacket::Target::CreatureDepth,renderpacket::ShadowPass::Action::End});
+    if(cpuPacketsOnly)return;
     beginScene();glActiveTexture(0x84c7);glBindTexture(Texture,creatureDepth);glActiveTexture(0x84c0);
     activeField=0;fieldState={};
 }
@@ -2928,7 +2923,7 @@ void Renderer::configureCanopy(unsigned shader){
 }
 
 void Renderer::setNorthTexture(){
-    if(northAtlasAttempted)return;
+    if(cpuPacketsOnly||northAtlasAttempted)return;
     northAtlasAttempted=true;
     constexpr int sourceWidth=4096;
     const int preferred=std::clamp(maxTextureSize,1,sourceWidth);
@@ -2979,6 +2974,7 @@ void Renderer::drawSky(){
         packetRecorder->state.depthWrite=true;
         packetRecorder->state.compare=renderpacket::DepthCompare::Less;
     }
+    if(cpuPacketsOnly)return;
     glDepthMask(0);
     glDepthFunc(0x0203);
     glUseProgram(skyProgram);
@@ -3124,52 +3120,23 @@ void Renderer::configureField(unsigned shader){
     glUniform1f(uni(shader,"effectTime"),float(std::fmod(view.effectTime,1200.)));
     glUniform1i(uni(shader,"submerged"),view.submerged?1:0);
     if(view.submerged)uvec(shader,"waterExtinction",view.waterExtinction);
-    constexpr double tau=6.28318530717958647692;
-    const double waveTime=std::fmod(view.effectTime,1200.)*(tau/1200.);
-    const auto wavePhase=[&](double x,double z,int cycles){
-        return std::remainder(view.camera.x*x+view.camera.z*z-waveTime*cycles,tau);
-    };
-    uvec(shader,"waterEyePhase",{wavePhase(.67,.39,151),wavePhase(-1.37,1.75,397),wavePhase(5.7,2.8,953)});
-    const bool organicOcean=view.coastalOptics&&graphics_.detail>=3;
-    glUniform1i(uni(shader,"organicOcean"),organicOcean);
-    if(organicOcean){
-        const double drift=(view.weather.active?view.weather.shift:0.)*(tau/fieldweather::Period);
-        const auto chopPhase=[&](double x,double z,int cycle){return F(std::remainder(wavePhase(x,z,cycle)-drift*cycle,tau));};
-        uvec(shader,"oceanCurlPhase",{chopPhase(.36,.19,71),chopPhase(-.31,.57,-137),chopPhase(.79,-.49,229)});
-        const F phases[]{chopPhase(.9550,.3288,269),chopPhase(-.9899,.9151,-383),
-                         chopPhase(-.7464,-1.6372,487),chopPhase(2.3169,-.6322,-641)};
-        glUniform4fv(uni(shader,"oceanChopPhase"),1,phases);
-        glUniform2f(uni(shader,"oceanFinePhase"),chopPhase(-.6656,3.1356,857),chopPhase(-3.0657,-2.9844,-1093));
+    const auto ocean=waterframe::capture(view,graphics_.detail);
+    glUniform3fv(uni(shader,"waterEyePhase"),1,ocean.low.data());
+    glUniform1i(uni(shader,"organicOcean"),ocean.curl[3]>1.f);
+    if(ocean.curl[3]>1.f){
+        glUniform3fv(uni(shader,"oceanCurlPhase"),1,ocean.curl.data());
+        glUniform4fv(uni(shader,"oceanChopPhase"),1,ocean.chop.data());
+        glUniform2f(uni(shader,"oceanFinePhase"),ocean.fineCaustic[0],ocean.fineCaustic[1]);
     }
-    glUniform2f(uni(shader,"coastOptics"),view.coastalOptics?1.f:0.f,shore_waterline::SeaY-view.camera.y);
-    if(view.coastalOptics&&view.submerged)
-        glUniform2f(uni(shader,"causticEyePhase"),wavePhase(4.1,2.7,397),wavePhase(-3.6,4.9,-953));
-    // Each octave keeps the same world-space phase when it becomes the next
-    // octave's lower band. Reduce each coordinate before multiplying to avoid
-    // large world coordinates losing the phase in single precision.
-    const double rippleOctave=std::min(octave,10.);
-    const double rippleFrequency=std::pow(4.,rippleOctave);
-    const auto capillaryPhase=[&](double x,double z,double f,int cycles){
-        x*=f;z*=f;
-        return float(std::remainder(std::remainder(view.camera.x,tau/std::abs(x))*x+
-            std::remainder(view.camera.z,tau/std::abs(z))*z-waveTime*cycles,tau));
-    };
-    // Cap temporal frequencies at 4/6 Hz; even the tiniest player at
-    // low frame rates must not see a 256 Hz wave strobe.
-    const auto cycles=[](double o){return int(std::min(4800.,1200*std::pow(2.,o)));};
-    const int c0=cycles(rippleOctave),c1=cycles(rippleOctave+1);
-    const double rippleAmount=std::min(1.,zoom)*std::array<float,4>{0.f,.65f,1.f,1.f}[graphics_.detail];
-    if(rippleAmount>0.){
-        const F ripplePhases[]{
-            capillaryPhase(6.1,3.7,rippleFrequency,c0),
-            capillaryPhase(-3.9,7.2,rippleFrequency,c0+ c0/2),
-            capillaryPhase(6.1,3.7,rippleFrequency*4.,c1),
-            capillaryPhase(-3.9,7.2,rippleFrequency*4.,c1+c1/2)};
-        glUniform4fv(uni(shader,"rippleEyePhase"),1,ripplePhases);
-        glUniform1f(uni(shader,"rippleFrequency"),rippleFrequency);
-        glUniform1f(uni(shader,"rippleBlend"),octave>=10.?0.:fraction*fraction*(3-2*fraction));
+    glUniform2f(uni(shader,"coastOptics"),ocean.curl[3]>0.f?1.f:0.f,ocean.control[3]);
+    if(ocean.curl[3]>0.f&&view.submerged)
+        glUniform2f(uni(shader,"causticEyePhase"),ocean.fineCaustic[2],ocean.fineCaustic[3]);
+    if(ocean.control[2]>0.f){
+        glUniform4fv(uni(shader,"rippleEyePhase"),1,ocean.ripple.data());
+        glUniform1f(uni(shader,"rippleFrequency"),ocean.control[0]);
+        glUniform1f(uni(shader,"rippleBlend"),ocean.control[1]);
     }
-    glUniform1f(uni(shader,"rippleAmount"),rippleAmount);
+    glUniform1f(uni(shader,"rippleAmount"),ocean.control[2]);
     glUniform1i(uni(shader,"gateLightCount"),std::clamp(view.gateLightCount,0,2));
     for(int i=0;i<std::clamp(view.gateLightCount,0,2);i++)uvec(shader,i?"gateLights[1]":"gateLights[0]",view.gateLights[i]-view.camera);
     if(count){
@@ -3187,7 +3154,7 @@ void Renderer::packetDraw(const Mesh& mesh,renderpacket::Target target,Vec origi
     item.geometry=mesh.packetGeometry;item.target=target;item.state=packetRecorder->state;
     item.localBounds=mesh.localSphere;item.origin=origin;item.scale=scale;item.yaw=yaw;item.pitch=tilt;
     item.gait=gait;item.fog=viewFog;item.emissive=emissive;item.cellGrid=grid;item.lodBias=bias;
-    item.elementCount=mesh.vertices;item.indexed=mesh.indexBuffer!=0;
+    item.elementCount=mesh.vertices;item.indexed=mesh.indexBuffer!=0||(cpuPacketsOnly&&item.geometry&&!item.geometry->indices.empty());
     item.terrain=mesh.terrainSurface;item.twoSidedLeaf=mesh.twoSidedLeaf;item.insideCut=inside&&cut;
     if(cut)item.cut=*cut;
     item.northSkin=northAtlas?renderpacket::NorthSkinSource::Dedicated:renderpacket::NorthSkinSource::FontFallback;
@@ -3223,6 +3190,7 @@ void Renderer::draw(const Mesh& mesh,Vec origin,double scale,double angle,const 
     if(!cut && width_>0 && height_>0 && mesh.localSphere.valid &&
        !viewvisibility::visible(sphere,colorFrustum))return;
     if(packetRecorder)packetDraw(mesh,renderpacket::Target::Scene,origin,scale,angle,cut,emissive,cellGrid,lodBias,insideCut,pitch,gait);
+    if(cpuPacketsOnly)return;
     const int index=(logarithmicDepth?2:0)+(cut?1:0);
     const unsigned shader=worldPrograms[index];
     auto& state=fieldState[index];
@@ -3296,15 +3264,18 @@ void Renderer::translucent(bool enabled){
         packetRecorder->state.blend=enabled?renderpacket::BlendMode::StraightAlpha:renderpacket::BlendMode::Disabled;
         packetRecorder->state.depthWrite=!enabled;
     }
+    if(cpuPacketsOnly)return;
     if(enabled){glEnable(Blend);glBlendFunc(0x0302,0x0303);glDepthMask(0);}
     else {glDepthMask(1);glDisable(Blend);}
 }
 void Renderer::overlay(bool enabled){
     if(packetRecorder)packetRecorder->state.depthTest=!enabled;
+    if(cpuPacketsOnly)return;
     if(enabled)glDisable(Depth);else glEnable(Depth);
 }
 void Renderer::faceCulling(bool enabled){
     if(packetRecorder)packetRecorder->state.cullBack=enabled;
+    if(cpuPacketsOnly)return;
     if(enabled)glEnable(CullFace);else glDisable(CullFace);
 }
 void Renderer::distanceFog(double distance){viewFog=distance;}
@@ -3377,6 +3348,13 @@ void Renderer::title(float x,float y,std::string_view value,Color tint,float sca
     }
 }
 void Renderer::finishHud() {
+    if(cpuPacketsOnly){
+        const int antiAlias=!msActive&&graphics_.aa>=2?1:graphics_.aa;
+        if(scaledScene)packetRecorder->record(renderpacket::PostPass{width_,height_,sceneWidth,sceneHeight,
+            activeSamples(),antiAlias,msActive,logarithmicDepth,graphics_});
+        finishPacketHud();
+        return;
+    }
     if(scaledScene){
         if(msActive){
             glBindFramebuffer(ReadFramebuffer,msTarget);glBindFramebuffer(DrawFramebuffer,sceneTarget);
@@ -3475,15 +3453,7 @@ void Renderer::finishHud() {
     }
     if(bytes)glBufferSubData(ArrayBuffer,0,bytes,hud.data());
     glDrawArrays(Triangles,0,int(hud.size()));
-    if(packetRecorder){
-        renderpacket::HudPass pass;
-        pass.state=packetRecorder->state;pass.state.depthTest=false;pass.state.cullBack=false;
-        pass.state.blend=renderpacket::BlendMode::StraightAlpha;
-        pass.triangles.reserve(hud.size());
-        for(const auto& v:hud)pass.triangles.push_back({v.x,v.y,v.u,v.v,v.r,v.g,v.b,v.a,v.font});
-        packetRecorder->record(std::move(pass));
-        packetRecorder->finish();
-    }
+    if(packetRecorder)finishPacketHud();
     frameFences[frameIndex]=glFenceSync(0x9117,0);
     if(!frameFences[frameIndex]){
         if(horizon::profile.enabled)++horizon::profile.fenceCreationFailures;
@@ -3492,8 +3462,20 @@ void Renderer::finishHud() {
     }
     frameIndex=(frameIndex+1)%frameFences.size();
 }
-void Renderer::settle(){glFinish();}
+void Renderer::finishPacketHud(){
+    renderpacket::HudPass pass;
+    pass.atlases=packetHudAtlases;
+    pass.state=packetRecorder->state;pass.state.depthTest=false;pass.state.cullBack=false;
+    pass.state.blend=renderpacket::BlendMode::StraightAlpha;
+    pass.triangles.reserve(hud.size());
+    for(const auto& v:hud)pass.triangles.push_back({v.x,v.y,v.u,v.v,v.r,v.g,v.b,v.a,v.font});
+    packetRecorder->state=pass.state;
+    packetRecorder->record(std::move(pass));
+    packetRecorder->finish();
+}
+void Renderer::settle(){if(!cpuPacketsOnly)glFinish();}
 void Renderer::screenshot(const std::filesystem::path& file) const {
+    if(cpuPacketsOnly)throw std::runtime_error("Packet-only Renderer has no framebuffer.");
     if(width_<=0||height_<=0)throw std::runtime_error("Cannot capture an empty drawable.");
     std::vector<B> pixels(std::size_t(width_)*height_*3);
     constexpr std::array<U,4> pack{0x0d05,0x0d02,0x0d03,0x0d04};

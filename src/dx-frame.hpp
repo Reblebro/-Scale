@@ -3,6 +3,7 @@
 // The row-vector, row-major matrix follows !Scale's existing View basis and
 // fov scalar (the focal scale used by its OpenGL world vertex shader).
 #include "render.hpp"
+#include "water-frame.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -67,6 +68,8 @@ struct alignas(256) FrameConstants {
     float sunAndAmbient[4]{};
     float fogAndExposure[4]{};
     float skyColor[4]{};
+    // Optional native replay illumination; zero keeps the legacy previews unchanged.
+    float localRelic[4]{},sapRelic[2][4]{},roofCracks[2][4]{},replaySettings[4]{},waterSunTint[4]{};
 };
 static_assert(std::is_standard_layout_v<FrameConstants>);
 static_assert(sizeof(FrameConstants)==256 && alignof(FrameConstants)==256);
@@ -77,11 +80,43 @@ static_assert(__builtin_offsetof(FrameConstants,cameraAndTime)==64);
 static_assert(__builtin_offsetof(FrameConstants,sunAndAmbient)==80);
 static_assert(__builtin_offsetof(FrameConstants,fogAndExposure)==96);
 static_assert(__builtin_offsetof(FrameConstants,skyColor)==112);
+static_assert(__builtin_offsetof(FrameConstants,localRelic)==128);
+static_assert(__builtin_offsetof(FrameConstants,replaySettings)==208);
+static_assert(__builtin_offsetof(FrameConstants,waterSunTint)==224);
 #else
 static_assert(offsetof(FrameConstants,cameraAndTime)==64);
 static_assert(offsetof(FrameConstants,sunAndAmbient)==80);
 static_assert(offsetof(FrameConstants,fogAndExposure)==96);
 static_assert(offsetof(FrameConstants,skyColor)==112);
+static_assert(offsetof(FrameConstants,localRelic)==128);
+static_assert(offsetof(FrameConstants,replaySettings)==208);
+static_assert(offsetof(FrameConstants,waterSunTint)==224);
+#endif
+// v5 replay-only field uniforms. Preserve the original 256-byte prefix
+// and DX11 allocation. Exact GL colours deliberately aren't quantized.
+struct ReplayField {
+    using Row=std::array<float,4>;
+    std::array<Row,8> lamps{},tints{};
+    std::array<Row,2> gates{};
+    Row beam{},medium{},host{},flags{}; // host mode, gate count, lamp count, micro flag
+};
+struct alignas(256) ReplayFrameConstants {
+    FrameConstants ordinary;
+    ReplayField field;
+    waterframe::Field water;
+};
+static_assert(sizeof(ReplayField)==352 && sizeof(ReplayFrameConstants)==768);
+static_assert(alignof(ReplayFrameConstants)==256);
+#if defined(__clang__)
+static_assert(__builtin_offsetof(ReplayFrameConstants,field)==256);
+static_assert(__builtin_offsetof(ReplayFrameConstants,water)==608);
+static_assert(__builtin_offsetof(ReplayField,gates)==256);
+static_assert(__builtin_offsetof(ReplayField,flags)==336);
+#else
+static_assert(offsetof(ReplayFrameConstants,field)==256);
+static_assert(offsetof(ReplayFrameConstants,water)==608);
+static_assert(offsetof(ReplayField,gates)==256);
+static_assert(offsetof(ReplayField,flags)==336);
 #endif
 inline FrameConstants fromView(const View& view,unsigned width,unsigned height,float elapsedSeconds){
     if(!width||!height)throw std::invalid_argument("cannot render a zero-area DX frame");

@@ -17,14 +17,22 @@ using GeometryRef=std::shared_ptr<const GeometryRevision>;
 
 // Current renderer and mesh upload sites are on the draw thread. Scope this
 // before bootstrap/assets, since old GPU-only meshes can't be read back here.
+enum class PacketMode { RecordGl, CpuOnly };
+struct PacketOnlyTag {};
+inline constexpr PacketOnlyTag PacketOnly{};
+struct TargetCaps { int textureSize=8192,renderbufferSize=8192,samples=1; };
 class RetainGeometry {
-    static inline thread_local unsigned depth_{};
+    static inline thread_local unsigned depth_{},cpuDepth_{};
+    bool cpu_{};
 public:
-    RetainGeometry(){++depth_;}
-    ~RetainGeometry(){--depth_;}
+    explicit RetainGeometry(PacketMode mode=PacketMode::RecordGl):cpu_(mode==PacketMode::CpuOnly){
+        ++depth_;if(cpu_)++cpuDepth_;
+    }
+    ~RetainGeometry(){--depth_;if(cpu_)--cpuDepth_;}
     RetainGeometry(const RetainGeometry&)=delete;
     RetainGeometry& operator=(const RetainGeometry&)=delete;
     static bool enabled(){return depth_!=0;}
+    static bool packetOnly(){return cpuDepth_!=0;}
 };
 
 enum class DepthCompare { Less, LessEqual, Other };
@@ -66,9 +74,15 @@ struct PostPass {
     GraphicsOptions settings;
 };
 struct HudVertex { float x,y,u,v,r,g,b,a,font; };
+struct HudAtlases {
+    static constexpr unsigned GlyphWidth=256,GlyphHeight=180,MenuWidth=384,MenuHeight=204;
+    std::array<std::uint8_t,GlyphWidth*GlyphHeight> glyphs{};
+    std::array<std::uint8_t,MenuWidth*MenuHeight> menu{};
+};
 struct HudPass {
     DrawState state{};
     std::vector<HudVertex> triangles;
+    std::shared_ptr<const HudAtlases> atlases;
 };
 using Command=std::variant<MeshDraw,ShadowPass,SkyPass,PostPass,HudPass>;
 struct Frame {
@@ -76,7 +90,7 @@ struct Frame {
     GraphicsOptions settings;
     std::array<Light,8> lights{};
     int drawableWidth{},drawableHeight{},sceneWidth{},sceneHeight{},samples=1;
-    bool offscreen{},logarithmicDepth{};
+    bool offscreen{},logarithmicDepth{},plannedTargets{};
     NorthSkinSource northSkin=NorthSkinSource::FontFallback;
     // A Reuse can only replay if the consumer already has that exact shadow
     // revision. The packet never claims to contain cached depth texels.

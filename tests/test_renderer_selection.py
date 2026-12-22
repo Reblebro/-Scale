@@ -14,9 +14,12 @@ class BackendSelectionTests(unittest.TestCase):
         self.assertIn('"vulkan" || name=="zink"', source)
         self.assertIn('"d3d11" || name=="dx11"', source)
         self.assertIn('"d3d12" || name=="dx12"', source)
-        self.assertIn('renderer.activeBackend(zinkActive?1:0)', source)
+        self.assertIn('renderer.activeBackend(live?3:(zinkActive?1:0))', source)
+        self.assertIn('surface->submit(*packet,std::cout)', source)
+        self.assertLess(source.index('surface->submit(*packet,std::cout)'), source.index('const auto openWorld='))
+        self.assertIn('No player save opened; falling back to OpenGL 3.3.', source)
         self.assertIn('renderer.graphics().backend=explicitBackend?', source)
-        self.assertIn('using OpenGL 3.3 for this launch', source)
+        self.assertIn('using OpenGL 3.3.', source)
         self.assertIn('if(!isZinkContext())throw', source)
         self.assertIn('Falling back to native OpenGL', source)
 
@@ -27,7 +30,7 @@ class BackendSelectionTests(unittest.TestCase):
         self.assertIn('version<1 || version>5', source)
         self.assertIn('const int savedBackend=backend', source)
         self.assertIn('"DX11 preview"', source)
-        self.assertIn('"DX12 preview"', source)
+        self.assertIn('"DX12 experimental"', source)
 
     def test_menu_handlers_cover_core_mouse_actions(self):
         game=(ROOT/'src/game.cpp').read_text()
@@ -42,7 +45,8 @@ class BackendSelectionTests(unittest.TestCase):
         self.assertIn('game && game->navigating() &&',main)
         self.assertIn('!game->commandWheelOpen() && !game->inspectingObject()',main)
         self.assertIn('game->menuHover(',main)
-        self.assertIn('SDL_GL_GetDrawableSize(window.handle,&w,&h)',main)
+        self.assertIn('window.drawable(&w,&h)',main)
+        self.assertIn('SDL_GL_GetDrawableSize(handle,w,h)',main)
 
     def test_native_d3d_probe_is_dynamically_loaded_not_fake_rendering(self):
         src=(ROOT/'src/native-backend-probe.hpp').read_text()
@@ -93,7 +97,8 @@ class BackendSelectionTests(unittest.TestCase):
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertIn('OpenGL 3.3: ready',listed.stdout)
         self.assertIn('D3D11: native Windows geometry preview available',listed.stdout)
-        self.assertIn('D3D12: native Windows geometry preview available',listed.stdout)
+        self.assertIn('D3D12: experimental native Windows gameplay after actual startup probe',listed.stdout)
+        self.assertIn('OpenGL fallback if unavailable',listed.stdout)
         self.assertIn('full game still uses OpenGL',listed.stdout)
         self.assertIn('Direct3D 11/12: Windows-only',listed.stdout)
         version = subprocess.run([str(bin), '--version'],capture_output=True,text=True,timeout=5)

@@ -1,4 +1,5 @@
 #include "dx-frame.hpp"
+#include "dx-captured-wind.hpp"
 #include <cassert>
 #include <iostream>
 namespace {
@@ -31,5 +32,19 @@ int main(){
     View invalid=v;invalid.right=v.forward;bool rejected=false;
     try{capturedBasis(invalid);}catch(const std::invalid_argument&){rejected=true;}
     assert(rejected);
+    View grass;grass.rustleCenter={0,0,0};grass.rustleRadius=2.;grass.rustleStrength=.25f;
+    const Vec near{.5,0,0},far{50,0,0};
+    const auto field=dxwind::capture(grass,0);
+    const auto leaf=dxwind::bend(near,9.125f,field);
+    assert(leaf.x>near.x&&leaf.y<near.y&&leaf.z==0.);
+    assert(dxwind::bend(near,9.f,field)==near);
+    assert(dxwind::bend(near,3.234375f,field)==near); // micro-vault tag is not wind
+    assert(dxwind::bend(far,9.125f,field)==far);
+    grass.rustleStrength=0;grass.weather=fieldweather::at(42,65);grass.effectTime=65;
+    const auto windy=dxwind::capture(grass,3),low=dxwind::capture(grass,2);
+    assert(windy.amplitude>0&&low.amplitude==0);
+    const auto sway=dxwind::bend(near,9.125f,windy);
+    assert(length(sway-near)>0&&length(sway-near)<.1);
+    grass.submerged=true;assert(dxwind::capture(grass,3).amplitude==0);
     std::cout<<"PASS exact captured camera basis, eye-relative 44um separation, pose and native clip/log depth policy\n";
 }

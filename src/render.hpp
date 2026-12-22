@@ -24,7 +24,7 @@ public:
     void tube(Vec from,Vec to,double radius,int material,Color shade={1,1,1},int sides=8);
     void stone(Vec position,double radius,int material,Color shade={1,1,1},int rings=5,int sides=8);
 };
-namespace renderpacket { struct GeometryRevision; struct Frame; class Recorder; enum class Target; }
+namespace renderpacket { struct GeometryRevision; struct HudAtlases; struct Frame; struct PacketOnlyTag; struct TargetCaps; class RetainGeometry; class Recorder; enum class Target; }
 struct Mesh {
     unsigned vao{},buffer{},indexBuffer{};
     int vertices{};
@@ -127,7 +127,13 @@ struct Light {
     Color tint{1.f,.79f,.49f};
 };
 class Renderer {
+    std::shared_ptr<const renderpacket::HudAtlases> packetHudAtlases;
+    std::unique_ptr<renderpacket::RetainGeometry> packetScope;
+    std::unique_ptr<renderpacket::Recorder> ownedPacketRecorder;
+    bool cpuPacketsOnly{};
     renderpacket::Recorder* packetRecorder{}; // non-owning, opt-in proof scope
+    void beginPacketFrame();
+    void finishPacketHud();
     void packetDraw(const Mesh&,renderpacket::Target,Vec,double,double,const Cut*,float,float,float,bool,double,double);
     std::array<unsigned,4> worldPrograms{};
     // Object numbers are local to the active OpenGL context, not process-wide.
@@ -152,6 +158,8 @@ class Renderer {
     graphicsbackend::TargetFailureLatch failedTargets_,failedMsTargets_;
     GraphicsOptions graphics_{};
     int activeBackend_=0; // the engine actually running, never conflated with requested backend
+    int nativeSceneWidth_{},nativeSceneHeight_{},nativeSamples_=1;
+    bool nativeShadowReady_{};
     unsigned postProgram{};
     // GLSL uniforms retain their values until that program is relinked.
     struct PostUniformState {
@@ -203,11 +211,22 @@ class Renderer {
     void glyph(float x,float y,float w,float h,int character,Color tint,bool menu=false);
 public:
     // Caller retains ownership until detached; attach between frames.
-    void recordPackets(renderpacket::Recorder* recorder){packetRecorder=recorder;}
+    void recordPackets(renderpacket::Recorder* recorder){packetRecorder=recorder?recorder:ownedPacketRecorder.get();}
     const renderpacket::Frame* lastRecordedFrame() const;
+    // Verification or a new native device cannot consume a CPU/GL-only cached atlas.
+    void refreshRecordedCanopy(){if(packetRecorder)canopyValid=false;}
     void activeBackend(int backend){activeBackend_=backend;}
     int activeBackend() const{return activeBackend_;}
+    // Actual presented target feedback is for UI only. Keep prospective
+    // packet dimensions/sample counts separate from hardware allocations.
+    void nativeTargetFeedback(unsigned w,unsigned h,unsigned samples,bool shadows){
+        nativeSceneWidth_=int(w);nativeSceneHeight_=int(h);nativeSamples_=int(samples);nativeShadowReady_=shadows;
+    }
+    int displayRenderWidth() const{return activeBackend_==3&&nativeSceneWidth_>0?nativeSceneWidth_:internalRenderWidth();}
+    int displayRenderHeight() const{return activeBackend_==3&&nativeSceneHeight_>0?nativeSceneHeight_:internalRenderHeight();}
     explicit Renderer(const std::filesystem::path& assets);
+    Renderer(renderpacket::PacketOnlyTag,const std::filesystem::path& assets);
+    Renderer(renderpacket::PacketOnlyTag,const std::filesystem::path& assets,renderpacket::TargetCaps caps);
     Renderer(const Renderer&)=delete;
     Renderer& operator=(const Renderer&)=delete;
 

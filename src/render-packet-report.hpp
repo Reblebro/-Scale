@@ -65,7 +65,7 @@ inline Receipt inspect(const Frame& frame){
 inline void writeReceipt(const Frame& frame,const std::filesystem::path& output){
     const Receipt r=inspect(frame);
     std::ofstream out(output);if(!out)throw std::runtime_error("cannot write packet receipt");
-    out<<std::setprecision(17)<<"backend=OPENGL_SUBMITTED (not a DirectX frame)\n"
+    out<<std::setprecision(17)<<(frame.plannedTargets?"backend=CPU_PACKET (no GPU framebuffer)\n":"backend=OPENGL_SUBMITTED (not a DirectX frame)\n")
        <<"drawable="<<frame.drawableWidth<<'x'<<frame.drawableHeight
        <<" scene="<<frame.sceneWidth<<'x'<<frame.sceneHeight<<" samples="<<frame.samples<<'\n'
        <<"camera="<<frame.view.camera.x<<','<<frame.view.camera.y<<','<<frame.view.camera.z

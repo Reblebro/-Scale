@@ -13,7 +13,14 @@
 #include "dlss-integration.hpp"
 #include "native-backend-probe.hpp"
 #include "dx-native.hpp"
+#include "dx-sdl-window.hpp"
 #include "render-command-packet.hpp"
+// Windows capability headers may define the legacy near/far macros.
+#ifdef _WIN32
+#undef near
+#undef far
+#endif
+#include "dx-replay.hpp"
 #include <chrono>
 #include <charconv>
 #include <cstdlib>
@@ -187,7 +194,7 @@ void reportRenderers(std::ostream& out){
     out<<"Vulkan: native scene renderer not yet implemented\n";
 #endif
     out<<"D3D11: native Windows geometry preview available (--dx-preview d3d11); full game still uses OpenGL\n";
-    out<<"D3D12: native Windows geometry preview available (--dx-preview d3d12); full game still uses OpenGL\n";
+    out<<"D3D12: experimental native Windows gameplay after actual startup probe; OpenGL fallback if unavailable\n";
     out<<"DLSS / hardware RTX: not active in any current !Scale renderer\n";
 }
 #ifndef _WIN32
@@ -232,8 +239,25 @@ bool isZinkContext(){
 struct Window {
     SDL_Window* handle{};
     SDL_GLContext context{};
-    bool fullscreen=false,offscreen=false;
-    explicit Window(bool windowed,bool hidden,bool capture,bool campaignProfile=false) {
+    bool fullscreen=false,offscreen=false,nativeDx=false;
+    explicit Window(bool windowed,bool hidden,bool capture,bool campaignProfile=false,bool dx=false):nativeDx(dx) {
+        if(nativeDx){
+#ifdef _WIN32
+            if(SDL_Init(platform::InitVideo)!=0)throw std::runtime_error(SDL_GetError());
+            auto flags=platform::Resizable|platform::HighDpi|(hidden?platform::Hidden:0);
+            handle=SDL_CreateWindow("!Scale | Native DX12 prototype",platform::Center,platform::Center,
+                hidden?960:1280,hidden?540:720,flags);
+            if(!handle||!dxsdl::hwnd(handle)){
+                if(handle)SDL_DestroyWindow(handle);
+                handle=nullptr;SDL_Quit();
+                throw std::runtime_error("Could not obtain a native Windows SDL window for DX12.");
+            }
+            fullscreen=!hidden&&!windowed&&SDL_SetWindowFullscreen(handle,platform::Fullscreen)==0;
+            return;
+#else
+            throw std::runtime_error("Native DX12 live prototype requires Windows.");
+#endif
+        }
         std::vector<const char*> choices{nullptr};
         if(!hidden && !std::getenv("SDL_VIDEODRIVER") && std::getenv("DISPLAY") && std::getenv("WAYLAND_DISPLAY"))
             choices={"x11","wayland"};
@@ -262,7 +286,13 @@ struct Window {
         }
         throw std::runtime_error("Could not open OpenGL 3.3 ("+why+"). Try launching with --windowed --software.");
     }
-    ~Window(){SDL_GL_DeleteContext(context);SDL_DestroyWindow(handle);SDL_Quit();}
+    ~Window(){if(context)SDL_GL_DeleteContext(context);if(handle)SDL_DestroyWindow(handle);SDL_Quit();}
+    void drawable(int* w,int* h)const{
+#ifdef _WIN32
+        if(nativeDx){if(!dxsdl::drawable(handle,*w,*h))*w=*h=0;return;}
+#endif
+        SDL_GL_GetDrawableSize(handle,w,h);
+    }
     bool useWarp=false, preferWarp=false, relative=false;
     void center(int& x,int& y) const {
         SDL_GetWindowSize(handle,&x,&y);
@@ -382,6 +412,21 @@ int main(int argc,char* argv[]) {
     }
     for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--dx-scene-report")
         return dxnative::reportScene(std::cout);
+    for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--dx-shader-check")
+        return dxnative::checkShaders(std::cout);
+    for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--dx-replay-report"){
+        if(i+1>=argc){std::cerr<<"--dx-replay-report requires a developer archive path\n";return 2;}
+        try{
+            const auto archive=dxreplay::read(argv[i+1]);
+            std::cout<<"Actual captured scene subset: "<<archive.scene.packets.size()<<" draw packets, "
+                     <<archive.scene.mesh.vertices.size()<<" retained vertices, "<<archive.scene.mesh.indices.size()/3
+                     <<" triangles; "<<archive.width<<'x'<<archive.height<<" original drawable\n"
+                     <<"Unported sky/post/HUD/shadow commands: "<<archive.omittedSky<<'/'
+                     <<archive.omittedPost<<'/'<<archive.omittedHud<<'/'<<archive.omittedShadow
+                     <<"; cached canopy dependency "<<archive.cachedCanopy<<". Not a complete gameplay frame.\n";
+            return 0;
+        }catch(const std::exception& e){std::cerr<<"Invalid replay: "<<e.what()<<'\n';return 1;}
+    }
     for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--dlss-readiness"){
         dlss::reportReadiness(std::cout);
         return 0;
@@ -405,6 +450,19 @@ int main(int argc,char* argv[]) {
             const std::string_view v=argv[j];
             if(v=="--dx-warp")options.warp=true;
             if(v=="--dx-hidden")options.hidden=true;
+            if(v=="--dx-replay" || v=="--dx-capture"){
+                auto& path=v=="--dx-replay"?options.replay:options.capture;
+                if(!path.empty() || j+1>=argc || std::string_view(argv[j+1]).empty() ||
+                   std::string_view(argv[j+1]).starts_with("--")){
+                    std::cerr<<v<<" requires one file path\n";return 2;
+                }
+                const std::string_view raw=argv[++j];
+                try{
+                    path=std::filesystem::path(std::u8string(raw.begin(),raw.end()));
+                }catch(const std::filesystem::filesystem_error&){
+                    std::cerr<<v<<" requires a valid UTF-8 file path\n";return 2;
+                }
+            }
             if(v=="--dx-frames"){
                 if(j+1>=argc){std::cerr<<"Missing --dx-frames count\n";return 2;}
                 unsigned count=0;const std::string_view value=argv[++j];
@@ -415,7 +473,15 @@ int main(int argc,char* argv[]) {
                 options.frames=count;
             }
         }
+        if(options.api!=dxlifecycle::Api::D3D12 &&
+           (!options.replay.empty() || !options.capture.empty())){
+            std::cerr<<"DirectX replay and capture require --dx-preview d3d12\n";return 2;
+        }
         return dxnative::runPreview(options,std::cout);
+    }
+    for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--dx-replay" ||
+                               std::string_view(argv[i])=="--dx-capture"){
+        std::cerr<<"DirectX replay and capture require --dx-preview d3d12\n";return 2;
     }
     for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--graphics-report"){
         reportRenderers(std::cout);
@@ -437,12 +503,22 @@ int main(int argc,char* argv[]) {
         std::filesystem::path smoke;
         int renderPercent=100,benchmarkPreset=-1;bool explicitRenderScale=false;
         bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
+        bool dxLivePrototype=false,dxLiveSmoke=false,dxLiveWarp=false;
+        std::filesystem::path dxLiveCapture;
         bool renderPacketProof=false,fractalTest=false,worldThreadTest=false,generatedHorrorTest=false,windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,campaignBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
         for(int i=1;i<argc;i++) {
             std::string_view arg=argv[i];
             if(arg=="--windowed")windowed=true;
             else if(arg=="--no-save")noSave=true;
             else if(arg=="--render-packet-proof")renderPacketProof=true;
+            else if(arg=="--dx-live-prototype")dxLivePrototype=true;
+            else if(arg=="--dx-live-smoke")dxLivePrototype=dxLiveSmoke=true;
+            else if(arg=="--dx-live-warp")dxLiveWarp=true;
+            else if(arg=="--dx-live-capture" && i+1<argc){
+                std::string_view raw=argv[++i];
+                if(raw.empty()||raw.starts_with("--"))throw std::runtime_error("Missing live capture path.");
+                dxLiveCapture=std::filesystem::path(std::u8string(raw.begin(),raw.end()));
+            }
             else if(arg=="--self-test")verify=true;
             else if(arg=="--play-test")playTest=true;
             else if(arg=="--campaign-sub-play-test")scoutPlayTest=true;
@@ -511,11 +587,15 @@ int main(int argc,char* argv[]) {
                     "  --benchmark-campaign  300 measured full-scene frames at each of zoom 0, 2, 5 (1920 x 1080)\n"
                     "  --benchmark-preset standard|pace120  Use an isolated preset for a benchmark\n"
                     "  --render-scale 25-200  Set 3D render resolution without scaling the HUD\n"
-                    "  --renderer opengl|vulkan|d3d11|d3d12  Select API (unported APIs run OpenGL fallback)\n"
+                    "  --renderer opengl|vulkan|d3d11|d3d12  Select API (experimental DX12 checks device before opening saves)\n"
                     "  --list-renderers  Show available renderer choices and fallbacks\n"
                     "  --dx-preview d3d11|d3d12  Launch real native Windows geometry + swapchain test\n"
                     "  --dx-warp --dx-hidden --dx-frames N  Preview options (WARP is software)\n"
+                    "  --dx-replay PATH --dx-capture PATH  DX12 captured scene replay and final RGB PPM\n"
+                    "  --dx-live-prototype --no-save  Experimental native DX12 game, no GL or save access\n"
+                    "  --dx-live-smoke --dx-live-warp --no-save  Native live WARP smoke test\n"
                     "  --dx-scene-report  Validate DirectX scene packets and frustum culling without a GPU\n"
+                    "  --dx-shader-check  Compile all exact native SM5 runtime shaders, no device or save\n"
                     "  --graphics-report  Inspect Vulkan queues, swapchain, RTX extension prerequisites\n"
                     "  --preview-menu PREFIX  Capture menu scene animation and test world selection\n"
                     "  --preview-realms PREFIX  Render all seven hidden realms in a temporary world\n"
@@ -532,8 +612,21 @@ int main(int argc,char* argv[]) {
             }else throw std::runtime_error("Unknown option: "+std::string(arg));
         }
         if(benchmarkPreset>=0 && !benchmark)throw std::runtime_error("--benchmark-preset requires a benchmark.");
-        const bool hidden=generatedHorrorTest || !smoke.empty() || playTest || scoutPlayTest || patrolTest || startup || benchmark || witnessRecoilTest;
+        const bool hidden=dxLiveSmoke || generatedHorrorTest || !smoke.empty() || playTest || scoutPlayTest || patrolTest || startup || benchmark || witnessRecoilTest;
         interactive=!hidden && !verify && !installation;
+        if(!dxLiveCapture.empty()&&!dxLiveSmoke)throw std::runtime_error("Live readback is limited to the no-save smoke test.");
+        if(dxLiveWarp&&!dxLivePrototype)throw std::runtime_error("--dx-live-warp requires the native live prototype.");
+        if(dxLivePrototype){
+            if(!noSave||explicitSave||renderPacketProof||verify||installation||!smoke.empty()||
+               generatedHorrorTest||playTest||scoutPlayTest||patrolTest||startup||benchmark||witnessRecoilTest)
+                throw std::runtime_error("Live DX12 prototype requires --no-save and no other verification/save mode.");
+#ifndef _WIN32
+            throw std::runtime_error("Native DX12 live prototype is only available on Windows; use OpenGL on Linux.");
+#endif
+            if(explicitBackend&&requestedBackend!=BackendRequest::D3D12)
+                throw std::runtime_error("Live DX12 prototype cannot be combined with another renderer.");
+            explicitBackend=true;requestedBackend=BackendRequest::D3D12;
+        }
         if(renderPacketProof&&(!noSave||(!fractalTest&&!graphicsPreview)||smoke.empty()))
             throw std::runtime_error("--render-packet-proof requires --no-save with --verify-fractal or --preview-graphics.");
         std::optional<renderpacket::RetainGeometry> retainedPacketGeometry;
@@ -557,12 +650,54 @@ int main(int argc,char* argv[]) {
         if(!hidden && !graphicsFile.empty())savedGraphics.load(graphicsFile);
         if(benchmarkPreset>=0)savedGraphics.preset(benchmarkPreset);
         if(!explicitBackend)requestedBackend=static_cast<BackendRequest>(savedGraphics.backend);
-        if(requestedBackend==BackendRequest::D3D11 || requestedBackend==BackendRequest::D3D12){
-            std::cerr<<"!Scale: Direct3D "<<(requestedBackend==BackendRequest::D3D11?"11":"12")
-                     <<" selected but native scene commands are still in development; using OpenGL 3.3 for this launch.\n";
-        }
         std::unique_ptr<Window> activeWindow;
         std::unique_ptr<Renderer> activeRenderer;
+        std::unique_ptr<dxnative::LiveSurface> live;
+#ifdef _WIN32
+        const bool requestNativeGame=!dxLivePrototype&&!hidden&&requestedBackend==BackendRequest::D3D12;
+        if(dxLivePrototype||requestNativeGame){
+            try{
+                auto attempt=std::make_unique<Window>(dxLivePrototype?true:windowed,hidden,false,false,true);
+                auto gpu=std::make_unique<Renderer>(renderpacket::PacketOnly,base/"assets");
+                auto surface=std::make_unique<dxnative::LiveSurface>(dxsdl::hwnd(attempt->handle),dxLiveWarp);
+                if(!surface->available())throw std::runtime_error("Native DX12 window unavailable.");
+                if(requestNativeGame){
+                    // Prove a real device, shader pipeline, resources and Present
+                    // using a disposable campaign BEFORE opening a player save.
+                    // No world lock or migration backup has been touched.
+                    gpu->graphics()=savedGraphics;gpu->graphics().backend=3;
+                    int w=0,h=0;attempt->drawable(&w,&h);
+                    if(w<=0||h<=0)throw std::runtime_error("Native drawable unavailable.");
+                    {
+                        Game probe(*gpu,data,{},false,true);probe.readOnly();
+                        for(int j=0;j<8;++j)probe.draw(std::min(w,480),std::min(h,270));
+                        gpu->refreshRecordedCanopy();
+                        probe.draw(w,h);
+                        const auto* packet=gpu->lastRecordedFrame();
+                        if(!packet||!packet->complete)throw std::runtime_error("Native startup packet incomplete.");
+                        const auto presented=surface->submit(*packet,std::cout);
+                        if(presented.status!=dxnative::LiveStatus::Presented)
+                            throw std::runtime_error("Native startup could not present: "+presented.detail);
+                        gpu->nativeTargetFeedback(presented.sceneWidth,presented.sceneHeight,presented.samples,
+                            presented.omittedShadows==0&&!presented.cachedCanopyOmitted);
+                    }
+                    gpu->refreshRecordedCanopy(); // the real campaign/picker owns its own next map
+                }
+                activeRenderer=std::move(gpu);activeWindow=std::move(attempt);live=std::move(surface);
+                std::cout<<"!Scale: experimental native DirectX 12 game backend (no OpenGL context).\n";
+            }catch(const std::exception& error){
+                if(dxLivePrototype)throw;
+                std::cerr<<"!Scale: native DX12 startup failed ("<<error.what()<<"). No player save opened; falling back to OpenGL 3.3.\n";
+            }
+        }
+        if(!dxLivePrototype&&requestedBackend==BackendRequest::D3D11)
+            std::cerr<<"!Scale: Direct3D 11 game backend is not implemented; using OpenGL 3.3.\n";
+        if(!dxLivePrototype&&hidden&&requestedBackend==BackendRequest::D3D12)
+            std::cerr<<"!Scale: native DX12 gameplay proof uses explicit --dx-live-smoke; this verification uses OpenGL.\n";
+#else
+        if(requestedBackend==BackendRequest::D3D11||requestedBackend==BackendRequest::D3D12)
+            std::cerr<<"!Scale: native Direct3D is Windows-only; using OpenGL 3.3.\n";
+#endif
         bool zinkActive=false;
 #ifndef _WIN32
         MesaEnvironment mesa;
@@ -603,7 +738,49 @@ int main(int argc,char* argv[]) {
         // Keep the player's REQUESTED backend independent of the API drawing
         // this frame. This allows DX11/12 to be refined in later updates.
         renderer.graphics().backend=explicitBackend?int(requestedBackend):savedGraphics.backend;
-        renderer.activeBackend(zinkActive?1:0);
+        renderer.activeBackend(live?3:(zinkActive?1:0));
+        const auto presentLive=[&](const std::filesystem::path& capture=std::filesystem::path{}){
+            if(!live)return false;
+            const auto* frame=renderer.lastRecordedFrame();
+            if(!frame||!frame->complete)throw std::runtime_error("Packet-only native renderer returned an incomplete frame.");
+            auto result=live->submit(*frame,std::cout,capture);
+#ifdef _WIN32
+            if(result.status==dxnative::LiveStatus::RecreateRequired){
+                // Explicit prototype-only resource rebuild on topology changes.
+                // No Game, simulation or save state is reset.
+                live.reset();
+                live=std::make_unique<dxnative::LiveSurface>(dxsdl::hwnd(window.handle),dxLiveWarp);
+                renderer.refreshRecordedCanopy(); // next frame regenerates a cache absent on the new device
+                result=live->submit(*frame,std::cout,capture);
+            }
+#endif
+            if(result.status==dxnative::LiveStatus::Presented||result.status==dxnative::LiveStatus::Occluded){
+                renderer.activeBackend(3);renderer.nativeTargetFeedback(result.sceneWidth,result.sceneHeight,result.samples,
+                    result.omittedShadows==0&&!result.cachedCanopyOmitted);
+                return result.status==dxnative::LiveStatus::Presented;
+            }
+            if(result.status==dxnative::LiveStatus::Suspended)return false;
+            throw std::runtime_error("Native DX12 live prototype could not present: "+result.detail+
+                ". User saves are untouched; relaunch normally for OpenGL.");
+        };
+        if(dxLiveSmoke){
+            Game test(renderer,data,{},false,true);test.readOnly();
+            renderer.graphics().preset(1);
+            // Warm real streamed chunks with CPU packet draws before the
+            // measured native submits; do not present or count warmup frames.
+            for(int j=0;j<18;++j)test.draw(480,270);
+            renderer.refreshRecordedCanopy(); // warm packets were never submitted to a native device
+            Motion move;move.ahead=.35;
+            const auto smokeStart=std::chrono::steady_clock::now();
+            for(int i=0;i<3;++i){
+                test.look(3.,0.);test.update(1./60.,move);test.draw(960,540);
+                if(!presentLive(i==2?dxLiveCapture:std::filesystem::path{})||renderer.activeBackend()!=3)throw std::runtime_error("Native live frame was not submitted.");
+            }
+            const auto elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-smokeStart).count();
+            std::cout<<"PASS native DX12 live game: three actual moving campaign frames (experimental, no GL context, no save)\n"
+                     <<"Measured entire three-frame smoke wall time including CPU updates, GPU waits and readback: "<<elapsed<<" ms (not a sustained FPS benchmark).\n";
+            return 0;
+        }
         // Preserve the player's saved resolution. --render-scale is applied
         // below only when explicitly requested, never on every launch.
         if(explicitRenderScale)renderer.renderScale(renderPercent);
@@ -631,7 +808,7 @@ int main(int argc,char* argv[]) {
                 scout.verifyCampaignScout();
             }else if(horrorVerify)game.verifyHorror(smoke);
             else if(campaignBenchmark){
-                int w=0,h=0;SDL_GL_GetDrawableSize(window.handle,&w,&h);
+                int w=0,h=0;window.drawable(&w,&h);
                 if(w!=1920||h!=1080)throw std::runtime_error("Campaign profile requires a real 1920x1080 drawable.");
                 using GetString=const unsigned char*(*)(unsigned);
                 const auto get=reinterpret_cast<GetString>(SDL_GL_GetProcAddress("glGetString"));
@@ -662,7 +839,7 @@ int main(int argc,char* argv[]) {
         }
         const auto sharedControls=save.parent_path()/"controls";
         auto appliedGraphics=renderer.graphics();
-        SDL_GL_SetSwapInterval(appliedGraphics.vsync);
+        if(window.context)SDL_GL_SetSwapInterval(appliedGraphics.vsync);
         const bool selectWorld=!explicitSave && !noSave && !save.empty();
         if(selectWorld){
             save=save.parent_path()/"campaigns"/"0.6.0"/"world.save";
@@ -800,7 +977,7 @@ int main(int argc,char* argv[]) {
                     else if(game && game->commandWheelOpen()){
                         int lw,lh,w,h;
                         SDL_GetWindowSize(window.handle,&lw,&lh);
-                        SDL_GL_GetDrawableSize(window.handle,&w,&h);
+                        window.drawable(&w,&h);
                         if(lw>0 && lh>0 && w>0 && h>0)
                             game->pointCommandWheel(float(event.motion.x)*w/lw,
                                                     float(event.motion.y)*h/lh);
@@ -808,7 +985,7 @@ int main(int argc,char* argv[]) {
                     else if(game && game->navigating()){
                         int logicalW,logicalH,w,h;
                         SDL_GetWindowSize(window.handle,&logicalW,&logicalH);
-                        SDL_GL_GetDrawableSize(window.handle,&w,&h);
+                        window.drawable(&w,&h);
                         if(logicalW>0 && logicalH>0 && w>0 && h>0)
                             game->menuHover(float(event.motion.x)*w/logicalW,float(event.motion.y)*h/logicalH);
                     }
@@ -821,7 +998,7 @@ int main(int argc,char* argv[]) {
                     else if((picker || (game && game->navigating())) && event.button.button==1){
                         int logicalW,logicalH,w,h;
                         SDL_GetWindowSize(window.handle,&logicalW,&logicalH);
-                        SDL_GL_GetDrawableSize(window.handle,&w,&h);
+                        window.drawable(&w,&h);
                         if(logicalW>0 && logicalH>0 && w>0 && h>0){
                             const float x=float(event.button.x)*w/logicalW,y=float(event.button.y)*h/logicalH;
                             if(picker)picker->click(x,y,w,h);
@@ -1198,14 +1375,14 @@ int main(int argc,char* argv[]) {
                 exitCode=UpdateMenuRestart;
                 break;
             }
-            int width,height;SDL_GL_GetDrawableSize(window.handle,&width,&height);
+            int width,height;window.drawable(&width,&height);
             if(width>0 && height>0){
                 if(game)game->draw(width,height);
                 else picker->draw(width,height);
-                if(!window.offscreen)SDL_GL_SwapWindow(window.handle);
+                if(live)presentLive();else if(!window.offscreen)SDL_GL_SwapWindow(window.handle);
             }
             if(renderer.graphics()!=appliedGraphics){
-                if(renderer.graphics().vsync!=appliedGraphics.vsync)SDL_GL_SetSwapInterval(renderer.graphics().vsync);
+                if(window.context&&renderer.graphics().vsync!=appliedGraphics.vsync)SDL_GL_SetSwapInterval(renderer.graphics().vsync);
                 appliedGraphics=renderer.graphics();appliedGraphics.save(graphicsFile);
             }
             const int cap=std::array<int,5>{0,30,45,60,120}[appliedGraphics.fps];

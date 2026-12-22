@@ -22,6 +22,7 @@
 #include "fractal-macro-clues.hpp"
 #include "fractal-vault-art.hpp"
 #include "render-packet-report.hpp"
+#include "dx-replay.hpp"
 #include "fractal-rootheart-art.hpp"
 #include "scenic-lighting.hpp"
 #include "lantern-art.hpp"
@@ -5741,15 +5742,17 @@ void Game::drawSettings(float s){
         renderer.text(x+24*k,y+634*k,
                       "UP/DOWN Select    LEFT/RIGHT Adjust    TAB Next column    ESC Back   |   Motion blur removed",
                       subduedInk,.66f*k);
-        const std::string dimensions=std::to_string(renderer.internalRenderWidth())+"x"+
-            std::to_string(renderer.internalRenderHeight());
+        const std::string dimensions=std::to_string(renderer.displayRenderWidth())+"x"+
+            std::to_string(renderer.displayRenderHeight());
         std::string status="3D "+dimensions+"  |  HUD "+std::to_string(renderer.width())+
             "x"+std::to_string(renderer.height());
         if(renderer.postprocessingUnavailable())status="Post effects bypassed: framebuffer unavailable";
         else if(renderer.renderScaleLimitedByDriver())
             status="GPU limit: "+dimensions+" ("+std::to_string(renderer.effectiveRenderScale())+"%)";
-        else if(graphicsRow==18 || renderer.graphics().backend!=renderer.activeBackend())
-            status="Rendering API requires restart; DX11/DX12 still experimental";
+        else if(renderer.graphics().backend!=renderer.activeBackend())
+            status="Selected API inactive; restart to retry (OpenGL fallback)";
+        else if(graphicsRow==18 && renderer.activeBackend()==3)
+            status="DX12 active (experimental native backend)";
         const float statusScale=std::min(.57f*k,360*k/std::max(1.f,renderer.textWidth(status)));
         renderer.text(x+818*k,y+568*k,status,subduedInk,statusScale);
         return;
@@ -6589,11 +6592,42 @@ void Game::load(){
     }
 }
 void Game::capture(std::filesystem::path p){
+    // Standalone replay witnesses must own their actual shadow producer,
+    // not accidentally depend on an atlas built by an earlier GL frame.
+    // Normal screenshots and normal gameplay do not request this redraw.
+    bool archiveSelected=false;
+    if(renderer.lastRecordedFrame()){
+        if(const char* stage=std::getenv("SCALE_DX_CAPTURE_STAGE");stage&&*stage){
+            std::string_view stages=stage;
+            if(stages.size()>128)throw std::runtime_error("DX capture stage selector is too long");
+            const auto name=p.filename().string();
+            while(!stages.empty()){
+                const auto comma=stages.find(',');
+                const auto match=stages.substr(0,comma);
+                if(!match.empty()&&name.find(match)!=std::string::npos)archiveSelected=true;
+                if(comma==std::string_view::npos)break;
+                stages.remove_prefix(comma+1);
+            }
+        }
+        if(archiveSelected&&renderer.lastRecordedFrame()->requiresCachedCanopy){
+            renderer.refreshRecordedCanopy();
+            draw(fieldWidth,fieldHeight);renderer.settle();
+            if(!renderer.lastRecordedFrame()||renderer.lastRecordedFrame()->requiresCachedCanopy)
+                throw std::runtime_error("Independent DX witness could not regenerate the captured shadow producer.");
+        }
+    }
     renderer.screenshot(p);
     if(const auto* submitted=renderer.lastRecordedFrame()){
-        p+= ".packet.txt";renderpacket::writeReceipt(*submitted,p);
+        auto sidecar=p;sidecar+=".packet.txt";renderpacket::writeReceipt(*submitted,sidecar);
+        if(archiveSelected){
+            auto archive=p;archive+=".dxreplay";
+            dxreplay::write(dxreplay::fromFrame(*submitted),archive);
+            std::cout<<"PASS archived actual scene draw subset: "<<archive.filename().string()
+                     <<" (not complete DirectX parity)"<<std::endl;
+        }
     }
 }
+
 void Game::smoke(std::filesystem::path prefix){
     auto show=[&](const std::string& name){
         for(int i=0;i<15;i++)draw(1280,720);
@@ -7214,6 +7248,38 @@ void Game::previewGraphics(const std::filesystem::path& path){
             WeatherShot{"front-clear",trail,trailYaw,.19,12.,clear},
             WeatherShot{"front-overcast",trail,trailYaw,.19,12.,damp}
         };
+        // Separate native replay witness gate. The full 36-image weather
+        // regression below remains mandatory when this diagnostic is absent.
+        if(const char* replayProof=std::getenv("SCALE_DX_WEATHER_REPLAY_ONLY");
+           replayProof&&std::string_view(replayProof)=="1"){
+            for(const auto& scene:shots){
+                const std::string_view label=scene.label;
+                if(label!="coastal-mist"&&label!="forest-shafts"&&label!="night"&&label!="front-clear")continue;
+                feet=scene.place;yaw=scene.heading;pitch=scene.pitch;
+                world.stream(floorCell(feet),3);
+                solarClock=solarcycle::CycleSeconds*scene.hour/24.;
+                night=solarcycle::at(solarClock).night;playTime=scene.time;neutralWeatherProof=false;
+                const bool ultra=label=="front-clear";
+                renderer.graphics().preset(ultra?3:2);
+                for(int j=0;j<18;++j)draw(640,360);
+                const int width=ultra?1920:1280,height=ultra?1080:720;
+                draw(width,height);
+                renderer.refreshRecordedCanopy(); // standalone archive owns its actual casters
+                draw(width,height);
+                renderer.settle();
+                if(!renderer.lastRecordedFrame())throw std::runtime_error("DX weather witness requires actual packet capture.");
+                const int expected=renderer.graphics().resolution;
+                if(renderer.postprocessingUnavailable()||renderer.renderScaleLimitedByDriver()||
+                   renderer.internalRenderWidth()!=width*expected/100||renderer.internalRenderHeight()!=height*expected/100)
+                    throw std::runtime_error("DX weather witness: real scene allocation failed.");
+                capture(path.string()+"-"+scene.label+(ultra?"-ultra-4k.ppm":"-high-live.ppm"));
+                std::cout<<"DX WEATHER "<<scene.label<<" real scene "<<renderer.internalRenderWidth()<<"x"<<renderer.internalRenderHeight()
+                         <<" -> "<<width<<"x"<<height<<std::endl;
+            }
+            renderer.graphics()=previous;
+            std::cout<<"PASS DX weather replay witnesses: coast, land, night and native 4K scene allocation\n";
+            return;
+        }
         for(const auto& scene:shots){
             feet=scene.place;yaw=scene.heading;pitch=scene.pitch;
             world.stream(floorCell(feet),3);

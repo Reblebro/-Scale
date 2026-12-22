@@ -1,7 +1,9 @@
 // Run against the real desktop Renderer and a hidden OpenGL 3.3 SDL context.
 #include "render-command-packet.hpp"
 #include "platform.hpp"
+#include "dx-replay.hpp"
 #include <fstream>
+#include <cstring>
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
@@ -26,7 +28,9 @@ int main(int argc,char** argv){
     const auto context=SDL_GL_CreateContext(window);require(context,SDL_GetError());
     {
         rp::Recorder record;
-        Renderer r("assets");
+        std::optional<Renderer> owned;
+        {rp::RetainGeometry fonts;owned.emplace("assets");}
+        auto& r=*owned;
         r.graphics().preset(0);
         r.graphics().resolution=78;
         r.graphics().shadows=2;
@@ -89,6 +93,23 @@ int main(int argc,char** argv){
             require(post.sceneWidth==f->sceneWidth&&post.drawableWidth==w&&post.samples==r.activeSamples(),"post dimensions not actual");
             require(hud.triangles.size()>6&&hud.triangles.front().font==0.&&
                 hud.triangles[6].font==2.&&!hud.state.depthTest&&!hud.state.cullBack,"HUD batch data lost");
+            require(hud.atlases!=nullptr,"live GL font atlases not retained at bootstrap");
+            const auto compareAtlas=[](const auto& bytes,const fs::path& asset){
+                std::ifstream raw(asset,std::ios::binary);
+                std::vector<std::uint8_t> expected((std::istreambuf_iterator<char>(raw)),{});
+                return expected.size()==bytes.size()&&std::equal(expected.begin(),expected.end(),bytes.begin());
+            };
+            require(compareAtlas(hud.atlases->glyphs,"assets/font.gray")&&compareAtlas(hud.atlases->menu,"assets/menu.gray"),
+                "replay glyph bytes differ from real GL atlas upload");
+            const auto aReplay=dxreplay::fromFrame(*f);
+            require(aReplay.hud&&!aReplay.omittedHud&&aReplay.hud->triangles.size()==hud.triangles.size(),"native HUD not admitted");
+            const auto archivePath=out/"packet-v3.scdxrp";
+            dxreplay::write(aReplay,archivePath);const auto bReplay=dxreplay::read(archivePath);
+            require(bReplay.hud&&compareAtlas(bReplay.hud->atlases->glyphs,"assets/font.gray")&&
+                compareAtlas(bReplay.hud->atlases->menu,"assets/menu.gray")&&
+                bReplay.hud->triangles.size()==hud.triangles.size()&&
+                !std::memcmp(bReplay.hud->triangles.data(),hud.triangles.data(),hud.triangles.size()*sizeof(rp::HudVertex)),
+                "actual ordered native HUD v3 roundtrip lost atlas or triangle data");
             auto saved=record.take();require(saved.has_value(),"consumer take lost finalized packet");
             struct Consumer final:rp::Consumer {
                 bool submit(const rp::Frame& frame) override{return frame.complete&&!frame.missingGeometry;}

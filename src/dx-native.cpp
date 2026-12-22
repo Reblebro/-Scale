@@ -1,4 +1,5 @@
 #include "dx-native.hpp"
+#include "natural-world.hpp"
 #include "dx-geometry-bridge.hpp"
 #include "dx-preview-scene.hpp"
 #include "dx-frame.hpp"
@@ -32,12 +33,31 @@ int reportScene(std::ostream& log){
 }
 #ifndef _WIN32
 namespace dxnative {
+int checkShaders(std::ostream& log){log<<"Native D3DCompile requires Windows.\n";return 2;}
 int runPreview(const Options&,std::ostream& log){
     log<<"Native Direct3D preview requires Windows. Game rendering remains OpenGL on Linux.\n";
     return 2;
 }
+struct LiveSurface::Impl {};
+LiveSurface::LiveSurface(void*,bool){}
+LiveSurface::~LiveSurface()=default;
+bool LiveSurface::available()const noexcept{return false;}
+bool LiveSurface::resize(unsigned,unsigned){return false;}
+LiveResult LiveSurface::submit(const renderpacket::Frame&,std::ostream&,const std::filesystem::path&){
+    return {LiveStatus::Unavailable,"Live Direct3D 12 requires Windows."};
+}
 }
 #else
+#include "dx-replay.hpp"
+#include "dx-fractal-world-hlsl.hpp"
+#include "dx-world-terrain-hlsl.hpp"
+#include "dx-geology-volume.hpp"
+#include "world-material-textures.hpp"
+#include "dx-world-material-hlsl.hpp"
+#include "dx-fractal-sky-hlsl.hpp"
+#include "dx-water-hlsl.hpp"
+#include "dx-postprocess.hpp"
+#include <span>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -60,6 +80,8 @@ int runPreview(const Options&,std::ostream& log){
 #include <string>
 #include <thread>
 #include <algorithm>
+#include <vector>
+#include <optional>
 #undef near
 #undef far
 using Microsoft::WRL::ComPtr;
@@ -81,6 +103,15 @@ cbuffer SceneFrame : register(b0) {
     float4 sunAndAmbient;
     float4 fogAndExposure;
     float4 skyColor;
+    float4 localRelic;
+    float4 sapRelic[2];
+    float4 roofCracks[2];
+    float4 replaySettings; // crack strength; reserved
+    float4 waterSunTint,fieldAlignment; // original 256-byte frame prefix
+    float4 fieldLamps[8],fieldTints[8],fieldGates[2];
+    float4 fieldBeam,fieldExtinction,fieldHost,fieldFlags;
+    float4 replayWaterLow,replayWaterCurl,replayWaterChop,replayWaterFineCaustic;
+    float4 replayWaterRipple,replayWaterControl,replayWaterLunar,replayWaterWeather,replayWaterMist,replayWaterSun;
 };
 struct VSInput {
     float3 position : POSITION;
@@ -125,15 +156,283 @@ float4 PSMain(PSInput input) : SV_TARGET {
     return float4(color,1.0);
 }
 )HLSL";
+constexpr const char* replayPixelSource=R"HLSL(
+Texture2D<float> capturedCanopyMap : register(t4);
+Texture2D<float> capturedCreatureMap : register(t5);
+SamplerComparisonState capturedDepthCmp : register(s1);
+cbuffer ReplayShadow : register(b2) {
+    CapturedShadowAtlas capturedTreeAtlas;
+    CapturedShadowAtlas capturedActorAtlas;
+    float4 capturedShadowOptions; // map ready flags, filter, source weight
+};
+cbuffer ReplayDraw : register(b1) {
+    float4 cutLoInset;
+    float4 cutHiMode;
+    float4 worldOriginQuality;
+    float4 drawFogTwoSided;
+    float4 depthForward; // forward.xyz; logarithmic flag
+    float4 depthRange; // near, inverse log2(far/near), reserved
+    float4 wholePhase; // exactly reduced integer origin
+    float4 finePhase; // captured double fractional metre
+};
+float3 dxLocalLight(float3 pos,float3 n,float4 source,float3 tint,float radiusSquared,float floorFacing) {
+    float3 delta=source.xyz-pos;
+    float d2=dot(delta,delta);
+    if(radiusSquared<=0.0 || d2>=radiusSquared)return float3(0,0,0);
+    float fall=1.0-d2/radiusSquared;
+    float facing=floorFacing+(1.0-floorFacing)*max(0.0,dot(n,delta/max(sqrt(d2),.0001)));
+    return tint*fall*fall*facing;
+}
+float3 dxCrackLight(float3 pos,float3 n,float4 source) {
+    float3 delta=source.xyz-pos;
+    float radius=source.w;
+    if(radius<=0.0 || delta.y<=0.0)return float3(0,0,0);
+    float lateral=length(delta.xz-float2(.27,-.18)*delta.y)/radius;
+    float reach=1.0-smoothstep(radius*.85,radius*2.5,delta.y);
+    float dapple=1.0-smoothstep(.14,.85,lateral);
+    float facing=.18+.82*max(0.0,dot(n,dxUnit(delta,float3(0,1,0))));
+    return float3(1.0,.84,.57)*replaySettings.x*dapple*dapple*reach*facing;
+}
+bool dxHostDiscard(float3 relative,float rawMaterial,float quality) {
+    float owner=frac(rawMaterial);
+    if(quality<3. || fieldFlags.x<.5 || owner<=.20 || owner>=.226)return false;
+    float3 delta=relative-fieldHost.xyz;
+    bool selected=owner>.21 && all(abs(delta)<float3(.63,.95,.63));
+    if(fieldFlags.x==2.0&&!selected)return true;
+    if(!selected)return false;
+    if(fieldFlags.x==2.0 && abs(delta.x)<.23 && abs(delta.z)<.23 &&
+        delta.y>-.015 && delta.y<.15)return true;
+    float3 cell=floor(delta*float3(153.,181.,157.));
+    float grain=frac(sin(dot(cell,float3(12.9898,78.233,39.425)))*43758.5453);
+    return grain<fieldHost.w;
+}
+float3 dxFieldLight(float3 pos,float3 n,float microAlignmentWidth) {
+    float3 light=float3(0,0,0);
+    const float trailRadius2=DX_TRAIL_RADIUS_SQUARED;
+    [loop] for(int j=0;j<(int)fieldFlags.z;++j){
+        float3 d=fieldLamps[j].xyz-pos;float d2=dot(d,d);
+        float strength=fieldLamps[j].w;
+        if(strength<0. && d2<trailRadius2){
+            float fall=1.0-d2/trailRadius2;
+            float facing=.48+.52*max(0.0,dot(n,d/max(sqrt(d2),.001)));
+            light+=fieldTints[j].rgb*(-strength)*fall*fall*facing;
+        }else if(strength>0. && d2<30.303){
+            light+=fieldTints[j].rgb*strength*(1.0-d2*.033)/(1.0+d2*.4);
+        }
+    }
+    [loop] for(int gateIndex=0;gateIndex<(int)fieldFlags.y;++gateIndex){
+        float3 d=fieldGates[gateIndex].xyz-pos;float d2=dot(d,d);
+        if(d2<30.){
+            float fall=1.0-d2/30.0;
+            float facing=.32+.68*max(0.0,dot(n,d/max(sqrt(d2),.001)));
+            light+=float3(.13,.65,.81)*fall*fall*facing*(1.0+.09*sin(fmod(cameraAndTime.w,1200.)*2.1));
+        }
+    }
+    if(fieldBeam.w>0.0){
+        float3 scaled=pos/fieldBeam.w;
+        float radius=length(scaled);float3 ray=scaled/max(radius,1.e-5);
+        float alignment=dot(ray,fieldBeam.xyz),weight=0.;
+        if(fieldFlags.w>.5){
+            float edge=smoothstep(.78-microAlignmentWidth,.975+microAlignmentWidth,alignment);
+            weight=edge*(1.0-smoothstep(.46,1.0,radius))*(1.0-.30*min(radius*radius,1.0));
+        }else if(radius<1.0 && dot(pos,pos)>1.e-16){
+            weight=smoothstep(.84,.965,alignment)*(1.0-radius*radius);
+        }
+        light+=float3(1.18,1.08,.90)*weight*(.24+.76*max(dot(n,-ray),0.0));
+    }
+    return light;
+}
+float3 dxReplayCanopyAir(float3 ray,float travel,float2 pixel){
+    if(capturedShadowOptions.x<.5||replaySettings.z<.5)return float3(0,0,0);
+    float2 glPixel=float2(pixel.x,replaySettings.y-pixel.y);
+    return dxCanopyAir(ray,travel,glPixel,capturedCanopyMap,capturedDepthCmp,
+        capturedTreeAtlas.eyeMinusCenter.xyz,capturedTreeAtlas.sunAndInvAtlas.xyz,
+        capturedTreeAtlas.rightAndRadius.xyz,-capturedTreeAtlas.upAndDepthRange.xyz,
+        capturedTreeAtlas.rightAndRadius.w,int(replaySettings.z),capturedShadowOptions.w,
+        replaySettings.w,replayWaterWeather,replayWaterMist);
+}
+struct ReplayPixel { float4 color : SV_TARGET; float depth : SV_Depth; };
+ReplayPixel PSReplay(PSInput input,bool frontFace : SV_IsFrontFace) {
+    float3 face=dxUnit(input.normal,float3(0,1,0));
+    if(drawFogTwoSided.y>0.5 && !frontFace)face=-face;
+    const float3 surfaceDx=ddx(input.world),surfaceDy=ddy(input.world);
+    const float3 receiverPlane=cross(surfaceDx,surfaceDy);
+    const float planeLength=length(receiverPlane);
+    float3 receiver=planeLength>1.e-20?receiverPlane/planeLength:face;
+    if(dot(receiver,face)<0.)receiver=-receiver;
+    const float2 uvDx=ddx(input.uv),uvDy=ddy(input.uv);
+    // Exact captured owner side test, in camera-relative metres. The high
+    // bound is exclusive just as in the GL clipped material path.
+    float3 owner=input.world-face*cutLoInset.w;
+    bool inside=all(owner>=cutLoInset.xyz) && all(owner<cutHiMode.xyz);
+    float microAlignmentWidth=0.;
+    if(fieldBeam.w>0. && fieldFlags.w>.5){
+        float3 scaled=input.world/fieldBeam.w;
+        float alignment=dot(scaled/max(length(scaled),1.e-5),fieldBeam.xyz);
+        microAlignmentWidth=clamp(.5*fwidth(alignment),0.,.018);
+    }
+    if((cutHiMode.w==1.0 && inside)||(cutHiMode.w==2.0 && !inside))discard;
+    if(dxHostDiscard(input.world,input.material,worldOriginQuality.w))discard;
+    ReplayPixel result;
+    const float distanceToEye=dot(input.world,depthForward.xyz);
+    result.depth=input.position.z;
+    if(depthForward.w>0.5)
+        result.depth=saturate(log2(max(distanceToEye/depthRange.x,1.0))*depthRange.y);
+
+    // Trail glass is layered over already rendered geometry. Use the
+    // captured receiver plane and the original GL reflection/alpha curve.
+    int layer=(int)input.material;
+    if(layer==72){
+        float facing=abs(dot(receiver,dxUnit(-input.world,face)));
+        float rim=pow(1.0-saturate(facing),3.0);
+        float fade=1.0-smoothstep(26.0,40.0,distanceToEye);
+        float3 reflection=lerp(input.color*(.20+.40*sunAndAmbient.w),
+                               skyColor.rgb*.70+float3(.13,.095,.064),rim);
+        result.color=float4(reflection,lerp(.10,.28,rim)*fade);
+        return result;
+    }
+    if(layer==48 && distanceToEye<drawFogTwoSided.x){
+        result.color=float4(input.color,.14);
+        return result;
+    }
+    bool submerged=fieldExtinction.w>.5;
+    if(replayWaterLow.w>.5&&layer==14){
+        if(dxOmitInternalWater(input.uv,worldOriginQuality.w,submerged))discard;
+        float3 water=dxCapturedWater(input.world,receiver,input.uv,surfaceDx,surfaceDy,
+            drawFogTwoSided.x,distanceToEye,submerged,
+            submerged?float3(0,0,0):dxReplayCanopyAir(dxUnit(input.world,face),45.,input.position.xy));
+        result.color=float4(depthRange.z>0.5?max(water,float3(0,0,0)):saturate(water),1.);
+        return result;
+    }
+    const bool useArray=dxWorldMaterialUsesArray(input.material,input.uv,drawFogTwoSided.w>0.5,worldOriginQuality.w);
+    float3 authoredTint=input.color;
+    if(useArray)authoredTint*=dxSampleWorldMaterial(layer,input.uv,uvDx,uvDy,depthRange.w);
+    float3 albedo,materialNormal;float materialRoughness;
+    float3 color=dxFractalWorldSurface(input.world,worldOriginQuality.xyz,wholePhase.xyz,finePhase.xyz,face,authoredTint,
+        input.material,input.uv,cameraAndTime.w,sunAndAmbient.xyz,skyColor.rgb,
+        sunAndAmbient.w,submerged?1.e8:drawFogTwoSided.x,worldOriginQuality.w,useArray,drawFogTwoSided.w>.5,wholePhase.w,
+        albedo,materialNormal,materialRoughness);
+    if(layer!=14){
+        // Use the actual GL surface-light equations on the admitted material
+        // reflectance. In particular shadow transmission multiplies diffuse
+        // sky and sun; local authored lamps are added afterwards.
+        float3 sun=normalize(sunAndAmbient.xyz);
+        float ambient=sunAndAmbient.w,tag=frac(input.material);
+        float3 n=materialNormal;
+        float3 bounce=lerp(float3(.68,.59,.51),float3(.80,.88,.98),.5+.5*n.y);
+        float3 light=ambient*(bounce+float3(.41,.36,.29)*waterSunTint.rgb*max(dot(n,sun),0.));
+        bool terrain=drawFogTwoSided.w>.5;
+        if(terrain&&layer==9)light+=ambient*float3(.12,.17,.055)*max(dot(-n,sun),0.);
+        float directLight=1.;
+        if(capturedShadowOptions.x>.5){
+            float direct=capturedDirectSun(capturedCanopyMap,capturedCreatureMap,capturedDepthCmp,true,
+                capturedShadowOptions.y>.5,capturedTreeAtlas,capturedActorAtlas,input.world,receiver,int(capturedShadowOptions.z));
+            float weight=saturate(capturedShadowOptions.w);
+            directLight=lerp(1.,direct,weight);
+            light*=lerp(float3(1,1,1),lerp(float3(.25,.32,.38),float3(1.04,1,.93),direct),weight);
+        }
+        if(layer==9&&drawFogTwoSided.y>.5&&tag>.25&&sun.y>.03&&!submerged){
+            float back=max(0.,dot(-receiver,sun));
+            float toward=max(0.,dot(dxUnit(input.world,face),sun));
+            float transmit=back*lerp(.38,1.,toward)*lerp(.34,1.,directLight)*smoothstep(.03,.22,sun.y);
+            light+=float3(.31,.41,.08)*transmit*ambient;
+        }
+        if(replayWaterLunar.w>0.&&!submerged&&terrain)
+            light+=float3(.14,.22,.36)*replayWaterLunar.w*(.18+.82*max(0.,dot(receiver,replayWaterLunar.xyz)));
+        bool coast=replayWaterCurl.w>.5&&tag>.25&&layer!=8&&layer!=9;
+        float depth=replayWaterControl.w-input.world.y;
+        if(coast&&depth>=-.35&&depth<=.25){
+            float damp=(1.-smoothstep(.02,.35,-depth))*(1.-smoothstep(0.,.25,depth));
+            albedo*=lerp(float3(1,1,1),float3(.65,.73,.77),damp*.75);
+        }
+        if(finePhase.w>0.&&!terrain){
+            float2 grid=frac(input.uv),edge=min(grid,1.-grid);
+            float sharp=1.-saturate(max(fwidth(input.uv.x),fwidth(input.uv.y))*1.2);
+            albedo*=1.-finePhase.w*sharp*(1.-smoothstep(.005,.055,min(edge.x,edge.y)));
+        }
+        bool sap=layer==13&&!terrain&&abs(tag-.2275390625)<.0001;
+        bool vault=tag>.229&&tag<.240;
+        light+=dxLocalLight(input.world,n,localRelic,float3(.28,.83,.76)*.85,localRelic.w*localRelic.w,.28);
+        [unroll] for(int localIndex=0;localIndex<2;++localIndex){
+            if(vault||sap)light+=dxLocalLight(input.world,n,sapRelic[localIndex],float3(1.03,.49,.13)*.78,sapRelic[localIndex].w,.25);
+            if(vault)light+=dxCrackLight(input.world,n,roofCracks[localIndex]);
+        }
+        light+=dxFieldLight(input.world,n,microAlignmentWidth);
+        if(submerged&&replayWaterLow.w>.5)
+            light+=dxProjectedWater(input.world,surfaceDx,surfaceDy,receiver,tag,layer,directLight);
+        float emissive=drawFogTwoSided.z;
+        float3 lit=albedo*max(light,emissive.xxx);
+        if(sap)lit=lerp(lit,input.color*(.56+.16*max(n.y,0.)),.66);
+        // Preserve authored time-varying light floors rather than dimming
+        // them along with unlit stone when the sun drops below the horizon.
+        if(layer==65)lit=max(lit,input.color*(.70+.20*sin(cameraAndTime.w*2.3+input.uv.y*4.)));
+        if(layer==68)lit=max(lit,input.color*(1.05+.30*sin(cameraAndTime.w*1.8+input.uv.x*3.)));
+        if(layer==58)lit=max(lit,input.color*1.15);
+        if(worldOriginQuality.w>=3.&&terrain){
+            float3 v=dxUnit(-input.world,face),h=dxUnit(v+sun,n);
+            float rough=clamp(materialRoughness,.38,.96);
+            float nh=max(0.,dot(n,h)),nv=max(.04,dot(n,v)),nl=max(0.,dot(n,sun));
+            float a2=pow(rough,4.),d=nh*nh*(a2-1.)+1.;
+            float distribution=a2/(3.14159*d*d),k=(rough+1.)*(rough+1.)*.125;
+            float visibility=nv/(nv*(1.-k)+k)*nl/(nl*(1.-k)+k);
+            float fresnel=.035+.965*pow(1.-saturate(dot(v,h)),5.);
+            float spec=min(.16,distribution*visibility*fresnel/max(4.*nv*nl,.04));
+            lit+=float3(1.,.88,.70)*spec*nl*ambient*directLight*.72;
+            if(layer==9)lit+=albedo*float3(.58,.78,.19)*pow(max(0.,dot(-v,sun)),3.)*ambient*directLight*.28;
+        }
+        float peak=max(lit.x,max(lit.y,lit.z));
+        color=lit*(float3(1.06,1.04,1.025)-.08*min(lit,1.));
+        if(emissive<.8&&layer!=58&&layer!=65&&layer!=68)color/=1.+.40*max(0.,peak-.80);
+    }
+    // Camera forward distance matches the original world shader's haze.
+    if(submerged){
+        float path=length(input.world);
+        color=lerp(skyColor.rgb,color,exp2(-path*fieldExtinction.xyz));
+        color=lerp(color,skyColor.rgb,smoothstep(drawFogTwoSided.x*.8,drawFogTwoSided.x,path));
+    }else{
+        float travel=length(input.world);
+        float3 ray=dxUnit(input.world,float3(0,1,0));
+        float haze=smoothstep(drawFogTwoSided.x*.46,max(drawFogTwoSided.x,.02),distanceToEye);
+        if(layer!=14)color=lerp(color,skyColor.rgb,haze);
+        color+=dxReplayCanopyAir(ray,travel,input.position.xy);
+        color+=float3(.16,.064,.022)*replaySettings.w*pow(max(0.,dot(ray,sunAndAmbient.xyz)),4.)*haze;
+        color=dxWeatherAir(color,ray,lerp(travel,replayWaterWeather.z,haze),
+            replayWaterLow.w>.5?replayWaterSun.xyz:sunAndAmbient.xyz,replaySettings.w,replayWaterWeather,replayWaterMist);
+    }
+    result.color=float4(depthRange.z>0.5?max(color,float3(0,0,0)):saturate(color),1.0);
+    return result;
+}
+)HLSL";
+constexpr const char* replaySkySource=R"HLSL(
+struct SkyVertex { float4 position : SV_POSITION; float2 screen : TEXCOORD0; };
+SkyVertex skyVS(uint id:SV_VertexID) {
+    SkyVertex v;float2 uv=float2((id<<1u)&2u,id&2u);
+    v.screen=uv*float2(2.,-2.)+float2(-1.,1.);
+    v.position=float4(v.screen,1.,1.);
+    return v;
+}
+float4 skyPS(SkyVertex v):SV_TARGET {
+    float3 ray=dxUnit(cutLoInset.xyz+(v.screen.x*cutHiMode.w*cutHiMode.xyz+v.screen.y*worldOriginQuality.xyz)/cutLoInset.w,cutLoInset.xyz);
+    float3 color=dxFractalSkyField(ray,sunAndAmbient.xyz,skyColor.rgb,cameraAndTime.w,
+        worldOriginQuality.w,depthForward.x,depthForward.y,depthForward.z,drawFogTwoSided,depthForward.w>.5);
+    color+=dxReplayCanopyAir(ray,45.,v.position.xy);
+    color=dxWeatherAir(color,ray,replayWaterWeather.z,
+        replayWaterLow.w>.5?replayWaterSun.xyz:sunAndAmbient.xyz,replaySettings.w,replayWaterWeather,replayWaterMist);
+    return float4(depthRange.z>0.5?max(color,float3(0,0,0)):saturate(color),1.0);
+}
+)HLSL";
+std::string worldReplayShaderSource(){return std::string("#define DX_TRAIL_RADIUS_SQUARED 40.96\n")+std::string("#define DX_FRACTAL_SHARED_GEOLOGY 1\n#define DX_TERRAIN_MATERIAL 1\n")+shaderSource+dxfractal::MaterialArrayHlsl+dxfractal::WorldMaterialHlsl+dxfractal::TerrainMaterialHlsl+dxshadow::SamplingHlsl+dxfractal::AtmosphereHlsl+dxwater::Hlsl+replayPixelSource;}
 void check(HRESULT hr,const char* where){
     if(SUCCEEDED(hr))return;
     std::ostringstream msg;msg<<where<<" failed (HRESULT 0x"<<std::hex<<std::uppercase<<static_cast<unsigned>(hr)<<")";
     throw std::runtime_error(msg.str());
 }
-ComPtr<ID3DBlob> compile(const char* entry,const char* profile){
+ComPtr<ID3DBlob> compile(const char* entry,const char* profile,bool strictReplay=false,
+                         std::string_view source=shaderSource){
     ComPtr<ID3DBlob> shader,errors;
-    const HRESULT hr=D3DCompile(shaderSource,std::strlen(shaderSource),"scale-dx-preview",nullptr,nullptr,
-        entry,profile,D3DCOMPILE_ENABLE_STRICTNESS,0,&shader,&errors);
+    const HRESULT hr=D3DCompile(source.data(),source.size(),strictReplay?"scale-dx-replay":"scale-dx-preview",nullptr,nullptr,
+        entry,profile,D3DCOMPILE_ENABLE_STRICTNESS |
+            (strictReplay?D3DCOMPILE_WARNINGS_ARE_ERRORS:0u),0,&shader,&errors);
     if(FAILED(hr)){
         const auto details=errors?std::string(static_cast<const char*>(errors->GetBufferPointer()),errors->GetBufferSize()):std::string{};
         throw std::runtime_error(std::string("HLSL compile ")+entry+": "+details);
@@ -155,6 +454,20 @@ bool supports(IDXGIAdapter1* adapter,dxlifecycle::Api api){
     ComPtr<ID3D12Device> dev;
     return SUCCEEDED(D3D12CreateDevice(adapter,D3D_FEATURE_LEVEL_11_0,IID_PPV_ARGS(&dev)));
 }
+bool isSoftwareAdapter(const DXGI_ADAPTER_DESC1& desc){
+    return dxlifecycle::softwareAdapter((desc.Flags&DXGI_ADAPTER_FLAG_SOFTWARE)!=0,
+        desc.VendorId,desc.DeviceId);
+}
+void reportAdapter(IDXGIAdapter1* adapter,std::ostream& log){
+    DXGI_ADAPTER_DESC1 desc{};
+    check(adapter->GetDesc1(&desc),"DXGI GetDesc1 selected adapter");
+    char description[256]{};
+    const auto len=WideCharToMultiByte(CP_UTF8,0,desc.Description,-1,description,
+        int(sizeof(description)),nullptr,nullptr);
+    log<<"DXGI selected adapter: "<<(len?description:"(name unavailable)")
+       <<", vendor "<<desc.VendorId<<", device "<<desc.DeviceId
+       <<", software="<<(isSoftwareAdapter(desc)?"yes":"no")<<"\n";
+}
 ComPtr<IDXGIAdapter1> findAdapter(IDXGIFactory4* factory,dxlifecycle::Api api,bool software,std::ostream& log){
     if(software){
         ComPtr<IDXGIAdapter> warp;
@@ -163,6 +476,7 @@ ComPtr<IDXGIAdapter1> findAdapter(IDXGIFactory4* factory,dxlifecycle::Api api,bo
         check(warp.As(&result),"WARP adapter interface");
         if(!supports(result.Get(),api))throw std::runtime_error("WARP does not support the requested Direct3D version");
         log<<"DirectX adapter: WARP software rasterizer (explicit request)\n";
+        reportAdapter(result.Get(),log);
         return result;
     }
     ComPtr<IDXGIAdapter1> best;
@@ -176,7 +490,7 @@ ComPtr<IDXGIAdapter1> findAdapter(IDXGIFactory4* factory,dxlifecycle::Api api,bo
         if(hr==DXGI_ERROR_NOT_FOUND)break;
         check(hr,"EnumAdapters1");
         DXGI_ADAPTER_DESC1 desc{};
-        if(FAILED(a->GetDesc1(&desc)) || (desc.Flags&DXGI_ADAPTER_FLAG_SOFTWARE))continue;
+        if(FAILED(a->GetDesc1(&desc)) || isSoftwareAdapter(desc))continue;
         if(!supports(a.Get(),api))continue;
         if(!best || desc.DedicatedVideoMemory>bestMemory){
             selected=i;bestMemory=desc.DedicatedVideoMemory;best=a;
@@ -185,6 +499,7 @@ ComPtr<IDXGIAdapter1> findAdapter(IDXGIFactory4* factory,dxlifecycle::Api api,bo
     if(best){
         log<<"DirectX adapter: supported GPU "<<selected<<", dedicated VRAM "
            <<(bestMemory/(1024*1024))<<" MiB\n";
+        reportAdapter(best.Get(),log);
         return best;
     }
     throw std::runtime_error("No compatible hardware DXGI adapter. Explicit --dx-warp is available for testing.");
@@ -378,10 +693,58 @@ struct Dx12 final : Surface {
     ComPtr<ID3D12GraphicsCommandList> commands;
     ComPtr<ID3D12RootSignature> roots;
     ComPtr<ID3D12PipelineState> pipeline;
+    std::array<ComPtr<ID3D12PipelineState>,dxreplay::ReplayPsoCount> replayPipelines{};
     ComPtr<ID3D12Resource> vertex;
     ComPtr<ID3D12Resource> index;
     ComPtr<ID3D12Resource> materialTexture;
+    ComPtr<ID3D12Resource> geologyTexture,worldTexture;
+    ComPtr<ID3D12PipelineState> skyPipeline,postPipeline;
+    ComPtr<ID3D12RootSignature> postRoot;
+    ComPtr<ID3D12RootSignature> shadowRoot;
+    ComPtr<ID3D12PipelineState> shadowPipeline;
+    ComPtr<ID3D12DescriptorHeap> shadowDsvHeap;
+    struct NativeShadowAtlas {
+        ComPtr<ID3D12Resource> texture;
+        std::optional<dxshadow::AtlasKey> resident;
+    };
+    std::array<NativeShadowAtlas,2> shadowAtlases;
+    std::array<std::array<ComPtr<ID3D12Resource>,2>,kBufferCount> shadowCasterUpload;
+    std::array<ComPtr<ID3D12Resource>,kBufferCount> shadowBindings;
+    struct alignas(256) ShadowBinding {
+        dxshadow::Constants atlases[2]{};
+        float options[4]{};
+    };
+    static_assert(sizeof(ShadowBinding)==256);
+#if defined(__clang__)
+    static_assert(__builtin_offsetof(ShadowBinding,options)==128);
+#else
+    static_assert(offsetof(ShadowBinding,options)==128);
+#endif
+    std::array<const dxshadow::Pass*,2> plannedShadowPasses{};
+    unsigned nativeShadowOmitted{};
+    std::size_t nativeShadowTriangles{};
+    bool nativeCachedShadowMissing{},shadowFormatVerified{};
+
+    ComPtr<ID3D12DescriptorHeap> postHeap;
+    ComPtr<ID3D12Resource> sceneColor,msColor,resolvedDepth;
+    ComPtr<ID3D12PipelineState> depthResolvePipeline;
+    ComPtr<ID3DBlob> sceneVS,scenePS,sceneSkyVS,sceneSkyPS;
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC scenePipelineDesc{};
+    int psoSamples=0;
+    unsigned msaaDisabled{}; // remember a rejected mode rather than retrying each frame
+    bool depthResolveSupported=false;
+    struct MsAllocationFailure{};
+    std::optional<dxpost::Targets> postTargets;
+    dxpost::Constants postConstants{};
+    DXGI_FORMAT sceneFormat=kPixelFormat;
     ComPtr<ID3D12DescriptorHeap> textureHeap;
+    ComPtr<ID3D12RootSignature> hudRoots;
+    ComPtr<ID3D12PipelineState> hudPipeline;
+    ComPtr<ID3D12DescriptorHeap> hudAtlasHeap;
+    std::array<ComPtr<ID3D12Resource>,2> hudAtlases;
+    ComPtr<ID3D12Resource> hudVertices;
+    D3D12_VERTEX_BUFFER_VIEW hudVertexView{};
+    UINT hudVertexCount=0;
     // One GPU-visible upload block per backbuffer. Never rewrite a block until
     // its corresponding DX12 fence has completed.
     ComPtr<ID3D12Resource> frameConstants[kBufferCount];
@@ -393,7 +756,68 @@ struct Dx12 final : Surface {
     UINT rtvStep=0;
     std::uint64_t nextFence=1;
     std::uint64_t inflight[kBufferCount]{};
-    Dx12():Surface(dxlifecycle::Api::D3D12){}
+    const dxreplay::Archive* replay=nullptr;
+    const bool liveReplay;
+    DWORD fenceWaitMs=10000;
+    bool hdrSupported=false;
+    std::uint64_t sceneBudgetBytes=240ull<<20;
+    ComPtr<ID3D12Resource> liveVertex,liveIndex;
+    std::shared_ptr<const dxhud::Atlases> liveHudAtlas;
+    static constexpr UINT LiveGeometryLimit=256u*1024u*1024u;
+    ComPtr<ID3D12Resource> colorReadback;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT captureLayout{};
+    UINT64 captureBytes=0;
+    unsigned presented=0,occluded=0;
+    bool captureNext=false;
+    explicit Dx12(const dxreplay::Archive* archive,bool live=false):
+        Surface(dxlifecycle::Api::D3D12),replay(archive),liveReplay(live){}
+    void makeCaptureBuffer(ID3D12Resource* resource){
+        const auto desc=resource->GetDesc();
+        UINT rows=0; UINT64 rowBytes=0;
+        device->GetCopyableFootprints(&desc,0,1,0,&captureLayout,&rows,&rowBytes,&captureBytes);
+        const auto w=state.size.width,h=state.size.height;
+        if(desc.Format!=kPixelFormat || !w || !h || w>4096 || h>4096 ||
+           rows!=h || rowBytes!=UINT64(w)*4 || captureLayout.Footprint.RowPitch<rowBytes ||
+           !captureBytes || captureBytes>UINT64(4096)*4096*4+4096)
+            throw std::runtime_error("DX12 invalid color readback footprint");
+        D3D12_HEAP_PROPERTIES hp{}; hp.Type=D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC b{};
+        b.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;b.Width=captureBytes;b.Height=1;
+        b.DepthOrArraySize=1;b.MipLevels=1;b.SampleDesc.Count=1;
+        b.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        check(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&b,
+            D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&colorReadback)),
+            "DX12 create color readback buffer");
+    }
+    void writeCapture(const std::filesystem::path& path){
+        if(!colorReadback)throw std::runtime_error("DX12 capture missing GPU readback");
+        flush();
+        const auto w=state.size.width,h=state.size.height;
+        const auto header="P6\n"+std::to_string(w)+" "+std::to_string(h)+"\n255\n";
+        std::vector<unsigned char> bytes(header.begin(),header.end());
+        bytes.resize(header.size()+std::size_t(w)*h*3);
+        void* mapped=nullptr;
+        const D3D12_RANGE read{0,SIZE_T(captureBytes)};
+        check(colorReadback->Map(0,&read,&mapped),"DX12 map color readback");
+        const auto* base=static_cast<const unsigned char*>(mapped)+captureLayout.Offset;
+        for(unsigned y=0;y<h;++y){
+            const auto* src=base+std::size_t(y)*captureLayout.Footprint.RowPitch;
+            auto* dst=bytes.data()+header.size()+std::size_t(y)*w*3;
+            for(unsigned x=0;x<w;++x)std::memcpy(dst+x*3,src+x*4,3);
+        }
+        const D3D12_RANGE noWrites{0,0};
+        colorReadback->Unmap(0,&noWrites);
+        // Evidence must not overwrite a previous capture, the replay, or an
+        // unrelated file. Open atomically for new output through Win32.
+        HANDLE file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(file==INVALID_HANDLE_VALUE)throw std::runtime_error("DX12 capture output cannot be created (use a new file)");
+        DWORD wrote=0;
+        const bool ok=WriteFile(file,bytes.data(),DWORD(bytes.size()),&wrote,nullptr) &&
+            wrote==bytes.size() && FlushFileBuffers(file);
+        CloseHandle(file);
+        if(!ok){DeleteFileW(path.c_str());throw std::runtime_error("DX12 color capture could not be written completely");}
+    }
     ~Dx12()override{
         if(queue && fence && fenceEvent){try{flush();}catch(...){}}
         for(UINT i=0;i<kBufferCount;++i){
@@ -403,14 +827,20 @@ struct Dx12 final : Surface {
     }
     const char* name()const override{return "Direct3D 12";}
     void await(std::uint64_t target){
-        if(!target || fence->GetCompletedValue()>=target)return;
+        if(!target)return;
+        const auto completed=fence->GetCompletedValue();
+        if(completed==UINT64_MAX)check(DXGI_ERROR_DEVICE_REMOVED,"D3D12 fence device removed");
+        if(completed>=target)return;
         check(fence->SetEventOnCompletion(target,fenceEvent),"D3D12 SetEventOnCompletion");
-        const DWORD result=WaitForSingleObject(fenceEvent,10000);
-        if(result!=WAIT_OBJECT_0){
+        const DWORD result=WaitForSingleObject(fenceEvent,fenceWaitMs);
+        const auto after=fence->GetCompletedValue();
+        if(after==UINT64_MAX)check(DXGI_ERROR_DEVICE_REMOVED,"D3D12 fence device removed");
+        if(result!=WAIT_OBJECT_0||after<target){
             state.fault(dxlifecycle::Failure::FenceTimeout);
-            throw std::runtime_error(result==WAIT_TIMEOUT?
-                "D3D12 GPU fence timed out; refusing to reuse in-flight resources":
-                "D3D12 GPU fence wait failed; refusing to reuse in-flight resources");
+            const HRESULT reason=device->GetDeviceRemovedReason();
+            if(FAILED(reason))check(reason,"D3D12 fence device removed");
+            throw std::runtime_error("D3D12 GPU fence failed after bounded wait ("+
+                std::to_string(fenceWaitMs)+"ms), refusing to reuse in-flight resources");
         }
     }
     void flush(){
@@ -420,7 +850,7 @@ struct Dx12 final : Surface {
         for(auto& v:inflight)v=0;
     }
     void uploadStaticMesh(){
-        const auto& mesh=previewMesh();
+        const auto& mesh=replay?replay->scene.mesh:previewMesh();
         if(mesh.vertices.empty() || mesh.indices.empty() ||
            mesh.vertices.size()>UINT_MAX/sizeof(Vertex) ||
            mesh.indices.size()>UINT_MAX/sizeof(std::uint32_t))
@@ -451,8 +881,10 @@ struct Dx12 final : Surface {
             const D3D12_RANGE written{0,SIZE_T(bytes)};
             staging->Unmap(0,&written);
         };
-        makeBuffer(mesh.vertices.data(),vertexBytes,vertex,vertexUpload);
-        makeBuffer(mesh.indices.data(),indexBytes,index,indexUpload);
+        if(!liveReplay){
+            makeBuffer(mesh.vertices.data(),vertexBytes,vertex,vertexUpload);
+            makeBuffer(mesh.indices.data(),indexBytes,index,indexUpload);
+        }
         const auto pixels=dxmaterial::generate();
         D3D12_HEAP_PROPERTIES texHeap{};texHeap.Type=D3D12_HEAP_TYPE_DEFAULT;
         D3D12_RESOURCE_DESC textureDesc{};
@@ -490,8 +922,10 @@ struct Dx12 final : Surface {
         atlasUpload->Unmap(0,&writtenAtlas);
         check(allocator[0]->Reset(),"DX12 staging allocator Reset");
         check(commands->Reset(allocator[0].Get(),nullptr),"DX12 staging command list Reset");
-        commands->CopyBufferRegion(vertex.Get(),0,vertexUpload.Get(),0,vertexBytes);
-        commands->CopyBufferRegion(index.Get(),0,indexUpload.Get(),0,indexBytes);
+        if(!liveReplay){
+            commands->CopyBufferRegion(vertex.Get(),0,vertexUpload.Get(),0,vertexBytes);
+            commands->CopyBufferRegion(index.Get(),0,indexUpload.Get(),0,indexBytes);
+        }
         D3D12_TEXTURE_COPY_LOCATION texFrom{},texTo{};
         texFrom.pResource=atlasUpload.Get();
         texFrom.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
@@ -512,7 +946,8 @@ struct Dx12 final : Surface {
         barriers[1].Transition.StateAfter=D3D12_RESOURCE_STATE_INDEX_BUFFER;
         barriers[2].Transition.pResource=materialTexture.Get();
         barriers[2].Transition.StateAfter=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        commands->ResourceBarrier(3,barriers);
+        if(liveReplay)commands->ResourceBarrier(1,&barriers[2]);
+        else commands->ResourceBarrier(3,barriers);
         check(commands->Close(),"DX12 staging command list Close");
         ID3D12CommandList* work[]={commands.Get()};
         queue->ExecuteCommandLists(1,work);
@@ -521,10 +956,410 @@ struct Dx12 final : Surface {
         // Release staging resources only after the copy and transitions are
         // complete. This fence also makes allocator[0] reusable for frames.
         await(submitted);
-        vbView.BufferLocation=vertex->GetGPUVirtualAddress();
-        vbView.SizeInBytes=vertexBytes;vbView.StrideInBytes=sizeof(Vertex);
-        ibView.BufferLocation=index->GetGPUVirtualAddress();
-        ibView.SizeInBytes=indexBytes;ibView.Format=DXGI_FORMAT_R32_UINT;
+        if(liveReplay)copyLiveGeometry();
+        else{
+            vbView.BufferLocation=vertex->GetGPUVirtualAddress();
+            vbView.SizeInBytes=vertexBytes;vbView.StrideInBytes=sizeof(Vertex);
+            ibView.BufferLocation=index->GetGPUVirtualAddress();
+            ibView.SizeInBytes=indexBytes;ibView.Format=DXGI_FORMAT_R32_UINT;
+        }
+    }
+    // Live submissions fence the previous frame before touching these shared
+    // upload buffers. Allocation grows to a bounded 64 KiB bucket only when
+    // needed; same-size frames reuse storage and never recreate the device.
+    void writeLiveBuffer(ComPtr<ID3D12Resource>& resource,const void* src,UINT bytes,UINT limit){
+        if(!bytes||bytes>limit)throw std::runtime_error("DX12 live upload exceeds bounded buffer");
+        if(!resource || resource->GetDesc().Width<bytes){
+            D3D12_HEAP_PROPERTIES hp{};hp.Type=D3D12_HEAP_TYPE_UPLOAD;
+            D3D12_RESOURCE_DESC desc{};
+            desc.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
+            desc.Width=std::min<UINT64>(limit,(UINT64(bytes)+65535)&~UINT64(65535));
+            desc.Height=1;desc.DepthOrArraySize=1;desc.MipLevels=1;
+            desc.SampleDesc.Count=1;desc.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            ComPtr<ID3D12Resource> fresh;
+            check(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&desc,
+                D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&fresh)),
+                "DX12 live upload buffer");
+            resource=std::move(fresh);
+        }
+        void* dst=nullptr;
+        const D3D12_RANGE read{0,0},written{0,bytes};
+        check(resource->Map(0,&read,&dst),"DX12 live upload buffer map");
+        std::memcpy(dst,src,bytes);
+        resource->Unmap(0,&written);
+    }
+    void initializeShadowPipeline(){
+        if(!replay)return;
+        D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_DSV;heap.NumDescriptors=2;
+        check(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&shadowDsvHeap)),"DX12 shadow DSV heap");
+        D3D12_ROOT_PARAMETER param{};param.ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        param.Constants={0,0,16};param.ShaderVisibility=D3D12_SHADER_VISIBILITY_VERTEX;
+        D3D12_ROOT_SIGNATURE_DESC root{};root.NumParameters=1;root.pParameters=&param;
+        root.Flags=D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+        ComPtr<ID3DBlob> sig,err;
+        check(D3D12SerializeRootSignature(&root,D3D_ROOT_SIGNATURE_VERSION_1,&sig,&err),"DX12 shadow root serialize");
+        check(device->CreateRootSignature(0,sig->GetBufferPointer(),sig->GetBufferSize(),IID_PPV_ARGS(&shadowRoot)),"DX12 shadow root");
+        auto vs=compile("shadowDepthVS","vs_5_0",true,dxshadow::DepthHlsl);
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
+        p.pRootSignature=shadowRoot.Get();p.VS={vs->GetBufferPointer(),vs->GetBufferSize()};
+        static const D3D12_INPUT_ELEMENT_DESC input{"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,
+            D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0};
+        p.InputLayout={&input,1};p.PrimitiveTopologyType=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        p.RasterizerState.FillMode=D3D12_FILL_MODE_SOLID;p.RasterizerState.CullMode=D3D12_CULL_MODE_NONE;
+        p.RasterizerState.DepthClipEnable=TRUE;p.SampleMask=UINT_MAX;p.SampleDesc={1,0};
+        p.DepthStencilState.DepthEnable=TRUE;p.DepthStencilState.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ALL;
+        p.DepthStencilState.DepthFunc=D3D12_COMPARISON_FUNC_LESS;p.DSVFormat=DXGI_FORMAT_D32_FLOAT;
+        check(device->CreateGraphicsPipelineState(&p,IID_PPV_ARGS(&shadowPipeline)),"DX12 real shadow depth PSO");
+    }
+    D3D12_CPU_DESCRIPTOR_HANDLE shadowDepthSlot(unsigned i)const{
+        const auto h=shadowDsvHeap->GetCPUDescriptorHandleForHeapStart();
+        return {h.ptr+SIZE_T(i)*device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV)};
+    }
+    void writeShadowSrv(unsigned i,ID3D12Resource* texture){
+        const auto first=textureHeap->GetCPUDescriptorHandleForHeapStart();
+        const auto step=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=DXGI_FORMAT_R32_FLOAT;
+        srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        srv.Texture2D.MipLevels=1;
+        device->CreateShaderResourceView(texture,&srv,{first.ptr+SIZE_T(4+i)*step});
+    }
+    void prepareNativeShadows(UINT current){
+        nativeShadowOmitted=replay->omittedShadow;
+        nativeCachedShadowMissing=replay->cachedCanopy&&!replay->shadow;
+        nativeShadowTriangles=0;
+        plannedShadowPasses={};
+        ShadowBinding binding{};
+        if(replay->shadow){
+            if(!shadowFormatVerified){
+                D3D12_FEATURE_DATA_FORMAT_SUPPORT support{};
+                support.Format=DXGI_FORMAT_R32_FLOAT;
+                check(device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT,&support,sizeof(support)),
+                    "DX12 shadow comparison format query");
+                if(!(support.Support1&D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE_COMPARISON))
+                    throw std::runtime_error("DX12 adapter lacks R32 shadow comparison sampling");
+                shadowFormatVerified=true;
+            }
+            const auto& shadows=*replay->shadow;
+            binding.options[2]=float(shadows.filter);binding.options[3]=shadows.weight;
+            for(const auto& shadow:shadows.passes){
+                const auto& key=shadow.key;
+                const unsigned i=key.target==renderpacket::Target::CanopyDepth?0u:1u;
+                auto& atlas=shadowAtlases[i];
+                if(shadow.reuse){
+                    if(!atlas.texture||!dxshadow::reusable(shadow,atlas.resident)){
+                        nativeCachedShadowMissing=true;++nativeShadowOmitted;continue;
+                    }
+                }else{
+                    if(!atlas.texture||atlas.texture->GetDesc().Width!=UINT64(key.atlasSize)){
+                        // One shader table is shared by in-flight buffers.
+                        // Resize/repoint only after all old commands are done.
+                        flush();
+                        D3D12_HEAP_PROPERTIES hp{};hp.Type=D3D12_HEAP_TYPE_DEFAULT;
+                        D3D12_RESOURCE_DESC tex{};tex.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+                        tex.Width=UINT64(key.atlasSize);tex.Height=UINT(key.atlasSize);tex.DepthOrArraySize=1;tex.MipLevels=1;
+                        tex.Format=DXGI_FORMAT_R32_TYPELESS;tex.SampleDesc.Count=1;
+                        tex.Flags=D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+                        D3D12_CLEAR_VALUE clear{};clear.Format=DXGI_FORMAT_D32_FLOAT;clear.DepthStencil.Depth=1.f;
+                        ComPtr<ID3D12Resource> made;
+                        check(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&tex,
+                            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,&clear,IID_PPV_ARGS(&made)),"DX12 actual shadow atlas");
+                        atlas.texture=std::move(made);atlas.resident.reset();
+                        D3D12_DEPTH_STENCIL_VIEW_DESC depthView{};depthView.Format=DXGI_FORMAT_D32_FLOAT;
+                        depthView.ViewDimension=D3D12_DSV_DIMENSION_TEXTURE2D;
+                        device->CreateDepthStencilView(atlas.texture.Get(),&depthView,shadowDepthSlot(i));
+                        writeShadowSrv(i,atlas.texture.Get());
+                    }
+                    if(!shadow.triangles.empty()){
+                        const auto bytes=UINT(shadow.triangles.size()*sizeof(dxshadow::Position));
+                        writeLiveBuffer(shadowCasterUpload[current][i],shadow.triangles.data(),bytes,
+                            dxshadow::MaxVertices*sizeof(dxshadow::Position));
+                    }
+                    plannedShadowPasses[i]=&shadow;
+                    nativeShadowTriangles+=shadow.triangles.size()/3;
+                }
+                binding.atlases[i]=dxshadow::constants(key,shadows.eye);
+                binding.options[i]=1.f;
+            }
+        }
+        writeLiveBuffer(shadowBindings[current],&binding,sizeof(binding),65536);
+    }
+    void drawNativeShadows(UINT current){
+        for(unsigned i=0;i<2;++i){
+            const auto* pass=plannedShadowPasses[i];if(!pass)continue;
+            auto& atlas=shadowAtlases[i];
+            // The direct queue orders producer/consumer commands. Clear and
+            // sample on the same queue; no read on the texture while writable.
+            D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            b.Transition={atlas.texture.Get(),D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_DEPTH_WRITE};
+            commands->ResourceBarrier(1,&b);
+            const auto h=shadowDepthSlot(i);commands->OMSetRenderTargets(0,nullptr,FALSE,&h);
+            commands->ClearDepthStencilView(h,D3D12_CLEAR_FLAG_DEPTH,1.f,0,0,nullptr);
+            const int side=pass->key.atlasSize;
+            const D3D12_VIEWPORT vp{0,0,float(side),float(side),0,1};const D3D12_RECT rect{0,0,side,side};
+            commands->RSSetViewports(1,&vp);commands->RSSetScissorRects(1,&rect);
+            commands->SetGraphicsRootSignature(shadowRoot.Get());commands->SetPipelineState(shadowPipeline.Get());
+            const auto c=dxshadow::constants(pass->key,replay->shadow->eye);
+            commands->SetGraphicsRoot32BitConstants(0,16,&c,0);
+            commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            if(!pass->triangles.empty()){
+                const D3D12_VERTEX_BUFFER_VIEW vertices{shadowCasterUpload[current][i]->GetGPUVirtualAddress(),
+                    UINT(pass->triangles.size()*sizeof(dxshadow::Position)),sizeof(dxshadow::Position)};
+                commands->IASetVertexBuffers(0,1,&vertices);
+                for(const auto& draw:pass->casters)commands->DrawInstanced(draw.count,1,draw.first,0);
+            }
+            std::swap(b.Transition.StateBefore,b.Transition.StateAfter);
+            commands->ResourceBarrier(1,&b);
+        }
+    }
+    void copyLiveGeometry(){
+        const auto& mesh=replay->scene.mesh;
+        const auto vertexBytes=UINT(mesh.vertices.size()*sizeof(Vertex));
+        const auto indexBytes=UINT(mesh.indices.size()*sizeof(std::uint32_t));
+        if(UINT64(vertexBytes)+indexBytes>LiveGeometryLimit)
+            throw std::runtime_error("DX12 live combined geometry budget exceeded");
+        writeLiveBuffer(liveVertex,mesh.vertices.data(),vertexBytes,LiveGeometryLimit);
+        writeLiveBuffer(liveIndex,mesh.indices.data(),indexBytes,LiveGeometryLimit);
+        vbView={liveVertex->GetGPUVirtualAddress(),vertexBytes,sizeof(Vertex)};
+        ibView={liveIndex->GetGPUVirtualAddress(),indexBytes,DXGI_FORMAT_R32_UINT};
+    }
+    ComPtr<ID3D12Resource> uploadWorldMaterials(){
+        const auto mips=worldmaterial::generate();
+        constexpr unsigned count=worldmaterial::Layers*worldmaterial::MipLevels;
+        D3D12_RESOURCE_DESC tex{};tex.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        tex.Width=worldmaterial::TextureSize;tex.Height=worldmaterial::TextureSize;
+        tex.DepthOrArraySize=worldmaterial::Layers;tex.MipLevels=worldmaterial::MipLevels;
+        tex.Format=DXGI_FORMAT_R8G8B8A8_UNORM;tex.SampleDesc.Count=1;
+        D3D12_HEAP_PROPERTIES gpu{};gpu.Type=D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_HEAP_PROPERTIES cpu{};cpu.Type=D3D12_HEAP_TYPE_UPLOAD;
+        ComPtr<ID3D12Resource> resource,staging;
+        check(device->CreateCommittedResource(&gpu,D3D12_HEAP_FLAG_NONE,&tex,D3D12_RESOURCE_STATE_COPY_DEST,
+            nullptr,IID_PPV_ARGS(&resource)),"DX12 create authored array texture");
+        std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> layouts(count);
+        std::vector<UINT> rows(count);std::vector<UINT64> rowBytes(count);UINT64 total=0;
+        device->GetCopyableFootprints(&tex,0,count,0,layouts.data(),rows.data(),rowBytes.data(),&total);
+        if(!total||total>64ull*1024*1024)throw std::runtime_error("invalid world array footprint");
+        D3D12_RESOURCE_DESC upload{};upload.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;upload.Width=total;
+        upload.Height=1;upload.DepthOrArraySize=1;upload.MipLevels=1;upload.SampleDesc.Count=1;
+        upload.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        check(device->CreateCommittedResource(&cpu,D3D12_HEAP_FLAG_NONE,&upload,D3D12_RESOURCE_STATE_GENERIC_READ,
+            nullptr,IID_PPV_ARGS(&staging)),"DX12 create authored array staging");
+        void* data=nullptr;const D3D12_RANGE noReads{0,0};
+        check(staging->Map(0,&noReads,&data),"DX12 map authored array");
+        try{
+            for(unsigned layer=0;layer<worldmaterial::Layers;++layer)for(unsigned mip=0;mip<worldmaterial::MipLevels;++mip){
+                const auto k=worldmaterial::subresource(layer,mip);const auto& f=layouts[k];
+                if(f.Offset>=total||rows[k]!=mips[mip].size||rowBytes[k]!=mips[mip].size*4||f.Footprint.Depth!=1)
+                    throw std::runtime_error("invalid world array slice footprint");
+                worldmaterial::copyLayer(mips[mip],layer,std::span<std::uint8_t>(static_cast<std::uint8_t*>(data)+f.Offset,
+                    static_cast<std::size_t>(total-f.Offset)),f.Footprint.RowPitch);
+            }
+        }catch(...){staging->Unmap(0,nullptr);throw;}
+        staging->Unmap(0,nullptr);
+        check(allocator[0]->Reset(),"DX12 authored array allocator reset");
+        check(commands->Reset(allocator[0].Get(),nullptr),"DX12 authored array list reset");
+        for(unsigned j=0;j<count;++j){
+            D3D12_TEXTURE_COPY_LOCATION from{},to{};
+            from.pResource=staging.Get();from.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;from.PlacedFootprint=layouts[j];
+            to.pResource=resource.Get();to.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;to.SubresourceIndex=j;
+            commands->CopyTextureRegion(&to,0,0,0,&from,nullptr);
+        }
+        D3D12_RESOURCE_BARRIER barrier{};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource=resource.Get();barrier.Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_DEST;
+        barrier.Transition.StateAfter=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        barrier.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        commands->ResourceBarrier(1,&barrier);
+        check(commands->Close(),"DX12 authored array list close");ID3D12CommandList* lists[]{commands.Get()};
+        queue->ExecuteCommandLists(1,lists);const auto value=nextFence++;
+        check(queue->Signal(fence.Get(),value),"DX12 authored array upload signal");await(value);
+        return resource;
+    }
+    ComPtr<ID3D12Resource> uploadR8(std::span<const dxgeology::Mip> mips,bool volume){
+        if(mips.empty()||mips.size()>16)throw std::runtime_error("invalid R8 mip chain");
+        const auto& top=mips.front();
+        D3D12_RESOURCE_DESC tex{};tex.Dimension=volume?D3D12_RESOURCE_DIMENSION_TEXTURE3D:D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        tex.Width=top.width;tex.Height=top.height;tex.DepthOrArraySize=static_cast<UINT16>(top.depth);
+        tex.MipLevels=static_cast<UINT16>(mips.size());tex.Format=DXGI_FORMAT_R8_UNORM;
+        tex.SampleDesc.Count=1;tex.Layout=D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        D3D12_HEAP_PROPERTIES gpu{};gpu.Type=D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_HEAP_PROPERTIES cpu{};cpu.Type=D3D12_HEAP_TYPE_UPLOAD;
+        ComPtr<ID3D12Resource> resource,staging;
+        check(device->CreateCommittedResource(&gpu,D3D12_HEAP_FLAG_NONE,&tex,D3D12_RESOURCE_STATE_COPY_DEST,
+            nullptr,IID_PPV_ARGS(&resource)),"DX12 create R8 texture");
+        std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT,16> layout{};
+        std::array<UINT,16> rows{};std::array<UINT64,16> rowBytes{};
+        UINT64 total=0;const UINT n=static_cast<UINT>(mips.size());
+        device->GetCopyableFootprints(&tex,0,n,0,layout.data(),rows.data(),rowBytes.data(),&total);
+        if(!total||total>128ull*1024*1024)throw std::runtime_error("invalid R8 texture footprint");
+        D3D12_RESOURCE_DESC upload{};upload.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;upload.Width=total;
+        upload.Height=1;upload.DepthOrArraySize=1;upload.MipLevels=1;upload.SampleDesc.Count=1;
+        upload.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        check(device->CreateCommittedResource(&cpu,D3D12_HEAP_FLAG_NONE,&upload,D3D12_RESOURCE_STATE_GENERIC_READ,
+             nullptr,IID_PPV_ARGS(&staging)),"DX12 create R8 staging");
+        void* mapped=nullptr;const D3D12_RANGE noReads{0,0};
+        check(staging->Map(0,&noReads,&mapped),"DX12 map R8 staging");
+        try{
+            for(UINT j=0;j<n;++j){
+                const auto& f=layout[j];const auto& m=mips[j];
+                if(rows[j]!=m.height||rowBytes[j]!=m.width||f.Footprint.Depth!=m.depth||f.Offset>=total)
+                    throw std::runtime_error("invalid R8 mip footprint");
+                dxgeology::copyR8(static_cast<std::uint8_t*>(mapped)+f.Offset,static_cast<std::size_t>(total-f.Offset),
+                    f.Footprint.RowPitch,m.bytes.data(),m.bytes.size(),m.width,m.height,m.depth);
+            }
+        }catch(...){staging->Unmap(0,nullptr);throw;}
+        staging->Unmap(0,nullptr);
+        check(allocator[0]->Reset(),"DX12 R8 allocator reset");
+        check(commands->Reset(allocator[0].Get(),nullptr),"DX12 R8 list reset");
+        for(UINT j=0;j<n;++j){
+            D3D12_TEXTURE_COPY_LOCATION from{},to{};
+            from.pResource=staging.Get();from.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;from.PlacedFootprint=layout[j];
+            to.pResource=resource.Get();to.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;to.SubresourceIndex=j;
+            commands->CopyTextureRegion(&to,0,0,0,&from,nullptr);
+        }
+        D3D12_RESOURCE_BARRIER barrier{};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource=resource.Get();barrier.Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_DEST;
+        barrier.Transition.StateAfter=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        barrier.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        commands->ResourceBarrier(1,&barrier);
+        check(commands->Close(),"DX12 R8 list close");ID3D12CommandList* submitted[]{commands.Get()};
+        queue->ExecuteCommandLists(1,submitted);const auto value=nextFence++;
+        check(queue->Signal(fence.Get(),value),"DX12 R8 upload signal");await(value);
+        return resource;
+    }
+    void initializeReplayHud(std::ostream& log){
+        if(!replay || !replay->hud){hudVertexCount=0;return;}
+        const auto& hud=*replay->hud;
+        dxreplay::validateHud(hud);
+        const bool firstHud=!hudPipeline;
+        if(firstHud||liveHudAtlas.get()!=hud.atlases.get()){
+            const auto makeAtlas=[&](unsigned w,unsigned h,const auto& pixels){
+                dxgeology::Mip mip{w,h,1,{}};
+                mip.bytes.assign(pixels.begin(),pixels.end());
+                return uploadR8(std::span<const dxgeology::Mip>(&mip,1),false);
+            };
+            hudAtlases[0]=makeAtlas(dxhud::Atlases::GlyphWidth,dxhud::Atlases::GlyphHeight,hud.atlases->glyphs);
+            hudAtlases[1]=makeAtlas(dxhud::Atlases::MenuWidth,dxhud::Atlases::MenuHeight,hud.atlases->menu);
+            D3D12_DESCRIPTOR_HEAP_DESC heap{};
+            heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+            heap.NumDescriptors=2;
+            heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+            if(!hudAtlasHeap)check(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&hudAtlasHeap)),
+                "DX12 HUD atlas heap");
+            const auto start=hudAtlasHeap->GetCPUDescriptorHandleForHeapStart();
+            const auto step=device->GetDescriptorHandleIncrementSize(heap.Type);
+            D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+            view.Format=DXGI_FORMAT_R8_UNORM;view.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
+            view.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            view.Texture2D.MipLevels=1;
+            for(std::size_t j=0;j<hudAtlases.size();++j){
+                D3D12_CPU_DESCRIPTOR_HANDLE slot{start.ptr+j*SIZE_T(step)};
+                device->CreateShaderResourceView(hudAtlases[j].Get(),&view,slot);
+            }
+
+            liveHudAtlas=hud.atlases;
+        }
+        if(firstHud){
+            D3D12_DESCRIPTOR_RANGE range{};
+            range.RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;range.NumDescriptors=2;range.BaseShaderRegister=0;
+            D3D12_ROOT_PARAMETER params[2]{};
+            params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+            params[0].Constants={0,0,4};params[0].ShaderVisibility=D3D12_SHADER_VISIBILITY_VERTEX;
+            params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+            params[1].DescriptorTable={1,&range};params[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+            D3D12_STATIC_SAMPLER_DESC sampler{};
+            sampler.Filter=D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+            sampler.AddressU=sampler.AddressV=sampler.AddressW=D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            sampler.ComparisonFunc=D3D12_COMPARISON_FUNC_ALWAYS;
+            sampler.MaxAnisotropy=1;
+            sampler.MaxLOD=D3D12_FLOAT32_MAX;
+            sampler.ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+            D3D12_ROOT_SIGNATURE_DESC root{};
+            root.NumParameters=2;root.pParameters=params;
+            root.NumStaticSamplers=1;root.pStaticSamplers=&sampler;
+            root.Flags=D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+            ComPtr<ID3DBlob> blob,errors;
+            check(D3D12SerializeRootSignature(&root,D3D_ROOT_SIGNATURE_VERSION_1,&blob,&errors),
+                  "DX12 HUD serialize root signature");
+            check(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),
+                  IID_PPV_ARGS(&hudRoots)),"DX12 HUD create root signature");
+            const auto vs=compile("hudVS","vs_5_0",true,dxhud::Hlsl);
+            const auto ps=compile("hudPS","ps_5_0",true,dxhud::Hlsl);
+            const D3D12_INPUT_ELEMENT_DESC attrs[]{
+                {"POSITION",0,DXGI_FORMAT_R32G32_FLOAT,0,0,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+                {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,8,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+                {"COLOR",0,DXGI_FORMAT_R32G32B32A32_FLOAT,0,16,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+                {"TEXCOORD",1,DXGI_FORMAT_R32_FLOAT,0,32,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0}
+            };
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
+            p.pRootSignature=hudRoots.Get();
+            p.VS={vs->GetBufferPointer(),vs->GetBufferSize()};
+            p.PS={ps->GetBufferPointer(),ps->GetBufferSize()};
+            p.InputLayout={attrs,4};p.PrimitiveTopologyType=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+            p.SampleMask=UINT_MAX;p.SampleDesc.Count=1;p.NumRenderTargets=1;p.RTVFormats[0]=kPixelFormat;
+            p.RasterizerState.FillMode=D3D12_FILL_MODE_SOLID;p.RasterizerState.CullMode=D3D12_CULL_MODE_NONE;
+            p.RasterizerState.DepthClipEnable=TRUE;
+            p.DepthStencilState.DepthEnable=FALSE;p.DepthStencilState.StencilEnable=FALSE;
+            p.DepthStencilState.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ZERO;
+            p.DepthStencilState.DepthFunc=D3D12_COMPARISON_FUNC_ALWAYS;
+            auto& blend=p.BlendState.RenderTarget[0];
+            blend.BlendEnable=TRUE;
+            blend.SrcBlend=blend.SrcBlendAlpha=D3D12_BLEND_SRC_ALPHA;
+            blend.DestBlend=blend.DestBlendAlpha=D3D12_BLEND_INV_SRC_ALPHA;
+            blend.BlendOp=blend.BlendOpAlpha=D3D12_BLEND_OP_ADD;
+            blend.LogicOp=D3D12_LOGIC_OP_NOOP;
+            blend.RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;
+            check(device->CreateGraphicsPipelineState(&p,IID_PPV_ARGS(&hudPipeline)),"DX12 HUD create pipeline");
+
+        }
+        if(liveReplay){
+            hudVertexCount=static_cast<UINT>(hud.triangles.size());
+            const auto bytes=UINT(hudVertexCount*sizeof(dxhud::Vertex));
+            writeLiveBuffer(hudVertices,hud.triangles.data(),bytes,
+                UINT(dxhud::MaxVertices*sizeof(dxhud::Vertex)));
+            hudVertexView={hudVertices->GetGPUVirtualAddress(),bytes,sizeof(dxhud::Vertex)};
+        }else{
+            // The bounded archived triangles are immutable for the lifetime of
+            // this replay. Keep one upload-heap VB, not one copy per backbuffer.
+            hudVertexCount=static_cast<UINT>(hud.triangles.size());
+            const auto vertexBytes=UINT(hudVertexCount*sizeof(dxhud::Vertex));
+            D3D12_HEAP_PROPERTIES hp{};hp.Type=D3D12_HEAP_TYPE_UPLOAD;
+            D3D12_RESOURCE_DESC buffer{};
+            buffer.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;buffer.Width=vertexBytes;
+            buffer.Height=1;buffer.DepthOrArraySize=1;buffer.MipLevels=1;
+            buffer.SampleDesc.Count=1;buffer.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            check(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&buffer,
+                D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&hudVertices)),
+                "DX12 HUD vertex buffer");
+            void* memory=nullptr;
+            const D3D12_RANGE noRead{0,0},written{0,vertexBytes};
+            check(hudVertices->Map(0,&noRead,&memory),"DX12 HUD map geometry");
+            std::memcpy(memory,hud.triangles.data(),vertexBytes);
+            hudVertices->Unmap(0,&written);
+            hudVertexView={hudVertices->GetGPUVirtualAddress(),vertexBytes,sizeof(dxhud::Vertex)};
+        }
+        if(firstHud)log<<"DX12 authored HUD: "<<hudVertexCount/3
+           <<" ordered triangles, glyph and menu R8 atlases; overlay HLSL compiled with warnings as errors.\n";
+    }
+    void drawReplayHud(UINT current,D3D12_CPU_DESCRIPTOR_HANDLE slot){
+        if(!hudVertexCount)return;
+        const auto drawable=targets[current]->GetDesc();
+        const auto w=static_cast<unsigned>(drawable.Width),h=drawable.Height;
+        if(!replay || w!=replay->width || h!=replay->height)
+            throw std::runtime_error("DX12 replay HUD drawable changed");
+        const dxhud::Constants viewportSize{float(w),float(h),{}};
+        const D3D12_VIEWPORT viewport{0,0,float(w),float(h),0,1};
+        const D3D12_RECT scissor{0,0,LONG(w),LONG(h)};
+        commands->OMSetRenderTargets(1,&slot,FALSE,nullptr);
+        commands->RSSetViewports(1,&viewport);commands->RSSetScissorRects(1,&scissor);
+        commands->SetPipelineState(hudPipeline.Get());
+        commands->SetGraphicsRootSignature(hudRoots.Get());
+        commands->SetGraphicsRoot32BitConstants(0,4,&viewportSize,0);
+        ID3D12DescriptorHeap* heaps[]{hudAtlasHeap.Get()};
+        commands->SetDescriptorHeaps(1,heaps);
+        commands->SetGraphicsRootDescriptorTable(1,hudAtlasHeap->GetGPUDescriptorHandleForHeapStart());
+        commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        commands->IASetVertexBuffers(0,1,&hudVertexView);
+        commands->DrawInstanced(hudVertexCount,1,0,0);
     }
     void createTargets(){
         auto base=rtvHeap->GetCPUDescriptorHandleForHeapStart();
@@ -534,28 +1369,316 @@ struct Dx12 final : Surface {
             device->CreateRenderTargetView(targets[i].Get(),nullptr,slot);
         }
     }
-    void createDepth(unsigned w,unsigned h){
+    int samples()const{return postTargets?postTargets->samples:1;}
+    void refreshPostConstants(){
+        if(!postTargets)return;
+        const auto encoding= samples()>1&&!resolvedDepth?dxpost::DepthEncoding::None:
+            dxframe::logarithmicDepth(replay->view)?dxpost::DepthEncoding::LogarithmicZeroToOne:
+                dxpost::DepthEncoding::DeviceZeroToOne;
+        postConstants=dxpost::pack(*replay->post,replay->view,*postTargets,encoding);
+    }
+    void makeSceneResource(const D3D12_RESOURCE_DESC& desc,D3D12_RESOURCE_STATES state,
+                           const D3D12_CLEAR_VALUE* clear,ComPtr<ID3D12Resource>& out,const char* label){
         D3D12_HEAP_PROPERTIES hp{};hp.Type=D3D12_HEAP_TYPE_DEFAULT;
+        const auto hr=device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&desc,state,clear,IID_PPV_ARGS(&out));
+        if(samples()>1&&(hr==E_OUTOFMEMORY||hr==E_INVALIDARG||hr==DXGI_ERROR_UNSUPPORTED))throw MsAllocationFailure{};
+        check(hr,label);
+    }
+    void createDepth(unsigned w,unsigned h){
         D3D12_RESOURCE_DESC texture{};
         texture.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;
         texture.Width=w;texture.Height=h;texture.DepthOrArraySize=1;
-        texture.MipLevels=1;texture.Format=DXGI_FORMAT_D32_FLOAT;
-        texture.SampleDesc.Count=1;texture.Layout=D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        texture.MipLevels=1;texture.Format=postTargets?DXGI_FORMAT_R32_TYPELESS:DXGI_FORMAT_D32_FLOAT;
+        texture.SampleDesc.Count=UINT(samples());texture.Layout=D3D12_TEXTURE_LAYOUT_UNKNOWN;
         texture.Flags=D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
         D3D12_CLEAR_VALUE clear{};clear.Format=DXGI_FORMAT_D32_FLOAT;
         clear.DepthStencil.Depth=1.f;
-        check(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&texture,
-            D3D12_RESOURCE_STATE_DEPTH_WRITE,&clear,IID_PPV_ARGS(&depth)),"D3D12 depth resource");
-        device->CreateDepthStencilView(depth.Get(),nullptr,dsvHeap->GetCPUDescriptorHandleForHeapStart());
+        makeSceneResource(texture,D3D12_RESOURCE_STATE_DEPTH_WRITE,&clear,depth,"D3D12 depth resource");
+        D3D12_DEPTH_STENCIL_VIEW_DESC dsv{};dsv.Format=DXGI_FORMAT_D32_FLOAT;
+        dsv.ViewDimension=samples()>1?D3D12_DSV_DIMENSION_TEXTURE2DMS:D3D12_DSV_DIMENSION_TEXTURE2D;
+        device->CreateDepthStencilView(depth.Get(),&dsv,dsvHeap->GetCPUDescriptorHandleForHeapStart());
+    }
+    void createPostPipeline(){
+        if(!postTargets)return;
+        D3D12_DESCRIPTOR_RANGE srvs{};srvs.RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+        srvs.NumDescriptors=3;srvs.BaseShaderRegister=0;
+        D3D12_ROOT_PARAMETER params[2]{};
+        params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[0].Constants={0,0,32};params[0].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        params[1].DescriptorTable={1,&srvs};params[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        D3D12_STATIC_SAMPLER_DESC sample{};sample.Filter=D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+        sample.AddressU=sample.AddressV=sample.AddressW=D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        sample.MaxLOD=D3D12_FLOAT32_MAX;sample.MaxAnisotropy=1;sample.ComparisonFunc=D3D12_COMPARISON_FUNC_ALWAYS;
+        sample.ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        D3D12_ROOT_SIGNATURE_DESC desc{};desc.NumParameters=2;desc.pParameters=params;
+        desc.NumStaticSamplers=1;desc.pStaticSamplers=&sample;desc.Flags=D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+        ComPtr<ID3DBlob> blob,err;
+        check(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&blob,&err),"DX12 post root serialize");
+        check(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&postRoot)),"DX12 post root");
+        auto vs=compile("postVS","vs_5_0",true,dxpost::ShaderHlsl);
+        auto ps=compile("postPS","ps_5_0",true,dxpost::ShaderHlsl);
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};p.pRootSignature=postRoot.Get();
+        p.VS={vs->GetBufferPointer(),vs->GetBufferSize()};p.PS={ps->GetBufferPointer(),ps->GetBufferSize()};
+        p.PrimitiveTopologyType=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        p.SampleMask=UINT_MAX;p.SampleDesc.Count=1;p.NumRenderTargets=1;p.RTVFormats[0]=kPixelFormat;
+        p.RasterizerState.FillMode=D3D12_FILL_MODE_SOLID;p.RasterizerState.CullMode=D3D12_CULL_MODE_NONE;
+        p.RasterizerState.DepthClipEnable=TRUE;p.DepthStencilState.DepthEnable=FALSE;p.DepthStencilState.StencilEnable=FALSE;
+        p.BlendState.RenderTarget[0].RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;
+        check(device->CreateGraphicsPipelineState(&p,IID_PPV_ARGS(&postPipeline)),"DX12 post graphics pipeline");
+        if(depthResolveSupported){
+            const auto source=std::string(dxpost::ShaderHlsl)+dxpost::DepthResolveHlsl;
+            auto dep=compile("resolveDepthPS","ps_5_0",true,source);
+            p.PS={dep->GetBufferPointer(),dep->GetBufferSize()};p.RTVFormats[0]=DXGI_FORMAT_R32_FLOAT;
+            const auto status=device->CreateGraphicsPipelineState(&p,IID_PPV_ARGS(&depthResolvePipeline));
+            if(status!=E_INVALIDARG&&status!=E_OUTOFMEMORY&&status!=DXGI_ERROR_UNSUPPORTED)
+                check(status,"DX12 depth resolve pipeline");
+        }
+        D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;heap.NumDescriptors=3;
+        heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        check(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&postHeap)),"DX12 post descriptor heap");
+    }
+    void resetScene(){depth.Reset();sceneColor.Reset();msColor.Reset();resolvedDepth.Reset();}
+    D3D12_CPU_DESCRIPTOR_HANDLE sceneRtv(unsigned offset=0)const{
+        const auto begin=rtvHeap->GetCPUDescriptorHandleForHeapStart();
+        return {begin.ptr+SIZE_T(kBufferCount+offset)*rtvStep};
+    }
+    void createSceneResources(unsigned w,unsigned h){
+        if(!postTargets){createDepth(w,h);return;}
+        const auto& plan=*postTargets;
+        const bool ms=samples()>1;
+        createDepth(unsigned(plan.width),unsigned(plan.height));
+        D3D12_RESOURCE_DESC tex{};tex.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        tex.Width=UINT64(plan.width);tex.Height=UINT(plan.height);tex.DepthOrArraySize=1;tex.MipLevels=1;
+        tex.Format=sceneFormat;tex.SampleDesc.Count=1;
+        tex.Flags=ms?D3D12_RESOURCE_FLAG_NONE:D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        D3D12_CLEAR_VALUE clear{};clear.Format=sceneFormat;clear.Color[3]=1.f;
+        makeSceneResource(tex,ms?D3D12_RESOURCE_STATE_RESOLVE_DEST:D3D12_RESOURCE_STATE_RENDER_TARGET,
+                          ms?nullptr:&clear,sceneColor,"DX12 resolved scene color");
+        if(ms){
+            tex.SampleDesc.Count=UINT(samples());tex.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            makeSceneResource(tex,D3D12_RESOURCE_STATE_RENDER_TARGET,&clear,msColor,"DX12 MSAA scene color");
+            if(depthResolvePipeline){
+                tex.SampleDesc.Count=1;tex.Format=DXGI_FORMAT_R32_FLOAT;
+                makeSceneResource(tex,D3D12_RESOURCE_STATE_RENDER_TARGET,nullptr,resolvedDepth,"DX12 resolved scene depth");
+                device->CreateRenderTargetView(resolvedDepth.Get(),nullptr,sceneRtv(1));
+            }
+        }
+        device->CreateRenderTargetView(ms?msColor.Get():sceneColor.Get(),nullptr,sceneRtv());
+        D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=sceneFormat;
+        srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        srv.Texture2D.MipLevels=1;
+        const auto base=postHeap->GetCPUDescriptorHandleForHeapStart();
+        device->CreateShaderResourceView(sceneColor.Get(),&srv,base);
+        srv.Format=DXGI_FORMAT_R32_FLOAT;
+        const UINT step=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        device->CreateShaderResourceView(ms?resolvedDepth.Get():depth.Get(),&srv,{base.ptr+step});
+        srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2DMS;
+        device->CreateShaderResourceView(resolvedDepth?depth.Get():nullptr,&srv,{base.ptr+2u*step});
+        refreshPostConstants();
+    }
+    void createScene(unsigned w,unsigned h){
+        // An actually refused MS allocation must not poison the single-
+        // sample path or loop on future live packets. Cap retries to 8→4→2→1.
+        for(;;){
+            try{createSceneResources(w,h);return;}
+            catch(const MsAllocationFailure&){
+                msaaDisabled|=unsigned(samples());
+                resetScene();
+                auto pass=*replay->post;
+                pass.drawableWidth=postTargets->outputWidth;pass.drawableHeight=postTargets->outputHeight;
+                pass.sceneWidth=postTargets->width;pass.sceneHeight=postTargets->height;
+                auto next=planLivePost(pass);
+                next.limitedResolution=postTargets->limitedResolution;
+                postTargets=next;
+            }
+        }
+    }
+    void transition(ID3D12Resource* resource,D3D12_RESOURCE_STATES from,D3D12_RESOURCE_STATES to){
+        D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition={resource,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,from,to};
+        commands->ResourceBarrier(1,&b);
+    }
+    void postViewport(unsigned w,unsigned h){
+        D3D12_VIEWPORT vp{0,0,FLOAT(w),FLOAT(h),0,1};
+        D3D12_RECT rect{0,0,LONG(w),LONG(h)};commands->RSSetViewports(1,&vp);commands->RSSetScissorRects(1,&rect);
+    }
+    void postTriangle(){
+        commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        commands->IASetVertexBuffers(0,0,nullptr);commands->IASetIndexBuffer(nullptr);
+        commands->DrawInstanced(3,1,0,0);
+    }
+    void drawReplayPost(D3D12_CPU_DESCRIPTOR_HANDLE slot,unsigned w,unsigned h){
+        if(!postTargets)return;
+        const bool ms=samples()>1;
+        const auto read=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        const auto rt=D3D12_RESOURCE_STATE_RENDER_TARGET;
+        const auto writeDepth=D3D12_RESOURCE_STATE_DEPTH_WRITE;
+        const auto colorBefore=ms?D3D12_RESOURCE_STATE_RESOLVE_DEST:rt;
+        commands->OMSetRenderTargets(1,&slot,FALSE,nullptr);
+        if(ms){
+            transition(msColor.Get(),rt,D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+            commands->ResolveSubresource(sceneColor.Get(),0,msColor.Get(),0,sceneFormat);
+            transition(msColor.Get(),D3D12_RESOURCE_STATE_RESOLVE_SOURCE,rt);
+        }
+        commands->SetGraphicsRootSignature(postRoot.Get());
+        ID3D12DescriptorHeap* heaps[]{postHeap.Get()};commands->SetDescriptorHeaps(1,heaps);
+        commands->SetGraphicsRoot32BitConstants(0,32,&postConstants,0);
+        commands->SetGraphicsRootDescriptorTable(1,postHeap->GetGPUDescriptorHandleForHeapStart());
+        if(ms&&resolvedDepth){
+            // The hardware depth/texture view is the ONLY input. The closest
+            // covered sample retains thin foreground at antialiased silhouettes.
+            transition(depth.Get(),writeDepth,read);
+            const auto slotDepth=sceneRtv(1);
+            commands->OMSetRenderTargets(1,&slotDepth,FALSE,nullptr);
+            postViewport(unsigned(postTargets->width),unsigned(postTargets->height));
+            commands->SetPipelineState(depthResolvePipeline.Get());
+            postTriangle();
+            commands->OMSetRenderTargets(1,&slot,FALSE,nullptr);
+            transition(depth.Get(),read,writeDepth);
+            transition(resolvedDepth.Get(),rt,read);
+        }else if(!ms)transition(depth.Get(),writeDepth,read);
+        transition(sceneColor.Get(),colorBefore,read);
+        postViewport(w,h);
+        commands->SetPipelineState(postPipeline.Get());
+        postTriangle();
+        transition(sceneColor.Get(),read,colorBefore);
+        if(ms&&resolvedDepth)transition(resolvedDepth.Get(),read,rt);
+        else if(!ms)transition(depth.Get(),read,writeDepth);
+    }
+    unsigned supportedSamples(DXGI_FORMAT color)const{
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT support{color};
+        if(FAILED(device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT,&support,sizeof(support)))||
+           !(support.Support1&D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RESOLVE)||
+           !(support.Support1&D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RENDERTARGET))return 1;
+        unsigned mask=1;
+        for(const unsigned n:{2u,4u,8u}){
+            bool ok=true;
+            for(const auto format:{color,DXGI_FORMAT_D32_FLOAT}){
+                D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS quality{format,n,D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE,0};
+                ok&=SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS,&quality,sizeof(quality)))&&
+                    quality.NumQualityLevels>0;
+            }
+            if(ok)mask|=n;
+        }
+        return mask&~msaaDisabled;
+    }
+    dxpost::Targets planLivePost(const renderpacket::PostPass& pass)const{
+        dxpost::Caps caps;
+        caps.hdrTarget=hdrSupported;caps.maxTargetBytes=sceneBudgetBytes;
+        caps.sampleCounts=supportedSamples(hdrSupported&&pass.settings.hdr?DXGI_FORMAT_R16G16B16A16_FLOAT:kPixelFormat);
+        return dxpost::planTargets(pass,caps);
+    }
+    void updateLivePacket(std::ostream& log){
+        flush(); // includes scene constants, allocator buffers, and HUD reads
+        const auto w=replay->width,h=replay->height;
+        const auto prior=state.size;
+        const auto oldPost=postTargets;
+        if(replay->post)postTargets=planLivePost(*replay->post);
+        // resize() creates all targets at the new dimensions when required.
+        // A post scene-scale change may need new offscreen resources even
+        // when the actual swapchain drawable hasn't changed.
+        resize(w,h);
+        if(postTargets && prior.width==w && prior.height==h){
+            if(oldPost->width!=postTargets->width || oldPost->height!=postTargets->height ||
+               oldPost->samples!=postTargets->samples){
+                resetScene();createScene(w,h);createScenePipelines();
+                if(oldPost->samples!=postTargets->samples)
+                    log<<"DX12 scene changed to "<<postTargets->samples<<"x MSAA, "
+                       <<(postConstants.depth[0]?"real scene depth":"SSAO/DoF disabled: no resolved depth")<<".\n";
+            }else refreshPostConstants();
+        }
+        copyLiveGeometry();
+        initializeReplayHud(log);
+    }
+    void createScenePipelines(){
+        if(samples()==psoSamples)return;
+        pipeline.Reset();skyPipeline.Reset();
+        for(auto& variant:replayPipelines)variant.Reset();
+        auto p=scenePipelineDesc;
+        p.SampleDesc.Count=UINT(samples());
+        p.RasterizerState.MultisampleEnable=samples()>1;
+        if(replay&&(replay->sky||liveReplay)){
+            auto skyDesc=p;skyDesc.VS={sceneSkyVS->GetBufferPointer(),sceneSkyVS->GetBufferSize()};
+            skyDesc.PS={sceneSkyPS->GetBufferPointer(),sceneSkyPS->GetBufferSize()};skyDesc.InputLayout={nullptr,0};
+            skyDesc.DepthStencilState.DepthEnable=FALSE;skyDesc.DepthStencilState.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ZERO;
+            check(device->CreateGraphicsPipelineState(&skyDesc,IID_PPV_ARGS(&skyPipeline)),"DX12 sky pipeline");
+
+        }
+        if(replay){
+            const auto cachePolicy=[&](unsigned flags){
+                const auto policy=dxreplay::pipelineState(flags);
+                const auto key=dxreplay::pipelineKey(policy);
+                auto& variant=replayPipelines[key];
+                if(variant)return;
+                auto desc=p;
+                desc.DepthStencilState.DepthEnable=policy.depthTest;
+                desc.DepthStencilState.DepthWriteMask=policy.depthWrite?
+                    D3D12_DEPTH_WRITE_MASK_ALL:D3D12_DEPTH_WRITE_MASK_ZERO;
+                desc.DepthStencilState.DepthFunc=policy.lessEqual?
+                    D3D12_COMPARISON_FUNC_LESS_EQUAL:D3D12_COMPARISON_FUNC_LESS;
+                desc.RasterizerState.CullMode=policy.cullBack?
+                    D3D12_CULL_MODE_BACK:D3D12_CULL_MODE_NONE;
+                // Captured View keeps right/up clip coordinates: visual CCW
+                // stays CCW after both APIs' upper-left readback conversion.
+                desc.RasterizerState.FrontCounterClockwise=TRUE;
+                auto& blend=desc.BlendState.RenderTarget[0];
+                blend.BlendEnable=policy.straightAlpha;
+                blend.SrcBlend=blend.SrcBlendAlpha=D3D12_BLEND_SRC_ALPHA;
+                blend.DestBlend=blend.DestBlendAlpha=D3D12_BLEND_INV_SRC_ALPHA;
+                blend.BlendOp=blend.BlendOpAlpha=D3D12_BLEND_OP_ADD;
+                blend.LogicOp=D3D12_LOGIC_OP_NOOP;
+                check(device->CreateGraphicsPipelineState(&desc,IID_PPV_ARGS(&variant)),
+                    "D3D12 CreateGraphicsPipelineState(replay draw state)");
+                if(!pipeline)pipeline=variant;
+            };
+            if(liveReplay){
+                for(unsigned flags=0;flags<=dxreplay::PacketFlagMask;++flags)cachePolicy(flags);
+            }else for(const auto& draw:replay->draws)cachePolicy(draw.flags);
+            if(!pipeline)throw std::runtime_error("DX12 replay did not provide draw states");
+
+        }else check(device->CreateGraphicsPipelineState(&p,IID_PPV_ARGS(&pipeline)),"D3D12 CreateGraphicsPipelineState");
+        psoSamples=samples();
     }
     void initialize(HWND hwnd,unsigned w,unsigned h,bool warp,std::ostream& log)override{
+        // Explicit CPU WARP replay on a constrained VM can legitimately
+        // exceed a hardware watchdog. Keep a finite diagnostic-only wait.
+        // Fresh full-resolution 4K + 1.42M-caster capture exceeded
+        // the ordinary 120s software watchdog on a two-vCPU VM.
+        // Allow a larger bounded diagnostic only for explicit archived
+        // software replay at >4M actual requested scene pixels.
+        const bool largeSoftwareReplay=warp&&replay&&replay->post&&
+            std::uint64_t(replay->post->sceneWidth)*std::uint64_t(replay->post->sceneHeight)>4000000ull;
+        fenceWaitMs=warp?(largeSoftwareReplay?300000u:120000u):10000u;
+        if(warp)log<<"DX12 WARP proof fence wait bounded to "<<fenceWaitMs/1000u
+            <<" seconds (hardware remains 10 seconds).\n";
         factory=makeFactory();auto adapter=findAdapter(factory.Get(),state.api,warp,log);
         check(D3D12CreateDevice(adapter.Get(),D3D_FEATURE_LEVEL_11_0,IID_PPV_ARGS(&device)),"D3D12CreateDevice");
+        DXGI_ADAPTER_DESC1 memoryDesc{};
+        ComPtr<IDXGIAdapter3> memoryAdapter;
+        DXGI_QUERY_VIDEO_MEMORY_INFO memoryInfo{};
+        if(!warp&&SUCCEEDED(adapter->GetDesc1(&memoryDesc))&&SUCCEEDED(adapter.As(&memoryAdapter))&&
+           SUCCEEDED(memoryAdapter->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&memoryInfo)))
+            sceneBudgetBytes=dxpost::targetBudget(false,memoryDesc.DedicatedVideoMemory,memoryInfo.Budget,memoryInfo.CurrentUsage);
+        log<<"DX12 scene resource budget "<<sceneBudgetBytes/(1ull<<20)<<" MiB (actual adapter budget policy).\n";
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT support{DXGI_FORMAT_R16G16B16A16_FLOAT};
+        hdrSupported=SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT,&support,sizeof(support)))&&
+            (support.Support1&D3D12_FORMAT_SUPPORT1_RENDER_TARGET)&&(support.Support1&D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE);
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT msDepthSupport{DXGI_FORMAT_R32_FLOAT};
+        depthResolveSupported=SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT,&msDepthSupport,sizeof(msDepthSupport)))&&
+            (msDepthSupport.Support1&D3D12_FORMAT_SUPPORT1_MULTISAMPLE_LOAD)&&
+            (msDepthSupport.Support1&D3D12_FORMAT_SUPPORT1_RENDER_TARGET);
+        if(replay&&replay->post){
+            postTargets=planLivePost(*replay->post);
+            if(liveReplay&&replay->post->settings.hdr&&!postTargets->linearHdr)
+                throw std::runtime_error("Live DX12 adapter cannot satisfy requested HDR");
+            sceneFormat=postTargets->linearHdr?DXGI_FORMAT_R16G16B16A16_FLOAT:kPixelFormat;
+        }
         D3D12_COMMAND_QUEUE_DESC q{};q.Type=D3D12_COMMAND_LIST_TYPE_DIRECT;
         check(device->CreateCommandQueue(&q,IID_PPV_ARGS(&queue)),"D3D12 CreateCommandQueue");
         makeSwapchain(factory.Get(),queue.Get(),hwnd,w,h,swap);
         D3D12_DESCRIPTOR_HEAP_DESC heap{};
-        heap.NumDescriptors=kBufferCount;heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        heap.NumDescriptors=kBufferCount+(postTargets?2u:0u);heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         check(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&rtvHeap)),"D3D12 CreateDescriptorHeap");
         D3D12_DESCRIPTOR_HEAP_DESC depthDesc{};
         depthDesc.NumDescriptors=1;depthDesc.Type=D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
@@ -565,7 +1688,19 @@ struct Dx12 final : Surface {
         check(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,allocator[0].Get(),nullptr,IID_PPV_ARGS(&commands)),
               "D3D12 CreateCommandList");
         check(commands->Close(),"D3D12 close initial command list");
-        auto shaderVS=compile("VSMain","vs_5_0"),shaderPS=compile("PSMain","ps_5_0");
+        auto shaderVS=compile("VSMain","vs_5_0",replay!=nullptr);
+        ComPtr<ID3DBlob> shaderPS,skyVS,skyPS;
+        if(replay){
+            static_assert(natural::TrailLightRadius==6.4);
+            const auto source=worldReplayShaderSource();
+            shaderPS=compile("PSReplay","ps_5_0",true,source);
+            if(replay->sky||liveReplay){
+                const auto skySource=source+dxfractal::SkyFieldHlsl+replaySkySource;
+                skyVS=compile("skyVS","vs_5_0",true,skySource);
+                skyPS=compile("skyPS","ps_5_0",true,skySource);
+            }
+            log<<"DX12 replay HLSL: VSMain vs_5_0 and PSReplay ps_5_0 compiled with warnings as errors.\n";
+        }else shaderPS=compile("PSMain","ps_5_0");
         D3D12_ROOT_PARAMETER frameCbv{};
         frameCbv.ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV;
         frameCbv.Descriptor.ShaderRegister=0;
@@ -573,8 +1708,8 @@ struct Dx12 final : Surface {
         frameCbv.ShaderVisibility=D3D12_SHADER_VISIBILITY_ALL;
         D3D12_DESCRIPTOR_RANGE textureRange{};
         textureRange.RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-        textureRange.NumDescriptors=1;textureRange.BaseShaderRegister=0;
-        D3D12_ROOT_PARAMETER params[2]{frameCbv,{}};
+        textureRange.NumDescriptors=replay?6u:1u;textureRange.BaseShaderRegister=0;
+        D3D12_ROOT_PARAMETER params[4]{frameCbv,{},{},{}};
         params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[1].DescriptorTable.NumDescriptorRanges=1;
         params[1].DescriptorTable.pDescriptorRanges=&textureRange;
@@ -587,16 +1722,29 @@ struct Dx12 final : Surface {
         staticSampler.MaxAnisotropy=1;
         staticSampler.ShaderRegister=0;
         staticSampler.ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        params[2].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[2].Constants={1,0,32};
+        params[2].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
         D3D12_ROOT_SIGNATURE_DESC root{};
-        root.NumParameters=2;root.pParameters=params;
-        root.NumStaticSamplers=1;root.pStaticSamplers=&staticSampler;
+        params[3].ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV;
+        params[3].Descriptor.ShaderRegister=2;
+        params[3].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        root.NumParameters=replay?4u:2u;root.pParameters=params;
+        D3D12_STATIC_SAMPLER_DESC samplers[4]{staticSampler,staticSampler,staticSampler,staticSampler};
+        samplers[1].ShaderRegister=2;
+        samplers[1].AddressU=samplers[1].AddressV=samplers[1].AddressW=D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+        samplers[2]=samplers[1];samplers[2].ShaderRegister=3;
+        samplers[3].ShaderRegister=1;
+        samplers[3].Filter=D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
+        samplers[3].ComparisonFunc=D3D12_COMPARISON_FUNC_LESS_EQUAL;
+        root.NumStaticSamplers=replay?4u:1u;root.pStaticSamplers=samplers;
         root.Flags=D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
         ComPtr<ID3DBlob> signature,errors;
         const HRESULT sigHr=D3D12SerializeRootSignature(&root,D3D_ROOT_SIGNATURE_VERSION_1,&signature,&errors);
         if(FAILED(sigHr))throw std::runtime_error("D3D12 root signature serialization failed");
         check(device->CreateRootSignature(0,signature->GetBufferPointer(),signature->GetBufferSize(),IID_PPV_ARGS(&roots)),
               "D3D12 CreateRootSignature");
-        D3D12_INPUT_ELEMENT_DESC attr[]={
+        static const D3D12_INPUT_ELEMENT_DESC attr[]={
             {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,static_cast<UINT>(offsetof(Vertex,position)),D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
             {"NORMAL",0,DXGI_FORMAT_R32G32B32_FLOAT,0,static_cast<UINT>(offsetof(Vertex,normal)),D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
             {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,static_cast<UINT>(offsetof(Vertex,uv)),D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
@@ -608,7 +1756,7 @@ struct Dx12 final : Surface {
         p.VS={shaderVS->GetBufferPointer(),shaderVS->GetBufferSize()};
         p.PS={shaderPS->GetBufferPointer(),shaderPS->GetBufferSize()};
         p.InputLayout={attr,5};p.PrimitiveTopologyType=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-        p.SampleMask=UINT_MAX;p.SampleDesc.Count=1;p.NumRenderTargets=1;p.RTVFormats[0]=kPixelFormat;
+        p.SampleMask=UINT_MAX;p.SampleDesc.Count=1;p.NumRenderTargets=1;p.RTVFormats[0]=sceneFormat;
         p.RasterizerState.FillMode=D3D12_FILL_MODE_SOLID;
         p.RasterizerState.CullMode=D3D12_CULL_MODE_NONE;
         p.RasterizerState.DepthClipEnable=TRUE;
@@ -618,7 +1766,8 @@ struct Dx12 final : Surface {
         p.DepthStencilState.DepthFunc=D3D12_COMPARISON_FUNC_LESS;
         p.DepthStencilState.StencilEnable=FALSE;
         p.DSVFormat=DXGI_FORMAT_D32_FLOAT;
-        check(device->CreateGraphicsPipelineState(&p,IID_PPV_ARGS(&pipeline)),"D3D12 CreateGraphicsPipelineState");
+        sceneVS=shaderVS;scenePS=shaderPS;sceneSkyVS=skyVS;sceneSkyPS=skyPS;
+        scenePipelineDesc=p;
         D3D12_HEAP_PROPERTIES hp{};hp.Type=D3D12_HEAP_TYPE_UPLOAD;
         D3D12_RESOURCE_DESC desc{};
         desc.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
@@ -629,7 +1778,7 @@ struct Dx12 final : Surface {
         D3D12_RANGE readRange{0,0};
         for(UINT i=0;i<kBufferCount;++i){
             D3D12_RESOURCE_DESC cbDesc=desc;
-            cbDesc.Width=sizeof(dxframe::FrameConstants);
+            cbDesc.Width=replay?sizeof(dxframe::ReplayFrameConstants):sizeof(dxframe::FrameConstants);
             check(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&cbDesc,
                 D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&frameConstants[i])),
                 "D3D12 CreateCommittedResource(frame constants)");
@@ -639,9 +1788,10 @@ struct Dx12 final : Surface {
         fenceEvent=CreateEventW(nullptr,FALSE,FALSE,nullptr);
         if(!fenceEvent)throw std::runtime_error("D3D12 CreateEvent failed");
         uploadStaticMesh();
+        if(replay){const auto mips=dxgeology::generate();geologyTexture=uploadR8(mips,true);worldTexture=uploadWorldMaterials();}
         D3D12_DESCRIPTOR_HEAP_DESC srvDesc{};
         srvDesc.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-        srvDesc.NumDescriptors=1;
+        srvDesc.NumDescriptors=replay?6u:1u;
         srvDesc.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         check(device->CreateDescriptorHeap(&srvDesc,IID_PPV_ARGS(&textureHeap)),
               "DX12 CreateDescriptorHeap(atlas SRV)");
@@ -652,8 +1802,38 @@ struct Dx12 final : Surface {
         view.Texture2D.MipLevels=1;
         device->CreateShaderResourceView(materialTexture.Get(),&view,
                                          textureHeap->GetCPUDescriptorHandleForHeapStart());
-        createTargets();createDepth(w,h);state.created({w,h});
-        log<<"DX12: GPU-local indexed geometry/texture, fenced upload, native shaders and swapchain.\n";
+        if(replay){
+            const auto step=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            const auto first=textureHeap->GetCPUDescriptorHandleForHeapStart();
+            D3D12_CPU_DESCRIPTOR_HANDLE nullSlot{first.ptr+step};
+            D3D12_CPU_DESCRIPTOR_HANDLE geologySlot{first.ptr+2*SIZE_T(step)};
+            device->CreateShaderResourceView(nullptr,&view,nullSlot);
+            D3D12_SHADER_RESOURCE_VIEW_DESC noise{};noise.Format=DXGI_FORMAT_R8_UNORM;
+            noise.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE3D;noise.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            noise.Texture3D.MipLevels=dxgeology::MipLevels;
+            device->CreateShaderResourceView(geologyTexture.Get(),&noise,geologySlot);
+            const D3D12_CPU_DESCRIPTOR_HANDLE materialSlot{first.ptr+3*SIZE_T(step)};
+            D3D12_SHADER_RESOURCE_VIEW_DESC authored{};authored.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+            authored.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2DARRAY;authored.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            authored.Texture2DArray.MipLevels=worldmaterial::MipLevels;authored.Texture2DArray.ArraySize=worldmaterial::Layers;
+            device->CreateShaderResourceView(worldTexture.Get(),&authored,materialSlot);
+            log<<"DX12 authored GL material array: 38 layers, 9 mips, derivative-correct sampling.\n";
+            log<<"DX12 authored geology: exact GL base 64x64x64 R8, 7 bounded CPU mip levels.\n";
+        }
+        initializeReplayHud(log);
+        if(replay){writeShadowSrv(0,nullptr);writeShadowSrv(1,nullptr);initializeShadowPipeline();}
+        createPostPipeline();
+        createTargets();createScene(w,h);createScenePipelines();state.created({w,h});
+        if(skyPipeline)log<<"DX12 replay authored sky HLSL compiled, native PSO created.\n";
+        if(replay)log<<"DX12 replay PSO variants: "<<std::count_if(replayPipelines.begin(),replayPipelines.end(),
+            [](const auto& v){return bool(v);})<<" (bounded depth, CCW cull, straight alpha).\n";
+        if(postTargets)log<<"DX12 post targets: "<<postTargets->width<<"x"<<postTargets->height
+            <<" -> "<<w<<"x"<<h<<", "<<postTargets->samples<<"x MSAA, AA="<<postTargets->effectiveAA
+            <<", HDR="<<postTargets->linearHdr<<", "
+            <<(postConstants.depth[0]?(samples()>1?"real nearest-sample R32 depth resolve":"real R32 depth"):
+               "depth unavailable: no SSAO/DoF")<<", bounded bytes="<<postTargets->bytes<<".\n";
+        if(liveReplay)log<<"DX12: bounded shared upload geometry, GPU-local textures, native shaders and swapchain.\n";
+        else log<<"DX12: GPU-local indexed geometry/texture, fenced upload, native shaders and swapchain.\n";
     }
     void resize(unsigned w,unsigned h)override{
         if(!w||!h){state.resized({w,h});return;}
@@ -661,9 +1841,16 @@ struct Dx12 final : Surface {
             if(state.minimized)state.resized({w,h});
             return;
         }
-        flush();for(auto& target:targets)target.Reset();depth.Reset();
+        flush();for(auto& target:targets)target.Reset();resetScene();
         check(swap->ResizeBuffers(kBufferCount,w,h,kPixelFormat,0),"D3D12 ResizeBuffers");
-        createTargets();createDepth(w,h);state.resized({w,h});
+        if(postTargets){
+            // Captured archive remains immutable; keep scene resolution ratio for new drawable.
+            auto p=*replay->post;p.drawableWidth=int(w);p.drawableHeight=int(h);
+            p.sceneWidth=std::max(1,int(double(p.sceneWidth)*w/replay->width));
+            p.sceneHeight=std::max(1,int(double(p.sceneHeight)*h/replay->height));
+            postTargets=planLivePost(p);
+        }
+        createTargets();createScene(w,h);createScenePipelines();state.resized({w,h});
     }
     void frame(float elapsedSeconds)override{
         if(!state.canRender())return;
@@ -672,13 +1859,30 @@ struct Dx12 final : Surface {
         await(inflight[current]);
         // The fence proves the GPU has stopped reading this backbuffer's CBV.
         const auto currentView=dxframe::previewView(elapsedSeconds);
-        const auto packets=dxscene::collect(dxscene::previewScene(),currentView,
-                                             state.size.width,state.size.height);
-        const auto cb=dxframe::fromView(currentView,
-                                        state.size.width,state.size.height,elapsedSeconds);
-        std::memcpy(mappedFrame[current],&cb,sizeof(cb));
+        auto cb=replay?dxframe::fromCapturedView(replay->view,state.size.width,state.size.height,
+                                                       float(replay->view.effectTime)):
+            dxframe::fromView(currentView,state.size.width,state.size.height,elapsedSeconds);
+        if(replay){
+            std::copy(replay->localLights[0].begin(),replay->localLights[0].end(),cb.localRelic);
+            for(int j=0;j<2;++j){
+                std::copy(replay->localLights[1+j].begin(),replay->localLights[1+j].end(),cb.sapRelic[j]);
+                std::copy(replay->localLights[3+j].begin(),replay->localLights[3+j].end(),cb.roofCracks[j]);
+            }
+            cb.replaySettings[0]=replay->crackStrength;
+            cb.replaySettings[1]=float(postTargets?postTargets->height:state.size.height);
+            cb.replaySettings[2]=replay->field?replay->field->tints[0][3]:0.f;
+            cb.replaySettings[3]=replay->view.twilight;
+            cb.waterSunTint[0]=replay->view.sunTint.r;cb.waterSunTint[1]=replay->view.sunTint.g;cb.waterSunTint[2]=replay->view.sunTint.b;
+        }
+        if(replay){
+            dxframe::ReplayFrameConstants extended{cb,replay->field.value_or(dxframe::ReplayField{}),
+                replay->water.value_or(waterframe::Field{})};
+            std::memcpy(mappedFrame[current],&extended,sizeof(extended));
+        }else std::memcpy(mappedFrame[current],&cb,sizeof(cb));
+        if(replay)prepareNativeShadows(current);
         check(allocator[current]->Reset(),"D3D12 allocator Reset");
         check(commands->Reset(allocator[current].Get(),pipeline.Get()),"D3D12 command list Reset");
+        if(replay){drawNativeShadows(current);commands->SetPipelineState(pipeline.Get());}
         const auto resource=targets[current].Get();
         D3D12_RESOURCE_BARRIER barrier{};
         barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -690,24 +1894,89 @@ struct Dx12 final : Surface {
         const auto begin=rtvHeap->GetCPUDescriptorHandleForHeapStart();
         const D3D12_CPU_DESCRIPTOR_HANDLE slot{begin.ptr+SIZE_T(current)*rtvStep};
         const auto depthHandle=dsvHeap->GetCPUDescriptorHandleForHeapStart();
-        commands->OMSetRenderTargets(1,&slot,FALSE,&depthHandle);
+        const D3D12_CPU_DESCRIPTOR_HANDLE sceneSlot=postTargets?D3D12_CPU_DESCRIPTOR_HANDLE{begin.ptr+SIZE_T(kBufferCount)*rtvStep}:slot;
+        const unsigned sceneW=postTargets?unsigned(postTargets->width):state.size.width;
+        const unsigned sceneH=postTargets?unsigned(postTargets->height):state.size.height;
+        commands->OMSetRenderTargets(1,&sceneSlot,FALSE,&depthHandle);
         commands->ClearDepthStencilView(depthHandle,D3D12_CLEAR_FLAG_DEPTH,1.f,0,0,nullptr);
         const FLOAT clear[]{cb.skyColor[0],cb.skyColor[1],cb.skyColor[2],1.f};
-        commands->ClearRenderTargetView(slot,clear,0,nullptr);
-        D3D12_VIEWPORT viewport{0,0,FLOAT(state.size.width),FLOAT(state.size.height),0,1};
-        D3D12_RECT scissor{0,0,LONG(state.size.width),LONG(state.size.height)};
+        commands->ClearRenderTargetView(sceneSlot,clear,0,nullptr);
+        D3D12_VIEWPORT viewport{0,0,FLOAT(sceneW),FLOAT(sceneH),0,1};
+        D3D12_RECT scissor{0,0,LONG(sceneW),LONG(sceneH)};
         commands->RSSetViewports(1,&viewport);commands->RSSetScissorRects(1,&scissor);
         commands->SetGraphicsRootSignature(roots.Get());
         commands->SetGraphicsRootConstantBufferView(0,frameConstants[current]->GetGPUVirtualAddress());
+        if(replay)commands->SetGraphicsRootConstantBufferView(3,shadowBindings[current]->GetGPUVirtualAddress());
         ID3D12DescriptorHeap* heaps[]={textureHeap.Get()};
         commands->SetDescriptorHeaps(1,heaps);
         commands->SetGraphicsRootDescriptorTable(1,textureHeap->GetGPUDescriptorHandleForHeapStart());
         commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        if(replay&&replay->sky){
+            const auto& v=replay->view;const auto& sky=*replay->sky;
+            const float daylight=sky.dayCycle?v.daylight:(v.skyMode==2?0.f:1.f);
+            const float skyConstants[32]{
+                float(v.forward.x),float(v.forward.y),float(v.forward.z),v.fov,
+                float(v.right.x),float(v.right.y),float(v.right.z),float(sceneW)/sceneH,
+                float(v.up.x),float(v.up.y),float(v.up.z),float(replay->detail),
+                sky.phase[0],sky.phase[1],sky.phase[2],sky.phase[3],
+                daylight,v.twilight,sky.overcast,sky.dayCycle?1.f:0.f,
+                0.f,0.f,postTargets&&postTargets->linearHdr?1.f:0.f,0.f};
+            commands->SetPipelineState(skyPipeline.Get());
+            commands->SetGraphicsRoot32BitConstants(2,32,skyConstants,0);
+            commands->DrawInstanced(3,1,0,0);
+            commands->SetPipelineState(pipeline.Get());
+        }
         commands->IASetVertexBuffers(0,1,&vbView);
         commands->IASetIndexBuffer(&ibView);
-        for(const auto& packet:packets.visiblePackets)
-            commands->DrawIndexedInstanced(packet.indexCount,1,packet.firstIndex,0,0);
-        std::swap(barrier.Transition.StateBefore,barrier.Transition.StateAfter);
+        if(replay){
+            ID3D12PipelineState* active=pipeline.Get();
+            for(std::size_t j=0;j<replay->scene.packets.size();++j){
+                const auto& packet=replay->scene.packets[j];
+                const auto& draw=replay->draws[j];
+                auto* requested=replayPipelines[dxreplay::pipelineKey(draw.flags)].Get();
+                if(requested!=active){
+                    commands->SetPipelineState(requested);
+                    active=requested;
+                }
+                const auto origin=replay->originalCamera;
+                const auto& view=replay->view;
+                const auto whole=[](double x){const double i=std::floor(x);return float(i-std::floor(i/640000.)*640000.);};
+                const float drawConstants[32]{
+                    float(draw.cutLo.x),float(draw.cutLo.y),float(draw.cutLo.z),draw.ownerInset,
+                    float(draw.cutHi.x),float(draw.cutHi.y),float(draw.cutHi.z),float(draw.cutMode),
+                    float(origin.x),float(origin.y),float(origin.z),float(replay->detail),
+                    draw.fog>0.f?draw.fog:float(replay->view.fog),
+                    (draw.flags&dxreplay::TwoSided)?1.f:0.f,draw.emissive,(draw.flags&dxreplay::Terrain)?1.f:0.f,
+                    float(view.forward.x),float(view.forward.y),float(view.forward.z),dxframe::logarithmicDepth(view)?1.f:0.f,
+                    float(view.near),float(1./std::log2(view.far/view.near)),postTargets&&postTargets->linearHdr?1.f:0.f,draw.lodBias,
+                    whole(origin.x),whole(origin.y),whole(origin.z),float(1./std::clamp(view.detailBody,1.e-12,1.)),
+                    float(replay->worldPhase.x),float(replay->worldPhase.y),float(replay->worldPhase.z),draw.cellGrid};
+                commands->SetGraphicsRoot32BitConstants(2,32,drawConstants,0);
+                commands->DrawIndexedInstanced(packet.indexCount,1,packet.firstIndex,0,0);
+            }
+        }else{
+            const auto packets=dxscene::collect(dxscene::previewScene(),currentView,
+                                               state.size.width,state.size.height);
+            for(const auto& packet:packets.visiblePackets)
+                commands->DrawIndexedInstanced(packet.indexCount,1,packet.firstIndex,0,0);
+        }
+        drawReplayPost(slot,state.size.width,state.size.height);
+        // Output-resolution overlays are submitted after scene/post and
+        // before the swapchain transitions for optional readback/present.
+        drawReplayHud(current,slot);
+        barrier.Transition.StateBefore=D3D12_RESOURCE_STATE_RENDER_TARGET;
+        if(captureNext){
+            makeCaptureBuffer(resource);
+            barrier.Transition.StateAfter=D3D12_RESOURCE_STATE_COPY_SOURCE;
+            commands->ResourceBarrier(1,&barrier);
+            D3D12_TEXTURE_COPY_LOCATION source{},destination{};
+            source.pResource=resource;source.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            destination.pResource=colorReadback.Get();destination.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            destination.PlacedFootprint=captureLayout;
+            commands->CopyTextureRegion(&destination,0,0,0,&source,nullptr);
+            barrier.Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_SOURCE;
+        }
+        barrier.Transition.StateAfter=D3D12_RESOURCE_STATE_PRESENT;
         commands->ResourceBarrier(1,&barrier);
         check(commands->Close(),"D3D12 command list Close");
         ID3D12CommandList* lists[]={commands.Get()};queue->ExecuteCommandLists(1,lists);
@@ -721,6 +1990,10 @@ struct Dx12 final : Surface {
         const auto value=nextFence++;
         check(queue->Signal(fence.Get(),value),"D3D12 fence Signal");
         inflight[current]=value;
+        if(replay)for(unsigned i=0;i<2;++i)
+            if(plannedShadowPasses[i])shadowAtlases[i].resident=plannedShadowPasses[i]->key;
+        if(hr==S_OK)++presented;else if(hr==DXGI_STATUS_OCCLUDED)++occluded;
+        else throw std::runtime_error("DX12 Present returned an unexpected success status");
     }
 };
 LRESULT CALLBACK previewWindowProc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
@@ -730,26 +2003,203 @@ LRESULT CALLBACK previewWindowProc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
 }
 } // namespace
 namespace dxnative {
+struct LiveSurface::Impl {
+    HWND window=nullptr;
+    DWORD owner=0;
+    bool warp=false;
+    bool faulted=false;
+    std::optional<dxlifecycle::Extent> expected;
+    // Keep the archive at a stable address. Destroy the GPU surface before
+    // destroying its referenced packet data.
+    std::optional<dxreplay::Archive> archive;
+    std::unique_ptr<Dx12> surface;
+};
+LiveSurface::LiveSurface(void* nativeWindow,bool warp):impl(std::make_unique<Impl>()){
+    impl->window=static_cast<HWND>(nativeWindow);
+    impl->owner=GetWindowThreadProcessId(impl->window,nullptr);
+    impl->warp=warp;
+}
+LiveSurface::~LiveSurface()=default;
+bool LiveSurface::available()const noexcept{
+    return impl && impl->window && !impl->faulted && impl->owner==GetCurrentThreadId() &&
+           IsWindow(impl->window) && GetWindowThreadProcessId(impl->window,nullptr)==impl->owner;
+}
+bool LiveSurface::resize(unsigned w,unsigned h){
+    if(!available()||w>4096||h>4096 || ((!w)!=(!h)))return false;
+    impl->expected=dxlifecycle::Extent{w,h};
+    return true;
+}
+LiveResult LiveSurface::submit(const renderpacket::Frame& frame,std::ostream& log,const std::filesystem::path& capture){
+    if(impl->faulted)return {LiveStatus::Faulted,"DX12 live surface faulted; explicit fallback is required"};
+    if(!available())return {LiveStatus::Unavailable,"DX12 live requires a valid HWND on its owning thread"};
+    if(IsIconic(impl->window)||(impl->expected&&!impl->expected->width))
+        return {LiveStatus::Suspended,"DX12 live drawable is minimized or suspended"};
+    RECT client{};
+    if(!GetClientRect(impl->window,&client))return {LiveStatus::Unavailable,"DX12 live cannot query HWND drawable"};
+    const auto w=LONG(client.right-client.left),h=LONG(client.bottom-client.top);
+    if(!w||!h)return {LiveStatus::Suspended,"DX12 live drawable is empty"};
+    if(w<0||h<0||w>4096||h>4096||frame.drawableWidth!=w||frame.drawableHeight!=h||
+       (impl->expected&&(impl->expected->width!=unsigned(w)||impl->expected->height!=unsigned(h))))
+        return {LiveStatus::Rejected,"DX12 live packet does not match the current requested drawable"};
+    dxreplay::Archive next;
+    try{
+        // Check the combined live allocation before fromFrame copies any
+        // geometry. Already-retained source revisions remain caller-owned.
+        std::uint64_t bytes=0;
+        for(const auto& command:frame.commands){
+            if(const auto* d=std::get_if<renderpacket::MeshDraw>(&command);
+               d&&d->target==renderpacket::Target::Scene&&d->geometry&&d->elementCount>0){
+                const auto vertices=d->geometry->vertices.size();
+                const auto indices=unsigned(d->elementCount);
+                if(vertices>Dx12::LiveGeometryLimit/sizeof(dxbridge::Vertex)||
+                   indices>Dx12::LiveGeometryLimit/sizeof(std::uint32_t))
+                    throw std::runtime_error("DX12 live geometry exceeds 256 MiB per packet");
+                bytes+=std::uint64_t(vertices)*sizeof(dxbridge::Vertex)+
+                    std::uint64_t(indices)*sizeof(std::uint32_t);
+                if(bytes>Dx12::LiveGeometryLimit)throw std::runtime_error("DX12 live geometry exceeds 256 MiB per packet");
+            }
+        }
+        next=dxreplay::fromFrame(frame);
+        const bool missingHud=next.omittedHud&&std::any_of(frame.commands.begin(),frame.commands.end(),
+            [](const auto& command){
+                const auto* pass=std::get_if<renderpacket::HudPass>(&command);
+                return pass&&!pass->triangles.empty()&&!pass->atlases;
+            });
+        if(next.omittedSky||next.omittedPost||missingHud)
+            throw std::runtime_error("DX12 live packet requests an unsupported sky, post, or HUD pass");
+        if(frame.samples>1&&!next.post)
+            throw std::runtime_error("DX12 live multisampled packet is missing its post descriptor");
+        if(next.post)dxreplay::validatePost(*next.post,next.width,next.height);
+        else if(frame.offscreen&&(frame.sceneWidth!=w||frame.sceneHeight!=h))
+            throw std::runtime_error("DX12 live scaled scene has no output resolve/post pass");
+        if(!dxframe::finite(next.originalCamera)||
+           !std::isfinite(float(next.originalCamera.x))||!std::isfinite(float(next.originalCamera.y))||
+           !std::isfinite(float(next.originalCamera.z))||!std::isfinite(float(next.view.effectTime)))
+            throw std::runtime_error("DX12 live camera/clock is not GPU-representable");
+        (void)dxframe::fromCapturedView(next.view,next.width,next.height,float(next.view.effectTime));
+    }catch(const std::exception& error){
+        return {LiveStatus::Rejected,error.what()};
+    }
+    if(impl->surface){
+        const auto current=impl->surface->postTargets;
+        if(bool(current)!=bool(next.post))
+            return {LiveStatus::RecreateRequired,"DX12 live post topology changed; construct a new surface or fall back"};
+        if(next.post){
+            try{
+                const auto plan=impl->surface->planLivePost(*next.post);
+                if(plan.linearHdr!=current->linearHdr)
+                    return {LiveStatus::RecreateRequired,"DX12 live HDR scene format changed; construct a new surface or fall back"};
+                if(next.post->settings.hdr&&!plan.linearHdr)
+                    return {LiveStatus::Rejected,"DX12 live adapter cannot satisfy requested HDR"};
+            }catch(const std::exception& error){
+                return {LiveStatus::Rejected,error.what()};
+            }
+        }
+    }
+    try{
+        impl->archive=std::move(next);
+        if(!impl->surface){
+            impl->surface=std::make_unique<Dx12>(&*impl->archive,true);
+            impl->surface->initialize(impl->window,unsigned(w),unsigned(h),impl->warp,log);
+            log<<"DX12 live: bounded synchronous in-memory packet submission; no GL or file replay.\n";
+        }else impl->surface->updateLivePacket(log);
+        auto& native=*impl->surface;
+        const auto before=native.presented,hidden=native.occluded;
+        native.captureNext=!capture.empty();
+        native.frame(float(impl->archive->view.effectTime));
+        if(!capture.empty()){
+            native.writeCapture(capture);
+            log<<"DX12 live: fenced native backbuffer RGB readback written.\n";
+        }
+        native.captureNext=false;
+        LiveResult result;
+        if(native.presented!=before)result.status=LiveStatus::Presented;
+        else if(native.occluded!=hidden)result.status=LiveStatus::Occluded;
+        else return {LiveStatus::Suspended,"DX12 live did not submit a drawable frame"};
+        result.sky=impl->archive->sky.has_value();
+        result.post=native.postTargets.has_value();
+        result.hud=native.hudVertexCount!=0;
+        result.omittedShadows=native.nativeShadowOmitted;
+        result.cachedCanopyOmitted=native.nativeCachedShadowMissing;
+        result.sceneWidth=native.state.size.width;result.sceneHeight=native.state.size.height;
+        if(native.nativeShadowTriangles)
+            log<<"DX12 live: native D32 depth submitted "<<native.nativeShadowTriangles<<" captured caster triangles.\n";
+        if(native.postTargets){
+            result.sceneWidth=unsigned(native.postTargets->width);result.sceneHeight=unsigned(native.postTargets->height);
+            result.samples=unsigned(native.postTargets->samples);result.effectiveAA=native.postTargets->effectiveAA;
+            result.linearHdr=native.postTargets->linearHdr;
+        }
+        if(result.omittedShadows||result.cachedCanopyOmitted)
+            result.detail="DX12 live submitted a scene subset; captured shadow/canopy inputs are omitted";
+        return result;
+    }catch(const std::exception& error){
+        impl->faulted=true;
+        return {LiveStatus::Faulted,error.what()};
+    }
+}
+int checkShaders(std::ostream& log){
+    unsigned passed=0,failed=0;
+    const auto test=[&](const char* entry,const char* profile,std::string_view source){
+        try{const auto shader=compile(entry,profile,true,source);
+            log<<"PASS strict SM5 "<<entry<<" "<<profile<<" "<<shader->GetBufferSize()<<" bytes\n";++passed;}
+        catch(const std::exception& e){log<<"FAIL strict SM5 "<<entry<<": "<<e.what()<<"\n";++failed;}
+    };
+    const auto world=worldReplayShaderSource();
+    const auto sky=world+dxfractal::SkyFieldHlsl+replaySkySource;
+    const auto postDepth=std::string(dxpost::ShaderHlsl)+dxpost::DepthResolveHlsl;
+    test("VSMain","vs_5_0",shaderSource);test("PSMain","ps_5_0",shaderSource);
+    test("PSReplay","ps_5_0",world);test("skyVS","vs_5_0",sky);test("skyPS","ps_5_0",sky);
+    test("shadowDepthVS","vs_5_0",dxshadow::DepthHlsl);
+    test("hudVS","vs_5_0",dxhud::Hlsl);test("hudPS","ps_5_0",dxhud::Hlsl);
+    test("postVS","vs_5_0",dxpost::ShaderHlsl);test("postPS","ps_5_0",dxpost::ShaderHlsl);
+    test("resolveDepthPS","ps_5_0",postDepth);
+    log<<"Native shader compilation: "<<passed<<" passed, "<<failed<<" failed. No GPU or save used.\n";
+    return failed?1:0;
+}
 int runPreview(const Options& o,std::ostream& log){
     try{
+        if(!o.frames || o.frames>10000)throw std::runtime_error("DX preview invalid frame count");
+        if(o.api!=dxlifecycle::Api::D3D12 && (!o.replay.empty() || !o.capture.empty()))
+            throw std::runtime_error("DX replay/capture requires Direct3D 12");
+        const auto replay=o.replay.empty()?std::optional<dxreplay::Archive>{}:
+            std::optional<dxreplay::Archive>{dxreplay::read(o.replay)};
+        const auto w=replay?replay->width:o.width,h=replay?replay->height:o.height;
+        if(w==0 || h==0 || w>4096 || h>4096)throw std::runtime_error("DX preview invalid drawable bounds");
+        if(replay){
+            if(replay->scene.packets.empty() || replay->scene.mesh.indices.empty())
+                throw std::runtime_error("DX replay contains no draw geometry");
+            log<<"DX12 exact captured replay: "<<w<<"x"<<h<<", "<<replay->scene.packets.size()
+               <<" packets, "<<replay->scene.mesh.indices.size()/3<<" triangles.\n";
+            log<<"DX12 replay omissions: sky "<<replay->omittedSky<<", post "<<replay->omittedPost
+               <<", HUD "<<replay->omittedHud<<", shadow commands "<<replay->omittedShadow
+               <<", cached canopy "<<(replay->cachedCanopy?"yes":"no")<<"; capture is not game parity.\n";
+            const auto cut=std::count_if(replay->draws.begin(),replay->draws.end(),
+                [](const auto& draw){return draw.cutMode!=0;});
+            const auto alpha=std::count_if(replay->draws.begin(),replay->draws.end(),
+                [](const auto& draw){return (draw.flags&dxreplay::Alpha)!=0;});
+            log<<"DX12 replay preserves owner clipping for "<<cut<<" packets. "<<alpha
+               <<" alpha packets use straight-alpha replay; unported GL material/pass variants remain omitted.\n";
+        }
         const wchar_t cls[]=L"ScaleDirectXNativePreview";
         const HINSTANCE instance=GetModuleHandleW(nullptr);
         WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.lpfnWndProc=previewWindowProc;
         wc.hInstance=instance;wc.lpszClassName=cls;wc.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));
         if(!RegisterClassExW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)
             throw std::runtime_error("RegisterClassExW failed");
-        RECT rect{0,0,LONG(o.width),LONG(o.height)};
-        AdjustWindowRect(&rect,WS_OVERLAPPEDWINDOW,FALSE);
+        RECT rect{0,0,LONG(w),LONG(h)};
+        const DWORD windowStyle=o.hidden?WS_POPUP:WS_OVERLAPPEDWINDOW;
+        if(!AdjustWindowRect(&rect,windowStyle,FALSE))throw std::runtime_error("AdjustWindowRect failed");
         HWND raw=CreateWindowExW(0,cls,o.api==dxlifecycle::Api::D3D11?L"!Scale DirectX 11 native preview":L"!Scale DirectX 12 native preview",
-            WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,
+            windowStyle,CW_USEDEFAULT,CW_USEDEFAULT,
             rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,instance,nullptr);
         if(!raw)throw std::runtime_error("CreateWindowExW failed");
         struct CloseWindow {void operator()(HWND__* h)const{if(h && IsWindow(h))DestroyWindow(h);}};
         std::unique_ptr<HWND__,CloseWindow> hwnd(raw);
         std::unique_ptr<Surface> surface;
         if(o.api==dxlifecycle::Api::D3D11)surface=std::make_unique<Dx11>();
-        else surface=std::make_unique<Dx12>();
-        surface->initialize(raw,o.width,o.height,o.warp,log);
+        else surface=std::make_unique<Dx12>(replay?&*replay:nullptr);
+        auto* dx12=o.api==dxlifecycle::Api::D3D12?static_cast<Dx12*>(surface.get()):nullptr;
+        surface->initialize(raw,w,h,o.warp,log);
         if(!o.hidden)ShowWindow(raw,SW_SHOW);
         unsigned frames=0;
         const auto started=std::chrono::steady_clock::now();
@@ -767,6 +2217,8 @@ int runPreview(const Options& o,std::ostream& log){
             }
             RECT client{};if(!GetClientRect(raw,&client))throw std::runtime_error("GetClientRect failed");
             const auto w=std::max(0L,client.right-client.left),h=std::max(0L,client.bottom-client.top);
+            if(replay && (unsigned(w)!=replay->width || unsigned(h)!=replay->height))
+                throw std::runtime_error("DX12 replay requires its exact captured drawable size");
             surface->resize(unsigned(w),unsigned(h));
             if(!surface->state.canRender()){
                 std::this_thread::sleep_for(std::chrono::milliseconds(16));
@@ -774,9 +2226,23 @@ int runPreview(const Options& o,std::ostream& log){
             }
             const auto elapsed=std::chrono::duration<float>(
                 std::chrono::steady_clock::now()-started).count();
+            if(dx12)dx12->captureNext=!o.capture.empty()&&frames+1==o.frames;
             surface->frame(elapsed);++frames;
         }
-        log<<surface->name()<<" native GPU preview completed "<<frames<<" presented frames.\n";
+        if(!o.capture.empty()){
+            if(!dx12 || frames!=o.frames)throw std::runtime_error("DX12 capture interrupted before final draw");
+            dx12->writeCapture(o.capture);
+            log<<"DX12 readback: "<<surface->state.size.width<<"x"<<surface->state.size.height
+               <<" RGB PPM copied from final fenced backbuffer.\n";
+        }
+        if(dx12&&replay&&replay->shadow){
+            log<<"DX12 replay: native D32 depth submitted "<<dx12->nativeShadowTriangles
+               <<" captured caster triangles; unresolved cached canopy "<<dx12->nativeCachedShadowMissing
+               <<", omitted shadow submissions "<<dx12->nativeShadowOmitted<<".\n";
+        }
+        if(dx12)log<<surface->name()<<" submitted "<<frames<<" frames; DXGI Present S_OK "
+                   <<dx12->presented<<", occluded "<<dx12->occluded<<".\n";
+        else log<<surface->name()<<" native GPU preview completed "<<frames<<" submitted frames.\n";
         return frames?0:2;
     }catch(const std::exception& error){
         log<<"DirectX preview failed safely: "<<error.what()<<"\n";

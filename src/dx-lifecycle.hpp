@@ -6,6 +6,11 @@
 
 namespace dxlifecycle {
 enum class Api { D3D11, D3D12 };
+// Windows Server can enumerate the Microsoft Basic Render Driver without the
+// DXGI software flag. Never silently use this CPU rasterizer for desktop play.
+inline constexpr bool softwareAdapter(bool flagged,std::uint32_t vendor,std::uint32_t device){
+    return flagged||(vendor==0x1414u&&device==0x008cu);
+}
 enum class Failure { None, InvalidWindow, RuntimeUnavailable, UnsupportedAdapter,
     SwapchainFailure, ShaderFailure, DeviceRemoved, DeviceReset, FenceTimeout, PresentFailure };
 struct Extent {unsigned width=0, height=0;};

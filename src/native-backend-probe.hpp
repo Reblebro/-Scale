@@ -41,7 +41,7 @@ inline void report(std::ostream& out){
             const HRESULT status=create(nullptr,D3D_FEATURE_LEVEL_11_0,__uuidof(ID3D12Device),
                 reinterpret_cast<void**>(&device));
             out<<"D3D12 hardware device: "<<(SUCCEEDED(status)?"available":"unavailable")
-               <<" (scene renderer still unported)\n";
+               <<" (device probe only; actual startup Present required)\n";
             if(device)device->Release();
         }else out<<"D3D12 runtime entry point: unavailable\n";
         FreeLibrary(dx12);

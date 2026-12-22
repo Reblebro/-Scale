@@ -3,6 +3,11 @@
 #include <iostream>
 int main(){
  using namespace dxlifecycle;
+ static_assert(softwareAdapter(true,0,0));
+ static_assert(softwareAdapter(false,0x1414,0x008c));
+ static_assert(!softwareAdapter(false,0x8086,0x5917));
+ static_assert(!softwareAdapter(false,0x10de,0x2882));
+ static_assert(!softwareAdapter(false,0x1414,0x5353));
  for(auto api : {Api::D3D11,Api::D3D12}){
   SurfaceState s(api);
   assert(!s.canRender());

@@ -40,11 +40,11 @@ try {
     Expand-Archive -LiteralPath $LinuxZip -DestinationPath $package
     Remove-Item -LiteralPath (Join-Path $package 'scale-frontier') -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath (Join-Path $package 'Play-!Scale.sh') -ErrorAction SilentlyContinue
-    $units = @('dx-native','main','contact-rig','world-picker','world','shovel','render','game','micro',
+    $units = @('dx-native','dx-sdl-window','main','contact-rig','world-picker','world','shovel','render','game','micro',
         'expedition','game-expedition','terrain-tests','atmosphere','settlement','game-settlement','leviathan-desktop')
     $sources = @($units | ForEach-Object { Join-Path $PSScriptRoot "src/$_.cpp" })
     $exe = Join-Path $package '!Scale.exe'
-    & cl.exe /nologo /std:c++20 /permissive- /EHsc /O2 /MT /utf-8 @sources "/Fe:$exe" /link /MACHINE:X64 /STACK:16777216 (Join-Path $lib 'SDL2.lib') user32.lib d3d11.lib d3d12.lib dxgi.lib d3dcompiler.lib
+    & cl.exe /nologo /std:c++20 /permissive- /EHsc /O2 /MT /utf-8 "/I$(Join-Path $sdk 'include')" @sources "/Fe:$exe" /link /MACHINE:X64 /STACK:16777216 (Join-Path $lib 'SDL2.lib') user32.lib d3d11.lib d3d12.lib dxgi.lib d3dcompiler.lib
     if ($LASTEXITCODE -ne 0) { throw 'Windows compiler/linker failed.' }
     Copy-Item -LiteralPath (Join-Path $lib 'SDL2.dll') -Destination $package
     Copy-Item -LiteralPath (Join-Path $sdk 'LICENSE.txt') -Destination (Join-Path $package 'SDL2-LICENSE.txt')
@@ -60,6 +60,8 @@ try {
     & $exe --dx-scene-report
     if ($LASTEXITCODE -ne 0) { throw 'Native DirectX scene-packet preparation failed.' }
     if ($RunDirectXValidation) {
+        & $exe --dx-shader-check
+        if ($LASTEXITCODE -ne 0) { throw 'Native strict SM5 runtime shader compilation failed.' }
         # Real native DXGI+shader+GPU submissions. WARP avoids dependence on
         # GPU passthrough in a build VM. These are not full scene tests.
         & $exe --dx-preview d3d11 --dx-warp --dx-hidden --dx-frames 6

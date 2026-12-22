@@ -22,7 +22,22 @@ class VisibilityAndEyeContract(unittest.TestCase):
         source = (ROOT/'src/game-expedition.cpp').read_text()
         self.assertIn('if(!cut && width_>0 && height_>0 && mesh.localSphere.valid', renderer)
         self.assertIn('viewvisibility::visible', renderer)
-        self.assertEqual(renderer.count('localSphere=meshBounds(data.points)'), 2)
+        # Each upload overload now has two exclusive backends. The packet-only
+        # path must update the same conservative bounds without a GL upload.
+        plain = renderer[renderer.index('void Mesh::upload(const Geometry&'):
+                         renderer.index('void Mesh::uploadIndexed(')]
+        indexed_start = renderer.index('void Mesh::uploadIndexed(')
+        indexed = renderer[indexed_start:renderer.index('namespace {', indexed_start)]
+        for upload in (plain, indexed):
+            branch = upload.index('if(renderpacket::RetainGeometry::packetOnly())')
+            finish = upload.index('return;', upload.index('localSphere=meshBounds(data.points)', branch))
+            packet = upload[branch:finish]
+            native_gl = upload[finish:]
+            self.assertEqual(packet.count('localSphere=meshBounds(data.points)'), 1)
+            self.assertEqual(native_gl.count('localSphere=meshBounds(data.points)'), 1)
+            self.assertIn('packetGeometry=std::make_shared', packet)
+            self.assertNotIn('glBufferData(', packet)
+            self.assertIn('glBufferData(', native_gl)
         self.assertIn('return viewvisibility::enclose(points);', renderer)
         start = source.index('void Game::drawWitness(const View& view)')
         end = source.index('double Game::witnessHit(', start)
