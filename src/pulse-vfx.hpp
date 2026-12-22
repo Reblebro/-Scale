@@ -13,7 +13,7 @@ enum class Impact : std::uint8_t {None, Terrain, Creature, Witness};
 enum class SurfaceKind : std::uint8_t {Stone, Soil, Wood, Metal, Crystal};
 constexpr double Flight=.085; // legacy/default duration for isolated tests
 constexpr double ImpactGlow=.085;
-constexpr double ParticleLife=.31;
+constexpr double ParticleLife=.34;
 constexpr double MarkLife=.46;
 constexpr double MarkEnd=Flight+MarkLife;
 constexpr double GlowEnd=Flight+ImpactGlow;
@@ -79,7 +79,30 @@ inline Color tint(Impact impact,SurfaceKind kind=SurfaceKind::Stone){
 }
 // Every shot has an immutable seed. Particles are evaluated analytically,
 // with no RNG state, collision queries, allocations or per-frame GPU uploads.
-inline Vec fragmentOffset(Vec normal,std::uint32_t seed,int index,double age,double scale){
+struct Scatter { double spread, rebound, drag, gravity; };
+inline Scatter scatter(Impact impact,SurfaceKind kind){
+    if(impact==Impact::Creature)return {.65,.6,3,3.2};
+    if(impact==Impact::Witness)return {1.35,1.6,5,.4};
+    switch(kind){
+        case SurfaceKind::Soil:return {1.3,.55,5,2.6};   // spreading dust
+        case SurfaceKind::Wood:return {.7,1.12,1.7,3.0}; // coherent chips
+        case SurfaceKind::Metal:return {.92,1.65,1,2.0}; // hot spray
+        case SurfaceKind::Crystal:return {1.2,1.24,2,1.7};
+        default:return {1,1,0,3.2};
+    }
+}
+inline double confirmation(Impact impact,double age,double flight){
+    if((impact!=Impact::Creature && impact!=Impact::Witness) || age<flight)return 0;
+    const double left=1-clamp01((age-flight)/.145);
+    return left*left;
+}
+inline double flash(double recoilRemaining){
+    const double age=(1-clamp01(recoilRemaining))/4.;
+    const double core=1-clamp01(age/.06);
+    return core*core;
+}
+inline Vec fragmentOffset(Vec normal,std::uint32_t seed,int index,double age,double scale,
+                          Impact impact=Impact::Terrain,SurfaceKind kind=SurfaceKind::Stone){
     const Vec n=outwardNormal(normal,{0,0,-1});
     const Vec reference=std::abs(n.y)<.9?Vec{0,1,0}:Vec{1,0,0};
     const Vec side=unit(cross(n,reference)),other=cross(n,side);
@@ -87,8 +110,10 @@ inline Vec fragmentOffset(Vec normal,std::uint32_t seed,int index,double age,dou
     const double angle=2*Pi*double(hash&65535u)/65535.0;
     const double spread=.42+.50*double((hash>>16)&255u)/255.0;
     const double rebound=.43+.60*double((hash>>24)&255u)/255.0;
-    const Vec velocity=n*rebound+(side*std::cos(angle)+other*std::sin(angle))*spread;
-    return (n*.027+velocity*age+Vec{0,-3.2*age*age,0})*scale;
+    const auto type=scatter(impact,kind);
+    const Vec velocity=n*(rebound*type.rebound)+(side*std::cos(angle)+other*std::sin(angle))*(spread*type.spread);
+    const double travel=type.drag>0?-std::expm1(-type.drag*age)/type.drag:age;
+    return (n*.027+velocity*travel+Vec{0,-type.gravity*age*age,0})*scale;
 }
 inline double fragmentSize(double age,double lifetime){
     const double t=clamp01(age/lifetime);

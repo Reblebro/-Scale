@@ -47,5 +47,15 @@ int main(){
     const auto metalTint=tint(Impact::Terrain,SurfaceKind::Metal);
     const auto flesh=tint(Impact::Creature);
     assert(stoneTint.r>stoneTint.b && metalTint.r>metalTint.b && flesh.r>flesh.b);
+    for(auto kind:{SurfaceKind::Soil,SurfaceKind::Wood,SurfaceKind::Metal,SurfaceKind::Crystal}){
+        assert(fragmentOffset(surfaceNormal,19u,2,.12,1,Impact::Terrain,kind)!=flying);
+    }
+    assert(confirmation(Impact::Creature,.031,.032)==0);
+    assert(confirmation(Impact::Creature,.032,.032)==1);
+    assert(confirmation(Impact::Witness,.057,.032)>0);
+    assert(confirmation(Impact::Witness,.2,.032)==0);
+    assert(confirmation(Impact::None,.1,.032)==0);
+    assert(confirmation(Impact::Terrain,.1,.032)==0);
+    assert(flash(1)==1 && flash(.8)>0 && flash(.7)==0);
     std::cout<<"Pulse VFX: collision type, normal, lifecycle and bounded quality PASS\n";
 }

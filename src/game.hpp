@@ -313,7 +313,7 @@ class Game {
     int prepareNorth(double range);
     int sceneryFamily=-1,sceneryLevel=-1,villageFamily=-1;
     int health=100;
-    double hurtCooldown{},battery{},recoil{},walkCycle{},weaponSway{},frameSeconds{};
+    double hurtCooldown{},battery{},recoil{},walkCycle{},weaponSway{},sightBlend{},frameSeconds{};
     resonance::Gait footstepGait;
     unsigned footstepAlternation{};
     Vec smoothInput{};
@@ -445,6 +445,7 @@ class Game {
     void updateExpedition(double dt);
     void drawExpedition(const View& view,double aspect);
     void drawWeapon();
+    void drawPulseConfirmation(float cx,float cy,float s);
     void fire();
     void reloadRifle();
     void purchaseNorth();

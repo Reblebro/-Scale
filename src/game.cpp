@@ -1525,7 +1525,7 @@ void Game::key(int key) {
     if(key==C)openWorkshop(Workshop::Workbench);
     if(key==X){
         if(!ownsWeapon()){message("Craft a weapon at the Prism Press");return;}
-        if(armed){armed=false;sightOn=false;aiming=false;message("Weapon holstered");return;}
+        if(armed){armed=false;sightOn=false;aiming=false;sightBlend=0;message("Weapon holstered");return;}
         weapon=PulseRifle;armed=true;sightOn=true;message("Pulse Rifle equipped");return;
     }
     if(key==Z){
@@ -1736,6 +1736,7 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
             }
         }else if(level>=0)focus();
         aiming=!scoutSub.piloting && armed && controls.aim && !controls.crouch && wantsCapture();
+        if(!armed || scoutSub.piloting)sightBlend=0;
         if(autoFireEnabled && armed && controls.fire && !scoutSub.piloting && wantsCapture() &&
            fireCooldown<=0 && rifleLoaded>0 && rifleReloadRemaining<=0 &&
            bag[PulseRounds]>=FullBlock)fire();
@@ -3288,6 +3289,7 @@ void Game::returnToCamp(){
     yaw=Pi;pitch=-.16;
     zoom=goalZoom=0;precision=0;
     flying=crouched=aiming=portalZoom=false;
+    sightBlend=0;
     vertical.reset();smoothInput={};wheelCarry=0;
     footstepGait.reset();
     grounded=true;previousJump=true; // Require a fresh press after leaving the menu.
@@ -4739,6 +4741,7 @@ void Game::drawHud(){
             renderer.line(cx-10*s,cy,7*s,1.5*s,white);renderer.line(cx+4*s,cy,7*s,1.5*s,white);
             renderer.line(cx,cy-10*s,1.5*s,7*s,white);renderer.line(cx,cy+4*s,1.5*s,7*s,white);
         }
+        if(armed)drawPulseConfirmation(cx,cy,s);
         std::string hit=goblinSocialPrompt();
         if(!hit.empty()){}
         else if(gateTarget)hit=materialName(*gateTarget==0?MeadowGate:QuartzGate);
@@ -6451,8 +6454,8 @@ void Game::previewGraphics(const std::filesystem::path& path){
     key(X);if(!armed || weapon!=PulseRifle || !sightOn)throw std::runtime_error("Starter rifle lacks permanent optic");
     key(Z);if(!sightOn)throw std::runtime_error("Integrated optic can be removed");
     // Rendering is independent even of the legacy attachment flag.
-    sightOn=false;aiming=false;image("rifle-day",2);aiming=true;image("rifle-aim",2);
-    aiming=false;armed=false;
+    sightOn=false;aiming=false;sightBlend=0;image("rifle-day",2);aiming=true;sightBlend=1;image("rifle-aim",2);
+    aiming=false;sightBlend=0;armed=false;
     renderer.graphics().preset(3);image("trail-ultra",3);
     solarClock=0;night=true;image("trail-night",3);
     armed=true;image("rifle-night",2);armed=false;
@@ -9393,7 +9396,7 @@ void Game::verifySession(const std::filesystem::path& data){
     for(int i=0;i<18;i++)updateExpedition(1.0/60);
     check(battery>0,"camp generator recharges wearable battery");
     const double charged=battery;
-    aiming=true;
+    aiming=true;sightBlend=1;
     family=0;level=0;innerFeet=micro::Arrival;innerZoom=innerGoal=0;
     updateExpedition(1.0/60);
     check(battery<charged,"powered quartz sight draws charge outside camp");

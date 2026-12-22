@@ -1064,7 +1064,7 @@ struct ForestMixer {
     struct Clip {std::vector<float> data;std::size_t position{};int channels=1;double left=1,right=1;bool ambient{};};
     campaign_sensory::Audio water;
     static_assert(campaign_sensory::Audio::Rate==Rate);
-    std::array<Clip,5> clips; // North, "god.", two bounded footstep voices, tuxedo kitten
+    std::array<Clip,7> clips; // ambience, voice, footsteps, kitten, pulse and impact
     int identity{};
     bool imitation{},dark{},speech{},voiceAmbient{};
     std::array<std::vector<float>,4> words;
@@ -1208,6 +1208,26 @@ void tuxedoKittenMeow(){
     queueHorrorClip(3,std::move(clip),1);
 }
 
+void pulseFeedbackSound(int cue){
+    if(cue<0 || cue>7 || forestMixer.target<=0)return;
+    // Original synthesized energy chirps: one bounded release voice, one impact voice.
+    constexpr int rate=24000;
+    static std::array<std::vector<float>,8> clips;
+    auto& clip=clips[cue];
+    if(clip.empty()){
+        constexpr double tones[]{740,170,117,210,570,850,255,1040};
+        const double duration=(cue==0 || cue>=5)?.105:.068;
+        clip.resize(std::size_t(rate*duration));
+        for(std::size_t i=0;i<clip.size();++i){
+            const double t=double(i)/rate, u=t/duration;
+            const double attack=std::min(1.,t/.003), fade=(1-u)*(1-u);
+            const double phase=2*Pi*tones[cue]*t*(1-.38*u);
+            const double texture=cue==1 || cue==2 || cue==3?.20:.39;
+            clip[i]=float(.24*attack*fade*(.57*std::sin(phase)+texture*std::sin(phase*2.61)));
+        }
+    }
+    queueHorrorClip(cue==0?5:6,clip,1);
+}
 void footstepSound(int material,double strength,unsigned alternation,double scale){
     if(strength<=0 || material==Air)return;
     using S=resonance::Surface;

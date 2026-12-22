@@ -79,7 +79,17 @@ expedition::Wildlife& Game::wildlife(int set,int depth){
 void Game::updateExpedition(double dt){
     hurtCooldown=std::max(0.0,hurtCooldown-dt);
     recoil=std::max(0.0,recoil-dt*4);
-    for(auto& bolt:bolts)bolt.age=std::min(1.0,bolt.age+dt);
+    sightBlend=armed?weaponpose::advanceAim(sightBlend,aiming,dt):0.;
+    for(auto& bolt:bolts){
+        const double previous=bolt.age;
+        bolt.age=std::min(1.0,bolt.age+dt);
+        if(bolt.family==family && bolt.level==level && bolt.impact!=pulsefx::Impact::None &&
+           previous<bolt.flight && bolt.age>=bolt.flight){
+            const int cue=bolt.impact==pulsefx::Impact::Creature?6:
+                          bolt.impact==pulsefx::Impact::Witness?7:1+int(bolt.surface);
+            pulseFeedbackSound(cue);
+        }
+    }
     if(bag[PowerPack] && camp() && generator.field!=0 && generator.rms2>0.16){
         const double charge=std::min(110.0,std::sqrt(generator.rms2)*17);
         battery=std::min(expedition::BatteryCapacity,battery+charge*dt*timeRate());
@@ -197,6 +207,7 @@ void Game::fire(){
     --rifleLoaded;
     fireCooldown=autoFireEnabled?0.15:0.0;
     recoil=1;
+    pulseFeedbackSound(0);
     const double intercept=witnessHit(eye,ray,obstacle);
     const bool absorbed=intercept<obstacle;
     if(absorbed)obstacle=intercept;
@@ -445,7 +456,7 @@ void Game::drawWeapon(){
                     if(t<stagger)continue;
                     const double life=t-stagger;
                     if(life>=lifetime)continue;
-                    const Vec offset=pulsefx::fragmentOffset(normal,bolt.seed,i,life,bolt.scale);
+                    const Vec offset=pulsefx::fragmentOffset(normal,bolt.seed,i,life,bolt.scale,bolt.impact,bolt.surface);
                     const double fade=pulsefx::fragmentSize(life,lifetime);
                     const double scale=bolt.scale*(.28+.22*double((i*7)%5)/4.0)*fade;
                     const Vec heading=offset-normal*.027*bolt.scale;
@@ -474,7 +485,7 @@ void Game::drawWeapon(){
     const double size=level>=0?innerSize():body();
     const double nearPlane=level>=0?.025*size:std::max(2e-7,.034*size);
     const auto pose=weaponpose::make(eye,yaw,pitch,size,nearPlane,
-                                    aiming,recoil,weaponSway,walkCycle);
+                                    sightBlend,weaponpose::visualKick(recoil),weaponSway,walkCycle);
     // All first-person layers share one camera-relative transform.
     renderer.overlay(false);
     const auto at=pose.origin;
@@ -489,16 +500,34 @@ void Game::drawWeapon(){
         renderer.draw(rifleGlow,at,modelScale,rotation,nullptr,
             bag[PowerPack] && battery>0?1.0f:0.4f,0,0,false,tilt);
     }
-    if(recoil>0.77){
+    if(const double power=pulsefx::flash(recoil);power>0){
         const Vec muzzle=pose.point({0,0,1.18});
-        const double power=pulsefx::clamp01((recoil-.81)/.19);
         // Very brief asymmetric discharge; no long-lived neon bloom.
-        if(power>0)renderer.draw(pulseMuzzle,muzzle,(.38+.12*power)*size,
+        renderer.draw(pulseMuzzle,muzzle,(.38+.12*power)*size,
             rotation,nullptr,float(1.45*power),0,0,false,tilt);
     }
     renderer.overlay(false);
 }
 
+
+void Game::drawPulseConfirmation(float cx,float cy,float s){
+    // Only an actual game hit can draw this cue. It never becomes an aim reticle.
+    for(std::size_t i=0;i<std::min(nextBolt,bolts.size());++i){
+        const auto& bolt=bolts[(nextBolt-1-i)%bolts.size()];
+        if(bolt.family!=family || bolt.level!=level)continue;
+        const double strength=pulsefx::confirmation(bolt.impact,bolt.age,bolt.flight);
+        if(strength<=0)continue;
+        const Color color=bolt.impact==pulsefx::Impact::Witness?
+            Color{.55f,.86f,1.f,float(strength)}:Color{1.f,.81f,.51f,float(strength)};
+        const float gap=float(14.+4.*(1.-strength))*s, tick=4*s;
+        for(float x:{-1.f,1.f})for(float y:{-1.f,1.f}){
+            const float px=cx+x*gap,py=cy+y*gap;
+            renderer.rect(px+(x<0?-tick:0),py,tick,1.3f*s,color);
+            renderer.rect(px,py+(y<0?-tick:0),1.3f*s,tick,color);
+        }
+        break;
+    }
+}
 
 int Game::fixtureAt(Cell cell) const{
     const auto found=devices.find(cell);

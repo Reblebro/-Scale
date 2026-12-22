@@ -16,6 +16,7 @@ void campaignWaterAudio(bool submerged,double scale,double stroke,double hullDri
 // End the current world audio session without closing the shared menu device.
 void resetWorldAudio();
 // Procedural, soft surface footsteps. Uses the existing bounded SDL mixer.
+void pulseFeedbackSound(int cue);
 void footstepSound(int material,double strength,unsigned alternation,double scale=1);
 // Tuxedo kitten Settings button: one short original procedural meow.
 void tuxedoKittenMeow();

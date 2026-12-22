@@ -25,7 +25,7 @@ class PulseFxContracts(unittest.TestCase):
         self.assertIn('pulsefx::trailSamples(quality,2)',game)
         self.assertIn('pulsefx::impactVisible(bolt.impact,bolt.age,bolt.flight)',game)
         self.assertIn('if(added>=2',game)
-        self.assertIn('pulsefx::fragmentOffset(normal,bolt.seed,i,life,bolt.scale)',game)
+        self.assertIn('pulsefx::fragmentOffset(normal,bolt.seed,i,life,bolt.scale,bolt.impact,bolt.surface)',game)
         self.assertIn('pulsefx::visualPitch(direction)',game)
         self.assertIn('pulsefx::visualPitch(normal)',game)
         self.assertIn('pulsefx::fragmentCount(quality,2)',game)
@@ -42,7 +42,7 @@ class PulseFxContracts(unittest.TestCase):
     def test_material_response_never_alters_world_or_weapon_state(self):
         fx=(ROOT/'src/pulse-vfx.hpp').read_text()
         self.assertIn('case Grass:case Dirt:case Sand:case Clay:',fx)
-        self.assertIn('Vec{0,-3.2*age*age,0}',fx)
+        self.assertIn('Vec{0,-type.gravity*age*age,0}',fx)
         self.assertIn('classifySurface(int material)',fx)
         game=(ROOT/'src/game-expedition.cpp').read_text()
         self.assertIn('pulseSoil.upload(soil);',game)
