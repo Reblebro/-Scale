@@ -101,7 +101,27 @@ inline float trailLightStrength(double daylight,double time,Vec source){
     const double drift=.035*std::sin(time*2.3+phase)+.028*std::sin(time*5.4+phase*2);
     return float(std::lerp(2.65,.34,std::clamp(daylight,0.,1.))*(1+drift));
 }
-inline void post(Geometry& frame,Geometry& glow,Vec foot,double height,int orientation=1,Geometry* glass=nullptr){
+inline constexpr double HangingLength=.40;
+inline double trailSway(double time,Vec pivot){
+    const double phase=std::remainder(pivot.x*.46+pivot.z*.73,2*Pi);
+    return .055*std::sin(time*1.75+phase)+.018*std::sin(time*2.72+phase*.43);
+}
+inline Vec swayPoint(Vec local,double tilt){
+    const auto c=std::cos(tilt),s=std::sin(tilt);
+    return {local.x,c*local.y+s*local.z,-s*local.y+c*local.z};
+}
+inline Vec trailPivot(Vec foot,double height,int direction){
+    return hangingCenter(foot,height,direction)+Vec{0,HangingLength,0};
+}
+inline void suspension(Geometry& frame,Geometry& glow,Vec lantern,Geometry* glass=nullptr){
+    for(int i=0;i<3;i++){
+        Vec middle=lantern+Vec{0,.356-i*.047,0};
+        loop(frame,middle,.036,i%2!=0);
+    }
+    cage(frame,glow,lantern,TrailCageSize,glass);
+}
+inline void post(Geometry& frame,Geometry& glow,Vec foot,double height,int orientation=1,
+                 Geometry* glass=nullptr,Geometry* hangingFrame=nullptr){
     const double side=orientation<0?-1.:1.;
     const Vec cap=foot+Vec{0,height,0};
     // Foundation, raised post grain, dark side channels and bronze plaques.
@@ -144,11 +164,7 @@ inline void post(Geometry& frame,Geometry& glow,Vec foot,double height,int orien
     frame.stone(brace2,.018,BrassTexture,EdgeGold,3,6);
     // Actual small chain links below the bracket, terminating at the finial.
     const Vec lantern=hangingCenter(foot,height,orientation);
-    for(int i=0;i<3;i++){
-        Vec middle=foot+Vec{side*.46,height+.066-i*.047,0};
-        loop(frame,middle,.036,i%2!=0);
-    }
-    cage(frame,glow,lantern,TrailCageSize,glass);
+    suspension(hangingFrame?*hangingFrame:frame,glow,lantern,glass);
 }
 // Excavation-resistant trail footing. Extends below the original lantern
 // base to the next existing stone so the post does not look suspended when

@@ -79,6 +79,7 @@ expedition::Wildlife& Game::wildlife(int set,int depth){
 void Game::updateExpedition(double dt){
     hurtCooldown=std::max(0.0,hurtCooldown-dt);
     recoil=std::max(0.0,recoil-dt*4);
+    for(auto& chip:toolChips)chip.age=std::min(1.,chip.age+dt);
     sightBlend=armed?weaponpose::advanceAim(sightBlend,aiming,dt):0.;
     for(auto& bolt:bolts){
         const double previous=bolt.age;
@@ -257,6 +258,10 @@ void Game::fire(){
     bolt={eye,eye+ray*stop,0,reachedWitness,size,family,level,
           surface,pulsefx::outwardNormal(hitNormal,ray),++shotSequence,
           substrate,pulsefx::flightTime(stop,size)};
+    if(level<0 && renderer.graphics().weaponFX>=2)
+        bolt.waterFraction=pulsefx::waterEntry(
+            [&](double t){return world.waterAt(eye+ray*(stop*t));},
+            (8.*size)/std::max(stop,1e-8));
 }
 
 void Game::makeExpeditionModels(){
@@ -309,6 +314,13 @@ void Game::makeExpeditionModels(){
     pulseWake.upload(wake);pulseCore.upload(core);pulseShock.upload(shock);
     pulseSparks.upload(sparks);pulseEmber.upload(ember);
     pulseScorch.upload(scorch);pulseMuzzle.upload(muzzle);
+    Geometry woodMark,metalMark,waterRing,droplet;
+    pulsefx::contactMark(woodMark,pulsefx::SurfaceKind::Wood);
+    pulsefx::contactMark(metalMark,pulsefx::SurfaceKind::Metal);
+    pulsefx::ring(waterRing,.18,.005,{.65f,.86f,.92f},16);
+    droplet.stone({},.035,Lamp,{.58f,.82f,.94f},3,5);
+    pulseWoodMark.upload(woodMark);pulseMetalMark.upload(metalMark);
+    pulseWaterRing.upload(waterRing);pulseDroplet.upload(droplet);
     Geometry soil,stone,wood,metal,crystal,flesh;
     pulsefx::buildFragments(soil,stone,wood,metal,crystal,flesh);
     pulseSoil.upload(soil);pulseStone.upload(stone);pulseWood.upload(wood);
@@ -384,6 +396,7 @@ void Game::drawWeapon(){
     const int quality=renderer.graphics().weaponFX;
     const int wakeCount=pulsefx::trailSamples(quality,2);
     const int debrisCount=pulsefx::fragmentCount(quality,2);
+    drawToolChips();
     for(const auto& bolt:bolts){
         if(bolt.age>=bolt.flight+pulsefx::MarkLife ||
            bolt.family!=family || bolt.level!=level)continue;
@@ -394,6 +407,18 @@ void Game::drawWeapon(){
         const double angle=std::atan2(direction.x,direction.z);
         const double shotPitch=pulsefx::visualPitch(direction);
         const double progress=pulsefx::travel(bolt.age,bolt.flight);
+        if(bolt.waterFraction>=0 && quality>=2){
+            const double splash=bolt.age-bolt.flight*bolt.waterFraction;
+            if(splash>=0 && splash<pulsefx::WaterLife){
+                const Vec at=bolt.from+axis*bolt.waterFraction+Vec{0,.009*bolt.scale,0};
+                const double life=1-splash/pulsefx::WaterLife;
+                renderer.draw(pulseWaterRing,at,(.38+3*splash)*bolt.scale,0,nullptr,
+                              float(.66*life),0,0,false,-Pi/2);
+                if(splash<.25)for(int i=0;i<pulsefx::waterDrops(quality);++i)
+                    renderer.draw(pulseDroplet,at+pulsefx::droplet(i,splash,bolt.scale),
+                                  bolt.scale*(.11+.27*life),0,nullptr,float(.28*life));
+            }
+        }
         if(progress<1){
             const Vec leading=bolt.from+axis*progress;
             const double trailLength=std::min(1.0*bolt.scale,distance*progress);
@@ -473,11 +498,13 @@ void Game::drawWeapon(){
         // Small non-persistent hard-surface scorch, slightly inset and
         // aligned to the actual collision plane. No terrain modification.
         if(quality>=2 && bolt.impact==pulsefx::Impact::Terrain &&
-           (bolt.surface==pulsefx::SurfaceKind::Stone ||
+           (bolt.surface==pulsefx::SurfaceKind::Stone || bolt.surface==pulsefx::SurfaceKind::Wood ||
             bolt.surface==pulsefx::SurfaceKind::Metal) &&
            t>.045 && t<pulsefx::MarkLife){
             const double remaining=1-pulsefx::clamp01((t-.25)/.21);
-            renderer.draw(pulseScorch,contact,
+            const Mesh& mark=bolt.surface==pulsefx::SurfaceKind::Wood?pulseWoodMark:
+                             bolt.surface==pulsefx::SurfaceKind::Metal?pulseMetalMark:pulseScorch;
+            renderer.draw(mark,contact,
                 bolt.scale*(.34*remaining),facing,nullptr,0,0,0,false,incline);
         }
     }
@@ -510,6 +537,34 @@ void Game::drawWeapon(){
 }
 
 
+void Game::noteToolChips(Vec point,Vec normal,int material){
+    auto& chip=toolChips[nextToolChip++%toolChips.size()];
+    chip={point,unit(normal),0.,level<0?body():innerSize(),family,level,
+          pulsefx::classifySurface(material),std::uint32_t(nextToolChip)};
+}
+void Game::drawToolChips(){
+    const int quality=renderer.graphics().weaponFX;
+    for(const auto& chip:toolChips){
+        if(chip.level!=level || chip.family!=family || chip.age>=pulsefx::ToolLife)continue;
+        const Mesh* mesh=&pulseStone;
+        switch(chip.surface){
+            case pulsefx::SurfaceKind::Soil:mesh=&pulseSoil;break;
+            case pulsefx::SurfaceKind::Wood:mesh=&pulseWood;break;
+            case pulsefx::SurfaceKind::Metal:mesh=&pulseMetal;break;
+            case pulsefx::SurfaceKind::Crystal:mesh=&pulseCrystal;break;
+            default:break;
+        }
+        const double fade=pulsefx::fragmentSize(chip.age,pulsefx::ToolLife);
+        for(int i=0;i<pulsefx::toolFragments(quality);++i){
+            const Vec offset=pulsefx::fragmentOffset(chip.normal,chip.seed,i,chip.age,chip.scale,
+                                                      pulsefx::Impact::Terrain,chip.surface);
+            renderer.draw(*mesh,chip.point+offset,chip.scale*(.38+.11*(i%4))*fade,
+                          double(i)+chip.age*11.,nullptr,
+                          chip.surface==pulsefx::SurfaceKind::Metal?float(.72*fade):0,
+                          0,0,false,-chip.age*7.+i*.54);
+        }
+    }
+}
 void Game::drawPulseConfirmation(float cx,float cy,float s){
     // Only an actual game hit can draw this cue. It never becomes an aim reticle.
     for(std::size_t i=0;i<std::min(nextBolt,bolts.size());++i){

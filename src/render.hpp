@@ -63,6 +63,8 @@ struct View {
     bool coastalOptics=false; // seeded campaign sea plane, not lab/legacy maps
     Vec waterExtinction{.185,.085,.052}; // Beer-Lambert exponent base 2 per metre
 
+    Vec rustleCenter{}; // camera-relative before any float conversion
+    float rustleRadius{},rustleStrength{};
     std::array<GroundContact,MaxGroundContacts> groundContacts{};
     int groundContactCount{};
     bool sees(Box bounds,double aspect,double distance) const;

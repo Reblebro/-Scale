@@ -115,6 +115,46 @@ inline Vec fragmentOffset(Vec normal,std::uint32_t seed,int index,double age,dou
     const double travel=type.drag>0?-std::expm1(-type.drag*age)/type.drag:age;
     return (n*.027+velocity*travel+Vec{0,-type.gravity*age*age,0})*scale;
 }
+inline constexpr double WaterLife=.34,ToolLife=.30;
+inline int toolFragments(int quality){return quality>=3?7:quality>=2?4:2;}
+inline int waterDrops(int quality){return quality>=3?6:quality>=2?3:0;}
+template<class Wet> double waterEntry(Wet wet,double denseEnd=1.){
+    if(wet(0.))return -1;
+    // Read-only visual probe along the game-owned travel segment; excludes
+    // underwater origins and never invents any blocking collision.
+    denseEnd=clamp01(denseEnd);
+    double previous=0.;
+    const int samples=denseEnd<1.?24:12;
+    for(int i=1;i<=samples;++i){
+        double hi=i<=12?denseEnd*double(i)/12:
+                        std::lerp(denseEnd,1.,double(i-12)/12);
+        if(!wet(hi)){previous=hi;continue;}
+        double lo=previous;
+        for(int step=0;step<6;++step){
+            const double mid=(lo+hi)*.5;
+            if(wet(mid))hi=mid;else lo=mid;
+        }
+        return hi;
+    }
+    return -1;
+}
+inline Vec droplet(int i,double t,double scale){
+    const double a=i*2.39996322973;
+    const double lift=1.05+.14*double(i%3);
+    return Vec{std::cos(a)*t*.85,std::max(0.,lift*t-4.5*t*t),std::sin(a)*t*.85}*scale;
+}
+inline void contactMark(Geometry& out,SurfaceKind kind){
+    // Small chipped pigment lines on the actual impact plane, not a bullet-hole mesh.
+    const bool wood=kind==SurfaceKind::Wood;
+    const Color ink=wood?Color{.38f,.24f,.13f}:Color{.36f,.28f,.19f};
+    for(int i=0;i<(wood?4:6);++i){
+        const double a=wood?1.55+(i-1.5)*.17:2*Pi*i/6.;
+        const Vec d{std::cos(a),std::sin(a),0}, across{-d.y,d.x,0};
+        const Vec tip=d*(.075+.009*(i%3));
+        const Vec start=d*.018+across*(wood?.009*(i-1.5):0.);
+        out.triangle(start+across*.007,start-across*.005,tip,RifleGripTexture,ink);
+    }
+}
 inline double fragmentSize(double age,double lifetime){
     const double t=clamp01(age/lifetime);
     return std::max(0.,1-t*t);

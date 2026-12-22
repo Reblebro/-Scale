@@ -240,6 +240,8 @@ layout(location=4) in vec3 shade;
 uniform vec3 origin, originRemainder, forward, right, up;
 uniform vec2 rotation,tilt;
 uniform float gait;
+uniform vec3 rustleCenter;
+uniform vec2 rustle;
 uniform float scale, aspect, zNear, zFar, fov, ambient;
 out vec3 surface,terrainPosition,n,sunlight;
 flat out vec3 tint;
@@ -257,6 +259,17 @@ void main() {
     if(gait!=0.0)local.z+=gait*sign(local.x)*clamp((0.68-local.y)/0.68,0.0,1.0);
     surface=(origin+rot*incline*local*scale)+originRemainder;
     terrainPosition=terrainOrigin+rot*incline*local*scale;
+    // Ground-cover tags are intentionally below the .25 coastal/canopy marker.
+    float blade=fract(material);
+    if(rustle.y>0. && blade>0. && blade<.20){
+        vec3 relative=surface-rustleCenter;
+        float dist=length(relative.xz);
+        float falloff=(1.-smoothstep(0.,rustle.x,dist))*
+                      (1.-smoothstep(.60,1.30,abs(relative.y)));
+        vec2 away=relative.xz/max(dist,.012);
+        vec3 displacement=vec3(away.x,-.42,away.y)*(blade*8.*rustle.y*falloff);
+        surface+=displacement;terrainPosition+=displacement;
+    }
     float d=dot(surface,forward);
     gl_Position=vec4(dot(surface,right)*fov/aspect,dot(surface,up)*fov,
         (zFar+zNear)/(zFar-zNear)*d-(2*zFar*zNear)/(zFar-zNear),d);
@@ -2618,6 +2631,8 @@ void Renderer::drawSky(){
 
 void Renderer::configureField(unsigned shader){
     configureCanopy(shader);
+    uvec(shader,"rustleCenter",view.rustleCenter);
+    glUniform2f(uni(shader,"rustle"),view.rustleRadius,view.rustleStrength);
     uvec(shader,"fieldSun",(view.dayCycle || view.forestLighting)?view.sun:unit({.42,.86,.27}));
     uvec(shader,"sunTint",{view.sunTint.r,view.sunTint.g,view.sunTint.b});
     const Vec moon=view.dayCycle?view.sun*-1.:Vec{-.474,.449,-.757};

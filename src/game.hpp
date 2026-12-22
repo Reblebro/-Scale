@@ -62,7 +62,8 @@ struct GeneratorState {
 };
 struct Chunks {
     bool proxyOnly=false;
-    Mesh terrain,proxy,exact,contours,shoreTaper,trees,leafSprigs,openCrown,openSprigs,crownFlourishes,groundCover,shoreStories,trailPosts,trailFlames,trailGlass;
+    Mesh terrain,proxy,exact,contours,shoreTaper,trees,leafSprigs,openCrown,openSprigs,crownFlourishes,groundCover,shoreStories,trailPosts,trailSuspended,trailFlames,trailGlass;
+    std::vector<Vec> lanternPivots;
     std::uint64_t version=0,treeVersion=0,exactVersion=0;
     std::chrono::steady_clock::time_point lastTerrainUpload{};
     bool treeReady=false,treeDetail=false;
@@ -136,6 +137,8 @@ class Game {
     Mesh hostileModel,hostileProxy,villagePath,rifle,sightModel,rifleGlow,rifleLens,roundModel,flashModel,parentScenery,northScreen;
     // Shared immutable high-detail VFX meshes, not per-frame uploads.
     Mesh pulseWake,pulseCore,pulseShock,pulseSparks,pulseEmber,pulseScorch,pulseMuzzle;
+    Mesh trailHanging,trailWick,trailPane;
+    Mesh pulseWoodMark,pulseMetalMark,pulseWaterRing,pulseDroplet;
     Mesh pulseSoil,pulseStone,pulseWood,pulseMetal,pulseCrystal,pulseFlesh;
     std::array<Mesh,2> northModels;
     std::array<northart::Rig,2> northRigs;
@@ -317,6 +320,7 @@ class Game {
     int prepareNorth(double range);
     int sceneryFamily=-1,sceneryLevel=-1,villageFamily=-1;
     int health=100;
+    double rustleMotion{};
     double hurtCooldown{},battery{},recoil{},walkCycle{},weaponSway{},sightBlend{},frameSeconds{};
     resonance::Gait footstepGait;
     unsigned footstepAlternation{};
@@ -339,10 +343,21 @@ class Game {
         Vec normal{};std::uint32_t seed{};
         pulsefx::SurfaceKind surface=pulsefx::SurfaceKind::Stone;
         double flight=pulsefx::Flight;
+        double waterFraction=-1;
     };
     std::uint32_t shotSequence{};
     std::array<Bolt,12> bolts{};
     std::size_t nextBolt{};
+    struct ToolChip {
+        Vec point{},normal{}; double age=1,scale=1;
+        int family=-2,level=-2;
+        pulsefx::SurfaceKind surface=pulsefx::SurfaceKind::Stone;
+        std::uint32_t seed{};
+    };
+    std::array<ToolChip,6> toolChips{};
+    std::size_t nextToolChip{};
+    void noteToolChips(Vec point,Vec normal,int material);
+    void drawToolChips();
     struct DepthPoint {Vec feet{};double yaw{},pitch{},zoom{};};
     std::array<DepthPoint,micro::Count> rope{};
     Vec innerFeet{};

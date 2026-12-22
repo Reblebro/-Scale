@@ -168,6 +168,7 @@ inline int emit(Geometry& mesh,const World& world,int tx,int tz,std::uint64_t se
             if(world.waterAt({wx,h+.04,wz}))continue;
             at=at-roof->normal(wx-gx,wz-gz)*.058;
         }
+        const auto plantBegin=mesh.points.size();
         const bool bush=random(key,4)>.61;
         if(bush){
             const double height=ShrubHeightMin+(ShrubHeightMax-ShrubHeightMin)*random(key,5);
@@ -177,6 +178,12 @@ inline int emit(Geometry& mesh,const World& world,int tx,int tz,std::uint64_t se
             const double height=FernHeightMin+(FernHeightMax-FernHeightMin)*random(key,5);
             if(fine)fineFern(mesh,at,height,.30+.29*random(key,6),key);
             else fern(mesh,at,height,.30+.29*random(key,6),key);
+        }
+        // Use one root-relative weight field for each whole plant so narrow
+        // leaf joints stay attached when the local breeze passes through.
+        for(auto i=plantBegin;i<mesh.points.size();++i){
+            auto& v=mesh.points[i];
+            v.id+=float(.125*std::clamp((v.y-at.y)*1.25,0.,1.));
         }
         ++placed;
     }
@@ -242,10 +249,14 @@ inline void tuft(Geometry& mesh,Vec p,std::uint32_t key,double dry,double cluste
             Color{float((.47+.20*olive)*light),float((.60-.13*olive)*light),float((.40-.15*olive)*light)};
         const Color gold=straw?Color{.83f,.75f,.57f}:
             Color{float(std::lerp(.80,1.30,olive)),float(std::lerp(.99,.89,olive)),float(std::lerp(.70,.39,olive))};
+        const auto bendBegin=mesh.points.size();
         mesh.triangle(buried,lowerB,lowerA,material,stem);
         mesh.triangle(lowerA,lowerB,upperA,material,stem);
         mesh.triangle(lowerB,upperB,upperA,material,gold);
         mesh.triangle(upperA,upperB,tip,material,gold);
+        // Per-authored-blade bend weights pin each root and follow curled tips.
+        constexpr float weights[]{0,.34f,.34f,.34f,.34f,.71f,.34f,.71f,.71f,.71f,.71f,1};
+        for(std::size_t i=0;i<12;++i)mesh.points[bendBegin+i].id+=.125f*weights[i];
     }
 }
 inline void flower(Geometry& mesh,Vec p,std::uint32_t key){

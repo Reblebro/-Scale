@@ -43,9 +43,9 @@ int trailHand(Vec p){
     const int gridZ=int(std::floor(p.z));
     return ((gridX^gridZ)&1)?-1:1;
 }
-void trailFixture(Geometry& posts,Geometry& flames,Geometry& glass,Vec p,double foundationBottom){
+void trailFixture(Geometry& posts,Geometry& hanging,Geometry& flames,Geometry& glass,Vec p,double foundationBottom){
     lanternart::groundedFooting(posts,p,foundationBottom);
-    lanternart::post(posts,flames,p,2.20,trailHand(p),&glass);
+    lanternart::post(posts,flames,p,2.20,trailHand(p),&glass,&hanging);
 }
 
 
@@ -287,6 +287,11 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
     recoverPosition();
     makeRig();
     makeExpeditionModels();
+    {
+        Geometry frame,wick,pane;
+        lanternart::suspension(frame,wick,{0,-lanternart::HangingLength,0},&pane);
+        trailHanging.upload(frame);trailWick.upload(wick);trailPane.upload(pane);
+    }
     if(modernWorld){
         renderer.setNorthTexture();
         makeGoblinModels();
@@ -518,8 +523,12 @@ void Game::movement(double dt,const Motion& controls) {
     const double request=std::lerp(zoom,goalZoom,1-std::exp(-11*dt));
     const double nextZoom=modernWorld?goalZoom:std::abs(request-goalZoom)<0.001?goalZoom:request;
     const auto fits=[&](double value){return !overlapsField(feet,mobility::tierSize(value));};
+    const double beforeRustleZoom=zoom;
     if(modernWorld)zoom=mobility::fitTier(int(zoom),int(goalZoom),fits);
     else zoom=fitZoom(zoom,nextZoom,fits);
+    // Keep time-based recovery independent of rendering cadence.
+    rustleMotion=std::clamp(std::max({rustleMotion*std::exp(-6.*dt),
+        length(smoothInput)*.84,std::abs(zoom-beforeRustleZoom)}),0.,1.);
     if(nextZoom<zoom-1e-5 && statusTime<=0)message("Move clear of the material to grow");
     precision=surfaceTier();
     const double scale=body();
@@ -676,6 +685,7 @@ bool Game::shovel(int id,bool deposit){
         layer(family,level).shovel(point,tier,material,deposit,budget,player,normal);
     if(moved){
         if(level<0)notePlayerTerrainEdit(point);
+        if(!deposit)noteToolChips(point,normal,id);
         bag[material]+=deposit?-moved:moved;
         const bool broke=!deposit && level<0 && requiresPick(id) && !bag[IronPick] && bag[Pick] && --pickUses<=0;
         if(broke)bag[Pick]=0;
@@ -706,6 +716,8 @@ void Game::collect(bool exact) {
         const int item=furniture(hit.id)?furnitureBase(hit.id):harvestMaterial(hit.id);
         if(!homestead::canReceive(bag[item])){message("Inventory full");return;}
         if(area.setDetail(local,selected,Air,bag[IronPick]>0)){
+            noteToolChips(camera()+viewDirection(yaw,pitch)*hit.distance,
+                length(hit.surfaceNormal)>.5?hit.surfaceNormal:hit.normal.v(),hit.id);
             bag[item]+=FullBlock;
             message(std::string("+1 ")+materialName(item));
             focus();
@@ -772,6 +784,8 @@ void Game::collect(bool exact) {
     if(!homestead::canReceive(bag[harvestMaterial(id)])){message("Inventory full");return;}
     const auto removed=-world.apply({level,cell,Air});
     if(removed>0){
+        noteToolChips(camera()+viewDirection(yaw,pitch)*target->distance,
+            length(target->surfaceNormal)>.5?target->surfaceNormal:target->normal.v(),id);
         notePlayerTerrainEdit(camera()+viewDirection(yaw,pitch)*target->distance);
         const int item=harvestMaterial(id);
         const bool broken=requiresPick(id) && !bag[IronPick] && bag[Pick] && --pickUses<=0;
@@ -1892,8 +1906,8 @@ const std::vector<Vec>& Game::cachedTrail(Cell tile){
 
 void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     horizon::Scope timing(horizon::TerrainMesh);
-    Geometry near,far,exact,contours,shoreTaper,trees,leafSprigs,openCrown,openSprigs,crownFlourishes,trailPosts,trailFlames,trailGlass;
-    mesh.rootContacts.clear();mesh.postContacts.clear();
+    Geometry near,far,exact,contours,shoreTaper,trees,leafSprigs,openCrown,openSprigs,crownFlourishes,trailPosts,trailSuspended,trailFlames,trailGlass;
+    mesh.rootContacts.clear();mesh.postContacts.clear();mesh.lanternPivots.clear();
     const Cell origin{chunk.x*32,0,chunk.z*32};
     const bool forestMesh=modernWorld && world.seed && world.sculptedTerrain;
     // Dual cells at the tile border need one sample from the adjacent tile.
@@ -2309,10 +2323,11 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     groundCoverMesh(mesh,chunk,proxyOnly);
     if(forestMesh)for(Vec p:cachedTrail(chunk)){
         const double footing=natural::trailFoundationBottom(world,p);
-        trailFixture(trailPosts,trailFlames,trailGlass,p-origin.v(),footing-origin.y);
+        trailFixture(trailPosts,trailSuspended,trailFlames,trailGlass,p-origin.v(),footing-origin.y);
+        mesh.lanternPivots.push_back(lanternart::trailPivot(p,2.20,trailHand(p)));
         mesh.postContacts.push_back({{p.x,footing<p.y-.075?footing:p.y,p.z},.53f});
     }
-    mesh.trailPosts.upload(trailPosts);mesh.trailFlames.upload(trailFlames);mesh.trailGlass.upload(trailGlass);
+    mesh.trailPosts.upload(trailPosts);mesh.trailSuspended.upload(trailSuspended);mesh.trailFlames.upload(trailFlames);mesh.trailGlass.upload(trailGlass);
     mesh.version=world.meshVersion(chunk);mesh.exactVersion=world.exactMeshVersion(chunk);
     mesh.lastTerrainUpload=std::chrono::steady_clock::now();mesh.depth=depth;mesh.proxyOnly=proxyOnly;
 }
@@ -2929,7 +2944,11 @@ void Game::drawField(){
         for(int dz=-1;dz<=1;++dz)for(int dx=-1;dx<=1;++dx)
             for(Vec p:cachedTrail({tile.x+dx,0,tile.z+dz})){
                 // The light travels with the hanging cage, not the post base.
+                const Vec pivot=lanternart::trailPivot(p,2.20,trailHand(p));
                 p=lanternart::trailLightSource(p,2.20,trailHand(p));
+                if(renderer.graphics().foliage>=4 &&
+                   length(eye-Vec{double((tile.x+dx)*32+16),eye.y,double((tile.z+dz)*32+16)})<42.)
+                    p=pivot+lanternart::swayPoint(p-pivot,lanternart::trailSway(playTime,pivot));
                 const double d=length(p-eye);
                 if(d<27)nearby.emplace_back(d,p);
             }
@@ -2942,6 +2961,11 @@ void Game::drawField(){
     view.torchRange=flashlight?float(25*body()):0;
     flashLight(lamps);
     view.effectTime=playTime;
+    if(renderer.graphics().foliage>=4 && rustleMotion>.001 && !flying){
+        view.rustleCenter=feet-eye;
+        view.rustleRadius=float(std::clamp(body()*1.28,.02,1.28));
+        view.rustleStrength=float(.21*body()*rustleMotion);
+    }
     view.submerged=world.waterAt(eye);
     view.coastalOptics=modernWorld && world.seed && world.sculptedTerrain;
     if(view.submerged){
@@ -3033,6 +3057,7 @@ void Game::drawField(){
     const auto now=std::chrono::steady_clock::now();
     const auto editTile=parent(floorCell(lastPlayerTerrainPoint),32);
     const auto floorTier=grounddetail::detail(renderer.graphics());
+    const bool drawGroundCover=precision==0 || (renderer.graphics().foliage>=4 && precision<=2);
     const int selectedCrown=precision==0?arbor::crownTier(renderer.graphics().foliage):0;
     const auto selectedOpen=[&](const Chunks& mesh){return selectedCrown&&mesh.treeCrownTier==selectedCrown;};
     const auto canopyTileDistance=[&](Cell tile){
@@ -3077,7 +3102,7 @@ void Game::drawField(){
             if(ready){terrainMesh(mesh,tile,depth,proxy);++rebuilds;}
         }
         if(!remake && !proxy && modernWorld && world.seed && world.sculptedTerrain &&
-           precision==0 && renderer.graphics().foliage>0 && mesh.groundCoverTier!=int(floorTier) &&
+           drawGroundCover && renderer.graphics().foliage>0 && mesh.groundCoverTier!=int(floorTier) &&
            distanceSquared<=grounddetail::radius(floorTier)*grounddetail::radius(floorTier) &&
            rebuilds<rebuildBudget){
             groundCoverMesh(mesh,tile,false);++rebuilds;
@@ -3193,7 +3218,7 @@ void Game::drawField(){
             if(richCrown)renderer.draw(mesh.crownFlourishes,location,1,0,visibleDepth?&cuts[0]:nullptr);
             renderer.faceCulling(true);
         }
-        if(!distant && renderer.graphics().foliage>0 && precision==0 && mesh.groundCover.vertices &&
+        if(!distant && renderer.graphics().foliage>0 && drawGroundCover && mesh.groundCover.vertices &&
            mesh.groundCoverTier<=int(floorTier) &&
            distanceSquared<=grounddetail::radius(floorTier)*grounddetail::radius(floorTier)){
             renderer.faceCulling(false);
@@ -3211,7 +3236,18 @@ void Game::drawField(){
         }
         renderer.draw(mesh.exact,location,1,0,nullptr,0,precision?0.14f:0);
         renderer.draw(mesh.trailPosts,location);
-        renderer.draw(mesh.trailFlames,location,1,0,nullptr,float(std::lerp(1.25,.65,double(view.daylight))));
+        const float glow=float(std::lerp(1.25,.65,double(view.daylight)));
+        if(renderer.graphics().foliage>=4 &&
+           length(eye-Vec{location.x+16,eye.y,location.z+16})<42.){
+            for(const Vec pivot:mesh.lanternPivots){
+                const double sway=lanternart::trailSway(playTime,pivot);
+                renderer.draw(trailHanging,pivot,1,0,nullptr,0,0,0,false,sway);
+                renderer.draw(trailWick,pivot,1,0,nullptr,glow,0,0,false,sway);
+            }
+        }else {
+            renderer.draw(mesh.trailSuspended,location);
+            renderer.draw(mesh.trailFlames,location,1,0,nullptr,glow);
+        }
     }
     drawMatterDetails(detail,visibleDepth,cuts);
     renderer.faceCulling(false);
@@ -5869,7 +5905,15 @@ void Game::draw(int width,int height) {
         });
         if(!panes.empty()){
             renderer.faceCulling(true);renderer.translucent(true);
-            for(const auto& p:panes)renderer.draw(chunks.at(p.tile).trailGlass,{double(p.tile.x*32),0,double(p.tile.z*32)});
+            for(const auto& p:panes){
+                const auto& mesh=chunks.at(p.tile);
+                const Vec origin{double(p.tile.x*32),0,double(p.tile.z*32)};
+                if(renderer.graphics().foliage>=4 &&
+                   length(eye-Vec{origin.x+16,eye.y,origin.z+16})<42.){
+                    for(const auto pivot:mesh.lanternPivots)
+                        renderer.draw(trailPane,pivot,1,0,nullptr,0,0,0,false,lanternart::trailSway(playTime,pivot));
+                }else renderer.draw(mesh.trailGlass,origin);
+            }
             renderer.translucent(false);renderer.faceCulling(false);
         }
     }
@@ -6727,6 +6771,132 @@ void Game::previewWitness(const std::filesystem::path& path){
 void Game::previewGraphics(const std::filesystem::path& path){
     // Opt-in native immersion proof: fixed, reproducible cameras and a real
     // generated coastal world, never a player save or synthetic sky mock.
+    if(const char* proof=std::getenv("SCALE_TACTILE_CAPTURE_ONLY");
+       proof&&std::string_view(proof)=="1"){
+        readOnly();
+        const auto check=[](bool passed,const char* clue){if(!passed)throw std::runtime_error(clue);};
+        const auto aim=[&](Vec at){const Vec delta=at-camera();yaw=std::atan2(delta.x,-delta.z);
+            pitch=std::atan2(delta.y,std::hypot(delta.x,delta.z));};
+        const auto shot=[&](const char* label){draw(1280,720);renderer.settle();
+            capture(path.string()+"-"+label+".ppm");};
+        renderer.graphics().preset(3);
+        level=family=-1;precision=0;zoom=goalZoom=0;night=false;
+        armed=flashlight=crouched=witness.active=false;flying=false;
+        solarClock=solarcycle::CycleSeconds*.5;
+        std::optional<Vec> meadow,meadowPlant;
+        const Vec start{18.7578,29.8214,44}; // existing seeded coastal trail camera
+        const Cell fieldTile=parent(floorCell(start),32);
+        world.stream(floorCell(start),3);
+        Geometry naturalCover;
+        grounddetail::emitFloor(naturalCover,world,fieldTile.x,fieldTile.z,*world.seed,
+                                grounddetail::Detail::Ultra);
+        const Vec tileOrigin{double(fieldTile.x*32),0,double(fieldTile.z*32)};
+        double best=18.;
+        for(const auto& blade:naturalCover.points){
+            const float weight=blade.id-std::floor(blade.id);
+            if(weight<.120f||weight>.13f)continue;
+            const Vec tip=tileOrigin+Vec{blade.x,blade.y,blade.z};
+            const double distance=length(tip-start);
+            if(distance>best)continue;
+            for(int i=0;i<8;++i){
+                const double theta=i*Pi/4.;
+                const auto ground=surveyGround(tip+Vec{.70*std::cos(theta),0,.70*std::sin(theta)});
+                if(!ground||std::abs(ground->y-tip.y)>.52)continue;
+                const Vec stand=*ground+Vec{0,.025,0},eye=stand+Vec{0,EyeHeight,0};
+                if(overlapsField(stand,1.)||world.waterAt(eye)||
+                   world.ray(eye,unit(tip-eye),FineDepth,length(tip-eye)-.045))continue;
+                meadow=stand;meadowPlant=tip;best=distance;break;
+            }
+        }
+        check(meadow.has_value(),"tactile natural meadow missing");
+        feet=*meadow;world.stream(floorCell(feet),3);
+        aim(*meadowPlant);playTime=12.;
+        for(int i=0;i<20;++i)draw(480,270);
+        rustleMotion=0.;shot("ground-still");
+        rustleMotion=1.;shot("ground-brush");
+        rustleMotion=1.;frameSeconds=0;
+        for(int tier:{1,2}){precision=tier;zoom=goalZoom=double(tier);
+            draw(960,540);renderer.settle();
+            capture(path.string()+"-ground-tier-"+std::to_string(tier)+".ppm");}
+        precision=0;zoom=goalZoom=0.;
+        // Non-persistent fixture blocks in air on the already streamed tile.
+        const Cell deck=floorCell(feet)+Cell{0,4,0};
+        feet=deck.v()+Vec{.5,.002,.5};
+        const Cell hitBlock=deck+Cell{0,1,-3};
+        check(world.apply({0,hitBlock,Stone})>0,"fixture stone unavailable");
+        bag[IronPick]=FullBlock;
+        aim(hitBlock.v()+Vec{.5,.60,.52});
+        armed=true;weapon=PulseRifle;bag[PulseRounds]=8*FullBlock;rifleLoaded=8;
+        const auto beforeRay=world.revision();const auto ammo=bag[PulseRounds];
+        fire();
+        check(nextBolt!=0 && bolts[(nextBolt-1)%bolts.size()].impact==pulsefx::Impact::Terrain &&
+            bag[PulseRounds]+FullBlock==ammo&&world.revision()==beforeRay,"terrain impact changed actual shot behavior");
+        updateExpedition(.094);shot("stone-impact");
+        armed=false;
+        const auto beforeMining=nextToolChip;
+        collect(true);
+        check(nextToolChip==beforeMining+1 && world.sample(0,hitBlock).amount==0,
+            "actual mining did not record a visual chip and clear its voxel");
+        updateExpedition(.09);shot("stone-chips");
+        const auto initialChips=nextToolChip;
+        for(int tier=0;tier<=FineDepth;++tier){
+            const double scale=mobility::tierSize(tier);
+            const int mat=tier%3==0?Stone:tier%3==1?Timber:Steel;
+            precision=tier;zoom=goalZoom=double(tier);
+            noteToolChips(camera()+viewDirection(yaw,pitch)*scale,{0,0,1},mat);
+            const auto& chip=toolChips[(nextToolChip-1)%toolChips.size()];
+            check(chip.scale==body()&&chip.age==0 && chip.surface==pulsefx::classifySurface(mat),"chip tier/source mismatch");
+        }
+        check(nextToolChip-initialChips==FineDepth+1&&toolChips.size()==6,"chip pool unbounded");
+        precision=0;zoom=goalZoom=0;
+        updateExpedition(.5);
+        for(const auto& chip:toolChips)check(chip.age>=pulsefx::ToolLife,"expired chips remain alive");
+        const Cell wet=deck+Cell{0,0,-4};
+        check(world.apply({0,wet,Water})>0&&world.waterAt(wet.v()+Vec{.5,.5,.5}),"fixture water unavailable");
+        aim(wet.v()+Vec{.5,.95,.50});
+        armed=true;fireCooldown=0;fire();
+        const auto& bolt=bolts[(nextBolt-1)%bolts.size()];
+        check(bolt.waterFraction>=0 && bolt.waterFraction<1,"real pulse path did not identify actual water");
+        updateExpedition(.115);shot("water-plume");
+        armed=false;feet=*meadow;
+        const Cell trailTile=parent(floorCell(start),32);
+        std::optional<Vec> lanternCamera,lanternPost;
+        for(int dz=-1;dz<=1 && !lanternCamera;++dz)for(int dx=-1;dx<=1 && !lanternCamera;++dx)
+            for(const Vec post:cachedTrail({trailTile.x+dx,0,trailTile.z+dz})){
+                for(int i=0;i<16&&!lanternCamera;++i){
+                    const double a=i*Pi/8;
+                    const auto ground=surveyGround(post+Vec{3.0*std::cos(a),0,3.0*std::sin(a)});
+                    if(!ground)continue;
+                    const Vec stand=*ground+Vec{0,.03,0},eye=stand+Vec{0,EyeHeight,0};
+                    if(overlapsField(stand,1.)||world.waterAt(eye))continue;
+                    const Vec dir=post+Vec{.18,1.75,0}-eye;
+                    if(world.ray(eye,unit(dir),FineDepth,length(dir)-.12))continue;
+                    lanternCamera=stand;lanternPost=post;
+                }
+                if(lanternCamera)break;
+            }
+        check(lanternCamera.has_value(),"clear natural lantern missing");
+        feet=*lanternCamera;
+        world.stream(floorCell(feet),3);aim(*lanternPost+Vec{0,1.60,0});
+        for(int i=0;i<24;++i)draw(480,270);
+        playTime=4.;shot("lantern-wind-a");playTime=5.9;shot("lantern-wind-b");
+        feet=*meadow;aim(*meadowPlant);rustleMotion=1.;
+        for(const int preset:{0,3}){
+            renderer.graphics().preset(preset);
+            for(int frame=0;frame<12;++frame)draw(480,270);
+            std::array<double,24> times{};
+            for(double& duration:times){
+                const auto before=std::chrono::steady_clock::now();
+                playTime+=1./60.;draw(960,540);renderer.settle();
+                duration=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-before).count();
+            }
+            std::sort(times.begin(),times.end());
+            std::cout<<"TACTILE preset="<<preset<<" samples="<<times.size()
+                <<" 960x540 median="<<times[12]<<"ms p95="<<times[22]<<"ms max="<<times.back()<<"ms"<<std::endl;
+        }
+        std::cout<<"PASS native tactile: actual shot, mining, water entry, nine chip tiers, pool bound and expiry; read-only fixture"<<std::endl;
+        return;
+    }
     if(const char* captureOnly=std::getenv("SCALE_IMMERSION_CAPTURE_ONLY");
        captureOnly && std::string_view(captureOnly)=="1"){
         if(!modernWorld||!world.seed||!surveyReady||!worldThreadSites.coast)
@@ -10436,6 +10606,7 @@ bool Game::descend(bool shortcut){
     innerZoom=innerGoal=0;
     vertical.reset();grounded=false;smoothInput={};previousJump=false;portalZoom=false;
     for(auto& bolt:bolts)bolt.age=1;
+    for(auto& chip:toolChips)chip.age=1;
     layer(family,level);
     message(std::string("Entered ")+micro::details(level).name);
     return true;
@@ -10450,6 +10621,7 @@ void Game::ascend(){
     level--;
     vertical.reset();grounded=false;smoothInput={};previousJump=false;portalZoom=false;
     for(auto& bolt:bolts)bolt.age=1;
+    for(auto& chip:toolChips)chip.age=1;
     if(level<0){
         feet=parentPoint;
         family=-1;
