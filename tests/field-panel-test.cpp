@@ -9,8 +9,9 @@ int main(){
     assert(field_ui::adjacent(Map,Next)==Journal);
     assert(field_ui::adjacent(Journal,Previous)==Map);
     assert(field_ui::adjacent(Journal,Next)==Workshop);
-    assert(field_ui::adjacent(Workshop,Next)==Workshop);
-    assert(field_ui::adjacent(Workshop,Cycle)==Map);
+    assert(field_ui::adjacent(Workshop,Next)==Dispatch);
+    assert(field_ui::adjacent(Dispatch,Next)==Dispatch);
+    assert(field_ui::adjacent(Dispatch,Cycle)==Map);
     const auto inside=[](menuui::Rect a,menuui::Rect b){
         return a.x>=b.x&&a.y>=b.y&&a.x+a.w<=b.x+b.w+.01f&&a.y+a.h<=b.y+b.h+.01f;
     };
@@ -18,11 +19,11 @@ int main(){
                           std::pair{1280,720},std::pair{1920,1080},
                           std::pair{2560,1440},std::pair{800,1440}}){
         const auto [w,h]=window;
-        for(const auto page:{Map,Journal,Workshop}){
+        for(const auto page:{Map,Journal,Workshop,Dispatch}){
             const auto view=field_ui::panel(page,w,h,true);
             const menuui::Rect screen{0,0,float(w),float(h)};
             assert(inside(view.frame,screen));
-            for(int i=0;i<3;++i){
+            for(int i=0;i<4;++i){
                 const auto tab=view.tab(i);
                 assert(inside(tab,view.frame));
                 assert(!view.close().contains(tab.x+tab.w*.5f,tab.y+tab.h*.5f));

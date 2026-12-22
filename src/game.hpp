@@ -24,6 +24,7 @@
 #include "coastal-shoal.hpp"
 #include "lantern-gardens.hpp"
 #include "tide-pool-marks.hpp"
+#include "keeper-dispatch.hpp"
 #include "keeper-trail.hpp"
 #include "controls.hpp"
 #include "gamepad-bindings.hpp"
@@ -509,6 +510,13 @@ class Game {
     void buyFieldKit();
     void drawFieldWorkshop(float scale);
     int journalRow{};
+    int dispatchRow{};
+    std::string dispatchNotice;
+    keeper_dispatch::Log dispatchLog;
+    keeper_dispatch::Lead dispatchLead() const;
+    int tideDispatchObservations() const;
+    bool dispatchActionAvailable() const;
+    void activateDispatch();
     double surveyPoll{};
     bool surveyReady{};
     Mesh signalTower,signalReceiver,signalLamp,echoWreck,echoRecorder,echoRecorderGlow,keelPlate;
@@ -565,6 +573,7 @@ class Game {
     bool useSignalStation();
     void drawMap(float scale);
     void drawJournal(float scale);
+    void drawDispatch();
     void updateWorldThreads(double dt);
     std::string routeBearing(int id) const;
     std::string waypointName(threads::Place site) const;

@@ -4,21 +4,24 @@
 
 namespace field_ui {
 using menuui::Rect;
-enum class Page { Map, Journal, Workshop };
+enum class Page { Map, Journal, Workshop, Dispatch };
 enum class Direction { Previous, Next, Cycle };
 inline Page adjacent(Page page,Direction move){
     const int n=static_cast<int>(page);
-    return static_cast<Page>(move==Direction::Cycle?(n+1)%3:
-                             std::clamp(n+(move==Direction::Next?1:-1),0,2));
+    return static_cast<Page>(move==Direction::Cycle?(n+1)%4:
+                             std::clamp(n+(move==Direction::Next?1:-1),0,3));
 }
-inline constexpr std::array names{"Map","Journal","Workshop"};
+inline constexpr std::array names{"Map","Journal","Workshop","Dispatch"};
 struct Panel {
     Rect frame;
     float s;
     Rect at(float x,float y,float w,float h) const {
         return {frame.x+x*s,frame.y+y*s,w*s,h*s};
     }
-    Rect tab(int n) const {return at(16+104*n,53,96,26);}
+    Rect tab(int n) const {
+        const float width=frame.w/s<500.f?72.f:96.f;
+        return at(16+(width+8)*n,53,width,26);
+    }
     Rect close() const {return at(frame.w/s-92,53,76,26);}
     Rect scoutButton() const {return at(frame.w/s-161,frame.h/s-97,144,25);}
     Rect chart(bool tabs) const {
