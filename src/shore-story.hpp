@@ -278,10 +278,19 @@ inline void emit(Geometry& buffer,const World& world,int tx,int tz,std::uint64_t
         const auto before=buffer.points.size();
         emitOne(buffer,world,p);
         for(std::size_t i=before;i<buffer.points.size();++i){
-            buffer.points[i].x-=float(origin.x);buffer.points[i].z-=float(origin.z);
+            auto& vertex=buffer.points[i];
+            const bool host=p.kind==Kind::Boulder||p.kind==Kind::Waystone;
+            if(host){
+                // Existing owner tag remains unchanged. Stone has no authored
+                // UV texture in the terrain pass, so reserve V for local height
+                // above its exact support. No extra vertices or meshes.
+                const Vec at{vertex.x,vertex.y,vertex.z};
+                const double rise=p.kind==Kind::Boulder?.39:.65;
+                vertex.v=-96.f-float(std::clamp((at.y-roofAt(world,at))/rise,0.,1.));
+            }
+            vertex.x-=float(origin.x);vertex.z-=float(origin.z);
             // Fractional draw-only metadata: never a new Material ID.
-            buffer.points[i].id+=p.kind==Kind::Boulder||p.kind==Kind::Waystone?
-                fractal::StoryHostTag:fractal::StorySurfaceTag;
+            vertex.id+=host?fractal::StoryHostTag:fractal::StorySurfaceTag;
         }
     }
 }

@@ -73,6 +73,8 @@ struct View {
     int groundContactCount{};
     Vec fractalLight{}; // camera-relative in the shader, radius in world metres
     float fractalLightRadius{};
+    std::array<Vec,2> sapLights{};
+    int sapLightCount{};
     std::array<Vec,2> fractalCracks{};
     float fractalCrackRadius{},fractalCrackStrength{};
     Vec fractalHostAnchor{};

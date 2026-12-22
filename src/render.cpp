@@ -3,6 +3,7 @@
 #include <emmintrin.h>
 #endif
 #include "render.hpp"
+#include "fractal-rootheart-art.hpp"
 #include "shore-waterline.hpp"
 #include "terrain-normals.hpp"
 #include "horizon-performance.hpp"
@@ -353,6 +354,8 @@ uniform vec4 lamps[8];
 uniform vec3 lampTint[8];
 uniform float trailRadius;
 uniform int lightCount;
+uniform vec4 rootheartSap[2];
+uniform int rootheartSapCount;
 uniform vec4 fractalLight; // xyz camera-relative, w radius; zero for macro/legacy
 uniform vec4 fractalCracks[2]; // local roof opening, w projected penumbra radius
 uniform float fractalCrackStrength;
@@ -886,7 +889,46 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     // from terrain, coast host dissolve, player builds and wind-blown leaves.
     bool fractalSurface=surfaceQuality==3&&!terrainSurface&&
         coastalReceiver>.229&&coastalReceiver<.24;
-    if(fractalSurface){
+)GLSL") +
+    std::string(R"GLSL(
+    bool weatheredHost=surfaceQuality==3&&terrainSurface&&layer==3&&
+        coastalReceiver>.21&&coastalReceiver<.226&&tex.y<=-96.&&tex.y>=-97.;
+    if(weatheredHost){
+        float height=clamp(-96.-tex.y,0.,1.);
+        vec3 p=fractalGrainPosition;
+        float pixelWorld=max(length(surfaceDx),length(surfaceDy));
+        vec3 q=p*2.+vec3(.32,.71,.09);
+        float stoneCloud=textureGrad(geology,q,surfaceDx*2.,surfaceDy*2.).r;
+        float grit=textureGrad(geology,q*6.+vec3(.57,.18,.48),surfaceDx*12.,surfaceDy*12.).r-.5;
+        grit*=1.-smoothstep(.45,1.6,pixelWorld*768.);
+        // Inclined bedding, warped by the low frequency mineral field.
+        // Integral world periods match the one-metre grain phase wrap.
+        const vec3 stripe=vec3(2.,12.,-1.)*6.2831853;
+        float strat=sin(dot(p,stripe)+3.*stoneCloud);
+        float band=smoothstep(.12,.86,strat)-.5;
+        band*=1.-smoothstep(.58,2.7,max(abs(dot(surfaceDx,stripe)),abs(dot(surfaceDy,stripe))));
+        vec3 granite=mix(vec3(.29,.29,.28),vec3(.54,.54,.49),stoneCloud);
+        granite*=1.+band*.28+grit*.22;
+        // Moss sits only in protected near-ground recesses and mottles into
+        // the existing rock, never grafting new geometry onto its silhouette.
+        float shelter=1.-smoothstep(.38,.93,geometricNormal.y);
+        float moss=(1.-smoothstep(.15,.46,height))*
+            smoothstep(.34,.66,stoneCloud+grit*.26)*(.70+.30*shelter);
+        albedo=mix(granite*tint,vec3(.18,.25,.105)*(.65+.62*stoneCloud),moss*.86);
+        // A narrow mineral seam with a restrained moving sun reflection.
+        // Filter the width itself rather than making a one-pixel glowing line.
+        float line=height-.55+(stoneCloud-.5)*.23;
+        float aa=max(.002,fwidth(line));
+        float continuity=smoothstep(.35,.59,stoneCloud);
+        float cut=(1.-smoothstep(.007,.013+aa,abs(line)))*continuity*
+            (1.-smoothstep(.012,.041,aa));
+        vec3 N=normalize(mix(faceNormal,geometricNormal,.51));
+        vec3 H=normalize(fieldSun-surface/max(length(surface),1e-6)+vec3(1e-6));
+        float glint=pow(max(0.,dot(N,H)),36.)*max(0.,dot(N,fieldSun))*ambient;
+        albedo*=1.-cut*.29;
+        albedo+=vec3(.19,.17,.12)*cut*glint;
+        faceNormal=materialNormal(surface,N,stoneCloud*.60+band*.27+grit*.13,.008);
+    }else if(fractalSurface){
         bool stone=layer==3,wood=layer==8,brine=layer==13,amber=layer==18,marker=layer==28;
         vec3 q=fractalGrainPosition;
         vec3 axis=wood?vec3(3.,1.,3.):marker?vec3(2.,1.,2.):vec3(1.);
@@ -1311,6 +1353,15 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             glossLampPower=power;glossLampRay=delta*inversesqrt(d2);glossLampColor=lampTint[i];
         }
     }
+    bool sap=layer==13&&!terrainSurface&&abs(coastalReceiver-.2275390625)<.0001;
+    if(fractalSurface||sap)for(int i=0;i<rootheartSapCount;++i){
+        vec3 d=rootheartSap[i].xyz-surface;
+        float fall=max(0.,1.-dot(d,d)/rootheartSap[i].w);
+        if(fall>0.){
+            float facing=.25+.75*max(dot(normalize(faceNormal),d/max(length(d),.00015)),0.);
+            light+=vec3(1.03,.49,.13)*(.78*fall*fall*facing);
+        }
+    }
     if(fractalLight.w>0.){
         vec3 delta=fractalLight.xyz-surface;float d2=dot(delta,delta);
         float r2=fractalLight.w*fractalLight.w;
@@ -1366,6 +1417,11 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     }
     float haze=smoothstep(fog*0.46,fog,distanceToEye);
     vec3 lit=albedo*max(light,vec3(emissive));
+    if(sap){
+        // The translucent-looking crystal facets retain their normal
+        // lighting, with an amber floor rather than a uniform neon block.
+        lit=mix(lit,tint*(.56+.16*max(faceNormal.y,0.)),.66);
+    }
     if(layer==43){
         vec3 eyeNormal=normalize(faceNormal),v=normalize(-surface);
         vec3 halfSum=v+fieldSun;
@@ -2963,6 +3019,16 @@ void Renderer::configureField(unsigned shader){
     const Vec microLight=view.fractalLight-view.camera;
     const F microLamp[4]{F(microLight.x),F(microLight.y),F(microLight.z),view.fractalLightRadius};
     glUniform4fv(uni(shader,"fractalLight"),1,microLamp);
+    glUniform1i(uni(shader,"rootheartSapCount"),view.sapLightCount);
+    if(view.sapLightCount){
+        F sap[8]{};
+        constexpr float r=fractal::rootheart::GlowRadius;
+        for(int i=0;i<view.sapLightCount;++i){
+            const Vec d=view.sapLights[i]-view.camera;
+            sap[i*4]=d.x;sap[i*4+1]=d.y;sap[i*4+2]=d.z;sap[i*4+3]=r*r;
+        }
+        glUniform4fv(uni(shader,"rootheartSap"),view.sapLightCount,sap);
+    }
     F crackLamps[8]{};
     for(int i=0;i<2;++i){
         const auto d=view.fractalCracks[i]-view.camera;

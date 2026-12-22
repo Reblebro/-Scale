@@ -21,6 +21,7 @@
 #include "shore-story.hpp"
 #include "fractal-macro-clues.hpp"
 #include "fractal-vault-art.hpp"
+#include "fractal-rootheart-art.hpp"
 #include "scenic-lighting.hpp"
 #include "lantern-art.hpp"
 #include <charconv>
@@ -3073,6 +3074,15 @@ void Game::drawField(){
        !fractalDeferred.test(fractalSite->count-1)&&!fractalJournal.contains(fractalSite->anchor)){
         view.fractalLight=fractalSite->anchor.base+fractalSite->relic;
         view.fractalLightRadius=.18f;
+    }
+    if(renderer.graphics().detail==3&&fractalActive&&fractalSite&&zoom>=fractal::RevealTier&&
+       fractalSite->anchor.kind==fractal::Kind::Root&&fractalSite->near(eye,.52)){
+        const auto mask=fractal::parentMask(fractalDeferred,fractalNested,fractalNestedActive,body());
+        for(std::size_t i=fractal::TerraceCount;i<fractalSite->count&&view.sapLightCount<2;++i){
+            const auto& part=fractalSite->parts[i];
+            if(!mask.test(i)&&fractal::rootheart::altarCap(*fractalSite,part))
+                view.sapLights[view.sapLightCount++]=fractalSite->anchor.base+fractal::rootheart::light(part);
+        }
     }
     // Admission hysteresis is not interior occupancy. Fog and light are
     // scoped to the actual camera inside either vault, not its resident band.
@@ -11763,6 +11773,10 @@ void Game::drawFractal(){
         for(std::size_t i=0;i<fractalSite->count;++i){
             if(mask.test(i))continue;
             const auto& p=fractalSite->parts[i];
+            if(fractal::rootheart::altarCap(*fractalSite,p)){
+                fractal::rootheart::build(structure,p,masonry);
+                continue;
+            }
             Color shade=p.material==Quartz?Color{.58f,.93f,.93f}:
                 p.material==Timber?Color{.58f,.42f,.28f}:
                 p.material==Leaves?Color{.36f,.65f,.27f}:

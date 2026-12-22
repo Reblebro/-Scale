@@ -1,7 +1,7 @@
 name: Leviathan desktop preview
 on:
   push:
-    branches: [release/leviathan-desktop-preview, john/field-journal-water, john/fractal-scale-dimensions]
+    branches: [release/leviathan-desktop-preview, john/field-journal-water, john/fractal-scale-dimensions, john/dx12-dlss-and-fractal-polish]
   pull_request:
     branches: [release/leviathan-desktop-preview]
     paths: [src/scale-version.hpp]
@@ -88,6 +88,10 @@ jobs:
           story_world="$(mktemp -d)"
           for row in $(seq -64 63); do truncate -s 8388608 "$story_world/row-$row.bin"; done
           timeout 180 ./shore-story-smoke "$story_world"
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Isrc tests/fractal-macro-stone-render.cpp immersion-render.o src/world.cpp src/settlement.cpp -Wl,-l:libSDL2-2.0.so.0 -o fractal-macro-stone-render
+          timeout 120 xvfb-run -a ./fractal-macro-stone-render "$story_world" "$PWD/fractal-macro-stone-proof"
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/fractal-rootheart-art-smoke.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o fractal-rootheart-art-smoke
+          timeout 120 xvfb-run -a ./fractal-rootheart-art-smoke "$PWD/fractal-rootheart-proof"
           mkdir -p foliage-fixture-proof lantern-fixture-proof
           timeout 120 xvfb-run -a ./foliage-render-smoke "$PWD/foliage-fixture-proof"
           timeout 120 xvfb-run -a ./trail-lantern-render-smoke "$PWD/lantern-fixture-proof"
