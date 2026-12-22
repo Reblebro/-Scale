@@ -2173,8 +2173,17 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
                 }else{
                     const auto adjacent=coarse(neighbor);
                     if(adjacent.amount && (adjacent.id!=Water || block.id==Water)){
-                        if(world.leafRoof({neighbor,0,adjacent.id}))
+                        if(const auto* bank=world.leafRoof({neighbor,0,adjacent.id})){
+                            const auto start=near.points.size();
                             terrain::immediateBoundary(near,world,{root,0,material},side,origin.v(),tint);
+                            if(near.points.size()>start&&forestMesh&&block.id==Water&&profile&&
+                               shore_surface::internalSide(root,side,*profile,*bank,shoreColumn,
+                                   [&](Cell c){return world.altered(c)||world.editedChildren(c);},
+                                   [&](Cell c){const auto s=coarse(c);return s.id==Water&&s.amount==FullVolume;})){
+                                for(std::size_t i=start;i<near.points.size();++i)
+                                    near.points[i].v=shore_surface::InternalSideTag;
+                            }
+                        }
                         continue;
                     }
                     if(forestMesh && side==3 && y==shore_waterline::WaterCell &&

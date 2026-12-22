@@ -769,6 +769,11 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         pixel=vec4(farColor,1);return;
     }
     if(layer==14){ // Material::Water, shared by near, far and clipped terrain
+        // Verified internal water faces are artifacts of the voxel fill,
+        // not real curtains. Reveal the continuous terrain roof through
+        // the original depth-attenuated water column; leave dry-side
+        // shoreline and all real/edited boundaries alone.
+        if(surfaceQuality==3 && submerged && tex.y<=-63.5 && tex.y>=-64.5)discard;
         float travel=length(surface);
         vec3 color=waterColor(geometricNormal,-surface/max(travel,.0001),surfaceDx.xz,surfaceDy.xz);
         float fogAmount=smoothstep(fog*.44,fog,distanceToEye);

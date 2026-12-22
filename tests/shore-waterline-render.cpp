@@ -102,6 +102,30 @@ int main(int argc,char** argv){
     require(shore_surface::connected({{-1,23,3},0},splitRidge)&&
             !shore_surface::connected({{-1,23,3},1},splitRidge),
             "do not flood an isolated triangle across a dry diagonal ridge");
+    // Same exact natural roof on both sides of a whole Water voxel.
+    const Cell waterCell{-1,22,3};
+    const TerrainRoof wetBed{{21.2,21.8,22.2,21.6}},neighborBed{{21.8,22.25,22.32,22.2}};
+    const auto openSea=[](Cell p)->shore_surface::Column{
+        return p.y==23&&p.z==3&&p.x>=-1&&p.x<=0?shore_surface::Column{{},true}:shore_surface::Column{};
+    };
+    const auto noEdit=[](Cell){return false;};
+    const auto allWet=[](Cell){return true;};
+    const auto oceanWall=[&](const auto& source,const auto& changed,const auto& full,
+                             const TerrainRoof& roof=TerrainRoof{{21.8,22.25,22.32,22.2}}){
+        return shore_surface::internalSide(waterCell,1,wetBed,roof,source,changed,full);
+    };
+    require(oceanWall(openSea,noEdit,allWet),"canonical partial natural roof interface is internal");
+    require(!oceanWall(openSea,[](Cell p){return p.x==0&&p.y==22;},allWet),
+            "even a directly adjacent edit vetoes internal-side suppression");
+    require(!oceanWall(openSea,noEdit,[](Cell p){return p.y!=23;}),
+            "water column below a sealed ceiling is not sea-connected");
+    require(!oceanWall([](Cell p)->shore_surface::Column{
+        return p.x==-1?shore_surface::Column{{},true}:shore_surface::Column{};
+    },noEdit,allWet),"external/unknown neighbor must keep water side face");
+    require(!oceanWall(openSea,noEdit,allWet,TerrainRoof{{22.8,23.25,23.32,22.2}}),
+            "a real non-shared terrain wall must not be hidden");
+    require(!shore_surface::internalSide(waterCell,3,wetBed,neighborBed,openSea,noEdit,allWet),
+            "never hide the free surface");
     TerrainFaces merged({{0,0,0},{3,3,3}});
     merged.add({0,0,0},3,Sand,true);merged.add({1,0,0},3,Sand,false);
     Geometry taggedFaces;merged.draw(taggedFaces,{});
@@ -172,6 +196,37 @@ int main(int argc,char** argv){
             require(coast>512&&coast<w*h,"clipped taper must affect a visible, limited band");
             std::cout<<"PASS diagonal coastal taper: "<<coast<<" changed RGB channels in real GL, exact cut and dry ridge exclusion\n";
             view=saved;
+        }
+        {
+            Geometry reefBed,opaqueSide,internalSide;
+            reefBed.quad({-3,20.7,-3},{-3,22.1,4},{3,22.1,4},{3,20.7,-3},Sand,{1,1,1});
+            opaqueSide.quad({-3,21.2,.05},{3,21.2,.05},{3,24,.05},{-3,24,.05},Water,{1,1,1});
+            internalSide=opaqueSide;
+            for(auto& v:internalSide.points)v.v=shore_surface::InternalSideTag;
+            Mesh seabed,fullWall,markedWall;
+            seabed.uploadTerrain(reefBed);fullWall.upload(opaqueSide);markedWall.upload(internalSide);
+            const auto saved=view;
+            const auto photo=[&](int quality,bool submerged,int wall,const char* name){
+                opt.detail=quality;view=saved;view.submerged=submerged;
+                view.camera={0,submerged?23.3:24.7,-2.};
+                view.forward=unit(Vec{0,22.,1.}-view.camera);
+                view.right=unit(cross(view.forward,{0,1,0}));view.up=cross(view.right,view.forward);
+                r.start(view,w,h,lights);r.faceCulling(false);r.draw(seabed);
+                if(wall>=0)r.draw(wall?markedWall:fullWall);
+                r.finishHud();r.settle();
+                const auto file=out/name;r.screenshot(file);
+                std::ifstream f(file,std::ios::binary);return std::string(std::istreambuf_iterator<char>(f),{});
+            };
+            const auto actual=photo(3,true,1,"undersea-real-bank.ppm");
+            const auto expected=photo(3,true,-1,"undersea-bank-reference.ppm");
+            const auto raw=photo(3,true,0,"undersea-voxel-curtain.ppm");
+            require(actual==expected&&actual!=raw,"internal face must reveal exactly the actual depth-attenuated shore");
+            require(photo(1,true,1,"undersea-low-tagged.ppm")==photo(1,true,0,"undersea-low-control.ppm"),
+                    "Low keeps the exact original water face path");
+            require(photo(3,false,1,"above-sea-tagged.ppm")==photo(3,false,0,"above-sea-control.ppm"),
+                    "dry-side coast retains exact baseline geometry and pixels");
+            view=saved;opt.detail=1;
+            std::cout<<"PASS underwater natural shelf: actual terrain visible; dry and Low RGB references byte-identical\n";
         }
         const auto original=draw("open-water.ppm",ocean);
         const auto shore=draw("shore-waterline.ppm",foamy);

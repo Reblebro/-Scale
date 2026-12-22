@@ -88,6 +88,46 @@ bool connected(Node start,const Sample& sample){
     return false;
 }
 
+// A full-water voxel against a sloping natural bank otherwise emits a
+// vertical water-colored face wherever the rounded roof leaves a gap in
+// the neighboring solid voxel. This is an internal media boundary, not
+// an air pocket. Mark only connected, geometrically shared bed edges.
+inline constexpr float InternalSideTag=-64.f;
+template<class Sample,class Edited,class FullWater>
+bool internalSide(Cell water,int side,const TerrainRoof& here,const TerrainRoof& there,
+                  const Sample& surface,const Edited& edited,const FullWater& full){
+    if(side<0||side>=6||side==2||side==3||
+       water.y<shore_waterline::WaterCell-7||water.y>shore_waterline::WaterCell)return false;
+    const Cell next=water+Sides[side];
+    constexpr double seamTolerance=.003;
+    double low=100.;
+    for(int t:{0,1}){
+        const int axis=side/2;
+        Vec p{};p[axis]=side%2;p[2-axis]=t;
+        const double a=here.height(p.x,p.z);
+        p[axis]=1.-p[axis];
+        const double b=there.height(p.x,p.z);
+        if(!std::isfinite(a)||!std::isfinite(b)||std::abs(a-b)>seamTolerance)return false;
+        low=std::min(low,std::max(a,b));
+    }
+    if(low>=double(water.y)+1.-.008)return false;
+    for(int y=water.y;y<=shore_waterline::WaterCell;++y){
+        const Cell a{water.x,y,water.z},b{next.x,y,next.z};
+        if(edited(a)||edited(b)||!full(a))return false;
+        // Air or a foreign body above an exposed roof isn't a supported
+        // sideways extension of the water. The final optical cap is below.
+        if(y<shore_waterline::WaterCell&&double(y)>=there.high()&&!full(b))return false;
+    }
+    Cell from=water,to=next;
+    from.y=to.y=shore_waterline::WaterCell;
+    if(!surface(from).water)return false;
+    const auto neighbor=surface(to);
+    if(neighbor.water)return true;
+    if(!neighbor.bank||low>=ClipY)return false;
+    const unsigned triangle=side==1||side==4?0u:1u;
+    return connected({to,triangle},surface);
+}
+
 // Exact same shared diagonal as TerrainRoof/roofTop. Emit only the portion
 // beneath the natural roof's sea contour; the resulting points themselves
 // are on the actual plane of the adjacent water surface.
