@@ -1902,6 +1902,31 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     };
     std::array<std::int8_t,33*33> shoreCorners;
     if(forestMesh&&!proxyOnly)shoreCorners.fill(-1);
+    std::array<float,33*33> bedCorners;
+    std::array<float,34*34> bedColumns;
+    if(forestMesh&&!proxyOnly){bedCorners.fill(-1.f);bedColumns.fill(-1.f);}
+    // Each of the four neighboring columns is shared by up to four corners.
+    // Cache its conservative depth classification once per chunk rebuild.
+    const auto bedColumn=[&](Cell root){
+        const Cell p=root-origin+Cell{1,0,1};
+        auto& result=bedColumns[p.z*34+p.x];
+        if(result>=0.f)return result;
+        for(int depth=0;depth<=3;++depth){
+            const Cell cell=root-Cell{0,depth,0};
+            if(world.altered(cell))return result=0.f;
+            const auto sample=coarse(cell);
+            if(sample.id==Water&&sample.amount==FullVolume)continue;
+            if(depth>0&&sample.solid()&&sample.amount==FullVolume)
+                return result=std::array<float,4>{0.f,1.f,.55f,.18f}[depth];
+            return result=0.f;
+        }
+        return result=0.f;
+    };
+    const auto bedCorner=[&](int x,int z){
+        auto& result=bedCorners[z*33+x];
+        if(result<0.f)result=shore_waterline::bedCorner(origin.x+x,origin.z+z,bedColumn);
+        return result;
+    };
     mesh.shoreWaterFaces=0;
     const auto shoreCorner=[&](int x,int z){
         auto& corner=shoreCorners[z*33+x];
@@ -2014,21 +2039,24 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
                     }
                     if(forestMesh && side==3 && y==shore_waterline::WaterCell &&
                        block.id==Water && block.amount==FullVolume && !adjacent.amount){
-                        std::array<float,4> contact{};
+                        std::array<float,4> contact{},bed{};
                         for(std::size_t index=0;index<contact.size();++index){
                             const auto corner=shore_waterline::Corners[index];
                             contact[index]=shoreCorner(x+corner.x,z+corner.z);
+                            bed[index]=bedCorner(x+corner.x,z+corner.z);
                         }
-                        if(*std::max_element(contact.begin(),contact.end())>0.f){
+                        const bool shoreline=*std::max_element(contact.begin(),contact.end())>0.f;
+                        if(shoreline||*std::max_element(bed.begin(),bed.end())>0.f){
                             const auto first=near.points.size();
                             near.face(local.v(),1.,side,Water,tint);
                             for(std::size_t v=first;v<near.points.size();++v){
                                 auto& vertex=near.points[v];
                                 const int dx=vertex.x>x,dz=vertex.z>z;
-                                vertex.u=contact[dx?(dz?2:3):(dz?1:0)];
-                                vertex.v=shore_waterline::WaterTag;
+                                const auto corner=dx?(dz?2:3):(dz?1:0);
+                                vertex.u=contact[corner];
+                                vertex.v=shore_waterline::WaterTag+bed[corner];
                             }
-                            ++mesh.shoreWaterFaces;
+                            if(shoreline)++mesh.shoreWaterFaces;
                             continue;
                         }
                     }

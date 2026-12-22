@@ -49,6 +49,10 @@ jobs:
           export SCALE_DISABLE_UPDATE_CHECKS=1 SDL_AUDIODRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1
           c++ -std=c++20 -O2 -Isrc tests/shore-waterline-render.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o shore-waterline-render
           timeout 90 xvfb-run -a ./shore-waterline-render "$PWD/shore-render-proof"
+          for check in campaign-water-polish leviathan-coupled-solid; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror "tests/${check}-test.cpp" -o "$check-test"
+            "./$check-test"
+          done
           cd installed
           test -x Play-Leviathan-Lab.sh
           ./scale-frontier --check-install
@@ -147,6 +151,15 @@ jobs:
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           if errorlevel 1 exit /b 1
           powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "verified\desktop-worlds.zip" -OutputDirectory release -Channel preview -RunDirectXValidation
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /O2 /EHsc tests\campaign-water-polish-test.cpp /Fe:campaign-water-polish-test.exe
+          if errorlevel 1 exit /b 1
+          campaign-water-polish-test.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /O2 /EHsc tests\leviathan-coupled-solid-test.cpp /Fe:leviathan-coupled-solid-test.exe
+          if errorlevel 1 exit /b 1
+          leviathan-coupled-solid-test.exe
+          if errorlevel 1 exit /b 1
       - name: Record the exact compiled Windows ZIP before smoke tests
         uses: actions/upload-artifact@v4
         with:

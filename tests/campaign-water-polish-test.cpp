@@ -20,6 +20,28 @@ int main(){
     const auto bounded=campaign_water::bounded({giant,inf,giant});
     assert(bounded.x>0&&bounded.z>0&&bounded.y==0&&std::abs(length(bounded)-campaign_water::MaxSpeed)<1.e-12);
 
+    // Sample the field independently of movement/collision. The smaller bands
+    // should turn neighboring currents without creating sources or sinks.
+    constexpr std::uint64_t seed=0x80d75b22d2e4a461ull;
+    constexpr double h=.001;
+    double maxCurl=0.;
+    for(double x=-90.;x<=90.;x+=3.7)for(double z=-90.;z<=90.;z+=2.9){
+        const Vec p{x,24.,z};
+        const auto sample=[&](Vec at){return campaign_water::current(at,seed);};
+        const auto here=sample(p);
+        const auto dx=(sample(p+Vec{h,0,0})-sample(p-Vec{h,0,0}))/(2.*h);
+        const auto dz=(sample(p+Vec{0,0,h})-sample(p-Vec{0,0,h}))/(2.*h);
+        assert(here.y==0.&&length(here)<campaign_water::MaxSpeed);
+        assert(std::abs(dx.x+dz.z)<2.e-9);
+        assert(length(sample({p.x,10.,p.z})-here*(.48/(1.-.52*(1./15.)*(1./15.)*(3.-2./15.))))<1.e-12);
+        maxCurl=std::max(maxCurl,std::abs(dx.z-dz.x));
+    }
+    assert(maxCurl>.035); // greater than the original long bands alone allow
+    assert(campaign_water::current({48.,24.,77.},seed)!=
+           campaign_water::current({48.,24.,77.},seed^(std::uint64_t{1}<<63)));
+    const auto outer=campaign_water::current({giant,24.,giant},seed);
+    assert(campaign_water::finite(outer)&&length(outer)>0.&&length(outer)<campaign_water::MaxSpeed);
+
     campaign_swim::State q;
     Vec feet{1,2,3}, original=feet;
     const auto step=[&](double dt,Vec controls={},double rise=0.,double fin=1.){

@@ -1,5 +1,7 @@
 #pragma once
 #include "campaign-swim.hpp"
+#include "movement.hpp"
+#include "shore-waterline.hpp"
 #include "world.hpp"
 #include "natural-world.hpp"
 #include <stdexcept>
@@ -37,6 +39,41 @@ inline void campaignSwimChecks(){
     p={1.4,3.8,2.8};swimmer.reset();
     for(int i=0;i<180;++i)move(swimmer,p,{0,0,1});
     check(swimmer.active && p.z<4. && !coast.overlaps(p,1.),"An underwater wall cannot become an automatic step.");
+    // The ocean plane is world-sized, but a surfaced player's immersion
+    // is body-sized. Test the actual campaign step budget against authoritative
+    // voxel water and swept body collision at every supported field tier.
+    constexpr double sea=shore_waterline::WaterCell+1.;
+    World oceanBank([](Cell c){
+        if(c.y<sea-3 || (c.z>=4 && c.y<sea+3) || (c.x>=4 && c.y<sea))return int(Stone);
+        return c.y<sea?int(Water):int(Air);
+    });
+    for(int tier=0;tier<=FineDepth;++tier){
+        const double size=mobility::tierSize(tier);
+        const double height=std::clamp(1.0001/subdivisions(tier),size*.32,size*1.35);
+        const auto oceanMove=[&](State& s,Vec& at,Vec direction,double rise){
+            return campaign_swim::advance(s,at,size,PlayerHeight,1./30.,direction,rise,false,height,
+                [&](Vec pos){return oceanBank.waterAt(pos);},
+                [&](Vec pos,double hull,int axis,double distance){return oceanBank.sweep(pos,hull,axis,distance);});
+        };
+        Vec landing{4.-size*.27,sea-size*1.2,.5};State landingSwimmer;
+        // Before surfacing, the bank lies above reach. A forward stroke may
+        // hit the wall but cannot give out a free climb from the bottom.
+        for(int i=0;i<24;++i)check(oceanMove(landingSwimmer,landing,{1,0,0},0.),
+            "The ocean-bank approach must remain a swim step.");
+        check(landingSwimmer.active&&landing.y==sea-size*1.2&&!oceanBank.overlaps(landing,size),
+            "Do not climb a bank above the current step budget.");
+        for(int i=0;i<96&&landingSwimmer.active;++i){
+            check(oceanMove(landingSwimmer,landing,{1,0,0},1.),"Swim must own the bank-exit step.");
+            check(!oceanBank.overlaps(landing,size),"A bank exit must never cross solid terrain.");
+        }
+        check(!landingSwimmer.active&&landing.y>=sea&&landing.x>4.-size*.24,
+            "A surfaced swimmer must take a low sea-level bank at each scale.");
+        Vec cliff{.5,sea-size*1.2,4.-size*.27};State wallSwimmer;
+        for(int i=0;i<96;++i)check(oceanMove(wallSwimmer,cliff,{0,0,1},1.),
+            "Rising against a high cliff must not leave swimming.");
+        check(wallSwimmer.active&&cliff.y<sea&&cliff.z<4.-size*.24&&!oceanBank.overlaps(cliff,size),
+            "Surfacing cannot auto-climb a tall cliff.");
+    }
     p={.5,3.1,.5}; Vec q=p;
     State b;swimmer.reset();
     for(int i=0;i<120;++i)move(swimmer,p,{.5,0,.2},-.1,1./120.);

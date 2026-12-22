@@ -175,21 +175,23 @@ public:
         const double ratio=water.cellMass/body.mass;
         if(!std::isfinite(ratio)||ratio<=0.)return out;
         limit=std::min(limit,256);
-        // The mask is immutable during this solve. Build its graph once;
-        // keep original cell/axis/direction order for identical arithmetic.
+        // Build the fluid graph and signed wall coupling once per fixed mask.
+        // Opposing blocked faces on the same axis couple to the same body
+        // DOF with opposite signs. Cancel them per cell before accumulating
+        // pressure: a one-cell-wide passage must not kick a light body from
+        // floating-point summation noise.
         struct CellNeighbors {std::array<int,6> ids{};int count{};};
         struct Boundary {int fluid,axis;bool negative;};
         std::array<CellNeighbors,N> neighbors{};
         std::array<Boundary,3*N> boundaries{};int boundaryCount=0;
-        for(int i=0;i<N;++i){
-            if(!solid_[i])for(int a=0;a<3;++a)for(int dir:{-1,1}){
+        for(int i=0;i<N;++i)if(!solid_[i])for(int a=0;a<3;++a){
+            int sign=0;
+            for(int dir:{-1,1}){
                 const int j=WaterFlow::neighbor(i,a,dir);
-                if(!solid_[j]){auto& c=neighbors[i];c.ids[c.count++]=j;}
+                if(solid_[j])sign+=dir;
+                else {auto& c=neighbors[i];c.ids[c.count++]=j;}
             }
-            for(int a=0;a<3;++a){
-                const int j=WaterFlow::neighbor(i,a,1);
-                if(solid_[i]!=solid_[j])boundaries[boundaryCount++]={solid_[i]?j:i,a,solid_[i]};
-            }
+            if(sign)boundaries[boundaryCount++]={i,a,sign<0};
         }
         auto reaction=[&](const Scalar& p){
             Vec v{};

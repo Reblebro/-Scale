@@ -5,7 +5,8 @@
 
 // A bounded horizontal velocity field for the campaign, in world metres/sec.
 // This is an ambient current, not the separate Leviathan fluid solver. Each
-// band travels perpendicular to its spatial gradient (in-plane divergence 0).
+// band is the curl of a horizontal stream function (in-plane divergence 0).
+// Terrain collision still decides where water travel is possible.
 namespace campaign_water {
 inline constexpr double MaxSpeed=.52;
 struct Still { Vec operator()(Vec) const { return {}; } };
@@ -55,12 +56,26 @@ inline Vec current(Vec position,std::uint64_t seed){
     const double p1=2.*Pi*double(seed&0xffffu)/65536.;
     const double p2=2.*Pi*double((seed>>16)&0xffffu)/65536.;
     const double p3=2.*Pi*double((seed>>32)&0xffffu)/65536.;
+    const double p4=2.*Pi*double((seed>>48)&0xffffu)/65536.;
     const double x=position.x,z=position.z;
-    const double a=.23*std::sin(z*.041+p1);
-    const double b=.16*std::cos(x*.057+p2);
-    const double c=.13*std::sin((x+z)*.026+p3);
+    constexpr double cross=.7071067811865476,amplitudeX=.23,amplitudeZ=.16,diagonal=.13;
+    const double a=amplitudeX*std::sin(z*.041+p1);
+    const double b=amplitudeZ*std::cos(x*.057+p2);
+    // Scale before summing to keep even extreme finite inputs finite.
+    const double c=diagonal*std::sin(x*.026+z*.026+p3);
+    // curl(psi), psi=A/k*sin(k*x+phaseX)*sin(k*z+phaseZ).
+    // Nearby lanes turn in opposite directions without any per-cell seams.
+    // This adds circulation, not terrain-informed or time-evolving fluid.
+    constexpr double k=.14,A=.10;
+    const double u=x*k+p1+p4,v=z*k+p2-p4;
+    const Vec eddy{A*std::sin(u)*std::cos(v),0,-A*std::cos(u)*std::sin(v)};
+    // |eddy| <= A, and the two component envelopes bound the larger bands.
+    // Leave headroom so defensive speed limiting never clips the field and
+    // cannot introduce horizontal divergence in ordinary current samples.
+    constexpr double maxX=amplitudeX+diagonal*cross,maxZ=amplitudeZ+diagonal*cross;
+    static_assert(maxX*maxX+maxZ*maxZ<(MaxSpeed-A)*(MaxSpeed-A));
     const double depth=std::clamp((25.-position.y)/15.,0.,1.);
     const double strength=1.-.52*depth*depth*(3.-2.*depth);
-    return bounded(Vec{a+c*.7071067811865476,0,b-c*.7071067811865476}*strength);
+    return bounded((Vec{a+c*cross,0,b-c*cross}+eddy)*strength);
 }
 }

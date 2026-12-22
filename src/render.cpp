@@ -281,6 +281,8 @@ uniform vec3 gateLights[2];
 uniform int gateLightCount;
 uniform float effectTime;
 uniform vec3 waterEyePhase;
+uniform vec4 rippleEyePhase;
+uniform float rippleFrequency,rippleBlend,rippleAmount;
 uniform bool submerged;
 uniform vec3 beamDirection;
 uniform float beamReach;
@@ -435,6 +437,16 @@ vec3 materialNormal(vec3 p,vec3 normal,float height,float strength){
 
 // These wave vectors are uploaded with a modulo-2pi eye offset. Working
 // in camera-relative coordinates retains ripples far from the world origin.
+// The octave has bounded slope (rather than height) so shrinking cannot
+// grow the normals without limit. Derivatives suppress unsampled bands.
+vec2 capillarySlope(float frequency,vec2 phase,vec2 dx,vec2 dy){
+    vec2 k0=vec2(6.1,3.7)*frequency,k1=vec2(-3.9,7.2)*frequency;
+    vec2 fx=vec2(dot(dx,k0),dot(dx,k1)),fy=vec2(dot(dy,k0),dot(dy,k1));
+    vec2 fade=1.-smoothstep(vec2(.45),vec2(2.25),max(abs(fx),abs(fy)));
+    vec2 slopes=cos(vec2(dot(surface.xz,k0),dot(surface.xz,k1))+phase)*fade;
+    // Constant directions (k0 and k1 share a positive scalar frequency).
+    return vec2(.855004,.518622)*slopes.x*.105+vec2(-.476283,.879291)*slopes.y*.075;
+}
 vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     vec3 N=geometry;
     if(abs(geometry.y)>.65){
@@ -447,6 +459,12 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         vec3 filtered=1.-smoothstep(vec3(.45),vec3(2.25),max(abs(fx),abs(fy)));
         vec3 slopes=cos(phases)*filtered*vec3(.10,.035,.009);
         vec2 slope=vec2(dot(slopes,vec3(.67,-1.37,5.7)),dot(slopes,vec3(.39,1.75,2.8)));
+        if(rippleAmount>0.){
+            vec2 ripples=capillarySlope(rippleFrequency,rippleEyePhase.xy,dx,dy);
+            if(rippleBlend>0.)ripples=mix(ripples,
+                capillarySlope(rippleFrequency*4.,rippleEyePhase.zw,dx,dy),rippleBlend);
+            slope+=ripples*rippleAmount;
+        }
         N=normalize(vec3(-slope.x,1.,-slope.y));
     }
     float facing=abs(dot(N,eye));
@@ -454,7 +472,9 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     float fresnel=.0204+.9796*grazing2*grazing2*grazing;
     if(submerged){
         float window=smoothstep(.60,.71,facing);
-        return mix(vec3(.015,.12,.18),vec3(.26,.51,.55),window)*(.36+.64*ambient);
+        vec3 water=mix(vec3(.015,.12,.18),vec3(.26,.51,.55),window)*(.36+.64*ambient);
+        // Surface transmission shimmer, not projected caustic geometry.
+        return water*(.94+.12*window);
     }
     vec3 skyReflection=mix(sky,sky*vec3(.39,.63,.83),smoothstep(0.,.70,abs(reflect(-eye,N).y)));
     vec3 body=mix(vec3(.009,.058,.087),vec3(.035,.28,.325),clamp(ambient,0.,1.));
@@ -462,9 +482,30 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     vec3 halfVector=normalize(eye+normalize(fieldSun)+vec3(1e-6));
     float lit=smoothstep(.02,.27,fieldSun.y)*smoothstep(.32,.65,ambient);
     float glint=pow(max(0.,dot(N,halfVector)),56.)*lit;
-    vec3 color=mix(body,skyReflection,fresnel)+sunTint*glint*.55;
     if(tex.y<-120. && geometry.y>.65){
-        // The mesh only tags exposed sea-plane faces touching actual ground.
+        float bed=clamp((tex.y+128.-.0001)/.9999,0.,1.);
+        // Visual hint of confirmed shallow bed, never a claim of transparency.
+        if(bed>0.)body=mix(body,vec3(.16,.24,.19)*(.18+.82*ambient),bed*.67);
+    }
+    vec3 color=mix(body,skyReflection,fresnel)+sunTint*glint*.55;
+    // The daytime sun dominates; the light loop is reserved for dusk/night.
+    if(geometry.y>.65 && ambient<.72 && lightCount>0){
+        float dusk=1.-smoothstep(.45,.72,ambient);
+        for(int i=0;i<lightCount;i++){
+            vec3 delta=lamps[i].xyz-surface;
+            float d2=dot(delta,delta);
+            float radius2=lamps[i].w<0.?trailRadius*trailRadius:30.303;
+            if(delta.y<=0.||d2>=radius2||d2<.0001)continue;
+            vec3 L=delta*inversesqrt(d2);
+            vec3 H=normalize(L+eye+vec3(1e-6));
+            float fall=1.-d2/radius2;
+            float power=abs(lamps[i].w)*fall*fall/(1.+.12*d2);
+            float spec=max(0.,dot(N,H));spec*=spec;spec*=spec;spec*=spec;
+            color+=lampTint[i]*min(power,1.5)*spec*spec*spec*.75*dusk;
+        }
+    }
+    if(tex.y<-120. && tex.x>0. && geometry.y>.65){
+        // Only the bank-contact signal produces swash, even on shallow tagged faces.
         // Interpolation fades the effect to the unmodified water on shared
         // edges. No extra draw, texture fetch, or physical sea displacement.
         const vec2 roll=vec2(.67,.39),flecks=vec2(5.7,2.8);
@@ -1923,8 +1964,19 @@ void Renderer::start(const View& v,int width,int height,const std::array<Light,8
     auto& fence=frameFences[frameIndex];
     if(fence){
         constexpr U waitExpired=0x911b,waitFailed=0x911d,flushCommands=1;
-        const U result=glClientWaitSync(fence,flushCommands,30'000'000);
-        if(result==waitExpired || result==waitFailed)glFinish();
+        U result;
+        {
+            horizon::Scope timing(horizon::GpuFenceWait);
+            result=glClientWaitSync(fence,flushCommands,30'000'000);
+        }
+        if(result==waitExpired || result==waitFailed){
+            if(horizon::profile.enabled){
+                horizon::profile.fenceTimeouts+=result==waitExpired;
+                horizon::profile.fenceFailures+=result==waitFailed;
+            }
+            horizon::Scope timing(horizon::GpuFenceDrain);
+            glFinish();
+        }
         glDeleteSync(fence);
         fence=nullptr;
     }
@@ -2183,6 +2235,32 @@ void Renderer::configureField(unsigned shader){
         return std::remainder(view.camera.x*x+view.camera.z*z-waveTime*cycles,tau);
     };
     uvec(shader,"waterEyePhase",{wavePhase(.67,.39,151),wavePhase(-1.37,1.75,397),wavePhase(5.7,2.8,953)});
+    // Each octave keeps the same world-space phase when it becomes the next
+    // octave's lower band. Reduce each coordinate before multiplying to avoid
+    // large world coordinates losing the phase in single precision.
+    const double rippleOctave=std::min(octave,10.);
+    const double rippleFrequency=std::pow(4.,rippleOctave);
+    const auto capillaryPhase=[&](double x,double z,double f,int cycles){
+        x*=f;z*=f;
+        return float(std::remainder(std::remainder(view.camera.x,tau/std::abs(x))*x+
+            std::remainder(view.camera.z,tau/std::abs(z))*z-waveTime*cycles,tau));
+    };
+    // Cap temporal frequencies at 4/6 Hz; even the tiniest player at
+    // low frame rates must not see a 256 Hz wave strobe.
+    const auto cycles=[](double o){return int(std::min(4800.,1200*std::pow(2.,o)));};
+    const int c0=cycles(rippleOctave),c1=cycles(rippleOctave+1);
+    const double rippleAmount=std::min(1.,zoom)*std::array<float,4>{0.f,.65f,1.f,1.f}[graphics_.detail];
+    if(rippleAmount>0.){
+        const F ripplePhases[]{
+            capillaryPhase(6.1,3.7,rippleFrequency,c0),
+            capillaryPhase(-3.9,7.2,rippleFrequency,c0+ c0/2),
+            capillaryPhase(6.1,3.7,rippleFrequency*4.,c1),
+            capillaryPhase(-3.9,7.2,rippleFrequency*4.,c1+c1/2)};
+        glUniform4fv(uni(shader,"rippleEyePhase"),1,ripplePhases);
+        glUniform1f(uni(shader,"rippleFrequency"),rippleFrequency);
+        glUniform1f(uni(shader,"rippleBlend"),octave>=10.?0.:fraction*fraction*(3-2*fraction));
+    }
+    glUniform1f(uni(shader,"rippleAmount"),rippleAmount);
     glUniform1i(uni(shader,"gateLightCount"),std::clamp(view.gateLightCount,0,2));
     for(int i=0;i<std::clamp(view.gateLightCount,0,2);i++)uvec(shader,i?"gateLights[1]":"gateLights[0]",view.gateLights[i]-view.camera);
     if(count){
@@ -2458,7 +2536,11 @@ void Renderer::finishHud() {
     if(bytes)glBufferSubData(ArrayBuffer,0,bytes,hud.data());
     glDrawArrays(Triangles,0,int(hud.size()));
     frameFences[frameIndex]=glFenceSync(0x9117,0);
-    if(!frameFences[frameIndex])glFinish();
+    if(!frameFences[frameIndex]){
+        if(horizon::profile.enabled)++horizon::profile.fenceCreationFailures;
+        horizon::Scope timing(horizon::GpuFenceDrain);
+        glFinish();
+    }
     frameIndex=(frameIndex+1)%frameFences.size();
 }
 void Renderer::settle(){glFinish();}
