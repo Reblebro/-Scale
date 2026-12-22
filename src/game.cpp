@@ -6293,6 +6293,69 @@ void Game::previewWitness(const std::filesystem::path& path){
 }
 
 void Game::previewGraphics(const std::filesystem::path& path){
+    // Opt-in native immersion proof: fixed, reproducible cameras and a real
+    // generated coastal world, never a player save or synthetic sky mock.
+    if(const char* captureOnly=std::getenv("SCALE_IMMERSION_CAPTURE_ONLY");
+       captureOnly && std::string_view(captureOnly)=="1"){
+        if(!modernWorld||!world.seed||!surveyReady||!worldThreadSites.coast)
+            throw std::runtime_error("Immersion capture requires a seeded coastal campaign.");
+        readOnly();level=family=-1;precision=0;zoom=goalZoom=0.;
+        witness.active=armed=flashlight=crouched=false;flying=true;swimming.reset();
+        renderer.graphics().preset(1);
+        const Vec shore=worldThreadSites.at(threads::Place::Shore);
+        world.stream(floorCell(shore),2);
+        std::optional<Vec> dry;
+        for(double radius:{4.,6.,8.,12.}){
+            for(int i=0;i<16&&!dry;++i){
+                const double angle=i*Pi/8.;
+                const auto ground=surveyGround(shore+Vec{radius*std::sin(angle),0.,radius*std::cos(angle)});
+                if(!ground)continue;
+                Vec stand=*ground+Vec{0,1.45,0};
+                if(overlapsField(stand,1.))continue;
+                const double drop=sweepField(stand,1.,1,-2.0,PlayerHeight);
+                if(drop<=-2.+1e-6)continue;
+                stand.y+=drop+.004;
+                if(overlapsField(stand,1.)||world.waterAt(stand+Vec{0,EyeHeight,0}))continue;
+                dry=stand;
+            }
+            if(dry)break;
+        }
+        if(!dry)throw std::runtime_error("Immersion capture: no dry coast approach.");
+        const auto target=worldThreadSites.at(threads::Place::Sounding);
+        const double oceanYaw=std::atan2(target.x-dry->x,dry->z-target.z);
+        struct Scene {const char* label;Vec feet;double yaw,pitch;};
+        // Land is an explicitly labeled aerial review view over the actual
+        // seeded highlands. The coast view uses the collision-checked stand.
+        const Scene land{"land-aerial",{190,91,147},std::atan2(139.-190.,147.-99.),.05};
+        const Scene coast{"coast",*dry,oceanYaw,.08};
+        struct Time {const char* label;double hours;};
+        constexpr std::array<Time,5> times{{{"dawn",6.35},{"noon",12.},{"sunset",17.8},{"twilight",18.65},{"night",0.}}};
+        const auto shot=[&](std::string_view label,int frames){
+            for(int n=0;n<frames;++n)draw(1280,720);
+            renderer.settle();
+            capture(path.string()+"-"+std::string(label)+".ppm");
+        };
+        for(const auto& scene:{land,coast}){
+            feet=scene.feet;yaw=scene.yaw;pitch=scene.pitch;
+            world.stream(floorCell(feet),3);
+            if(overlapsField(feet,1.)||world.waterAt(camera()))
+                throw std::runtime_error("Immersion capture: camera obstructed.");
+            for(std::size_t n=0;n<times.size();++n){
+                const auto& time=times[n];
+                solarClock=solarcycle::CycleSeconds*time.hours/24.;
+                night=solarcycle::at(solarClock).night;playTime=12.5;
+                shot(std::string(scene.label)+"-"+time.label,n?4:28);
+            }
+            solarClock=solarcycle::CycleSeconds*.5;night=false;
+            for(int preset:{0,3}){
+                renderer.graphics().preset(preset);
+                shot(std::string(scene.label)+(preset==0?"-low":"-ultra"),4);
+            }
+            renderer.graphics().preset(1);
+        }
+        std::cout<<"PASS immersion camera proof: five solar times, dry coast and highland aerial; low/ultra captures\n";
+        return;
+    }
     // Hidden-mode integration test. The actual generated world and its real
     // renderer exercise the menu, not a mock UI or a second rendering engine.
     using namespace platform;
