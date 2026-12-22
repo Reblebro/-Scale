@@ -76,6 +76,33 @@ int main(int argc,char** argv){
                 changed(sunset,twilight)>w*h/8 && changed(twilight,night)>w*h/8,
                 "solar transitions are visibly distinct");
         require(night==frame("night-replay.ppm"),"stars and moon remain deterministic");
+        // Fixed ray through the right crust plate, away from the fault and
+        // foliage. Isolate its lighting from clouds, moon and scene exposure.
+        const Vec splitWorld=unit({.4833,.4214,-.7674});
+        const Vec side=unit(cross(Vec{0,1,0},splitWorld));
+        v.forward=unit(splitWorld+side*(.405*.51));
+        v.right=unit(cross(v.forward,{0,1,0}));v.up=cross(v.right,v.forward);
+        graphics.detail=0;
+        solar({-.14,.94,.31},1.,0.,{.34f,.55f,.69f},.94f,{1,1,1});
+        const auto crustDay=frame("split-world-crust-day.ppm",false);
+        solar({.19,-.415,.89},0.,0.,{.018f,.034f,.065f},.16f,{.74f,.82f,1.});
+        const auto crustNight=frame("split-world-crust-night.ppm",false);
+        const auto sample=[](const Pixels& rgb){
+            std::array<double,3> c{};
+            for(int y=h/2-4;y<h/2+4;++y)for(int x=w/2-4;x<w/2+4;++x)
+                for(int k=0;k<3;++k)c[k]+=rgb[(y*w+x)*3+k]/64.;
+            return c;
+        };
+        const auto dayRock=sample(crustDay),nightRock=sample(crustNight);
+        // At the exact same projected rock patch, day is warm while night
+        // retains a dim slate-blue body instead of a full daylight highlight.
+        require(dayRock[0]>70. && dayRock[0]>dayRock[2]+8.,
+                "fixed celestial ray did not land on daylight crust");
+        require(nightRock[0]>12. && nightRock[0]<dayRock[0]*.52 &&
+                nightRock[2]>nightRock[0]+8.,
+                "split-world crust did not become subdued blue at night");
+        std::cout<<"PASS split-world right crust day/night: red "<<dayRock[0]<<" -> "
+                 <<nightRock[0]<<", blue "<<nightRock[2]<<" at night\n";
         std::cout<<"PASS deterministic day/night, animated layered cloud quality and continuous wind loop at 960x540\n";
     }
     SDL_GL_DeleteContext(ctx);SDL_DestroyWindow(win);SDL_Quit();

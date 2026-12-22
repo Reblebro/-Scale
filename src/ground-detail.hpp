@@ -117,20 +117,44 @@ inline constexpr unsigned maxFloorVertices(Detail tier){
 }
 inline Vec radial(double angle){return {std::cos(angle),0,std::sin(angle)};}
 
-inline void tuft(Geometry& mesh,Vec p,std::uint32_t key){
-    const double height=.23+.31*random(key,13);
+// Shared patch variation makes neighboring stems read as one stand, not
+// a repeating row of identical six-point stars. The rendered support and
+// trail test remain authoritative; this only chooses decorative blades.
+inline void tuft(Geometry& mesh,Vec p,std::uint32_t key,double dry,double cluster,Vec patchLean){
+    const double height=(.14+.45*random(key,13))*(.82+.27*cluster);
     const double spin=2.*Pi*random(key,14);
-    const int blades=5+int(key%3);
-    const Color base{.66f,.83f,.46f},tip{.86f,1.02f,.62f};
+    const int blades=3+int(random(key,52)>.42 || cluster>.70);
+    const double shape=random(key,54);
     for(int n=0;n<blades;++n){
-        const Vec d=radial(spin+(2.*Pi/blades)*n),side{-d.z,0,d.x};
-        const double h=height*(.70+.48*random(key,unsigned(n)+16));
-        const Vec at=p+d*(.036*double(n))-Vec{0,.023,0};
-        const Vec middle=at+d*h*.24+Vec{0,h*.56,0};
-        const Vec peak=at+d*h*.70+Vec{0,h,0};
-        const Vec a=middle+side*h*.075,b=middle-side*h*.075;
-        mesh.triangle(at,b,a,Leaves,base);
-        mesh.triangle(a,b,peak,Leaves,tip);
+        const auto salt=unsigned(n)*11u+60u;
+        const double angle=spin+(2.*Pi/blades)*(n+.56*(random(key,salt)-.5));
+        const Vec d=radial(angle),side{-d.z,0,d.x};
+        const double h=height*(.60+.55*random(key,salt+1));
+        const double w=(.034+.042*random(key,salt+2))*(.56+h);
+        const double reach=std::min(.54,h*(.25+1.15*shape+.50*random(key,salt+3)));
+        const double tilt=random(key,salt+4)-.5;
+        const Vec at=p+d*(.025+.085*random(key,salt+5))-Vec{0,.026,0};
+        const Vec lower=at+Vec{0,h*.40,0}+d*(reach*.14)+patchLean*(h*.12);
+        const Vec knee=at+Vec{0,h*(.74+tilt*.16),0}+d*(reach*.49)+patchLean*(h*.29);
+        // Tips of broad, mature blades droop; spring shoots stay erect.
+        // The offset also curls the strip sideways instead of making Vs.
+        const Vec tip=at+Vec{0,h*(1.01-.42*shape+tilt*.20),0}
+                          +d*(reach*.84)+side*(h*tilt*.22)+patchLean*(h*.29);
+        const Vec lowerA=lower-side*w,lowerB=lower+side*w;
+        const Vec upperA=knee-(side*.88+d*tilt*.45)*(w*.57);
+        const Vec upperB=knee+(side*.88+d*tilt*.45)*(w*.57);
+        const bool straw=dry+.49*(random(key,salt+6)-.5)>.70;
+        const double olive=.22+.48*dry+.30*random(key,salt+7);
+        const double light=.78+.27*random(key,salt+8);
+        const int material=straw?Sand:Leaves;
+        const Color stem=straw?Color{float(.78*light),float(.66*light),float(.49*light)}:
+            Color{float((.65+.25*olive)*light),float((.79-.18*olive)*light),float((.56-.25*olive)*light)};
+        const Color gold=straw?Color{.96f,.86f,.65f}:
+            Color{float(std::lerp(.80,1.30,olive)),float(std::lerp(.99,.89,olive)),float(std::lerp(.70,.39,olive))};
+        mesh.triangle(at,lowerB,lowerA,material,stem);
+        mesh.triangle(lowerA,lowerB,upperA,material,stem);
+        mesh.triangle(lowerB,upperB,upperA,material,gold);
+        mesh.triangle(upperA,upperB,tip,material,gold);
     }
 }
 inline void flower(Geometry& mesh,Vec p,std::uint32_t key){
@@ -185,7 +209,13 @@ inline int emitFloor(Geometry& mesh,const World& world,int tx,int tz,std::uint64
         if(std::hypot(wx-.5,wz+7.)<19. || edge>-.42)continue;
         const bool verge=edge> -1.98;
         const double forest=natural::forestStrength(wx,wz,seed);
-        if(!verge&&random(key,3)>.36+.61*forest)continue;
+        const auto patch=natural::hash(int(std::floor(wx/3.)),int(std::floor(wz/3.)),seed,0xbc177u);
+        const double cluster=random(patch,1);
+        const double admit=.22+.57*forest+.28*cluster;
+        // Most candidates are admitted before world lookups. Marginal sites
+        // can still anchor to real roots or rocky support in the same patch.
+        const double chance=random(key,3);
+        if(!verge&&chance>admit+.11)continue;
         const int gx=int(std::floor(wx)),gz=int(std::floor(wz));
         const auto* roof=world.roof({gx,0,gz});
         if(!roof||roof->low()<24.12||roof->high()>60.||roof->high()-roof->low()>.82)continue;
@@ -199,9 +229,14 @@ inline int emitFloor(Geometry& mesh,const World& world,int tx,int tz,std::uint64
         bool roots=false;
         for(const auto offset:{Cell{1,0,0},Cell{-1,0,0},Cell{0,0,1},Cell{0,0,-1}})
             if(world.naturalTree(base+offset)||world.naturalTree(air+offset)){roots=true;break;}
+        const int material=world.sample(0,base).id;
+        const bool stone=material==Stone || material==Quartz || material==Sand;
+        if(!verge&&!roots&&!stone&&chance>admit)continue;
+        const double dry=std::clamp(random(patch,2)*1.09+.10*double(stone)-.20*double(roots),0.,1.);
         const double kind=random(key,4);
         const auto first=mesh.points.size();
-        if(kind<(verge?.82:.69))tuft(mesh,at,key);
+        if(kind<(verge?.83:roots?.83:stone?.75:.69))
+            tuft(mesh,at,key,dry,cluster,radial(random(patch,3)*2.*Pi));
         else if(kind<(verge?.91:.82) && !roots)flower(mesh,at,key);
         else pebble(mesh,at,key,roots);
         if(edge> -1.25&&std::any_of(mesh.points.begin()+first,mesh.points.end(),[&](const Vertex& v){

@@ -49,16 +49,23 @@ int main(){
     assert(high.points.size()<=maxFloorVertices(Detail::High));
     assert(ultra.points.size()<=maxFloorVertices(Detail::Ultra));
     assert(repeated.points.size()==ultra.points.size());
-    bool flowers=false,grasses=false,stones=false;
+    bool flowers=false,grasses=false,stones=false,straw=false;
     for(std::size_t i=0;i<ultra.points.size();++i){
         const auto& v=ultra.points[i];
         assert(std::memcmp(&v,&repeated.points[i],sizeof(v))==0);
         assert(v.x>=-.55 && v.x<32.55 && v.z>=-.55 && v.z<32.55);
         assert(v.y>=28.96 && v.y<29.78);
         assert(!natural::trailSurface(tx*32.+v.x,tz*32.+v.z,seed));
-        grasses|=int(v.id)==Leaves;flowers|=int(v.id)==Enamel;stones|=int(v.id)==Stone;
+        grasses|=int(v.id)==Leaves;flowers|=int(v.id)==Enamel;stones|=int(v.id)==Stone;straw|=int(v.id)==Sand;
     }
-    assert(grasses&&flowers&&stones);
+    assert(grasses&&flowers&&stones&&straw);
+    Geometry bent;
+    tuft(bent,{0,0,0},12345,1.,1.,{1,0,0});
+    assert(bent.points.size()==48);
+    // A bent silhouette takes several distinct normals/sections, not the
+    // two triangles meeting at one flat, symmetrical blade cross-section.
+    assert(bent.points[3].y!=bent.points[5].y);
+    assert(bent.points[0].nx!=bent.points[6].nx);
     // High's exact set is present unmodified in Ultra; only extra sites appear.
     std::size_t match=0;
     for(const auto& v:ultra.points)if(match<high.points.size() &&

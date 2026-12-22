@@ -30,7 +30,9 @@ class TrailLanternGroundingTests(unittest.TestCase):
 
     def test_post_and_light_share_the_original_seeded_anchor(self):
         self.assertIn('for(Vec p:cachedTrail(chunk))',self.game)
-        self.assertIn('natural::trailFoundationBottom(world,p)-origin.y',self.game)
+        self.assertIn('const double footing=natural::trailFoundationBottom(world,p);',self.game)
+        self.assertIn('trailFixture(trailPosts,trailFlames,trailGlass,p-origin.v(),footing-origin.y);',self.game)
+        self.assertIn('mesh.postContacts.push_back({{p.x,footing<p.y-.075?footing:p.y,p.z},.53f});',self.game)
         self.assertIn('lanternart::post(posts,flames,p,2.20,trailHand(p),&glass);',self.game)
         self.assertIn('p=lanternart::trailLightSource(p,2.20,trailHand(p));',self.game)
         self.assertIn('return hangingCenter(foot,height,orientation)+Vec{0,WickLightHeight*TrailCageSize,0};',self.art)

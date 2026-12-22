@@ -15,6 +15,8 @@ int main(int argc,char** argv){
     auto context=SDL_GL_CreateContext(window);if(!context)throw std::runtime_error(SDL_GetError());
     {
         Renderer r("assets");Geometry shell,sprigs,old;
+        const auto glError=reinterpret_cast<unsigned(*)()>(SDL_GL_GetProcAddress("glGetError"));
+        if(!glError)throw std::runtime_error("missing glGetError");
         arbor::mesh(shell,sprigs,{{0,0,0},{12,12,12}},[](Cell p){
             return length(p.v()-Vec{6,6,6})<4.5?int(Leaves):int(Air);
         },true);
@@ -38,31 +40,39 @@ int main(int argc,char** argv){
             r.faceCulling(false);r.finishHud();r.settle();
             if(argc>1)r.screenshot(std::filesystem::path(argv[1])/(optimized?"single.ppm":"double.ppm"));
         }
-        Geometry tierShell,tierLow,tierHigh;
+        Geometry tierShell,tierLow,tierOpen,tierOpenLeaves,tierHigh;
         const auto woodland=[](Cell p){
             if(p.y>=1&&p.y<7&&std::max(std::abs(p.x-6),std::abs(p.z-6))<=1)return int(Timber);
             return p.y>=5&&length(p.v()-Vec{6.,8.,6.})<4.1?int(Leaves):int(Air);
         };
-        arbor::mesh(tierShell,tierLow,{{0,0,0},{12,13,12}},woodland,true,
-            &tierHigh,[](Vec){return std::optional<double>{1.4};});
-        Mesh tierTrunk,tierLeaves,tierAccents;
+        arbor::mesh(tierShell,tierLow,{{0,0,0},{12,13,12}},woodland,true);
+        arbor::mesh(tierOpen,tierOpenLeaves,{{0,0,0},{12,13,12}},woodland,true,&tierHigh);
+        Mesh tierTrunk,tierLeaves,tierOpenTrunk,tierOpenSprigs,tierAccents;
         tierTrunk.upload(tierShell);tierLeaves.upload(tierLow);tierAccents.upload(tierHigh);
-        tierTrunk.terrainSurface=tierLeaves.terrainSurface=tierAccents.terrainSurface=true;
-        tierLeaves.twoSidedLeaf=tierAccents.twoSidedLeaf=true;
+        tierOpenTrunk.upload(tierOpen);tierOpenSprigs.upload(tierOpenLeaves);
+        tierTrunk.terrainSurface=tierLeaves.terrainSurface=tierOpenTrunk.terrainSurface=tierOpenSprigs.terrainSurface=tierAccents.terrainSurface=true;
+        tierLeaves.twoSidedLeaf=tierOpenSprigs.twoSidedLeaf=tierAccents.twoSidedLeaf=true;
         assert(tierAccents.vertices>0&&tierAccents.vertices<=2*tierLeaves.vertices);
         v.camera={-1,4,-4};v.forward=unit(Vec{6,5.8,6}-v.camera);
         v.right=unit(cross(v.forward,{0,1,0}));v.up=cross(v.right,v.forward);
         for(bool rich:{false,true}){
             r.graphics().detail=rich?3:1;
             r.start(v,480,320);
-            r.faceCulling(true);r.draw(tierTrunk);
-            r.faceCulling(false);r.draw(tierLeaves);
+            // Match the rendered shell to its actual shadow caster, and
+            // ensure changing the quality revision rebuilds the atlas.
+            const auto revision=rich?334u:333u;
+            if(!r.beginCanopy(revision))throw std::runtime_error("canopy quality did not invalidate atlas");
+            r.shadowTree(rich?tierOpenTrunk:tierTrunk,{});r.endCanopy();
+            if(r.beginCanopy(revision))throw std::runtime_error("unchanged canopy atlas rebuilt");
+            r.faceCulling(true);r.draw(rich?tierOpenTrunk:tierTrunk);
+            r.faceCulling(false);r.draw(rich?tierOpenSprigs:tierLeaves);
             if(rich)r.draw(tierAccents);
             r.finishHud();r.settle();
+            if(glError()!=0)throw std::runtime_error("GL error in open canopy witness");
             if(argc>1)r.screenshot(std::filesystem::path(argv[1])/(rich?"woodland-high.ppm":"woodland-low.ppm"));
         }
         std::cout<<"PASS: leaf vertices "<<both.vertices<<" -> "<<single.vertices
-                 <<", conservative shadow culling, extra crown/roots "<<tierAccents.vertices/3<<" triangles\n";
+                 <<", conservative shadow culling, extra crown "<<tierAccents.vertices/3<<" triangles\n";
     }
     SDL_GL_DeleteContext(context);SDL_DestroyWindow(window);SDL_Quit();
 }

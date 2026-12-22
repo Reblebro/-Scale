@@ -49,34 +49,71 @@ int main(){
         if(p.y>=6&&length(p.v()-Vec{8.,8.5,7.})<4.)return int(Leaves);
         return int(Air);
     };
-    const auto support=[](Vec){return std::optional<double>{1.40};};
-    Geometry low,lowSprigs,high,highSprigs,flourish,orphans,ignore,orphanFlourish;
-    arbor::mesh(low,lowSprigs,{{0,0,0},{16,16,16}},tree,true);
-    arbor::mesh(high,highSprigs,{{0,0,0},{16,16,16}},tree,true,&flourish,support);
-    arbor::mesh(orphans,ignore,{{0,0,0},{16,16,16}},tree,true,&orphanFlourish);
+    Geometry low,lowSprigs,high,highSprigs,flourish,repeat,repeatSprigs;
+    const Bounds site{{0,0,0},{16,16,16}};
+    arbor::mesh(low,lowSprigs,site,tree,true);
+    arbor::mesh(high,highSprigs,site,tree,true,&flourish);
+    arbor::mesh(repeat,repeatSprigs,site,tree,true);
     const auto same=[](const Geometry& a,const Geometry& b){
         return a.points.size()==b.points.size()&&
             std::memcmp(a.points.data(),b.points.data(),a.points.size()*sizeof(Vertex))==0;
     };
-    assert(same(low,high)&&same(lowSprigs,highSprigs)); // nothing changed on Low
+    assert(same(low,repeat)&&same(lowSprigs,repeatSprigs));
+    assert(!same(low,high)); // shell geometry, not just tinted leaves
     assert(!flourish.points.empty()&&flourish.points.size()<=2*lowSprigs.points.size());
-    int leafVertices=0,rootVertices=0;
-    for(const auto& v:flourish.points){
-        if(v.id==float(Leaves))++leafVertices;
-        if(v.id==float(Timber)){++rootVertices;assert(v.y>=1.3f&&v.y<2.3f);}
+    assert(std::all_of(flourish.points.begin(),flourish.points.end(),
+        [](const Vertex& p){return p.id==float(Leaves);}));
+    const auto lowerWood=[](const Geometry& g){
+        Geometry result;for(const auto& v:g.points)if(v.id==float(Timber)&&v.y<5)result.points.push_back(v);
+        return result;
+    };
+    const auto lowWood=lowerWood(low),highWood=lowerWood(high);
+    assert(lowWood.points.size()==highWood.points.size());
+    for(std::size_t i=0;i<lowWood.points.size();++i){
+        const auto& a=lowWood.points[i];const auto& b=highWood.points[i];
+        assert(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.id==b.id); // same authoritative silhouette
     }
-    assert(leafVertices>0&&rootVertices>0);
-    assert(std::none_of(orphanFlourish.points.begin(),orphanFlourish.points.end(),
-        [](const Vertex& p){return p.id==float(Timber);}));
+    std::map<std::array<float,3>,std::array<float,3>> sharedBark;
+    for(const auto& v:highWood.points){
+        const std::array<float,3> key{v.x,v.y,v.z},normal{v.nx,v.ny,v.nz};
+        const auto [it,inserted]=sharedBark.emplace(key,normal);
+        if(!inserted)assert(it->second==normal); // no face-dependent shading step
+    }
+    int visibleBranchRays=0;
+    // A high view must reveal actual branch triangles previously hidden by
+    // foliage (not merely reshade them). Include opaque exterior sprigs.
+    const auto ray=[](const Geometry& g,Vec eye,Vec dir,double& near,int& material){
+        for(std::size_t i=0;i<g.points.size();i+=3){
+            const auto point=[&](int j){const auto& v=g.points[i+j];return Vec{v.x,v.y,v.z};};
+            const auto a=point(0),u=point(1)-a,v=point(2)-a,p=cross(dir,v);
+            const double d=dot(u,p);if(std::abs(d)<1.e-9)continue;
+            const Vec t=eye-a,q=cross(t,u);const double f=dot(t,p)/d,h=dot(dir,q)/d,r=dot(v,q)/d;
+            if(f>=0&&h>=0&&f+h<=1&&r>=0&&r<near){near=r;material=int(g.points[i].id);}
+        }
+    };
+    for(int direction=0;direction<4;++direction)for(int a=0;a<32;++a)for(int b=0;b<32;++b){
+        const double t=a*.25+4.,y=b*.17+4.;
+        const Vec eye=direction<2?Vec{direction==0?-2.:18.,y,t}:Vec{t,y,direction==2?-2.:18.};
+        const Vec dir=direction<2?Vec{direction==0?1.:-1.,0,0}:Vec{0,0,direction==2?1.:-1.};
+        double l=100.,h=100.;int lm=Air,hm=Air;
+        ray(low,eye,dir,l,lm);ray(lowSprigs,eye,dir,l,lm);
+        ray(high,eye,dir,h,hm);ray(highSprigs,eye,dir,h,hm);ray(flourish,eye,dir,h,hm);
+        if(lm==Leaves&&hm==Timber)++visibleBranchRays;
+    }
+    assert(visibleBranchRays>=20);
     Geometry loHigh,loSprigs,loDetail,hiHigh,hiSprigs,hiDetail;
-    arbor::mesh(loHigh,loSprigs,{{0,0,0},{8,16,16}},tree,true,&loDetail,support);
-    arbor::mesh(hiHigh,hiSprigs,{{8,0,0},{16,16,16}},tree,true,&hiDetail,support);
-    auto detail=triangles(loDetail,{});
-    const auto detailRight=triangles(hiDetail,{8,0,0});
-    detail.insert(detailRight.begin(),detailRight.end());
-    assert(detail==triangles(flourish,{}));
-    std::cout<<"PASS unchanged Low tree streams, split-tile rich canopy, "<<leafVertices/3
-             <<" extra leaf triangles and "<<rootVertices/3<<" grounded skirt triangles\n";
+    arbor::mesh(loHigh,loSprigs,{{0,0,0},{8,16,16}},tree,true,&loDetail);
+    arbor::mesh(hiHigh,hiSprigs,{{8,0,0},{16,16,16}},tree,true,&hiDetail);
+    const auto seam=[&](const Geometry& lhs,const Geometry& rhs,const Geometry& joined){
+        auto leftFaces=triangles(lhs,{});const auto rightFaces=triangles(rhs,{8,0,0});
+        leftFaces.insert(rightFaces.begin(),rightFaces.end());return leftFaces==triangles(joined,{});
+    };
+    assert(seam(loHigh,hiHigh,high)&&seam(loSprigs,hiSprigs,highSprigs)&&seam(loDetail,hiDetail,flourish));
+    Geometry minedHigh,minedSprigs,minedFlourish;
+    arbor::mesh(minedHigh,minedSprigs,site,[&](Cell p){return p.x<8?tree(p):int(Air);},true,&minedFlourish);
+    for(const auto& v:minedHigh.points)assert(v.x<=8.00001f);
+    std::cout<<"PASS deterministic Low tree streams, split-tile open shell, High mining, no root debris, "
+             <<visibleBranchRays<<" canopy rays newly seeing timber\n";
 
     // Closed manifold for a simple rounded volume, no exposed cube corners.
     using Point=std::array<int,3>;std::map<std::pair<Point,Point>,int> edges;

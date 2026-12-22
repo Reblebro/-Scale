@@ -52,13 +52,14 @@ class ShrinkTierShaderTests(unittest.TestCase):
         self.assertIn('glUniform1i(uni(shader,"surfaceQuality"),graphics_.detail);',self.render)
         self.assertIn('glUniform1f(uni(shader,"detailInvBody"),1.0/body);',self.render)
         self.assertIn('view.detailBody=scale;',self.game)
-        self.assertIn('if(surfaceQuality==3){',self.render)
+        self.assertIn('if(surfaceQuality==3 && layer!=8){',self.render)
+        self.assertIn('if(surfaceQuality==3 && !materialGloss',self.render)
         self.assertIn('if(surfaceQuality>0){',self.render)
         # Intentionally no automatic graphics preset or detail downgrade
         # when view precision advances.
         draw=self.game.split("void Game::drawField(){",1)[1].split("\nnamespace {",1)[0]
         self.assertNotIn("renderer.graphics().preset(",draw)
-        self.assertNotIn("renderer.graphics().detail=",draw)
+        self.assertNotRegex(draw,r"renderer\.graphics\(\)\.detail\s*=(?!=)")
 
 if __name__=="__main__":
     unittest.main()

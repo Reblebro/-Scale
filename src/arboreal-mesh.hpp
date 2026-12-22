@@ -5,7 +5,6 @@
 
 namespace arbor {
 inline bool treeMaterial(int id){return id==Timber || id==Leaves;}
-struct NoGround { std::optional<double> operator()(Vec) const{return {}; } };
 inline bool richFoliage(int foliage){return foliage>=3;}
 
 // The lower, overlapping fans are longer and broad. Outer extensions
@@ -47,57 +46,38 @@ inline void crownAccent(Geometry& target,Vec center,Vec n,Vec tangent,Vec bitang
              .29+.13*tone-.029*k,.068-.009*k,.029,{.94f+.16f*tone,1.09f+.10f*tone,.84f+.16f*tone});
     }
 }
-template<class Ground>
-inline void rootAccent(Geometry& target,Cell cell,Cell origin,Vec n,Vec center,
-                       std::uint32_t entropy,const Ground& ground){
-    // Low, rounded ridges, not tall disconnected stakes. Check real
-    // support at every station and sink the inner end into the trunk.
-    if(entropy%3u==0)return;
-    const Vec anchorWorld=cell.v()+Vec{.5,0,.5};
-    const auto atGround=ground(anchorWorld);
-    if(!atGround||!std::isfinite(*atGround)||*atGround<cell.y||*atGround>=cell.y+1.)return;
-    const Vec tangent{n.z,0,-n.x};
-    const double reach=.52+double(entropy&31u)*.009;
-    const double bend=(double((entropy>>8)&31u)/31.-.5)*.28;
-    const double spread=.14+double((entropy>>7)&7u)*.009;
-    const double height=.18+double((entropy>>16)&15u)*.008;
-    std::array<std::array<Vec,3>,4> rings{};
-    for(int i=0;i<4;++i){
-        const double f=double(i)/3.;
-        Vec p=origin.v()+center+n*std::lerp(-.28,reach,f)+tangent*(bend*f*f);
-        const auto support=ground(p);
-        if(!support||!std::isfinite(*support)||std::abs(*atGround-*support)>.43)return;
-        p.y=*support-origin.y+.008;
-        p.x-=origin.x;p.z-=origin.z;
-        const double halfWidth=spread*std::lerp(1.,.09,f);
-        rings[i]={p-tangent*halfWidth,p+Vec{0,height*(1.-f)*(1.-f)+.012,0},p+tangent*halfWidth};
-    }
-    const Color ink{.92f,.85f,.76f};
-    for(int i=0;i<3;++i){
-        // Shallow connected facets follow the ground instead of protruding
-        // as vertical triangles around the existing natural buttress.
-        for(int side=0;side<2;++side){
-            const auto& a=rings[i];const auto& b=rings[i+1];
-            target.triangle(a[side],b[side],b[side+1],Timber,ink);
-            target.triangle(a[side],b[side+1],a[side+1],Timber,ink);
-        }
-    }
+// A broad, coherent archipelago of openings. Stretched in Y so openings
+// connect through crown layers instead of forming tiny enclosed pinholes.
+inline bool canopyWindow(Cell p){
+    const Cell span{4,7,4};
+    const Cell base{divFloor(p.x,span.x),divFloor(p.y,span.y),divFloor(p.z,span.z)};
+    const auto ease=[](double t){return t*t*(3.-2.*t);};
+    const double x=ease(double(p.x-base.x*span.x)/span.x);
+    const double y=ease(double(p.y-base.y*span.y)/span.y);
+    const double z=ease(double(p.z-base.z*span.z)/span.z);
+    const auto layer=[&](int dz){
+        const auto n=[&](int dx,int dy){
+            return double(mix(std::uint32_t(CellHash{}(base+Cell{dx,dy,dz}))^0xc3a59ac3u)&65535u)/65535.;
+        };
+        return std::lerp(std::lerp(n(0,0),n(1,0),x),std::lerp(n(0,1),n(1,1),x),y);
+    };
+    return std::lerp(layer(0),layer(1),z)>.68;
 }
 
 // A dual mesh on the lattice of voxel centers. Only sign-changing edges emit
 // a face; the four incident cubes share the same averaged crossing vertex.
 // One owner (the solid sample) emits each face, even across chunk boundaries.
 // This keeps the source matter editable without rendering every cube face.
-template<class SampleTree,class Ground=NoGround>
+template<class SampleTree>
 void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool detail,
-          Geometry* rich=nullptr,const Ground& ground={}){
+          Geometry* rich=nullptr){
     const Cell lo=bounds.lo-Cell{1,1,1};
     const Cell dim=bounds.hi-bounds.lo+Cell{2,2,2};
     const auto index=[&](Cell p){p=p-lo;return (std::size_t(p.z)*dim.y+p.y)*dim.x+p.x;};
     const auto count=std::size_t(dim.x)*dim.y*dim.z;
     std::vector<unsigned char> matter(count);
     for(int z=lo.z;z<lo.z+dim.z;++z)for(int y=lo.y;y<lo.y+dim.y;++y)
-        for(int x=lo.x;x<lo.x+dim.x;++x){const Cell p{x,y,z};matter[index(p)]=sample(p);}
+        for(int x=lo.x;x<lo.x+dim.x;++x){const Cell p{x,y,z};const int m=sample(p);matter[index(p)]=rich&&m==Leaves&&canopyWindow(p)?Air:m;}
     const auto id=[&](Cell p){return matter[index(p)];};
     struct Dual {Vec p,n;bool ready=false;};
     std::vector<Dual> dual(count);
@@ -122,7 +102,11 @@ void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool 
         if(length(geometric)<1e-8)return;
         if(dot(geometric,face)<0)std::swap(b,c);
         for(const auto& v:{a,b,c}){
-            const Vec n=unit(v.n+face*.24);
+            // Open-crown quality also uses a continuous shared bark
+            // normal, removing the per-face step at the buttress shoulder.
+            // Preserve the original lower quality vertex stream verbatim.
+            const Vec n=rich&&material==Timber&&length(v.n)>1e-8?
+                v.n:unit(v.n+face*.24);
             const Vec p=v.p;
             shell.points.push_back({float(p.x),float(p.y),float(p.z),float(n.x),float(n.y),float(n.z),
                 float(p.x+p.z),float(p.y),float(material),1,1,1});
@@ -141,18 +125,13 @@ void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool 
                 triangle(a,b,q,material,n);triangle(a,q,r,material,n);
                 // Small folded, double-sided leaves on a subset of exposed
                 // crown faces. Actual silhouette detail, not a green texture.
-                if(!detail)continue;
-                if(material!=Leaves && (!rich || material!=Timber || axis==1))continue;
+                if(!detail||material!=Leaves)continue;
                 const auto key=CellHash{}(p+Sides[side]*97);
-                if(material==Timber){
-                    rootAccent(*rich,p,bounds.lo,n,(a.p+b.p+q.p+r.p)/4.,std::uint32_t(key),ground);
-                    continue;
-                }
                 if(!rich&&key%2!=0)continue;
                 const Vec center=(a.p+b.p+q.p+r.p)/4.0;
                 Vec tangent{};tangent[u]=1;Vec bitangent{};bitangent[w]=1;
-                if(rich)crownAccent(*rich,center,n,tangent,bitangent,p,side,std::uint32_t(key));
-                if(key%2!=0)continue;
+                if(rich && !canopyWindow(p+Sides[side]))crownAccent(*rich,center,n,tangent,bitangent,p,side,std::uint32_t(key));
+                if(key%2!=0 || (rich&&canopyWindow(p+Sides[side])))continue;
                 for(int i=0;i<4;++i){
                     const auto k=mix(std::uint32_t(key)+i*0x9e3779b9u);
                     const double angle=(k&255)*2*Pi/256.0;

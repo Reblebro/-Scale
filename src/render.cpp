@@ -289,6 +289,9 @@ uniform vec4 lamps[8];
 uniform vec3 lampTint[8];
 uniform float trailRadius;
 uniform int lightCount;
+uniform vec4 groundContacts[8]; // camera-relative world positions, W = footprint radius
+uniform int groundContactCount;
+uniform float materialDaylight;
 uniform vec3 gateLights[2];
 uniform int gateLightCount;
 uniform float effectTime;
@@ -317,33 +320,53 @@ out vec4 pixel;
 // The noise is a volume in world units. A newly cut wall samples the same
 // folded beds as its floor and neighboring chunks, at every mesh resolution.
 vec3 groundColor(vec3 p,vec3 normal,out float relief){
-    float drift=texture(geology,p*(1.8/64.0)).r;
     if(layer==8){
-        // Three scales of longitudinal bark, not isotropic brown rock.
-        float broad=texture(geology,p*vec3(1.35,.065,1.35)/64.0).r;
-        vec3 warp=p+vec3((broad-.5)*.31,0,(drift-.5)*.31);
-        float folds=texture(geology,warp*vec3(5.8,.19,5.8)/64.0).r;
-        float fibers=surfaceQuality>=2?texture(geology,warp*vec3(24.0,.95,24.0)/64.0).r:folds;
-        relief=folds*.65+fibers*.35;
-        float furrow=smoothstep(.20,.78,folds+.22*(fibers-.5));
-        vec3 darkBark=vec3(.19,.115,.065), lightBark=vec3(.49,.34,.22);
-        vec3 bark=mix(darkBark,lightBark,furrow)*(.84+.31*broad);
-        bark+=vec3(.10,.062,.031)*(fibers-.5);
-        if(surfaceQuality==3){
-            // Pigment and bump follow the same split bark plates. Existing
-            // volume samples suffice, and a pixel footprint suppresses
-            // distant crawling instead of adding shader displacement.
-            float split=folds+.21*(fibers-.5);
-            float mask=1.-smoothstep(.09,.28,fwidth(split));
-            float groove=1.-smoothstep(.21,.46,split);
-            float chamfer=smoothstep(.42,.64,split);
-            bark=mix(bark,bark*vec3(.73,.69,.64)+vec3(.057,.032,.017)*chamfer,groove*mask*.83);
-            relief=mix(relief,(.62*chamfer+.38*fibers),.66*mask);
+        // These are continuous absolute-world fields, not face UV tiles.
+        // The bole stretches its fibers vertically. On rising root shoulders,
+        // extend the same bands outward along the grain instead of exposing a
+        // round transverse noise cross section. Slope only blends fields; it
+        // never selects between two coordinate systems at a voxel boundary.
+        vec3 q=p/64.;
+        float bend=texture(geology,q*vec3(2.,.33,2.)+vec3(.23,.17,.62)).r-.5;
+        vec3 w=q+vec3(bend,0.,-bend)*.004;
+        vec3 along=vec3(10.,.32,10.);
+        float grain=texture(geology,w*along).r;
+        float fine=surfaceQuality>=2?texture(geology,w*along*4.2+vec3(.29,.21,.68)).r:grain;
+        float shoulder=smoothstep(.24,.83,normal.y);
+        if(shoulder>0.){
+            vec2 radial=normal.xz*normal.xz+vec2(.04);
+            float acrossX=radial.y/(radial.x+radial.y);
+            float x=texture(geology,w*vec3(1.5,.61,13.)+vec3(.18,.54,.11)).r;
+            float z=texture(geology,w*vec3(13.,.61,1.5)+vec3(.18,.54,.11)).r;
+            float root=mix(x,z,acrossX);
+            grain=mix(grain,root,shoulder*.93);
+            float rootFibers=root;
+            if(surfaceQuality>=2){
+                // Keep the fine octave elongated on the flare too, rather
+                // than washing it out with the broad root octave.
+                float xf=texture(geology,w*vec3(5.,1.5,44.)+vec3(.69,.12,.39)).r;
+                float zf=texture(geology,w*vec3(44.,1.5,5.)+vec3(.69,.12,.39)).r;
+                rootFibers=mix(xf,zf,acrossX);
+            }
+            fine=mix(fine,rootFibers,shoulder*.88);
         }
-        float moss=smoothstep(.62,.82,texture(geology,p*(1.1/64.0)+vec3(.13,.43,.27)).r);
-        return mix(bark,vec3(.24,.29,.12),moss*(.22+.33*max(normal.y,0.0)))*(.84+.30*fibers);
+        float split=grain+.15*(fine-.5);
+        float plate=smoothstep(.27,.72,split);
+        float crease=1.-smoothstep(.22,.37,split);
+        float edge=smoothstep(.38,.48,split)*(1.-smoothstep(.48,.62,split));
+        float resolved=1.-smoothstep(.065,.24,fwidth(split));
+        vec3 bark=mix(vec3(.235,.154,.109),vec3(.434,.310,.220),plate);
+        float fiberContrast=(fine-.5)*(1.-smoothstep(.08,.29,fwidth(fine)));
+        bark+=fiberContrast*vec3(.142,.104,.073);
+        bark*=1.-crease*resolved*(surfaceQuality>=2?.27:.18);
+        bark+=edge*resolved*vec3(.029,.019,.013);
+        relief=.64*plate+.23*fiberContrast+.13*edge*resolved;
+        // No low-frequency green paste on the root flare. Moss, where wanted,
+        // belongs to discrete growth/ground-cover art, not a slope color mask.
+        return bark*(1.+bend*.07);
     }
-    else if(layer==9){
+    float drift=texture(geology,p*(1.8/64.0)).r;
+    if(layer==9){
         // Deep forest greens, fresh tips, small clusters and fine veins.
         float mass=texture(geology,p*vec3(.76,1.1,.76)/64.0).r;
         float sprays=texture(geology,p*vec3(4.8,6.5,4.8)/64.0+vec3(.1,.48,.23)).r;
@@ -438,6 +461,9 @@ vec3 microstructure(vec3 pigment,out float microHeight,out float microInfluence)
     microInfluence=detailAmount*distanceFade;
     float contrast=layer==1 || layer==9?.72:layer==8?.87:1.0;
     float amount=detailAmount*distanceFade*contrast;
+    // At human size the shaped cracks own bark color. Preserve finer
+    // world-phase detail on scaled-down inspection, not macro stipple.
+    if(layer==8)amount*=mix(.28,1.,smoothstep(5.,24.,detailInvBody));
     float relief=(grain-.5)*1.10;
     vec3 shade=vec3(relief*.95,relief,relief*1.05);
     if(layer==1 || layer==9)shade+=vec3(.06,.12,-.035)*(grain-.5);
@@ -674,6 +700,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         pixel=vec4(mix(rgb,sky,smoothstep(fog*.46,fog,distanceToEye)),1.);return;
     }
     vec3 albedo;
+    float materialMicro=.5;
     if(terrainSurface && ((layer>=1 && layer<=13 && layer!=11) || layer==15 || layer==42)){
         float relief,microHeight,microInfluence;
         albedo=microstructure(groundColor(terrainPosition,normalize(faceNormal),relief),
@@ -686,13 +713,13 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             relief=mix(relief,microHeight,microBlend);
         }
         // Reuse pigment samples for normal relief rather than duplicate bark fetches.
-        if(surfaceQuality==3){
+        if(surfaceQuality==3 && layer!=8){
             // At full size, preserve the existing geological fine texture.
             // At very small sizes, reuse camera-relative microHeight rather
             // than sampling a nearly constant metre-scale geology volume.
             float grit=microHeight;
             if(detailInvBody<64.){
-                vec3 axis=layer==8?vec3(3.8,.16,3.8):vec3(2.5);
+                vec3 axis=vec3(2.5);
                 vec3 q=terrainPosition*axis;
                 vec3 qx=dFdx(surface)*axis,qy=dFdy(surface)*axis;
                 float macroGrain=textureGrad(geology,q+vec3(.19,.37,.67),qx,qy).r;
@@ -727,9 +754,10 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             }
         }
         if(surfaceQuality>0){
-            float strength=layer==8?(surfaceQuality==3?.052:.040):layer==9?.018:layer==1?.016:.025;
+            float strength=layer==8?.028:layer==9?.018:layer==1?.016:.025;
             faceNormal=materialNormal(surface,normalize(faceNormal),relief,strength*(surfaceQuality==3?1.45:1.));
         }
+        materialMicro=relief;
     }
     else if(layer==38 || layer==39){
         float patina=texture(northSkin,tex*0.38,lodBias).r;
@@ -924,18 +952,48 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         gain*=max(0.,dot(geometricNormal,fieldSun))*ambient*directLight;
         light+=vec3(.49,.72,.64)*focus*gain*.82;
     }
+    bool footMaterial=layer==1 || layer==2 || layer==3 || layer==42 || layer==12;
+    // Local geometric contact, not screen AO. Two small world-space bounds
+    // restrict it to ground next to a supported stem or post. Max, not sum,
+    // avoids over-darkening where multiple exposed root samples overlap.
+    if(groundContactCount>0 && terrainSurface && footMaterial &&
+       geometricNormal.y>.22 && distanceToEye<14.){
+        float contact=0.;
+        for(int i=0;i<groundContactCount;++i){
+            vec3 d=surface-groundContacts[i].xyz;
+            float radius=groundContacts[i].w;
+            float radial=dot(d.xz,d.xz)/(radius*radius);
+            if(radial>=1. || abs(d.y)>.45)continue;
+            float shape=(1.-smoothstep(.16,1.,radial))*(1.-smoothstep(.10,.45,abs(d.y)));
+            contact=max(contact,shape);
+        }
+        albedo*=1.-.22*contact*smoothstep(.22,.62,geometricNormal.y);
+    }
+    bool castMetal=layer==19 || layer==29 || layer==35; // Iron, Steel, BrassTexture
+    bool vegetation=layer==1 || layer==9;
+    bool groundGloss=terrainSurface&&(vegetation || layer==2 || layer==42);
+    bool materialGloss=surfaceQuality==3&&!submerged&&distanceToEye<26.&&(castMetal||groundGloss);
+    vec3 glossNormal=materialGloss?normalize(faceNormal):vec3(0.);
+    vec3 glossLampRay=vec3(0.),glossLampColor=vec3(0.);
+    float glossLampPower=0.;
     for(int i=0;i<lightCount;i++) {
         vec3 delta=lamps[i].xyz-surface;
-        float d2=dot(delta,delta);
-        // Trail lanterns are encoded as negative strength and use a shared
-        // 6.4m radius. Their overlap remains visibly lit at a 9m interval.
+        float d2=dot(delta,delta),power=0.;
+        // Use identical diffuse and sheen falloff on the actual light slots.
         if(lamps[i].w<0.0){
             if(d2>=trailRadius*trailRadius)continue;
             float fall=1.0-d2/(trailRadius*trailRadius);
             float facing=.48+.52*max(0.0,dot(normalize(faceNormal),delta/max(sqrt(d2),.001)));
+            power=(-lamps[i].w)*fall*fall;
             light+=lampTint[i]*(-lamps[i].w)*fall*fall*facing;
-        }else if(d2<30.303)
+        }else if(d2<30.303){
+            power=lamps[i].w*(1.0-d2*0.033)/(1.0+d2*0.4);
             light+=lampTint[i]*lamps[i].w*(1.0-d2*0.033)/(1.0+d2*0.4);
+        }
+        // Only the strongest front-side lamp gets a sheen evaluation.
+        if(materialGloss && power>glossLampPower && d2>.0001 && dot(glossNormal,delta)>0.){
+            glossLampPower=power;glossLampRay=delta*inversesqrt(d2);glossLampColor=lampTint[i];
+        }
     }
     for(int i=0;i<gateLightCount;i++){
         vec3 delta=gateLights[i]-surface;float d2=dot(delta,delta);
@@ -1000,8 +1058,35 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         vec3 N=normalize(faceNormal),V=normalize(-surface),H=normalize(V+fieldSun);
         lit+=vec3(.55,.42,.28)*pow(max(dot(N,H),0.),28.)*ambient*.15;
     }
-    // Bounded rough-surface specular response at high material quality.
-    if(surfaceQuality==3 && (terrainSurface || layer==40 || layer==62 || layer==66)){
+    if(materialGloss){
+        vec3 V=-surface*inversesqrt(max(dot(surface,surface),1e-8));
+        // Dampness comes only from the admitted coastal receiver mask.
+        float damp=coast?smoothstep(-.35,-.06,depth)*(1.-smoothstep(.0,.07,depth)):0.;
+        float micro=castMetal?clamp(dot(albedo,vec3(.30,.59,.11)),0.,1.):clamp(materialMicro,0.,1.);
+        float rough=castMetal?mix(.69,.46,micro):
+            vegetation?mix(.73,.55,micro):mix(.87,.68,micro);
+        rough*=1.-.23*damp;
+        float p=clamp(2./(rough*rough)-2.,2.5,36.);
+        float grazing=1.-max(0.,dot(glossNormal,V));
+        float g2=grazing*grazing;
+        float f0=castMetal?.23:vegetation?.034:.045;
+        float fresnel=f0+(1.-f0)*g2*g2*grazing;
+        vec3 halfSun=V+fieldSun;
+        halfSun*=inversesqrt(max(dot(halfSun,halfSun),1e-8));
+        float ndl=max(0.,dot(glossNormal,fieldSun));
+        float sun=pow(max(dot(glossNormal,halfSun),0.),p)*ndl*directLight*materialDaylight;
+        vec3 reflectTint=castMetal?mix(vec3(.83,.88,.95),albedo,.35):vec3(.88,.95,.87);
+        vec3 sheen=sunTint*sun;
+        if(glossLampPower>0.){
+            vec3 halfLamp=V+glossLampRay;
+            halfLamp*=inversesqrt(max(dot(halfLamp,halfLamp),1e-8));
+            float lamp=pow(max(dot(glossNormal,halfLamp),0.),p)*max(0.,dot(glossNormal,glossLampRay));
+            sheen+=glossLampColor*(lamp*min(glossLampPower,2.5));
+        }
+        lit+=reflectTint*min(vec3(.19),sheen*fresnel*(castMetal?.76:.57));
+    }
+    // Existing rough response for the remaining materials.
+    if(surfaceQuality==3 && !materialGloss && (terrainSurface || layer==40 || layer==62 || layer==66)){
         vec3 N=normalize(faceNormal),V=normalize(-surface),L=normalize(fieldSun);
         vec3 H=normalize(V+L+vec3(1e-6));
         float rough=layer==40?.64:layer==8?.82:layer==9?.76:layer==66?.83:.91;
@@ -1012,7 +1097,12 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         float fresnel=.035+.965*pow(1.-clamp(dot(V,H),0.,1.),5.);
         float spec=min(.16,distribution*visibility*fresnel/max(4.*nv*nl,.04));
         lit+=vec3(1.,.88,.70)*spec*nl*ambient*directLight*.72;
-        if(layer==9)lit+=albedo*vec3(.58,.78,.19)*pow(max(0.,dot(-V,L)),3.)*ambient*directLight*.28;
+    }
+    if(surfaceQuality==3 && terrainSurface && layer==9){
+        // Grass blades and canopy leaves keep their existing thin-surface
+        // transmission in addition to the bounded cuticle sheen.
+        vec3 V=-surface*inversesqrt(max(dot(surface,surface),1e-8));
+        lit+=albedo*vec3(.58,.78,.19)*pow(max(0.,dot(-V,normalize(fieldSun))),3.)*ambient*directLight*.28;
     }
     if(layer==65)lit=max(lit,tint*(.70+.20*sin(effectTime*2.3+tex.y*4.)));
     if(layer==68)lit=max(lit,tint*(1.05+.30*sin(effectTime*1.8+tex.x*3.)));
@@ -1450,7 +1540,16 @@ void main(){
                 closest=z;
             }
         }
-        if(closest>-9.)outputColor=mix(outputColor,rockColor,mix(.99,.76,day));
+        if(closest>-9.){
+            // Twilight removes the full daylight key from the visible crust.
+            // Leave cool reflected light and a restrained warm core signal;
+            // keep the actual fault/debris silhouettes and daylight untouched.
+            float nightSurface=1.-smoothstep(.09,.58,day);
+            float reflected=dot(rockColor,vec3(.2126,.7152,.0722));
+            float heat=clamp(rockColor.r-rockColor.g*1.45,0.,.8);
+            vec3 nightRock=vec3(.022,.032,.053)+reflected*vec3(.17,.225,.31)+heat*vec3(.16,.033,.005);
+            outputColor=mix(outputColor,mix(rockColor,nightRock,nightSurface),mix(.99,.76,day));
+        }
     }
     outputColor=weatherSky(outputColor,ray,solar,day,sun);
     if(canopyActive)outputColor+=canopyAir(ray,45.0);
@@ -2453,6 +2552,19 @@ void Renderer::configureField(unsigned shader){
     }
     glUniform1f(uni(shader,"trailRadius"),float(natural::TrailLightRadius));
     glUniform1i(uni(shader,"lightCount"),count);
+    glUniform1f(uni(shader,"materialDaylight"),view.dayCycle?view.daylight:1.f);
+    const int contacts=graphics_.detail==3?std::clamp(view.groundContactCount,0,MaxGroundContacts):0;
+    glUniform1i(uni(shader,"groundContactCount"),contacts);
+    if(contacts){
+        F positions[MaxGroundContacts*4]{};
+        for(int i=0;i<contacts;++i){
+            const auto& contact=view.groundContacts[i];
+            const Vec rel=contact.center-view.camera;
+            positions[4*i]=rel.x;positions[4*i+1]=rel.y;positions[4*i+2]=rel.z;
+            positions[4*i+3]=std::clamp(contact.radius,.05f,1.f);
+        }
+        glUniform4fv(uni(shader,"groundContacts"),contacts,positions);
+    }
     glUniform1f(uni(shader,"effectTime"),float(std::fmod(view.effectTime,1200.)));
     glUniform1i(uni(shader,"submerged"),view.submerged?1:0);
     if(view.submerged)uvec(shader,"waterExtinction",view.waterExtinction);

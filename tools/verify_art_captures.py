@@ -32,10 +32,38 @@ def mean_abs_delta(a, b):
     return sum(abs(u-v) for u, v in zip(x, y))/len(x)
 
 
+def night_crust_p90(path):
+    # The exact seeded N3 lantern camera intersects the right split-world
+    # crust above the foreground trees. Check its broad patch luminance,
+    # not a global white-pixel ban (stars and lanterns should be bright).
+    ppm(path, SIZE)
+    with path.open("rb") as f:
+        for _ in range(3):
+            f.readline()
+        data=f.read()
+    w=SIZE[0]
+    values=sorted(.2126*data[i]+.7152*data[i+1]+.0722*data[i+2]
+                  for y in range(47,122) for x in range(625,662)
+                  for i in [(y*w+x)*3])
+    return values[int(.90*len(values))]
+
+
+def verify_night_crust(prefix, before=None):
+    for preset in PRESETS:
+        path=Path(f"{prefix}-lantern-{preset}.ppm")
+        value=night_crust_p90(path)
+        previous=(f" (before {night_crust_p90(Path(f'{before}-lantern-{preset}.ppm')):.1f})"
+                  if before else "")
+        print(f"Night split-world crust {preset} p90 luma: {value:.1f}{previous}")
+        if value>85:
+            raise ValueError(f"night crust patch is overbright: {preset}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prefix", type=Path)
     parser.add_argument("--before", type=Path)
+    parser.add_argument("--night-crust", action="store_true", help="check lighting in the known seeded night crust region")
     args = parser.parse_args()
     try:
         result = verify(args.prefix)
@@ -45,6 +73,8 @@ def main():
                 a = Path(f"{args.before}-{scene}-{preset}.ppm")
                 b = Path(f"{args.prefix}-{scene}-{preset}.ppm")
                 print(f"{scene}/{preset}: {'changed' if digest != baseline[(scene, preset)] else 'unchanged'}, mean RGB delta {mean_abs_delta(a,b):.3f}")
+        if args.night_crust:
+            verify_night_crust(args.prefix,args.before)
         print(f"PASS {len(result)} genuine art proof captures, distinct presets and no fixture-only HUD sentinel")
     except (OSError, ValueError) as exc:
         parser.exit(1, f"FAIL: {exc}\n")

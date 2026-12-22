@@ -39,6 +39,9 @@ struct Mesh {
     void clear();
 };
 struct Cut { Vec lo,hi; double ownerInset{}; };
+// Camera-owned shading anchors copied from visible immutable chunk geometry.
+struct GroundContact {Vec center{};float radius{};};
+inline constexpr int MaxGroundContacts=8;
 struct View {
     Vec camera{},forward{0,0,1},right{1,0,0},up{0,1,0};
     double near=0.025,far=160,fog=75;
@@ -60,6 +63,8 @@ struct View {
     bool coastalOptics=false; // seeded campaign sea plane, not lab/legacy maps
     Vec waterExtinction{.185,.085,.052}; // Beer-Lambert exponent base 2 per metre
 
+    std::array<GroundContact,MaxGroundContacts> groundContacts{};
+    int groundContactCount{};
     bool sees(Box bounds,double aspect,double distance) const;
 };
 // User-selectable graphics settings, independent of saves and simulation.

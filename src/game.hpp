@@ -62,13 +62,14 @@ struct GeneratorState {
 };
 struct Chunks {
     bool proxyOnly=false;
-    Mesh terrain,proxy,exact,contours,trees,leafSprigs,crownFlourishes,groundCover,trailPosts,trailFlames,trailGlass;
+    Mesh terrain,proxy,exact,contours,trees,leafSprigs,openCrown,openSprigs,crownFlourishes,groundCover,trailPosts,trailFlames,trailGlass;
     std::uint64_t version=0,treeVersion=0,exactVersion=0;
     std::chrono::steady_clock::time_point lastTerrainUpload{};
     bool treeReady=false,treeDetail=false,richTreeDetail=false;
     int depth=-1;
     int groundCoverTier=-1;
     unsigned shoreWaterFaces{},coastalOpticsVertices{};
+    std::vector<GroundContact> rootContacts,postContacts;
 };
 struct DetailMesh {
     Bounds area;

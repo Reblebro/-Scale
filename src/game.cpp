@@ -1889,7 +1889,8 @@ const std::vector<Vec>& Game::cachedTrail(Cell tile){
 
 void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     horizon::Scope timing(horizon::TerrainMesh);
-    Geometry near,far,exact,contours,trees,leafSprigs,crownFlourishes,trailPosts,trailFlames,trailGlass;
+    Geometry near,far,exact,contours,trees,leafSprigs,openCrown,openSprigs,crownFlourishes,trailPosts,trailFlames,trailGlass;
+    mesh.rootContacts.clear();mesh.postContacts.clear();
     const Cell origin{chunk.x*32,0,chunk.z*32};
     const bool forestMesh=modernWorld && world.seed && world.sculptedTerrain;
     // Dual cells at the tile border need one sample from the adjacent tile.
@@ -1904,18 +1905,12 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     const bool richTrees=!proxyOnly&&arbor::richFoliage(renderer.graphics().foliage);
     const bool rebuildTrees=forestMesh && (!mesh.treeReady || mesh.treeVersion!=treeRevision ||
                                           (!proxyOnly && !mesh.treeDetail) ||
-                                          (richTrees && (!mesh.richTreeDetail || mesh.version!=world.meshVersion(chunk))));
-    const auto rootGround=[&](Vec p)->std::optional<double>{
-        const auto c=floorCell(p);
-        const auto* roof=world.roof(c);
-        if(!roof)return {};
-        const double y=roof->height(p.x-c.x,p.z-c.z);
-        const Cell top=floorCell({p.x,y-.035,p.z});
-        if(world.altered(top)||world.altered(top+Cell{0,1,0}))return {};
-        return y;
-    };
-    if(rebuildTrees)arbor::mesh(trees,leafSprigs,{origin,origin+Cell{32,world.heightLimit(),32}},
-        treeSample,!proxyOnly,richTrees?&crownFlourishes:nullptr,rootGround);
+                                          (richTrees && !mesh.richTreeDetail));
+    if(rebuildTrees){
+        const Bounds area{origin,origin+Cell{32,world.heightLimit(),32}};
+        arbor::mesh(trees,leafSprigs,area,treeSample,!proxyOnly);
+        if(richTrees)arbor::mesh(openCrown,openSprigs,area,treeSample,true,&crownFlourishes);
+    }
     // Repeated height, face and proxy queries share the same root-cell
     // samples. This cache is local to one rebuild, never stale after editing.
     constexpr int width=34;
@@ -2053,6 +2048,11 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
                 const int roofMaterial=living?(profile->high()<24.5?Sand:
                     natural::trailSurface(root.x+.5,root.z+.5,*world.seed)?Dirt:Grass):block.id;
                 const auto roofStart=contours.points.size();
+                if(forestMesh && living && block.id==Timber){
+                    const double rootY=profile->height(.5,.5);
+                    if(rootY>=y&&rootY<y+1.)
+                        mesh.rootContacts.push_back({{root.x+.5,rootY,root.z+.5},.82f});
+                }
                 if(profile->low()>=y && profile->high()<=y+1)
                     terrain::roofTop(contours,*profile,{double(x),0,double(z)},roofMaterial,tint);
                 else terrain::roofFragment(contours,*profile,{root,0,roofMaterial},origin.v(),tint);
@@ -2243,14 +2243,20 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     if(rebuildTrees){
         mesh.trees.upload(trees);mesh.trees.terrainSurface=true;
         mesh.leafSprigs.upload(leafSprigs);mesh.leafSprigs.terrainSurface=true;mesh.leafSprigs.twoSidedLeaf=true;
-        if(richTrees||mesh.richTreeDetail)mesh.crownFlourishes.upload(crownFlourishes);
+        if(richTrees||mesh.richTreeDetail){
+            mesh.openCrown.upload(openCrown);mesh.openCrown.terrainSurface=true;
+            mesh.openSprigs.upload(openSprigs);mesh.openSprigs.terrainSurface=true;mesh.openSprigs.twoSidedLeaf=true;
+            mesh.crownFlourishes.upload(crownFlourishes);
+        }
         mesh.crownFlourishes.terrainSurface=true;mesh.crownFlourishes.twoSidedLeaf=true;
         mesh.treeVersion=treeRevision;mesh.treeReady=true;mesh.treeDetail=!proxyOnly;mesh.richTreeDetail=richTrees;
     }
     groundCoverMesh(mesh,chunk,proxyOnly);
-    if(forestMesh)for(Vec p:cachedTrail(chunk))
-        trailFixture(trailPosts,trailFlames,trailGlass,p-origin.v(),
-                     natural::trailFoundationBottom(world,p)-origin.y);
+    if(forestMesh)for(Vec p:cachedTrail(chunk)){
+        const double footing=natural::trailFoundationBottom(world,p);
+        trailFixture(trailPosts,trailFlames,trailGlass,p-origin.v(),footing-origin.y);
+        mesh.postContacts.push_back({{p.x,footing<p.y-.075?footing:p.y,p.z},.53f});
+    }
     mesh.trailPosts.upload(trailPosts);mesh.trailFlames.upload(trailFlames);mesh.trailGlass.upload(trailGlass);
     mesh.version=world.meshVersion(chunk);mesh.exactVersion=world.exactMeshVersion(chunk);
     mesh.lastTerrainUpload=std::chrono::steady_clock::now();mesh.depth=depth;mesh.proxyOnly=proxyOnly;
@@ -2907,6 +2913,31 @@ void Game::drawField(){
         }
     }
     for(const auto& gate:gates)if(gate && length(*gate-eye)<45)view.gateLights[view.gateLightCount++]=*gate+Vec{0,1,0};
+    if(view.coastalOptics && precision<=1 && !view.submerged && renderer.graphics().detail==3){
+        // Pick four roots and four posts from only adjacent resident chunks.
+        // Ignore stale shading anchors while an edit waits for a mesh rebuild.
+        using Ranked=std::pair<double,GroundContact>;
+        std::array<Ranked,4> roots{},posts{};
+        for(auto* ranked:{&roots,&posts})for(auto& item:*ranked)item.first=13.*13.;
+        const auto offer=[&](auto& slots,GroundContact contact){
+            const Vec towards=contact.center-eye;
+            const double d2=dot(towards,towards);
+            if(d2>=slots.back().first || dot(towards,dir)<-1.)return;
+            auto it=std::find_if(slots.begin(),slots.end(),[&](const auto& old){return d2<old.first;});
+            for(auto at=slots.end()-1;at!=it;--at)*at=*(at-1);
+            *it={d2,contact};
+        };
+        const Cell tile=parent(floorCell(eye),32);
+        for(int dz=-1;dz<=1;++dz)for(int dx=-1;dx<=1;++dx){
+            const Cell key{tile.x+dx,0,tile.z+dz};
+            const auto it=chunks.find(key);
+            if(it==chunks.end()||it->second.version!=world.meshVersion(key)||it->second.proxyOnly)continue;
+            for(const auto& root:it->second.rootContacts)offer(roots,root);
+            for(const auto& post:it->second.postContacts)offer(posts,post);
+        }
+        for(const auto* ranked:{&roots,&posts})for(const auto& [d2,contact]:*ranked)
+            if(contact.radius>0.f)view.groundContacts[view.groundContactCount++]=contact;
+    }
     renderer.start(view,fieldWidth,fieldHeight,lamps);
     endPhase(FramePhase::Setup);
     std::array<Cut,FineDepth> cuts{};
@@ -2996,17 +3027,26 @@ void Game::drawField(){
         // Stable, order-independent revision: any changed or newly streamed
         // caster invalidates the cached map. Camera rotation alone does not.
         std::uint64_t revision=*world.seed;
+        // Use exactly the visible crown variant for sunlight occlusion.
+        // A quality switch or a newly admitted open crown invalidates the
+        // cached shadow atlas, even if the editable world did not change.
+        const bool openQuality=precision==0&&arbor::richFoliage(renderer.graphics().foliage);
+        const auto caster=[&](const Chunks& mesh)->const Mesh&{
+            return openQuality&&mesh.richTreeDetail?mesh.openCrown:mesh.trees;
+        };
         for(const auto& [tile,mesh]:chunks){
-            if(mesh.depth<0 || !mesh.trees.vertices)continue;
+            const auto& tree=caster(mesh);
+            if(mesh.depth<0 || !tree.vertices)continue;
             const std::uint64_t key=CellHash{}(tile);
-            revision+=((key<<32)|mix(std::uint32_t(mesh.treeVersion)^std::uint32_t(mesh.trees.vertices))) * 0x9e3779b97f4a7c15ull;
+            const unsigned variant=openQuality&&mesh.richTreeDetail?0x57107u:0u;
+            revision+=((key<<32)|mix(std::uint32_t(mesh.treeVersion)^std::uint32_t(tree.vertices)^variant)) * 0x9e3779b97f4a7c15ull;
         }
         if(renderer.beginCanopy(revision)){
             for(const auto& [tile,mesh]:chunks){
                 if(mesh.depth<0)continue;
                 const Vec origin{double(tile.x*32),0,double(tile.z*32)};
                 if(renderer.canopyIntersects({origin-Vec{1,1,1},origin+Vec{33,double(world.heightLimit()+1),33}}))
-                    renderer.shadowTree(mesh.trees,origin);
+                    renderer.shadowTree(caster(mesh),origin);
             }
             renderer.endCanopy();
         }
@@ -3059,14 +3099,16 @@ void Game::drawField(){
         renderer.draw(distant?mesh.proxy:mesh.terrain,location,
             1,0,visibleDepth?&cuts[0]:nullptr,0,0,distant?1.5f:visibleDepth?0.65f:0);
         if(!distant)renderer.draw(mesh.contours,location);
-        renderer.draw(mesh.trees,location,1,0,visibleDepth?&cuts[0]:nullptr);
         const auto foliage=renderer.graphics().foliage;
-        const bool richCrown=arbor::richFoliage(foliage)&&mesh.richTreeDetail&&mesh.crownFlourishes.vertices&&
-            distanceSquared<=60.*60.;
-        if((!distant || foliage==3) && (mesh.leafSprigs.vertices||richCrown) && foliage>0 &&
+        const bool useOpen=precision==0&&arbor::richFoliage(foliage)&&mesh.richTreeDetail;
+        const Mesh& treeShell=useOpen?mesh.openCrown:mesh.trees;
+        const Mesh& sprigs=useOpen?mesh.openSprigs:mesh.leafSprigs;
+        renderer.draw(treeShell,location,1,0,visibleDepth?&cuts[0]:nullptr);
+        const bool richCrown=useOpen&&mesh.crownFlourishes.vertices&&distanceSquared<=60.*60.;
+        if((!distant || foliage==3) && (sprigs.vertices||richCrown) && foliage>0 &&
             (foliage>=2 || length(eye-location-Vec{16,0,16})<38)){
             renderer.faceCulling(false);
-            if(mesh.leafSprigs.vertices)renderer.draw(mesh.leafSprigs,location,1,0,visibleDepth?&cuts[0]:nullptr);
+            if(sprigs.vertices)renderer.draw(sprigs,location,1,0,visibleDepth?&cuts[0]:nullptr);
             if(richCrown)renderer.draw(mesh.crownFlourishes,location,1,0,visibleDepth?&cuts[0]:nullptr);
             renderer.faceCulling(true);
         }

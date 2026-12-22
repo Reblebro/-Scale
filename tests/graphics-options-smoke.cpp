@@ -205,6 +205,32 @@ int main(int argc,char** argv){
         r.graphics().preset(0);render("low.ppm",1,false);auto lowPixels=pixels("low.ppm",false);
         check(r.internalRenderWidth()==width*70/100&&r.internalRenderHeight()==height*70/100,"Low FBO size");
         check(highPixels!=lowPixels&&ultraPixels!=highPixels,"presets did not differ in actual rendering");
+        // Same camera, geometry and lights: one world-space foot can only
+        // darken its local patch. Low never uploads or evaluates contacts.
+        const double x=natural::trailX(lane,34,seed);
+        const Vec contact{x,natural::surfaceHeight(x,34,seed),34.};
+        v.groundContacts[0]={contact,.82f};v.groundContactCount=1;
+        render("low-contact-disabled.ppm",1,false);
+        check(pixels("low-contact-disabled.ppm",false)==lowPixels,"Low added contact shading");
+        r.graphics().preset(2);
+        // Compare without screen-space AO/bloom filters, isolating the
+        // physical footprint from postprocessing spread.
+        r.graphics().aa=r.graphics().occlusion=r.graphics().bloom=0;
+        v.groundContactCount=0;render("contact-off.ppm",1,false);
+        const auto unshaded=pixels("contact-off.ppm",false);
+        v.groundContactCount=1;render("contact-on.ppm",1,false);
+        const auto shaded=pixels("contact-on.ppm",false);
+        std::size_t changed=0;long long darkened=0;
+        for(std::size_t i=0;i<shaded.size();i+=3){
+            const int before=unshaded[i]+unshaded[i+1]+unshaded[i+2];
+            const int after=shaded[i]+shaded[i+1]+shaded[i+2];
+            if(before!=after)++changed;
+            darkened+=before-after;
+        }
+        check(changed>3&&changed<std::size_t(width)*height/24&&darkened>0,
+              "ground anchor failed to darken only the contact footprint");
+        std::cout<<"contact pixels="<<changed<<" darkened luma sum="<<darkened<<'\n';
+        v.groundContactCount=0;
         r.graphics().preset(4);render("pace120.ppm",1);pixels("pace120.ppm");
         check(r.effectiveRenderScale()==75,"PACE 120 did not apply the actual render scale");
         r.graphics().resolution=25;render("quarter.ppm",1);pixels("quarter.ppm");
