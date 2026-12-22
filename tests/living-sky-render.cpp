@@ -152,6 +152,33 @@ int main(int argc,char** argv){
         require(nightRock[0]>12. && nightRock[0]<dayRock[0]*.52 &&
                 nightRock[2]>nightRock[0]+8.,
                 "split-world crust did not become subdued blue at night");
+        // Same distant crust/fault, two real GL views of a fixed camera.
+        // Dense daylight cloud must suppress high-frequency rock edges, not
+        // stamp a geometry-free mask over the sky.
+        graphics.detail=3;
+        v.effectTime=280.;
+        const fieldweather::State thick{true,1.,.95,1.,0.,{1,0,0}};
+        solar({-.14,.94,.31},1.,0.,{.34f,.55f,.69f},.94f,{1,1,1});
+        v.weather={};
+        const auto clearCrust=frame("split-world-cloud-clear.ppm",false);
+        v.weather=thick;
+        const auto hiddenCrust=frame("split-world-cloud-thick.ppm",false);
+        const auto edgeEnergy=[](const Pixels& rgb){
+            double total=0.;
+            for(int y=h/2-24;y<h/2+24;++y)for(int x=w/2-35;x<w/2+35;++x)
+                for(int c=0;c<3;++c){
+                    const int at=(y*w+x)*3+c;
+                    total+=std::abs(int(rgb[at])-int(rgb[at+3]))+
+                           std::abs(int(rgb[at])-int(rgb[at+3*w]));
+                }
+            return total;
+        };
+        const double clearEdge=edgeEnergy(clearCrust),obscuredEdge=edgeEnergy(hiddenCrust);
+        require(clearEdge>24000.,"clear split-world crust should retain its fault and relief");
+        require(obscuredEdge<.28*clearEdge,
+                "daytime split-world edges are not obscured by the dense front");
+        std::cout<<"PASS split-world contrast: clear "<<clearEdge
+                 <<", cloud "<<obscuredEdge<<'\n';
         std::cout<<"PASS split-world right crust day/night: red "<<dayRock[0]<<" -> "
                  <<nightRock[0]<<", blue "<<nightRock[2]<<" at night\n";
         std::cout<<"PASS deterministic day/night, animated layered cloud quality and continuous wind loop at 960x540\n";

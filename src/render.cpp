@@ -1546,7 +1546,8 @@ float stars(vec2 coordinate,float frequency,float rarity){
 float skyCloudNoise(vec2 uv,float layer){
     return texture(geology,vec3(uv,layer)).r;
 }
-vec3 weatherSky(vec3 color,vec3 ray,vec3 sun,float day,float facing){
+vec3 weatherSky(vec3 color,vec3 ray,vec3 sun,float day,float facing,out float transmittance){
+    transmittance=1.;
     if(skyWeatherDetail==0 || ray.y<=.006)return color;
     const vec3 moonFallback=vec3(-.474,.449,-.757);
     vec3 moon=dayCycle?-sun:moonFallback;
@@ -1559,7 +1560,9 @@ vec3 weatherSky(vec3 color,vec3 ray,vec3 sun,float day,float facing){
     float cirrus=smoothstep(.45,.79,highNoise)*horizonFade*.38;
     vec3 nightInk=vec3(.038,.055,.090)+vec3(.11,.14,.22)*pow(max(0.,dot(ray,moon)),12.);
     vec3 highInk=mix(vec3(.73,.81,.90),vec3(.95,.52,.30),haze*(.45+.55*facing));
-    color=mix(color,mix(nightInk,highInk,day),cirrus*(.6+.4*day));
+    float cirrusAlpha=cirrus*(.6+.4*day);
+    transmittance=1.-cirrusAlpha;
+    color=mix(color,mix(nightInk,highInk,day),cirrusAlpha);
     if(skyWeatherDetail==1)return color;
     vec2 p=ray.xz*(.044/max(ray.y,.065))+skyWeatherPhase.xy;
     float broad=skyCloudNoise(p,.20);
@@ -1579,7 +1582,9 @@ vec3 weatherSky(vec3 color,vec3 ray,vec3 sun,float day,float facing){
     lowInk=mix(lowInk,vec3(.62,.73,.79),air*.20*(1.-haze));
     lowInk=mix(lowInk,vec3(.42,.48,.56)*(.77+.24*rim),fieldWeather.w*.47);
     vec3 cloudNight=nightInk*(.55+.45*rim);
-    return mix(color,mix(cloudNight,lowInk,day),cover*.89);
+    float cumulusAlpha=cover*.89;
+    transmittance*=1.-cumulusAlpha;
+    return mix(color,mix(cloudNight,lowInk,day),cumulusAlpha);
 }
 // Seeded piecewise-linear fault instead of the smooth wavy ribbon.
 float riftNoise(float y){
@@ -1657,6 +1662,8 @@ void main(){
     // Independent intersections with two displaced pieces of a sphere.
     // The missing wedge reveals sky and the inclined fault has real depth.
     const vec3 planet=vec3(0.4833,0.4214,-0.7674);
+    vec3 celestialDelta=vec3(0.);
+    bool celestialHit=false;
     float front=dot(ray,planet);
     if(front>.70 && ray.y>0.){
         vec3 side=normalize(cross(vec3(0,1,0),planet));
@@ -1747,10 +1754,23 @@ void main(){
             float reflected=dot(rockColor,vec3(.2126,.7152,.0722));
             float heat=clamp(rockColor.r-rockColor.g*1.45,0.,.8);
             vec3 nightRock=vec3(.022,.032,.053)+reflected*vec3(.17,.225,.31)+heat*vec3(.16,.033,.005);
+            vec3 backdrop=outputColor;
             outputColor=mix(outputColor,mix(rockColor,nightRock,nightSurface),mix(.99,.76,day));
+            celestialDelta=outputColor-backdrop;
+            celestialHit=true;
         }
     }
-    outputColor=weatherSky(outputColor,ray,solar,day,sun);
+    float skyTransmission;
+    outputColor=weatherSky(outputColor,ray,solar,day,sun,skyTransmission);
+    if(celestialHit && skyWeatherDetail>0 && day>.50){
+        // Clouds and the illuminated overcast layer sit in front of the
+        // split world. Extinguish the distant contrast, not the cloud ink:
+        // this preserves the base sky, the clear-view geometry and night.
+        float daylightScatter=smoothstep(.50,.86,day);
+        float opticalDepth=daylightScatter*((1.-skyTransmission)*2.6+
+            fieldWeather.w*2.4*smoothstep(.02,.24,h));
+        outputColor-=celestialDelta*(skyTransmission*(1.-exp(-opticalDepth)));
+    }
     if(canopyActive)outputColor+=canopyAir(ray,45.0);
     pixel=vec4(weatherAir(outputColor,ray,fieldWeather.z),1.0);
 }
