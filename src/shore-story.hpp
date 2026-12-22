@@ -2,6 +2,7 @@
 
 #include "ground-detail.hpp"
 #include "shore-waterline.hpp"
+#include "fractal-dimensions.hpp"
 
 namespace shorestory {
 // Render-only, streamed with groundcover. These positions are never written
@@ -278,6 +279,9 @@ inline void emit(Geometry& buffer,const World& world,int tx,int tz,std::uint64_t
         emitOne(buffer,world,p);
         for(std::size_t i=before;i<buffer.points.size();++i){
             buffer.points[i].x-=float(origin.x);buffer.points[i].z-=float(origin.z);
+            // Fractional draw-only metadata: never a new Material ID.
+            buffer.points[i].id+=p.kind==Kind::Boulder||p.kind==Kind::Waystone?
+                fractal::StoryHostTag:fractal::StorySurfaceTag;
         }
     }
 }

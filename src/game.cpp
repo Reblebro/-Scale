@@ -18,6 +18,7 @@
 #include "trail-world.hpp"
 #include "ground-detail.hpp"
 #include "shore-story.hpp"
+#include "fractal-macro-clues.hpp"
 #include "scenic-lighting.hpp"
 #include "lantern-art.hpp"
 #include <charconv>
@@ -534,10 +535,15 @@ void Game::movement(double dt,const Motion& controls) {
     if(nextZoom<zoom-1e-5 && statusTime<=0)message("Move clear of the material to grow");
     precision=surfaceTier();
     refreshFractal();
+    fractalHostFade.advance(fractalActive&&fractalSite?std::optional{fractalSite->anchor}:std::nullopt,feet,dt);
     const double scale=body();
     const Vec beforeStep=feet;
     Vec wish=planar*controls.ahead+right*controls.across;
-    const double stepHeight=std::clamp(1.0001/subdivisions(precision),scale*0.32,scale*1.35);
+    // Local physical courts use 45mm terraces. The existing maximum
+    // step envelope is needed on steep admitted coast sites, without any
+    // changes to macro movement or the nested tier's tiny step.
+    const double stepHeight=fractalActive&&precision==fractal::RevealTier?
+        scale*1.35:std::clamp(1.0001/subdivisions(precision),scale*0.32,scale*1.35);
     const auto sweep=[&](Vec p,double hull,int axis,double distance){
         return sweepField(p,hull,axis,distance);
     };
@@ -603,7 +609,7 @@ void Game::recoverPosition(){
 
 void Game::focus() {
     gateTarget.reset();
-    fractalRelicTarget=false;
+    fractalRelicTarget=fractalNestedRelicTarget=false;
     if(level>=0){
         deviceTarget.reset();
         const int detailLevel=realmTier();
@@ -618,8 +624,17 @@ void Game::focus() {
     target=world.ray(eye,dir,precision,reach);
     if(fractalActive && fractalSite){
         const bool found=fractalJournal.contains(fractalSite->anchor);
-        if(const auto hit=fractal::ray(*fractalSite,eye,dir,reach,found,&fractalDeferred);hit&&(!target||hit->first<target->distance)){
-            target.reset();fractalRelicTarget=hit->second;
+        const auto parentMask=fractal::parentMask(fractalDeferred,fractalNested,fractalNestedActive,body());
+        double nearest=target?target->distance:reach;
+        if(const auto hit=fractal::ray(*fractalSite,eye,dir,nearest,found,&parentMask);hit&&hit->first<nearest){
+            nearest=hit->first;target.reset();fractalRelicTarget=hit->second;
+        }
+        if(fractalNestedActive&&fractalNested){
+            const auto& child=fractalNested->chamber;
+            if(const auto hit=fractal::ray(child,eye,dir,nearest,fractalNestedJournal.contains(child.anchor),&fractalNestedDeferred);
+                hit&&hit->first<nearest){
+                target.reset();fractalRelicTarget=false;fractalNestedRelicTarget=hit->second;
+            }
         }
     }
     deviceTarget.reset();
@@ -1775,6 +1790,7 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
            fireCooldown<=0 && rifleLoaded>0 && rifleReloadRemaining<=0 &&
            bag[PulseRounds]>=FullBlock)fire();
         updateExpedition(dt);
+        updateFractalFauna(dt);
         if(wantsCapture()){updateWorldThreads(dt);advanceCoastalFish(dt);}
         updateMicroDistrict();
         updateGoblin(dt);
@@ -3046,10 +3062,23 @@ void Game::drawField(){
         for(const auto* ranked:{&roots,&posts})for(const auto& [d2,contact]:*ranked)
             if(contact.radius>0.f)view.groundContacts[view.groundContactCount++]=contact;
     }
-    if(fractalActive&&zoom>=fractal::RevealTier&&fractalSite&&
+    if(fractalNestedActive&&fractalNested&&!fractalNestedJournal.contains(fractalNested->chamber.anchor)&&
+       !fractalNestedDeferred.test(fractalNested->chamber.count-1)){
+        view.fractalLight=fractalNested->chamber.anchor.base+fractalNested->chamber.relic;
+        view.fractalLightRadius=.018f;
+    }else if(fractalActive&&zoom>=fractal::RevealTier&&fractalSite&&
        !fractalDeferred.test(fractalSite->count-1)&&!fractalJournal.contains(fractalSite->anchor)){
         view.fractalLight=fractalSite->anchor.base+fractalSite->relic;
         view.fractalLightRadius=.18f;
+    }
+    std::optional<Cell> dissolveTile;
+    if(renderer.graphics().detail==3&&fractalHostFade.owner&&fractalHostFade.phase>0. &&
+       (precision<=2||fractalHostFade.phase<1.)){
+        const auto owner=fractalHostFade.owner->base;
+        dissolveTile=parent(floorCell(owner),32);dissolveTile->y=0;
+        view.fractalHostAnchor=owner;
+        view.fractalHostFade=float(fractalHostFade.coverage());
+        view.fractalHostMode=precision>2?2:1;
     }
     renderer.start(view,fieldWidth,fieldHeight,lamps);
     endPhase(FramePhase::Setup);
@@ -3255,8 +3284,8 @@ void Game::drawField(){
             renderer.draw(mesh.groundCover,location);
             renderer.faceCulling(true);
         }
-        if(!distant&&precision<=2&&floorTier!=grounddetail::Detail::Sparse&&
-           mesh.shoreStories.vertices&&distanceSquared<=43.*43.&&
+        if(!distant&&(precision<=2||(dissolveTile&&tile==*dissolveTile))&&
+           floorTier!=grounddetail::Detail::Sparse&&mesh.shoreStories.vertices&&distanceSquared<=43.*43.&&
            mesh.version==world.meshVersion(tile)&&mesh.exactVersion==world.exactMeshVersion(tile)){
             // Hide any stale owner immediately after a shovel/build edit,
             // then honor the same one-upload budget as the rest of the roof.
@@ -3281,7 +3310,9 @@ void Game::drawField(){
     }
     drawMatterDetails(detail,visibleDepth,cuts);
     renderer.faceCulling(false);
+    drawFractalClues();
     drawFractal();
+    drawFractalFauna();
     endPhase(FramePhase::Terrain);
     if(built){
         if(legacyRig && length(eye-Rig)<105){
@@ -5029,7 +5060,8 @@ void Game::drawHud(){
                 "  /  "+std::to_string(cells)+" CELLS  "+std::to_string(bearing)+" DEG";
         }else territoryLabel="MICRO SURFACE  /  EXPLORING";
     }
-    if(fractalActive&&fractalSite)territoryLabel=fractal::name(fractalSite->anchor.kind);
+    if(fractalNestedActive&&fractalNested)territoryLabel=fractal::nestedName(fractalNested->chamber.anchor.kind);
+    else if(fractalActive&&fractalSite)territoryLabel=fractal::name(fractalSite->anchor.kind);
     if(level<0 && !flying && swimming.active)
         territoryLabel=world.waterAt(camera())?"DIVING":"SWIMMING";
     if(scoutSub.piloting)territoryLabel="SCOUT SUB  /  HELM";
@@ -5147,7 +5179,8 @@ void Game::drawHud(){
             const auto interactButton=[&](){
                 return gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):keyName(platform::E);
             };
-            if(fractalRelicTarget)hit=interactButton()+"  Discover miniature relic";
+            if(fractalNestedRelicTarget)hit=interactButton()+"  Recover rare survey relic";
+            else if(fractalRelicTarget)hit=interactButton()+"  Discover miniature relic";
             else if(aimsAtSmallRoad())hit=interactButton()+"  Copy brass rubbing";
             else if(aimsAtKeelPlate())hit=interactButton()+"  Lift bronze keel plate";
             else if(aimsAtEchoRecorder())hit=interactButton()+"  Recover tide recorder";
@@ -6015,7 +6048,14 @@ bool Game::save(bool durable) try {
     out<<"rifleloaded "<<rifleLoaded<<"\n";
     wardrobe.write(out);
     progression.write(out);
-    if(modernWorld)fractalJournal.write(out);
+    if(modernWorld){
+        fractalJournal.write(out);fractalNestedJournal.write(out,"fractal2");
+        if(fractalActive&&fractalSite&&level<0&&zoom>=fractal::RevealTier){
+            const auto id=fractal::identity(fractalSite->anchor);
+            out<<"fractal_resident "<<id.kind<<" "<<id.x<<" "<<id.z<<" "<<id.key<<" "
+                <<(fractalNestedActive&&fractalNested&&zoom>=fractal::NestedRevealTier?1:0)<<"\n";
+        }
+    }
     if(modernWorld){threads::write(out,worldThreads);fieldKits.write(out);keelSurvey.write(out);personalWaypoint.write(out);gardenLog.write(out);tidePoolLog.write(out);dispatchLog.write(out);}
     out<<"goblinreputation";
     for(int trust:goblinReputation)out<<" "<<std::clamp(trust,0,100);
@@ -6088,7 +6128,7 @@ bool Game::save(bool durable) try {
 }
 void Game::load(){
     scoutSub.reset();
-    clearFractal();fractalJournal={};
+    clearFractal();fractalHostFade={};fractalJournal={};fractalNestedJournal={};
     scoutReturnTracked=false;
     swimming.reset();
     worldThreads={};
@@ -6118,7 +6158,7 @@ void Game::load(){
     }
     progression={}; // historical saves have no Lifebloom economy record
     bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false,keelSeen=false,waypointSeen=false,gardenSeen=false,tidePoolSeen=false,dispatchSeen=false;
-    bool complete=false,positionSeen=false,scoutSeen=false,seedSeen=false,fractalSeen=false;
+    bool complete=false,positionSeen=false,scoutSeen=false,seedSeen=false,fractalSeen=false,fractalNestedSeen=false,fractalResidentSeen=false;
     bool modeSeen=false,rollSeen=false,lessonSeen=false,realmSeen=false,reputationSeen=false;
     std::bitset<ItemLimit> savedStacks;
     std::bitset<micro::Count> savedRopes;
@@ -6141,6 +6181,17 @@ void Game::load(){
         }else if(key=="fractal1"){
             if(fractalSeen||!fractalJournal.read(entry))keepDamaged("Miniature discoveries are invalid. Original save kept intact.");
             fractalSeen=true;
+        }else if(key=="fractal2"){
+            if(fractalNestedSeen||!fractalNestedJournal.read(entry))keepDamaged("Nested discoveries are invalid. Original save kept intact.");
+            fractalNestedSeen=true;
+        }else if(key=="fractal_resident"){
+            fractal::Identity id;int nested;
+            if(fractalResidentSeen||!(entry>>id.kind>>id.x>>id.z>>id.key>>nested)||
+               id.kind<0||id.kind>2||std::abs(std::int64_t(id.x))>2097152||
+               std::abs(std::int64_t(id.z))>2097152||(nested!=0&&nested!=1)||!campaign_save::atEnd(entry)){
+                keepDamaged("Miniature resident identity is invalid. Original save kept intact.");
+            }else {fractalRestoreOwner=id;fractalRestoreNested=nested!=0;}
+            fractalResidentSeen=true;
         }else if(key=="world_threads"){
             if(threadsSeen || !threads::read(entry,worldThreads)){
                 keepDamaged("Quest record is invalid or newer. Original save kept intact.");
@@ -11423,18 +11474,39 @@ void Game::verifyHorror(const std::filesystem::path& path){
 // Fractal sites are spatial overlays, not realms: feet, camera, macro matter,
 // world time and the existing streaming owner never change coordinate systems.
 void Game::clearFractal(){
+    clearNestedFractal();
+    fractalColony.reset();
+    for(auto& model:fractalFaunaModels)if(model.vertices)model.clear();
     fractalActive=fractalRelicTarget=false;fractalDeferred.reset();
+    fractalRestoreOwner.reset();fractalRestoreNested=false;
     fractalSite.reset();fractalScan.reset();fractalRevision=0;
     if(fractalStone.vertices)fractalStone.clear();
     if(fractalRelic.vertices)fractalRelic.clear();
+    fractalClueScan.reset();
+    if(fractalClueMesh.vertices)fractalClueMesh.clear();
 }
 bool Game::fractalOverlaps(Box box,double size) const{
-    return fractalActive&&fractalSite&&fractal::collisionTier(size)&&
-        fractal::overlaps(*fractalSite,box,fractalJournal.contains(fractalSite->anchor),&fractalDeferred);
+    if(!fractalActive||!fractalSite||!fractal::collisionTier(size))return false;
+    const bool found=fractalJournal.contains(fractalSite->anchor);
+    if(!fractalNestedActive||!fractalNested)
+        return fractal::overlaps(*fractalSite,box,found,&fractalDeferred);
+    const auto mask=fractal::parentMask(fractalDeferred,fractalNested,true,size);
+    if(fractal::overlaps(*fractalSite,box,found,&mask))return true;
+    const auto& child=fractalNested->chamber;
+    return fractal::nestedCollisionTier(size)&&fractal::overlaps(child,box,
+        fractalNestedJournal.contains(child.anchor),&fractalNestedDeferred);
 }
 double Game::fractalSweep(Box box,double size,int axis,double distance) const{
     if(!fractalActive||!fractalSite||!fractal::collisionTier(size))return distance;
-    return fractal::sweep(*fractalSite,box,axis,distance,size,fractalJournal.contains(fractalSite->anchor),&fractalDeferred);
+    const bool found=fractalJournal.contains(fractalSite->anchor);
+    if(!fractalNestedActive||!fractalNested)
+        return fractal::sweep(*fractalSite,box,axis,distance,size,found,&fractalDeferred);
+    const auto mask=fractal::parentMask(fractalDeferred,fractalNested,true,size);
+    double allowed=fractal::sweep(*fractalSite,box,axis,distance,size,found,&mask);
+    const auto& child=fractalNested->chamber;
+    if(fractal::nestedCollisionTier(size))
+        allowed=fractal::sweep(child,box,axis,allowed,size,fractalNestedJournal.contains(child.anchor),&fractalNestedDeferred);
+    return allowed;
 }
 std::vector<fractal::Anchor> Game::nearbyFractalAnchors(Vec at) const{
     std::vector<fractal::Anchor> result;
@@ -11541,20 +11613,34 @@ void Game::refreshFractal(){
     if(fractalSite&&(!fractalSite->near(feet,fractal::LeaveRadius)||rev!=fractalRevision)){
         clearFractal();rev=stamp(parent(floorCell(feet),32));
     }
-    if(!fractalSite&&(!fractalScan||*fractalScan!=c||rev!=fractalRevision)){
+    bool restoringParent=false,restoringChild=false;
+    if(!fractalSite&&(!fractalScan||*fractalScan!=c||rev!=fractalRevision||fractalRestoreOwner)){
         fractalScan=c;fractalRevision=rev;
-        for(const auto& a:nearbyFractalAnchors(feet)){
-            if(length(a.base-feet)>fractal::LeaveRadius-.07)continue;
+        const auto candidates=nearbyFractalAnchors(feet);
+        const auto admit=[&](const fractal::Anchor& a,double range){
+            if(length(a.base-feet)>range)return false;
             if(auto site=admitFractal(a)){
                 fractalSite=std::move(site);
                 fractalRevision=stamp(parent(floorCell(fractalSite->anchor.base),32));
-                break;
+                return true;
             }
+            return false;
+        };
+        // Reconstitute the saved exact owner through ordinary admission, not
+        // a nearest-site guess. A mined/invalid host is never resurrected.
+        if(fractalRestoreOwner&&zoom>=fractal::RevealTier){
+            for(const auto& a:candidates)
+                if(fractal::identity(a)==*fractalRestoreOwner&&admit(a,fractal::LeaveRadius)){
+                    restoringParent=true;restoringChild=fractalRestoreNested;break;
+                }
         }
+        fractalRestoreOwner.reset();fractalRestoreNested=false;
+        if(!fractalSite)for(const auto& a:candidates)if(admit(a,fractal::LeaveRadius-.07))break;
     }
     if(!fractalSite)return;
     const auto rebuild=[&]{fractalStone.clear();fractalRelic.clear();};
     if(zoom<fractal::RevealTier){
+        clearNestedFractal();
         fractalActive=false;fractalRelicTarget=false;
         if(fractalDeferred.any()){fractalDeferred.reset();rebuild();}
         return;
@@ -11562,7 +11648,7 @@ void Game::refreshFractal(){
     // The world reveals even when the player is standing inside a proposed
     // slab or prop. Hold only intersecting parts out of both draw and collision;
     // admit them as soon as the player clears. Never nudge the player.
-    if(!fractalActive&&fractalSite->near(feet,fractal::EnterRadius)){
+    if(!fractalActive&&(restoringParent||fractalSite->near(feet,fractal::EnterRadius))){
         fractalActive=true;
         fractalDeferred=fractal::occupiedParts(*fractalSite,World::playerBox(feet,body(),hullHeight()),
             fractalJournal.contains(fractalSite->anchor));
@@ -11573,20 +11659,67 @@ void Game::refreshFractal(){
             fractalJournal.contains(fractalSite->anchor));
         if(keep!=fractalDeferred){fractalDeferred=keep;rebuild();}
     }
+    refreshNestedFractal(restoringChild);
+}
+void Game::drawFractalClues(){
+    if(!modernWorld||!world.seed||!world.sculptedTerrain||level>=0||
+       scoutSub.piloting||zoom>=fractal::RevealTier)return;
+    // This cache belongs to the nearby render neighborhood, never a map
+    // atlas or per-frame scan. Residency stamps include neighboring tiles
+    // and edits, so old ornaments cannot outlive their admitted host.
+    const Cell scan=floorCell(feet*2.);
+    const Cell tile=parent(floorCell(feet),32);
+    std::array<std::uint64_t,36> revisions{};
+    std::size_t slot=0;
+    for(int dz=-1;dz<=1;++dz)for(int dx=-1;dx<=1;++dx){
+        const Cell k{tile.x+dx,0,tile.z+dz};
+        revisions[slot++]=world.tileReady(k.x,k.z);
+        revisions[slot++]=world.meshVersion(k);
+        revisions[slot++]=world.exactMeshVersion(k);
+        revisions[slot++]=world.treeVersion(k);
+    }
+    if(!fractalClueScan||*fractalClueScan!=scan||fractalClueRevisions!=revisions){
+        fractalClueScan=scan;fractalClueRevisions=revisions;
+        fractalClueOrigin=scan.v()*.5;
+        const Vec center=fractalClueOrigin+Vec{.25,.25,.25};
+        Geometry marks;
+        fractal::clues::build(marks,nearbyFractalAnchors(center),
+            [&](const auto& anchor){return admitFractal(anchor);},world,fractalClueOrigin,center);
+        fractalClueMesh.upload(marks);
+    }
+    if(fractalClueMesh.vertices)renderer.draw(fractalClueMesh,fractalClueOrigin);
 }
 void Game::drawFractal(){
     if(!fractalSite||zoom<fractal::WarmTier)return;
+    const bool masonry=renderer.graphics().detail==3;
+    if(fractalFancyMesh!=masonry){
+        fractalStone.clear();fractalRelic.clear();fractalNestedStone.clear();fractalNestedRelic.clear();fractalFancyMesh=masonry;
+    }
     if(!fractalStone.vertices){
         Geometry structure,relic;
+        const auto mask=fractal::parentMask(fractalDeferred,fractalNested,fractalNestedActive,body());
         for(std::size_t i=0;i<fractalSite->count;++i){
-            if(fractalDeferred.test(i))continue;
+            if(mask.test(i))continue;
             const auto& p=fractalSite->parts[i];
             Color shade=p.material==Quartz?Color{.58f,.93f,.93f}:
                 p.material==Timber?Color{.58f,.42f,.28f}:
                 p.material==Leaves?Color{.36f,.65f,.27f}:
                 p.material==Copper?Color{.83f,.56f,.30f}:
                 p.material==Enamel?Color{.47f,.65f,.73f}:Color{.76f,.79f,.75f};
-            (p.relic?relic:structure).box(p.box.lo,p.box.hi,p.material,shade);
+            const auto first=structure.points.size();
+            if(masonry&&!p.relic&&i<fractal::TerraceCount){
+                fractal::terraceFaces(*fractalSite,i,mask,[&](fractal::TerraceFace wall){
+                    const auto b=wall.box;
+                    const int axis=wall.side/2,u=(axis+1)%3,v=(axis+2)%3;
+                    Vec a=b.lo;if(wall.side%2)a[axis]=b.hi[axis];
+                    Vec q=a,r=a,t=a;q[u]=r[u]=b.hi[u];r[v]=t[v]=b.hi[v];
+                    if(wall.side%2)structure.quad(a,q,r,t,p.material,shade,2.);
+                    else structure.quad(a,t,r,q,p.material,shade,2.);
+                });
+            }else (p.relic?relic:structure).box(p.box.lo,p.box.hi,p.material,shade);
+            if(masonry&&p.material==Stone&&!p.relic)
+                for(std::size_t v=first;v<structure.points.size();++v)
+                    structure.points[v].id+=fractal::CourtStoneTag;
         }
         fractalStone.upload(structure);fractalRelic.upload(relic);
     }
@@ -11594,14 +11727,92 @@ void Game::drawFractal(){
     renderer.draw(fractalStone,fractalSite->anchor.base);
     if(!fractalJournal.contains(fractalSite->anchor))
         renderer.draw(fractalRelic,fractalSite->anchor.base,1.,0.,nullptr,1.1f);
+    drawNestedFractal();
 }
 bool Game::useFractal(){
     if(!fractalActive||!fractalSite)return false;
     focus();
+    if(fractalNestedRelicTarget&&fractalNestedActive&&fractalNested){
+        const auto a=fractalNested->chamber.anchor;
+        if(fractalNestedJournal.discover(a)){
+            message(std::string("Rare survey relic: ")+fractal::nestedName(a.kind));
+            fractalNestedRelicTarget=false;return true;
+        }
+    }
     if(!fractalRelicTarget||!fractalJournal.discover(fractalSite->anchor))return false;
     message(std::string("Discovered: ")+fractal::name(fractalSite->anchor.kind));
     fractalRelicTarget=false;
     return true;
+}
+
+// The parent altar is replaced by its own chamber only while the
+// second layer is resident. The underlying macro roof is never altered.
+void Game::clearNestedFractal(){
+    if(fractalNestedActive){fractalStone.clear();fractalRelic.clear();}
+    fractalNestedActive=fractalNestedRelicTarget=false;
+    fractalNestedDeferred.reset();fractalNested.reset();
+    if(fractalNestedStone.vertices)fractalNestedStone.clear();
+    if(fractalNestedRelic.vertices)fractalNestedRelic.clear();
+}
+void Game::refreshNestedFractal(bool restoring){
+    if(!fractalActive||!fractalSite||zoom<fractal::NestedWarmTier){
+        if(fractalNested)clearNestedFractal();
+        return;
+    }
+    if(!fractalNested)fractalNested=fractal::nest(*fractalSite);
+    if(!fractalNested)return;
+    const auto release=[&]{
+        if(fractalNestedActive){fractalStone.clear();fractalRelic.clear();}
+        fractalNestedActive=fractalNestedRelicTarget=false;
+        fractalNestedDeferred.reset();
+        fractalNestedStone.clear();fractalNestedRelic.clear();
+    };
+    if(!fractalNested->near(feet,fractal::NestedLeave)){
+        if(fractalNestedActive||fractalNestedStone.vertices||fractalNestedRelic.vertices)release();
+        return;
+    }
+    if(zoom<fractal::NestedRevealTier){
+        if(fractalNestedActive)release();
+        return;
+    }
+    const auto& child=fractalNested->chamber;
+    const bool found=fractalNestedJournal.contains(child.anchor);
+    if(!fractalNestedActive&&(restoring||fractalNested->near(feet,fractal::NestedEnter))){
+        // Defer any occupied volume atomically in both renderer and solver.
+        fractalNestedActive=true;
+        fractalNestedDeferred=fractal::occupiedParts(child,World::playerBox(feet,body(),hullHeight()),found);
+        fractalStone.clear();fractalRelic.clear();
+        if(fractalNestedDeferred.any()){fractalNestedStone.clear();fractalNestedRelic.clear();}
+        message(std::string(fractal::nestedName(child.anchor.kind))+"  |  A world within a world");
+    }else if(fractalNestedActive&&fractalNestedDeferred.any()){
+        const auto keep=fractalNestedDeferred&fractal::occupiedParts(child,World::playerBox(feet,body(),hullHeight()),found);
+        if(keep!=fractalNestedDeferred){fractalNestedDeferred=keep;fractalNestedStone.clear();fractalNestedRelic.clear();}
+    }
+}
+void Game::drawNestedFractal(){
+    if(!fractalNested||!fractalNested->near(feet,fractal::NestedLeave))return;
+    const auto& child=fractalNested->chamber;
+    if(!fractalNestedStone.vertices){
+        Geometry architecture,relic;
+        for(std::size_t i=0;i<child.count;++i){
+            if(fractalNestedDeferred.test(i))continue;
+            const auto& p=child.parts[i];
+            Color shade=p.material==Quartz?Color{.48f,.92f,.86f}:
+                p.material==Timber?Color{.41f,.34f,.23f}:
+                p.material==Leaves?Color{.3f,.57f,.25f}:
+                p.material==Copper?Color{.88f,.53f,.20f}:
+                p.material==Enamel?Color{.36f,.51f,.61f}:Color{.69f,.73f,.79f};
+            const auto first=architecture.points.size();
+            (p.relic?relic:architecture).box(p.box.lo,p.box.hi,p.material,shade);
+            if(renderer.graphics().detail==3&&p.material==Stone&&!p.relic)
+                for(std::size_t v=first;v<architecture.points.size();++v)architecture.points[v].id+=fractal::CourtStoneTag;
+        }
+        fractalNestedStone.upload(architecture);fractalNestedRelic.upload(relic);
+    }
+    if(!fractalNestedActive)return;
+    renderer.draw(fractalNestedStone,child.anchor.base);
+    if(!fractalNestedJournal.contains(child.anchor))
+        renderer.draw(fractalNestedRelic,child.anchor.base,1.,0.,nullptr,1.65f);
 }
 
 void Game::verifyFractal(const std::filesystem::path& data,const std::filesystem::path& output){
@@ -11657,7 +11868,8 @@ void Game::verifyFractal(const std::filesystem::path& data,const std::filesystem
             }
         }
     constexpr const char* labels[]{"coastal-boulder","root-hollow","waystone"};
-    renderer.graphics().preset(3);
+    const char* fastProof=std::getenv("SCALE_FRACTAL_VERIFY_FAST");
+    renderer.graphics().preset(fastProof&&std::string_view(fastProof)=="1"?2:3);
     for(std::size_t kind=0;kind<sites.size();++kind){
         require(bool(sites[kind]),labels[kind]);
         const auto site=*sites[kind];
@@ -11674,7 +11886,11 @@ void Game::verifyFractal(const std::filesystem::path& data,const std::filesystem
         const double macroSweep=sweepField(feet,1.,2,-.10);
         for(int i=0;i<15;++i)draw(480,270);
         draw(1280,720);renderer.settle();capture(output.string()+"-"+labels[kind]+"-macro.ppm");
-        require(!fractalSite&&!fractalActive&&!fractalStone.vertices,"macro has no allocation");
+        require(!fractalSite&&!fractalActive&&!fractalStone.vertices&&!fractalNestedStone.vertices,"macro has no miniature architecture allocation");
+        const int clueVertices=fractalClueMesh.vertices;
+        require(clueVertices>0&&clueVertices<=int(fractal::clues::Limit*fractal::clues::Dashes*6),
+                "eligible macro host has only bounded visual tells");
+        std::cout<<"PASS fractal macro clue "<<labels[kind]<<": "<<clueVertices/6<<" grounded dashes\n";
         wheel(2);movement(0.,{});
         require(feet==fixed&&zoom==2.&&fractalSite&&!fractalActive,"warm tier remains in place and nonphysical");
         require(fractal::identity(fractalSite->anchor)==fractal::identity(site.anchor),"runtime resolves same seeded host");
@@ -11706,6 +11922,8 @@ void Game::verifyFractal(const std::filesystem::path& data,const std::filesystem
         };
         const Vec court=stand(0,.13);
         require(!overlapsField(court,size),"court floor has headroom");
+        if(const char* proof=std::getenv("SCALE_VERIFY_FRACTAL_FAUNA");proof&&std::string_view(proof)=="1")
+            verifyFractalFaunaAtCourt(court,output.string()+"-"+labels[kind]+"-fauna.ppm");
         const double step=sweepField(court,size,2,-.4);
         require(step>-.4&&step<0.,"court wall physically stops movement");
         const double down=sweepField(court,size,1,-.1);
@@ -11734,6 +11952,121 @@ void Game::verifyFractal(const std::filesystem::path& data,const std::filesystem
         key(platform::E);require(fractalJournal.contains(site.anchor),"normal interact records discovery");
         require(!fractalRelicTarget,"collected relic disappears");
         draw(1280,720);renderer.settle();capture(output.string()+"-"+labels[kind]+"-explored.ppm");
+
+        // Nested scenario begins at the real parent altar, whose original
+        // plinth remains a collider at 2.34cm. Keep the identical literal
+        // feet and aim through the 5.86mm warm and 1.46mm reveal tiers.
+        const auto nested=fractal::nest(site);
+        require(nested.has_value(),"seeded parent has a bounded recursive host");
+        // Reach the perch with normal controls, from the real court floor.
+        // No flight or coordinate correction during the staircase climb.
+        feet=court;yaw=0;pitch=0;vertical.reset();grounded=true;smoothInput={};
+        Motion altarWalk;altarWalk.ahead=1;
+        for(int t=0;t<1000&&feet.z>nested->center.z+.009;++t){
+            movement(1./60.,altarWalk);
+            require(!overlapsField(feet,size),"parent altar approach remains physically clear");
+        }
+        const Vec perch=feet;
+        require(perch.z<=nested->center.z+.010&&std::abs(perch.y-nested->host.hi.y)<.002&&
+            !overlapsField(perch,size),"ordinary movement climbed the actual parent altar stairs");
+        yaw=0;pitch=-1.10;vertical.reset();grounded=false;smoothInput={};
+        for(int i=0;i<3;++i)draw(480,270);
+        draw(1280,720);renderer.settle();capture(output.string()+"-"+labels[kind]+"-nested-parent.ppm");
+        wheel(1);movement(0.,{});
+        require(feet==perch&&zoom==4.&&fractalNested&&!fractalNestedActive,"nested warm tier keeps parent solid and feet fixed");
+        draw(480,270);renderer.settle();
+        require(fractalNestedStone.vertices>0,"nested geometry prewarmed");
+        const auto nestedStart=std::chrono::steady_clock::now();
+        wheel(1);movement(0.,{});
+        const double nestedMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-nestedStart).count();
+        require(feet==perch&&zoom==5.&&fractalNestedActive&&!overlapsField(feet,body()),"nested reveal at identical feet");
+        draw(1280,720);renderer.settle();capture(output.string()+"-"+labels[kind]+"-nested-reveal.ppm");
+        const double tiny=body();
+        for(int frame=0;frame<240&&!grounded;++frame){
+            movement(1./60.,{});
+            require(!overlapsField(feet,tiny),"fall into recursive floor cannot interpenetrate");
+        }
+        require(grounded&&feet.y<perch.y-.004,"fell naturally into nested chamber");
+        const Vec within=feet;
+        wheel(-1);movement(0.,{});
+        require(feet==within&&zoom==5.&&fractalNestedActive,"grow refuses to restore host through player");
+        wheel(1);movement(0.,{}); // cancel blocked growth, continue exploration
+        pitch=0;yaw=0;grounded=true;smoothInput={};vertical.reset();
+        Motion tinyWalk;tinyWalk.ahead=1.;
+        for(int frame=0;frame<120;++frame){
+            movement(1./60.,tinyWalk);
+            require(!overlapsField(feet,tiny),"actual nested walking stays collision-safe");
+        }
+        require(length(feet-within)>.001,"tiny avatar can walk inside chamber");
+        for(int i=0;i<3;++i)draw(480,270);
+        draw(1280,720);renderer.settle();capture(output.string()+"-"+labels[kind]+"-nested-inside.ppm");
+        const Vec gem=nested->chamber.anchor.base+nested->chamber.relic;
+        bool nestedAim=false;
+        for(int k=0;k<8&&!nestedAim;++k){
+            feet=gem+shorestory::polar(k*Pi/4.)*.0035-Vec{0,EyeHeight*tiny,0};
+            if(overlapsField(feet,tiny))continue;
+            const Vec dir=unit(gem-camera());
+            yaw=std::atan2(dir.x,-dir.z);pitch=0;focus();nestedAim=fractalNestedRelicTarget;
+        }
+        require(nestedAim,"tiny survey relic is reachable with normal focus ray");
+        key(platform::E);
+        require(fractalNestedJournal.contains(nested->chamber.anchor)&&!fractalNestedRelicTarget,"nested relic collected through normal interaction");
+        draw(1280,720);renderer.settle();capture(output.string()+"-"+labels[kind]+"-nested-discovered.ppm");
+        auto nestedSave=output;nestedSave+=std::string("-")+labels[kind]+".nested-temp-save";
+        require(!std::filesystem::exists(nestedSave),"nested temporary save path unused");
+        saveFile=nestedSave;require(save(),"real save within nested tier");readOnly();
+        {
+            Game restored(renderer,data,nestedSave,true,true);restored.readOnly();
+            require(restored.feet==feet&&restored.zoom==5.&&restored.fractalActive&&restored.fractalNestedActive&&restored.fractalSite&&
+                fractal::identity(restored.fractalSite->anchor)==fractal::identity(site.anchor),
+                "native nested save reload preserves same position and both resident layers");
+            require(restored.fractalJournal.found==fractalJournal.found&&
+                restored.fractalNestedJournal.found==fractalNestedJournal.found,"both discovery journals restore");
+        }
+        std::filesystem::remove(nestedSave);
+        // In the annular retained-residency band the saved identity must
+        // re-open the same host even though a fresh entry would not occur.
+        if(kind==2){
+            const Vec savedInside=feet;
+            bool clearBand=false;
+            for(int i=0;i<8&&!clearBand;++i){
+                Vec p=nested->center+shorestory::polar(i*Pi/4.)*.101+Vec{0,.025,0};
+                if(!overlapsField(p,tiny)){feet=p;clearBand=true;}
+            }
+            require(clearBand&&nested->near(feet,fractal::NestedLeave)&&!nested->near(feet,fractal::NestedEnter),"real safe nested hysteresis pose");
+            refreshFractal();require(fractalNestedActive,"local hysteresis held nested chamber");
+            auto bandSave=output;bandSave+=".nested-band-temp-save";
+            require(!std::filesystem::exists(bandSave),"band test path unused");
+            saveFile=bandSave;require(save(),"native save in retained band");readOnly();
+            {
+                Game restored(renderer,data,bandSave,true,true);restored.readOnly();
+                require(restored.feet==feet&&restored.fractalNestedActive&&restored.fractalSite&&
+                    fractal::identity(restored.fractalSite->anchor)==fractal::identity(site.anchor),
+                    "nested retained owner and exit-band survive reload");
+            }
+            std::filesystem::remove(bandSave);
+            feet=savedInside;refreshFractal();
+        }
+        // Reach the opening through normal movement, then release the second
+        // layer only after the full prospective parent body can fit.
+        feet={nested->center.x+.014,nested->host.lo.y+.018,nested->host.lo.z+.006};
+        feet.y+=sweepField(feet,tiny,1,-.03);feet.y+=.00006;
+        require(!overlapsField(feet,tiny),"nested north exit has actual free footing");
+        yaw=0;pitch=0;grounded=true;smoothInput={};vertical.reset();
+        Motion leave;leave.ahead=1;
+        for(int frame=0;frame<600&&feet.z>nested->host.lo.z-.006;++frame){
+            movement(1./60.,leave);
+            require(!overlapsField(feet,tiny),"nested exit collision remains clear");
+        }
+        require(feet.z<=nested->host.lo.z-.006,"ordinary movement exited miniature host");
+        const Vec outOfHost=feet;
+        wheel(-1);movement(0.,{});
+        require(feet==outOfHost&&zoom==4.&&!fractalNestedActive&&fractalActive,"reverse growth restores parent host without relocation");
+        wheel(-1);movement(0.,{});
+        require(zoom==3.&&!fractalNested&&fractalActive,"second tier fully releases before parent");
+        std::cout<<"NESTED "<<labels[kind]<<" parts "<<nested->chamber.count
+            <<" reveal "<<nestedMs<<" ms, same feet, physical entrance and exit, nested save reload"<<std::endl;
+
         feet=fixed;wheel(-3);movement(0.,{});
         require(feet==fixed&&zoom==0.&&!fractalSite&&!fractalActive&&!fractalStone.vertices,"in-place grow releases geometry and collision");
         require(world.revision()==revision,"dimension never edits macro matter");
@@ -11781,4 +12114,142 @@ void Game::verifyFractal(const std::filesystem::path& data,const std::filesystem
     }
     std::filesystem::remove(scratch);
     std::cout<<"PASS fractal seeded host discovery, same coordinates, authoritative floor/walls, side exits, native journal and macro release\n";
+    std::cout<<"PASS nested fractal three hosts, two physical tiers, no teleport, safe grow and native journal reload\n";
+}
+
+
+// Local terrain-owned animal presentation. The simulation asks actual
+// occupied matter and Layer 1 admitted parts, but never writes any of them.
+void Game::updateFractalFauna(double dt){
+    const auto* site=fractalActive&&fractalSite&&level<0&&zoom>=fractal::RevealTier&&!scoutSub.piloting?
+        &*fractalSite:nullptr;
+    if(!site){
+        fractalColony.update(nullptr,fractalDeferred,false,dt,feet,false,[](Box){return true;},[](Vec){return false;});
+        for(auto& mesh:fractalFaunaModels)if(mesh.vertices)mesh.clear();
+        return;
+    }
+    const Vec eye=camera(),direction=viewDirection(yaw,pitch);
+    const bool discovered=fractalJournal.contains(site->anchor);
+    fractalColony.update(site,fractalDeferred,discovered,dt,feet,flashlight,
+        [&](Box box){return !world.overlaps(box);},
+        [&](Vec aim){
+            const Vec path=aim-eye;const double range=length(path);
+            if(range<=.002||dot(path/range,direction)<.86)return false;
+            return !world.ray(eye,path/range,FineDepth,range-.001)&&
+                   !fractal::ray(*site,eye,path/range,range-.001,discovered,&fractalDeferred);
+        });
+}
+void Game::drawFractalFauna(){
+    using namespace fractal_fauna;
+    if(!fractalActive||!fractalSite||zoom<fractal::RevealTier||level>=0||
+       fractalColony.siteID!=fractal::identity(fractalSite->anchor))return;
+    if(!fractalFaunaModels[0].vertices){
+        Geometry tail,mite,mote;
+        const Color violet{.55f,.29f,.57f},terracotta{.85f,.52f,.32f};
+        tail.stone({0,.0026,-.0006},.00245,Enamel,violet,4,6);
+        tail.stone({0,.0026,.0019},.00130,Enamel,{.77f,.60f,.67f},3,5);
+        mite.stone({0,.0016,0},.0020,Copper,terracotta,3,6);
+        mite.stone({0,.0017,-.0011},.0018,Enamel,{.69f,.26f,.18f},3,6);
+        for(double side:{-1.,1.})for(int j=0;j<3;++j){
+            const double z=(j-1)*.00135;
+            tail.tube({side*.0009,.0018,z},{side*.0031,.00005,z+.0008},.00026,Timber,{.71f,.64f,.54f},4);
+            mite.tube({side*.0009,.0016,z},{side*.0029,.00004,z-.00065},.00022,Enamel,terracotta,4);
+        }
+        for(double side:{-1.,1.}){
+            tail.tube({side*.0010,.0031,.0025},{side*.0022,.0052,.0032},.00021,BrassTexture,{.91f,.81f,.64f},4);
+            mote.triangle({side*.00045,.0010,0},{side*.0023,.0018,0},{side*.00058,.00275,-.0013},Lamp,{.60f,.92f,1.23f});
+        }
+        mote.stone({0,.0016,0},.00125,Lamp,{.60f,1.2f,1.45f},3,5);
+        fractalFaunaModels[0].upload(tail);fractalFaunaModels[1].upload(mite);fractalFaunaModels[2].upload(mote);
+    }
+    for(const auto& a:fractalColony.animals)if(a.alive){
+        const bool glow=a.kind==Species::Mote;
+        renderer.draw(fractalFaunaModels[std::size_t(a.kind)],a.feet+Vec{0,poseLift(a),0},1.,a.heading,
+            nullptr,glow?float(.50+.6*a.alarm+.10*std::sin(a.clock*6.)):0.f,0,0,false,
+            glow?.24*std::sin(a.clock*4.):0.);
+    }
+}
+
+
+void Game::verifyFractalFaunaAtCourt(Vec court,const std::filesystem::path& output){
+    const auto require=[](bool pass,const char* why){
+        if(!pass)throw std::runtime_error(std::string("Fractal fauna: ")+why);
+    };
+    const Vec oldFeet=feet;const auto oldYaw=yaw,oldPitch=pitch;
+    const bool oldLamp=flashlight;
+    require(fractalActive&&fractalSite,"an actually admitted parent court is required");
+    feet=court;
+    const auto revision=world.revision();
+    for(int i=0;i<200;++i)updateFractalFauna(fractal_fauna::Tick);
+    int actors=0;
+    std::optional<Vec> visible;
+    std::optional<Vec> closeStand;
+    std::optional<std::size_t> chosenAnimal;
+    int choiceScore=-1;
+    double nearest=.24;
+    for(std::size_t index=0;index<fractalColony.animals.size();++index){
+        const auto& animal=fractalColony.animals[index];
+        if(!animal.alive)continue;
+        ++actors;
+        auto box=fractal_fauna::hull(animal.feet,animal.kind);
+        box.hi.y+=fractal_fauna::poseLift(animal);
+        require(!world.overlaps(box)&&!fractal::overlaps(*fractalSite,box,
+            fractalJournal.contains(fractalSite->anchor),&fractalDeferred),"agent enters solid matter");
+        const Vec target=animal.feet+Vec{0,fractal_fauna::height(animal.kind)*.5+fractal_fauna::poseLift(animal),0};
+        const bool specialist=animal.kind==fractal_fauna::homeSpecies(fractalSite->anchor.kind);
+        auto clearAim=[&](Vec eye){
+            const Vec path=target-eye;const double d=length(path);
+            return d>.008&&d<.24&&!world.ray(eye,unit(path),FineDepth,d-.002)&&
+                !fractal::ray(*fractalSite,eye,unit(path),d-.002,
+                    fractalJournal.contains(fractalSite->anchor),&fractalDeferred);
+        };
+        // Real nearby viewpoint, admitted terrace + normal player collision
+        // checks. This simply places the native test camera for a close photo.
+        bool closer=false;
+        for(double r:{.016,.024,.035})for(int k=0;k<8&&!closer;++k){
+            Vec stand=animal.feet+shorestory::polar(k*Pi/4.)*r;
+            const auto tile=fractal_fauna::terrace(*fractalSite,stand,fractalDeferred);
+            if(!tile)continue;
+            stand.y=fractal::global(*fractalSite,fractalSite->parts[*tile]).hi.y+.0003;
+            if(overlapsField(stand,body()))continue;
+            const Vec eye=stand+Vec{0,EyeHeight*body(),0};
+            if(!clearAim(eye))continue;
+            const int score=2+int(specialist)*2;
+            const double d=length(target-eye);
+            if(score>choiceScore||(score==choiceScore&&d<nearest)){
+                choiceScore=score;visible=target;closeStand=stand;chosenAnimal=index;nearest=d;closer=true;
+            }
+        }
+        const int score=int(specialist);
+        const double d=length(target-camera());
+        if((score>choiceScore||(score==choiceScore&&d<nearest))&&clearAim(camera())){
+            choiceScore=score;visible=target;closeStand.reset();chosenAnimal=index;nearest=d;
+        }
+    }
+    require(actors>=3&&actors<=int(fractal_fauna::Count),"populated court count is out of bounds");
+    require(world.revision()==revision&&feet==court,"fauna modified matter or player position");
+    if(visible){
+        if(closeStand)feet=*closeStand;
+        const Vec path=*visible-camera();
+        yaw=std::atan2(path.x,-path.z);pitch=std::atan2(path.y,std::hypot(path.x,path.z));
+        flashlight=true;draw(1280,720);renderer.settle();capture(output);
+        if(chosenAnimal){
+            const auto initial=fractalColony.animals[*chosenAnimal];
+            for(int tick=0;tick<6;++tick)updateFractalFauna(fractal_fauna::Tick);
+            const auto reacted=fractalColony.animals[*chosenAnimal];
+            if(length(initial.feet-feet)<.07)
+                require(reacted.alarm>.5,"actual camera proximity reacts within fixed ticks");
+            // Genuine motion follow-up at the same camera, no invented pose.
+            auto follow=output;follow+=".reacted.ppm";
+            draw(1280,720);renderer.settle();capture(follow);
+        }
+        feet=court;
+    }
+    const auto oldZoom=zoom;
+    zoom=fractal::RevealTier-1;updateFractalFauna(fractal_fauna::Tick);zoom=oldZoom;
+    require(!fractalColony.siteID,"growth retained a colony");
+    feet=oldFeet;yaw=oldYaw;pitch=oldPitch;flashlight=oldLamp;
+    std::cout<<"PASS FRACTAL FAUNA "<<fractal::name(fractalSite->anchor.kind)
+             <<": "<<actors<<" actors clear of admitted boxes and actual macro world, growth releases; visible="
+             <<bool(visible)<<std::endl;
 }

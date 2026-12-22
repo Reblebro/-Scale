@@ -60,11 +60,13 @@ jobs:
           ./dx-geometry-bridge-smoke
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/terrain-view-budget-test.cpp -o terrain-view-budget-test
           ./terrain-view-budget-test
-          for check in ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke field-weather-test tactile-effects-smoke fractal-dimensions-test; do
+          for check in ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke field-weather-test tactile-effects-smoke fractal-dimensions-test fractal-nested-test fractal-fauna-smoke; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc "tests/$check.cpp" -o "$check"
             "./$check"
           done
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -c src/render.cpp -o immersion-render.o
+          c++ -std=c++20 -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -Wall -Wextra -Werror -pthread -Isrc tests/fractal-macro-clues-test.cpp src/world.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o fractal-macro-clues-test
+          ./fractal-macro-clues-test
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -c src/atmosphere.cpp -o immersion-atmosphere.o
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/living-sky-render.cpp immersion-render.o immersion-atmosphere.o -Wl,-l:libSDL2-2.0.so.0 -o living-sky-render
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/ocean-optics-render.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o ocean-optics-render
@@ -89,6 +91,8 @@ jobs:
           timeout 120 xvfb-run -a ./trail-lantern-render-smoke "$PWD/lantern-fixture-proof"
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/realism-material-smoke.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o realism-material-smoke
           timeout 120 xvfb-run -a ./realism-material-smoke "$PWD/material-fixture-proof"
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/fractal-host-render.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o fractal-host-render
+          timeout 90 xvfb-run -a ./fractal-host-render "$PWD/fractal-host-fixture-proof"
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/renderer-hud-regression.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o renderer-hud-regression
           timeout 120 xvfb-run -a ./renderer-hud-regression "$PWD/hud-fixture-proof"
           timeout 120 xvfb-run -a ./renderer-allocation-regression
@@ -175,9 +179,12 @@ jobs:
           grep -Fq 'PASS seeded weather capture matrix:' weather-native.txt
           python3 ../tools/verify_realism_sprint.py --weather weather-proof/frame --story story-proof/frame --tactile tactile-proof/frame --floor floor-proof/frame
           mkdir -p fractal-proof
-          timeout 600 xvfb-run -a ./scale-frontier --renderer opengl --no-save --verify-fractal "$PWD/fractal-proof/frame" | tee fractal-native.txt
+          SCALE_VERIFY_FRACTAL_FAUNA=1 SCALE_FRACTAL_VERIFY_FAST=1 timeout 600 xvfb-run -a ./scale-frontier --renderer opengl --no-save --verify-fractal "$PWD/fractal-proof/frame" | tee fractal-native.txt
           grep -Fq 'PASS fractal seeded host discovery' fractal-native.txt
-          python3 ../tools/verify_fractal_captures.py fractal-proof/frame
+          grep -Fq 'PASS nested fractal three hosts' fractal-native.txt
+          test "$(grep -c 'PASS FRACTAL FAUNA' fractal-native.txt)" = 3
+          test "$(grep -c 'PASS fractal macro clue' fractal-native.txt)" = 3
+          python3 ../tools/verify_fractal_captures.py fractal-proof/frame --nested
       - name: Retain native Linux immersion proof
         uses: actions/upload-artifact@v4
         with:
@@ -399,6 +406,13 @@ jobs:
                                     $weatherArgs,
                                     $fractalArgs)) {
               $info.Arguments=$argsLine
+              if ($argsLine -eq $fractalArgs) {
+                $info.EnvironmentVariables['SCALE_VERIFY_FRACTAL_FAUNA']='1'
+                $info.EnvironmentVariables['SCALE_FRACTAL_VERIFY_FAST']='1'
+              } else {
+                $info.EnvironmentVariables.Remove('SCALE_VERIFY_FRACTAL_FAUNA')
+                $info.EnvironmentVariables.Remove('SCALE_FRACTAL_VERIFY_FAST')
+              }
               if ($argsLine -eq $immersionArgs) {
                 $info.EnvironmentVariables['SCALE_IMMERSION_CAPTURE_ONLY']='1'
               } else { $info.EnvironmentVariables.Remove('SCALE_IMMERSION_CAPTURE_ONLY') }
@@ -477,8 +491,8 @@ jobs:
                   if ($LASTEXITCODE -ne 0) { throw 'Windows realism screenshots invalid' }
                 }
                 if ($argsLine -eq $fractalArgs) {
-                  if ($output -notlike '*PASS fractal seeded host discovery*') { throw 'Windows native fractal verification missing' }
-                  python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_fractal_captures.py') $fractalPrefix
+                  if ($output -notlike '*PASS fractal seeded host discovery*' -or $output -notlike '*PASS nested fractal three hosts*' -or [regex]::Matches($output,'PASS FRACTAL FAUNA').Count -ne 3 -or [regex]::Matches($output,'PASS fractal macro clue').Count -ne 3) { throw 'Windows native fractal verification missing' }
+                  python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_fractal_captures.py') $fractalPrefix --nested
                   if ($LASTEXITCODE -ne 0) { throw 'Windows fractal screenshots invalid' }
                 }
                 if ($argsLine -like '*--verify-world-threads*') {

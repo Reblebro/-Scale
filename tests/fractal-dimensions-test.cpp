@@ -37,5 +37,45 @@ int main(){
         Journal again;assert(again.read(data)&&again.contains(a));
         std::stringstream corrupt("2 0 1 2 3 0 1 2 3");assert(!again.read(corrupt)&&again.contains(a));
     }
+    const Anchor host{Kind::Coast,{18.,24.3,32.},314};
+    HostFade fade;
+    fade.advance(host,host.base,0.);
+    assert(fade.owner&&fade.coverage()==0.);
+    double prior=0.;
+    for(int frame=0;frame<14;++frame){
+        fade.advance(host,host.base,.017);
+        assert(fade.coverage()>=prior);prior=fade.coverage();
+    }
+    assert(fade.coverage()==1.);
+    fade.advance(std::nullopt,host.base,.017);
+    assert(fade.coverage()>.90&&fade.coverage()<1.);
+    for(int frame=0;frame<14;++frame)fade.advance(std::nullopt,host.base,.017);
+    assert(!fade.owner&&fade.coverage()==0.);
+    fade.advance(host,host.base,.025);fade.advance(std::nullopt,host.base+Vec{2,0,0},.025);
+    assert(!fade.owner);
+    fade.advance(Anchor{Kind::Root,host.base,314},host.base,.025);
+    assert(!fade.owner);
+    const auto flat=conform(host,[&](double,double){return host.base.y;});
+    assert(flat);
+    std::array<unsigned,6> fine{},masked{};
+    const std::size_t center=55;
+    terraceFaces(*flat,center,Deferred{},[&](TerraceFace face){++fine[face.side];});
+    // All four neighbors are coplanar, so only top and bottom remain.
+    assert((fine==std::array<unsigned,6>{0,0,1,1,0,0}));
+    Deferred hidden;hidden.set(center+1);
+    terraceFaces(*flat,center,hidden,[&](TerraceFace face){++masked[face.side];});
+    assert(masked[1]==1); // a deferred neighbor must not conceal the real face
+    const auto sloped=conform(host,[&](double x,double){return host.base.y+.44*(x-host.base.x);});
+    assert(sloped);
+    int foundSide=0;
+    terraceFaces(*sloped,center,Deferred{},[&](TerraceFace face){
+        if(face.side==0){
+            assert(face.box.hi.y>face.box.lo.y);
+            assert(face.box.hi.y-face.box.lo.y<.021);
+            ++foundSide;
+        }
+    });
+    assert(foundSide==1);
+    std::cout<<"PASS exact host grow/reveal curve and hidden coplanar terrace sides; no occupied boxes changed\n";
     std::cout<<"PASS fractal layout determinism, real occupied boxes, exit gaps, scale gate, ray discovery, persistence\n";
 }

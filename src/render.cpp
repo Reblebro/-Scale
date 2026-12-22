@@ -349,6 +349,8 @@ uniform vec3 lampTint[8];
 uniform float trailRadius;
 uniform int lightCount;
 uniform vec4 fractalLight; // xyz camera-relative, w radius; zero for macro/legacy
+uniform vec4 fractalHost; // xyz camera-relative, w coverage
+uniform int fractalHostMode;
 uniform vec4 groundContacts[8]; // camera-relative world positions, W = footprint radius
 uniform int groundContactCount;
 uniform float materialDaylight;
@@ -749,6 +751,20 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     bool inside=all(greaterThanEqual(owner,cutLo)) && all(lessThan(owner,cutHi));
     if((cut==1 && inside) || (cut==2 && !inside)) discard;
 #endif
+    if(surfaceQuality==3&&fractalHostMode!=0&&coastalReceiver>.20&&coastalReceiver<.226){
+        vec3 delta=surface-fractalHost.xyz;
+        // Decorative host-only metadata and disjoint seed footprints. No
+        // terrain/root/player-built material can enter this branch.
+        bool selected=coastalReceiver>.21&&all(lessThan(abs(delta),vec3(.63,.95,.63)));
+        if(fractalHostMode==2&&!selected)discard;
+        if(selected){
+            if(fractalHostMode==2 && abs(delta.x)<.23 && abs(delta.z)<.23 &&
+               delta.y>-.015 && delta.y<.15)discard;
+            vec3 piece=floor(delta*vec3(153.,181.,157.));
+            float grain=fract(sin(dot(piece,vec3(12.9898,78.233,39.425)))*43758.5453);
+            if(grain<fractalHost.w)discard;
+        }
+    }
 #ifdef LOG_DEPTH
     gl_FragDepth=clamp(log2(max(distanceToEye/depthNear,1.0))*depthNormalization,0.0,1.0);
 #endif
@@ -858,7 +874,20 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     }
     vec3 albedo;
     float materialMicro=.5,groundRoughnessBias=0.;
-    if(terrainSurface && ((layer>=1 && layer<=13 && layer!=11) || layer==15 || layer==42)){
+    if(surfaceQuality==3&&!terrainSurface&&layer==3&&
+       coastalReceiver>.229&&coastalReceiver<.24){
+        // Masonry inside a miniature has its own scale of pitting. The
+        // macro terrain atlas's metre-scale mining veins look like a dark
+        // overlaid host silhouette at this viewpoint.
+        vec3 q=terrainPosition*77.;
+        vec3 qx=surfaceDx*77.,qy=surfaceDy*77.;
+        float body=textureGrad(geology,q+vec3(.54,.33,.81),qx,qy).r;
+        float small=textureGrad(geology,q*2.3+vec3(.17,.64,.28),qx*2.3,qy*2.3).r;
+        float speck=(body-.5)*.16+(small-.5)*.08;
+        albedo=vec3(.50,.505,.46)*tint*(1.+speck);
+        faceNormal=materialNormal(surface,normalize(faceNormal),body*.65+small*.35,.012);
+    }
+    else if(terrainSurface && ((layer>=1 && layer<=13 && layer!=11) || layer==15 || layer==42)){
         float relief,microHeight,microInfluence;
         albedo=microstructure(groundColor(terrainPosition,normalize(faceNormal),relief),
                              microHeight,microInfluence);
@@ -2824,6 +2853,12 @@ void Renderer::configureField(unsigned shader){
     const Vec microLight=view.fractalLight-view.camera;
     const F microLamp[4]{F(microLight.x),F(microLight.y),F(microLight.z),view.fractalLightRadius};
     glUniform4fv(uni(shader,"fractalLight"),1,microLamp);
+    glUniform1i(uni(shader,"fractalHostMode"),view.fractalHostMode);
+    if(view.fractalHostMode){
+        const auto d=view.fractalHostAnchor-view.camera;
+        const F host[4]{F(d.x),F(d.y),F(d.z),view.fractalHostFade};
+        glUniform4fv(uni(shader,"fractalHost"),1,host);
+    }
     glUniform1f(uni(shader,"materialDaylight"),view.dayCycle?view.daylight:1.f);
     const int contacts=graphics_.detail==3?std::clamp(view.groundContactCount,0,MaxGroundContacts):0;
     glUniform1i(uni(shader,"groundContactCount"),contacts);

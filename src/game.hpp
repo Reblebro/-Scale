@@ -27,6 +27,8 @@
 #include "keeper-dispatch.hpp"
 #include "keeper-trail.hpp"
 #include "fractal-dimensions.hpp"
+#include "fractal-nested.hpp"
+#include "fractal-fauna.hpp"
 #include "controls.hpp"
 #include "gamepad-bindings.hpp"
 #include "settlement.hpp"
@@ -95,7 +97,28 @@ class Game {
     std::uint64_t fractalRevision{};
     bool fractalActive{},fractalRelicTarget{};
     fractal::Deferred fractalDeferred; // only parts currently intersecting the player are held back
-    Mesh fractalStone,fractalRelic;
+    fractal::Journal fractalNestedJournal;
+    std::optional<fractal::Identity> fractalRestoreOwner;
+    bool fractalRestoreNested{};
+    std::optional<fractal::Nested> fractalNested;
+    fractal::Deferred fractalNestedDeferred;
+    bool fractalNestedActive{},fractalNestedRelicTarget{};
+    Mesh fractalNestedStone,fractalNestedRelic;
+    void clearNestedFractal();
+    void refreshNestedFractal(bool restoring=false);
+    void drawNestedFractal();
+    fractal_fauna::Colony fractalColony;
+    std::array<Mesh,3> fractalFaunaModels;
+    void updateFractalFauna(double dt);
+    void drawFractalFauna();
+    void verifyFractalFaunaAtCourt(Vec court,const std::filesystem::path& output);
+    Mesh fractalStone,fractalRelic,fractalClueMesh;
+    std::optional<Cell> fractalClueScan;
+    std::array<std::uint64_t,36> fractalClueRevisions{};
+    Vec fractalClueOrigin{};
+    void drawFractalClues();
+    fractal::HostFade fractalHostFade;
+    bool fractalFancyMesh{};
     std::optional<fractal::Site> admitFractal(fractal::Anchor anchor) const;
     std::vector<fractal::Anchor> nearbyFractalAnchors(Vec at) const;
     void refreshFractal();

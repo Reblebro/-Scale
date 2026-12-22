@@ -24,12 +24,12 @@ inline const char* name(Kind kind){
     }
 }
 struct Anchor { Kind kind{}; Vec base{}; unsigned key{}; };
-struct Part { Box box{}; int material{}; bool relic{}; };
+struct Part { Box box{}; int material{}; bool relic{}; bool nestedHost{}; };
 struct Site {
     Anchor anchor{}; std::array<Part,MaxParts> parts{}; std::size_t count{};
     Vec relic{};
-    void add(Vec a,Vec b,int material,bool discovery=false){
-        if(count<parts.size())parts[count++]={{a,b},material,discovery};
+    void add(Vec a,Vec b,int material,bool discovery=false,bool nestedHost=false){
+        if(count<parts.size())parts[count++]={{a,b},material,discovery,nestedHost};
     }
     bool near(Vec feet,double radius)const{return length(feet-anchor.base)<radius;}
 };
@@ -69,7 +69,7 @@ inline Site layout(Anchor anchor){
         add(p(x-.020,0,-.18),p(x+.020,.095,-.135),wall);
     }
     add(p(-.11,.095,-.19),p(.11,.116,-.125),wall);
-    add(p(-.05,0,-.20),p(.05,.022,-.145),trim);
+    s.add(p(-.05,0,-.20),p(.05,.022,-.145),trim,false,true);
     // Tiled path, two micro planters and seed-dependent crystal stems;
     // the slab is the authoritative floor, the raised pieces are physical.
     for(int i=0;i<5;++i){
@@ -165,6 +165,56 @@ std::optional<Site> conform(Anchor anchor,const Roof& roof){
         if(result.count==result.parts.size())return {};
         result.parts[result.count++]=p;
     }
+    // The recursive host is supported by whole terrace footprints, not
+    // just point samples of the roof below the plinth. On a sloping coast
+    // a neighboring broad paver can otherwise rise THROUGH the tiny room.
+    // Preserve that physical paver, raise the host onto its highest support,
+    // and retain the old lower volume as a visible solid foundation.
+    for(std::size_t i=TerraceCount;i<result.count;++i){
+        auto& host=result.parts[i];if(!host.nestedHost)continue;
+        const Box original=host.box;
+        double support=original.lo.y;
+        for(std::size_t j=0;j<TerraceCount;++j){
+            const auto& b=result.parts[j].box;
+            if(b.lo.x<original.hi.x&&b.hi.x>original.lo.x&&
+               b.lo.z<original.hi.z&&b.hi.z>original.lo.z)
+                support=std::max(support,b.hi.y+.0002);
+        }
+        const double lift=support-original.lo.y;
+        if(lift>1e-8){
+            if(result.count==result.parts.size()||!result.parts[result.count-1].relic)return {};
+            host.box.lo.y+=lift;host.box.hi.y+=lift;
+            Part foundation=host;foundation.box={original.lo,{original.hi.x,support,original.hi.z}};
+            foundation.nestedHost=false;
+            result.parts[result.count]=result.parts[result.count-1];
+            result.parts[result.count-1]=foundation;++result.count;
+        }
+        auto& relic=result.parts[result.count-1];
+        const double rise=std::max(0.,host.box.hi.y+.0025-relic.box.lo.y);
+        relic.box.lo.y+=rise;relic.box.hi.y+=rise;
+        result.relic=(relic.box.lo+relic.box.hi)*.5;
+        // A normal 2.34cm avatar cannot jump vertically onto an arbitrary
+        // 22mm slab. Give the altar a physical south stair, with millimeter
+        // risers and roof-owned support, rather than requiring flight.
+        const double centerX=(host.box.lo.x+host.box.hi.x)*.5;
+        for(int step=0;step<14;++step){
+            const double z0=host.box.hi.z+step*.018,z1=z0+.018;
+            const double x0=centerX-.029,x1=centerX+.029;
+            double base=-1e9;
+            for(std::size_t j=0;j<TerraceCount;++j){
+                const auto& b=result.parts[j].box;
+                if(b.lo.x<x1&&b.hi.x>x0&&b.lo.z<z1&&b.hi.z>z0)
+                    base=std::max(base,b.hi.y+.0001);
+            }
+            const double top=host.box.hi.y-(step+1)*.0095;
+            if(base>=top||base<-1e8)continue;
+            if(result.count==result.parts.size())return {};
+            const Part stair{{{x0,base,z0},{x1,top,z1}},host.material,false,false};
+            result.parts[result.count]=result.parts[result.count-1];
+            result.parts[result.count-1]=stair;++result.count;
+        }
+        break;
+    }
     return result;
 }
 inline Box global(const Site& s,const Part& p){
@@ -215,13 +265,63 @@ struct Identity {
     auto operator<=>(const Identity&)const=default;
 };
 inline Identity identity(Anchor a){return {int(a.kind),int(std::lround(a.base.x*1024)),int(std::lround(a.base.z*1024)),a.key};}
+// A purely visual transition; does not track any collision/query state.
+inline constexpr double HostDissolveSeconds=.22, HostOwnerRadius=.63;
+// Rigid fractal metadata lives outside grass displacement (0 < tag < .20)
+// and below the coastal/canopy receiver range (tag > .25). Exact binary
+// fractions survive the vertex attribute float path at every material id.
+inline constexpr float StorySurfaceTag=.203125f, StoryHostTag=.21875f, CourtStoneTag=.234375f;
+static_assert(StorySurfaceTag>.20f&&CourtStoneTag<.25f);
+struct HostFade {
+    std::optional<Anchor> owner;
+    double phase{};
+    void advance(const std::optional<Anchor>& active,Vec feet,double dt){
+        if(active && active->kind!=Kind::Root){
+            if(!owner||identity(*owner)!=identity(*active)){owner=active;phase=0.;}
+        }else if(!owner||length(feet-owner->base)>LeaveRadius){
+            *this={};return;
+        }
+        const bool showCourt=active&&active->kind!=Kind::Root;
+        const double step=std::clamp(dt,0.,.05)/HostDissolveSeconds;
+        phase=std::clamp(phase+(showCourt?step:-step),0.,1.);
+        if(!showCourt&&phase==0.)owner.reset();
+    }
+    double coverage()const{return phase*phase*(3.-2.*phase);}
+};
+
+struct TerraceFace {Box box;int side;};
+template<class Emit>
+void terraceFaces(const Site& site,std::size_t index,const Deferred& hidden,Emit emit){
+    const auto a=site.parts[index].box;
+    const auto equal=[](double x,double y){return std::abs(x-y)<1e-10;};
+    for(int side=0;side<6;++side){
+        const int axis=side/2;
+        if(axis==1){emit(TerraceFace{a,side});continue;}
+        const int across=2-axis;
+        const bool high=side%2;
+        const double boundary=high?a.hi[axis]:a.lo[axis];
+        double opaqueLo=a.hi.y,opaqueHi=a.hi.y;
+        for(std::size_t j=0;j<std::min(site.count,TerraceCount);++j){
+            if(j==index||hidden.test(j))continue;
+            const auto b=site.parts[j].box;
+            if(!equal(boundary,high?b.lo[axis]:b.hi[axis])||
+               !equal(a.lo[across],b.lo[across])||!equal(a.hi[across],b.hi[across]))continue;
+            opaqueLo=std::max(a.lo.y,b.lo.y);
+            opaqueHi=std::min(a.hi.y,b.hi.y);
+            break;
+        }
+        if(opaqueLo>=opaqueHi){emit(TerraceFace{a,side});continue;}
+        if(a.lo.y<opaqueLo){Box below=a;below.hi.y=opaqueLo;emit(TerraceFace{below,side});}
+        if(opaqueHi<a.hi.y){Box above=a;above.lo.y=opaqueHi;emit(TerraceFace{above,side});}
+    }
+}
 struct Journal {
     std::set<Identity> found;
     bool contains(Anchor a)const{return found.contains(identity(a));}
     bool discover(Anchor a){return found.size()<MaxDiscoveries&&found.insert(identity(a)).second;}
-    void write(std::ostream& out)const{
+    void write(std::ostream& out,const char* tag="fractal1")const{
         if(found.empty())return;
-        out<<"fractal1 "<<found.size();
+        out<<tag<<" "<<found.size();
         for(auto i:found)out<<" "<<i.kind<<" "<<i.x<<" "<<i.z<<" "<<i.key;
         out<<"\n";
     }

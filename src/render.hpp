@@ -71,6 +71,9 @@ struct View {
     int groundContactCount{};
     Vec fractalLight{}; // camera-relative in the shader, radius in world metres
     float fractalLightRadius{};
+    Vec fractalHostAnchor{};
+    float fractalHostFade{};
+    int fractalHostMode{}; // 1: owner dissolve, 2: admit only its tagged story mesh
     bool sees(Box bounds,double aspect,double distance) const;
 };
 // User-selectable graphics settings, independent of saves and simulation.
