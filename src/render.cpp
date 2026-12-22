@@ -331,7 +331,7 @@ const std::string fieldFragmentStorage =
 in vec3 surface,terrainPosition,n,sunlight;
 flat in vec3 tint;
 in vec3 skinTint;
-uniform bool terrainSurface,twoSidedLeaf;
+uniform bool terrainSurface,twoSidedLeaf,ultraRootReceiver;
 uniform sampler3D geology;
 uniform vec3 detailPhase0,detailPhase1,woodPhase0,woodPhase1;
 uniform float detailFrequency,detailBlend,detailAmount,detailInvBody;
@@ -1108,7 +1108,18 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     }
     float directLight=1.0;
     if(canopyActive){
-        float direct=canopySun(surface,geometricNormal);
+        vec3 receiver=geometricNormal;
+        if(ultraRootReceiver && terrainSurface && layer==8 && coastalReceiver<.125){
+            // PCF receives the actual shadow map, but individual plane
+            // slopes jump across triangles on the gently rounded timber.
+            // Use a bounded part of the shared pre-relief vertex slope at
+            // the rising collar only, not on the bole or authored parts.
+            vec3 smoothNormal=normalize(n);
+            float collar=smoothstep(.055,.42,smoothNormal.y)*(1.-smoothstep(.72,.96,smoothNormal.y));
+            float aligned=smoothstep(.58,.88,dot(geometricNormal,smoothNormal));
+            receiver=normalize(mix(receiver,smoothNormal,.52*collar*aligned));
+        }
+        float direct=canopySun(surface,receiver);
         directLight=mix(1.0,direct,shadowWeight);
         // Retain cool sky bounce in shadow; warm direct light only through
         // openings. Local lamps and the torch are added afterwards.
@@ -2732,6 +2743,7 @@ void Renderer::drawSky(){
 
 void Renderer::configureField(unsigned shader){
     configureCanopy(shader);
+    glUniform1i(uni(shader,"ultraRootReceiver"),graphics_.foliage>=4);
     uvec(shader,"rustleCenter",view.rustleCenter);
     glUniform2f(uni(shader,"rustle"),view.rustleRadius,view.rustleStrength);
     F breeze[4]{};
