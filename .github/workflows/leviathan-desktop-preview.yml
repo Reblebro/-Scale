@@ -60,7 +60,7 @@ jobs:
           ./dx-geometry-bridge-smoke
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/terrain-view-budget-test.cpp -o terrain-view-budget-test
           ./terrain-view-budget-test
-          for check in ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke; do
+          for check in ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc "tests/$check.cpp" -o "$check"
             "./$check"
           done
@@ -70,6 +70,15 @@ jobs:
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/ocean-optics-render.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o ocean-optics-render
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/graphics-options-smoke.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o graphics-options-smoke
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/renderer-allocation-regression.cpp immersion-render.o -Wl,--wrap=SDL_GL_GetProcAddress -Wl,-l:libSDL2-2.0.so.0 -o renderer-allocation-regression
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/graphics-preset-state-smoke.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o graphics-preset-state-smoke
+          ./graphics-preset-state-smoke
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/foliage-render-smoke.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o foliage-render-smoke
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/trail-lantern-render-smoke.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o trail-lantern-render-smoke
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Isrc tests/world-scale-smoke.cpp immersion-render.o src/world.cpp src/settlement.cpp -Wl,-l:libSDL2-2.0.so.0 -o world-scale-smoke
+          ./world-scale-smoke
+          mkdir -p foliage-fixture-proof lantern-fixture-proof
+          timeout 120 xvfb-run -a ./foliage-render-smoke "$PWD/foliage-fixture-proof"
+          timeout 120 xvfb-run -a ./trail-lantern-render-smoke "$PWD/lantern-fixture-proof"
           timeout 120 xvfb-run -a ./renderer-allocation-regression
           timeout 120 xvfb-run -a ./living-sky-render "$PWD/sky-fixture-proof"
           timeout 120 xvfb-run -a ./ocean-optics-render "$PWD/ocean-fixture-proof"
@@ -135,7 +144,14 @@ jobs:
           SCALE_PRESET_CAPTURE_ONLY=1 timeout 300 xvfb-run -a -s '-screen 0 2560x1440x24' ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/preset-proof/frame" | tee preset-native.txt
           grep -Fq 'PRESET ultra: 3840x2160 -> 1920x1080' preset-native.txt
           grep -Fq 'PASS actual 1080p preset allocations and manual render-scale override' preset-native.txt
-          python3 ../tools/verify_immersion_captures.py preset-proof/frame --presets
+          python3 ../tools/verify_immersion_captures.py preset-proof/frame --presets --preset-pills
+          mkdir -p art-proof
+          SCALE_ART_CAPTURE_ONLY=1 timeout 360 xvfb-run -a -s '-screen 0 2560x1440x24' ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/art-proof/frame" | tee art-native.txt
+          grep -Fq 'PASS actual generated-world art matrix:' art-native.txt
+          python3 ../tools/verify_art_captures.py art-proof/frame
+          mkdir -p floor-proof
+          SCALE_FOREST_FLOOR_CAPTURE_ONLY=1 timeout 240 xvfb-run -a ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/floor-proof/frame" | tee floor-native.txt
+          grep -Fq 'PASS native forest floor tier switches at one shared rebuild per frame' floor-native.txt
       - name: Retain native Linux immersion proof
         uses: actions/upload-artifact@v4
         with:
@@ -143,6 +159,8 @@ jobs:
           path: |
             installed/immersion-proof/*.ppm
             installed/preset-proof/*.ppm
+            installed/art-proof/*.ppm
+            installed/floor-proof/*.ppm
           if-no-files-found: error
       - name: Rehearse exact Linux picker updates from stable and preview, with rollback
         env:
@@ -210,7 +228,7 @@ jobs:
           if errorlevel 1 exit /b 1
           terrain-view-budget-test.exe
           if errorlevel 1 exit /b 1
-          for %%i in (ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke) do (
+          for %%i in (ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke) do (
             cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc /Isrc tests\%%i.cpp /Fe:%%i.exe
             if errorlevel 1 exit /b 1
             %%i.exe
@@ -312,6 +330,14 @@ jobs:
             New-Item -ItemType Directory -Force $presetDir | Out-Null
             $presetPrefix=Join-Path $presetDir 'frame'
             $presetArgs='--renderer opengl --no-save --preview-graphics "' + $presetPrefix + '"'
+            $artDir=Join-Path (Get-Location).Path 'art-proof'
+            New-Item -ItemType Directory -Force $artDir | Out-Null
+            $artPrefix=Join-Path $artDir 'frame'
+            $artArgs='--renderer opengl --no-save --preview-graphics "' + $artPrefix + '"'
+            $floorDir=Join-Path (Get-Location).Path 'floor-proof'
+            New-Item -ItemType Directory -Force $floorDir | Out-Null
+            $floorPrefix=Join-Path $floorDir 'frame'
+            $floorArgs='--renderer opengl --no-save --preview-graphics "' + $floorPrefix + '"'
             foreach ($argsLine in @('--no-save --verify-goblin-ai',
                                     '--no-save --verify-goblin-animation',
                                     '--no-save --verify-horror horror-native',
@@ -320,7 +346,9 @@ jobs:
                                     '--renderer opengl --no-save --campaign-sub-play-test',
                                     $journalArgs,
                                     $immersionArgs,
-                                    $presetArgs)) {
+                                    $presetArgs,
+                                    $artArgs,
+                                    $floorArgs)) {
               $info.Arguments=$argsLine
               if ($argsLine -eq $immersionArgs) {
                 $info.EnvironmentVariables['SCALE_IMMERSION_CAPTURE_ONLY']='1'
@@ -328,6 +356,12 @@ jobs:
               if ($argsLine -eq $presetArgs) {
                 $info.EnvironmentVariables['SCALE_PRESET_CAPTURE_ONLY']='1'
               } else { $info.EnvironmentVariables.Remove('SCALE_PRESET_CAPTURE_ONLY') }
+              if ($argsLine -eq $artArgs) {
+                $info.EnvironmentVariables['SCALE_ART_CAPTURE_ONLY']='1'
+              } else { $info.EnvironmentVariables.Remove('SCALE_ART_CAPTURE_ONLY') }
+              if ($argsLine -eq $floorArgs) {
+                $info.EnvironmentVariables['SCALE_FOREST_FLOOR_CAPTURE_ONLY']='1'
+              } else { $info.EnvironmentVariables.Remove('SCALE_FOREST_FLOOR_CAPTURE_ONLY') }
               $check=[Diagnostics.Process]::new()
               $check.StartInfo=$info
               try {
@@ -335,7 +369,8 @@ jobs:
                 $null=$check.Handle
                 $stdout=$check.StandardOutput.ReadToEndAsync()
                 $stderr=$check.StandardError.ReadToEndAsync()
-                if (!$check.WaitForExit(300000)) { $check.Kill(); throw "$argsLine timed out" }
+                $timeout=if ($argsLine -eq $artArgs) { 360000 } else { 300000 }
+                if (!$check.WaitForExit($timeout)) { $check.Kill(); throw "$argsLine timed out" }
                 $output = $stdout.GetAwaiter().GetResult()
                 $output | Write-Host
                 $stderr.GetAwaiter().GetResult() | Write-Host
@@ -358,8 +393,16 @@ jobs:
                       $output -notlike '*PASS actual 1080p preset allocations and manual render-scale override*') {
                     throw 'Windows actual 4K preset allocation proof missing'
                   }
-                  python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_immersion_captures.py') $presetPrefix --presets
+                  python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_immersion_captures.py') $presetPrefix --presets --preset-pills
                   if ($LASTEXITCODE -ne 0) { throw 'Windows preset screenshots invalid' }
+                }
+                if ($argsLine -eq $artArgs) {
+                  if ($output -notlike '*PASS actual generated-world art matrix:*') { throw 'Windows real art proof missing' }
+                  python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_art_captures.py') $artPrefix
+                  if ($LASTEXITCODE -ne 0) { throw 'Windows art screenshots invalid' }
+                }
+                if ($argsLine -eq $floorArgs -and $output -notlike '*PASS native forest floor tier switches at one shared rebuild per frame*') {
+                  throw 'Windows real ground-cover tier proof missing'
                 }
                 if ($argsLine -like '*--verify-world-threads*') {
                   if ($output -notlike '*PASS Keeper Dispatches:*' -or !(Test-Path -LiteralPath "$journalProof.dispatch.ppm" -PathType Leaf)) {
@@ -433,6 +476,8 @@ jobs:
           path: |
             installed/immersion-proof/*.ppm
             installed/preset-proof/*.ppm
+            installed/art-proof/*.ppm
+            installed/floor-proof/*.ppm
           if-no-files-found: error
       - name: Rehearse installed stable Windows update without publishing
         shell: pwsh

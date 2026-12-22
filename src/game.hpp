@@ -62,11 +62,12 @@ struct GeneratorState {
 };
 struct Chunks {
     bool proxyOnly=false;
-    Mesh terrain,proxy,exact,contours,trees,leafSprigs,groundCover,trailPosts,trailFlames;
+    Mesh terrain,proxy,exact,contours,trees,leafSprigs,crownFlourishes,groundCover,trailPosts,trailFlames,trailGlass;
     std::uint64_t version=0,treeVersion=0,exactVersion=0;
     std::chrono::steady_clock::time_point lastTerrainUpload{};
-    bool treeReady=false,treeDetail=false;
+    bool treeReady=false,treeDetail=false,richTreeDetail=false;
     int depth=-1;
+    int groundCoverTier=-1;
     unsigned shoreWaterFaces{},coastalOpticsVertices{};
 };
 struct DetailMesh {
@@ -587,6 +588,7 @@ class Game {
 
     void updateLesson();
     void terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly);
+    void groundCoverMesh(Chunks& mesh,Cell chunk,bool proxyOnly);
     void finerMesh(const World& matter,DetailMesh& mesh,Bounds area,int level,std::uint64_t revision);
     double lightAt(Cell location) const;
     int prepareMatterDetails(const World& matter,std::array<DetailMesh,FineDepth>& cache,

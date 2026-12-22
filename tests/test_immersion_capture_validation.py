@@ -73,3 +73,17 @@ class ImmersionCaptureValidation(unittest.TestCase):
         Path(f"{self.prefix}-ultra.ppm").write_bytes(Path(f"{self.prefix}-high.ppm").read_bytes())
         with self.assertRaises(ValueError):
             capture.verify_presets(self.prefix,self.size)
+
+    def test_active_preset_color_signature_and_custom(self):
+        size=(960,540)
+        data=bytearray(bytes((20,33,51))*size[0]*size[1])
+        self.assertEqual(capture.highlighted_preset(data,size),[])
+        for n in range(5):
+            scale=.75
+            x=int((size[0]-1200*scale)/2+(22+126*n+7)*scale)
+            y=int((size[1]-665*scale)/2+(563+4)*scale)
+            i=(y*size[0]+x)*3
+            data[i:i+3]=bytes((66,48,24))
+            self.assertEqual(capture.highlighted_preset(data,size),[n])
+            data[i:i+3]=bytes((20,33,51))
+        self.assertEqual(capture.highlighted_preset(data,size),[])

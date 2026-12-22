@@ -2,6 +2,8 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <cstring>
+#include <chrono>
 
 int main(){
     using namespace grounddetail;
@@ -31,6 +33,64 @@ int main(){
         assert(a.points[i].z==b.points[i].z);
         assert(a.points[i].y>28.99f && a.points[i].y<31.5f);
     }
+    GraphicsOptions options;
+    for(int preset:{0,1,4}){options.preset(preset);assert(detail(options)==Detail::Sparse);}
+    options.preset(2);assert(detail(options)==Detail::High);
+    options.resolution=200;assert(detail(options)==Detail::High);
+    options.preset(3);assert(detail(options)==Detail::Ultra);
+    options.resolution=70;assert(detail(options)==Detail::Ultra);
+    Geometry sparse,high,ultra,repeated;
+    const auto start=std::chrono::steady_clock::now();
+    assert(emitFloor(sparse,world,tx,tz,seed,Detail::Sparse)==0 && sparse.points.empty());
+    const int dense=emitFloor(high,world,tx,tz,seed,Detail::High);
+    const int fuller=emitFloor(ultra,world,tx,tz,seed,Detail::Ultra);
+    assert(emitFloor(repeated,world,tx,tz,seed,Detail::Ultra)==fuller);
+    assert(dense>first && fuller>=dense*1.5 && fuller<=FloorGrid*FloorGrid);
+    assert(high.points.size()<=maxFloorVertices(Detail::High));
+    assert(ultra.points.size()<=maxFloorVertices(Detail::Ultra));
+    assert(repeated.points.size()==ultra.points.size());
+    bool flowers=false,grasses=false,stones=false;
+    for(std::size_t i=0;i<ultra.points.size();++i){
+        const auto& v=ultra.points[i];
+        assert(std::memcmp(&v,&repeated.points[i],sizeof(v))==0);
+        assert(v.x>=-.55 && v.x<32.55 && v.z>=-.55 && v.z<32.55);
+        assert(v.y>=28.96 && v.y<29.78);
+        assert(!natural::trailSurface(tx*32.+v.x,tz*32.+v.z,seed));
+        grasses|=int(v.id)==Leaves;flowers|=int(v.id)==Enamel;stones|=int(v.id)==Stone;
+    }
+    assert(grasses&&flowers&&stones);
+    // High's exact set is present unmodified in Ultra; only extra sites appear.
+    std::size_t match=0;
+    for(const auto& v:ultra.points)if(match<high.points.size() &&
+       std::memcmp(&v,&high.points[match],sizeof(v))==0)++match;
+    assert(match==high.points.size());
+    // Real winding trail formula on a flat test support at the capture seed
+    // and tile. Increased verge density must never put a blade on the path.
+    constexpr std::uint64_t trailSeed=62108432;
+    World vergeWorld([](Cell p){return p.y<29?int(Grass):int(Air);});
+    TerrainRoof vergeRoof;vergeRoof.elevation={29,29,29,29};
+    for(int z=32;z<64;++z)for(int x=0;x<32;++x)vergeWorld.defineRoof({x,0,z},vergeRoof);
+    for(auto tier:{Detail::High,Detail::Ultra}){
+        Geometry verge;
+        assert(emitFloor(verge,vergeWorld,0,1,trailSeed,tier)>0);
+        int atEdge=0;
+        for(const auto& v:verge.points){
+            assert(!natural::trailSurface(v.x,32.+v.z,trailSeed));
+            if(natural::trailEdge(v.x,32.+v.z,trailSeed)>-1.98)++atEdge;
+        }
+        assert(atEdge>0);
+        std::cout<<"Winding-path verge vertices: "<<atEdge<<" without walking-line intrusion\n";
+    }
+    World wet([](Cell p){return p.y<24?int(Water):int(Air);});
+    TerrainRoof bed;bed.elevation={23,23,23,23};
+    for(int z=tz*32;z<(tz+1)*32;++z)for(int x=tx*32;x<(tx+1)*32;++x)wet.defineRoof({x,0,z},bed);
+    Geometry noWaterCover;
+    assert(emitFloor(noWaterCover,wet,tx,tz,seed,Detail::Ultra)==0 && noWaterCover.points.empty());
+    std::cout<<"Forest floor: High "<<dense<<" sites / "<<high.points.size()
+             <<" vertices; Ultra "<<fuller<<" sites / "<<ultra.points.size()
+             <<" vertices; same placements at common sites; Low/Pace use original layer only; "
+             <<std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count()
+             <<" us aggregate fixture time.\n";
     std::cout<<"Human-scale groundcover: "<<first<<" rooted plants, deterministic positions, "
              <<vertical<<" degree vertical projection passed\n";
 }

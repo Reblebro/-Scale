@@ -63,11 +63,41 @@ def verify_presets(prefix, size=(1920,1080)):
     return frames
 
 
+def highlighted_preset(data, size):
+    """Read the stable inset of each actual preset button, avoiding text."""
+    width, height = size
+    scale = min(width/1280, height/720, 2.4)
+    frame_x = (width-1200*scale)/2
+    frame_y = (height-665*scale)/2
+    lit = []
+    for i in range(5):
+        x = int(frame_x+(22+126*i+7)*scale)
+        y = int(frame_y+(563+4)*scale)
+        r,g,b = data[(y*width+x)*3:(y*width+x)*3+3]
+        if r>43 and r>g>b:
+            lit.append(i)
+    return lit
+
+
+def verify_preset_pills(prefix):
+    # The manual-override proof has no matching button.
+    for name, expected in (("low",[0]),("high",[2]),("ultra",[3]),("custom",[])):
+        path=Path(f"{prefix}-{name}.ppm")
+        ppm(path, (1920,1080))
+        with path.open("rb") as f:
+            for _ in range(3):
+                f.readline()
+            data=f.read()
+        if highlighted_preset(data,(1920,1080)) != expected:
+            raise ValueError(f"incorrect active preset highlight: {name}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prefix", type=Path)
     parser.add_argument("--before", type=Path, help="optional separately verified baseline prefix")
     parser.add_argument("--presets", action="store_true", help="verify three 1080p game preset captures")
+    parser.add_argument("--preset-pills", action="store_true", help="check the native Graphics menu highlight and custom override")
     args = parser.parse_args(argv)
     try:
         if args.presets:
@@ -75,6 +105,9 @@ def main(argv=None):
                 raise ValueError("--before is only for the immersion matrix")
             for name,digest in verify_presets(args.prefix).items():
                 print(f"{name}: {digest}")
+            if args.preset_pills:
+                verify_preset_pills(args.prefix)
+                print("PASS active Low/High/Ultra pill and no custom override highlight")
             print("PASS three distinct 1080p game preset captures without fixture HUD sentinel")
             return
         current = verify(args.prefix)

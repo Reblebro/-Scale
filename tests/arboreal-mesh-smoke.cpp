@@ -2,6 +2,7 @@
 #include "../src/natural-world.hpp"
 #include <cassert>
 #include <iostream>
+#include <cstring>
 #include <map>
 #include <set>
 #include <unordered_set>
@@ -41,6 +42,42 @@ int main(){
     const auto leavesRight=triangles(rhsLeaves,{8,0,0});auto leavesMerged=triangles(lhsLeaves,{});
     leavesMerged.insert(leavesRight.begin(),leavesRight.end());assert(leavesMerged==triangles(wholeLeaves,{}));
     assert(!whole.points.empty() && !wholeLeaves.points.empty());
+    assert(!arbor::richFoliage(0)&&!arbor::richFoliage(1)&&!arbor::richFoliage(2)&&arbor::richFoliage(3));
+    // Use a connected trunk and crown crossing the test tile boundary.
+    const auto tree=[](Cell p){
+        if(p.y>=1&&p.y<=8&&std::abs(p.x-8)<=1&&std::abs(p.z-7)<=1)return int(Timber);
+        if(p.y>=6&&length(p.v()-Vec{8.,8.5,7.})<4.)return int(Leaves);
+        return int(Air);
+    };
+    const auto support=[](Vec){return std::optional<double>{1.40};};
+    Geometry low,lowSprigs,high,highSprigs,flourish,orphans,ignore,orphanFlourish;
+    arbor::mesh(low,lowSprigs,{{0,0,0},{16,16,16}},tree,true);
+    arbor::mesh(high,highSprigs,{{0,0,0},{16,16,16}},tree,true,&flourish,support);
+    arbor::mesh(orphans,ignore,{{0,0,0},{16,16,16}},tree,true,&orphanFlourish);
+    const auto same=[](const Geometry& a,const Geometry& b){
+        return a.points.size()==b.points.size()&&
+            std::memcmp(a.points.data(),b.points.data(),a.points.size()*sizeof(Vertex))==0;
+    };
+    assert(same(low,high)&&same(lowSprigs,highSprigs)); // nothing changed on Low
+    assert(!flourish.points.empty()&&flourish.points.size()<=2*lowSprigs.points.size());
+    int leafVertices=0,rootVertices=0;
+    for(const auto& v:flourish.points){
+        if(v.id==float(Leaves))++leafVertices;
+        if(v.id==float(Timber)){++rootVertices;assert(v.y>=1.3f&&v.y<2.3f);}
+    }
+    assert(leafVertices>0&&rootVertices>0);
+    assert(std::none_of(orphanFlourish.points.begin(),orphanFlourish.points.end(),
+        [](const Vertex& p){return p.id==float(Timber);}));
+    Geometry loHigh,loSprigs,loDetail,hiHigh,hiSprigs,hiDetail;
+    arbor::mesh(loHigh,loSprigs,{{0,0,0},{8,16,16}},tree,true,&loDetail,support);
+    arbor::mesh(hiHigh,hiSprigs,{{8,0,0},{16,16,16}},tree,true,&hiDetail,support);
+    auto detail=triangles(loDetail,{});
+    const auto detailRight=triangles(hiDetail,{8,0,0});
+    detail.insert(detailRight.begin(),detailRight.end());
+    assert(detail==triangles(flourish,{}));
+    std::cout<<"PASS unchanged Low tree streams, split-tile rich canopy, "<<leafVertices/3
+             <<" extra leaf triangles and "<<rootVertices/3<<" grounded skirt triangles\n";
+
     // Closed manifold for a simple rounded volume, no exposed cube corners.
     using Point=std::array<int,3>;std::map<std::pair<Point,Point>,int> edges;
     bool rounded=false;

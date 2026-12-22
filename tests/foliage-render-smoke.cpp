@@ -38,7 +38,31 @@ int main(int argc,char** argv){
             r.faceCulling(false);r.finishHud();r.settle();
             if(argc>1)r.screenshot(std::filesystem::path(argv[1])/(optimized?"single.ppm":"double.ppm"));
         }
-        std::cout<<"PASS: leaf vertices "<<both.vertices<<" -> "<<single.vertices<<", conservative shadow culling\n";
+        Geometry tierShell,tierLow,tierHigh;
+        const auto woodland=[](Cell p){
+            if(p.y>=1&&p.y<7&&std::max(std::abs(p.x-6),std::abs(p.z-6))<=1)return int(Timber);
+            return p.y>=5&&length(p.v()-Vec{6.,8.,6.})<4.1?int(Leaves):int(Air);
+        };
+        arbor::mesh(tierShell,tierLow,{{0,0,0},{12,13,12}},woodland,true,
+            &tierHigh,[](Vec){return std::optional<double>{1.4};});
+        Mesh tierTrunk,tierLeaves,tierAccents;
+        tierTrunk.upload(tierShell);tierLeaves.upload(tierLow);tierAccents.upload(tierHigh);
+        tierTrunk.terrainSurface=tierLeaves.terrainSurface=tierAccents.terrainSurface=true;
+        tierLeaves.twoSidedLeaf=tierAccents.twoSidedLeaf=true;
+        assert(tierAccents.vertices>0&&tierAccents.vertices<=2*tierLeaves.vertices);
+        v.camera={-1,4,-4};v.forward=unit(Vec{6,5.8,6}-v.camera);
+        v.right=unit(cross(v.forward,{0,1,0}));v.up=cross(v.right,v.forward);
+        for(bool rich:{false,true}){
+            r.graphics().detail=rich?3:1;
+            r.start(v,480,320);
+            r.faceCulling(true);r.draw(tierTrunk);
+            r.faceCulling(false);r.draw(tierLeaves);
+            if(rich)r.draw(tierAccents);
+            r.finishHud();r.settle();
+            if(argc>1)r.screenshot(std::filesystem::path(argv[1])/(rich?"woodland-high.ppm":"woodland-low.ppm"));
+        }
+        std::cout<<"PASS: leaf vertices "<<both.vertices<<" -> "<<single.vertices
+                 <<", conservative shadow culling, extra crown/roots "<<tierAccents.vertices/3<<" triangles\n";
     }
     SDL_GL_DeleteContext(context);SDL_DestroyWindow(window);SDL_Quit();
 }

@@ -40,9 +40,9 @@ int trailHand(Vec p){
     const int gridZ=int(std::floor(p.z));
     return ((gridX^gridZ)&1)?-1:1;
 }
-void trailFixture(Geometry& posts,Geometry& flames,Vec p,double foundationBottom){
+void trailFixture(Geometry& posts,Geometry& flames,Geometry& glass,Vec p,double foundationBottom){
     lanternart::groundedFooting(posts,p,foundationBottom);
-    lanternart::post(posts,flames,p,2.20,trailHand(p));
+    lanternart::post(posts,flames,p,2.20,trailHand(p),&glass);
 }
 
 
@@ -1889,7 +1889,7 @@ const std::vector<Vec>& Game::cachedTrail(Cell tile){
 
 void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     horizon::Scope timing(horizon::TerrainMesh);
-    Geometry near,far,exact,contours,trees,leafSprigs,groundCover,trailPosts,trailFlames;
+    Geometry near,far,exact,contours,trees,leafSprigs,crownFlourishes,trailPosts,trailFlames,trailGlass;
     const Cell origin{chunk.x*32,0,chunk.z*32};
     const bool forestMesh=modernWorld && world.seed && world.sculptedTerrain;
     // Dual cells at the tile border need one sample from the adjacent tile.
@@ -1901,9 +1901,21 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
         return world.uneditedTreeMaterial(root);
     };
     const auto treeRevision=world.treeVersion(chunk);
+    const bool richTrees=!proxyOnly&&arbor::richFoliage(renderer.graphics().foliage);
     const bool rebuildTrees=forestMesh && (!mesh.treeReady || mesh.treeVersion!=treeRevision ||
-                                          (!proxyOnly && !mesh.treeDetail));
-    if(rebuildTrees)arbor::mesh(trees,leafSprigs,{origin,origin+Cell{32,world.heightLimit(),32}},treeSample,!proxyOnly);
+                                          (!proxyOnly && !mesh.treeDetail) ||
+                                          (richTrees && (!mesh.richTreeDetail || mesh.version!=world.meshVersion(chunk))));
+    const auto rootGround=[&](Vec p)->std::optional<double>{
+        const auto c=floorCell(p);
+        const auto* roof=world.roof(c);
+        if(!roof)return {};
+        const double y=roof->height(p.x-c.x,p.z-c.z);
+        const Cell top=floorCell({p.x,y-.035,p.z});
+        if(world.altered(top)||world.altered(top+Cell{0,1,0}))return {};
+        return y;
+    };
+    if(rebuildTrees)arbor::mesh(trees,leafSprigs,{origin,origin+Cell{32,world.heightLimit(),32}},
+        treeSample,!proxyOnly,richTrees?&crownFlourishes:nullptr,rootGround);
     // Repeated height, face and proxy queries share the same root-cell
     // samples. This cache is local to one rebuild, never stale after editing.
     constexpr int width=34;
@@ -2231,20 +2243,33 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     if(rebuildTrees){
         mesh.trees.upload(trees);mesh.trees.terrainSurface=true;
         mesh.leafSprigs.upload(leafSprigs);mesh.leafSprigs.terrainSurface=true;mesh.leafSprigs.twoSidedLeaf=true;
-        mesh.treeVersion=treeRevision;mesh.treeReady=true;mesh.treeDetail=!proxyOnly;
+        if(richTrees||mesh.richTreeDetail)mesh.crownFlourishes.upload(crownFlourishes);
+        mesh.crownFlourishes.terrainSurface=true;mesh.crownFlourishes.twoSidedLeaf=true;
+        mesh.treeVersion=treeRevision;mesh.treeReady=true;mesh.treeDetail=!proxyOnly;mesh.richTreeDetail=richTrees;
     }
-    // Decorative ground plants are chunk-local and rebuild with the terrain
-    // when sculpting changes the support beneath them.
-    if(forestMesh && !proxyOnly)grounddetail::emit(groundCover,world,chunk.x,chunk.z,*world.seed);
-    mesh.groundCover.upload(groundCover);mesh.groundCover.terrainSurface=true;
-    mesh.groundCover.twoSidedLeaf=true;
+    groundCoverMesh(mesh,chunk,proxyOnly);
     if(forestMesh)for(Vec p:cachedTrail(chunk))
-        trailFixture(trailPosts,trailFlames,p-origin.v(),
+        trailFixture(trailPosts,trailFlames,trailGlass,p-origin.v(),
                      natural::trailFoundationBottom(world,p)-origin.y);
-    mesh.trailPosts.upload(trailPosts);mesh.trailFlames.upload(trailFlames);
+    mesh.trailPosts.upload(trailPosts);mesh.trailFlames.upload(trailFlames);mesh.trailGlass.upload(trailGlass);
     mesh.version=world.meshVersion(chunk);mesh.exactVersion=world.exactMeshVersion(chunk);
     mesh.lastTerrainUpload=std::chrono::steady_clock::now();mesh.depth=depth;mesh.proxyOnly=proxyOnly;
 }
+
+void Game::groundCoverMesh(Chunks& mesh,Cell chunk,bool proxyOnly){
+    Geometry cover;
+    const auto tier=grounddetail::detail(renderer.graphics());
+    if(!proxyOnly && modernWorld && world.seed && world.sculptedTerrain){
+        grounddetail::emit(cover,world,chunk.x,chunk.z,*world.seed);
+        if(tier!=grounddetail::Detail::Sparse)
+            grounddetail::emitFloor(cover,world,chunk.x,chunk.z,*world.seed,tier);
+    }
+    mesh.groundCover.upload(cover);
+    mesh.groundCover.terrainSurface=true;
+    mesh.groundCover.twoSidedLeaf=true;
+    mesh.groundCoverTier=int(tier);
+}
+
 
 void Game::finerMesh(const World& matter,DetailMesh& mesh,Bounds area,int level,std::uint64_t revision){
     horizon::Scope timing(horizon::DetailMesh);
@@ -2839,15 +2864,14 @@ void Game::drawField(){
         for(int dz=-1;dz<=1;++dz)for(int dx=-1;dx<=1;++dx)
             for(Vec p:cachedTrail({tile.x+dx,0,tile.z+dz})){
                 // The light travels with the hanging cage, not the post base.
-                p=lanternart::hangingCenter(p,2.20,trailHand(p));
+                p=lanternart::trailLightSource(p,2.20,trailHand(p));
                 const double d=length(p-eye);
                 if(d<27)nearby.emplace_back(d,p);
             }
         std::sort(nearby.begin(),nearby.end(),[](const auto& a,const auto& b){return a.first<b.first;});
-        const float intensity=float(std::lerp(3.0,.48,view.daylight));
         for(const auto& [distance,p]:nearby){
             if(lampCount==lamps.size())break;
-            lamps[lampCount++]={p,intensity,true};
+            lamps[lampCount++]={p,lanternart::trailLightStrength(view.daylight,playTime,p),true};
         }
     }
     view.torchRange=flashlight?float(25*body()):0;
@@ -2918,6 +2942,7 @@ void Game::drawField(){
     std::size_t visibleTileCount=0;
     const auto now=std::chrono::steady_clock::now();
     const auto editTile=parent(floorCell(lastPlayerTerrainPoint),32);
+    const auto floorTier=grounddetail::detail(renderer.graphics());
     for(int radius=0;radius<=drawRadius;radius++)for(int dz=-radius;dz<=radius;dz++)for(int dx=-radius;dx<=radius;dx++){
         if(std::max(std::abs(dx),std::abs(dz))!=radius)continue;
         Cell tile{current.x+dx,0,current.z+dz};
@@ -2942,8 +2967,10 @@ void Game::drawField(){
         const bool treeEdited=mesh.treeReady && mesh.treeVersion!=world.treeVersion(tile);
         const bool exactDue=(exactEdited || treeEdited) && now-mesh.lastTerrainUpload>=
             std::chrono::milliseconds(localPlayer?32:180);
+        const bool newCrown=modernWorld&&world.seed&&world.sculptedTerrain&&!proxy&&
+            arbor::richFoliage(renderer.graphics().foliage)&&!mesh.richTreeDetail;
         const bool remake=mesh.depth<0 || edited || exactDue ||
-            (!proxy && (mesh.proxyOnly || depth+4<mesh.depth));
+            (!proxy && (mesh.proxyOnly || depth+4<mesh.depth)) || newCrown;
         // Only a mesh actually queued for rebuild needs a ready stencil.
         // No synchronous far-chunk generation from this draw budget.
         if(remake && rebuilds<rebuildBudget){
@@ -2952,6 +2979,12 @@ void Game::drawField(){
                 for(int az=-1;az<=1;++az)for(int ax=-1;ax<=1;++ax)
                     ready=ready && world.tileReady(tile.x+ax,tile.z+az);
             if(ready){terrainMesh(mesh,tile,depth,proxy);++rebuilds;}
+        }
+        if(!remake && !proxy && modernWorld && world.seed && world.sculptedTerrain &&
+           precision==0 && renderer.graphics().foliage>0 && mesh.groundCoverTier!=int(floorTier) &&
+           distanceSquared<=grounddetail::radius(floorTier)*grounddetail::radius(floorTier) &&
+           rebuilds<rebuildBudget){
+            groundCoverMesh(mesh,tile,false);++rebuilds;
         }
         if(mesh.depth<0 || (!radius && !inView(tile)))continue;
         const double farDistance=precision?18.:42.;
@@ -3027,20 +3060,26 @@ void Game::drawField(){
             1,0,visibleDepth?&cuts[0]:nullptr,0,0,distant?1.5f:visibleDepth?0.65f:0);
         if(!distant)renderer.draw(mesh.contours,location);
         renderer.draw(mesh.trees,location,1,0,visibleDepth?&cuts[0]:nullptr);
-        if((!distant || renderer.graphics().foliage==3) && mesh.leafSprigs.vertices && renderer.graphics().foliage>0 &&
-            (renderer.graphics().foliage>=2 || length(eye-location-Vec{16,0,16})<38)){
+        const auto foliage=renderer.graphics().foliage;
+        const bool richCrown=arbor::richFoliage(foliage)&&mesh.richTreeDetail&&mesh.crownFlourishes.vertices&&
+            distanceSquared<=60.*60.;
+        if((!distant || foliage==3) && (mesh.leafSprigs.vertices||richCrown) && foliage>0 &&
+            (foliage>=2 || length(eye-location-Vec{16,0,16})<38)){
             renderer.faceCulling(false);
-            renderer.draw(mesh.leafSprigs,location,1,0,visibleDepth?&cuts[0]:nullptr);
+            if(mesh.leafSprigs.vertices)renderer.draw(mesh.leafSprigs,location,1,0,visibleDepth?&cuts[0]:nullptr);
+            if(richCrown)renderer.draw(mesh.crownFlourishes,location,1,0,visibleDepth?&cuts[0]:nullptr);
             renderer.faceCulling(true);
         }
-        if(!distant && renderer.graphics().foliage>0 && precision==0 && mesh.groundCover.vertices){
+        if(!distant && renderer.graphics().foliage>0 && precision==0 && mesh.groundCover.vertices &&
+           mesh.groundCoverTier<=int(floorTier) &&
+           distanceSquared<=grounddetail::radius(floorTier)*grounddetail::radius(floorTier)){
             renderer.faceCulling(false);
             renderer.draw(mesh.groundCover,location);
             renderer.faceCulling(true);
         }
         renderer.draw(mesh.exact,location,1,0,nullptr,0,precision?0.14f:0);
         renderer.draw(mesh.trailPosts,location);
-        renderer.draw(mesh.trailFlames,location,1,0,nullptr,float(std::lerp(1.8,.65,double(view.daylight))));
+        renderer.draw(mesh.trailFlames,location,1,0,nullptr,float(std::lerp(1.25,.65,double(view.daylight))));
     }
     drawMatterDetails(detail,visibleDepth,cuts);
     renderer.faceCulling(false);
@@ -4753,6 +4792,12 @@ void Game::drawMap(float s){
 void Game::drawHud(){
     const float width=fieldWidth,height=fieldHeight;
     const float s=menuui::scale(int(width),int(height));
+    // The wider Graphics modal can bisect the gameplay size readout at the
+    // left margin. Keep the world preview but render a single HUD layer.
+    if(settingsPage==3){
+        drawSettings(s);
+        return;
+    }
     const float m=24*s;
     renderer.rect(0,0,width,43*s,{0.032f,0.065f,0.081f,0.94f});
     renderer.line(0,42*s,width,1,rule);
@@ -5390,14 +5435,19 @@ void Game::drawSettings(float s){
             renderer.text(box.x+355*k,box.y+7*k+lift,">",
                           selected?accentInk:subduedInk,.75f*k);
         }
+        const int activePreset=renderer.graphics().matchingPreset();
         for(int i=0;i<graphicsui::Presets;++i){
             const auto button=graphicsui::preset(dash,i);
+            const bool active=i==activePreset;
             renderer.rect(button.x,button.y,button.w,button.h,
+                          active?Color{.26f,.19f,.095f,.99f}:
                           button.contains(menuMouseX,menuMouseY)?
                           Color{.12f,.25f,.34f,.95f}:Color{.08f,.13f,.20f,.93f});
-            renderer.line(button.x,button.y+button.h-2*k,button.w,1*k,
-                          {.44f,.61f,.76f,.72f});
-            renderer.text(button.x+10*k,button.y+6*k,graphicsui::PresetNames[i],quietInk,.66f*k);
+            renderer.line(button.x,button.y+button.h-2*k,button.w,active?2*k:k,
+                          active?accentInk:Color{.44f,.61f,.76f,.72f});
+            if(active)renderer.rect(button.x+3*k,button.y+7*k,3*k,16*k,accentInk);
+            renderer.text(button.x+10*k,button.y+6*k,graphicsui::PresetNames[i],
+                          active?accentInk:quietInk,.66f*k);
         }
         const auto reset=graphicsui::reset(dash);
         renderer.rect(reset.x,reset.y,reset.w,reset.h,
@@ -5661,6 +5711,30 @@ void Game::draw(int width,int height) {
     if(level>=0)drawMicro();
     else drawField();
     renderer.drawSky();
+    // Render only the nearby front glass surfaces over the complete opaque
+    // scene and sky; the native light and opaque cage stay in their old pass.
+    // Low/Pace use the same open panes and do not submit any blended glass.
+    if(level<0 && modernWorld && world.seed && world.sculptedTerrain && precision==0 &&
+       renderer.graphics().detail==3 && !world.waterAt(camera())){
+        const Vec eye=camera();
+        struct PaneBatch{double distance;Cell tile;};
+        std::vector<PaneBatch> panes;
+        for(const auto& [tile,mesh]:chunks){
+            if(mesh.proxyOnly||!mesh.trailGlass.vertices||!mesh.trailGlass.localSphere.valid)continue;
+            const Vec origin{double(tile.x*32),0,double(tile.z*32)};
+            const double d=length(eye-origin-mesh.trailGlass.localSphere.center);
+            if(d-mesh.trailGlass.localSphere.radius<35.)panes.push_back({d,tile});
+        }
+        std::sort(panes.begin(),panes.end(),[](const auto& a,const auto& b){
+            if(a.distance!=b.distance)return a.distance>b.distance;
+            return std::pair{a.tile.x,a.tile.z}<std::pair{b.tile.x,b.tile.z};
+        });
+        if(!panes.empty()){
+            renderer.faceCulling(true);renderer.translucent(true);
+            for(const auto& p:panes)renderer.draw(chunks.at(p.tile).trailGlass,{double(p.tile.x*32),0,double(p.tile.z*32)});
+            renderer.translucent(false);renderer.faceCulling(false);
+        }
+    }
     if(objectInspection)drawInspectionObject();
     else if(!scoutSub.piloting)drawWeapon();
     endPhase(FramePhase::Sky);
@@ -6595,6 +6669,129 @@ void Game::previewGraphics(const std::filesystem::path& path){
     if(const auto* roof=world.roof(floorCell(feet)))feet.y=roof->height(x-std::floor(x),z-std::floor(z))+.01;
     yaw=std::atan2(natural::trailX(0,z+18,seed)-x,-18.0);pitch=-.12;
     solarClock=solarcycle::CycleSeconds*.5;night=false;witness.active=false;
+    if(const char* artProof=std::getenv("SCALE_ART_CAPTURE_ONLY");
+       artProof && std::string_view(artProof)=="1"){
+        readOnly();level=family=-1;precision=0;zoom=goalZoom=0.;
+        witness.active=armed=flashlight=crouched=false;swimming.reset();flying=false;
+        struct Scene{const char* label;Vec point;double yaw,pitch,hours;bool aerial;};
+        const Vec trail=feet;
+        const Scene pathScene{"trail",trail,yaw,pitch,12.,false};
+        const Cell tile=parent(floorCell(trail),32);
+        world.stream(floorCell(trail),3);
+        const auto stand=[&](Vec p)->std::optional<Vec>{
+            auto at=surveyGround(p);
+            if(!at)return {};
+            Vec foot=*at+Vec{0,.025,0};
+            if(overlapsField(foot,1.,PlayerHeight)||world.waterAt(foot+Vec{0,EyeHeight,0}))return {};
+            return foot;
+        };
+        const auto sceneAt=[&](const char* label,Vec foot,Vec aim,double hours,bool aerial){
+            const Vec d=aim-(foot+Vec{0,EyeHeight,0});
+            return Scene{label,foot,std::atan2(d.x,-d.z),std::atan2(d.y,std::hypot(d.x,d.z)),hours,aerial};
+        };
+        std::vector<Vec> posts;
+        for(int dz=-1;dz<=1;++dz)for(int dx=-1;dx<=1;++dx)
+            for(Vec p:cachedTrail({tile.x+dx,0,tile.z+dz}))if(length(p-trail)<45.)posts.push_back(p);
+        std::sort(posts.begin(),posts.end(),[&](Vec a,Vec b){return length(a-trail)<length(b-trail);});
+        std::optional<Scene> lanternScene;
+        for(Vec post:posts){
+            for(double radius:{3.4,4.4,5.4}){
+                for(int i=0;i<16&&!lanternScene;++i){
+                    const double angle=(i+4)*Pi/8.;
+                    auto foot=stand(post+Vec{radius*std::cos(angle),0,radius*std::sin(angle)});
+                    if(!foot)continue;
+                    const Vec aim=post+Vec{trailHand(post)*.19,1.28,0},d=aim-(*foot+Vec{0,EyeHeight,0});
+                    if(world.ray(*foot+Vec{0,EyeHeight,0},unit(d),FineDepth,length(d)-.10))continue;
+                    lanternScene=sceneAt("lantern",*foot,aim,19.4,false);
+                }
+                if(lanternScene)break;
+            }
+            if(lanternScene)break;
+        }
+        auto treeList=natural::treesNearTile(tile.x,tile.z,seed);
+        std::sort(treeList.begin(),treeList.end(),[&](const auto& a,const auto& b){
+            return std::hypot(a.x+.5-trail.x,a.z+.5-trail.z)<std::hypot(b.x+.5-trail.x,b.z+.5-trail.z);
+        });
+        std::optional<Scene> roots,canopy;
+        for(const auto& tree:treeList){
+            if(tree.village)continue;
+            const Vec center{tree.x+.5,double(tree.base),tree.z+.5};
+            if(std::hypot(center.x-trail.x,center.z-trail.z)>47.)continue;
+            std::optional<Scene> rootCandidate,crownCandidate;
+            for(int i=0;i<24&&!rootCandidate;++i){
+                const double a=i*Pi/12.,radius=std::max(4.6,tree.stemRadius+4.1);
+                const auto foot=stand(center+Vec{radius*std::cos(a),0,radius*std::sin(a)});
+                if(!foot)continue;
+                const Vec aim=center+Vec{0,1.7,0},d=aim-(*foot+Vec{0,EyeHeight,0});
+                const auto hit=world.ray(*foot+Vec{0,EyeHeight,0},unit(d),FineDepth,length(d));
+                if(!hit||hit->id!=Timber||hit->distance<1.4)continue;
+                rootCandidate=sceneAt("roots",*foot,aim,12.,false);
+            }
+            if(!rootCandidate)continue;
+            for(int i=0;i<24&&!crownCandidate;++i){
+                const double a=i*Pi/12.,radius=tree.radius+13.;
+                Vec foot=center+Vec{radius*std::cos(a),tree.height*.70,radius*std::sin(a)};
+                if(overlapsField(foot,1.,PlayerHeight)||world.waterAt(foot+Vec{0,EyeHeight,0}))continue;
+                const Vec aim=center+Vec{0,tree.height*.77,0},d=aim-(foot+Vec{0,EyeHeight,0});
+                const auto hit=world.ray(foot+Vec{0,EyeHeight,0},unit(d),FineDepth,length(d));
+                if(!hit||hit->id!=Leaves||hit->distance<4.)continue;
+                crownCandidate=sceneAt("canopy",foot,aim,12.,true);
+            }
+            if(crownCandidate){roots=rootCandidate;canopy=crownCandidate;break;}
+        }
+        if(!lanternScene||!roots||!canopy)throw std::runtime_error("Art proof: no clear seeded post or tree camera");
+        for(const auto& scene:{pathScene,*lanternScene,*roots,*canopy}){
+            feet=scene.point;yaw=scene.yaw;pitch=scene.pitch;flying=scene.aerial;
+            world.stream(floorCell(feet),3);
+            solarClock=solarcycle::CycleSeconds*scene.hours/24.;
+            night=solarcycle::at(solarClock).night;playTime=12.5;
+            renderer.graphics().preset(1);
+            for(int i=0;i<18;++i)draw(1280,720);
+            for(const auto& [preset,name]:std::array<std::pair<int,const char*>,3>{{{0,"low"},{2,"high"},{3,"ultra"}}}){
+                renderer.graphics().preset(preset);
+                // Warm the shared incremental tile budget at a smaller
+                // framebuffer, then capture the exact native drawable.
+                for(int i=0;i<18;++i)draw(640,360);
+                for(int i=0;i<2;++i)draw(1280,720);
+                renderer.settle();
+                capture(path.string()+"-"+scene.label+"-"+name+".ppm");
+            }
+            std::cout<<"ART "<<scene.label<<": "<<feet.x<<","<<feet.y<<","<<feet.z<<" / solar "<<scene.hours<<"\n";
+        }
+        renderer.graphics()=previous;
+        std::cout<<"PASS actual generated-world art matrix: trail, lantern, roots, canopy; three presets\n";
+        return;
+    }
+    if(const char* floorProof=std::getenv("SCALE_FOREST_FLOOR_CAPTURE_ONLY");
+       floorProof && std::string_view(floorProof)=="1"){
+        readOnly();
+        // Position and exposure are constant across all three native captures.
+        // Look toward the edge of the existing trail, not a planted showcase.
+        yaw+=.77;pitch=-.19;
+        std::size_t previousVertices=0;
+        constexpr std::array<std::pair<int,const char*>,3> settings{{{1,"sparse"},{2,"high"},{3,"ultra"}}};
+        for(const auto& [distance,name]:settings){
+            renderer.graphics()=previous;
+            renderer.graphics().foliage=distance==1?2:3;
+            renderer.graphics().distance=distance==1?2:distance;
+            for(int n=0;n<18;++n)draw(960,540);
+            std::size_t vertices=0;
+            const auto tier=grounddetail::detail(renderer.graphics());
+            for(const auto& [tile,mesh]:chunks){
+                const double nx=std::max({0.,tile.x*32.-camera().x,camera().x-(tile.x+1)*32.});
+                const double nz=std::max({0.,tile.z*32.-camera().z,camera().z-(tile.z+1)*32.});
+                if(nx*nx+nz*nz<=33.*33. && mesh.groundCoverTier==int(tier))vertices+=mesh.groundCover.vertices;
+            }
+            if(vertices<=previousVertices)throw std::runtime_error(std::string("Missing native forest floor tier ")+name);
+            previousVertices=vertices;
+            renderer.settle();
+            capture(path.string()+"-floor-"+name+".ppm");
+            std::cout<<"FOREST FLOOR "<<name<<": "<<vertices<<" buffered ground vertices within 33 m of tile bounds\n";
+        }
+        renderer.graphics()=previous;
+        std::cout<<"PASS native forest floor tier switches at one shared rebuild per frame\n";
+        return;
+    }
     if(const char* presetProof=std::getenv("SCALE_PRESET_CAPTURE_ONLY");
        presetProof && std::string_view(presetProof)=="1"){
         readOnly();
@@ -6607,7 +6804,8 @@ void Game::previewGraphics(const std::filesystem::path& path){
             key(One+preset);
             draw(width,height);renderer.settle();
             const int percent=graphicsbackend::PresetRenderPercents[std::size_t(preset)];
-            if(renderer.graphics().resolution!=percent||renderer.postprocessingUnavailable()||
+            if(renderer.graphics().resolution!=percent||renderer.graphics().matchingPreset()!=preset||
+               renderer.postprocessingUnavailable()||
                renderer.renderScaleLimitedByDriver()||renderer.internalRenderWidth()!=width*percent/100||
                renderer.internalRenderHeight()!=height*percent/100)
                 throw std::runtime_error(std::string("Preset did not allocate requested scene: ")+name);
@@ -6618,8 +6816,9 @@ void Game::previewGraphics(const std::filesystem::path& path){
         }
         graphicsRow=0;key(Left);
         draw(width,height);
-        if(renderer.graphics().resolution!=190||renderer.internalRenderWidth()!=3648||
+        if(renderer.graphics().resolution!=190||renderer.graphics().matchingPreset()!=-1||renderer.internalRenderWidth()!=3648||
            renderer.internalRenderHeight()!=2052)throw std::runtime_error("Manual supersampling override failed");
+        renderer.settle();capture(path.string()+"-custom.ppm");
         renderer.graphics()=previous;
         std::cout<<"PASS actual 1080p preset allocations and manual render-scale override\n";
         return;
@@ -6640,14 +6839,22 @@ void Game::previewGraphics(const std::filesystem::path& path){
     // navigation and returning to the parent settings page.
     key(platform::Escape);key(T);key(G);
     if(!paused || settingsPage!=3)throw std::runtime_error("Graphics tab failed to open");
-    key(One);if(renderer.graphics().resolution!=70)throw std::runtime_error("Low preset did not apply");
-    graphicsRow=0;key(Right);if(renderer.graphics().resolution!=80)throw std::runtime_error("Resolution adjustment failed");
+    key(One);if(renderer.graphics().resolution!=70 || renderer.graphics().matchingPreset()!=0)
+        throw std::runtime_error("Low preset did not apply and match");
+    graphicsRow=0;key(Right);if(renderer.graphics().resolution!=80 || renderer.graphics().matchingPreset()!=-1)
+        throw std::runtime_error("Resolution override did not clear preset match");
     const auto menu=graphicsui::frame(960,540);
     const auto bloomRow=graphicsui::row(menu,graphicsui::position(2));
     settingsClick(bloomRow.x+bloomRow.w-12*menu.s,
                   bloomRow.y+bloomRow.h*.5f,960,540);
     if(graphicsRow!=2 || renderer.graphics().bloom!=1)throw std::runtime_error("Graphics mouse adjustment failed");
-    key(Four);image("graphics-menu",2);
+    key(Five);if(renderer.graphics().matchingPreset()!=4)
+        throw std::runtime_error("Pace 120 preset did not match");
+    graphicsRow=8;key(Right);if(renderer.graphics().matchingPreset()!=-1)
+        throw std::runtime_error("Pace 120 must clear after a VSync override");
+    key(Four);if(renderer.graphics().matchingPreset()!=3)
+        throw std::runtime_error("Ultra preset did not match");
+    image("graphics-menu",2);
     key(platform::Escape);if(settingsPage!=1)throw std::runtime_error("Graphics back navigation failed");
     const float settingsScale=menuui::scale(960,540),settingsRight=(960+596*settingsScale)*.5f;
     const auto joystick=menuui::settingsHomeRow(1,960,540);

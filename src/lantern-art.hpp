@@ -8,91 +8,100 @@
 #include <algorithm>
 
 namespace lanternart {
-inline constexpr Color DarkMetal{.26f,.21f,.17f},Patina{.33f,.28f,.22f},
+inline constexpr Color DarkMetal{.23f,.25f,.25f},Patina{.33f,.29f,.25f},
     Bronze{.49f,.37f,.27f},EdgeGold{.70f,.54f,.35f},
-    SootGlass{.31f,.19f,.11f},GlassHighlight{.58f,.35f,.16f},
-    Flame{1.23f,.72f,.27f},Wood{.31f,.24f,.20f};
+    Iron{.36f,.38f,.38f},SootGlass{.34f,.29f,.23f},GlassHighlight{.51f,.48f,.40f},
+    Flame{1.24f,.60f,.23f},FlameCore{1.55f,1.04f,.52f},Wood{.31f,.24f,.20f};
+inline constexpr double TrailCageSize=.31;
+inline constexpr double WickLightHeight=-.075;
 inline Vec ring(Vec c,double radius,double offset,int index,int sides=8){
     const double angle=2*Pi*double(index)/sides;
     return {c.x+radius*std::cos(angle),c.y+offset,c.z+radius*std::sin(angle)};
 }
-inline void octagon(Geometry& out,Vec center,double radius,double y0,double y1,int id,Color color){
-    for(int i=0;i<8;i++){
-        const int j=(i+1)%8;
-        out.quad(ring(center,radius,y0,i),ring(center,radius,y0,j),
-                 ring(center,radius,y1,j),ring(center,radius,y1,i),id,color);
-    }
-}
-inline void loop(Geometry& frame,Vec center,double radius,int segments=10){
+inline void loop(Geometry& frame,Vec center,double radius,bool crosswise,int segments=10){
     // Visible chain links instead of a single solid wire. The links alternate
-    // along the two horizontal planes to read as an actual suspended chain.
+    // along perpendicular vertical planes to read as an actual suspended chain.
     for(int i=0;i<segments;i++){
         const double a=2*Pi*i/segments,b=2*Pi*(i+1)/segments;
-        const Vec p=center+Vec{radius*std::sin(a),radius*.7*std::cos(a),0};
-        const Vec q=center+Vec{radius*std::sin(b),radius*.7*std::cos(b),0};
+        const Vec p=center+Vec{crosswise?0.:radius*std::sin(a),radius*.7*std::cos(a),crosswise?radius*std::sin(a):0.};
+        const Vec q=center+Vec{crosswise?0.:radius*std::sin(b),radius*.7*std::cos(b),crosswise?radius*std::sin(b):0.};
         frame.tube(p,q,.005,BrassTexture,Patina,5);
     }
 }
-inline void cage(Geometry& frame,Geometry& glow,Vec center,double size){
+// The world mesh is opaque. Short glazing lips and one etched reflection
+// suggest smoke glass without painting a solid pane over the flame. The clear
+// part is actual open geometry, so it works from every angle on Low too.
+// When requested, the High/Ultra pass fills it with lightly tinted glass.
+inline void glazing(Geometry& frame,Vec center,double radius,double size,int i,int j,Geometry* glass=nullptr){
+    const Vec p=ring(center,radius*.96,0,i),q=ring(center,radius*.96,0,j);
+    const auto point=[&](double u,double v){return p+(q-p)*u+Vec{0,v*size,0};};
+    const auto strip=[&](double x,double y,double w,double h,Color color){
+        frame.quad(point(x,y),point(x,y+h),point(x+w,y+h),point(x+w,y),BrassTexture,color);
+    };
+    strip(.02,-.37,.96,.095,SootGlass);
+    strip(.02,.29,.96,.077,SootGlass);
+    strip(.02,-.275,.09,.565,SootGlass);
+    strip(.89,-.275,.09,.565,SootGlass);
+    frame.quad(point(.68,.29),point(.78,.29),point(.93,.10),point(.86,.10),
+               BrassTexture,GlassHighlight);
+    if(glass)glass->quad(point(.105,-.278),point(.105,.295),point(.895,.295),
+                         point(.895,-.278),LanternGlassTexture,{.45f,.37f,.27f});
+}
+inline void cage(Geometry& frame,Geometry& glow,Vec center,double size,Geometry* glass=nullptr){
     constexpr int sides=8;
     const double radius=size*.36,lower=-size*.47,upper=size*.43;
-    // Soften the previous solid, neon-orange lamps: dark smoke-amber panes
-    // enclosing a small separate incandescent wick. Frame geometry catches
-    // nearby light while the glass is not a giant emissive surface.
     for(int i=0;i<sides;i++){
         const int j=(i+1)%sides;
-        const double shade=(i%3==0)?.84:1.0;
-        frame.quad(ring(center,radius*.95,lower*.84,i),ring(center,radius*.95,lower*.84,j),
-                   ring(center,radius*.95,upper*.81,j),ring(center,radius*.95,upper*.81,i),
-                   Lamp,{float(SootGlass.r*shade),float(SootGlass.g*shade),float(SootGlass.b*shade)});
-        // Two faint seams catch the candle through the smoked glass.
-        frame.tube(ring(center,radius*.964,lower*.15,i),
-                   ring(center,radius*.964,lower*.15,j),size*.008,
-                   BrassTexture,Patina,4);
-        frame.tube(ring(center,radius*.96,upper*.17,i),
-                   ring(center,radius*.96,upper*.17,j),size*.008,
-                   BrassTexture,Patina,4);
-        // An eight-point brass skeleton with raised glass retainers.
+        glazing(frame,center,radius,size,i,j,glass);
+        // Cast-iron uprights and collars, with small brass fasteners rather
+        // than broad brass rails that read as bright stripes at night.
         frame.tube(ring(center,radius,lower*.97,i),ring(center,radius,upper*.95,i),
-                   size*.030,BrassTexture,Bronze,6);
+                   size*.026,Steel,Iron,5);
         frame.tube(ring(center,radius,lower,i),ring(center,radius,lower,j),
-                   size*.043,BrassTexture,DarkMetal,6);
+                   size*.042,Steel,DarkMetal,5);
         frame.tube(ring(center,radius,upper,i),ring(center,radius,upper,j),
-                   size*.039,BrassTexture,EdgeGold,6);
-        // Stepped eaves. Roof panels are angled towards a small crown, giving
-        // the lamp a recognizable silhouette at menu-preview scale.
+                   size*.036,Steel,Iron,5);
         const Vec ridge=center+Vec{0,upper+size*.24,0};
-        frame.triangle(ring(center,radius*1.17,upper+size*.035,i),
-                       ring(center,radius*1.17,upper+size*.035,j),ridge,
-                       BrassTexture,Patina);
-        frame.tube(ring(center,radius*1.17,upper+size*.035,i),
-                   ring(center,radius*1.17,upper+size*.035,j),size*.017,
-                   BrassTexture,Bronze,5);
+        frame.triangle(ring(center,radius*1.18,upper+size*.035,j),
+                       ring(center,radius*1.18,upper+size*.035,i),ridge,Steel,DarkMetal);
+        frame.tube(ring(center,radius*1.18,upper+size*.035,i),
+                   ring(center,radius*1.18,upper+size*.035,j),size*.018,Steel,Iron,5);
         const Vec drip=center+Vec{0,lower-size*.13,0};
-        frame.triangle(ring(center,radius*1.10,lower-size*.025,j),
-                       ring(center,radius*1.10,lower-size*.025,i),drip,
-                       BrassTexture,DarkMetal);
-        frame.stone(ring(center,radius,upper,i),size*.022,
-                    BrassTexture,EdgeGold,3,5);
+        frame.triangle(ring(center,radius*1.10,lower-size*.025,i),
+                       ring(center,radius*1.10,lower-size*.025,j),drip,Steel,DarkMetal);
+        frame.stone(ring(center,radius,upper,i),size*.018,BrassTexture,Bronze,3,5);
     }
-    octagon(frame,center,radius*.97,lower*.84,lower*.72,BrassTexture,Patina);
-    octagon(frame,center,radius*.97,upper*.71,upper*.81,BrassTexture,Bronze);
-    // Little suspended soot tray and a glass-covered flame. The center is
-    // brighter than the cage; the whole object is no longer a glowing cube.
-    frame.tube(center+Vec{0,lower*.72,0},center+Vec{0,lower*.58,0},
-               size*.12,BrassTexture,DarkMetal,8);
-    glow.tube(center+Vec{0,-size*.14,0},center+Vec{0,size*.08,0},
-              size*.061,FluxTexture,Flame,8);
-    glow.stone(center+Vec{0,size*.045,0},size*.068,FluxTexture,
-               {1.30f,.86f,.41f},5,8);
-    frame.stone(center+Vec{0,upper+size*.26,0},size*.05,BrassTexture,EdgeGold,4,8);
+    const Vec burner=center+Vec{0,-size*.32,0};
+    frame.tube(burner,burner+Vec{0,size*.105,0},size*.125,Steel,DarkMetal,8);
+    frame.tube(burner+Vec{0,size*.105,0},burner+Vec{0,size*.18,0},
+               size*.015,Steel,DarkMetal,5);
+    // A pale, teardrop wick inside warm lobes, not a straight orange column.
+    const Vec base=center+Vec{0,-size*.15,0};
+    const Vec belly=center+Vec{0,-size*.053,0};
+    const Vec tip=center+Vec{size*.051,size*.21,0};
+    for(int i=0;i<6;i++){
+        const int j=(i+1)%6;
+        const Vec a=ring(belly,size*.083,0,i,6),b=ring(belly,size*.083,0,j,6);
+        glow.triangle(a,b,base,FluxTexture,FlameCore);
+        glow.triangle(b,a,tip,FluxTexture,Flame);
+    }
+    frame.stone(center+Vec{0,upper+size*.26,0},size*.046,Steel,Iron,4,8);
     frame.tube(center+Vec{0,upper+size*.26,0},center+Vec{0,upper+size*.33,0},
-               size*.021,BrassTexture,EdgeGold,6);
+               size*.021,Steel,Iron,6);
 }
 inline Vec hangingCenter(Vec foot,double height,int orientation){
     return foot+Vec{(orientation<0?-1.:1.)*.46,height-.29,0};
 }
-inline void post(Geometry& frame,Geometry& glow,Vec foot,double height,int orientation=1){
+inline Vec trailLightSource(Vec foot,double height,int orientation){
+    return hangingCenter(foot,height,orientation)+Vec{0,WickLightHeight*TrailCageSize,0};
+}
+inline float trailLightStrength(double daylight,double time,Vec source){
+    constexpr double tau=2*Pi;
+    const double phase=std::remainder(source.x*.671+source.z*.371,tau);
+    const double drift=.035*std::sin(time*2.3+phase)+.028*std::sin(time*5.4+phase*2);
+    return float(std::lerp(2.65,.34,std::clamp(daylight,0.,1.))*(1+drift));
+}
+inline void post(Geometry& frame,Geometry& glow,Vec foot,double height,int orientation=1,Geometry* glass=nullptr){
     const double side=orientation<0?-1.:1.;
     const Vec cap=foot+Vec{0,height,0};
     // Foundation, raised post grain, dark side channels and bronze plaques.
@@ -136,10 +145,10 @@ inline void post(Geometry& frame,Geometry& glow,Vec foot,double height,int orien
     // Actual small chain links below the bracket, terminating at the finial.
     const Vec lantern=hangingCenter(foot,height,orientation);
     for(int i=0;i<3;i++){
-        Vec middle=foot+Vec{side*.46,height+.025-i*.073,0};
-        loop(frame,middle,.036,10);
+        Vec middle=foot+Vec{side*.46,height+.066-i*.047,0};
+        loop(frame,middle,.036,i%2!=0);
     }
-    cage(frame,glow,lantern,.31);
+    cage(frame,glow,lantern,TrailCageSize,glass);
 }
 // Excavation-resistant trail footing. Extends below the original lantern
 // base to the next existing stone so the post does not look suspended when

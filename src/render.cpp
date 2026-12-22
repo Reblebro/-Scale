@@ -329,6 +329,17 @@ vec3 groundColor(vec3 p,vec3 normal,out float relief){
         vec3 darkBark=vec3(.19,.115,.065), lightBark=vec3(.49,.34,.22);
         vec3 bark=mix(darkBark,lightBark,furrow)*(.84+.31*broad);
         bark+=vec3(.10,.062,.031)*(fibers-.5);
+        if(surfaceQuality==3){
+            // Pigment and bump follow the same split bark plates. Existing
+            // volume samples suffice, and a pixel footprint suppresses
+            // distant crawling instead of adding shader displacement.
+            float split=folds+.21*(fibers-.5);
+            float mask=1.-smoothstep(.09,.28,fwidth(split));
+            float groove=1.-smoothstep(.21,.46,split);
+            float chamfer=smoothstep(.42,.64,split);
+            bark=mix(bark,bark*vec3(.73,.69,.64)+vec3(.057,.032,.017)*chamfer,groove*mask*.83);
+            relief=mix(relief,(.62*chamfer+.38*fibers),.66*mask);
+        }
         float moss=smoothstep(.62,.82,texture(geology,p*(1.1/64.0)+vec3(.13,.43,.27)).r);
         return mix(bark,vec3(.24,.29,.12),moss*(.22+.33*max(normal.y,0.0)))*(.84+.30*fibers);
     }
@@ -575,6 +586,15 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
 #ifdef LOG_DEPTH
     gl_FragDepth=clamp(log2(max(distanceToEye/depthNear,1.0))*depthNormalization,0.0,1.0);
 #endif
+    // Trail glass is a dedicated front-facing transparent pass after the
+    // opaque world and sky. It never writes depth or covers the wick opaquely.
+    if(layer==72){
+        float facing=abs(dot(geometricNormal,normalize(-surface)));
+        float rim=pow(1.-clamp(facing,0.,1.),3.);
+        float fade=1.-smoothstep(26.,40.,distanceToEye);
+        vec3 reflection=mix(tint*(.20+.40*ambient),sky*.70+vec3(.13,.095,.064),rim);
+        pixel=vec4(reflection,mix(.10,.28,rim)*fade);return;
+    }
     if(distanceToEye>=fog){
         vec3 farRay=normalize(surface);
         float scatter=max(0.,dot(farRay,fieldSun));scatter*=scatter;scatter*=scatter;
@@ -707,7 +727,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             }
         }
         if(surfaceQuality>0){
-            float strength=layer==8?.040:layer==9?.018:layer==1?.016:.025;
+            float strength=layer==8?(surfaceQuality==3?.052:.040):layer==9?.018:layer==1?.016:.025;
             faceNormal=materialNormal(surface,normalize(faceNormal),relief,strength*(surfaceQuality==3?1.45:1.));
         }
     }

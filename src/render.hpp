@@ -8,7 +8,8 @@
 #include <vector>
 #include <unordered_map>
 
-enum SurfaceTexture { SkinTexture=32,ClothTexture,LeatherTexture,BrassTexture,FluxTexture,RoofingTexture,TextureCount,NorthSkinTexture=TextureCount,WitnessSkinTexture,WitnessBoneTexture,WitnessToothTexture,TrailSurfaceTexture,WitnessEyeTexture,WitnessMantleTexture,RifleMetalTexture,RifleGlowTexture,RifleGripTexture,RifleLensTexture,SuitWeaveTexture,SuitArmorTexture,SuitRubberTexture,SuitLightTexture,GoblinSkinTexture,GoblinHairTexture,GoblinLeatherTexture,GoblinBronzeTexture,GoblinClothTexture,GoblinAmberTexture,GoblinEyeTexture,DeerFurTexture,FeedingBloodTexture,NorthMaskTexture,NorthMetalTexture,NorthClothTexture,NorthGlowTexture,GateStoneTexture,GateEnergyTexture,GateRuneTexture,FortressMasonryTexture,FortressWoodTexture,FortressShingleTexture };
+enum SurfaceTexture { SkinTexture=32,ClothTexture,LeatherTexture,BrassTexture,FluxTexture,RoofingTexture,TextureCount,NorthSkinTexture=TextureCount,WitnessSkinTexture,WitnessBoneTexture,WitnessToothTexture,TrailSurfaceTexture,WitnessEyeTexture,WitnessMantleTexture,RifleMetalTexture,RifleGlowTexture,RifleGripTexture,RifleLensTexture,SuitWeaveTexture,SuitArmorTexture,SuitRubberTexture,SuitLightTexture,GoblinSkinTexture,GoblinHairTexture,GoblinLeatherTexture,GoblinBronzeTexture,GoblinClothTexture,GoblinAmberTexture,GoblinEyeTexture,DeerFurTexture,FeedingBloodTexture,NorthMaskTexture,NorthMetalTexture,NorthClothTexture,NorthGlowTexture,GateStoneTexture,GateEnergyTexture,GateRuneTexture,FortressMasonryTexture,FortressWoodTexture,FortressShingleTexture,LanternGlassTexture };
+static_assert(LanternGlassTexture==72);
 struct Color { float r,g,b,a=1; };
 struct Vertex { float x,y,z,nx,ny,nz,u,v,id,r,g,b; };
 class Geometry {
@@ -77,6 +78,19 @@ struct GraphicsOptions {
     int value(int row) const;
     void adjust(int row,int direction);
     void preset(int level);
+    int matchingPreset() const {
+        // Match the fields each preset owns, not a last-clicked button.
+        // preset() preserves FOV/renderer and picture presets preserve pacing;
+        // Pace 120 overwrites VSync/FPS, so a pacing override invalidates it.
+        auto actual=*this;
+        actual.motionBlur=0;
+        for(int level=0;level<int(graphicsbackend::PresetRenderPercents.size());++level){
+            auto expected=actual;
+            expected.preset(level);
+            if(expected==actual)return level;
+        }
+        return -1;
+    }
     std::string label(int row) const;
     void load(const std::filesystem::path& file);
     void save(const std::filesystem::path& file) const;
