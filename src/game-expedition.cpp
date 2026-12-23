@@ -341,6 +341,11 @@ void Game::makeExpeditionModels(){
     pulsefx::buildFragments(soil,stone,wood,metal,crystal,flesh);
     pulseSoil.upload(soil);pulseStone.upload(stone);pulseWood.upload(wood);
     pulseMetal.upload(metal);pulseCrystal.upload(crystal);pulseFlesh.upload(flesh);
+    for(std::size_t material=0;material<miningCracks.size();++material){
+        const auto kind=pulsefx::SurfaceKind(material);
+        for(int stage=0;stage<3;++stage){Geometry cracks;miningstroke::crackArt(cracks,kind,stage);miningCracks[material][stage].upload(cracks);}
+        Geometry dust;miningstroke::dustArt(dust,kind);miningDust[material].upload(dust);
+    }
     roundModel.upload(round);flashModel.upload(flash);
 }
 
@@ -412,6 +417,7 @@ void Game::drawWeapon(){
     const int quality=renderer.graphics().weaponFX;
     const int wakeCount=pulsefx::trailSamples(quality,2);
     const int debrisCount=pulsefx::fragmentCount(quality,2);
+    drawMiningFracture();
     drawToolChips();
     for(const auto& bolt:bolts){
         if(bolt.age>=bolt.flight+pulsefx::MarkLife ||
@@ -575,10 +581,23 @@ void Game::drawWeapon(){
 }
 
 
-void Game::noteToolChips(Vec point,Vec normal,int material){
+void Game::noteToolChips(Vec point,Vec normal,int material,bool settling){
     auto& chip=toolChips[nextToolChip++%toolChips.size()];
     chip={point,unit(normal),0.,level<0?body():innerSize(),family,level,
-          pulsefx::classifySurface(material),std::uint32_t(nextToolChip)};
+          pulsefx::classifySurface(material),std::uint32_t(nextToolChip),settling};
+    toolImpactSound(material,settling?.43:.79,chip.scale);
+}
+void Game::notePlacement(Vec point,Vec normal,int material){
+    noteToolChips(point,normal,material,true);
+}
+void Game::drawMiningFracture(){
+    if(!miningStroke.target||!wantsCapture()||armed||scoutSub.piloting)return;
+    const auto& stroke=miningStroke;
+    const auto kind=pulsefx::classifySurface(stroke.target->id);
+    const Vec n=stroke.normal;
+    if(length(n)<.5)return;
+    const auto& mesh=miningCracks[std::size_t(kind)][std::size_t(stroke.stage())];
+    renderer.draw(mesh,stroke.point+n*(stroke.scale*.004),stroke.scale,std::atan2(n.x,n.z),nullptr,0,0,0,false,pulsefx::visualPitch(n));
 }
 void Game::drawToolChips(){
     const int quality=renderer.graphics().weaponFX;
@@ -593,13 +612,27 @@ void Game::drawToolChips(){
             default:break;
         }
         const double fade=pulsefx::fragmentSize(chip.age,pulsefx::ToolLife);
-        for(int i=0;i<pulsefx::toolFragments(quality);++i){
+        for(int i=0;i<(chip.settling?std::max(2,pulsefx::toolFragments(quality)/2):pulsefx::toolFragments(quality));++i){
             const Vec offset=pulsefx::fragmentOffset(chip.normal,chip.seed,i,chip.age,chip.scale,
                                                       pulsefx::Impact::Terrain,chip.surface);
-            renderer.draw(*mesh,chip.point+offset,chip.scale*(.38+.11*(i%4))*fade,
+            renderer.draw(*mesh,chip.point+offset*(chip.settling?.38:1.),chip.scale*(.38+.11*(i%4))*fade*(chip.settling?.53:1.),
                           double(i)+chip.age*11.,nullptr,
                           chip.surface==pulsefx::SurfaceKind::Metal?float(.72*fade):0,
                           0,0,false,-chip.age*7.+i*.54);
+        }
+        // Soft, camera-facing dust uses an already uploaded mesh and a
+        // bounded analytic drift. Placement emits a low settling puff.
+        const double t=chip.age/pulsefx::ToolLife;
+        if(quality>0&&t<1.&&chip.surface!=pulsefx::SurfaceKind::Metal){
+            renderer.translucent(true);
+            for(int i=0;i<(quality>=3?4:2);++i){
+                const double angle=i*2.39996+double(chip.seed%13);
+                const Vec drift{std::cos(angle)*t*.13,.045+.13*t,std::sin(angle)*t*.13};
+                const Vec pos=chip.point+(chip.normal*(.06+.17*t)+drift)*chip.scale;
+                const double radius=chip.scale*(.18+.30*t)*(chip.settling?.78:1.);
+                renderer.draw(miningDust[std::size_t(chip.surface)],pos,radius,Pi-yaw,nullptr,float(.65*(1.-t)),0,0,false,-pitch);
+            }
+            renderer.translucent(false);
         }
     }
 }

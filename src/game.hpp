@@ -10,6 +10,7 @@
 #include "witness-horror.hpp"
 #include "render.hpp"
 #include "pulse-vfx.hpp"
+#include "mining-stroke.hpp"
 #include "north-art.hpp"
 #include "world.hpp"
 #include "micro.hpp"
@@ -399,11 +400,20 @@ class Game {
         Vec point{},normal{}; double age=1,scale=1;
         int family=-2,level=-2;
         pulsefx::SurfaceKind surface=pulsefx::SurfaceKind::Stone;
-        std::uint32_t seed{};
+        std::uint32_t seed{};bool settling{};
     };
     std::array<ToolChip,6> toolChips{};
     std::size_t nextToolChip{};
-    void noteToolChips(Vec point,Vec normal,int material);
+    void noteToolChips(Vec point,Vec normal,int material,bool settling=false);
+    void notePlacement(Vec point,Vec normal,int material);
+    miningstroke::Stroke miningStroke;
+    std::array<std::array<Mesh,3>,5> miningCracks;
+    std::array<Mesh,5> miningDust;
+    std::optional<miningstroke::Target> miningTarget(bool exact) const;
+    void requestMining(bool exact);
+    void advanceMining(double dt);
+    void drawMiningFracture();
+    void drainMiningProof(); // native input acceptance, advances the actual stroke clock
     void drawToolChips();
     struct DepthPoint {Vec feet{};double yaw{},pitch{},zoom{};};
     std::array<DepthPoint,micro::Count> rope{};

@@ -716,6 +716,7 @@ bool Game::shovel(int id,bool deposit){
     if(moved){
         if(level<0)notePlayerTerrainEdit(point);
         if(!deposit)noteToolChips(point,normal,id);
+        else notePlacement(point,normal,id);
         bag[material]+=deposit?-moved:moved;
         const bool broke=!deposit && level<0 && requiresPick(id) && !bag[IronPick] && bag[Pick] && --pickUses<=0;
         if(broke)bag[Pick]=0;
@@ -723,6 +724,52 @@ bool Game::shovel(int id,bool deposit){
         focus();
     }else message(deposit?"Not enough clear space for one unit":"Not enough connected material for one unit; shrink to dig smaller pieces");
     return true;
+}
+std::optional<miningstroke::Target> Game::miningTarget(bool exact) const{
+    if(!modernWorld||armed||scoutSub.piloting||!wantsCapture()||deviceTarget||gateTarget||!target||
+       furniture(target->id)||(!sculptable(target->id)&&!homestead::buildingMaterial(target->id)&&target->id!=CampTile))return {};
+    const int id=target->id;
+    if(protectedMaterial(id)&&!(id==CampTile&&bag[IronPick]))return {};
+    if(level<0&&requiresPick(id)&&bag[Pick]<FullBlock&&!bag[IronPick])return {};
+    if(!homestead::canReceive(bag[harvestMaterial(id)]))return {};
+    return miningstroke::Target{target->cell,target->level,level<0?precision:realmTier(),id,family,level,exact};
+}
+void Game::requestMining(bool exact){
+    focus();
+    if(const auto next=miningTarget(exact)){
+        const Vec at=camera()+viewDirection(yaw,pitch)*target->distance;
+        const Vec n=length(target->surfaceNormal)>.5?target->surfaceNormal:target->normal.v();
+        miningStroke.start(*next,at,n,1./subdivisions(next->editTier),bag[IronPick]>0);
+        return;
+    }
+    miningStroke.cancel();
+    const auto before=level<0?world.revision():layer(family,level).blocks().revision();
+    const Vec point=target?camera()+viewDirection(yaw,pitch)*target->distance:camera();
+    collect(exact);
+    if(before!=(level<0?world.revision():layer(family,level).blocks().revision()))noticeWitness(point);
+}
+void Game::advanceMining(double dt){
+    if(!miningStroke.target)return;
+    const auto current=miningTarget(miningStroke.target->exact);
+    const int material=miningStroke.target->id;
+    const bool done=miningStroke.advance(dt,current);
+    if(!miningStroke.target)return;
+    if(miningStroke.stage()!=miningStroke.emittedStage){
+        miningStroke.emittedStage=miningStroke.stage();
+        toolImpactSound(material,.33,level<0?body():innerSize());
+    }
+    if(!done)return;
+    const bool exact=miningStroke.target->exact;
+    const Vec point=miningStroke.point;
+    miningStroke.cancel();
+    const auto before=level<0?world.revision():layer(family,level).blocks().revision();
+    collect(exact);
+    if(before!=(level<0?world.revision():layer(family,level).blocks().revision()))noticeWitness(point);
+}
+void Game::drainMiningProof(){
+    // Verification inputs use the same deferred transaction as live clicks.
+    for(int frame=0;frame<120&&miningStroke.target;++frame)advanceMining(1./120.);
+    if(miningStroke.target)throw std::runtime_error("Mining stroke did not resolve");
 }
 void Game::collect(bool exact) {
     focus();
@@ -923,6 +970,8 @@ void Game::place(bool exact) {
             }
         }
         if(placed){
+            const auto bounds=homestead::cellBox(cell,tier);
+            notePlacement(Vec{(bounds.lo.x+bounds.hi.x)*.5,bounds.hi.y,(bounds.lo.z+bounds.hi.z)*.5},{0,1,0},id);
             bag[id]-=FullBlock;
             message(std::string("Built ")+materialName(id)+" | "+amount(bag[id])+" left");
             focus();
@@ -965,7 +1014,7 @@ void Game::place(bool exact) {
         const double size=1.0/subdivisions(level);
         const auto lo=cell.v()*size;
         if(World::playerBox(innerFeet,innerSize(),hullHeight()).intersects({lo,lo+Vec{size,size,size}}))return;
-        if(area.setDetail(level,cell,id)){bag[id]-=FullBlock;message(std::string("Placed ")+materialName(id));}
+        if(area.setDetail(level,cell,id)){notePlacement(lo+Vec{size*.5,size,size*.5},{0,1,0},id);bag[id]-=FullBlock;message(std::string("Placed ")+materialName(id));}
         return;
     }
     if(mounted(id)){
@@ -993,6 +1042,7 @@ void Game::place(bool exact) {
     if(World::playerBox(feet,body(),hullHeight()).intersects({lo,hi}))return;
     if(world.apply({level,cell,id})>0){
         notePlayerTerrainEdit(lo+Vec{size*.5,size*.5,size*.5});
+        notePlacement(lo+Vec{size*.5,size,size*.5},{0,1,0},id);
         bag[id]-=FullBlock;
         message(std::string("Placed ")+materialName(id)+"  "+meters(size));
     }
@@ -1600,12 +1650,7 @@ void Game::key(int key) {
         if(interact(true)){if(oldFamily==family && oldLevel==level)noticeWitness(point);return;}
     }
     if(key==F)flashlight=!flashlight;
-    if(key==I){
-        const auto before=level<0?world.revision():layer(family,level).blocks().revision();
-        const Vec point=target?camera()+viewDirection(yaw,pitch)*target->distance:camera();
-        collect(true);
-        if(before!=(level<0?world.revision():layer(family,level).blocks().revision()))noticeWitness(point);
-    }
+    if(key==I)requestMining(true);
     if(key==Tab){
         inventory=true;
         inventoryFocus=0;
@@ -1717,18 +1762,14 @@ void Game::button(int button,bool modifier) {
     if(!wantsCapture() || scoutSub.piloting)return;
     if(button==1){
         if(armed)fire();
-        else{
-            const auto before=level<0?world.revision():layer(family,level).blocks().revision();
-            const Vec point=target?camera()+viewDirection(yaw,pitch)*target->distance:camera();
-            collect();
-            if(before!=(level<0?world.revision():layer(family,level).blocks().revision()))noticeWitness(point);
-        }
+        else requestMining(false);
     }
     if(button==2){
         focus();
         if(target)selectMaterial(furniture(target->id)?furnitureBase(target->id):harvestMaterial(target->id));
     }
     if(button==3 && (!armed || modifier)){
+        miningStroke.cancel();
         const auto before=level<0?world.revision():layer(family,level).blocks().revision();
         const int oldFamily=family,oldLevel=level;
         const Vec point=target?camera()+viewDirection(yaw,pitch)*target->distance:camera();
@@ -1770,7 +1811,7 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
     statusTime=std::max(0.0,statusTime-dt);
     if(portalZoom && (!ownsWeapon() || (level<0?entrance()<0:length(innerFeet-micro::Descent)>3.1)))
         portalZoom=false;
-    if(!wantsCapture()){smoothInput={};footstepGait.reset();}
+    if(!wantsCapture()){smoothInput={};footstepGait.reset();miningStroke.cancel();}
     if(!paused){
         if(wantsCapture()){
             const int steps=std::max(1,int(std::ceil(dt*60)));
@@ -1789,6 +1830,7 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
                 crawled=true;message("Survey logged: Quartz chamber");
             }
         }else if(level>=0)focus();
+        advanceMining(dt);
         aiming=!scoutSub.piloting && armed && controls.aim && !controls.crouch && wantsCapture();
         if(!armed || scoutSub.piloting)sightBlend=0;
         if(autoFireEnabled && armed && controls.fire && !scoutSub.piloting && wantsCapture() &&
@@ -7280,10 +7322,43 @@ void Game::previewGraphics(const std::filesystem::path& path){
         updateExpedition(.094);shot("stone-impact");
         armed=false;
         const auto beforeMining=nextToolChip;
-        collect(true);
-        check(nextToolChip==beforeMining+1 && world.sample(0,hitBlock).amount==0,
-            "actual mining did not record a visual chip and clear its voxel");
+        const auto miningRevision=world.revision();const auto stock=bag[Stone];
+        shot("stone-before");
+        requestMining(true);
+        check(miningStroke.target.has_value()&&world.revision()==miningRevision&&bag[Stone]==stock,
+            "progress begins without changing authoritative material");
+        const double duration=miningStroke.seconds;
+        advanceMining(duration*.20);shot("stone-fracture-early");
+        check(miningStroke.stage()==0&&world.revision()==miningRevision,"early crack edited terrain");
+        advanceMining(duration*.35);shot("stone-fracture-middle");
+        check(miningStroke.stage()==1&&world.revision()==miningRevision,"middle crack edited terrain");
+        advanceMining(duration*.35);shot("stone-fracture-late");
+        check(miningStroke.stage()==2&&world.revision()==miningRevision,"late crack edited terrain");
+        advanceMining(duration*.11);
+        check(nextToolChip==beforeMining+1 && world.sample(0,hitBlock).amount==0&&bag[Stone]==stock+FullBlock,
+            "actual mining did not record a visual chip and clear exactly one voxel");
         updateExpedition(.09);shot("stone-chips");
+        // A replacement must still consume one exact block, then emits
+        // a bounded settling puff without any temporary collision shell.
+        const Cell support=hitBlock+Cell{0,-1,0};
+        check(world.apply({0,support,Stone,{},true})>0,"placement support unavailable");
+        const auto miningFeet=feet;const auto miningYaw=yaw,miningPitch=pitch;
+        selectMaterial(Stone);constructionMode=true;
+        bool snapped=false;
+        for(int i=0;i<8&&!snapped;++i){
+            const double angle=i*Pi/4.;
+            feet=hitBlock.v()+Vec{.5+2.1*std::cos(angle),1.7,.5+2.1*std::sin(angle)};
+            aim(support.v()+Vec{.5,1.,.5});focus();
+            const auto placing=constructionCell();
+            snapped=placing&&*placing==hitBlock&&constructionReady(*placing,Stone);
+        }
+        check(snapped,"placement proof did not target removed owner");
+        const auto beforeBuild=bag[Stone];place(true);constructionMode=false;
+        check(bag[Stone]+FullBlock==beforeBuild&&world.sample(0,hitBlock).amount>0,"replacement did not commit exact cost");
+        check(toolChips[(nextToolChip-1)%toolChips.size()].settling,"placement cue missing");
+        updateExpedition(.07);shot("stone-placement");
+        world.apply({0,hitBlock,Air});world.apply({0,support,Air});
+        feet=miningFeet;yaw=miningYaw;pitch=miningPitch;focus();
         const auto initialChips=nextToolChip;
         for(int tier=0;tier<=FineDepth;++tier){
             const double scale=mobility::tierSize(tier);
@@ -9602,6 +9677,11 @@ void Game::verifyModern(const std::filesystem::path& data){
     const auto editStart=std::chrono::steady_clock::now();
     const auto priorEdit=world.revision();
     button(1);
+    check(miningStroke.target.has_value()&&world.revision()==priorEdit&&bag[Dirt]==0,
+          "mining starts with intact matter and unchanged inventory");
+    advanceMining(.05);
+    check(miningStroke.stage()==0&&world.revision()==priorEdit,"first visible fracture does not edit world");
+    drainMiningProof();
     const auto editUs=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-editStart).count();
     scoopTrace("after");
     std::cerr<<"TERRA input-to-edit CPU us="<<editUs<<" revisionBefore="<<priorEdit
@@ -9618,10 +9698,10 @@ void Game::verifyModern(const std::filesystem::path& data){
     bag[Pick]=bag[IronPick]=0;aim(seam);
     const auto oreStart=bag[IronOre];
     const auto revision=world.revision();
-    button(1);
+    button(1);drainMiningProof();
     check(world.revision()==revision && bag[IronOre]==oreStart,
           "surface ore still requires a pick");
-    bag[Pick]=FullBlock;pickUses=2;button(1);
+    bag[Pick]=FullBlock;pickUses=2;button(1);drainMiningProof();
     const auto exposed=world.ray(seam+Vec{0,1,0},{0,-1,0},0,2);
     check((!exposed || exposed->distance>1.20) && !world.sample(0,{96,58,93}).amount &&
           bag[IronOre]==oreStart+FullBlock && pickUses==1,"mining ore removes one unit and consumes one pick use");
@@ -9644,14 +9724,14 @@ void Game::verifyModern(const std::filesystem::path& data){
         if(i==0){
             bag[Timber]=homestead::MaxStock;
             const auto revision=world.revision();
-            key(I);button(1);
+            key(I);drainMiningProof();button(1);drainMiningProof();
             check(bag[Timber]==homestead::MaxStock && world.revision()==revision &&
                   world.sample(0,source).amount==FullVolume,
                   "full timber inventory rejects exact and ordinary gathering without removing terrain");
             bag[Timber]=0;
         }
         const auto prior=bag[Timber];
-        key(I);
+        key(I);drainMiningProof();
         check(bag[Timber]==prior+FullBlock && !world.sample(0,source).amount,
               "homestead gather uses one actual timber block");
     }
@@ -10506,7 +10586,7 @@ void Game::verifySession(const std::filesystem::path& data){
     };
     auto mine=[&](int x,int y,int z){
         aim(Vec{double(x)+0.5,double(y)+0.5,double(z)+0.5});
-        key(I);
+        key(I);drainMiningProof();
     };
     auto bay=[&](int x,int y,int z){
         for(int dx=0;dx<3;dx++)for(int dz:{0,-1,1})mine(x+(x<0?-dx:dx),y,z+dz);
@@ -10561,7 +10641,7 @@ void Game::verifySession(const std::filesystem::path& data){
     check(target.has_value() && target->level>=2,"pick a fine block on chamber floor");
     const auto piece=*target;
     const auto before=bag[harvestMaterial(piece.id)];
-    key(I);
+    key(I);drainMiningProof();
     check(world.sample(piece.level,piece.cell).amount==0
           && bag[harvestMaterial(piece.id)]==before+FullBlock,"harvest a full resource from a fine block");
     check(world.sample(0,parent(piece.cell,subdivisions(piece.level))).amount==FullVolume-volume(piece.level),
@@ -10616,7 +10696,7 @@ void Game::verifySession(const std::filesystem::path& data){
             if(!target || target->cell!=cell || protectedMaterial(target->id))continue;
             const int id=harvestMaterial(target->id);
             const auto count=bag[id];
-            key(I);
+            key(I);drainMiningProof();
             if(atomic.at(cell)==Air && bag[id]==count+FullBlock){mined=true;stolen=cell;}
         }
     check(mined && level==6,"harvest an atom site for a full resource");
@@ -10639,7 +10719,7 @@ void Game::verifySession(const std::filesystem::path& data){
     check(target && target->level==3 && target->id==Stone,"aim at a small part of a full cube");
     const Hit chipCut=*target;
     const auto balance=bag[Stone];
-    key(I);
+    key(I);drainMiningProof();
     check(bag[Stone]==balance+FullBlock && !world.sample(chipCut.level,chipCut.cell).amount,
         "exact mining of small stone gives a whole inventory block");
     aim({feet.x+0.094,60.99,feet.z+0.05});
@@ -10671,7 +10751,7 @@ void Game::verifySession(const std::filesystem::path& data){
     check(target && target->id==CopperOre && target->level==3,"aim at tiny ore");
     const Cell oreHole=target->cell;
     const auto oreCount=bag[CopperOre];
-    key(I);
+    key(I);drainMiningProof();
     check(bag[CopperOre]==oreCount+FullBlock,"a tiny ore drop is one whole block");
     feet={24.30,61.0002,-10.48};
     wheel(-100);
@@ -10694,7 +10774,7 @@ void Game::verifySession(const std::filesystem::path& data){
     const auto stoneBefore=bag[Stone],dirtBefore=bag[Dirt];
     aim(Leaf{shard,1,Stone}.bounds().lo+Vec{0.125,0.125,0.125});
     check(target && target->level==1 && target->cell==shard,"coarse aim hits a real shard");
-    key(I);
+    key(I);drainMiningProof();
     check(world.sample(1,shard).id==Stone && bag[Stone]==stoneBefore &&
           bag[Dirt]==dirtBefore,"mixed fragments cannot be exchanged for a full-size resource");
     const double floorHeight=feet.y;
@@ -10993,12 +11073,12 @@ void Game::verifySession(const std::filesystem::path& data){
     check(combatRoom.set(shield,Stone),"place a test shield in crawler arena");
     aim(crawler.feet+Vec{0,0.79,0});
     const auto shotBefore=shotSequence;
-    button(1);
+    button(1);drainMiningProof();
     check(shotSequence==shotBefore+1 && rifleLoaded==4 && bag[PulseRounds]==4LL*FullBlock,
           "shielded shot emits one round and conserves magazine accounting");
     check(!critters.defeated[0] && crawler.health==60,"terrain stops a fired round");
     combatRoom.set(shield,Air);
-    button(1);
+    button(1);drainMiningProof();
     check(shotSequence==shotBefore+2 && rifleLoaded==3 &&
           critters.defeated[0] && bag[PulseRounds]==3LL*FullBlock,
           "one click fires one round and defeats the targeted crawler");
@@ -11039,7 +11119,7 @@ void Game::verifySession(const std::filesystem::path& data){
     aim((surfaceSeed.v()+Vec{0.5,0.5,0.5})*surfaceCell);
     const auto surfaceBalance=bag[Stone];
     armed=false;
-    key(I);
+    key(I);drainMiningProof();
     check(!world.sample(FineDepth,surfaceSeed).amount && bag[Stone]==surfaceBalance+FullBlock,
         "mine the eighth-tier surface target for a whole resource");
 
@@ -11061,7 +11141,7 @@ void Game::verifySession(const std::filesystem::path& data){
     check(realm.setDetail(6,grain,Quartz),"place a fine quartz grain in a realm");
     aim((grain.v()+Vec{0.5,0.5,0.5})*realmCell);
     const auto realmBalance=bag[Quartz];
-    key(I);
+    key(I);drainMiningProof();
     check(!realm.blocks().sample(6,grain).amount && bag[Quartz]==realmBalance+FullBlock,
         "realm selection mines a tiny grain without removing the entire parent");
     const Cell rest=grain+Cell{0,3,0};
@@ -11109,7 +11189,7 @@ void Game::verifySession(const std::filesystem::path& data){
     const Vec atShot=witness.feet;
     aim(witness.rig.frame.point(witness.rig.pose.chest));armed=true;
     const auto ammo=bag[PulseRounds];
-    button(1);
+    button(1);drainMiningProof();
     const auto& absorbed=bolts[(nextBolt+bolts.size()-1)%bolts.size()];
     check(absorbed.absorbed && length(absorbed.to-camera())<15 && bag[PulseRounds]==ammo &&
         witness.feet==atShot,"\"god.\" absorbs a fired round without reacting");
@@ -11229,14 +11309,14 @@ void Game::verifySession(const std::filesystem::path& data){
     world.apply({0,floor,CampTile});
     world.apply({0,{112,61,95},Stone});
     aim(floor.v()+Vec{0.25,0.55,0.5});
-    bag[IronPick]=0;button(1);
+    bag[IronPick]=0;button(1);drainMiningProof();
     check(world.sample(0,floor).id==CampTile,"ordinary mining preserves camp flooring");
-    bag[IronPick]=FullBlock;const auto campBalance=bag[CampTile];key(I);
+    bag[IronPick]=FullBlock;const auto campBalance=bag[CampTile];key(I);drainMiningProof();
     check(!world.sample(0,floor).amount && bag[CampTile]==campBalance+FullBlock,"iron pick recovers camp flooring");
     const auto oldGates=gates;
     gates[0]=Vec{114.5,62,95.5};
     aim(*gates[0]+Vec{0,1.19,0});
-    button(1);
+    button(1);drainMiningProof();
     check(!gates[0] && bag[MeadowGate]==FullBlock,"iron pick recovers a portal into the build inventory");
     world.apply({0,{113,61,95},Stone});
     selectMaterial(MeadowGate);aim({113.47,61.99,95.55});button(3);
@@ -11302,7 +11382,7 @@ bool Game::descend(bool shortcut){
     if(level<0){surfaceYaw=yaw;surfacePitch=pitch;}
     else rope[level]={innerFeet,yaw,pitch,innerZoom};
     // A successful portal crossing ends the previous realm's audio session.
-    resetWorldAudio();footstepGait.reset();ambientGain=0;witnessDread=witnessStance=0.;
+    resetWorldAudio();footstepGait.reset();ambientGain=0;witnessDread=witnessStance=0.;miningStroke.cancel();
     clearFractal();
     family=gate;level=child;
     innerFeet=micro::Arrival;
@@ -11320,7 +11400,7 @@ void Game::ascend(){
     const double scale=innerSize()*micro::parentScale(previous);
     const Vec parentPoint=micro::toParent(family,previous,innerFeet)+
         (previous==0?gateAnchor(family)-micro::Entrances[family]:Vec{});
-    resetWorldAudio();footstepGait.reset();ambientGain=0;witnessDread=witnessStance=0.;
+    resetWorldAudio();footstepGait.reset();ambientGain=0;witnessDread=witnessStance=0.;miningStroke.cancel();
     level--;
     vertical.reset();grounded=false;smoothInput={};previousJump=false;portalZoom=false;
     for(auto& bolt:bolts)bolt.age=1;

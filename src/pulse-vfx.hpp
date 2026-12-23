@@ -59,7 +59,7 @@ inline SurfaceKind classifySurface(int material){
         case Grass:case Dirt:case Sand:case Clay:return SurfaceKind::Soil;
         case Timber:case Leaves:case Plank:case SlopedPlank:case RoofTile:
         case SlopedTile:return SurfaceKind::Wood;
-        case Iron:case Copper:case Steel:case Cable:case Socket:case Enamel:
+        case Iron:case Copper:case Steel:case IronOre:case CopperOre:case Cable:case Socket:case Enamel:
         case Generator:case Magnet:case Crank:case Switch:return SurfaceKind::Metal;
         case Quartz:case PulseCrystal:return SurfaceKind::Crystal;
         default:return SurfaceKind::Stone;

@@ -381,7 +381,13 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
     // captured receiver plane and the original GL reflection/alpha curve.
     int layer=(int)input.material;
     bool submerged=fieldExtinction.w>.5;
-    if(layer==72){
+    if(layer==74){
+        result.color=float4(input.color*(.80+.20*sunAndAmbient.w),1.);
+    }else if(layer==75){
+        float radial=length(input.uv-.5)*2.;
+        float coverage=(1.-smoothstep(.16,.99,radial))*(1.-smoothstep(.72,1.,radial));
+        result.color=float4(input.color*(.40+.48*sunAndAmbient.w),coverage*saturate(drawFogTwoSided.z)*.44);
+    }else if(layer==72){
         float facing=abs(dot(receiver,dxUnit(-input.world,face)));
         float rim=pow(1.0-saturate(facing),3.0);
         float fade=1.0-smoothstep(26.0,40.0,distanceToEye);

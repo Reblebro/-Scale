@@ -1,4 +1,5 @@
 #include "atmosphere.hpp"
+#include "pulse-vfx.hpp"
 #include "campaign-water-sensory.hpp"
 #include "witness-eye-light.hpp"
 #include "north-art.hpp"
@@ -1263,6 +1264,31 @@ void pulseFeedbackSound(int cue){
         }
     }
     queueHorrorClip(cue==0?5:6,clip,1);
+}
+void toolImpactSound(int material,double strength,double scale){
+    if(!std::isfinite(strength)||strength<=0.||!std::isfinite(scale)||scale<=0.)return;
+    const auto surface=pulsefx::classifySurface(material);
+    constexpr int rate=24000;
+    static std::array<std::vector<float>,15> clips;
+    const int band=scale<.04?2:scale<.35?1:0,index=int(surface)*3+band;
+    auto& clip=clips[std::size_t(index)];
+    if(clip.empty()){
+        const double duration=surface==pulsefx::SurfaceKind::Metal?.17:.10;
+        clip.resize(std::size_t(rate*duration));
+        std::uint32_t noise=0x84ef2d1u+index;double filtered=0.;
+        const std::array<double,5> frequency{126.,72.,220.,864.,530.};
+        const double tone=frequency[std::size_t(surface)]*(1.+band*.24);
+        for(std::size_t i=0;i<clip.size();++i){
+            const double t=double(i)/rate;
+            noise=noise*1664525u+1013904223u;const double white=double(noise>>16)/32768.-1.;
+            filtered=.62*filtered+.38*white;
+            const double attack=std::min(1.,t/.002),decay=std::exp(-t*(surface==pulsefx::SurfaceKind::Metal?19.:37.));
+            const double ring=std::sin(2*Pi*t*tone)*.57+std::sin(2*Pi*t*tone*1.81)*.24;
+            const double grain=surface==pulsefx::SurfaceKind::Soil?.64:surface==pulsefx::SurfaceKind::Wood?.42:.32;
+            clip[i]=float(.28*attack*decay*(grain*filtered+(1.-grain)*ring));
+        }
+    }
+    queueHorrorClip(6,clip,1,0.,std::clamp(strength,0.,1.),false);
 }
 void footstepSound(int material,double strength,unsigned alternation,double scale){
     if(strength<=0 || material==Air)return;

@@ -879,6 +879,13 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         pixel=vec4(color,1.);
         return;
     }
+    if(layer==74){pixel=vec4(tint*(.80+.20*ambient),1.);return;}
+    if(layer==75){
+        float radial=length(tex-.5)*2.;
+        float coverage=(1.-smoothstep(.16,.99,radial))*(1.-smoothstep(.72,1.,radial));
+        pixel=vec4(tint*(.40+.48*ambient),coverage*clamp(emissive,0.,1.)*.44);
+        return;
+    }
     // Dedicated first-person artwork materials. Only the rifle uses these
     // layers; they do not alter the world atlas or the environmental shaders.
     if(layer==48){

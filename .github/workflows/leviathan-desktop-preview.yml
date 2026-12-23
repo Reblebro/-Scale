@@ -116,6 +116,15 @@ jobs:
           timeout 120 xvfb-run -a ./realism-material-smoke "$PWD/material-fixture-proof"
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/rifle-modules-test.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o rifle-modules-test
           ./rifle-modules-test
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/mining-stroke-progress-test.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o mining-stroke-progress-test
+          ./mining-stroke-progress-test
+          c++ -std=c++20 -O2 -pthread -Isrc -c src/world.cpp -o mining-world.o
+          c++ -std=c++20 -O2 -pthread -Isrc -c src/shovel.cpp -o mining-shovel.o
+          c++ -std=c++20 -O2 -pthread -Isrc -c src/settlement.cpp -o mining-settlement.o
+          for check in mining-smoothness-smoke mining-detail-invalidation-smoke terrain-replacement-smoke; do
+            c++ -std=c++20 -O2 -pthread -Isrc "tests/$check.cpp" mining-world.o mining-shovel.o mining-settlement.o immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o "$check"
+            "./$check"
+          done
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/rifle-art-smoke.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o rifle-art-smoke
           timeout 180 xvfb-run -a ./rifle-art-smoke "$PWD/fitted-rifle-proof"
           python3 tools/verify_module_corners.py fitted-rifle-proof/fitted-*.ppm
@@ -251,7 +260,10 @@ jobs:
           mkdir -p story-proof tactile-proof weather-proof
           SCALE_STORY_CAPTURE_ONLY=1 timeout 360 xvfb-run -a ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/story-proof/frame" | tee story-native.txt
           grep -Fq 'PASS generated-world coastal dressing:' story-native.txt
-          SCALE_TACTILE_CAPTURE_ONLY=1 timeout 360 xvfb-run -a ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/tactile-proof/frame" | tee tactile-native.txt
+          SCALE_TACTILE_CAPTURE_ONLY=1 SCALE_DX_CAPTURE_STAGE=stone-fracture,stone-placement timeout 360 xvfb-run -a ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/tactile-proof/frame" --render-packet-proof | tee tactile-native.txt
+          for scene in stone-fracture-early stone-fracture-middle stone-fracture-late stone-placement; do
+            test -s "tactile-proof/frame-$scene.ppm.dxreplay"
+          done
           grep -Fq 'PASS native tactile:' tactile-native.txt
           SCALE_WEATHER_CAPTURE_ONLY=1 timeout 720 xvfb-run -a -s '-screen 0 2560x1440x24' ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/weather-proof/frame" | tee weather-native.txt
           grep -Fq 'PASS seeded weather capture matrix:' weather-native.txt
@@ -263,6 +275,14 @@ jobs:
           test "$(grep -c 'PASS FRACTAL FAUNA' fractal-native.txt)" = 3
           test "$(grep -c 'PASS fractal macro clue' fractal-native.txt)" = 3
           python3 ../tools/verify_fractal_captures.py fractal-proof/frame --nested --vault
+      - name: Retain authoritative mining and placement replay packets
+        uses: actions/upload-artifact@v4
+        with:
+          name: staged-excavation-native-gl
+          path: |
+            installed/tactile-proof/frame-stone-fracture-*.ppm*
+            installed/tactile-proof/frame-stone-placement.ppm*
+          if-no-files-found: error
       - name: Retain character, masonry and fauna native art
         uses: actions/upload-artifact@v4
         with:
@@ -889,6 +909,10 @@ jobs:
         with:
           name: goblins-fauna-native-gl
           path: parity/fauna
+      - uses: actions/download-artifact@v4
+        with:
+          name: staged-excavation-native-gl
+          path: parity/mining
       - name: Native WARP six-scene RGB and luma parity (not hardware FPS)
         shell: pwsh
         run: |
@@ -1002,6 +1026,17 @@ jobs:
               python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_dx_replay_capture.py') $archive $capture
               if ($LASTEXITCODE -ne 0) { throw "$scene readback rejected" }
             }
+            $mining=(Resolve-Path '..\mining').Path
+            foreach ($scene in @('stone-fracture-early','stone-fracture-middle','stone-fracture-late','stone-placement')) {
+              $packet=Get-ChildItem $mining -Recurse -Filter "frame-$scene.ppm.dxreplay" | Select-Object -First 1
+              if (!$packet) { throw "Missing staged excavation replay $scene" }
+              $archive=$packet.FullName
+              $capture=Join-Path $packet.Directory.FullName "$scene-WARP.ppm"
+              $out=Run-Exact ('--dx-preview d3d12 --dx-hidden --dx-warp --dx-frames 1 --dx-replay "'+$archive+'" --dx-capture "'+$capture+'"') $scene
+              if ($out -notlike '*Present S_OK 1*' -or $out -notlike '*DX12 readback:*') { throw "$scene failed native replay" }
+              python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_dx_replay_capture.py') $archive $capture
+              if ($LASTEXITCODE -ne 0) { throw "$scene readback rejected" }
+            }
           } finally { Pop-Location }
           $fractal=Get-ChildItem parity/fractal -Recurse -Filter frame-waystone-nested-inside.ppm | Select-Object -First 1
           if (!$fractal) { throw 'Exact matched fractal pairs missing' }
@@ -1028,6 +1063,7 @@ jobs:
             parity/fitted/*.ppm
             parity/witness/*.ppm
             parity/fauna/**/*.ppm
+            parity/mining/**/*.ppm
           if-no-files-found: warn
   release-candidate:
     needs: [linux,windows,six-scene-parity]
