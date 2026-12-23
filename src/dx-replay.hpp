@@ -70,6 +70,7 @@ inline void validateField(const dxframe::ReplayField& f){
         const float limit=j==2?8.f:j==3?1.f:2.f;
         require(f.flags[j]>=0.f&&f.flags[j]<=limit&&std::floor(f.flags[j])==f.flags[j],"invalid replay field flags");
     }
+    require(f.tints[1][3]==0.f||f.tints[1][3]==1.f||f.tints[1][3]==2.f,"invalid replay root receiver flag");
     const auto steps=f.tints[0][3];
     require(steps==0.f||steps==4.f||steps==6.f||steps==10.f||steps==20.f||steps==32.f,
         "invalid replay canopy shaft count");
@@ -95,6 +96,9 @@ inline dxframe::ReplayField captureField(const renderpacket::Frame& frame){
     // Old v5-v7 archive rows stored zero, which safely disables shafts.
     const auto rays=frame.settings.rays;
     f.tints[0][3]=float(rays==0?0:rays==1?4:rays==4?32:rays==3?20:frame.settings.resolution<80?6:10);
+    // A reserved tint alpha is ignored by older native replayers. Encode
+    // 1=ordinary, 2=Ultra root receiver, 0=older archive (unknown).
+    f.tints[1][3]=frame.settings.foliage>=4?2.f:1.f;
     const int count=std::clamp(view.gateLightCount,0,2);
     for(int j=0;j<count;++j)f.gates[j]=at(view.gateLights[j],0);
     f.flags={float(view.fractalHostMode),float(count),float(n),view.microTorch?1.f:0.f};

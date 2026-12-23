@@ -69,7 +69,7 @@ struct alignas(256) FrameConstants {
     float fogAndExposure[4]{};
     float skyColor[4]{};
     // Optional native replay illumination; zero keeps the legacy previews unchanged.
-    float localRelic[4]{},sapRelic[2][4]{},roofCracks[2][4]{},replaySettings[4]{},waterSunTint[4]{};
+    float localRelic[4]{},sapRelic[2][4]{},roofCracks[2][4]{},replaySettings[4]{},waterSunTint[4]{},fieldAlignment[4]{};
 };
 static_assert(std::is_standard_layout_v<FrameConstants>);
 static_assert(sizeof(FrameConstants)==256 && alignof(FrameConstants)==256);
@@ -83,6 +83,7 @@ static_assert(__builtin_offsetof(FrameConstants,skyColor)==112);
 static_assert(__builtin_offsetof(FrameConstants,localRelic)==128);
 static_assert(__builtin_offsetof(FrameConstants,replaySettings)==208);
 static_assert(__builtin_offsetof(FrameConstants,waterSunTint)==224);
+static_assert(__builtin_offsetof(FrameConstants,fieldAlignment)==240);
 #else
 static_assert(offsetof(FrameConstants,cameraAndTime)==64);
 static_assert(offsetof(FrameConstants,sunAndAmbient)==80);
@@ -91,6 +92,7 @@ static_assert(offsetof(FrameConstants,skyColor)==112);
 static_assert(offsetof(FrameConstants,localRelic)==128);
 static_assert(offsetof(FrameConstants,replaySettings)==208);
 static_assert(offsetof(FrameConstants,waterSunTint)==224);
+static_assert(offsetof(FrameConstants,fieldAlignment)==240);
 #endif
 // v5 replay-only field uniforms. Preserve the original 256-byte prefix
 // and DX11 allocation. Exact GL colours deliberately aren't quantized.

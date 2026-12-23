@@ -83,7 +83,12 @@ inline Targets planTargets(const renderpacket::PostPass& post,Caps caps={}){
             out.samples=n;break;
         }
     out.limitedAA=out.samples!=wanted;
-    out.effectiveAA=out.samples==1&&aa>=2?1:aa;
+    // Preserve the four-tap linear supersample resolve for a pure MSAA
+    // request when the native sample budget admits only 1x. An additional
+    // FXAA pass on the already 2x scene softened foliage and differed from
+    // the GL Ultra resolve; explicit hybrid FXAA stays enabled.
+    const bool fullSupersample=out.width>=2*out.outputWidth&&out.height>=2*out.outputHeight;
+    out.effectiveAA=out.samples==1&&aa>=2?(fullSupersample&&aa!=5?0:1):aa;
     out.bytes=one*(out.samples==1?1u:unsigned(out.samples)+1u);
     return out;
 }

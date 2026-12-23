@@ -173,7 +173,9 @@ void dxTerrainGeology(float3 relative,float3 whole,float3 fine,float3 dx,float3 
     albedo=dxTerrainPigment(ctx,n,layer,uv,surfaceQuality,height);
     if(layer==9)albedo*=tint; // authored foliage colours, as in GL
     normal=n;
-    roughness=layer==8?.66:layer==9?.85:.77;
+    // Store the exact GL cuticle/soil roughness basis plus the extra
+    // ground-detail bias; the specular shader uses the same relief sample.
+    roughness=0.;
     if(surfaceQuality>=3.0 && layer!=8 && invBody<64.0){
         float footprint=max(length(dx),length(dy))*invBody;
         float fade=(1.-smoothstep(.025,.12,footprint))*(1.-smoothstep(4.,64.,invBody));
@@ -208,7 +210,7 @@ void dxTerrainGeology(float3 relative,float3 whole,float3 fine,float3 dx,float3 
                 albedo*=1.+reliefFade*(micro*.24+grit*.26-.11);
                 albedo+=float3(.19,.19,.17)*crystal*reliefFade*.68;
                 height+=reliefFade*(.43*(grit-.42)+.29*micro);
-                roughness=saturate(roughness+reliefFade*(.08-.21*crystal));
+                roughness+=reliefFade*(.08-.21*crystal);
             }else{
                 // Flatten worn dirt without leveling the actual roof.
                 // Foot traffic compacts the shoulders of wheel tracks.
@@ -227,10 +229,15 @@ void dxTerrainGeology(float3 relative,float3 whole,float3 fine,float3 dx,float3 
                     turf*reliefFade*clover*.70);
                 height+=earth*(.52*(flecks-.10)+.19*micro-.14*rut-.10*wet)
                     +turf*reliefFade*(.30*clover+.21*velvet-.22);
-                roughness=saturate(roughness+mask*(.08*flecks-.22*wet-.06*rut+.08*turf*clover));
+                roughness+=mask*(.08*flecks-.22*wet-.06*rut+.08*turf*clover);
             }
         }
     }
+    const bool vegetation=layer==1||layer==9;
+    const float bias=roughness;
+    roughness=surfaceQuality>=3.?(vegetation?lerp(.73,.55,saturate(height)):lerp(.87,.68,saturate(height))):
+        layer==8?.66:layer==9?.85:.77;
+    if(bias!=0.)roughness=clamp(roughness+bias,.38,.96);
     if(surfaceQuality<=0.)return;
     dx*=invBody;dy*=invBody;
     float3 a=cross(dy,n),b=cross(n,dx);

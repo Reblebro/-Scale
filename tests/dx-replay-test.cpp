@@ -26,6 +26,7 @@ int main(){
     g->indices={0,2,1};MeshDraw d;d.geometry=g;d.indexed=true;d.elementCount=3;
     d.origin=f.view.camera+Vec{0,0,-.002};d.state.depthWrite=false;d.state.compare=DepthCompare::LessEqual;d.state.blend=BlendMode::StraightAlpha;d.state.cullBack=true;d.cut=Cut{f.view.camera+Vec{-.001,-.001,-.004},f.view.camera+Vec{.001,.001,-.001},.00002};d.insideCut=true;d.terrain=true;
     f.commands={d,SkyPass{},PostPass{},HudPass{},ShadowPass{}};
+    f.settings.foliage=4;
     auto a=dxreplay::fromFrame(f);
     assert(a.scene.mesh.indices==g->indices&&a.scene.mesh.vertices.size()==3&&a.draws[0].cutMode==2);
     assert(std::abs(a.scene.mesh.vertices[1].position[0]-a.scene.mesh.vertices[0].position[0]-.000044f)<1e-9);
@@ -40,6 +41,8 @@ int main(){
     assert(b.field->flags==(dxframe::ReplayField::Row{2.f,1.f,2.f,1.f}));
     assert(std::abs(b.field->lamps[0][0]-.003f)<1.e-8f&&b.field->lamps[1][3]==-2.30f);
     assert(b.field->tints[0][2]==.87f&&b.field->tints[1][1]==.68f);
+    assert(b.field->tints[1][3]==2.f); // optional flag survives the existing archive schema
+    auto oldField=*b.field;oldField.tints[1][3]=0.f;dxreplay::validateField(oldField);
     assert(b.field->gates[0][2]==-.25f&&b.field->beam[2]==-1.f&&b.field->beam[3]==.019f);
     assert(b.field->medium[2]==.052f&&b.field->medium[3]==1.f&&b.field->host[3]==.42f);
     std::ifstream v5(path,std::ios::binary);

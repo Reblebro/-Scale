@@ -692,6 +692,15 @@ jobs:
             installed/fractal-proof/*.ppm
             installed/field-journal.ppm.shore-polish-*.ppm
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: overnight-fractal-native-pairs
+          path: |
+            installed/fractal-proof/frame-waystone-nested-inside.ppm
+            installed/fractal-proof/frame-coastal-boulder-macro.ppm
+            installed/fractal-proof/waystone-nested-WARP.ppm
+            installed/fractal-proof/coastal-boulder-macro-WARP.ppm
+          if-no-files-found: error
       - name: Rehearse installed stable Windows update without publishing
         shell: pwsh
         env:
@@ -747,8 +756,108 @@ jobs:
           name: leviathan-desktop-windows
           path: release/Scale-v0.8.28-Windows-x64.zip
           if-no-files-found: error
+  six-scene-parity:
+    needs: [windows]
+    runs-on: windows-2022
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: leviathan-windows-compiled-unpromoted
+          path: parity-package
+      - uses: actions/download-artifact@v4
+        with:
+          name: overnight-fractal-native-pairs
+          path: parity/fractal
+      - name: Native WARP six-scene RGB and luma parity (not hardware FPS)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP ('scale-parity-'+[guid]::NewGuid().ToString('N'))
+          $env:LOCALAPPDATA=Join-Path $root 'local'
+          $env:APPDATA=Join-Path $root 'roam'
+          $env:TEMP=Join-Path $root 'tmp'
+          $env:TMP=$env:TEMP
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA,$env:APPDATA,$env:TEMP | Out-Null
+          $env:SCALE_DISABLE_UPDATE_CHECKS='1'
+          $env:SDL_AUDIODRIVER='dummy'
+          $zip=Get-ChildItem parity-package -Filter 'Scale-v0.8.28-Windows-x64.zip' -File -Recurse | Select-Object -First 1
+          if (!$zip) { throw 'Exact Windows archived package absent' }
+          python release_gate.py $zip.FullName --tag v0.8.28 --platform windows
+          if ($LASTEXITCODE -ne 0) { throw 'Windows parity ZIP rejected' }
+          Expand-Archive $zip.FullName -DestinationPath parity/game
+          $mesa=Join-Path $root 'mesa.7z'
+          Invoke-WebRequest -UseBasicParsing 'https://github.com/pal1000/mesa-dist-win/releases/download/25.3.6/mesa3d-25.3.6-release-msvc.7z' -OutFile $mesa
+          if ((Get-FileHash $mesa -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'ca56d92bb2254a9a25557c95cfe27f02071a77b26daff4cbf9bc125ed3347fb5') { throw 'Mesa test archive digest mismatch' }
+          $mesaFiles=Join-Path $root 'mesa'
+          & 7z.exe x "-o$mesaFiles" -y $mesa | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa test extraction failed' }
+          $gl=Get-ChildItem -Path $mesaFiles -Recurse -Filter opengl32.dll | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+          if (!$gl) { throw 'OpenGL test driver missing' }
+          foreach ($dll in @('opengl32.dll','libgallium_wgl.dll','libglapi.dll','libgallium.dll','LLVM.dll','zlib1.dll')) {
+            $src=Join-Path $gl.Directory.FullName $dll
+            if (Test-Path $src) { Copy-Item -LiteralPath $src -Destination parity/game }
+          }
+          $evidence=New-Item -ItemType Directory -Force parity/weather
+          $prefix=Join-Path $evidence.FullName 'frame'
+          Push-Location parity/game
+          try {
+            $exe=(Resolve-Path -LiteralPath '!Scale.exe').Path
+            $env:SDL_OPENGL_LIBRARY=(Resolve-Path 'opengl32.dll').Path
+            $env:GALLIUM_DRIVER='llvmpipe'
+            $env:LIBGL_ALWAYS_SOFTWARE='1'
+            $env:SCALE_WEATHER_CAPTURE_ONLY='1'
+            $env:SCALE_DX_WEATHER_REPLAY_ONLY='1'
+            $env:SCALE_DX_CAPTURE_STAGE='coastal-mist,forest-shafts,night,front-clear'
+            function Run-Exact([string]$argsLine,[string]$label) {
+              $out=Join-Path $evidence.FullName "$label.stdout.txt"
+              $err=Join-Path $evidence.FullName "$label.stderr.txt"
+              $proc=Start-Process -FilePath $exe -ArgumentList $argsLine -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+              if (!$proc.WaitForExit(900000)) { $proc.Kill(); throw "$label timed out" }
+              $lines=(Get-Content $out,$err -Raw | Out-String); Write-Host $lines
+              if ($proc.ExitCode -ne 0) { throw "$label exited $($proc.ExitCode)" }
+              return $lines
+            }
+            $glLog=Run-Exact ('--renderer opengl --no-save --preview-graphics "'+$prefix+'" --render-packet-proof') 'gl'
+            if ($glLog -notlike '*PASS DX weather replay witnesses:*') { throw 'Missing actual GL weather proof' }
+            Remove-Item Env:SCALE_WEATHER_CAPTURE_ONLY,Env:SCALE_DX_WEATHER_REPLAY_ONLY,Env:SCALE_DX_CAPTURE_STAGE
+            foreach ($scene in @('coastal-mist-high-live','forest-shafts-high-live','night-high-live','front-clear-ultra-4k')) {
+              $archive="$prefix-$scene.ppm.dxreplay"
+              $capture="$prefix-$scene-WARP.ppm"
+              if (!(Test-Path -LiteralPath $archive)) { throw "Missing actual archive $scene" }
+              $out=Run-Exact ('--dx-preview d3d12 --dx-hidden --dx-warp --dx-frames 1 --dx-replay "'+$archive+'" --dx-capture "'+$capture+'"') $scene
+              if ($out -notlike '*Present S_OK 1*' -or $out -notlike '*DX12 readback:*') { throw "$scene did not present/read back" }
+              python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_dx_replay_capture.py') $archive $capture
+              if ($LASTEXITCODE -ne 0) { throw "$scene native readback rejected" }
+            }
+          } finally { Pop-Location }
+          $fractal=Get-ChildItem parity/fractal -Recurse -Filter frame-waystone-nested-inside.ppm | Select-Object -First 1
+          if (!$fractal) { throw 'Exact matched fractal pairs missing' }
+          $dir=$fractal.Directory.FullName
+          $metricArgs=@('tools/verify_dx_parity_metrics.py','--output','parity/metrics.json',
+            '--pair','waymark',"$dir/frame-waystone-nested-inside.ppm","$dir/waystone-nested-WARP.ppm",
+            '--pair','boulder',"$dir/frame-coastal-boulder-macro.ppm","$dir/coastal-boulder-macro-WARP.ppm",
+            '--pair','coast',"$prefix-coastal-mist-high-live.ppm","$prefix-coastal-mist-high-live-WARP.ppm",
+            '--pair','forest',"$prefix-forest-shafts-high-live.ppm","$prefix-forest-shafts-high-live-WARP.ppm",
+            '--pair','night',"$prefix-night-high-live.ppm","$prefix-night-high-live-WARP.ppm",
+            '--pair','ultra',"$prefix-front-clear-ultra-4k.ppm","$prefix-front-clear-ultra-4k-WARP.ppm")
+          python @metricArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Measured six-scene parity gate failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: overnight-six-scene-parity-not-hardware
+          path: |
+            parity/metrics.json
+            parity/weather/*.ppm
+            parity/weather/*.txt
+            parity/fractal/*.ppm
+          if-no-files-found: warn
   release-candidate:
-    needs: [linux,windows]
+    needs: [linux,windows,six-scene-parity]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

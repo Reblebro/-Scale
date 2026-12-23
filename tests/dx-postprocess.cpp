@@ -28,6 +28,10 @@ int main(int argc,char** argv){
     assert(native.width==3840&&native.height==2160);
     assert(native.linearHdr&&native.samples==1&&native.effectiveAA==1&&native.limitedAA);
     assert(native.bytes==3840ull*2160*12);
+    post.settings.aa=3;
+    auto pure=planTargets(post,caps);
+    assert(pure.samples==1&&pure.effectiveAA==0&&pure.limitedAA&&pure.width==3840&&pure.height==2160);
+    post.settings.aa=5;
     constexpr auto GiB=1ull<<30,MiB=1ull<<20;
     auto desktop=caps;
     desktop.maxTargetBytes=targetBudget(false,8*GiB,7*GiB,1*GiB);

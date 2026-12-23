@@ -137,6 +137,7 @@ struct PSInput {
     float4 unjittered : TEXCOORD4;
     float4 previous : TEXCOORD5;
     float2 history : TEXCOORD6;
+    float3 vertexLight : TEXCOORD7;
 };
 PSInput VSMain(VSInput input) {
     PSInput output;
@@ -146,6 +147,9 @@ PSInput VSMain(VSInput input) {
     output.uv=input.uv;
     output.material=input.material;
     output.color=input.color;
+    const float3 n=input.normal;
+    output.vertexLight=sunAndAmbient.w*(lerp(float3(.68,.59,.51),float3(.80,.88,.98),.5+.5*n.y)+
+        float3(.41,.36,.29)*waterSunTint.rgb*max(dot(n,sunAndAmbient.xyz),0.));
     output.unjittered=output.position;output.previous=output.position;output.history=float2(1.,0.);
     return output;
 }
@@ -161,6 +165,9 @@ PSInput VSTemporal(TemporalVertex input){
     output.position.xy+=2.*temporalJitter.xy/max(temporalJitter.zw,float2(1,1))*float2(1,-1)*output.position.w;
     output.world=input.position;output.normal=input.normal;output.uv=input.uv;
     output.material=input.material;output.color=input.color;
+    const float3 n=input.normal;
+    output.vertexLight=sunAndAmbient.w*(lerp(float3(.68,.59,.51),float3(.80,.88,.98),.5+.5*n.y)+
+        float3(.41,.36,.29)*waterSunTint.rgb*max(dot(n,sunAndAmbient.xyz),0.));
     output.previous=input.previousClip;output.history=input.history;
     return output;
 }
@@ -364,17 +371,26 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
         float3 bounce=lerp(float3(.68,.59,.51),float3(.80,.88,.98),.5+.5*n.y);
         float3 light=ambient*(bounce+float3(.41,.36,.29)*waterSunTint.rgb*max(dot(n,sun),0.));
         bool terrain=drawFogTwoSided.w>.5;
+        bool vault=tag>.229&&tag<.240;
+        if(!terrain&&layer!=40&&layer!=43&&!vault)light=input.vertexLight;
         if(terrain&&layer==9)light+=ambient*float3(.12,.17,.055)*max(dot(-n,sun),0.);
         float directLight=1.;
         if(capturedShadowOptions.x>.5){
+            float3 shadowReceiver=receiver;
+            if(terrain&&layer==8&&tag<.125&&(fieldTints[1].w>1.5||
+                (fieldTints[1].w<.5&&capturedShadowOptions.z>=3.&&worldOriginQuality.w>=3.))){
+                float3 smoothNormal=dxUnit(input.normal,receiver);
+                float collar=smoothstep(.055,.42,smoothNormal.y)*(1.-smoothstep(.72,.96,smoothNormal.y));
+                float aligned=smoothstep(.58,.88,dot(receiver,smoothNormal));
+                shadowReceiver=dxUnit(lerp(receiver,smoothNormal,.52*collar*aligned),receiver);
+            }
             float direct=capturedDirectSun(capturedCanopyMap,capturedCreatureMap,capturedDepthCmp,true,
-                capturedShadowOptions.y>.5,capturedTreeAtlas,capturedActorAtlas,input.world,receiver,int(capturedShadowOptions.z));
+                capturedShadowOptions.y>.5,capturedTreeAtlas,capturedActorAtlas,input.world,shadowReceiver,int(capturedShadowOptions.z));
             float weight=saturate(capturedShadowOptions.w);
             directLight=lerp(1.,direct,weight);
             light*=lerp(float3(1,1,1),lerp(float3(.25,.32,.38),float3(1.04,1,.93),direct),weight);
         }
         bool sap=layer==13&&!terrain&&abs(tag-.2275390625)<.0001;
-        bool vault=tag>.229&&tag<.240;
         bool leafScatter=worldOriginQuality.w>=2.&&terrain&&drawFogTwoSided.y>.5&&(layer==9||layer==12);
         bool amberScatter=worldOriginQuality.w>=2.&&!terrain&&(sap||(layer==18&&vault));
         bool thinScatter=leafScatter||amberScatter;
@@ -432,7 +448,12 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
         }
         uint lightMask=dxLightMask(input.position.xy);
         light+=dxFieldLight(input.world,n,microAlignmentWidth,lightMask,thinScatter,scatterNormal,scatterView,scatterTint,opticalDepth);
-        light+=dxColoredBounce(input.world,n,lightMask);
+        // Keep the tiled colored indirect response. The directly illuminated
+        // canopy is not a second unoccluded source; reserve its stronger
+        // contribution for ground under the actual captured shade.
+        float indirectWeight=(capturedShadowOptions.x>.5&&!vault&&!submerged)?
+            lerp(1.,.36,saturate(directLight*fieldAlignment.x)):1.;
+        light+=dxColoredBounce(input.world,n,lightMask)*indirectWeight;
 )HLSL"
     R"HLSL(        if(submerged&&replayWaterLow.w>.5)
             light+=dxProjectedWater(input.world,surfaceDx,surfaceDy,receiver,tag,layer,directLight);
@@ -444,9 +465,42 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
         if(layer==65)lit=max(lit,input.color*(.70+.20*sin(cameraAndTime.w*2.3+input.uv.y*4.)));
         if(layer==68)lit=max(lit,input.color*(1.05+.30*sin(cameraAndTime.w*1.8+input.uv.x*3.)));
         if(layer==58)lit=max(lit,input.color*1.15);
-        if(worldOriginQuality.w>=3.&&terrain){
-            float3 v=dxUnit(-input.world,face),h=dxUnit(v+sun,n);
-            float rough=clamp(materialRoughness,.38,.96);
+        bool castMetal=layer==19||layer==29||layer==35;
+        bool vegetation=layer==1||layer==9;
+        bool groundGloss=terrain&&(vegetation||layer==2||layer==42||
+            (worldOriginQuality.w>=3.&&layer==3&&length(input.world)<22.&&wholePhase.w<16.));
+        bool materialGloss=worldOriginQuality.w>=3.&&!submerged&&distanceToEye<26.&&(castMetal||groundGloss);
+        if(materialGloss){
+            float3 v=-input.world*rsqrt(max(dot(input.world,input.world),1.e-8));
+            float damp=coast?smoothstep(-.35,-.06,depth)*(1.-smoothstep(0.,.07,depth)):0.;
+            float rough=castMetal?lerp(.69,.46,saturate(dot(albedo,float3(.30,.59,.11)))):materialRoughness;
+            rough=clamp(rough*(1.-.23*damp),.30,.96);
+            float power=clamp(2./(rough*rough)-2.,2.5,36.);
+            float grazing=1.-max(0.,dot(n,v)),g2=grazing*grazing;
+            float f0=castMetal?.23:vegetation?.034:.045;
+            float fresnel=f0+(1.-f0)*g2*g2*grazing;
+            float3 h=dxUnit(v+sun,n);
+            float sunny=pow(max(dot(n,h),0.),power)*max(0.,dot(n,sun))*directLight*fieldAlignment.x;
+            float3 sheen=waterSunTint.rgb*sunny;
+            float strongest=0.;float3 bestRay=float3(0,1,0),bestTint=float3(0,0,0);
+            [loop] for(int j=0;j<(int)fieldFlags.z;++j){
+                if((lightMask&(1u<<(uint)j))==0u)continue;
+                float3 delta=fieldLamps[j].xyz-input.world;float d2=dot(delta,delta);
+                float strength=fieldLamps[j].w,p=0.;
+                if(strength<0.&&d2<DX_TRAIL_RADIUS_SQUARED){float f=1.-d2/DX_TRAIL_RADIUS_SQUARED;p=-strength*f*f;}
+                else if(strength>0.&&d2<30.303)p=strength*(1.-d2*.033)/(1.+d2*.4);
+                if(p>strongest&&d2>.0001&&dot(n,delta)>0.){
+                    strongest=p;bestRay=delta*rsqrt(d2);bestTint=fieldTints[j].rgb;
+                }
+            }
+            if(strongest>0.)sheen+=bestTint*pow(max(0.,dot(n,dxUnit(v+bestRay,n))),power)*max(0.,dot(n,bestRay))*min(strongest,2.5);
+            float3 reflection=castMetal?lerp(float3(.83,.88,.95),albedo,.35):float3(.88,.95,.87);
+            lit+=reflection*min(float3(.19,.19,.19),sheen*fresnel*(castMetal?.76:.57));
+        }
+)HLSL"
+    R"HLSL(        if(worldOriginQuality.w>=3.&&!materialGloss&&(terrain||layer==40||layer==62||layer==66)){
+            float3 v=dxUnit(-input.world,face),h=dxUnit(v+sun+float3(1.e-6,1.e-6,1.e-6),n);
+            float rough=layer==40?.64:layer==8?.82:layer==9?.76:layer==66?.83:.91;
             float nh=max(0.,dot(n,h)),nv=max(.04,dot(n,v)),nl=max(0.,dot(n,sun));
             float a2=pow(rough,4.),d=nh*nh*(a2-1.)+1.;
             float distribution=a2/(3.14159*d*d),k=(rough+1.)*(rough+1.)*.125;
@@ -454,7 +508,10 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
             float fresnel=.035+.965*pow(1.-saturate(dot(v,h)),5.);
             float spec=min(.16,distribution*visibility*fresnel/max(4.*nv*nl,.04));
             lit+=float3(1.,.88,.70)*spec*nl*ambient*directLight*.72;
-            if(!leafScatter&&layer==9)lit+=albedo*float3(.58,.78,.19)*pow(max(0.,dot(-v,sun)),3.)*ambient*directLight*.28;
+        }
+        if(!leafScatter&&worldOriginQuality.w>=3.&&terrain&&layer==9){
+            float3 v=-input.world*rsqrt(max(dot(input.world,input.world),1.e-8));
+            lit+=albedo*float3(.58,.78,.19)*pow(max(0.,dot(-v,sun)),3.)*ambient*directLight*.28;
         }
         float peak=max(lit.x,max(lit.y,lit.z));
         color=lit*(float3(1.06,1.04,1.025)-.08*min(lit,1.));
@@ -2215,6 +2272,8 @@ struct Dx12 final : Surface {
             <<", HDR="<<postTargets->linearHdr<<", "
             <<(postConstants.depth[0]?(samples()>1?"real nearest-sample R32 depth resolve":"real R32 depth"):
                "depth unavailable: no SSAO/DoF")<<", bounded bytes="<<postTargets->bytes+(ssrActive?dxpost::reflectionBytes(*postTargets):0ull)<<".\n";
+        if(postTargets&&postTargets->limitedAA&&postTargets->samples==1&&!postTargets->effectiveAA)
+            log<<"DX12: pure MSAA request constrained; four-tap 2x linear supersample resolve only.\n";
         if(liveReplay)log<<"DX12: bounded shared upload geometry, GPU-local textures, native shaders and swapchain.\n";
         else log<<"DX12: GPU-local indexed geometry/texture, fenced upload, native shaders and swapchain.\n";
     }
@@ -2255,6 +2314,7 @@ struct Dx12 final : Surface {
             cb.replaySettings[1]=float(postTargets?postTargets->height:state.size.height);
             cb.replaySettings[2]=replay->field?replay->field->tints[0][3]:0.f;
             cb.replaySettings[3]=replay->view.twilight;
+            cb.fieldAlignment[0]=replay->sky&&replay->sky->dayCycle?replay->view.daylight:1.f;
             cb.waterSunTint[0]=replay->view.sunTint.r;cb.waterSunTint[1]=replay->view.sunTint.g;cb.waterSunTint[2]=replay->view.sunTint.b;
         }
         if(replay){
