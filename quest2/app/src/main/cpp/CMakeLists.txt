@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(scale_quest LANGUAGES C CXX)
 find_package(OpenXR REQUIRED CONFIG)
-add_library(scale_quest SHARED quest.cpp ${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c)
+add_library(scale_quest SHARED quest.cpp quest-shared-art.cpp ../../../../../src/contact-rig.cpp ${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c)
 target_include_directories(scale_quest PRIVATE ${ANDROID_NDK}/sources/android/native_app_glue ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../src)
 target_compile_features(scale_quest PRIVATE cxx_std_20)
 target_compile_options(scale_quest PRIVATE -Wall -Wextra $<$<COMPILE_LANGUAGE:CXX>:-Werror>)

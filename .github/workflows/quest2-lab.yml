@@ -21,6 +21,8 @@ jobs:
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-arena-test.cpp -o /tmp/scale-vr-arena && /tmp/scale-vr-arena
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-selection-test.cpp -o /tmp/scale-vr-selection && /tmp/scale-vr-selection
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-world-test.cpp -o /tmp/scale-vr-world && /tmp/scale-vr-world
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/vr-mining-stroke-test.cpp -o /tmp/scale-vr-mining && /tmp/scale-vr-mining
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/vr-lab-realism-art-test.cpp quest2/app/src/main/cpp/quest-shared-art.cpp src/contact-rig.cpp -o /tmp/scale-vr-art && /tmp/scale-vr-art
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-stream-test.cpp -o /tmp/scale-vr-stream && /tmp/scale-vr-stream
       - run: c++ -std=c++20 -pthread -O2 -Wall -Wextra -Werror tests/vr-chunk-worker-test.cpp -o /tmp/scale-vr-chunk-worker && /tmp/scale-vr-chunk-worker
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-visibility-test.cpp -o /tmp/scale-vr-visibility && /tmp/scale-vr-visibility

@@ -28,11 +28,13 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+          sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri libegl1 libgles2 glslang-tools spirv-tools
           mkdir -p verified previous release
           gh release download v0.8.25 --pattern 'Scale-v0.8.25-Linux-x64.zip' --dir verified
           echo '47fe20730773c11dffb9ebe54e4bdcd278804fa8013a8812eb5e62ada38f02a3  verified/Scale-v0.8.25-Linux-x64.zip' | sha256sum -c -
           unzip -q verified/Scale-v0.8.25-Linux-x64.zip -d previous
+          python3 tools/verify_quest_realism_gles.py
+          python3 tools/verify_native_spirv.py
           bash build.sh
           test "$(./scale-frontier --version)" = '!Scale 0.8.28'
           cp scale-frontier previous/

@@ -1,3 +1,4 @@
+#include "quest-realism-gles.hpp"
 // Native Quest lab, not yet the full !Scale world renderer.
 #include <android_native_app_glue.h>
 #include <android/log.h>
@@ -14,6 +15,9 @@
 #include "vr-rig.hpp"
 #include "vr-selection.hpp"
 #include "vr-world.hpp"
+#include "vr-mining-stroke.hpp"
+#include "quest-lab-art.hpp"
+#include "witness-horror.hpp"
 #include "vr-arena.hpp"
 #include "vr-terrain-upload.hpp"
 #include "vr-stream.hpp"
@@ -77,7 +81,8 @@ struct Lab {
     EGLConfig config{};std::array<Eye,2> eyes;
     scalevr::StereoImages stereoImages;
     unsigned consecutiveImageMisses{};
-    GLuint program{},vao{},vbo{},comfortProgram{};GLint matrix{},fogCenter{},fogRadius{},fogTint{},comfortStrength{};
+    GLuint program{},vao{},vbo{},comfortProgram{},skyProgram{};GLint skyTangents{},skyForward{},skyRight{},skyUp{},skyClock{},skyWet{},skyDread{};GLint matrix{},fogCenter{},fogRadius{},fogTint{},comfortStrength{},realismEye{},realismClock{},realismWet{},realismMaterial{},realismDread{};
+    float realismTime{};
     scalevr::SessionLifecycle lifecycle;
     bool &running=lifecycle.running,&exit=lifecycle.exit,&focused=lifecycle.focused;
     XrActionSet controls{XR_NULL_HANDLE};
@@ -106,7 +111,17 @@ struct Lab {
     struct Chunk {Mesh terrain,blocks;};
     leviathan::WaterArea pool{world};
     leviathan::TrackedSwimmer swim;
-    Mesh waterMesh,miniatureMesh,wristGauge;
+    Mesh waterMesh,miniatureMesh,wristGauge,miningCracks;
+    scalevr::LabMiningStroke mining;
+    int miningDrawStage=-1;
+    scalevr::QuestWitnessArt witnessArt;
+    Mesh witnessBody,witnessMantle,witnessHead;
+    std::array<Mesh,2> witnessEyes;
+    std::array<std::array<Mesh,fractal_fauna_art::GaitFrames>,3> faunaMeshes;
+    fractal_fauna::Colony fauna;
+    Vec sharedViewer{};
+    double witnessDread{};
+    std::uint64_t witnessWorldGeneration=~std::uint64_t(0);
     std::array<Mesh,3> miniatureMarkers;
     static constexpr auto miniatureLocations=scalevr::QuestMiniatureLocations;
     std::array<Mesh,16> johnParts{};
@@ -208,10 +223,61 @@ struct Lab {
             }
             glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
         }
-        // Minimal test surface; use a constant blend factor, not a graphics overhaul.
-        glEnable(GL_BLEND);glBlendColor(0,0,0,.43f);glBlendFunc(GL_CONSTANT_ALPHA,GL_ONE_MINUS_CONSTANT_ALPHA);
+        // Shared eye-space optical response; no changed pool collision or
+        // vertex displacement, and no temporal smearing of headset motion.
+        glUniform1i(realismMaterial,2);
+        glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);glBindVertexArray(waterMesh.vao);glDrawArrays(GL_TRIANGLES,0,waterMesh.count);
-        glDepthMask(GL_TRUE);glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);glDisable(GL_BLEND);glUniform1i(realismMaterial,0);
+    }
+    void updateLabArt(Vec viewer,double dt){
+        sharedViewer=viewer;
+        if(arenaMode||swim.wet){fauna.reset();witnessDread=0.;return;}
+        if(witnessWorldGeneration!=world.saveGeneration){
+            witnessWorldGeneration=world.saveGeneration;
+            const auto support=witnessArt.anchorChosen?world.height(witnessArt.anchor):std::nullopt;
+            const bool unchanged=witnessArt.ready&&support&&world.landing(witnessArt.anchor)&&std::abs(*support-witnessArt.anchor.y)<1e-6;
+            if(!unchanged&&witnessArt.build(world)){
+                uploadMesh(witnessBody,witnessArt.body);uploadMesh(witnessMantle,witnessArt.mantle);uploadMesh(witnessHead,witnessArt.head);
+                for(unsigned i=0;i<2;++i)uploadMesh(witnessEyes[i],witnessArt.eyes[i]);
+            }else if(!unchanged){witnessBody.count=witnessMantle.count=witnessHead.count=0;for(auto& eye:witnessEyes)eye.count=0;}
+        }
+        const Vec head=witnessArt.worldPoint(witnessArt.skull);
+        const Vec to=head-viewer;const double range=length(to);
+        bool visible=witnessArt.ready&&range>.01&&range<28.;
+        if(visible){
+            const auto ray=unit(to);
+            visible=!world.terrainRay(viewer,ray,range-.01)&&!world.hitBlock(viewer,ray,range-.01);
+        }
+        witnessDread=dread::lockStep(witnessDread,dread::lockTarget(range,0.,visible),dt);
+        scalevr::updateQuestFauna(fauna,world,miniature,viewer-Vec{0,1.5*rig.scale,0},dt);
+    }
+    void drawLabArt(const scalevr::Matrix& m,Vec eye){
+        if(arenaMode||swim.wet)return;
+        auto part=[&](const Mesh& mesh,Vec p,scalevr::Quaternion q,int material){
+            if(!mesh.count)return;
+            const auto transform=scalevr::multiply(m,scalevr::model({p,q}));
+            glUniformMatrix4fv(matrix,1,GL_FALSE,transform.data());glUniform1i(realismMaterial,material);
+            const auto local=scalevr::rotate({-q.x,-q.y,-q.z,q.w},eye-p);
+            glUniform3f(realismEye,float(local.x),float(local.y),float(local.z));
+            glBindVertexArray(mesh.vao);glDrawArrays(GL_TRIANGLES,0,mesh.count);
+        };
+        if(witnessArt.ready&&length(witnessArt.anchor-sharedViewer)<28.){
+            const auto heading=scalevr::questYaw(witnessArt.heading);
+            part(witnessBody,witnessArt.anchor,heading,1);
+            part(witnessHead,witnessArt.worldPoint(witnessArt.skull),heading,1);
+            for(unsigned i=0;i<2;++i)
+                part(witnessEyes[i],witnessArt.worldPoint(witnessArt.skull+witnessArt.sockets[i]),witnessArt.eyeOrientation(i,sharedViewer),0);
+            glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
+            part(witnessMantle,witnessArt.anchor,heading,4);
+            glDepthMask(GL_TRUE);glDisable(GL_BLEND);
+        }
+        for(const auto& animal:fauna.animals)if(animal.alive){
+            const auto frame=unsigned(std::floor(animal.clock*(animal.alarm>0.?11.:6.)))%fractal_fauna_art::GaitFrames;
+            part(faunaMeshes[unsigned(animal.kind)][frame],animal.feet+Vec{0,fractal_fauna::poseLift(animal),0},scalevr::questYaw(animal.heading),3);
+        }
+        glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());glUniform1i(realismMaterial,0);
+        glUniform3f(realismEye,float(eye.x),float(eye.y),float(eye.z));
     }
     void updateSwimming(XrTime time,Vec head,const scalevr::TrackingRig::Hands& raw,std::array<std::optional<scalevr::Pose>,2>& controllers){
         Vec worldHead=rig.toWorld({head,{}}).position;
@@ -292,15 +358,16 @@ struct Lab {
         visibleRadius=visibility.radius(stream,head);
     }
     void drawWorld(){
+        glUniform1i(realismMaterial,arenaMode?0:1);
         glUniform2f(fogCenter,float(streamCenter.x),float(streamCenter.z));
         glUniform1f(fogRadius,float(visibleRadius));
-        glUniform3f(fogTint,arenaMode?.085f:.035f,arenaMode?.040f:.055f,arenaMode?.12f:.075f);
+        glUniform3f(fogTint,arenaMode?.085f:swim.wet?.025f:.48f,arenaMode?.040f:swim.wet?.14f:.60f,arenaMode?.12f:swim.wet?.22f:.65f);
         for(int id=0;id<scalevr::ChunkCount;++id)if(stream.resident[id]&&(visibility.visible[id]||scalevr::chunkDistance(id,streamCenter)<=2.)&&scalevr::chunkDistance(id,streamCenter)<=visibleRadius){
             for(const auto* mesh:{&chunks[id].terrain,&chunks[id].blocks})if(mesh->count){
                 glBindVertexArray(mesh->vao);glDrawArrays(GL_TRIANGLES,0,mesh->count);
             }
         }
-        glUniform1f(fogRadius,0);
+        glUniform1f(fogRadius,0);glUniform1i(realismMaterial,0);
     }
     bool arenaMode=true;
     scalevr::Arena arena;
@@ -329,7 +396,7 @@ struct Lab {
     std::optional<scalevr::SurfaceHit> selected,landingPreview;
     std::unique_ptr<scalevr::SaveWorker<scalevr::LabWorld::SaveSnapshot>> saveWriter;
     scalevr::SaveSchedule saveSchedule;
-    void disarm(){comfortScale.clear();scaleGesture.clear();wristGauge.count=0;swim.suspend();landingDemand.reset();landingPreview.reset();rig.turnInput.clear();for(auto& button:buttons)button.press(0,false);}
+    void disarm(){witnessDread=0.;mining.cancel();miningDrawStage=-1;miningCracks.count=0;comfortScale.clear();scaleGesture.clear();wristGauge.count=0;swim.suspend();landingDemand.reset();landingPreview.reset();rig.turnInput.clear();for(auto& button:buttons)button.press(0,false);}
     void persist(scalevr::SaveSchedule::Time now=scalevr::SaveSchedule::Clock::now()){
         if(!saveWriter||!world.saveDirty)return;
         if(saveWriter->savedGeneration()==world.saveGeneration){
@@ -409,7 +476,9 @@ struct Lab {
             for(auto& e:eyes){glDeleteFramebuffers(1,&e.fbo);glDeleteRenderbuffers(1,&e.depth);}
             glDeleteBuffers(1,&arenaVbo);glDeleteVertexArrays(1,&arenaVao);
             glDeleteBuffers(1,&horizonVbo);glDeleteVertexArrays(1,&horizonVao);
-            freeMesh(waterMesh);freeMesh(miniatureMesh);freeMesh(wristGauge);glDeleteProgram(comfortProgram);for(auto& marker:miniatureMarkers)freeMesh(marker);for(auto& part:johnParts)freeMesh(part);for(auto& part:reefFishParts)freeMesh(part);
+            freeMesh(waterMesh);freeMesh(miningCracks);freeMesh(witnessBody);freeMesh(witnessMantle);freeMesh(witnessHead);
+            for(auto& eye:witnessEyes)freeMesh(eye);
+            for(auto& species:faunaMeshes)for(auto& mesh:species)freeMesh(mesh);freeMesh(miniatureMesh);freeMesh(wristGauge);glDeleteProgram(comfortProgram);glDeleteProgram(skyProgram);for(auto& marker:miniatureMarkers)freeMesh(marker);for(auto& part:johnParts)freeMesh(part);for(auto& part:reefFishParts)freeMesh(part);
             for(auto& chunk:chunks){freeMesh(chunk.terrain);freeMesh(chunk.blocks);}
             glDeleteBuffers(1,&selectionVbo);glDeleteVertexArrays(1,&selectionVao);
             glDeleteBuffers(1,&handVbo);glDeleteVertexArrays(1,&handVao);
@@ -441,16 +510,28 @@ struct Lab {
         EGLint ca[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};context=eglCreateContext(display,config,EGL_NO_CONTEXT,ca);
         EGLint pa[]={EGL_WIDTH,16,EGL_HEIGHT,16,EGL_NONE};surface=eglCreatePbufferSurface(display,config,pa);
         require(context!=EGL_NO_CONTEXT&&surface!=EGL_NO_SURFACE&&eglMakeCurrent(display,surface,surface,context),"EGL context");
-        GLuint vs=shader(GL_VERTEX_SHADER,"#version 300 es\nlayout(location=0) in vec3 p; layout(location=1) in vec3 color; out vec3 tint; out vec2 xz; uniform mat4 m; void main(){xz=p.xz;tint=color;gl_Position=m*vec4(p,1.0);}");
-        GLuint fs=shader(GL_FRAGMENT_SHADER,"#version 300 es\nprecision highp float; in vec3 tint; in vec2 xz; uniform vec2 fogCenter; uniform float fogRadius; uniform vec3 fogTint; out vec4 c; void main(){float f=fogRadius>0.0?smoothstep(fogRadius*0.72,fogRadius,length(xz-fogCenter)):0.0;c=vec4(mix(tint,fogTint,f),1.0);}");
+        GLuint vs=shader(GL_VERTEX_SHADER,scalevr::realism::Vertex);
+        GLuint fs=shader(GL_FRAGMENT_SHADER,scalevr::realism::Fragment);
         program=glCreateProgram();glAttachShader(program,vs);glAttachShader(program,fs);glLinkProgram(program);
         glDeleteShader(vs);glDeleteShader(fs);GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);require(ok,"shader link");matrix=glGetUniformLocation(program,"m");
         fogCenter=glGetUniformLocation(program,"fogCenter");fogRadius=glGetUniformLocation(program,"fogRadius");fogTint=glGetUniformLocation(program,"fogTint");
+        realismEye=glGetUniformLocation(program,"eye");realismClock=glGetUniformLocation(program,"clockSeconds");
+        realismWet=glGetUniformLocation(program,"wet");realismMaterial=glGetUniformLocation(program,"materialMode");realismDread=glGetUniformLocation(program,"dread");
         const GLuint cvs=shader(GL_VERTEX_SHADER,"#version 300 es\nout vec2 uv; void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));uv=p*2.0-1.0;gl_Position=vec4(uv,0,1);}");
         const GLuint cfs=shader(GL_FRAGMENT_SHADER,"#version 300 es\nprecision mediump float; in vec2 uv; uniform float strength; out vec4 c; void main(){c=vec4(0,0,0,smoothstep(.36,1.0,length(uv))*strength);}");
         comfortProgram=glCreateProgram();glAttachShader(comfortProgram,cvs);glAttachShader(comfortProgram,cfs);glLinkProgram(comfortProgram);
         glDeleteShader(cvs);glDeleteShader(cfs);glGetProgramiv(comfortProgram,GL_LINK_STATUS,&ok);require(ok,"comfort vignette link");
         comfortStrength=glGetUniformLocation(comfortProgram,"strength");
+        vs=shader(GL_VERTEX_SHADER,scalevr::realism::SkyVertex);
+        fs=shader(GL_FRAGMENT_SHADER,scalevr::realism::SkyFragment);
+        skyProgram=glCreateProgram();glAttachShader(skyProgram,vs);glAttachShader(skyProgram,fs);glLinkProgram(skyProgram);
+        glDeleteShader(vs);glDeleteShader(fs);glGetProgramiv(skyProgram,GL_LINK_STATUS,&ok);require(ok,"world sky link");
+        skyTangents=glGetUniformLocation(skyProgram,"tangents");skyForward=glGetUniformLocation(skyProgram,"forwardRay");
+        skyRight=glGetUniformLocation(skyProgram,"rightRay");skyUp=glGetUniformLocation(skyProgram,"upRay");
+        skyClock=glGetUniformLocation(skyProgram,"clockSeconds");skyWet=glGetUniformLocation(skyProgram,"wet");skyDread=glGetUniformLocation(skyProgram,"dread");
+        for(unsigned kind=0;kind<faunaMeshes.size();++kind)
+            for(unsigned frame=0;frame<faunaMeshes[kind].size();++frame)
+                uploadMesh(faunaMeshes[kind][frame],scalevr::questFaunaMesh(static_cast<fractal_fauna::Species>(kind),frame));
 
         // No full-world mesh: allocate resident chunks on the first valid stereo frame.
         world.dirtyCells.clear();world.dirtyBlocks.clear();world.structuresDirty=false;
@@ -634,6 +715,10 @@ struct Lab {
         get.action=walk;get.subactionPath=hands[0];
         XrActionStateVector2f walking=xrStruct<XrActionStateVector2f>(XR_TYPE_ACTION_STATE_VECTOR2F);XR(xrGetActionStateVector2f(session,&get,&walking));
         bool dig=press(0,select,1,true,right),fill=press(1,fillAction,1,true,right);
+        get.action=select;get.subactionPath=hands[1];
+        XrActionStateFloat digTrigger=xrStruct<XrActionStateFloat>(XR_TYPE_ACTION_STATE_FLOAT);
+        XR(xrGetActionStateFloat(session,&get,&digTrigger));
+        const bool digHeld=right&&digTrigger.isActive&&std::isfinite(digTrigger.currentState)&&digTrigger.currentState>=.75f;
         get.action=teleportAction;get.subactionPath=hands[0];
         XrActionStateFloat teleportTrigger=xrStruct<XrActionStateFloat>(XR_TYPE_ACTION_STATE_FLOAT);
         XR(xrGetActionStateFloat(session,&get,&teleportTrigger));
@@ -706,24 +791,36 @@ struct Lab {
                         arena.wave,arena.seals,arena.integrity,int(shot));
                 }
             }
-        }else if(!swim.wet&&!moved&&rig.scale>=.125&&right&&(dig||fill||build||remove)){
+        }else if(!swim.wet&&!moved&&!comfortScale.active&&!preview&&rig.scale>=.125&&right&&(dig||fill||build||remove||mining.vertex)){
             const auto& hand=*out[1];auto dir=scalevr::rotate(hand.orientation,{0,0,-1});
             selected=world.terrainRay(hand.position,dir,8*rig.scale);
             auto block=world.hitBlock(hand.position,dir,8*rig.scale);
             bool blockFirst=block&&(!selected||block->second<selected->distance);
             if(blockFirst){
-                selected.reset();
+                mining.cancel();selected.reset();
                 if(remove&&!build&&!dig&&!fill)changed=world.build(block->first,-1,worldHead);
                 else if(build&&!remove&&!dig&&!fill)changed=world.build(block->first,1,worldHead);
             }else if(selected){
                 auto p=selected->point;
-                if(dig!=fill&&!build&&!remove)changed=world.edit(p,dig?-1:1,worldHead);
+                if(fill||build||remove)mining.cancel();
+                if(dig&&!fill&&!build&&!remove){
+                    mining.begin(world,selected);miningDrawStage=-1;
+                }else if(fill&&!dig&&!build&&!remove)changed=world.edit(p,1,worldHead);
+                else if(!dig&&!fill&&!build&&!remove&&mining.vertex)
+                    changed=mining.advance(world,selected,worldHead,elapsed,digHeld);
                 else if(build&&!remove&&!dig&&!fill&&scalevr::LabWorld::interior(p)){
                     int x=int(std::floor(p.x))+scalevr::TerrainRadius,z=int(std::floor(p.z))+scalevr::TerrainRadius;
                     changed=world.build(z*scalevr::GridSide+x,1,worldHead);
                 }
                 if(changed)selected.reset();
-            }
+            }else mining.cancel();
+        }
+        if(moved||arenaMode||swim.wet||!right||!digHeld||comfortScale.active||preview)mining.cancel();
+        const int crackStage=mining.stage();
+        if(crackStage!=miningDrawStage){
+            if(crackStage<0)miningCracks.count=0;
+            else uploadMesh(miningCracks,mining.cracks(world));
+            miningDrawStage=crackStage;
         }
         if(!moved){out=rawHands;for(auto& hand:out)if(hand)hand=rig.toWorld(*hand);}
         if(moved){swim.suspend();out={};selected.reset();landingPreview.reset();if(!comfortScale.active)__android_log_print(ANDROID_LOG_INFO,"ScaleQuest","Rig scale=%.3f",rig.scale);}
@@ -852,9 +949,25 @@ struct Lab {
         glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,e.depth);
         require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Eye framebuffer incomplete");
         glViewport(0,0,e.width,e.height);glEnable(GL_DEPTH_TEST);glClearColor(arenaMode?.085f:.035f,arenaMode?.040f:.055f,arenaMode?.12f:.075f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        if(!arenaMode){
+            const auto orientation=rig.toWorld(pose(p)).orientation;
+            const Vec forward=scalevr::rotate(orientation,{0,0,-1}),right=scalevr::rotate(orientation,{1,0,0}),up=scalevr::rotate(orientation,{0,1,0});
+            glUseProgram(skyProgram);glUniform4f(skyTangents,std::tan(f.angleLeft),std::tan(f.angleRight),std::tan(f.angleDown),std::tan(f.angleUp));
+            glUniform3f(skyForward,float(forward.x),float(forward.y),float(forward.z));glUniform3f(skyRight,float(right.x),float(right.y),float(right.z));
+            glUniform3f(skyUp,float(up.x),float(up.y),float(up.z));glUniform1f(skyClock,realismTime);glUniform1f(skyWet,swim.wet?1.f:0.f);glUniform1f(skyDread,float(witnessDread));
+            glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glBindVertexArray(vao);glDrawArrays(GL_TRIANGLES,0,3);
+            glDepthMask(GL_TRUE);glEnable(GL_DEPTH_TEST);
+        }
         glUseProgram(program);glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
+        const auto eyeWorld=rig.toWorld(pose(p)).position;
+        glUniform3f(realismEye,float(eyeWorld.x),float(eyeWorld.y),float(eyeWorld.z));
+        glUniform1f(realismClock,realismTime);glUniform1f(realismWet,(!arenaMode&&swim.wet)?1.f:0.f);glUniform1f(realismDread,float(witnessDread));
+        glUniform1i(realismMaterial,0);
         drawWorld();
         if(!arenaMode){
+            glUniform1i(realismMaterial,1);
+            if(miningCracks.count){glBindVertexArray(miningCracks.vao);glDrawArrays(GL_TRIANGLES,0,miningCracks.count);}
+            glUniform1i(realismMaterial,3);
             for(unsigned marker=0;marker<miniatureMarkers.size();++marker){
                 auto& mesh=miniatureMarkers[marker];
                 if(mesh.count&&(!miniature.parentActive||!miniature.parent||unsigned(miniature.parent->anchor.kind)!=marker)){
@@ -862,7 +975,10 @@ struct Lab {
                 }
             }
             if(miniatureMesh.count){glBindVertexArray(miniatureMesh.vao);glDrawArrays(GL_TRIANGLES,0,miniatureMesh.count);}
+            glUniform1i(realismMaterial,0);
         }
+        drawLabArt(m,eyeWorld);
+        glUniform3f(realismEye,float(eyeWorld.x),float(eyeWorld.y),float(eyeWorld.z));
         if(arenaMode){
             glBindVertexArray(horizonVao);glDrawArrays(GL_TRIANGLES,0,horizonCount);
             glBindVertexArray(arenaVao);glDrawArrays(GL_TRIANGLES,0,arenaCount);
@@ -913,6 +1029,7 @@ struct Lab {
         const auto cpuStart=std::chrono::steady_clock::now();
         XrFrameBeginInfo begin=xrStruct<XrFrameBeginInfo>(XR_TYPE_FRAME_BEGIN_INFO);XR(xrBeginFrame(session,&begin));
         FrameEnd end(session,state.predictedDisplayTime);
+        realismTime=float(std::fmod(double(state.predictedDisplayTime)*1.e-9,1200.));
         auto acquire=[this](size_t eye){return acquireEye(eye);};
         auto ready=[this](size_t eye,XrDuration timeout){return waitEye(eye,timeout);};
         auto release=[this](size_t eye){releaseEye(eye);};
@@ -938,6 +1055,7 @@ struct Lab {
                             double(state.predictedDisplayPeriod)*1e-9);
                         streamWorld(rig.toWorld({head,{}}).position,views,double(state.predictedDisplayPeriod)*1e-9);
                         uploadArena(controllers[1]);
+                        updateLabArt(rig.toWorld({head,{}}).position,double(state.predictedDisplayPeriod)*1e-9);
                         const auto measured=gpuTimer.measure();
                         for(size_t i=0;i<2;++i)
                             drawEye(i,views[i],indices[i],controllers,layers[i]);

@@ -3,7 +3,9 @@
 #include "campaign-water-sensory.hpp"
 #include "witness-eye-light.hpp"
 #include "north-art.hpp"
+#ifndef SCALE_WITNESS_ART_ONLY
 #include "platform.hpp"
+#endif
 #include "world.hpp"
 #include "witness-horror.hpp"
 #include "resonance.hpp"
@@ -13,6 +15,7 @@
 #include <vector>
 #include <fstream>
 
+#ifndef SCALE_WITNESS_ART_ONLY
 namespace {
 void queueHorrorClip(int slot,std::vector<float> clip,int channels,double pan=0,double strength=1,bool ambient=false);
 }
@@ -46,6 +49,8 @@ void northSound(double pan,double strength,bool ambient){
 void northGeometry(Geometry& shape,bool proxy){
     northart::Rig rig;rig.build(proxy);rig.pose(shape,0);
 }
+
+#endif // SCALE_WITNESS_ART_ONLY
 
 namespace {
 // A rigid cranium and a hanging, narrow mandible. Broad anatomical planes
@@ -521,6 +526,7 @@ void witnessHead(Geometry& shape,Geometry* movingJaw){
     }
 }
 
+#ifndef SCALE_WITNESS_ART_ONLY
 void witnessSound(double pan,double strength){
     constexpr int rate=24000,frames=rate*3;
     static std::uint32_t sequence=0;
@@ -546,6 +552,8 @@ void witnessSound(double pan,double strength){
     queueHorrorClip(1,std::move(samples),2);
 }
 
+
+#endif // SCALE_WITNESS_ART_ONLY
 
 namespace {
 constexpr Color soot{0.085f,0.094f,0.100f}, hide{0.24f,0.28f,0.30f},
@@ -1078,6 +1086,7 @@ void witnessEye(Geometry& eye,bool clouded){
     }
 }
 
+#ifndef SCALE_WITNESS_ART_ONLY
 // Bounded stereo mixer: one short queue for woodland ambience and diegetic
 // creature calls. A different device is not opened for every sound event.
 namespace {
@@ -1325,3 +1334,5 @@ void footstepSound(int material,double strength,unsigned alternation,double scal
     }
     queueHorrorClip(2,clip,1,alternation%2?.12:-.12,strength);
 }
+
+#endif // SCALE_WITNESS_ART_ONLY

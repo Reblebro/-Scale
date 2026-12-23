@@ -1,0 +1,117 @@
+#pragma once
+// Bounded GLES3 lab presentation. Water geometry and the authoritative
+// swim/residency/collision ownership are unchanged. Two eyes share one clock.
+namespace scalevr::realism {
+inline constexpr const char* Vertex=R"GLES(#version 300 es
+layout(location=0) in vec3 p;
+layout(location=1) in vec3 color;
+out vec3 tint;
+out vec3 point;
+uniform mat4 m;
+void main(){point=p;tint=color;gl_Position=m*vec4(p,1.);}
+)GLES";
+inline constexpr const char* Fragment=R"GLES(#version 300 es
+precision highp float;
+in vec3 tint;
+in vec3 point;
+uniform vec2 fogCenter;
+uniform float fogRadius;
+uniform vec3 fogTint;
+uniform vec3 eye;
+uniform float clockSeconds;
+uniform float wet,dread;
+uniform int materialMode; // 0 controls/rig, 1 terrain, 2 water, 3 miniature material
+out vec4 c;
+vec3 waveNormal(vec2 p){
+    float t=clockSeconds;
+    float x=.105*cos(dot(p,vec2(.91,.53))+t*1.7)+.048*cos(dot(p,vec2(2.31,-1.24))+t*2.7);
+    float z=.078*cos(dot(p,vec2(-.43,1.1))+t*1.3)+.041*cos(dot(p,vec2(1.4,2.7))-t*3.1);
+    return normalize(vec3(x,1.,z));
+}
+vec3 waterColumn(vec3 color,float travel){
+    vec3 scatter=vec3(.026,.15,.21);
+    vec3 trans=exp2(-vec3(.185,.085,.052)*min(travel,80.));
+    return mix(scatter,color,trans);
+}
+void main(){
+    float f=fogRadius>0.0?smoothstep(fogRadius*.72,fogRadius,length(point.xz-fogCenter)):0.;
+    vec3 color=tint;
+    float alpha=1.;
+    // Render derivative normals only on actual solid surfaces, never on
+    // controller lines, wrist UI, or transformed articulated proxy meshes.
+    if(materialMode==1||materialMode==3||materialMode==4){
+        vec3 n=cross(dFdx(point),dFdy(point));
+        float area=length(n);
+        if(area>1.e-10){
+            n/=area;if(!gl_FrontFacing)n=-n;
+            float sun=max(0.,dot(n,normalize(vec3(.45,.82,.35))));
+            float rock=sin(point.x*18.+point.y*7.+point.z*9.)*sin(point.z*23.-point.x*5.);
+            float resolved=1.-smoothstep(.02,.17,max(length(dFdx(point)),length(dFdy(point))));
+            color*=.69+.32*sun+.045*rock*resolved;
+            if(materialMode==3){
+                vec3 viewRay=normalize(eye-point+vec3(0.,.0001,0.));
+                float thin=pow(clamp(1.-abs(dot(viewRay,n)),0.,1.),2.);
+                float warm=max(0.,tint.r-tint.b*1.25);
+                float leaf=max(0.,tint.g-tint.r*1.15);
+                color+=thin*(vec3(.24,.10,.018)*warm+vec3(.065,.18,.035)*leaf);
+            }
+            if(wet>.5){
+                float caustic=pow(.5+.5*sin(point.x*3.7+point.z*4.4+clockSeconds*1.6)*
+                    sin(point.z*4.1-point.x*2.5-clockSeconds),4.);
+                color+=vec3(.07,.14,.13)*caustic*max(0.,n.y)*resolved;
+            }
+        }
+    }else if(materialMode==2){
+        vec3 N=waveNormal(point.xz);
+        vec3 V=normalize(eye-point+vec3(0.,.0001,0.));
+        float fresnel=.025+.975*pow(1.-abs(dot(V,N)),5.);
+        float spec=pow(max(0.,dot(N,normalize(V+normalize(vec3(.45,.82,.35))))),40.);
+        color=mix(vec3(.025,.21,.31),vec3(.27,.46,.57),fresnel)+vec3(.42,.39,.30)*spec*.34;
+        alpha=mix(.31,.80,fresnel);
+        if(wet>.5)color=mix(color,vec3(.07,.25,.29),.55);
+    }
+    if(materialMode==4)alpha=.70;
+    color=mix(color,fogTint,f);
+    if(materialMode!=0)color=mix(color,vec3(dot(color,vec3(.27,.56,.17)))*vec3(.75,.85,1.),dread*.50);
+    if(wet>.5&&materialMode!=0)color=waterColumn(color,length(eye-point));
+    c=vec4(color,alpha);
+}
+)GLES";
+inline constexpr const char* SkyVertex=R"GLES(#version 300 es
+out vec2 uv;
+void main(){uv=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(uv*2.-1.,0.,1.);}
+)GLES";
+inline constexpr const char* SkyFragment=R"GLES(#version 300 es
+precision highp float;
+in vec2 uv;out vec4 c;
+uniform vec4 tangents;
+uniform vec3 forwardRay,rightRay,upRay;
+uniform float clockSeconds,wet,dread;
+float hash21(vec2 p){p=fract(p*vec2(.1031,.11369));p+=dot(p,p+19.19);return fract(p.x*p.y*15.5453);}
+float noise2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+return mix(mix(hash21(i),hash21(i+vec2(1.,0.)),f.x),mix(hash21(i+vec2(0.,1.)),hash21(i+1.),f.x),f.y);}
+void main(){
+    vec3 ray=normalize(forwardRay+rightRay*mix(tangents.x,tangents.y,uv.x)+upRay*mix(tangents.z,tangents.w,uv.y));
+    float h=max(0.,ray.y);
+    vec3 horizon=vec3(.48,.60,.65),zenith=vec3(.10,.26,.44);
+    vec3 color=mix(horizon,zenith,pow(h,.49));
+    vec3 sun=normalize(vec3(.45,.82,.35));float facing=max(0.,dot(ray,sun));
+    color+=vec3(.48,.32,.14)*pow(facing,17.)*.45+vec3(1.,.78,.44)*smoothstep(.9991,.9998,facing);
+    if(ray.y>.015){
+        vec2 p=ray.xz/max(.11,ray.y)*2.1+vec2(clockSeconds*.009,clockSeconds*.004);
+        float d=.55*noise2(p)+.28*noise2(p*2.14)+.17*noise2(p*4.33);
+        // Fade unresolved cloud projection as the view approaches the
+        // horizon. The same altitude weight covers both cloud layers so
+        // high wisps cannot become vertical bands between low clouds.
+        float altitude=smoothstep(.055,.22,ray.y);
+        float cap=smoothstep(.51,.72,d)*altitude;
+        float high=smoothstep(.66,.88,noise2(p*.64+vec2(3.,11.))*.65+noise2(p*1.8)*.35)*.31*altitude;
+        vec3 cloud=mix(vec3(.40,.47,.51),vec3(.96,.91,.79),clamp(.24+.72*facing+.23*d,0.,1.));
+        color=mix(color,cloud,clamp(cap+high,0.,1.));
+    }
+    if(wet>.5)color=mix(vec3(.025,.14,.22),vec3(.10,.29,.36),h);
+    color=mix(color,vec3(dot(color,vec3(.27,.56,.17)))*vec3(.75,.85,1.),dread*.50);
+    c=vec4(color,1.);
+}
+)GLES";
+}
