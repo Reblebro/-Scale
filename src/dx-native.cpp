@@ -292,7 +292,57 @@ float3 dxReplayCanopyAir(float3 ray,float travel,float2 pixel){
         capturedTreeAtlas.rightAndRadius.w,int(replaySettings.z),capturedShadowOptions.w,
         replaySettings.w,replayWaterWeather,replayWaterMist);
 }
-struct ReplayPixel { float4 color : SV_TARGET0; float4 surface : SV_TARGET1; float depth : SV_Depth; };
+)HLSL"
+    R"HLSL(// Match the dedicated GL fictional view-model materials, instead of
+// treating the authored model and suit as generic world textures.
+float3 dxViewModelMaterial(PSInput input,float3 N,int layer){
+    float3 tint=input.color;
+    if(layer==52)return tint*1.35;
+    if(layer==46)return tint*(1.25+1.25*drawFogTwoSided.z);
+    float3 V=dxUnit(-input.world,N),sun=normalize(sunAndAmbient.xyz);
+    float ambient=sunAndAmbient.w;
+    float broad=geologyVolume.Sample(geologySampler,float3(input.uv*.46,.39));
+    float grain=geologyVolume.Sample(geologySampler,float3(input.uv*4.7,.71));
+    float scratches=geologyVolume.Sample(geologySampler,float3(input.uv*float2(1.8,12.),.17));
+    float facing=abs(dot(N,V));
+    float key=.35+.48*max(0.,dot(N,sun))+.17*max(N.y,0.);
+    float wear=smoothstep(.64,.91,scratches)*.11;
+    float3 base=tint*(.73+.31*broad+.15*grain);
+    if(layer==45){
+        float rough=lerp(.42,.69,smoothstep(.20,.80,grain));
+        float fresnel=.16+.84*pow(1.-facing,5.);
+        float sheen=fresnel*(.12+.65*pow(max(0.,dot(N,dxUnit(V+sun,N))),2./(rough*rough)-1.));
+        float streak=(scratches-.5)*(1.-smoothstep(.07,.30,fwidth(scratches)));
+        base=base*(.40+key*1.05)+float3(.67,.72,.78)*(sheen+wear*.45+streak*.045)*(.4+.6*ambient);
+    }else if(layer==47){
+        base*=.55+.65*key+.12*grain;
+        base+=float3(.032,.023,.016)*smoothstep(.48,.85,scratches);
+    }else if(layer==49){
+        float2 uv=input.uv*115.;
+        float filterWidth=max(length(ddx(uv)),length(ddy(uv)));
+        float braid=sin((uv.x+uv.y)*6.283185)*sin((uv.x-uv.y)*6.283185);
+        braid*=1.-smoothstep(.23,.85,filterWidth);
+        base=tint*(.66+.37*key+.18*broad+.14*braid);
+        base+=float3(.035,.04,.052)*pow(1.-facing,3.)*.50;
+    }else if(layer==50){
+        float spec=pow(max(0.,dot(N,dxUnit(V+sun,N))),32.);
+        base=tint*(.44+.80*key+.15*grain)+float3(.12,.14,.19)*(spec*.46+pow(1.-facing,3.)*.28);
+    }else{
+        base=tint*(.64+.45*key+.25*grain)+float3(.022,.025,.033)*pow(1.-facing,3.);
+    }
+    float3 illumination=(.40+.60*ambient).xxx;
+    [loop] for(int j=0;j<(int)fieldFlags.z;++j){
+        float3 delta=fieldLamps[j].xyz-input.world;float d2=dot(delta,delta);
+        float strength=fieldLamps[j].w;
+        if(strength<0.){
+            float a=max(0.,1.-d2/DX_TRAIL_RADIUS_SQUARED);
+            illumination+=float3(1.,.67,.32)*(-strength)*a*a*.40;
+        }else if(d2<30.303)illumination+=float3(1.,.79,.49)*strength*(1.-d2*.033)/(1.+d2*.4)*.45;
+    }
+    return base*illumination;
+}
+)HLSL"
+    R"HLSL(struct ReplayPixel { float4 color : SV_TARGET0; float4 surface : SV_TARGET1; float depth : SV_Depth; };
 float4 reflectionSurface(float3 n,float weight){
     float3 right=normalize(float3(viewProjection[0][0],viewProjection[1][0],viewProjection[2][0]));
     float3 up=normalize(float3(viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
@@ -338,8 +388,11 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
         float3 reflection=lerp(input.color*(.20+.40*sunAndAmbient.w),
                                skyColor.rgb*.70+float3(.13,.095,.064),rim);
         result.color=float4(reflection,lerp(.10,.28,rim)*fade);
-    }else if(layer==48 && distanceToEye<drawFogTwoSided.x){
-        result.color=float4(input.color,.14);
+    }else if(layer==48){
+        float rim=pow(1.-abs(dot(face,dxUnit(-input.world,face))),3.);
+        result.color=float4(lerp(input.color*.40,skyColor.rgb*.36+float3(.03,.05,.05),rim),.075+.16*rim);
+    }else if(layer>=45&&layer<=52){
+        result.color=float4(dxViewModelMaterial(input,face,layer),1.);
     }else if(replayWaterLow.w>.5&&layer==14){
         if(dxOmitInternalWater(input.uv,worldOriginQuality.w,submerged))discard;
         float3 wetNormal;

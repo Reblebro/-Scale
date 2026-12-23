@@ -1,6 +1,8 @@
 #include "../src/rifle-art.hpp"
 #include "../src/weapon-pose.hpp"
 #include "../src/platform.hpp"
+#include "../src/render-command-packet.hpp"
+#include "../src/dx-replay.hpp"
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -62,14 +64,21 @@ int main(int argc,char** argv){
     const std::filesystem::path out=argc>1?argv[1]:"/tmp/scale-rifle-art";
     std::filesystem::create_directories(out);
     {
-        Renderer r("assets");Mesh b,o,g,l;b.upload(body);o.upload(optic);g.upload(glow);l.upload(lens);
+        renderpacket::Recorder recorder;renderpacket::RetainGeometry retain;Renderer r("assets");r.recordPackets(&recorder);Mesh b,o,g,l,modules;b.upload(body);o.upload(optic);g.upload(glow);l.upload(lens);
+        Geometry allModules;for(int i=0;i<3;++i)rifleart::module(allModules,i);modules.upload(allModules);
+        bool fitted=false;
         View view;view.forward={0,0,1};view.right={-1,0,0};view.up={0,1,0};view.ambient=.72f;view.fog=80;
         const auto render=[&](const char* name,Vec at,double yaw,double pitch=0){
             r.start(view,960,540);r.drawSky();
             r.draw(b,at,rifleart::Scale,yaw,nullptr,.68f,0,0,false,pitch);r.draw(o,at,rifleart::Scale,yaw,nullptr,.68f,0,0,false,pitch);
+            if(fitted)r.draw(modules,at,rifleart::Scale,yaw,nullptr,.84f,0,0,false,pitch);
             r.translucent(true);r.draw(l,at,rifleart::Scale,yaw,nullptr,0,0,0,false,pitch);r.translucent(false);
             r.draw(g,at,rifleart::Scale,yaw,nullptr,.4f,0,0,false,pitch);
             r.finishHud();r.settle();r.screenshot(out/name);check(error()==0,"OpenGL rifle render error");
+            if(fitted){const auto* frame=r.lastRecordedFrame();
+                check(frame&&frame->complete&&!frame->missingGeometry,"incomplete fitted view-model packet");
+                dxreplay::write(dxreplay::fromFrame(*frame),out/(std::string(name)+".dxreplay"));
+            }
         };
         render("hip.ppm",{-rifleart::Side,-rifleart::Drop,rifleart::Forward},rifleart::HipTurn);
         render("aim.ppm",{0,-rifleart::AimDrop,rifleart::Forward},0);
@@ -91,6 +100,21 @@ int main(int argc,char** argv){
             const auto kick=weaponpose::make({},yaw,pitch,1.,view.near,ads,1.,1.,1.5);
             render(("recoil-"+suffix).c_str(),kick.origin,kick.heading,kick.incline);
         }
+        // All three optional cosmetics enabled, real camera pose, identical
+        // view across baseline and candidate. Night is not a bright emissive
+        // exception. These receipts reproduce the screenshot corner defect.
+        fitted=true;view.camera={};view.forward=viewDirection(0.,0.);
+        view.right={1,0,0};view.up=cross(view.right,view.forward);view.near=.034;view.fov=1.;
+        r.graphics().preset(1);
+        for(bool night:{false,true}){
+            view.ambient=night?.14f:.72f;
+            for(bool ads:{false,true}){
+                const auto pose=weaponpose::make({},0.,0.,1.,view.near,ads,0.,0.,0.);
+                const std::string name=std::string("fitted-")+(night?"night":"day")+(ads?"-ads.ppm":"-hip.ppm");
+                render(name.c_str(),pose.origin,pose.heading,pose.incline);
+            }
+        }
+        fitted=false;view.ambient=.72f;
         // Inspect the actual supporting glove independently of weapon occlusion.
         Geometry suitGeometry;techsuit::build(suitGeometry);Mesh glove;glove.upload(suitGeometry);
         view.camera={1.24,.18,-.20};view.forward=unit(Vec{.22,-.30,.04}-view.camera);

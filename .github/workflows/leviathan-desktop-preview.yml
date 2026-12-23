@@ -101,6 +101,9 @@ jobs:
           timeout 120 xvfb-run -a ./realism-material-smoke "$PWD/material-fixture-proof"
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/rifle-modules-test.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o rifle-modules-test
           ./rifle-modules-test
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/rifle-art-smoke.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o rifle-art-smoke
+          timeout 180 xvfb-run -a ./rifle-art-smoke "$PWD/fitted-rifle-proof"
+          python3 tools/verify_module_corners.py fitted-rifle-proof/fitted-*.ppm
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Isrc tests/close-ground-edge-render.cpp immersion-render.o src/world.cpp src/settlement.cpp -Wl,-l:libSDL2-2.0.so.0 -o close-ground-edge-render
           timeout 120 xvfb-run -a ./close-ground-edge-render "$PWD/close-ground-edge-proof"
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/fractal-host-render.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o fractal-host-render
@@ -178,6 +181,7 @@ jobs:
           grep -Fq "PASS restored-camp module witness:" journal-native.txt
           test -s field-journal.ppm.pulse-modules.ppm
           python3 ../tools/verify_restored_camp_capture.py field-journal.ppm.pulse-streaming.ppm field-journal.ppm.pulse-modules.ppm
+          python3 ../tools/verify_module_corners.py field-journal.ppm.pulse-streaming.ppm field-journal.ppm.pulse-modules.ppm
           grep -Fq 'PASS native field stations' journal-native.txt
           grep -Fq 'PASS same-camera native shoreline polish matrix' journal-native.txt
           for tier in low high ultra; do test -s "field-journal.ppm.shore-polish-$tier.ppm"; done
@@ -238,6 +242,12 @@ jobs:
           test "$(grep -c 'PASS FRACTAL FAUNA' fractal-native.txt)" = 3
           test "$(grep -c 'PASS fractal macro clue' fractal-native.txt)" = 3
           python3 ../tools/verify_fractal_captures.py fractal-proof/frame --nested --vault
+      - name: Retain native fitted view-model and replay packets
+        uses: actions/upload-artifact@v4
+        with:
+          name: fitted-viewmodel-native-gl
+          path: fitted-rifle-proof/fitted-*
+          if-no-files-found: error
       - name: Retain Linux restored-camp diagnostic even on failure
         if: always()
         uses: actions/upload-artifact@v4
@@ -647,6 +657,8 @@ jobs:
                     Copy-Item -LiteralPath "$journalProof.pulse-streaming.ppm" -Destination (Join-Path (Get-Location).Path 'field-journal.ppm.pulse-streaming.ppm')
                     python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_restored_camp_capture.py') "$journalProof.pulse-streaming.ppm" "$journalProof.pulse-modules.ppm" $campProof
                     if ($LASTEXITCODE -ne 0) { throw 'Restored-camp ground continuity regression' }
+                    python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_module_corners.py') "$journalProof.pulse-streaming.ppm" "$journalProof.pulse-modules.ppm" $campProof
+                    if ($LASTEXITCODE -ne 0) { throw 'Actual restored-camp fitted module corner regression' }
                   }
                 }
                 if ($argsLine -like '*--verify-world-threads*') {
@@ -807,7 +819,7 @@ jobs:
           path: release/Scale-v0.8.28-Windows-x64.zip
           if-no-files-found: error
   six-scene-parity:
-    needs: [windows]
+    needs: [linux,windows]
     runs-on: windows-2022
     timeout-minutes: 55
     steps:
@@ -822,6 +834,10 @@ jobs:
         with:
           name: overnight-fractal-native-pairs
           path: parity/fractal
+      - uses: actions/download-artifact@v4
+        with:
+          name: fitted-viewmodel-native-gl
+          path: parity/fitted
       - name: Native WARP six-scene RGB and luma parity (not hardware FPS)
         shell: pwsh
         run: |
@@ -903,6 +919,18 @@ jobs:
             }
             python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_ocean_parity.py') --prefix $prefix --output (Join-Path $evidence.FullName 'ocean-metrics.json')
             if ($LASTEXITCODE -ne 0) { throw 'Exact three-scene ocean pair measurements failed' }
+            $fitted=(Resolve-Path '..\fitted').Path
+            foreach ($scene in @('fitted-day-ads','fitted-day-hip','fitted-night-ads','fitted-night-hip')) {
+              $archive=Join-Path $fitted "$scene.ppm.dxreplay"
+              $capture=Join-Path $fitted "$scene-WARP.ppm"
+              if (!(Test-Path -LiteralPath $archive)) { throw "Missing view-model replay $scene" }
+              $out=Run-Exact ('--dx-preview d3d12 --dx-hidden --dx-warp --dx-frames 1 --dx-replay "'+$archive+'" --dx-capture "'+$capture+'"') $scene
+              if ($out -notlike '*Present S_OK 1*' -or $out -notlike '*DX12 readback:*') { throw "$scene failed native replay" }
+              python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_dx_replay_capture.py') $archive $capture
+              if ($LASTEXITCODE -ne 0) { throw "$scene readback rejected" }
+              python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_module_corners.py') $capture
+              if ($LASTEXITCODE -ne 0) { throw "$scene view-model corner regression" }
+            }
           } finally { Pop-Location }
           $fractal=Get-ChildItem parity/fractal -Recurse -Filter frame-waystone-nested-inside.ppm | Select-Object -First 1
           if (!$fractal) { throw 'Exact matched fractal pairs missing' }
@@ -926,6 +954,7 @@ jobs:
             parity/weather/*.txt
             parity/weather/ocean-metrics.json
             parity/fractal/*.ppm
+            parity/fitted/*.ppm
           if-no-files-found: warn
   release-candidate:
     needs: [linux,windows,six-scene-parity]

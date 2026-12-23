@@ -881,7 +881,10 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     }
     // Dedicated first-person artwork materials. Only the rifle uses these
     // layers; they do not alter the world atlas or the environmental shaders.
-    if(layer==48){pixel=vec4(tint,.14);return;}
+    if(layer==48){
+        float rim=pow(1.-abs(dot(normalize(faceNormal),normalize(-surface))),3.);
+        pixel=vec4(mix(tint*.40,sky*.36+vec3(.03,.05,.05),rim),.075+.16*rim);return;
+    }
     if((layer>=45 && layer<=47) || (layer>=49 && layer<=52)){
         if(layer==52){pixel=vec4(tint*1.35,1.0);return;}
         if(layer==46){pixel=vec4(tint*(1.25+1.25*emissive),1.0);return;}
@@ -894,8 +897,13 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         float wear=smoothstep(.64,.91,scratches)*.11;
         vec3 base=tint*(.73+.31*broad+.15*grain);
         if(layer==45){
-            float sheen=pow(1.-facing,2.)*.14+pow(max(0.,dot(N,normalize(V+fieldSun))),20.)*.22;
-            base=base*(.52+key*.94)+vec3(.76,.70,.64)*(sheen+wear)*(.4+.6*ambient);
+            // Roughness varies with the brushed grain. A resolved highlight
+            // runs along each chamfer; grazing reflection stays bounded.
+            float rough=mix(.42,.69,smoothstep(.20,.80,grain));
+            float fresnel=.16+.84*pow(1.-facing,5.);
+            float sheen=fresnel*(.12+.65*pow(max(0.,dot(N,normalize(V+fieldSun))),2./(rough*rough)-1.));
+            float streak=(scratches-.5)*(1.-smoothstep(.07,.30,fwidth(scratches)));
+            base=base*(.40+key*1.05)+vec3(.67,.72,.78)*(sheen+wear*.45+streak*.045)*(.4+.6*ambient);
         }else if(layer==47){
             base*=.55+.65*key+.12*grain;
             base+=vec3(.032,.023,.016)*smoothstep(.48,.85,scratches);

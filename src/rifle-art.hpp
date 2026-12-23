@@ -64,13 +64,18 @@ inline void line(Geometry& g,Vec a,Vec b,double radius,Color color,int m=RifleGl
 inline constexpr double Scale=.64,Forward=.72,Side=.49,Drop=.32,AimDrop=Scale*.316,HipTurn=.13;
 // Decorative fictional energy cells; coordinates are in game model units.
 inline void module(Geometry& g,int id){
-    const std::array<Color,3> shades{{{.40f,.88f,1.25f},{1.1f,.56f,.25f},{.31f,1.08f,.88f}}};
+    // Fitted, non-emissive status inlays. The former bright gems near
+    // the camera filled the lower corners during ADS; retain the separate
+    // module identity, but put its color on a lit ceramic-sized panel.
+    const std::array<Color,3> shades{{{.18f,.35f,.39f},{.39f,.27f,.17f},{.18f,.37f,.29f}}};
     if(id<0||id>=3)return;
     const Color shade=shades[std::size_t(id)];
     const double z=std::array<double,3>{-.23,-.72,.63}[std::size_t(id)];
-    for(double sign:{-1.,1.}){
-        const Vec center{sign*.151,.025,z};
-        g.stone(center,.046,RifleGlowTexture,shade,3,6);
+    const double x=id==0?.148:id==1?.124:.128;
+    for(int side:{-1,1}){
+        const double s=side;
+        sidePlate(g,side,s*x,.031,z,.044,.094,dark);
+        sidePlate(g,side,s*(x+.015),.031,z,.018,.061,shade);
     }
 }
 inline void build(Geometry& body,Geometry& optic,Geometry& glow,Geometry& lens,bool includeSuit=true){
@@ -162,9 +167,9 @@ inline void build(Geometry& body,Geometry& optic,Geometry& glow,Geometry& lens,b
         facingQuad(optic,outerFront[i],outerFront[j],innerFront[j],innerFront[i],{0,0,1},RifleMetalTexture,graphite);
         line(glow,innerBack[i]+Vec{0,0,.006},innerBack[j]+Vec{0,0,.006},.0018,{.86f,.24f,.035f});
     }
-    // Transparent amber coating, rendered separately without depth writes.
+    // Neutral coated glass, rendered separately without depth writes.
     const auto glass=frame(-.214,true);
-    for(int i=0;i<8;++i)lens.triangle({0,centerY,-.214},glass[i],glass[(i+1)%8],RifleLensTexture,{.88f,.36f,.08f});
+    for(int i=0;i<8;++i)lens.triangle({0,centerY,-.214},glass[i],glass[(i+1)%8],RifleLensTexture,{.38f,.55f,.49f});
     // Thin stylized illuminated reticle with an open central gap.
     for(int s:{-1,1}){
         line(glow,{s*.008,centerY,-.223},{s*.027,centerY,-.223},.0024,amber);

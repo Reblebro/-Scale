@@ -22,7 +22,14 @@ int main(){
         assert(kit.change(m,true,purse)==Result::Enabled&&kit.enabled(m));
         assert(purse.balance()==before-Plans[i].price);
         Geometry art;rifleart::module(art,i);assert(!art.points.empty());
-        for(auto v:art.points)assert(std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z));
+        for(auto v:art.points){
+            assert(std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z));
+            // Optional modules must be physically lit, never giant luminous
+            // gemstones near the eye; bounded fit preserves the optic.
+            assert(v.id==float(RifleMetalTexture));
+            assert(std::abs(v.x)<=.184f&&std::abs(v.y)<=.055f);
+            assert(std::max({v.r,v.g,v.b})<.60f);
+        }
     }
     assert(kit.projection(1.,1.)==1.&&kit.projection(.015,0.)==1.);
     assert(kit.projection(.015,.5)>1.&&kit.projection(.015,1.)==1.28);
