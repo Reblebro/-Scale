@@ -131,12 +131,25 @@ float3 dxCapturedWater(float3 surface,float3 geometry,float2 uv,float3 surfaceDx
         float shore=saturate(uv.x),swash=smoothstep(.65+.10*drift,.94+.035*drift,shore);
         float viewFade=1.-smoothstep(.07,.32,max(length(dx),length(dy)));
         if(organic){
-            float pulse=dot(crest,float4(.34,.28,.22,.16));
-            swash=smoothstep(.66+.072*pulse,.96+.025*pulse,shore);
-            scatter=saturate(.49+.22*crest.z+.20*crest.w+dot(micro,float2(.17,.15))+.12*pulse);
+            // Irregular reef-side swash is a filtered, multi-directional
+            // envelope, not a single bright crest glued to a voxel edge.
+            float pulse=dot(crest,float4(.31,.24,.22,.13))+dot(micro,float2(.06,.04));
+            float broken=clamp(.48+.19*crest.x*crest.z+.19*crest.y+.12*crest.w+dot(micro,float2(.15,-.14)),0.,1.);
+            float shoreWidth=max(.035,fwidth(shore));
+            swash=smoothstep(.46+.057*pulse-shoreWidth,.92+.014*pulse+shoreWidth,shore);
+            scatter=clamp(.28+.66*broken+.09*pulse,0.,1.);
+            // Optical coverage of the verified shallow sand/bed signal.
+            // Fade into the bed without changing opaque geometry, collision,
+            // or introducing an unverified scene-color transparency pass.
+            float bed=clamp((uv.y+128.-.0001)/.9999,0.,1.);
+            float feather=smoothstep(.64,.98,bed)*smoothstep(.35,.94,shore);
+            float3 sand=lerp(float3(.065,.085,.078),float3(.36,.35,.25),smoothstep(.18,.95,ambient));
+            color=lerp(color,sand,feather*.68*(1.-.55*fresnel));
+            swash*=1.-.51*feather;
         }
         float foam=swash*(.18+.68*smoothstep(.22,.88,scatter))*viewFade;
         float3 fizz=lerp(float3(.081,.13,.16),float3(.62,.81,.78),smoothstep(.18,.92,ambient));
+        if(organic)fizz=lerp(fizz,float3(.56,.58,.48)*(.20+.80*ambient),.55);
         color=lerp(color,fizz,foam*.74);
     }
     float fogAmount=smoothstep(fog*.44,fog,distanceToEye);

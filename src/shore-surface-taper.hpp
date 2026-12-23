@@ -8,6 +8,15 @@ inline constexpr double ClipY=shore_waterline::SeaY-.014;
 inline constexpr int Hops=12;
 inline constexpr std::array<Cell,4> Corners{{{0,0,0},{1,0,0},{1,0,1},{0,0,1}}};
 
+// Exact clipped-roof depth is interpolated on the existing triangles.
+// At the connected bank lip only, strengthen the visual shallow signal;
+// at a deep shared corner both original averaged values are preserved.
+inline float featherBank(double roofHeight){
+    const double depth=std::clamp(shore_waterline::SeaY-roofHeight,0.,.32);
+    const double t=depth/.32;
+    return float(1.-t*t*(3.-2.*t));
+}
+
 struct Column {
     // A natural bank profile partly occupying the sea voxel layer, or an actual full,
     // exposed surface-water column. A blocked or edited column has neither.

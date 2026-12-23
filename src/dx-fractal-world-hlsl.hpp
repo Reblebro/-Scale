@@ -196,27 +196,41 @@ void dxWeatheredHost(float3 relative,float3 originFine,float3 dx,float3 dy,float
     float stoneCloud=geologyVolume.SampleGrad(geologySampler,frac(q),dx*2.,dy*2.);
     float grit=geologyVolume.SampleGrad(geologySampler,frac(q*6.+float3(.57,.18,.48)),dx*12.,dy*12.)-.5;
     grit*=1.-smoothstep(.45,1.6,pixelWorld*768.);
-    float3 stripe=float3(2.,12.,-1.)*dxTau;
-    float strat=sin(dot(p,stripe)+3.*stoneCloud);
-    float band=smoothstep(.12,.86,strat)-.5;
-    band*=1.-smoothstep(.58,2.7,max(abs(dot(dx,stripe)),abs(dot(dy,stripe))));
-    float3 granite=lerp(float3(.29,.29,.28),float3(.54,.54,.49),stoneCloud);
-    granite*=1.+band*.28+grit*.22;
+    // Fractures are world anchored, with integer periodic normals so the
+    // existing modulo-metre phase remains continuous. The main normal has
+    // a 27-degree tilt (sqrt(6^2+3^2)/13); conjugate faces cut the beds.
+    float3 stripe=float3(6.,13.,-3.)*dxTau;
+    float3 jointA=float3(11.,1.,7.)*dxTau,jointB=float3(-7.,2.,13.)*dxTau;
+    float strata=sin(dot(p,stripe)+3.4*stoneCloud+1.2*grit);
+    float joint0=sin(dot(p,jointA)+3.7*stoneCloud),joint1=sin(dot(p,jointB)-2.8*stoneCloud);
+    float aaJ0=max(.045,max(abs(dot(dx,jointA)),abs(dot(dy,jointA))));
+    float aaJ1=max(.045,max(abs(dot(dx,jointB)),abs(dot(dy,jointB))));
+    float crack0=(1.-smoothstep(.045,.080+aaJ0,abs(joint0)))*(1.-smoothstep(.35,1.8,aaJ0));
+    float crack1=(1.-smoothstep(.040,.070+aaJ1,abs(joint1)))*(1.-smoothstep(.35,1.8,aaJ1));
+    float fractures=max(crack0*.65,crack1*.74)*smoothstep(.26,.63,stoneCloud+grit*.13);
+    float blockTone=.54+.28*smoothstep(-.32,.32,joint0)+.18*smoothstep(-.28,.28,joint1);
+)HLSL"
+    R"HLSL(    float band=(smoothstep(.22,.84,strata)-.5)*(1.-smoothstep(.58,2.7,max(abs(dot(dx,stripe)),abs(dot(dy,stripe)))));
+    // The rock breaks into overlapping tilted mineral domains, not complete rings.
+    float interruption=smoothstep(.24,.64,stoneCloud+.16*joint0-.10*joint1);
+    band*=.28+.72*interruption;
+    float3 granite=lerp(float3(.27,.28,.27),float3(.55,.55,.50),stoneCloud);
+    granite*=.82+.32*blockTone+band*.20+grit*.24-fractures*.25;
     float3 geometric=dxUnit(cross(dx,dy),n);
     if(dot(geometric,n)<0.)geometric=-geometric;
     float shelter=1.-smoothstep(.38,.93,geometric.y);
-    float moss=(1.-smoothstep(.15,.46,height))*smoothstep(.34,.66,stoneCloud+grit*.26)*(.70+.30*shelter);
-    base=lerp(granite*tint,float3(.18,.25,.105)*(.65+.62*stoneCloud),moss*.86);
+    float moss=(1.-smoothstep(.10,.52,height))*smoothstep(.28,.70,stoneCloud+grit*.30+.11*joint1)*(.55+.45*shelter);
+    base=lerp(granite*tint,float3(.18,.25,.105)*(.65+.62*stoneCloud),moss*.87);
     float seamLine=height-.55+(stoneCloud-.5)*.23;
     float aa=max(.002,fwidth(seamLine));
-    float cut=(1.-smoothstep(.007,.013+aa,abs(seamLine)))*smoothstep(.35,.59,stoneCloud)*
+    float cut=(1.-smoothstep(.007,.013+aa,abs(seamLine)))*smoothstep(.35,.59,stoneCloud)*smoothstep(-.16,.65,joint0)*
         (1.-smoothstep(.012,.041,aa));
     float3 N=dxUnit(lerp(n,geometric,.51),n);
     float3 H=dxUnit(sun+dxUnit(-relative,n)+float3(1.e-6,1.e-6,1.e-6),n);
     float glint=pow(max(0.,dot(N,H)),36.)*max(0.,dot(N,sun))*ambient;
     base*=1.-cut*.29;
     base+=float3(.19,.17,.12)*cut*glint;
-    n=dxVaultRelief(dx,dy,N,stoneCloud*.60+band*.27+grit*.13,.008,invBody);
+    n=dxVaultRelief(dx,dy,N,stoneCloud*.43+band*.21+blockTone*.18+grit*.12-fractures*.15,.010,invBody);
 }
 void dxVaultSurface(float3 relative,float3 originFine,float3 dx,float3 dy,float3 tint,
     int layer,float tag,float2 uv,float ambient,float invBody,inout float3 n,out float3 base){

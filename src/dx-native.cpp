@@ -339,8 +339,11 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
         float3 water=dxCapturedWater(input.world,receiver,input.uv,surfaceDx,surfaceDy,
             drawFogTwoSided.x,distanceToEye,submerged,
             submerged?float3(0,0,0):dxReplayCanopyAir(dxUnit(input.world,face),45.,input.position.xy),wetNormal);
-        if(!submerged&&abs(receiver.y)>.65)
-            result.surface=reflectionSurface(wetNormal,.80);
+        if(!submerged&&abs(receiver.y)>.65){
+            float shoreCoverage=worldOriginQuality.w>=2.&&input.uv.y<-120.?
+                smoothstep(.64,.98,saturate(input.uv.y+128.))*smoothstep(.35,.94,saturate(input.uv.x)):0.;
+            result.surface=reflectionSurface(wetNormal,.80*(1.-.68*shoreCoverage));
+        }
         result.color=float4(depthRange.z>0.5?max(water,float3(0,0,0)):saturate(water),1.);
     }else{
     const bool useArray=dxWorldMaterialUsesArray(input.material,input.uv,drawFogTwoSided.w>0.5,worldOriginQuality.w);

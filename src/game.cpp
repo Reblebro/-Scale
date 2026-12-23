@@ -2085,8 +2085,9 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
             for(std::size_t i=first;i<shoreTaper.points.size();++i){
                 auto& vertex=shoreTaper.points[i];
                 const double u=vertex.x-x,v=vertex.z-z;
-                vertex.u=float(shore_surface::weightedCorner(u,v,contact));
-                vertex.v=shore_waterline::WaterTag+float(shore_surface::weightedCorner(u,v,bed));
+                const float lip=shore_surface::featherBank(col.bank->height(u,v));
+                vertex.u=std::max(float(shore_surface::weightedCorner(u,v,contact)),lip);
+                vertex.v=shore_waterline::WaterTag+std::max(float(shore_surface::weightedCorner(u,v,bed)),lip);
             }
         }
     };

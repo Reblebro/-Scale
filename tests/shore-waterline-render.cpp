@@ -15,6 +15,12 @@ void require(bool b,const char* message){if(!b)throw std::runtime_error(message)
 int main(int argc,char** argv){
     const fs::path out=argc>1?argv[1]:fs::temp_directory_path()/"scale-shore-waterline";
     fs::create_directories(out);
+    require(shore_surface::featherBank(24.)==1.f&&shore_surface::featherBank(23.6)==0.f,
+            "exact bank feather endpoints");
+    float prior=1.f;for(int i=0;i<=32;i++){
+        const auto f=shore_surface::featherBank(24.-i*.01);
+        require(f<=prior+1.e-6f&&f>=0.f&&f<=1.f,"smooth nonnegative bank feather");prior=f;
+    }
     const auto bank=[](Cell p){return p.x==-1&&p.z==3;};
     for(int x=-1;x<2;++x)for(int z=2;z<6;++z)
         require(shore_waterline::touchesBank(x,z,bank)==((x==-1||x==0)&&(z==3||z==4)),
@@ -236,6 +242,22 @@ int main(int argc,char** argv){
             changed+=shore[i]!=original[i]||shore[i+1]!=original[i+1]||shore[i+2]!=original[i+2];
         require(changed>500&&changed<w*h/2,"foam must be visible and limited to a coastal strip");
         require(original!=draw("shallow-tint.ppm",bed),"confirmed shallow bed must change color");
+        {
+            const auto saved=view;const auto savedOpt=opt;
+            Geometry lip=base;
+            for(auto& v:lip.points){v.u=v.z>0?1.f:0.f;v.v=shore_waterline::WaterTag+(v.z>0?1.f:0.f);}
+            Mesh feather;feather.upload(lip);
+            view.coastalOptics=true;opt.detail=3;
+            const auto open=draw("high-open-water.ppm",ocean);
+            const auto zeroContact=draw("high-zero-contact.ppm",outer);
+            const auto high=draw("high-feathered-surf.ppm",feather);
+            require(open==zeroContact,"organic ocean zero-contact signal stays exact");
+            unsigned changes=0;for(std::size_t i=0;i<high.size();i+=3)
+                changes+=high[i]!=open[i]||high[i+1]!=open[i+1]||high[i+2]!=open[i+2];
+            require(changes>500&&changes<w*h*3/4,"feathered surf only changes bounded shallows");
+            view=saved;opt=savedOpt;
+            std::cout<<"PASS high shallow water swash: "<<changes<<" changed pixels; zero-contact ocean exact\n";
+        }
         view.ambient=.23;view.dayCycle=true;view.sun=unit({.1,-.8,.2});
         const auto dark=draw("night-open.ppm",ocean);
         lights[0]={{0,25,1},1.4f,true};

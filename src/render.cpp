@@ -741,12 +741,25 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         if(organic){
             // Narrow filigree follows the mapped bank and cross-crest
             // interference; no foam is generated over open/deep faces.
-            float pulse=dot(crest,vec4(.34,.28,.22,.16));
-            swash=smoothstep(.66+.072*pulse,.96+.025*pulse,shore);
-            scatter=clamp(.49+.22*crest.z+.20*crest.w+dot(micro,vec2(.17,.15))+.12*pulse,0.,1.);
+            // Irregular reef-side swash is a filtered, multi-directional
+            // envelope, not a single bright crest glued to a voxel edge.
+            float pulse=dot(crest,vec4(.31,.24,.22,.13))+dot(micro,vec2(.06,.04));
+            float broken=clamp(.48+.19*crest.x*crest.z+.19*crest.y+.12*crest.w+dot(micro,vec2(.15,-.14)),0.,1.);
+            float shoreWidth=max(.035,fwidth(shore));
+            swash=smoothstep(.46+.057*pulse-shoreWidth,.92+.014*pulse+shoreWidth,shore);
+            scatter=clamp(.28+.66*broken+.09*pulse,0.,1.);
+            // Optical coverage of the verified shallow sand/bed signal.
+            // Fade into the bed without changing opaque geometry, collision,
+            // or introducing an unverified scene-color transparency pass.
+            float bed=clamp((tex.y+128.-.0001)/.9999,0.,1.);
+            float feather=smoothstep(.64,.98,bed)*smoothstep(.35,.94,shore);
+            vec3 sand=mix(vec3(.065,.085,.078),vec3(.36,.35,.25),smoothstep(.18,.95,ambient));
+            color=mix(color,sand,feather*.68*(1.-.55*fresnel));
+            swash*=1.-.51*feather;
         }
         float foam=swash*(.18+.68*smoothstep(.22,.88,scatter))*viewFade;
         vec3 fizz=mix(vec3(.081,.13,.16),vec3(.62,.81,.78),smoothstep(.18,.92,ambient));
+        if(organic)fizz=mix(fizz,vec3(.56,.58,.48)*(.20+.80*ambient),.55);
         color=mix(color,fizz,foam*.74);
     }
     return color;
@@ -910,23 +923,33 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         grit*=1.-smoothstep(.45,1.6,pixelWorld*768.);
         // Inclined bedding, warped by the low frequency mineral field.
         // Integral world periods match the one-metre grain phase wrap.
-        const vec3 stripe=vec3(2.,12.,-1.)*6.2831853;
-        float strat=sin(dot(p,stripe)+3.*stoneCloud);
-        float band=smoothstep(.12,.86,strat)-.5;
-        band*=1.-smoothstep(.58,2.7,max(abs(dot(surfaceDx,stripe)),abs(dot(surfaceDy,stripe))));
-        vec3 granite=mix(vec3(.29,.29,.28),vec3(.54,.54,.49),stoneCloud);
-        granite*=1.+band*.28+grit*.22;
-        // Moss sits only in protected near-ground recesses and mottles into
-        // the existing rock, never grafting new geometry onto its silhouette.
+        // Fractures are world anchored, with integer periodic normals so the
+        // existing modulo-metre phase remains continuous. The main normal has
+        // a 27-degree tilt (sqrt(6^2+3^2)/13); conjugate faces cut the beds.
+        vec3 stripe=vec3(6.,13.,-3.)*6.2831853;
+        vec3 jointA=vec3(11.,1.,7.)*6.2831853,jointB=vec3(-7.,2.,13.)*6.2831853;
+        float strata=sin(dot(p,stripe)+3.4*stoneCloud+1.2*grit);
+        float joint0=sin(dot(p,jointA)+3.7*stoneCloud),joint1=sin(dot(p,jointB)-2.8*stoneCloud);
+        float aaJ0=max(.045,max(abs(dot(surfaceDx,jointA)),abs(dot(surfaceDy,jointA))));
+        float aaJ1=max(.045,max(abs(dot(surfaceDx,jointB)),abs(dot(surfaceDy,jointB))));
+        float crack0=(1.-smoothstep(.045,.080+aaJ0,abs(joint0)))*(1.-smoothstep(.35,1.8,aaJ0));
+        float crack1=(1.-smoothstep(.040,.070+aaJ1,abs(joint1)))*(1.-smoothstep(.35,1.8,aaJ1));
+        float fractures=max(crack0*.65,crack1*.74)*smoothstep(.26,.63,stoneCloud+grit*.13);
+        float blockTone=.54+.28*smoothstep(-.32,.32,joint0)+.18*smoothstep(-.28,.28,joint1);
+        float band=(smoothstep(.22,.84,strata)-.5)*(1.-smoothstep(.58,2.7,max(abs(dot(surfaceDx,stripe)),abs(dot(surfaceDy,stripe)))));
+        // The rock breaks into overlapping tilted mineral domains, not complete rings.
+        float interruption=smoothstep(.24,.64,stoneCloud+.16*joint0-.10*joint1);
+        band*=.28+.72*interruption;
+        vec3 granite=mix(vec3(.27,.28,.27),vec3(.55,.55,.50),stoneCloud);
+        granite*=.82+.32*blockTone+band*.20+grit*.24-fractures*.25;
         float shelter=1.-smoothstep(.38,.93,geometricNormal.y);
-        float moss=(1.-smoothstep(.15,.46,height))*
-            smoothstep(.34,.66,stoneCloud+grit*.26)*(.70+.30*shelter);
-        albedo=mix(granite*tint,vec3(.18,.25,.105)*(.65+.62*stoneCloud),moss*.86);
+        float moss=(1.-smoothstep(.10,.52,height))*smoothstep(.28,.70,stoneCloud+grit*.30+.11*joint1)*(.55+.45*shelter);
+        albedo=mix(granite*tint,vec3(.18,.25,.105)*(.65+.62*stoneCloud),moss*.87);
         // A narrow mineral seam with a restrained moving sun reflection.
         // Filter the width itself rather than making a one-pixel glowing line.
         float line=height-.55+(stoneCloud-.5)*.23;
         float aa=max(.002,fwidth(line));
-        float continuity=smoothstep(.35,.59,stoneCloud);
+        float continuity=smoothstep(.35,.59,stoneCloud)*smoothstep(-.16,.65,joint0);
         float cut=(1.-smoothstep(.007,.013+aa,abs(line)))*continuity*
             (1.-smoothstep(.012,.041,aa));
         vec3 N=normalize(mix(faceNormal,geometricNormal,.51));
@@ -934,7 +957,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         float glint=pow(max(0.,dot(N,H)),36.)*max(0.,dot(N,fieldSun))*ambient;
         albedo*=1.-cut*.29;
         albedo+=vec3(.19,.17,.12)*cut*glint;
-        faceNormal=materialNormal(surface,N,stoneCloud*.60+band*.27+grit*.13,.008);
+        faceNormal=materialNormal(surface,N,stoneCloud*.43+band*.21+blockTone*.18+grit*.12-fractures*.15,.010);
     }else if(fractalSurface){
         bool stone=layer==3,wood=layer==8,brine=layer==13,amber=layer==18,marker=layer==28;
         vec3 q=fractalGrainPosition;
