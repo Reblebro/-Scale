@@ -7248,6 +7248,53 @@ void Game::previewGraphics(const std::filesystem::path& path){
             WeatherShot{"front-clear",trail,trailYaw,.19,12.,clear},
             WeatherShot{"front-overcast",trail,trailYaw,.19,12.,damp}
         };
+        // Reflection witness uses the already validated physical shoreline
+        // camera, looking along both banks rather than out into empty ocean.
+        // A smaller drawable retains real Ultra MSAA on the WARP lab budget.
+        if(const char* reflections=std::getenv("SCALE_DX_REFLECTION_PROOF");
+           reflections&&std::string_view(reflections)=="1"){
+            feet=*coast;world.stream(floorCell(feet),3);
+            solarClock=solarcycle::CycleSeconds*7.35/24.;
+            night=false;playTime=clear;neutralWeatherProof=false;
+            renderer.graphics().preset(3);
+            for(const auto& [offset,label]:std::array<std::pair<double,const char*>,2>{{
+                {-.92,"reflect-west"},{.92,"reflect-east"}}}){
+                yaw=coastYaw+offset;pitch=-.16;
+                for(int i=0;i<18;++i)draw(480,270);
+                draw(960,540);
+                renderer.refreshRecordedCanopy();draw(960,540);renderer.settle();
+                if(renderer.postprocessingUnavailable()||renderer.renderScaleLimitedByDriver()||
+                    renderer.internalRenderWidth()!=1920||renderer.internalRenderHeight()!=1080||
+                    !renderer.lastRecordedFrame())
+                    throw std::runtime_error("Reflection witness: exact Ultra scene target unavailable.");
+                capture(path.string()+"-"+label+".ppm");
+            }
+            // A third witness uses the actual validated garden and a swimmer's
+            // unobstructed physical approach, not a synthetic light fixture.
+            bool foundGarden=false;
+            for(int id=0;id<lantern_gardens::Count&&!foundGarden;++id)if(gardenSites[id]){
+                world.stream(floorCell(*gardenSites[id]),1);
+                if(const auto colony=submergedGarden(id)){
+                    swimming.active=true;grounded=false;
+                    for(Vec offset:{Vec{0,.31,2.1},Vec{0,.31,-2.1},Vec{2.1,.31,0},Vec{-2.1,.31,0}}){
+                        feet=*colony+offset;
+                        const Vec aim=*colony+GardenCenter-camera();
+                        yaw=std::atan2(aim.x,-aim.z);pitch=std::atan2(aim.y,std::hypot(aim.x,aim.z));
+                        if(overlapsField(feet,body())||aimedGarden()!=id)continue;
+                        for(int i=0;i<18;++i)draw(480,270);
+                        draw(960,540);renderer.refreshRecordedCanopy();draw(960,540);renderer.settle();
+                        if(!gardenStems[id].vertices||!gardenLights[id].vertices||!world.waterAt(camera()))
+                            throw std::runtime_error("Garden reflection witness: real luminous geometry missing.");
+                        capture(path.string()+"-garden-bounce.ppm");
+                        foundGarden=true;break;
+                    }
+                }
+            }
+            if(!foundGarden)throw std::runtime_error("Garden bounce witness: no real underwater approach.");
+            renderer.graphics()=previous;
+            std::cout<<"PASS actual shoreline reflection witnesses and underwater luminous garden, Ultra 1920x1080 scene / 960x540 native HUD\n";
+            return;
+        }
         // Separate native replay witness gate. The full 36-image weather
         // regression below remains mandatory when this diagnostic is absent.
         if(const char* replayProof=std::getenv("SCALE_DX_WEATHER_REPLAY_ONLY");

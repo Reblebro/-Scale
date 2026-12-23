@@ -48,7 +48,7 @@ bool dxOmitInternalWater(float2 uv,float quality,bool underwater){
     return quality==3.&&underwater&&uv.y<=-63.5&&uv.y>=-64.5;
 }
 float3 dxCapturedWater(float3 surface,float3 geometry,float2 uv,float3 surfaceDx,float3 surfaceDy,
-        float fog,float distanceToEye,bool submerged,float3 farAir=float3(0,0,0)){
+        float fog,float distanceToEye,bool submerged,float3 farAir,out float3 reflectionNormal){
     float travel=length(surface),ambient=sunAndAmbient.w;
     float3 eye=-surface/max(travel,.0001);
     float3 sky=skyColor.rgb,sun=replayWaterSun.xyz,N=geometry;
@@ -73,6 +73,7 @@ float3 dxCapturedWater(float3 surface,float3 geometry,float2 uv,float3 surfaceDx
         }
         N=normalize(float3(-slope.x,1.,-slope.y));
     }
+    reflectionNormal=N;
     float facing=abs(dot(N,eye));
     if(submerged){
         float window=smoothstep(.60,.71,facing);

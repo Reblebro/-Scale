@@ -39,6 +39,13 @@ struct Targets {
     bool linearHdr{},limitedResolution{},limitedAA{},limitedHdr{};
     std::uint64_t bytes{}; // scene resources; does not include swapchain
 };
+inline constexpr std::uint64_t reflectionBytes(const Targets& t){
+    return std::uint64_t(std::max(0,t.width))*std::max(0,t.height)*4ull*
+        (t.samples>1?unsigned(t.samples)+1u:1u);
+}
+inline constexpr bool reflectionBudget(const Targets& t,std::uint64_t budget){
+    return t.width>0&&t.height>0&&t.bytes<=budget&&reflectionBytes(t)<=budget-t.bytes;
+}
 inline constexpr int requestedSamples(int aa){return aa==2?2:aa==4?8:aa==3||aa==5?4:1;}
 
 inline Targets planTargets(const renderpacket::PostPass& post,Caps caps={}){
@@ -88,7 +95,7 @@ struct alignas(16) Constants {
     std::array<float,4> projection{};   // near, far, aspect, fov
     std::array<float,4> light{};        // exposure, bloom threshold/gain/spread
     std::array<float,4> grade{};        // saturation, contrast, gamma, warmth
-    std::array<float,4> effects{};      // AO gain, AO radius, film-grain phase, reserved
+    std::array<float,4> effects{};      // AO gain, AO radius, film-grain phase, SSR active
     std::array<std::uint32_t,4> mode{}; // effective AA, bloom, bloom quality, tone curve
     std::array<std::uint32_t,4> tone{}; // HDR, sharpen, grain, vignette
     std::array<std::uint32_t,4> depth{};// encoding, AO, DOF, deband
@@ -142,6 +149,7 @@ cbuffer DXPost : register(b0) {
 };
 Texture2D<float4> postColor : register(t0);
 Texture2D<float> postDepth : register(t1);
+Texture2D<float4> postReflectiveSurface : register(t3);
 SamplerState linearClamp : register(s0);
 struct PostVertex { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
 PostVertex postVS(uint id : SV_VertexID) {
@@ -166,6 +174,75 @@ float3 viewPoint(float2 uv,float z){
     return float3((uv*2.-1.)*float2(projection.z,-1.)*z/projection.w,z);
 }
 float3 depthPoint(float2 uv){uv=depthCenter(uv);return viewPoint(uv,depthAt(uv));}
+float4 surfaceAt(float2 uv){
+    return postReflectiveSurface.Load(int3(int2(floor(depthCenter(uv)/texels.xy)),0));
+}
+float2 projectRay(float3 p){
+    return p.xy*float2(projection.w/projection.z,-projection.w)/max(p.z,projection.x)*.5+.5;
+}
+float4 screenReflection(float2 uv){
+    float4 material=surfaceAt(uv);
+    if(material.w<.015)return float4(0,0,0,0);
+    float z=depthAt(uv);
+    if(z>=projection.y*.98)return float4(0,0,0,0);
+    float3 p=viewPoint(depthCenter(uv),z);
+    float3 n=material.xyz*2.-1.;
+    float nn=dot(n,n);
+    if(nn<.25)return float4(0,0,0,0);
+    n*=rsqrt(nn);
+    float3 incident=normalize(p);
+    if(dot(n,incident)>0.)n=-n;
+    float3 ray=reflect(incident,n);
+    float fresnel=.04+.96*pow(1.-saturate(-dot(incident,n)),5.);
+    // Physical-scale bias avoids self-hit. Screen step grows slowly with
+    // distance. Native depth handles both perspectives and log depth.
+    float stepSize=max(projection.x*2.,z*.018);
+    float3 origin=p+n*max(projection.x*.20,z*.0008);
+    float distance=stepSize;
+    float previousDistance=0.;
+    float previousDelta=-stepSize;
+    float4 hit=float4(0,0,0,0);
+    [loop] for(uint i=0u;i<32u;++i){
+        float3 samplePoint=origin+ray*distance;
+        if(samplePoint.z<=projection.x||samplePoint.z>=projection.y*.98)break;
+        float2 q=projectRay(samplePoint);
+        if(any(q<texels.xy)||any(q>1.-texels.xy))break;
+        float sampled=depthAt(q);
+        float delta=samplePoint.z-sampled;
+        float thickness=max(projection.x*3.,samplePoint.z*.025);
+        float separation=length((q-uv)/texels.xy);
+        if(i>0u&&previousDelta<0.&&delta>=0.&&sampled<projection.y*.98&&separation>3.){
+            // Refine first crossing. Discard disoccluded, distant or
+            // reflective self-hits instead of smearing unrelated pixels.
+            float lo=previousDistance,hi=distance;
+            [unroll] for(uint k=0u;k<5u;++k){
+                float mid=(lo+hi)*.5;
+                float3 r=origin+ray*mid;
+                float2 t=projectRay(r);
+                if(r.z>=depthAt(t))hi=mid;else lo=mid;
+            }
+            float3 best=origin+ray*hi;
+            float2 t=projectRay(best);
+            float dz=best.z-depthAt(t);
+            float2 edge=min(t,1.-t);
+            float fade=smoothstep(.015,.09,min(edge.x,edge.y));
+            float confidence=1.-smoothstep(thickness*.18,thickness,max(0.,dz));
+            if(surfaceAt(t).w<.15&&dz>=-thickness*.1&&all(t>=texels.xy)&&all(t<=1.-texels.xy)){
+                hit=float4(colorAt(t),material.w*fresnel*fade*confidence*.92);
+            }
+            break;
+        }
+        // The actual drawn sky is available in postColor at clear depth.
+        // Use it only when the reflection ray projects to a clear texel.
+        if(i>3u&&sampled>=projection.y*.98&&ray.y>0.&&separation>4.){
+            float2 edge=min(q,1.-q);
+            hit=float4(colorAt(q),material.w*fresnel*.45*smoothstep(.015,.09,min(edge.x,edge.y)));
+        }
+        previousDelta=delta;previousDistance=distance;
+        distance+=stepSize*(1.+.11*(float)i);
+    }
+    return hit;
+}
 float ambientOcclusion(float2 uv){
     uv=depthCenter(uv);
     float z=depthAt(uv);
@@ -247,6 +324,10 @@ float4 postPS(PostVertex input) : SV_Target0 {
         result=clamp(result+(result-(n+s+e+w)*.25)*(float)tone.y*.065,min(min(n,s),min(e,w)),max(max(n,s),max(e,w)));
     }
     [branch] if(depth.x!=0u&&depth.y>0u&&effects.x>0.)result*=1.-ambientOcclusion(uv)*effects.x;
+    [branch] if(effects.w>.5&&depth.x!=0u){
+        float4 reflection=screenReflection(uv);
+        result=lerp(result,reflection.rgb,saturate(reflection.a));
+    }
     if(mode.y>0u&&light.z>0.){
         uint count=mode.z==0u?4u:mode.z==1u?8u:16u;
         float3 glow=0.;float total=0.;
@@ -300,6 +381,24 @@ float resolveDepthPS(PostVertex input) : SV_Target0 {
         resolved=min(resolved,multisampleDepth.Load(pixel,int(i)));
     }
     return resolved;
+}
+Texture2DMS<float4> multisampleReflectiveSurface : register(t4);
+struct DepthSurface {float depthValue : SV_Target0;float4 surface : SV_Target1;};
+DepthSurface resolveDepthSurfacePS(PostVertex input){
+    uint w,h,count;multisampleDepth.GetDimensions(w,h,count);
+    int2 pixel=int2(input.pos.xy);
+    DepthSurface outValue;outValue.depthValue=1.;outValue.surface=float4(.5,.5,.5,0.);
+    if(all(pixel>=0)&&pixel.x<int(w)&&pixel.y<int(h)){
+        [loop] for(uint i=0u;i<8u;++i){
+            if(i>=count)break;
+            float value=multisampleDepth.Load(pixel,int(i));
+            if(value<outValue.depthValue){
+                outValue.depthValue=value;
+                outValue.surface=multisampleReflectiveSurface.Load(pixel,int(i));
+            }
+        }
+    }
+    return outValue;
 }
 )HLSL";
 
