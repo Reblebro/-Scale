@@ -10,9 +10,10 @@ struct alignas(16) Grid {
     std::array<F4,MaxLights> sources{},colors{};
     std::array<std::array<std::uint32_t,4>,TileCount/4> masks{};
     F4 limits{}; // scene width,height, source count, enabled
+    F4 temporal{}; // jitter X/Y in render pixels, actual input W/H
 };
 struct alignas(256) Frame { dxframe::ReplayFrameConstants base; Grid grid; };
-static_assert(sizeof(Grid)==1232);
+static_assert(sizeof(Grid)==1248);
 static_assert(sizeof(Frame)==2048);
 #if defined(__clang__)
 static_assert(__builtin_offsetof(Frame,grid)==768);

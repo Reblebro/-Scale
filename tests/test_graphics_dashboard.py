@@ -25,13 +25,15 @@ class GraphicsDashboardContracts(unittest.TestCase):
         self.assertIn('version<=4?19:Count',render)
         self.assertNotIn('cameraMotion',render)
         self.assertNotIn('motionMode',render)
-        self.assertIn('row==26?0:',render)
+        self.assertIn('row==26?upscaler:',render)
+        self.assertIn('i==26?0:value(i)',render)
+        self.assertIn('SCALE_TEMPORAL 1',render)
         for prop in ('sharpen','grain','vignette','motionBlur','depthOfField',
                      'deband','saturation','contrast','gamma','temperature',
                      'aoPower','aoRadius','bloomPower','bloomRadius','toneCurve'):
             self.assertIn('&GraphicsOptions::'+prop,render)
-        self.assertIn('case 26:return "Disabled";',render)
-        self.assertIn('if(row==26){motionBlur=0;return;}',render)
+        self.assertIn('case 26:return std::array<const char*,5>',render)
+        self.assertIn('if(row==26){motionBlur=0;upscaler=',render)
         self.assertIn('if(dofMode>0)',render)
         self.assertIn('if(sharpenMode>0)',render)
         self.assertIn('needsPost(graphics_)',render)

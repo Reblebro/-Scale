@@ -11,12 +11,12 @@
 #include <string_view>
 
 namespace dlss {
-enum class Quality { Native, Quality, Balanced, Performance, UltraPerformance };
-enum class Backend { OpenGL33, Vulkan };
+enum class Quality { Native, Quality, Balanced, Performance, UltraPerformance, DLAA };
+enum class Backend { OpenGL33, Vulkan, D3D12 };
 struct Extent {int width{},height{};};
 struct Frame {
     Extent input{},output{};
-    // Resource IDs belong to the active Vulkan backend, not OpenGL names.
+    // Resource IDs belong to an active native backend, not OpenGL names.
     std::uint64_t sceneColor{},depth{},motionVectors{},outputColor{};
     std::uint64_t frameId{};
     double jitterX{},jitterY{},deltaSeconds{};
@@ -29,15 +29,17 @@ struct Context {
     bool nvidiaGPU=false;
     bool vulkan11=false;
     bool motionVectorPipeline=false;
+    bool d3d12=false;
 };
 enum class Status { Ready, UnsupportedBackend, VulkanUnavailable, MissingRuntime,
-                    MissingMotionVectors, MissingResources, InvalidExtent,
+                    MissingMotionVectors, MissingResources, InvalidExtent, D3D12Unavailable,
                     InvalidJitter, MissingNvidiaGPU };
 inline std::string_view describe(Status status) {
     switch(status){
         case Status::Ready: return "ready for DLSS SR evaluation";
         case Status::UnsupportedBackend: return "requires Vulkan/D3D renderer; active renderer is OpenGL 3.3";
         case Status::VulkanUnavailable: return "Vulkan 1.1+ device and swapchain required";
+        case Status::D3D12Unavailable:return "Native D3D12 device and swapchain required";
         case Status::MissingRuntime: return "NVIDIA Streamline / NGX feature not initialized";
         case Status::MissingMotionVectors: return "scene and moving-object motion vectors unavailable";
         case Status::MissingResources: return "color, depth, motion, or output image unavailable";
@@ -50,8 +52,9 @@ inline std::string_view describe(Status status) {
 inline Status validate(const Context& ctx, const Frame& f) {
     // This order is intentional: do not advertise readiness on an OpenGL
     // device even if an extension probe finds an NVIDIA RTX GPU.
-    if(ctx.backend!=Backend::Vulkan)return Status::UnsupportedBackend;
-    if(!ctx.vulkan11)return Status::VulkanUnavailable;
+    if(ctx.backend!=Backend::Vulkan&&ctx.backend!=Backend::D3D12)return Status::UnsupportedBackend;
+    if(ctx.backend==Backend::Vulkan&&!ctx.vulkan11)return Status::VulkanUnavailable;
+    if(ctx.backend==Backend::D3D12&&!ctx.d3d12)return Status::D3D12Unavailable;
     if(!ctx.nvidiaGPU)return Status::MissingNvidiaGPU;
     if(!ctx.streamlineInitialized || !ctx.ngxFeatureReady)return Status::MissingRuntime;
     if(!ctx.motionVectorPipeline)return Status::MissingMotionVectors;

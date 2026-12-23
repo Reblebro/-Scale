@@ -41,6 +41,9 @@ struct LiveResult {
     unsigned sceneWidth{},sceneHeight{};
     int effectiveAA{};
     bool linearHdr{};
+    bool temporalActive{},dlssActive{};
+    unsigned temporalMatched{},temporalRejected{};
+    unsigned upscalerState{}; // 0 off, 1 spatial fallback, 2 TSU, 3 DLSS
 };
 class LiveSurface {
     struct Impl;

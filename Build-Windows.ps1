@@ -5,7 +5,8 @@ param(
     [string]$OutputDirectory = (Join-Path $PWD 'release-candidate'),
     [string]$WorldReferenceZip = '',
     [ValidateSet('stable','preview')][string]$Channel = 'stable',
-    [switch]$RunDirectXValidation
+    [switch]$RunDirectXValidation,
+    [string]$StreamlineInclude = ''
 )
 $ErrorActionPreference = 'Stop'
 $versionHeader = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'src/scale-version.hpp') -Raw
@@ -44,7 +45,15 @@ try {
         'expedition','game-expedition','terrain-tests','atmosphere','settlement','game-settlement','leviathan-desktop')
     $sources = @($units | ForEach-Object { Join-Path $PSScriptRoot "src/$_.cpp" })
     $exe = Join-Path $package '!Scale.exe'
-    & cl.exe /nologo /std:c++20 /permissive- /EHsc /O2 /MT /utf-8 "/I$(Join-Path $sdk 'include')" @sources "/Fe:$exe" /link /MACHINE:X64 /STACK:16777216 (Join-Path $lib 'SDL2.lib') user32.lib d3d11.lib d3d12.lib dxgi.lib d3dcompiler.lib
+    $streamlineArgs = @()
+    $streamlineLibs = @()
+    if ($StreamlineInclude) {
+        $StreamlineInclude = (Resolve-Path -LiteralPath $StreamlineInclude).Path
+        if (-not (Test-Path -LiteralPath (Join-Path $StreamlineInclude 'sl_dlss.h'))) { throw 'Official Streamline SDK headers required.' }
+        $streamlineArgs = @('/DSCALE_ENABLE_STREAMLINE', "/I$StreamlineInclude")
+        $streamlineLibs = @('wintrust.lib', 'crypt32.lib', 'bcrypt.lib')
+    }
+    & cl.exe /nologo /std:c++20 /permissive- /EHsc /O2 /MT /utf-8 "/I$(Join-Path $sdk 'include')" @streamlineArgs @sources "/Fe:$exe" /link /MACHINE:X64 /STACK:16777216 (Join-Path $lib 'SDL2.lib') user32.lib d3d11.lib d3d12.lib dxgi.lib d3dcompiler.lib @streamlineLibs
     if ($LASTEXITCODE -ne 0) { throw 'Windows compiler/linker failed.' }
     Copy-Item -LiteralPath (Join-Path $lib 'SDL2.dll') -Destination $package
     Copy-Item -LiteralPath (Join-Path $sdk 'LICENSE.txt') -Destination (Join-Path $package 'SDL2-LICENSE.txt')

@@ -5751,6 +5751,8 @@ void Game::drawSettings(float s){
             status="GPU limit: "+dimensions+" ("+std::to_string(renderer.effectiveRenderScale())+"%)";
         else if(renderer.graphics().backend!=renderer.activeBackend())
             status="Selected API inactive; restart to retry (OpenGL fallback)";
+        else if(graphicsRow==26)
+            status=renderer.activeBackend()==3?renderer.nativeUpscalerStatus():"Temporal requires native DX12; spatial rendering active";
         else if(graphicsRow==18 && renderer.activeBackend()==3)
             status="DX12 active (experimental native backend)";
         const float statusScale=std::min(.57f*k,360*k/std::max(1.f,renderer.textWidth(status)));

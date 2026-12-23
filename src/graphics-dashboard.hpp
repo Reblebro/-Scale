@@ -26,7 +26,7 @@ inline constexpr std::array<const char*,Count> Names{{
     "Texture filtering","Shadow softness","Filmic tone mapping","Exposure",
     "Bloom threshold","Bloom quality","Render API (restart)",
     "Image sharpening","Color saturation","Image contrast","Gamma",
-    "White balance","Film grain","Vignette","Motion blur (removed)",
+    "White balance","Film grain","Vignette","Temporal upscaler",
     "Depth of field","Bloom intensity","Bloom spread",
     "Occlusion strength","Occlusion radius","FOV relative scale",
     "Color debanding","Tone curve","Weapon particle density"
@@ -60,7 +60,7 @@ inline constexpr std::array<const char*,Count> Hints{{
     "White balance: choose warmer or cooler scene coloration.",
     "Film grain: optional screen-space noise; disabled by default.",
     "Vignette: optional subtle corner darkening; disabled by default.",
-    "Removed permanently. Older settings are migrated to Disabled.",
+    "DX12 temporal upscaler: DLSS if verified, otherwise TSU. No motion blur.",
     "Depth of field: optional focus-plane blur with bounded depth samples.",
     "Bloom intensity: brightness of the existing glow pass.",
     "Bloom spread: wider highlight halo; only active if bloom is enabled.",

@@ -503,7 +503,7 @@ int main(int argc,char* argv[]) {
         std::filesystem::path smoke;
         int renderPercent=100,benchmarkPreset=-1;bool explicitRenderScale=false;
         bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
-        bool dxLivePrototype=false,dxLiveSmoke=false,dxLiveWarp=false;
+        bool dxLivePrototype=false,dxLiveSmoke=false,dxLiveWarp=false,dxLiveTemporal=false;
         std::filesystem::path dxLiveCapture;
         bool renderPacketProof=false,fractalTest=false,worldThreadTest=false,generatedHorrorTest=false,windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,campaignBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
         for(int i=1;i<argc;i++) {
@@ -513,6 +513,7 @@ int main(int argc,char* argv[]) {
             else if(arg=="--render-packet-proof")renderPacketProof=true;
             else if(arg=="--dx-live-prototype")dxLivePrototype=true;
             else if(arg=="--dx-live-smoke")dxLivePrototype=dxLiveSmoke=true;
+            else if(arg=="--dx-live-temporal-smoke")dxLivePrototype=dxLiveSmoke=dxLiveTemporal=true;
             else if(arg=="--dx-live-warp")dxLiveWarp=true;
             else if(arg=="--dx-live-capture" && i+1<argc){
                 std::string_view raw=argv[++i];
@@ -680,6 +681,7 @@ int main(int argc,char* argv[]) {
                             throw std::runtime_error("Native startup could not present: "+presented.detail);
                         gpu->nativeTargetFeedback(presented.sceneWidth,presented.sceneHeight,presented.samples,
                             presented.omittedShadows==0&&!presented.cachedCanopyOmitted);
+                        gpu->nativeTemporalFeedback(presented.upscalerState,presented.temporalMatched);
                     }
                     gpu->refreshRecordedCanopy(); // the real campaign/picker owns its own next map
                 }
@@ -757,6 +759,7 @@ int main(int argc,char* argv[]) {
             if(result.status==dxnative::LiveStatus::Presented||result.status==dxnative::LiveStatus::Occluded){
                 renderer.activeBackend(3);renderer.nativeTargetFeedback(result.sceneWidth,result.sceneHeight,result.samples,
                     result.omittedShadows==0&&!result.cachedCanopyOmitted);
+                renderer.nativeTemporalFeedback(result.upscalerState,result.temporalMatched);
                 return result.status==dxnative::LiveStatus::Presented;
             }
             if(result.status==dxnative::LiveStatus::Suspended)return false;
@@ -766,6 +769,7 @@ int main(int argc,char* argv[]) {
         if(dxLiveSmoke){
             Game test(renderer,data,{},false,true);test.readOnly();
             renderer.graphics().preset(1);
+            if(dxLiveTemporal)renderer.graphics().upscaler=1;
             // Warm real streamed chunks with CPU packet draws before the
             // measured native submits; do not present or count warmup frames.
             for(int j=0;j<18;++j)test.draw(480,270);
@@ -775,6 +779,16 @@ int main(int argc,char* argv[]) {
             for(int i=0;i<3;++i){
                 test.look(3.,0.);test.update(1./60.,move);test.draw(960,540);
                 if(!presentLive(i==2?dxLiveCapture:std::filesystem::path{})||renderer.activeBackend()!=3)throw std::runtime_error("Native live frame was not submitted.");
+                if(dxLiveTemporal&&renderer.nativeUpscalerState()<2)throw std::runtime_error("Temporal proof did not run actual reconstruction.");
+            }
+            if(dxLiveTemporal){
+                if(!renderer.nativeTemporalMatched())throw std::runtime_error("Temporal proof has no actual previous-frame correspondence.");
+                if(!dxLiveCapture.empty()){
+                    test.showGraphicsForProof();test.draw(960,540);
+                    auto menu=dxLiveCapture;menu+=".menu.ppm";
+                    if(!presentLive(menu))throw std::runtime_error("Temporal graphics menu was not presented.");
+                }
+                std::cout<<"PASS native temporal smoke: actual moving-frame history and graphics status\n";
             }
             const auto elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-smokeStart).count();
             std::cout<<"PASS native DX12 live game: three actual moving campaign frames (experimental, no GL context, no save)\n"

@@ -58,6 +58,7 @@ LiveResult LiveSurface::submit(const renderpacket::Frame&,std::ostream&,const st
 #include "dx-water-hlsl.hpp"
 #include "dx-postprocess.hpp"
 #include "dx-colored-bounce.hpp"
+#include "dx-temporal-motion.hpp"
 #include <span>
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -85,6 +86,7 @@ LiveResult LiveSurface::submit(const renderpacket::Frame&,std::ostream&,const st
 #include <optional>
 #undef near
 #undef far
+#include "dx-streamline-runtime.hpp"
 using Microsoft::WRL::ComPtr;
 namespace {
 constexpr UINT kBufferCount=2;
@@ -115,7 +117,7 @@ cbuffer SceneFrame : register(b0) {
     float4 replayWaterRipple,replayWaterControl,replayWaterLunar,replayWaterWeather,replayWaterMist,replayWaterSun;
     float4 lightingSources[20],lightingColors[20];
     uint4 lightingMasks[36];
-    float4 lightingLimits;
+    float4 lightingLimits,temporalJitter;
 };
 struct VSInput {
     float3 position : POSITION;
@@ -131,6 +133,9 @@ struct PSInput {
     float2 uv : TEXCOORD0;
     nointerpolation float material : TEXCOORD1;
     float3 color : COLOR;
+    float4 unjittered : TEXCOORD4;
+    float4 previous : TEXCOORD5;
+    float2 history : TEXCOORD6;
 };
 PSInput VSMain(VSInput input) {
     PSInput output;
@@ -140,6 +145,22 @@ PSInput VSMain(VSInput input) {
     output.uv=input.uv;
     output.material=input.material;
     output.color=input.color;
+    output.unjittered=output.position;output.previous=output.position;output.history=float2(1.,0.);
+    return output;
+}
+struct TemporalVertex {
+    float3 position : POSITION;float3 normal : NORMAL;float2 uv : TEXCOORD0;
+    float material : TEXCOORD1;float3 color : COLOR;
+    float4 previousClip : TEXCOORD4;float2 history : TEXCOORD6;
+};
+PSInput VSTemporal(TemporalVertex input){
+    PSInput output;
+    output.position=mul(float4(input.position,1.),viewProjection);
+    output.unjittered=output.position;
+    output.position.xy+=2.*temporalJitter.xy/max(temporalJitter.zw,float2(1,1))*float2(1,-1)*output.position.w;
+    output.world=input.position;output.normal=input.normal;output.uv=input.uv;
+    output.material=input.material;output.color=input.color;
+    output.previous=input.previousClip;output.history=input.history;
     return output;
 }
 float4 PSMain(PSInput input) : SV_TARGET {
@@ -426,6 +447,23 @@ BasicReplayPixel PSReplay(PSInput input,bool frontFace : SV_IsFrontFace){
 ReplayPixel PSReplayMrt(PSInput input,bool frontFace : SV_IsFrontFace){
     return replaySurface(input,frontFace);
 }
+struct TemporalPixel {
+    float4 color : SV_TARGET0;float4 surface : SV_TARGET1;
+    float2 motion : SV_TARGET2;float2 reactive : SV_TARGET3;float depth : SV_Depth;
+};
+TemporalPixel PSReplayTemporal(PSInput input,bool frontFace : SV_IsFrontFace){
+    ReplayPixel scene=replaySurface(input,frontFace);
+    TemporalPixel result;result.color=scene.color;result.surface=scene.surface;result.depth=scene.depth;
+    float valid=step(.999,input.history.y)*step(1.e-9,input.previous.w)*step(1.e-9,input.unjittered.w);
+    float2 previous=input.previous.xy/max(1.e-9,input.previous.w);
+    float2 now=input.unjittered.xy/max(1.e-9,input.unjittered.w);
+    result.motion=clamp((previous-now)*float2(.5,-.5),-1.,1.)*valid;
+    float predicted=saturate(input.previous.z/max(1.e-9,input.previous.w));
+    if(depthForward.w>.5)predicted=saturate(log2(max(input.previous.w/depthRange.x,1.))*depthRange.y);
+    result.reactive=float2(lerp(1.,saturate(input.history.x),valid),lerp(1.,predicted,valid));
+    return result;
+}
+
 )HLSL";
 constexpr const char* replaySkySource=R"HLSL(
 struct SkyVertex { float4 position : SV_POSITION; float2 screen : TEXCOORD0; };
@@ -705,6 +743,11 @@ struct Dx11 final : Surface {
     }
 };
 struct Dx12 final : Surface {
+    dxsl::Runtime streamline;
+    ComPtr<ID3D12Resource> dlssOutput;
+    View previousTemporalView{};
+    bool dlssEvaluated=false,dlssPrior=false;
+    int lastTemporalMode=0;
     ComPtr<IDXGIFactory4> factory;
     ComPtr<ID3D12Device> device;
     ComPtr<ID3D12CommandQueue> queue;
@@ -751,8 +794,15 @@ struct Dx12 final : Surface {
 
     ComPtr<ID3D12DescriptorHeap> postHeap;
     ComPtr<ID3D12Resource> sceneColor,msColor,resolvedDepth,reflectionSurface,msReflectionSurface;
-    ComPtr<ID3D12PipelineState> depthResolvePipeline,depthSurfaceResolvePipeline;
-    ComPtr<ID3DBlob> sceneVS,scenePS,scenePsmrt,sceneSkyVS,sceneSkyPS;
+    ComPtr<ID3D12Resource> motionSurface,reactiveSurface,liveMotion;
+    std::array<ComPtr<ID3D12Resource>,2> historyColor,historyDepth;
+    D3D12_VERTEX_BUFFER_VIEW motionView{};
+    std::uint64_t motionCapacity{};
+    unsigned temporalFrameIndex{},historyIndex{};
+    bool temporalActive=false,psoTemporal=false,temporalRefused=false,historyValid=false;
+    std::array<float,2> currentJitter{};
+    ComPtr<ID3D12PipelineState> depthResolvePipeline,depthSurfaceResolvePipeline,temporalPipeline;
+    ComPtr<ID3DBlob> sceneVS,scenePS,scenePsmrt,sceneVStemporal,scenePStemporal,sceneSkyVS,sceneSkyPS;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC scenePipelineDesc{};
     int psoSamples=0;
     bool ssrActive=false,psoSSR=false,ssrRefused=false,proofSkipSSR=false,proofSkipBounce=false;
@@ -793,7 +843,7 @@ struct Dx12 final : Surface {
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT captureLayout{};
     UINT64 captureBytes=0;
     unsigned presented=0,occluded=0;
-    unsigned nativeBounceSources=0,nativeBounceTiles=0;
+    unsigned nativeBounceSources=0,nativeBounceTiles=0,nativeTemporalMatched=0,nativeTemporalRejected=0;
     bool captureNext=false;
     explicit Dx12(const dxreplay::Archive* archive,bool live=false):
         Surface(dxlifecycle::Api::D3D12),replay(archive),liveReplay(live){}
@@ -845,7 +895,10 @@ struct Dx12 final : Surface {
         if(!ok){DeleteFileW(path.c_str());throw std::runtime_error("DX12 color capture could not be written completely");}
     }
     ~Dx12()override{
-        if(queue && fence && fenceEvent){try{flush();}catch(...){}}
+        if(queue && fence && fenceEvent){try{flush();streamline.reset();}catch(...){}}
+        // Drop the hooked swapchain while its interposer still owns a live
+        // module, and shut down the feature before releasing the device.
+        swap.Reset();streamline.finish();
         for(UINT i=0;i<kBufferCount;++i){
             if(frameConstants[i] && mappedFrame[i])frameConstants[i]->Unmap(0,nullptr);
         }
@@ -1149,6 +1202,19 @@ struct Dx12 final : Surface {
         vbView={liveVertex->GetGPUVirtualAddress(),vertexBytes,sizeof(Vertex)};
         ibView={liveIndex->GetGPUVirtualAddress(),indexBytes,DXGI_FORMAT_R32_UINT};
     }
+    void uploadTemporalMotion(const dxtemporal::Batch& batch){
+        if(!temporalActive)return;
+        if(batch.vertices.size()!=replay->scene.mesh.vertices.size())
+            throw std::runtime_error("DX12 temporal vertex correspondence mismatch");
+        const auto bytes=std::uint64_t(batch.vertices.size())*sizeof(dxtemporal::MotionVertex);
+        if(!bytes||bytes>dxtemporal::MotionBufferCap)throw std::runtime_error("DX12 temporal motion resource bound");
+        writeLiveBuffer(liveMotion,batch.vertices.data(),bytes,dxtemporal::MotionBufferCap);
+        motionView={liveMotion->GetGPUVirtualAddress(),UINT(bytes),sizeof(dxtemporal::MotionVertex)};
+        const int mode=replay->post->settings.upscaler;
+        if(batch.reset||mode!=lastTemporalMode){historyValid=false;temporalFrameIndex=0;dlssPrior=false;}
+        lastTemporalMode=mode;
+        nativeTemporalMatched=batch.matchedDraws;nativeTemporalRejected=batch.rejectedDraws;
+    }
     ComPtr<ID3D12Resource> uploadWorldMaterials(){
         const auto mips=worldmaterial::generate();
         constexpr unsigned count=worldmaterial::Layers*worldmaterial::MipLevels;
@@ -1428,10 +1494,10 @@ struct Dx12 final : Surface {
     void createPostPipeline(){
         if(!postTargets)return;
         D3D12_DESCRIPTOR_RANGE srvs{};srvs.RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-        srvs.NumDescriptors=5;srvs.BaseShaderRegister=0;
+        srvs.NumDescriptors=9;srvs.BaseShaderRegister=0;
         D3D12_ROOT_PARAMETER params[2]{};
         params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        params[0].Constants={0,0,32};params[0].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
+        params[0].Constants={0,0,36};params[0].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
         params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[1].DescriptorTable={1,&srvs};params[1].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
         D3D12_STATIC_SAMPLER_DESC sample{};sample.Filter=D3D12_FILTER_MIN_MAG_MIP_LINEAR;
@@ -1453,6 +1519,16 @@ struct Dx12 final : Surface {
         p.RasterizerState.DepthClipEnable=TRUE;p.DepthStencilState.DepthEnable=FALSE;p.DepthStencilState.StencilEnable=FALSE;
         p.BlendState.RenderTarget[0].RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;
         check(device->CreateGraphicsPipelineState(&p,IID_PPV_ARGS(&postPipeline)),"DX12 post graphics pipeline");
+        {
+            const auto source=std::string(dxpost::ShaderHlsl)+dxpost::TemporalHlsl;
+            auto temporalPS=compile("temporalPS","ps_5_0",true,source);
+            auto tp=p;tp.PS={temporalPS->GetBufferPointer(),temporalPS->GetBufferSize()};
+            tp.NumRenderTargets=2;tp.RTVFormats[0]=DXGI_FORMAT_R16G16B16A16_FLOAT;
+            tp.RTVFormats[1]=DXGI_FORMAT_R32_FLOAT;tp.BlendState.IndependentBlendEnable=TRUE;
+            tp.BlendState.RenderTarget[1].RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;
+            const auto hr=device->CreateGraphicsPipelineState(&tp,IID_PPV_ARGS(&temporalPipeline));
+            if(hr!=E_INVALIDARG&&hr!=E_OUTOFMEMORY&&hr!=DXGI_ERROR_UNSUPPORTED)check(hr,"DX12 temporal PSO");
+        }
         if(depthResolveSupported){
             const auto source=std::string(dxpost::ShaderHlsl)+dxpost::DepthResolveHlsl;
             auto dep=compile("resolveDepthPS","ps_5_0",true,source);
@@ -1469,17 +1545,32 @@ struct Dx12 final : Surface {
             if(combinedStatus!=E_INVALIDARG&&combinedStatus!=E_OUTOFMEMORY&&combinedStatus!=DXGI_ERROR_UNSUPPORTED)
                 check(combinedStatus,"DX12 reflection surface resolve pipeline");
         }
-        D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;heap.NumDescriptors=5;
+        D3D12_DESCRIPTOR_HEAP_DESC heap{};heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;heap.NumDescriptors=18;
         heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         check(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&postHeap)),"DX12 post descriptor heap");
     }
     void resetScene(){
+        streamline.reset();dlssOutput.Reset();dlssEvaluated=false;dlssPrior=false;
         depth.Reset();sceneColor.Reset();msColor.Reset();resolvedDepth.Reset();
         reflectionSurface.Reset();msReflectionSurface.Reset();ssrActive=false;
+        motionSurface.Reset();reactiveSurface.Reset();
+        for(auto& image:historyColor)image.Reset();
+        for(auto& image:historyDepth)image.Reset();
+        temporalActive=false;historyValid=false;temporalFrameIndex=0;historyIndex=0;
+    }
+    bool wantsTemporal()const{
+        if(!liveReplay||temporalRefused||!replay||!replay->post||!postTargets||!temporalPipeline||
+           !replay->post->settings.upscaler||samples()!=1)return false;
+        const auto bytes=dxtemporal::historyBytes(unsigned(postTargets->width),unsigned(postTargets->height),
+            unsigned(postTargets->outputWidth),unsigned(postTargets->outputHeight));
+        return postTargets->bytes<=sceneBudgetBytes&&bytes<=sceneBudgetBytes-postTargets->bytes&&
+            dxpost::reflectionBytes(*postTargets)<=sceneBudgetBytes-postTargets->bytes-bytes;
     }
     bool wantsSSR()const{
         if(proofSkipSSR||ssrRefused||!replay||!postTargets||replay->detail<2||!replay->water)return false;
-        if(!dxpost::reflectionBudget(*postTargets,sceneBudgetBytes))return false;
+        const auto reserved=wantsTemporal()?dxtemporal::historyBytes(unsigned(postTargets->width),unsigned(postTargets->height),
+            unsigned(postTargets->outputWidth),unsigned(postTargets->outputHeight)):0ull;
+        if(reserved>sceneBudgetBytes||!dxpost::reflectionBudget(*postTargets,sceneBudgetBytes-reserved))return false;
         if(samples()>1&&(!depthResolvePipeline||!depthSurfaceResolvePipeline||
                         !(supportedSamples(DXGI_FORMAT_R8G8B8A8_UNORM)&unsigned(samples()))))return false;
         D3D12_FEATURE_DATA_FORMAT_SUPPORT format{DXGI_FORMAT_R8G8B8A8_UNORM};
@@ -1522,7 +1613,8 @@ struct Dx12 final : Surface {
         device->CreateShaderResourceView(ms?resolvedDepth.Get():depth.Get(),&srv,{base.ptr+step});
         srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2DMS;
         device->CreateShaderResourceView(resolvedDepth?depth.Get():nullptr,&srv,{base.ptr+2u*step});
-        if(wantsSSR()){
+        const bool requestSSR=wantsSSR(),requestTemporal=wantsTemporal();
+        if(requestSSR||requestTemporal){
             // Normal/material mask is optional; an allocation refusal leaves
             // the original color/depth target intact instead of dropping AA.
             D3D12_RESOURCE_DESC mask=tex;
@@ -1540,13 +1632,61 @@ struct Dx12 final : Surface {
             if(ok){
                 device->CreateRenderTargetView(ms?msReflectionSurface.Get():reflectionSurface.Get(),nullptr,sceneRtv(2));
                 if(ms)device->CreateRenderTargetView(reflectionSurface.Get(),nullptr,sceneRtv(3));
-                ssrActive=true;
-            }else{reflectionSurface.Reset();msReflectionSurface.Reset();ssrRefused=true;}
+                ssrActive=requestSSR;
+            }else{reflectionSurface.Reset();msReflectionSurface.Reset();ssrRefused=true;temporalRefused=true;}
         }
         srv.Format=DXGI_FORMAT_R8G8B8A8_UNORM;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
         device->CreateShaderResourceView(reflectionSurface.Get(),&srv,{base.ptr+3u*step});
         srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2DMS;
         device->CreateShaderResourceView(msReflectionSurface.Get(),&srv,{base.ptr+4u*step});
+        if(requestTemporal&&reflectionSurface&&!ms){
+            const auto alloc=[&](unsigned width,unsigned height,DXGI_FORMAT format,
+                                 D3D12_RESOURCE_STATES state,ComPtr<ID3D12Resource>& out){
+                D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+                d.Width=width;d.Height=height;d.DepthOrArraySize=1;d.MipLevels=1;d.Format=format;
+                d.SampleDesc.Count=1;d.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+                if(format==DXGI_FORMAT_R16G16B16A16_FLOAT)d.Flags|=D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+                D3D12_HEAP_PROPERTIES hp{};hp.Type=D3D12_HEAP_TYPE_DEFAULT;
+                const auto hr=device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&d,state,nullptr,IID_PPV_ARGS(&out));
+                if(hr==E_OUTOFMEMORY||hr==E_INVALIDARG||hr==DXGI_ERROR_UNSUPPORTED)return false;
+                check(hr,"DX12 temporal target");return true;
+            };
+            const auto rt=D3D12_RESOURCE_STATE_RENDER_TARGET,read=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            const unsigned iw=unsigned(plan.width),ih=unsigned(plan.height),ow=plan.outputWidth,oh=plan.outputHeight;
+            bool ok=alloc(iw,ih,DXGI_FORMAT_R16G16_FLOAT,rt,motionSurface)&&alloc(iw,ih,DXGI_FORMAT_R16G16_FLOAT,rt,reactiveSurface);
+            for(unsigned i=0;i<2&&ok;++i)
+                ok=alloc(ow,oh,DXGI_FORMAT_R16G16B16A16_FLOAT,read,historyColor[i])&&
+                   alloc(ow,oh,DXGI_FORMAT_R32_FLOAT,read,historyDepth[i]);
+            if(ok){
+                device->CreateRenderTargetView(motionSurface.Get(),nullptr,sceneRtv(4));
+                device->CreateRenderTargetView(reactiveSurface.Get(),nullptr,sceneRtv(5));
+                for(unsigned i=0;i<2;++i){
+                    device->CreateRenderTargetView(historyColor[i].Get(),nullptr,sceneRtv(6+2*i));
+                    device->CreateRenderTargetView(historyDepth[i].Get(),nullptr,sceneRtv(7+2*i));
+                }
+                temporalActive=true;historyValid=false;temporalFrameIndex=0;historyIndex=0;
+                // Separate output: an unsuccessful vendor evaluation cannot
+                // overwrite the already valid deterministic fallback history.
+                const auto history=dxtemporal::historyBytes(iw,ih,ow,oh);
+                const auto mask=dxpost::reflectionBytes(plan);
+                const auto extra=8ull*ow*oh;
+                if(streamline.available()&&plan.bytes+history+mask<=sceneBudgetBytes&&
+                   extra<=sceneBudgetBytes-plan.bytes-history-mask)
+                    (void)alloc(ow,oh,DXGI_FORMAT_R16G16B16A16_FLOAT,read,dlssOutput);
+
+            }else{
+                temporalRefused=true;motionSurface.Reset();reactiveSurface.Reset();
+                for(auto& image:historyColor)image.Reset();
+                for(auto& image:historyDepth)image.Reset();
+            }
+        }
+        srv.Format=DXGI_FORMAT_R16G16_FLOAT;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
+        device->CreateShaderResourceView(motionSurface.Get(),&srv,{base.ptr+5u*step});
+        device->CreateShaderResourceView(reactiveSurface.Get(),&srv,{base.ptr+6u*step});
+        srv.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        device->CreateShaderResourceView(nullptr,&srv,{base.ptr+7u*step});
+        srv.Format=DXGI_FORMAT_R32_FLOAT;
+        device->CreateShaderResourceView(nullptr,&srv,{base.ptr+8u*step});
         refreshPostConstants();
     }
     void createScene(unsigned w,unsigned h){
@@ -1580,6 +1720,66 @@ struct Dx12 final : Surface {
         commands->IASetVertexBuffers(0,0,nullptr);commands->IASetIndexBuffer(nullptr);
         commands->DrawInstanced(3,1,0,0);
     }
+    void drawTemporalPost(D3D12_CPU_DESCRIPTOR_HANDLE slot,unsigned w,unsigned h){
+        const auto read=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,rt=D3D12_RESOURCE_STATE_RENDER_TARGET;
+        const unsigned write=1u-historyIndex;
+        const UINT step=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        const auto cpu=postHeap->GetCPUDescriptorHandleForHeapStart();
+        const auto gpu=postHeap->GetGPUDescriptorHandleForHeapStart();
+        const auto srv=[&](unsigned i,ID3D12Resource* resource,DXGI_FORMAT format){
+            D3D12_SHADER_RESOURCE_VIEW_DESC d{};d.Format=format;d.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
+            d.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;d.Texture2D.MipLevels=1;
+            device->CreateShaderResourceView(resource,&d,{cpu.ptr+SIZE_T(i)*step});
+        };
+        srv(7,historyColor[historyIndex].Get(),DXGI_FORMAT_R16G16B16A16_FLOAT);
+        srv(8,historyDepth[historyIndex].Get(),DXGI_FORMAT_R32_FLOAT);
+        srv(9,historyColor[write].Get(),DXGI_FORMAT_R16G16B16A16_FLOAT);
+        srv(10,historyDepth[write].Get(),DXGI_FORMAT_R32_FLOAT);
+        // The post pass has no SSR recursion. Bind null descriptors for
+        // unused slots, preserving a separate immutable table for each pass.
+        for(unsigned i=11;i<18;++i)srv(i,nullptr,DXGI_FORMAT_R8G8B8A8_UNORM);
+        transition(motionSurface.Get(),rt,read);transition(reactiveSurface.Get(),rt,read);
+        transition(historyColor[write].Get(),read,rt);transition(historyDepth[write].Get(),read,rt);
+        const D3D12_CPU_DESCRIPTOR_HANDLE slots[]{sceneRtv(6+2*write),sceneRtv(7+2*write)};
+        commands->OMSetRenderTargets(2,slots,FALSE,nullptr);postViewport(w,h);
+        auto temporalConstants=postConstants;
+        temporalConstants.temporal={currentJitter[0],currentJitter[1],historyValid?1.f:0.f,.88f};
+        commands->SetGraphicsRoot32BitConstants(0,36,&temporalConstants,0);
+        commands->SetGraphicsRootDescriptorTable(1,gpu);
+        commands->SetPipelineState(temporalPipeline.Get());postTriangle();
+        commands->OMSetRenderTargets(1,&slot,FALSE,nullptr);
+        transition(historyColor[write].Get(),rt,read);transition(historyDepth[write].Get(),rt,read);
+        dlssEvaluated=false;
+        // The engine uses logarithmic depth for extreme scale ratios, and SSR
+        // is currently composed by the in-house TSU. Neither may be silently
+        // fed to a vendor path that cannot represent those exact inputs.
+        if(dlssOutput&&streamline.available()&&!ssrActive&&!dxframe::logarithmicDepth(replay->view)){
+            transition(dlssOutput.Get(),read,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            View camera=replay->view;camera.camera=replay->originalCamera;
+            dxsl::Input in{sceneColor.Get(),depth.Get(),motionSurface.Get(),reactiveSurface.Get(),dlssOutput.Get(),
+                commands.Get(),camera,previousTemporalView,!historyValid||!dlssPrior,postTargets->linearHdr,
+                unsigned(replay->post->settings.upscaler),unsigned(postTargets->width),unsigned(postTargets->height),w,h,currentJitter};
+            dlssEvaluated=streamline.run(in);
+            D3D12_RESOURCE_BARRIER barrier{};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
+            barrier.UAV.pResource=dlssOutput.Get();commands->ResourceBarrier(1,&barrier);
+            transition(dlssOutput.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,read);
+            if(dlssEvaluated)srv(9,dlssOutput.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT);
+            previousTemporalView=camera;
+            // Streamline may change the bound pipeline and descriptor tables.
+            commands->SetGraphicsRootSignature(postRoot.Get());
+            ID3D12DescriptorHeap* hps[]{postHeap.Get()};commands->SetDescriptorHeaps(1,hps);
+            commands->OMSetRenderTargets(1,&slot,FALSE,nullptr);postViewport(w,h);
+        }
+        dlssPrior=dlssEvaluated;
+        transition(motionSurface.Get(),read,rt);transition(reactiveSurface.Get(),read,rt);
+        auto final=postConstants;
+        final.texels={1.f/w,1.f/h,1.f/w,1.f/h};
+        final.mode[0]=0;final.effects[3]=0; // no second SSR/FXAA
+        commands->SetGraphicsRoot32BitConstants(0,36,&final,0);
+        commands->SetGraphicsRootDescriptorTable(1,{gpu.ptr+9ull*step});
+        commands->SetPipelineState(postPipeline.Get());postTriangle();
+        historyIndex=write;
+    }
     void drawReplayPost(D3D12_CPU_DESCRIPTOR_HANDLE slot,unsigned w,unsigned h){
         if(!postTargets)return;
         const bool ms=samples()>1;
@@ -1595,7 +1795,7 @@ struct Dx12 final : Surface {
         }
         commands->SetGraphicsRootSignature(postRoot.Get());
         ID3D12DescriptorHeap* heaps[]{postHeap.Get()};commands->SetDescriptorHeaps(1,heaps);
-        commands->SetGraphicsRoot32BitConstants(0,32,&postConstants,0);
+        commands->SetGraphicsRoot32BitConstants(0,36,&postConstants,0);
         commands->SetGraphicsRootDescriptorTable(1,postHeap->GetGPUDescriptorHandleForHeapStart());
         if(ms&&resolvedDepth){
             // The hardware depth/texture view is the ONLY input. The closest
@@ -1613,12 +1813,12 @@ struct Dx12 final : Surface {
             transition(resolvedDepth.Get(),rt,read);
         }else if(!ms)transition(depth.Get(),writeDepth,read);
         transition(sceneColor.Get(),colorBefore,read);
-        if(ssrActive)transition(reflectionSurface.Get(),rt,read);
+        if(ssrActive||temporalActive)transition(reflectionSurface.Get(),rt,read);
         postViewport(w,h);
-        commands->SetPipelineState(postPipeline.Get());
-        postTriangle();
+        if(temporalActive)drawTemporalPost(slot,w,h);
+        else{commands->SetPipelineState(postPipeline.Get());postTriangle();}
         transition(sceneColor.Get(),read,colorBefore);
-        if(ssrActive)transition(reflectionSurface.Get(),read,rt);
+        if(ssrActive||temporalActive)transition(reflectionSurface.Get(),read,rt);
         if(ms&&resolvedDepth)transition(resolvedDepth.Get(),read,rt);
         else if(!ms)transition(depth.Get(),read,writeDepth);
     }
@@ -1643,7 +1843,18 @@ struct Dx12 final : Surface {
         dxpost::Caps caps;
         caps.hdrTarget=hdrSupported;caps.maxTargetBytes=sceneBudgetBytes;
         caps.sampleCounts=supportedSamples(hdrSupported&&pass.settings.hdr?DXGI_FORMAT_R16G16B16A16_FLOAT:kPixelFormat);
-        return dxpost::planTargets(pass,caps);
+        auto p=pass;
+        if(liveReplay&&p.settings.upscaler){
+            const double ratio=dxtemporal::renderRatio(p.settings.upscaler);
+            p.sceneWidth=std::max(1,int(std::round(p.drawableWidth*ratio)));
+            p.sceneHeight=std::max(1,int(std::round(p.drawableHeight*ratio)));
+            if(const auto optimum=streamline.dimensions(unsigned(p.settings.upscaler),
+                unsigned(p.drawableWidth),unsigned(p.drawableHeight),p.settings.hdr)){
+                p.sceneWidth=int((*optimum)[0]);p.sceneHeight=int((*optimum)[1]);
+            }
+            p.settings.aa=1; // temporal path uses one jittered sample; original setting stays saved
+        }
+        return dxpost::planTargets(p,caps);
     }
     void updateLivePacket(std::ostream& log){
         flush(); // includes scene constants, allocator buffers, and HUD reads
@@ -1657,7 +1868,7 @@ struct Dx12 final : Surface {
         resize(w,h);
         if(postTargets && prior.width==w && prior.height==h){
             if(oldPost->width!=postTargets->width || oldPost->height!=postTargets->height ||
-               oldPost->samples!=postTargets->samples || wantsSSR()!=ssrActive){
+               oldPost->samples!=postTargets->samples || wantsSSR()!=ssrActive || wantsTemporal()!=temporalActive){
                 resetScene();createScene(w,h);createScenePipelines();
                 if(oldPost->samples!=postTargets->samples)
                     log<<"DX12 scene changed to "<<postTargets->samples<<"x MSAA, "
@@ -1668,22 +1879,42 @@ struct Dx12 final : Surface {
         initializeReplayHud(log);
     }
     void createScenePipelines(){
-        if(samples()==psoSamples&&ssrActive==psoSSR)return;
+        if(samples()==psoSamples&&ssrActive==psoSSR&&temporalActive==psoTemporal)return;
         pipeline.Reset();skyPipeline.Reset();
         for(auto& variant:replayPipelines)variant.Reset();
         auto p=scenePipelineDesc;
         p.SampleDesc.Count=UINT(samples());
         p.RasterizerState.MultisampleEnable=samples()>1;
-        if(ssrActive){
+        if(ssrActive||temporalActive){
             p.PS={scenePsmrt->GetBufferPointer(),scenePsmrt->GetBufferSize()};
             p.NumRenderTargets=2;p.RTVFormats[1]=DXGI_FORMAT_R8G8B8A8_UNORM;
             p.BlendState.IndependentBlendEnable=TRUE;
             p.BlendState.RenderTarget[1].RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;
         }
+        if(temporalActive){
+            static const D3D12_INPUT_ELEMENT_DESC temporalAttributes[]{
+                {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+                {"NORMAL",0,DXGI_FORMAT_R32G32B32_FLOAT,0,12,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+                {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,24,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+                {"TEXCOORD",1,DXGI_FORMAT_R32_FLOAT,0,32,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+                {"COLOR",0,DXGI_FORMAT_R32G32B32_FLOAT,0,36,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+                {"TEXCOORD",4,DXGI_FORMAT_R32G32B32A32_FLOAT,1,0,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+                {"TEXCOORD",6,DXGI_FORMAT_R32G32_FLOAT,1,16,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0}
+            };
+            static_assert(sizeof(Vertex)==48&&sizeof(dxtemporal::MotionVertex)==24);
+            p.InputLayout={temporalAttributes,7};
+            p.VS={sceneVStemporal->GetBufferPointer(),sceneVStemporal->GetBufferSize()};
+            p.PS={scenePStemporal->GetBufferPointer(),scenePStemporal->GetBufferSize()};
+            p.NumRenderTargets=4;p.RTVFormats[2]=p.RTVFormats[3]=DXGI_FORMAT_R16G16_FLOAT;
+            p.BlendState.RenderTarget[2].RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;
+            p.BlendState.RenderTarget[3].RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;
+        }
         if(replay&&(replay->sky||liveReplay)){
             auto skyDesc=p;skyDesc.VS={sceneSkyVS->GetBufferPointer(),sceneSkyVS->GetBufferSize()};
             skyDesc.PS={sceneSkyPS->GetBufferPointer(),sceneSkyPS->GetBufferSize()};skyDesc.InputLayout={nullptr,0};
             skyDesc.BlendState.RenderTarget[1].RenderTargetWriteMask=0;
+            skyDesc.BlendState.RenderTarget[2].RenderTargetWriteMask=0;
+            skyDesc.BlendState.RenderTarget[3].RenderTargetWriteMask=0;
             skyDesc.DepthStencilState.DepthEnable=FALSE;skyDesc.DepthStencilState.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ZERO;
             check(device->CreateGraphicsPipelineState(&skyDesc,IID_PPV_ARGS(&skyPipeline)),"DX12 sky pipeline");
 
@@ -1712,8 +1943,12 @@ struct Dx12 final : Surface {
                 blend.BlendOp=blend.BlendOpAlpha=D3D12_BLEND_OP_ADD;
                 blend.LogicOp=D3D12_LOGIC_OP_NOOP;
                 // Transparent color never overwrites opaque depth/normal evidence.
-                if(ssrActive&&(!policy.depthWrite||policy.straightAlpha))
+                if((ssrActive||temporalActive)&&(!policy.depthWrite||policy.straightAlpha)){
                     desc.BlendState.RenderTarget[1].RenderTargetWriteMask=0;
+                    desc.BlendState.RenderTarget[2].RenderTargetWriteMask=0;
+                    // Visible transparent/emissive pixels must reject history
+                    // even where their opaque background retains motion.
+                }
                 check(device->CreateGraphicsPipelineState(&desc,IID_PPV_ARGS(&variant)),
                     "D3D12 CreateGraphicsPipelineState(replay draw state)");
                 if(!pipeline)pipeline=variant;
@@ -1724,7 +1959,7 @@ struct Dx12 final : Surface {
             if(!pipeline)throw std::runtime_error("DX12 replay did not provide draw states");
 
         }else check(device->CreateGraphicsPipelineState(&p,IID_PPV_ARGS(&pipeline)),"D3D12 CreateGraphicsPipelineState");
-        psoSamples=samples();psoSSR=ssrActive;
+        psoSamples=samples();psoSSR=ssrActive;psoTemporal=temporalActive;
     }
     void initialize(HWND hwnd,unsigned w,unsigned h,bool warp,std::ostream& log)override{
         // Explicit CPU WARP replay on a constrained VM can legitimately
@@ -1746,9 +1981,13 @@ struct Dx12 final : Surface {
             proofSkipSSR=flag(L"SCALE_DX_PROOF_NO_REFLECTIONS");
             proofSkipBounce=flag(L"SCALE_DX_PROOF_NO_BOUNCE");
         }
+        if(liveReplay&&replay&&replay->post&&replay->post->settings.upscaler)
+            (void)streamline.initialize(warp); // before any DXGI / D3D device
         factory=makeFactory();auto adapter=findAdapter(factory.Get(),state.api,warp,log);
         check(D3D12CreateDevice(adapter.Get(),D3D_FEATURE_LEVEL_11_0,IID_PPV_ARGS(&device)),"D3D12CreateDevice");
         DXGI_ADAPTER_DESC1 memoryDesc{};
+        if(SUCCEEDED(adapter->GetDesc1(&memoryDesc)))
+            (void)streamline.bind(device.Get(),memoryDesc);
         ComPtr<IDXGIAdapter3> memoryAdapter;
         DXGI_QUERY_VIDEO_MEMORY_INFO memoryInfo{};
         if(!warp&&SUCCEEDED(adapter->GetDesc1(&memoryDesc))&&SUCCEEDED(adapter.As(&memoryAdapter))&&
@@ -1771,8 +2010,15 @@ struct Dx12 final : Surface {
         D3D12_COMMAND_QUEUE_DESC q{};q.Type=D3D12_COMMAND_LIST_TYPE_DIRECT;
         check(device->CreateCommandQueue(&q,IID_PPV_ARGS(&queue)),"D3D12 CreateCommandQueue");
         makeSwapchain(factory.Get(),queue.Get(),hwnd,w,h,swap);
+        if(streamline.available()){
+            auto* original=swap.Detach();void* proxy=original;
+            const bool hooked=streamline.hook(&proxy);
+            if(!proxy)throw std::runtime_error("Streamline swapchain upgrade returned no interface");
+            swap.Attach(static_cast<IDXGISwapChain3*>(proxy));
+            if(!hooked&&proxy!=original)throw std::runtime_error("Streamline swapchain upgrade failed after replacement");
+        }
         D3D12_DESCRIPTOR_HEAP_DESC heap{};
-        heap.NumDescriptors=kBufferCount+(postTargets?4u:0u);heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        heap.NumDescriptors=kBufferCount+(postTargets?10u:0u);heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         check(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&rtvHeap)),"D3D12 CreateDescriptorHeap");
         D3D12_DESCRIPTOR_HEAP_DESC depthDesc{};
         depthDesc.NumDescriptors=1;depthDesc.Type=D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
@@ -1789,6 +2035,8 @@ struct Dx12 final : Surface {
             const auto source=worldReplayShaderSource();
             shaderPS=compile("PSReplay","ps_5_0",true,source);
             scenePsmrt=compile("PSReplayMrt","ps_5_0",true,source);
+            sceneVStemporal=compile("VSTemporal","vs_5_0",true,source);
+            scenePStemporal=compile("PSReplayTemporal","ps_5_0",true,source);
             if(replay->sky||liveReplay){
                 const auto skySource=source+dxfractal::SkyFieldHlsl+replaySkySource;
                 skyVS=compile("skyVS","vs_5_0",true,skySource);
@@ -1975,6 +2223,12 @@ struct Dx12 final : Surface {
             dxlight::Frame extended{{cb,replay->field.value_or(dxframe::ReplayField{}),
                 replay->water.value_or(waterframe::Field{})},dxlight::build(*replay,sw,sh)};
             if(proofSkipBounce)extended.grid={};
+            currentJitter={};
+            if(temporalActive){
+                const auto jitter=dlss::jitter(temporalFrameIndex);
+                currentJitter={float(jitter[0]),float(jitter[1])};
+                extended.grid.temporal={currentJitter[0],currentJitter[1],float(sw),float(sh)};
+            }
             nativeBounceSources=0;nativeBounceTiles=0;
             for(const auto& source:extended.grid.sources)if(source[3]>0.f)++nativeBounceSources;
             for(const auto& group:extended.grid.masks)for(auto mask:group)if(mask)++nativeBounceTiles;
@@ -1998,11 +2252,18 @@ struct Dx12 final : Surface {
         const D3D12_CPU_DESCRIPTOR_HANDLE sceneSlot=postTargets?D3D12_CPU_DESCRIPTOR_HANDLE{begin.ptr+SIZE_T(kBufferCount)*rtvStep}:slot;
         const unsigned sceneW=postTargets?unsigned(postTargets->width):state.size.width;
         const unsigned sceneH=postTargets?unsigned(postTargets->height):state.size.height;
-        const D3D12_CPU_DESCRIPTOR_HANDLE sceneSlots[]{sceneSlot,ssrActive?sceneRtv(2):sceneSlot};
-        commands->OMSetRenderTargets(ssrActive?2u:1u,sceneSlots,FALSE,&depthHandle);
-        if(ssrActive){
+        const D3D12_CPU_DESCRIPTOR_HANDLE sceneSlots[]{sceneSlot,
+            (ssrActive||temporalActive)?sceneRtv(2):sceneSlot,
+            temporalActive?sceneRtv(4):sceneSlot,temporalActive?sceneRtv(5):sceneSlot};
+        commands->OMSetRenderTargets(temporalActive?4u:ssrActive?2u:1u,sceneSlots,FALSE,&depthHandle);
+        if(ssrActive||temporalActive){
             const float normalClear[]{.5f,.5f,.5f,0.f};
             commands->ClearRenderTargetView(sceneSlots[1],normalClear,0,nullptr);
+        }
+        if(temporalActive){
+            const float motionClear[]{0.f,0.f,0.f,0.f},reactiveClear[]{1.f,1.f,0.f,0.f};
+            commands->ClearRenderTargetView(sceneSlots[2],motionClear,0,nullptr);
+            commands->ClearRenderTargetView(sceneSlots[3],reactiveClear,0,nullptr);
         }
         commands->ClearDepthStencilView(depthHandle,D3D12_CLEAR_FLAG_DEPTH,1.f,0,0,nullptr);
         const FLOAT clear[]{cb.skyColor[0],cb.skyColor[1],cb.skyColor[2],1.f};
@@ -2032,7 +2293,10 @@ struct Dx12 final : Surface {
             commands->DrawInstanced(3,1,0,0);
             commands->SetPipelineState(pipeline.Get());
         }
-        commands->IASetVertexBuffers(0,1,&vbView);
+        if(temporalActive){
+            const D3D12_VERTEX_BUFFER_VIEW views[]{vbView,motionView};
+            commands->IASetVertexBuffers(0,2,views);
+        }else commands->IASetVertexBuffers(0,1,&vbView);
         commands->IASetIndexBuffer(&ibView);
         if(replay){
             ID3D12PipelineState* active=pipeline.Get();
@@ -2098,7 +2362,10 @@ struct Dx12 final : Surface {
         inflight[current]=value;
         if(replay)for(unsigned i=0;i<2;++i)
             if(plannedShadowPasses[i])shadowAtlases[i].resident=plannedShadowPasses[i]->key;
-        if(hr==S_OK)++presented;else if(hr==DXGI_STATUS_OCCLUDED)++occluded;
+        if(hr==S_OK){
+            ++presented;
+            if(temporalActive){historyValid=true;++temporalFrameIndex;}
+        }else if(hr==DXGI_STATUS_OCCLUDED){++occluded;historyValid=false;}
         else throw std::runtime_error("DX12 Present returned an unexpected success status");
     }
 };
@@ -2118,6 +2385,7 @@ struct LiveSurface::Impl {
     // Keep the archive at a stable address. Destroy the GPU surface before
     // destroying its referenced packet data.
     std::optional<dxreplay::Archive> archive;
+    dxtemporal::Snapshot previous;
     std::unique_ptr<Dx12> surface;
 };
 LiveSurface::LiveSurface(void* nativeWindow,bool warp):impl(std::make_unique<Impl>()){
@@ -2210,6 +2478,10 @@ LiveResult LiveSurface::submit(const renderpacket::Frame& frame,std::ostream& lo
             log<<"DX12 live: bounded synchronous in-memory packet submission; no GL or file replay.\n";
         }else impl->surface->updateLivePacket(log);
         auto& native=*impl->surface;
+        if(native.temporalActive){
+            const auto batch=dxtemporal::build(frame,impl->previous);
+            native.uploadTemporalMotion(batch);
+        }else impl->previous={};
         const auto before=native.presented,hidden=native.occluded;
         native.captureNext=!capture.empty();
         native.frame(float(impl->archive->view.effectTime));
@@ -2219,8 +2491,10 @@ LiveResult LiveSurface::submit(const renderpacket::Frame& frame,std::ostream& lo
         }
         native.captureNext=false;
         LiveResult result;
-        if(native.presented!=before)result.status=LiveStatus::Presented;
-        else if(native.occluded!=hidden)result.status=LiveStatus::Occluded;
+        if(native.presented!=before){
+            result.status=LiveStatus::Presented;
+            if(native.temporalActive)impl->previous=dxtemporal::snapshot(frame);
+        }else if(native.occluded!=hidden){result.status=LiveStatus::Occluded;impl->previous={};}
         else return {LiveStatus::Suspended,"DX12 live did not submit a drawable frame"};
         result.sky=impl->archive->sky.has_value();
         result.post=native.postTargets.has_value();
@@ -2233,9 +2507,18 @@ LiveResult LiveSurface::submit(const renderpacket::Frame& frame,std::ostream& lo
                <<native.nativeBounceTiles<<" of 144 screen tiles.\n";
         if(native.nativeShadowTriangles)
             log<<"DX12 live: native D32 depth submitted "<<native.nativeShadowTriangles<<" captured caster triangles.\n";
+        result.temporalActive=native.temporalActive;
+        result.dlssActive=native.dlssEvaluated&&result.status==LiveStatus::Presented;
+        result.temporalMatched=native.nativeTemporalMatched;
+        result.temporalRejected=native.nativeTemporalRejected;
+        result.upscalerState=result.dlssActive?3u:native.temporalActive?2u:frame.settings.upscaler?1u:0u;
+        if(native.temporalActive && !capture.empty())
+            log<<"DX12 temporal: "<<(native.dlssEvaluated?"DLSS evaluated":"TSU active")<<", actual Halton jitter and motion buffer, "
+               <<native.nativeTemporalMatched<<" matched and "<<native.nativeTemporalRejected
+               <<" reactive/unmatched draws; "<<(native.dlssEvaluated?"DLSS active.":"DLSS not active.")<<"\n";
         if(native.postTargets){
             result.sceneWidth=unsigned(native.postTargets->width);result.sceneHeight=unsigned(native.postTargets->height);
-            result.samples=unsigned(native.postTargets->samples);result.effectiveAA=native.postTargets->effectiveAA;
+            result.samples=unsigned(native.postTargets->samples);result.effectiveAA=native.temporalActive?0:native.postTargets->effectiveAA;
             result.linearHdr=native.postTargets->linearHdr;
         }
         if(result.omittedShadows||result.cachedCanopyOmitted)
@@ -2257,10 +2540,11 @@ int checkShaders(std::ostream& log){
     const auto sky=world+dxfractal::SkyFieldHlsl+replaySkySource;
     const auto postDepth=std::string(dxpost::ShaderHlsl)+dxpost::DepthResolveHlsl;
     test("VSMain","vs_5_0",shaderSource);test("PSMain","ps_5_0",shaderSource);
-    test("PSReplay","ps_5_0",world);test("PSReplayMrt","ps_5_0",world);test("skyVS","vs_5_0",sky);test("skyPS","ps_5_0",sky);
+    test("PSReplay","ps_5_0",world);test("PSReplayMrt","ps_5_0",world);test("VSTemporal","vs_5_0",world);test("PSReplayTemporal","ps_5_0",world);test("skyVS","vs_5_0",sky);test("skyPS","ps_5_0",sky);
     test("shadowDepthVS","vs_5_0",dxshadow::DepthHlsl);
     test("hudVS","vs_5_0",dxhud::Hlsl);test("hudPS","ps_5_0",dxhud::Hlsl);
     test("postVS","vs_5_0",dxpost::ShaderHlsl);test("postPS","ps_5_0",dxpost::ShaderHlsl);
+    test("temporalPS","ps_5_0",std::string(dxpost::ShaderHlsl)+dxpost::TemporalHlsl);
     test("resolveDepthPS","ps_5_0",postDepth);test("resolveDepthSurfacePS","ps_5_0",postDepth);
     log<<"Native shader compilation: "<<passed<<" passed, "<<failed<<" failed. No GPU or save used.\n";
     return failed?1:0;

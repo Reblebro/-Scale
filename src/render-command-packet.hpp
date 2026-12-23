@@ -46,6 +46,7 @@ struct DrawState {
 };
 struct MeshDraw {
     GeometryRef geometry;
+    std::uint64_t identity{}; // process-local identity; never serialized
     Target target=Target::Scene;
     DrawState state{};
     viewvisibility::Sphere localBounds{};

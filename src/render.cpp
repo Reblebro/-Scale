@@ -15,6 +15,7 @@
 #include "world.hpp"
 #include "natural-world.hpp"
 #include <array>
+#include <atomic>
 #include <fstream>
 #include <iostream>
 #include <new>
@@ -2162,11 +2163,18 @@ viewvisibility::Sphere meshBounds(const std::vector<Vertex>& points) {
     return viewvisibility::enclose(points);
 #endif
 }
+namespace {
+std::uint64_t nextPacketMesh(){
+    static std::atomic<std::uint64_t> next{1};
+    return next.fetch_add(1,std::memory_order_relaxed);
+}
+}
 Mesh::Mesh(Mesh&& other) noexcept
     :vao(std::exchange(other.vao,0)),buffer(std::exchange(other.buffer,0)),
      indexBuffer(std::exchange(other.indexBuffer,0)),vertices(std::exchange(other.vertices,0)),
      localSphere(std::exchange(other.localSphere,{})),terrainSurface(std::exchange(other.terrainSurface,false)),
-     twoSidedLeaf(std::exchange(other.twoSidedLeaf,false)),packetGeometry(std::move(other.packetGeometry)) {}
+     twoSidedLeaf(std::exchange(other.twoSidedLeaf,false)),packetGeometry(std::move(other.packetGeometry)),
+     packetIdentity(std::exchange(other.packetIdentity,0)) {}
 Mesh& Mesh::operator=(Mesh&& other) noexcept {
     if(this!=&other){
         clear();
@@ -2176,6 +2184,7 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
         terrainSurface=std::exchange(other.terrainSurface,false);
         twoSidedLeaf=std::exchange(other.twoSidedLeaf,false);
         packetGeometry=std::move(other.packetGeometry);
+        packetIdentity=std::exchange(other.packetIdentity,0);
     }
     return *this;
 }
@@ -2186,6 +2195,7 @@ void Mesh::clear() {
     if(vao)glDeleteVertexArrays(1,&vao);
     indexBuffer=buffer=vao=0;vertices=0;localSphere={};terrainSurface=twoSidedLeaf=false;
     if(packetGeometry)packetGeometry.reset();
+    packetIdentity=0;
 }
 void Mesh::uploadTerrain(Geometry& data){
     {
@@ -2200,6 +2210,7 @@ void Mesh::uploadTerrain(Geometry& data){
 }
 void Mesh::upload(const Geometry& data,bool stream) {
     terrainSurface=false;twoSidedLeaf=false;
+    if(renderpacket::RetainGeometry::enabled()&&!packetIdentity)packetIdentity=nextPacketMesh();
     if(renderpacket::RetainGeometry::packetOnly()){
         if(vao||buffer||indexBuffer)throw std::logic_error("cannot upload a GL-owned mesh in packet-only mode");
         if(data.points.empty()){clear();return;}
@@ -2225,6 +2236,7 @@ void Mesh::upload(const Geometry& data,bool stream) {
 
 void Mesh::uploadIndexed(const Geometry& data,const std::vector<unsigned>& indices){
     terrainSurface=false;twoSidedLeaf=false;
+    if(renderpacket::RetainGeometry::enabled()&&!packetIdentity)packetIdentity=nextPacketMesh();
     if(renderpacket::RetainGeometry::packetOnly()){
         if(vao||buffer||indexBuffer)throw std::logic_error("cannot upload a GL-owned mesh in packet-only mode");
         if(data.points.empty()||indices.empty()){clear();return;}
@@ -2290,10 +2302,10 @@ bool needsPost(const GraphicsOptions& g){
         (g.occlusion && g.aoPower) || g.hdr || extraPost(g);
 }
 }
-int GraphicsOptions::value(int row) const{return row==26?0:this->*options.at(row);}
+int GraphicsOptions::value(int row) const{return row==26?upscaler:this->*options.at(row);}
 void GraphicsOptions::adjust(int row,int direction){
     if(row<0 || row>=Count)return;
-    if(row==26){motionBlur=0;return;} // reserved migration slot, not a setting
+    if(row==26){motionBlur=0;upscaler=std::clamp(upscaler+direction,0,4);return;} // temporal AA/upscaling only
     auto& v=this->*options[row];
     v=std::clamp(v+direction*(row==0?10:1),low[row],high[row]);
 }
@@ -2323,7 +2335,7 @@ std::string GraphicsOptions::label(int row) const{
         case 20:case 21:return std::to_string(100+(v-2)*15)+"%";
         case 22:return std::to_string(100+(v-2)*12)+"%";
         case 23:return std::array<const char*,5>{"Cooler","Cool","Neutral","Warm","Warmer"}[v];
-        case 26:return "Disabled";
+        case 26:return std::array<const char*,5>{"Off","Quality","Balanced","Performance","DLAA"}[v];
         case 24:case 25:case 27:case 33:return quality[v];
         case 28:case 30:case 31:return std::to_string(v*50)+"%";
         case 29:return std::array<const char*,4>{"Tight","Default","Wide","Cinematic"}[v];
@@ -2337,9 +2349,9 @@ void GraphicsOptions::preset(int level){
     if(level<0||level>=int(graphicsbackend::PresetRenderPercents.size()))return;
     // Keep eye comfort, presentation timing and the requested renderer.
     // Only the explicitly named PACE 120 preset changes the pacing knobs.
-    const int savedBackend=backend,savedFov=fovScale,savedVsync=vsync,savedFps=fps;
+    const int savedBackend=backend,savedFov=fovScale,savedVsync=vsync,savedFps=fps,savedUpscaler=upscaler;
     *this=GraphicsOptions{};
-    backend=savedBackend;fovScale=savedFov;vsync=savedVsync;fps=savedFps;
+    backend=savedBackend;fovScale=savedFov;vsync=savedVsync;fps=savedFps;upscaler=savedUpscaler;
     resolution=graphicsbackend::PresetRenderPercents[std::size_t(level)];
     if(level==0){shadows=1;rays=0;distance=1;detail=1;foliage=1;shadowRange=1;shadowFilter=0;weaponFX=1;}
     if(level==2){
@@ -2360,6 +2372,13 @@ void GraphicsOptions::load(const std::filesystem::path& file){
         int v;if(!(input>>v))return;
         candidate.*options[i]=std::clamp(v,low[i],high[i]);
     }
+    candidate.motionBlur=0;
+    // v5's original 36 numbers remain readable by the stable release.
+    // A named trailing extension is ignored by all prior versions.
+    std::string extension;int extensionVersion=0,requested=0;
+    if(input>>extension>>extensionVersion>>requested)
+        if(extension=="SCALE_TEMPORAL"&&extensionVersion==1)
+            candidate.upscaler=std::clamp(requested,0,4);
     *this=candidate;
 }
 void GraphicsOptions::save(const std::filesystem::path& file) const{
@@ -2368,7 +2387,7 @@ void GraphicsOptions::save(const std::filesystem::path& file) const{
     if(error)return;
     auto temp=file;temp+=".tmp";
     std::ofstream out(temp,std::ios::trunc);
-    out<<"SCALE_GRAPHICS 5\n";for(int i=0;i<Count;i++)out<<value(i)<<' ';out<<'\n';out.close();
+    out<<"SCALE_GRAPHICS 5\n";for(int i=0;i<Count;i++)out<<(i==26?0:value(i))<<' ';out<<"\nSCALE_TEMPORAL 1 "<<std::clamp(upscaler,0,4)<<'\n';out.close();
     if(out){std::filesystem::rename(temp,file,error);if(error)std::filesystem::remove(temp,error);}
 }
 
@@ -2543,7 +2562,7 @@ bool View::sees(Box bounds,double aspect,double distance) const{
 
 std::string Renderer::graphicsLabel(int row) const{
     const auto label=graphics_.label(row);
-    if(activeBackend_==3&&row==18&&graphics_.backend==3)return "DX12 native experimental";
+    if(activeBackend_==3&&row==18&&graphics_.backend==3)return "DX12 native";
     if(activeBackend_==3&&row==3&&graphics_.shadows>0&&!nativeShadowReady_)return "Native shadows pending";
     if(row==1 && graphics_.aa>=2){
         const int desired=graphics_.aa==2?2:graphics_.aa==4?8:4;
@@ -2569,7 +2588,7 @@ void Renderer::beginScene(){
     const int width=plan.width,height=plan.height;
     effectiveResolutionPercent_=plan.effectivePercent;
     limitedByDriver_=plan.driverLimited;
-    scaledScene=needsPost(graphics_);
+    scaledScene=needsPost(graphics_)||(cpuPacketsOnly&&graphics_.upscaler!=0);
     if(!scaledScene){
         limitedByDriver_=false;
         effectiveResolutionPercent_=graphics_.resolution;
@@ -3151,7 +3170,7 @@ const renderpacket::Frame* Renderer::lastRecordedFrame() const{
 void Renderer::packetDraw(const Mesh& mesh,renderpacket::Target target,Vec origin,double scale,double yaw,
                           const Cut* cut,float emissive,float grid,float bias,bool inside,double tilt,double gait){
     renderpacket::MeshDraw item;
-    item.geometry=mesh.packetGeometry;item.target=target;item.state=packetRecorder->state;
+    item.geometry=mesh.packetGeometry;item.identity=mesh.packetIdentity;item.target=target;item.state=packetRecorder->state;
     item.localBounds=mesh.localSphere;item.origin=origin;item.scale=scale;item.yaw=yaw;item.pitch=tilt;
     item.gait=gait;item.fog=viewFog;item.emissive=emissive;item.cellGrid=grid;item.lodBias=bias;
     item.elementCount=mesh.vertices;item.indexed=mesh.indexBuffer!=0||(cpuPacketsOnly&&item.geometry&&!item.geometry->indices.empty());

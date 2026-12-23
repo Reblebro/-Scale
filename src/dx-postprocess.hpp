@@ -99,9 +99,10 @@ struct alignas(16) Constants {
     std::array<std::uint32_t,4> mode{}; // effective AA, bloom, bloom quality, tone curve
     std::array<std::uint32_t,4> tone{}; // HDR, sharpen, grain, vignette
     std::array<std::uint32_t,4> depth{};// encoding, AO, DOF, deband
+    std::array<float,4> temporal{}; // jitter pixels, history-valid, frame weight
 };
 inline constexpr std::size_t ConstantBufferBytes=256;
-static_assert(sizeof(Constants)==128&&alignof(Constants)==16);
+static_assert(sizeof(Constants)==144&&alignof(Constants)==16);
 #if defined(__clang__)
 static_assert(__builtin_offsetof(Constants,projection)==16&&__builtin_offsetof(Constants,mode)==80&&__builtin_offsetof(Constants,depth)==112);
 #else
@@ -146,6 +147,7 @@ inline constexpr char ShaderHlsl[]=R"HLSL(
 cbuffer DXPost : register(b0) {
     float4 texels,projection,light,grade,effects;
     uint4 mode,tone,depth;
+    float4 temporal;
 };
 Texture2D<float4> postColor : register(t0);
 Texture2D<float> postDepth : register(t1);
@@ -362,6 +364,59 @@ float4 postPS(PostVertex input) : SV_Target0 {
         result+=moving*(float)tone.z*.006+stable*(float)depth.w*.0015;
     }
     return float4(saturate(result),1.);
+}
+ )HLSL";
+
+// Deterministic temporal spatial upscaling before filmic grading or HUD.
+// The caller supplies real motion, material reaction, predicted previous
+// depth and ping-pong history. History can never be sampled across a reset.
+inline constexpr char TemporalHlsl[]=R"HLSL(
+Texture2D<float2> temporalMotion : register(t5);
+Texture2D<float2> temporalReactive : register(t6);
+Texture2D<float4> temporalHistory : register(t7);
+Texture2D<float> temporalHistoryDepth : register(t8);
+struct TemporalOutput {float4 color : SV_Target0;float depthValue : SV_Target1;};
+float physicalDepth(float d){
+    if(d>=1.)return projection.y;
+    return depth.x==2u?projection.x*exp2(d*log2(projection.y/projection.x)):
+        projection.x/(1.-d+d*(projection.x/projection.y));
+}
+TemporalOutput temporalPS(PostVertex input){
+    TemporalOutput r;
+    float2 uv=clamp(input.uv+temporal.xy*texels.xy,texels.xy*.5,1.-texels.xy*.5);
+    int2 pixel=int2(floor(depthCenter(uv)/texels.xy));
+    float3 current=colorAt(uv);
+    if(effects.w>.5&&depth.x!=0u){
+        float4 reflectColor=screenReflection(uv);
+        current=lerp(current,reflectColor.rgb,saturate(reflectColor.a));
+    }
+    r.depthValue=postDepth.Load(int3(pixel,0));
+    float3 result=current;
+    [branch] if(temporal.z>.5){
+        float2 velocity=temporalMotion.Load(int3(pixel,0));
+        float2 material=temporalReactive.Load(int3(pixel,0));
+        float2 past=input.uv+velocity;
+        if(all(past>=texels.zw*.5)&&all(past<=1.-texels.zw*.5)&&material.x<.99&&r.depthValue<1.){
+            int2 prevPixel=int2(floor(past/texels.zw));
+            float previous=physicalDepth(temporalHistoryDepth.Load(int3(prevPixel,0)));
+            float expected=physicalDepth(material.y);
+            float depthDifference=abs(previous-expected);
+            float gate=1.-smoothstep(max(projection.x*.15,expected*.012),
+                max(projection.x*.7,expected*.05),depthDifference);
+            float3 lo=current,hi=current;
+            [unroll] for(int y=-1;y<=1;++y)
+                [unroll] for(int x=-1;x<=1;++x){
+                    float3 c=colorAt(uv+float2(x,y)*texels.xy);lo=min(lo,c);hi=max(hi,c);
+                }
+            float3 old=temporalHistory.SampleLevel(linearClamp,past,0).rgb;
+            old=clamp(old,lo-.012,hi+.012);
+            float movement=length(velocity/texels.xy);
+            float weight=saturate(temporal.w*gate*(1.-material.x)/(1.+.12*movement));
+            result=lerp(current,old,weight);
+        }
+    }
+    r.color=float4(max(result,0.),1.);
+    return r;
 }
 )HLSL";
 

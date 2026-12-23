@@ -31,6 +31,7 @@ struct Mesh {
     viewvisibility::Sphere localSphere{};
     bool terrainSurface{},twoSidedLeaf{};
     std::shared_ptr<const renderpacket::GeometryRevision> packetGeometry; // null in ordinary GL
+    std::uint64_t packetIdentity{}; // transient retained mesh identity, never saved
     Mesh()=default;
     Mesh(const Mesh&)=delete;
     Mesh& operator=(const Mesh&)=delete;
@@ -95,7 +96,7 @@ struct GraphicsOptions {
     int sharpen=0,saturation=2,contrast=2,gamma=2,temperature=2,
         grain=0,vignette=0,motionBlur=0,depthOfField=0,
         bloomPower=2,bloomRadius=1,aoPower=2,aoRadius=2,
-        fovScale=2,deband=0,toneCurve=1,weaponFX=2;
+        fovScale=2,deband=0,toneCurve=1,weaponFX=2,upscaler=0; // 0 off, 1 quality, 2 balanced, 3 performance, 4 DLAA
     bool operator==(const GraphicsOptions&) const=default;
     static constexpr int Count=36;
     int value(int row) const;
@@ -159,6 +160,7 @@ class Renderer {
     GraphicsOptions graphics_{};
     int activeBackend_=0; // the engine actually running, never conflated with requested backend
     int nativeSceneWidth_{},nativeSceneHeight_{},nativeSamples_=1;
+    unsigned nativeUpscalerState_{},nativeTemporalMatched_{};
     bool nativeShadowReady_{};
     unsigned postProgram{};
     // GLSL uniforms retain their values until that program is relinked.
@@ -221,6 +223,15 @@ public:
     // packet dimensions/sample counts separate from hardware allocations.
     void nativeTargetFeedback(unsigned w,unsigned h,unsigned samples,bool shadows){
         nativeSceneWidth_=int(w);nativeSceneHeight_=int(h);nativeSamples_=int(samples);nativeShadowReady_=shadows;
+    }
+    void nativeTemporalFeedback(unsigned state,unsigned matched){
+        nativeUpscalerState_=state;nativeTemporalMatched_=matched;
+    }
+    unsigned nativeUpscalerState() const{return nativeUpscalerState_;}
+    unsigned nativeTemporalMatched() const{return nativeTemporalMatched_;}
+    std::string nativeUpscalerStatus() const{
+        return nativeUpscalerState_==3?"DLSS active":nativeUpscalerState_==2?"TSU active / DLSS inactive":
+            nativeUpscalerState_==1?"Spatial fallback / temporal unavailable":"Temporal off";
     }
     int displayRenderWidth() const{return activeBackend_==3&&nativeSceneWidth_>0?nativeSceneWidth_:internalRenderWidth();}
     int displayRenderHeight() const{return activeBackend_==3&&nativeSceneHeight_>0?nativeSceneHeight_:internalRenderHeight();}

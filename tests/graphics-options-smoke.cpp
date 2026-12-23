@@ -28,10 +28,13 @@ int main(int argc,char** argv){
     GraphicsOptions migrated;migrated.load(out/"v5-old.txt");
     check(migrated==settings && migrated.motionBlur==0,"legacy blur migration changed other options");
     migrated.adjust(26,1);
-    check(migrated.value(26)==0 && migrated.label(26)=="Disabled","motion blur can be reenabled");
+    check(migrated.value(26)==1 && migrated.label(26)=="Quality" && migrated.motionBlur==0,"temporal option did not preserve removed motion blur");
     migrated.motionBlur=3;migrated.save(out/"v5-new.txt");
     GraphicsOptions reloaded;reloaded.load(out/"v5-new.txt");
-    check(reloaded==settings && reloaded.motionBlur==0,"legacy field was saved enabled");
+    settings.upscaler=1;
+    check(reloaded==settings && reloaded.motionBlur==0,"legacy field was saved enabled or temporal preference lost");
+    {std::ifstream f(out/"v5-new.txt");std::string tag;int version=0;f>>tag>>version;
+     for(int i=0;i<GraphicsOptions::Count;++i){int n;f>>n;if(i==26)check(n==0,"legacy blur slot was repurposed on disk");}}
     fs::remove(out/"v5-old.txt");fs::remove(out/"v5-new.txt");
 
     {std::ofstream f(out/"bad.txt");f<<"SCALE_GRAPHICS 1\n999 2 99 4 9 8 7 6 4 12 42 42\n";}
@@ -44,12 +47,12 @@ int main(int argc,char** argv){
           oldProfile.saturation==2 && oldProfile.weaponFX==2,
           "v4 profile did not retain neutral defaults");
     GraphicsOptions picture;picture.backend=2;picture.fovScale=3;picture.vsync=0;picture.fps=2;
-    picture.motionBlur=3;picture.depthOfField=3;
+    picture.motionBlur=3;picture.depthOfField=3;picture.upscaler=3;
     for(int preset=0;preset<4;++preset){
         picture.preset(preset);
         check(picture.backend==2&&picture.fovScale==3&&picture.vsync==0&&picture.fps==2,
               "picture preset overrode renderer, FOV or pacing");
-        check(picture.motionBlur==0&&picture.depthOfField==0&&picture.grain==0,
+        check(picture.motionBlur==0&&picture.depthOfField==0&&picture.grain==0&&picture.upscaler==3,
               "picture preset forced a cinematic blur");
     }
     const auto selected=picture;picture.preset(12);

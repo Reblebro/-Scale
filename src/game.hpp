@@ -706,6 +706,7 @@ public:
     void menuHover(float x,float y){menuMouseX=x;menuMouseY=y;}
     void menuScroll(int steps);
     bool pauseMenuVisible() const{return paused || settingsPage!=0;}
+    void showGraphicsForProof(){paused=true;settingsPage=3;graphicsRow=26;}
     bool consumeFullscreenMenuToggle(){bool requested=toggleFullscreenFromMenu;toggleFullscreenFromMenu=false;return requested;}
     void menuInput(int physical,int logical);
     void renderMessage(std::string text){message(std::move(text));}
