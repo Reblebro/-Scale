@@ -42,7 +42,9 @@ int main(int argc,char** argv){
     if(SDL_Init(platform::InitVideo))throw std::runtime_error(SDL_GetError());
     SDL_GL_SetAttribute(17,3);SDL_GL_SetAttribute(18,3);SDL_GL_SetAttribute(21,1);SDL_GL_SetAttribute(6,24);
     auto* w=SDL_CreateWindow("North and gate",0,0,1280,720,platform::OpenGL|platform::Hidden);
-    if(!w)throw std::runtime_error(SDL_GetError());auto ctx=SDL_GL_CreateContext(w);if(!ctx)throw std::runtime_error(SDL_GetError());
+    if(!w)throw std::runtime_error(SDL_GetError());
+    auto ctx=SDL_GL_CreateContext(w);
+    if(!ctx)throw std::runtime_error(SDL_GetError());
     {
         Renderer r("assets"); Mesh m,p,g; m.upload(a);p.upload(portal);
         ground.box({-14,-.3,-14},{14,0,14},Grass);g.uploadTerrain(ground);

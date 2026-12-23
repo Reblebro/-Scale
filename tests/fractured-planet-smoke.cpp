@@ -26,10 +26,19 @@ int main(int argc,char** argv){
             assert(tag=="P6" && w>0 && h>0 && m==255);
             std::vector<unsigned char> pixels((std::istreambuf_iterator<char>(f)),{});
             assert(pixels.size()==std::size_t(w*h*3));
-            int hot=0;
-            for(std::size_t i=0;i<pixels.size();i+=3)
+            int hot=0,warm=0;double luminance=0;
+            for(std::size_t i=0;i<pixels.size();i+=3){
                 if(pixels[i]>140 && pixels[i]>pixels[i+1]*1.25 && pixels[i]>pixels[i+2]*1.6)++hot;
-            assert(hot>100);std::cout<<(day?"Day":"Night")<<": "<<hot<<" warm fissure pixels\n";
+                if(pixels[i]>25 && pixels[i]>pixels[i+1]*1.2 && pixels[i]>pixels[i+2]*.9)++warm;
+                luminance+=.2126*pixels[i]+.7152*pixels[i+1]+.0722*pixels[i+2];
+            }
+            luminance/=w*h;
+            // The newer atmospheric path intentionally dims the unlit split
+            // crust and occludes it in bright clouds; require actual visible
+            // subtle night fissures, not the old neon-orange overheating.
+            if(!day){assert(warm>100&&hot<100&&luminance<45);}
+            else {assert(hot>100&&hot<w*h/100&&luminance>70);}
+            std::cout<<(day?"Day":"Night")<<": "<<warm<<" subtle warm pixels, "<<hot<<" overbright pixels, luma "<<luminance<<"\n";
         }
     }
     SDL_GL_DeleteContext(context);SDL_DestroyWindow(window);SDL_Quit();

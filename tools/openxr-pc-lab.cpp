@@ -38,11 +38,11 @@ struct Loader {
         auto enumerate=proc<PFN_xrEnumerateInstanceExtensionProperties>("xrEnumerateInstanceExtensionProperties");
         auto create=proc<PFN_xrCreateInstance>("xrCreateInstance");
         uint32_t n{};xr(enumerate(nullptr,0,&n,nullptr));if(!n||n>1024)throw std::runtime_error("No usable OpenXR extensions");
-        std::vector<XrExtensionProperties> ext(n,{XR_TYPE_EXTENSION_PROPERTIES});xr(enumerate(nullptr,n,&n,ext.data()));
+        std::vector<XrExtensionProperties> ext(n,xrValue<XrExtensionProperties>(XR_TYPE_EXTENSION_PROPERTIES));xr(enumerate(nullptr,n,&n,ext.data()));
         if(std::none_of(ext.begin(),ext.end(),[](auto& e){return std::string_view(e.extensionName)==XR_KHR_D3D12_ENABLE_EXTENSION_NAME;}))
             throw std::runtime_error("Active OpenXR runtime does not support D3D12");
         const char* names[]{XR_KHR_D3D12_ENABLE_EXTENSION_NAME};
-        XrInstanceCreateInfo c{XR_TYPE_INSTANCE_CREATE_INFO};
+        XrInstanceCreateInfo c=xrValue<XrInstanceCreateInfo>(XR_TYPE_INSTANCE_CREATE_INFO);
         std::copy_n("Scale PC Link lab",17,c.applicationInfo.applicationName);
         std::copy_n("Scale",5,c.applicationInfo.engineName);
         c.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,34);
@@ -57,9 +57,9 @@ struct Gpu {
     HANDLE event{};uint64_t seq{};unsigned width{},height{};DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;
     ~Gpu(){if(event)CloseHandle(event);}
     void initDevice(Loader& l){
-        XrSystemGetInfo s{XR_TYPE_SYSTEM_GET_INFO};s.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;XrSystemId id{};
+        XrSystemGetInfo s=xrValue<XrSystemGetInfo>(XR_TYPE_SYSTEM_GET_INFO);s.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;XrSystemId id{};
         xr(l.proc<PFN_xrGetSystem>("xrGetSystem")(l.instance,&s,&id));
-        XrGraphicsRequirementsD3D12KHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D12_KHR};
+        XrGraphicsRequirementsD3D12KHR req=xrValue<XrGraphicsRequirementsD3D12KHR>(XR_TYPE_GRAPHICS_REQUIREMENTS_D3D12_KHR);
         xr(l.proc<PFN_xrGetD3D12GraphicsRequirementsKHR>("xrGetD3D12GraphicsRequirementsKHR")(l.instance,id,&req));
         ComPtr<IDXGIFactory4> f;hr(CreateDXGIFactory1(IID_PPV_ARGS(&f)));
         ComPtr<IDXGIAdapter> adapter;hr(f->EnumAdapterByLuid(req.adapterLuid,IID_PPV_ARGS(&adapter)));
@@ -89,7 +89,8 @@ float4 ps(O i):SV_Target{return float4(i.c,1);}
 )";
         auto compile=[&](const char* entry,const char* target){
             ComPtr<ID3DBlob> result,error;const HRESULT r=D3DCompile(source,sizeof(source)-1,nullptr,nullptr,nullptr,entry,target,D3DCOMPILE_WARNINGS_ARE_ERRORS,0,&result,&error);
-            if(FAILED(r)&&error)std::cerr<<static_cast<const char*>(error->GetBufferPointer())<<"\n";hr(r);return result;
+            if(FAILED(r)&&error)std::cerr<<static_cast<const char*>(error->GetBufferPointer())<<"\n";
+            hr(r);return result;
         };
         const auto vs=compile("vs","vs_5_0"),ps=compile("ps","ps_5_0");
         D3D12_ROOT_PARAMETER rp{};rp.ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;rp.Constants.Num32BitValues=16;

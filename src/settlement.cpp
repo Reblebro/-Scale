@@ -712,6 +712,9 @@ void GoblinRig::pose(Geometry& out,double phase,double motion,double idle,double
         // Blend out the starting pose instead of replacing every joint on
         // the very first frame. Each finger and small secondary joint lags.
         const auto living=angles;
+        // The pelvis also needs a canonical landing pose. Otherwise the cached
+        // fallen rig snaps when the last moving frame retained its walk/turn.
+        angles[pelvis]={.10*buckle-.06*shock,.08*twist,.06*settle};
         angles[spine]={-.15*buckle-.16*shock,.11*brace+.13*twist,.20*buckle+.08*settle};
         angles[chest]={.22*shock+.15*brace,.20*buckle-.15*twist,-.16*buckle-.14*shock};
         angles[neck]={-.36*shock-.12*brace,.22*brace,.16*buckle+.08*settle};

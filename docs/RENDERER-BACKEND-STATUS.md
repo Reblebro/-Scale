@@ -15,10 +15,28 @@ Important code boundaries:
 2. `render.hpp` / `render.cpp`: owns authoritative scene submission and the established GL renderer. An explicit packet-only renderer feeds the native DX12 surface without initializing GL; native Vulkan and DX11 gameplay are still absent.
 3. `render-target-policy.hpp`: portable, testable logic for render target size, limits, MSAA and failure quarantine. Use the same requested/effective separation in future native backends.
 4. `vulkan-capabilities.hpp` / `native-backend-probe.hpp`: diagnostic hardware checks only. Vulkan graphics queues and swapchain extension presence are necessary but not sufficient: surface/present-family support, feature negotiation and resource creation are untested.
-5. `dlss-integration.hpp`: temporal frame-resource contract only. Device-specific resources, motion vectors, history, SDK initialization and actual DLSS dispatch remain unimplemented.
+5. `dlss-integration.hpp`, `dx-native.cpp` and the optional Streamline adapter: actual camera/geometry motion buffers, temporal history and deterministic TSU are implemented. The typed authenticated vendor SDK dispatch is compiled optionally; physical RTX DLSS evaluation remains unverified.
 
 Hard safety boundaries: do not relabel an OpenGL frame as DirectX, Vulkan-native, RTX, or DLSS; do not overwrite a user's graphics settings after a transient GPU failure; do not destroy a valid GL fallback before an alternative can present a complete playable frame.
 
+
+## Current feature-branch parity matrix (supersedes dated milestones below)
+
+| Pass / option | OpenGL 3.3 | Native Windows DX12 | Verification limit |
+| --- | --- | --- | --- |
+| Terrain, mining and roof cuts | Live authoritative | Same accepted scene geometry, original terrain tags and cuts | Physical world authority remains CPU; native image difference measured |
+| Ocean and underwater | Live six-wave chop, shoreline optics | Native six-wave chop, absorption, caustics, wet lighting; actual SSR optional | No offscreen reflections promised; software budget may disable SSR |
+| Sky, clouds, stars and split planet | Live | Native scene/weather shaders, mist and shafts | Matched captures, not bitwise equality |
+| Foliage, trees, roots, lanterns | Live | Native accepted meshes, wind, local lamps, caster textures, alpha state | Forest lighting still differs; cache residency explicitly reported |
+| Recursive vaults and fauna | Live, collision and save/reload | Real accepted geometry, 44 µm geology, authored lights | Native replay is a distinct rendering witness; complete campaign parity not claimed |
+| Render scale, 4K, MSAA and post | Live | Native HDR target, nearest-depth resolve, bloom, FXAA, color grading | WARP 4K 1x under adapter budget; separate native 4x MSAA verification |
+| Native-resolution HUD | Live | Real glyph atlas and accepted HUD packets | Native readback verified |
+| Colored bounce / SSR | Existing GL lighting | 144 tiled lists, actual color/depth/normal-linked SSR | Verified native software A/B, not ray tracing |
+| Temporal upscaling | Existing GL path | Halton/motion/reactive/depth, real TSU and optional SDK dispatch | Native WARP TSU proven; proprietary DLSS inactive in tested runs |
+| API selection | Default on Linux/portable | Experimental Windows live, verified startup fallback before opening saves | Runtime device-loss recovery and real RTX not yet verified |
+| Quest PC / standalone | Independent mock and Android GLES lab | Independent optional OpenXR D3D12 lab | Native WARP stereo and ARM64 debug APK only; no physical runtime |
+
+See [the temporal implementation](dx12-temporal-and-streamline.md), [the Quest lab](openxr-fractal-lab.md), and [phase-seven verification](PHASE7-VERIFICATION.md) for precise evidence and hardware acceptance steps. The historical milestones below retain their original limitations and source hashes.
 
 ## Native DirectX proof-of-render (v0.8.10)
 

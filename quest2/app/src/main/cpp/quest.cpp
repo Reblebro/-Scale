@@ -37,6 +37,7 @@
 #include <algorithm>
 
 namespace {
+template<class T> T xrStruct(XrStructureType type){T value{};value.type=type;return value;}
 void check(XrResult r,const char* where){if(XR_FAILED(r)||r==XR_SESSION_LOSS_PENDING)throw std::runtime_error(std::string(where)+": "+std::to_string(r));}
 #define XR(call) check((call),#call)
 void require(bool b,const char* message){if(!b)throw std::runtime_error(message);}
@@ -45,7 +46,7 @@ void log(const char* s){__android_log_print(ANDROID_LOG_INFO,"ScaleQuest", "%s",
 // incomplete projection layer. A failed end call is never retried.
 struct FrameEnd {
     XrSession session;
-    XrFrameEndInfo info{XR_TYPE_FRAME_END_INFO};
+    XrFrameEndInfo info=xrStruct<XrFrameEndInfo>(XR_TYPE_FRAME_END_INFO);
     FrameEnd(XrSession s, XrTime time):session(s){
         info.displayTime=time;
         info.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
@@ -315,8 +316,8 @@ struct Lab {
         glBufferData(GL_ARRAY_BUFFER,arenaMesh.size()*sizeof(scalevr::TerrainVertex),arenaMesh.data(),GL_STREAM_DRAW);
     }
     void vibrate(float strength){
-        XrHapticActionInfo hi{XR_TYPE_HAPTIC_ACTION_INFO};hi.action=haptic;hi.subactionPath=hands[1];
-        XrHapticVibration pulse{XR_TYPE_HAPTIC_VIBRATION};pulse.duration=35000000;
+        XrHapticActionInfo hi=xrStruct<XrHapticActionInfo>(XR_TYPE_HAPTIC_ACTION_INFO);hi.action=haptic;hi.subactionPath=hands[1];
+        XrHapticVibration pulse=xrStruct<XrHapticVibration>(XR_TYPE_HAPTIC_VIBRATION);pulse.duration=35000000;
         pulse.frequency=XR_FREQUENCY_UNSPECIFIED;pulse.amplitude=strength;
         xrApplyHapticFeedback(session,&hi,reinterpret_cast<XrHapticBaseHeader*>(&pulse));
     }
@@ -479,23 +480,23 @@ struct Lab {
     XrPath path(const char* name){XrPath p;XR(xrStringToPath(instance,name,&p));return p;}
     void initControls(){
         hands={path("/user/hand/left"),path("/user/hand/right")};
-        XrActionSetCreateInfo set{XR_TYPE_ACTION_SET_CREATE_INFO};
+        XrActionSetCreateInfo set=xrStruct<XrActionSetCreateInfo>(XR_TYPE_ACTION_SET_CREATE_INFO);
         std::strcpy(set.actionSetName,"gameplay");std::strcpy(set.localizedActionSetName,"Gameplay");
         XR(xrCreateActionSet(instance,&set,&controls));
-        XrActionCreateInfo ac{XR_TYPE_ACTION_CREATE_INFO};
+        XrActionCreateInfo ac=xrStruct<XrActionCreateInfo>(XR_TYPE_ACTION_CREATE_INFO);
         ac.actionType=XR_ACTION_TYPE_POSE_INPUT;ac.countSubactionPaths=2;ac.subactionPaths=hands.data();
         std::strcpy(ac.actionName,"hand_aim");std::strcpy(ac.localizedActionName,"Controller aim");
         XR(xrCreateAction(controls,&ac,&aim));
-        ac={XR_TYPE_ACTION_CREATE_INFO};ac.actionType=XR_ACTION_TYPE_VECTOR2F_INPUT;
+        ac=xrStruct<XrActionCreateInfo>(XR_TYPE_ACTION_CREATE_INFO);ac.actionType=XR_ACTION_TYPE_VECTOR2F_INPUT;
         ac.countSubactionPaths=1;ac.subactionPaths=&hands[1];
         std::strcpy(ac.actionName,"snap_turn");std::strcpy(ac.localizedActionName,"Snap turn");
         XR(xrCreateAction(controls,&ac,&turn));
-        ac={XR_TYPE_ACTION_CREATE_INFO};ac.actionType=XR_ACTION_TYPE_FLOAT_INPUT;
+        ac=xrStruct<XrActionCreateInfo>(XR_TYPE_ACTION_CREATE_INFO);ac.actionType=XR_ACTION_TYPE_FLOAT_INPUT;
         ac.countSubactionPaths=1;ac.subactionPaths=&hands[1];
         std::strcpy(ac.actionName,"terrain_select");std::strcpy(ac.localizedActionName,"Select terrain");
         XR(xrCreateAction(controls,&ac,&select));
         auto action=[&](XrAction& a,XrActionType type,const char* name,const char* label,size_t hand){
-            XrActionCreateInfo info{XR_TYPE_ACTION_CREATE_INFO};info.actionType=type;info.countSubactionPaths=1;info.subactionPaths=&hands[hand];
+            XrActionCreateInfo info=xrStruct<XrActionCreateInfo>(XR_TYPE_ACTION_CREATE_INFO);info.actionType=type;info.countSubactionPaths=1;info.subactionPaths=&hands[hand];
             std::strcpy(info.actionName,name);std::strcpy(info.localizedActionName,label);XR(xrCreateAction(controls,&info,&a));
         };
         action(walk,XR_ACTION_TYPE_VECTOR2F_INPUT,"walk","Smooth locomotion",0);
@@ -523,16 +524,16 @@ struct Lab {
             {removeAction,path("/user/hand/left/input/y/click")},
             {modeAction,path("/user/hand/left/input/thumbstick/click")},
             {haptic,path("/user/hand/right/output/haptic")}}};
-        XrInteractionProfileSuggestedBinding profile{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        XrInteractionProfileSuggestedBinding profile=xrStruct<XrInteractionProfileSuggestedBinding>(XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING);
         profile.interactionProfile=path("/interaction_profiles/oculus/touch_controller");
         profile.countSuggestedBindings=uint32_t(bindings.size());profile.suggestedBindings=bindings.data();
         XR(xrSuggestInteractionProfileBindings(instance,&profile));
         for(size_t i=0;i<hands.size();++i){
-            XrActionSpaceCreateInfo sc{XR_TYPE_ACTION_SPACE_CREATE_INFO};sc.action=aim;
+            XrActionSpaceCreateInfo sc=xrStruct<XrActionSpaceCreateInfo>(XR_TYPE_ACTION_SPACE_CREATE_INFO);sc.action=aim;
             sc.subactionPath=hands[i];sc.poseInActionSpace.orientation.w=1;
             XR(xrCreateActionSpace(session,&sc,&handSpaces[i]));
         }
-        XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+        XrSessionActionSetsAttachInfo attach=xrStruct<XrSessionActionSetsAttachInfo>(XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO);
         attach.countActionSets=1;attach.actionSets=&controls;XR(xrAttachSessionActionSets(session,&attach));
     }
     void updateMiniatureMarkers(){
@@ -589,15 +590,15 @@ struct Lab {
         std::array<std::optional<scalevr::Pose>,2> out{};
         if(!focused||!headTracked){disarm();return out;}
         XrActiveActionSet active{controls,XR_NULL_PATH};
-        XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};sync.countActiveActionSets=1;sync.activeActionSets=&active;
+        XrActionsSyncInfo sync=xrStruct<XrActionsSyncInfo>(XR_TYPE_ACTIONS_SYNC_INFO);sync.countActiveActionSets=1;sync.activeActionSets=&active;
         XrResult result=xrSyncActions(session,&sync);
         if(result==XR_SESSION_NOT_FOCUSED){disarm();return out;}check(result,"xrSyncActions");
-        XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};get.action=turn;get.subactionPath=hands[1];
-        XrActionStateVector2f stick{XR_TYPE_ACTION_STATE_VECTOR2F};XR(xrGetActionStateVector2f(session,&get,&stick));
+        XrActionStateGetInfo get=xrStruct<XrActionStateGetInfo>(XR_TYPE_ACTION_STATE_GET_INFO);get.action=turn;get.subactionPath=hands[1];
+        XrActionStateVector2f stick=xrStruct<XrActionStateVector2f>(XR_TYPE_ACTION_STATE_VECTOR2F);XR(xrGetActionStateVector2f(session,&get,&stick));
         for(size_t i=0;i<hands.size();++i){
-            get.action=aim;get.subactionPath=hands[i];XrActionStatePose state{XR_TYPE_ACTION_STATE_POSE};
+            get.action=aim;get.subactionPath=hands[i];XrActionStatePose state=xrStruct<XrActionStatePose>(XR_TYPE_ACTION_STATE_POSE);
             XR(xrGetActionStatePose(session,&get,&state));if(!state.isActive)continue;
-            XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};XR(xrLocateSpace(handSpaces[i],space,time,&location));
+            XrSpaceLocation location=xrStruct<XrSpaceLocation>(XR_TYPE_SPACE_LOCATION);XR(xrLocateSpace(handSpaces[i],space,time,&location));
             constexpr auto required=XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT|
                 XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
             if((location.locationFlags&required)==required)out[i]=pose(location.pose);
@@ -612,16 +613,16 @@ struct Lab {
         if(rig.yaw!=oldYaw)swim.suspend();
         auto press=[&](size_t idx,XrAction action,size_t hand,bool analog,bool tracked){
             get.action=action;get.subactionPath=hands[hand];
-            if(analog){XrActionStateFloat s{XR_TYPE_ACTION_STATE_FLOAT};XR(xrGetActionStateFloat(session,&get,&s));return buttons[idx].press(s.currentState,s.isActive&&tracked);}
-            XrActionStateBoolean s{XR_TYPE_ACTION_STATE_BOOLEAN};XR(xrGetActionStateBoolean(session,&get,&s));return buttons[idx].press(s.currentState?1:0,s.isActive&&tracked);
+            if(analog){XrActionStateFloat s=xrStruct<XrActionStateFloat>(XR_TYPE_ACTION_STATE_FLOAT);XR(xrGetActionStateFloat(session,&get,&s));return buttons[idx].press(s.currentState,s.isActive&&tracked);}
+            XrActionStateBoolean s=xrStruct<XrActionStateBoolean>(XR_TYPE_ACTION_STATE_BOOLEAN);XR(xrGetActionStateBoolean(session,&get,&s));return buttons[idx].press(s.currentState?1:0,s.isActive&&tracked);
         };
         const bool right=out[1].has_value(),left=out[0].has_value();
         if(press(8,comfortAction,0,false,left)){smoothTurning=!smoothTurning;rig.turnInput.clear();}
         get.action=walk;get.subactionPath=hands[0];
-        XrActionStateVector2f walking{XR_TYPE_ACTION_STATE_VECTOR2F};XR(xrGetActionStateVector2f(session,&get,&walking));
+        XrActionStateVector2f walking=xrStruct<XrActionStateVector2f>(XR_TYPE_ACTION_STATE_VECTOR2F);XR(xrGetActionStateVector2f(session,&get,&walking));
         bool dig=press(0,select,1,true,right),fill=press(1,fillAction,1,true,right);
         get.action=teleportAction;get.subactionPath=hands[0];
-        XrActionStateFloat teleportTrigger{XR_TYPE_ACTION_STATE_FLOAT};
+        XrActionStateFloat teleportTrigger=xrStruct<XrActionStateFloat>(XR_TYPE_ACTION_STATE_FLOAT);
         XR(xrGetActionStateFloat(session,&get,&teleportTrigger));
         const bool teleportActive=teleportTrigger.isActive&&left;
         const bool jump=buttons[2].press(teleportTrigger.currentState,teleportActive);
@@ -717,19 +718,19 @@ struct Lab {
     void init(android_app* app){
         PFN_xrInitializeLoaderKHR loader{};
         XR(xrGetInstanceProcAddr(XR_NULL_HANDLE,"xrInitializeLoaderKHR",reinterpret_cast<PFN_xrVoidFunction*>(&loader)));
-        XrLoaderInitInfoAndroidKHR li{XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR};li.applicationVM=app->activity->vm;li.applicationContext=app->activity->clazz;
+        XrLoaderInitInfoAndroidKHR li=xrStruct<XrLoaderInitInfoAndroidKHR>(XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR);li.applicationVM=app->activity->vm;li.applicationContext=app->activity->clazz;
         require(loader!=nullptr,"Android OpenXR loader unavailable");XR(loader(reinterpret_cast<XrLoaderInitInfoBaseHeaderKHR*>(&li)));
         const char* extensions[]={XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME,XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME};
-        XrInstanceCreateInfoAndroidKHR ai{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};ai.applicationVM=app->activity->vm;ai.applicationActivity=app->activity->clazz;
-        XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};ci.next=&ai;
+        XrInstanceCreateInfoAndroidKHR ai=xrStruct<XrInstanceCreateInfoAndroidKHR>(XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR);ai.applicationVM=app->activity->vm;ai.applicationActivity=app->activity->clazz;
+        XrInstanceCreateInfo ci=xrStruct<XrInstanceCreateInfo>(XR_TYPE_INSTANCE_CREATE_INFO);ci.next=&ai;
         std::strncpy(ci.applicationInfo.applicationName,"!Scale Quest Lab",XR_MAX_APPLICATION_NAME_SIZE-1);
         ci.applicationInfo.applicationVersion=10;ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,0);
         ci.enabledExtensionCount=2;ci.enabledExtensionNames=extensions;XR(xrCreateInstance(&ci,&instance));
-        XrSystemGetInfo si{XR_TYPE_SYSTEM_GET_INFO};si.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;XR(xrGetSystem(instance,&si,&system));
+        XrSystemGetInfo si=xrStruct<XrSystemGetInfo>(XR_TYPE_SYSTEM_GET_INFO);si.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;XR(xrGetSystem(instance,&si,&system));
         PFN_xrGetOpenGLESGraphicsRequirementsKHR requirements{};
         XR(xrGetInstanceProcAddr(instance,"xrGetOpenGLESGraphicsRequirementsKHR",reinterpret_cast<PFN_xrVoidFunction*>(&requirements)));
         require(requirements!=nullptr,"GLES requirements unavailable");
-        XrGraphicsRequirementsOpenGLESKHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR};XR(requirements(instance,system,&req));
+        XrGraphicsRequirementsOpenGLESKHR req=xrStruct<XrGraphicsRequirementsOpenGLESKHR>(XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR);XR(requirements(instance,system,&req));
         if(app->activity->internalDataPath){
             const auto savePath=std::filesystem::path(app->activity->internalDataPath)/"quest-world-v1.txt";
             std::error_code ec;
@@ -747,23 +748,23 @@ struct Lab {
         (void)gpuTimer.init();
         GLint major=0,minor=0;glGetIntegerv(GL_MAJOR_VERSION,&major);glGetIntegerv(GL_MINOR_VERSION,&minor);
         auto version=XR_MAKE_VERSION(major,minor,0);require(version>=req.minApiVersionSupported&&version<=req.maxApiVersionSupported,"Unsupported GLES version");
-        XrGraphicsBindingOpenGLESAndroidKHR binding{XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};binding.display=display;binding.config=config;binding.context=context;
-        XrSessionCreateInfo sc{XR_TYPE_SESSION_CREATE_INFO};sc.next=&binding;sc.systemId=system;XR(xrCreateSession(instance,&sc,&session));
-        XrReferenceSpaceCreateInfo rs{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};rs.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_LOCAL;rs.poseInReferenceSpace.orientation.w=1;
+        XrGraphicsBindingOpenGLESAndroidKHR binding=xrStruct<XrGraphicsBindingOpenGLESAndroidKHR>(XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR);binding.display=display;binding.config=config;binding.context=context;
+        XrSessionCreateInfo sc=xrStruct<XrSessionCreateInfo>(XR_TYPE_SESSION_CREATE_INFO);sc.next=&binding;sc.systemId=system;XR(xrCreateSession(instance,&sc,&session));
+        XrReferenceSpaceCreateInfo rs=xrStruct<XrReferenceSpaceCreateInfo>(XR_TYPE_REFERENCE_SPACE_CREATE_INFO);rs.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_LOCAL;rs.poseInReferenceSpace.orientation.w=1;
         XR(xrCreateReferenceSpace(session,&rs,&space));
         initControls();
         uint32_t count=0;XR(xrEnumerateViewConfigurationViews(instance,system,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,0,&count,nullptr));require(count==2,"Expected stereo views");
-        std::array<XrViewConfigurationView,2> views{{{XR_TYPE_VIEW_CONFIGURATION_VIEW},{XR_TYPE_VIEW_CONFIGURATION_VIEW}}};
+        std::array<XrViewConfigurationView,2> views{xrStruct<XrViewConfigurationView>(XR_TYPE_VIEW_CONFIGURATION_VIEW),xrStruct<XrViewConfigurationView>(XR_TYPE_VIEW_CONFIGURATION_VIEW)};
         XR(xrEnumerateViewConfigurationViews(instance,system,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,2,&count,views.data()));
         XR(xrEnumerateSwapchainFormats(session,0,&count,nullptr));std::vector<int64_t> formats(count);XR(xrEnumerateSwapchainFormats(session,count,&count,formats.data()));
         int64_t format=GL_RGBA8;if(std::find(formats.begin(),formats.end(),format)==formats.end())format=GL_SRGB8_ALPHA8;
         require(std::find(formats.begin(),formats.end(),format)!=formats.end(),"No supported color format");
         for(size_t i=0;i<2;++i){
             auto& e=eyes[i];e.width=int(views[i].recommendedImageRectWidth);e.height=int(views[i].recommendedImageRectHeight);
-            XrSwapchainCreateInfo sw{XR_TYPE_SWAPCHAIN_CREATE_INFO};sw.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;sw.format=format;
+            XrSwapchainCreateInfo sw=xrStruct<XrSwapchainCreateInfo>(XR_TYPE_SWAPCHAIN_CREATE_INFO);sw.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;sw.format=format;
             sw.sampleCount=1;sw.width=e.width;sw.height=e.height;sw.faceCount=1;sw.arraySize=1;sw.mipCount=1;
             XR(xrCreateSwapchain(session,&sw,&e.swap));XR(xrEnumerateSwapchainImages(e.swap,0,&count,nullptr));
-            e.images.assign(count,{XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
+            e.images.assign(count,xrStruct<XrSwapchainImageOpenGLESKHR>(XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR));
             XR(xrEnumerateSwapchainImages(e.swap,count,&count,reinterpret_cast<XrSwapchainImageBaseHeader*>(e.images.data())));
             glGenFramebuffers(1,&e.fbo);glGenRenderbuffers(1,&e.depth);glBindRenderbuffer(GL_RENDERBUFFER,e.depth);
             glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT16,e.width,e.height);
@@ -771,7 +772,7 @@ struct Lab {
         log("Native OpenXR stereo session initialized");
     }
     void events(){
-        XrEventDataBuffer e{XR_TYPE_EVENT_DATA_BUFFER};XrResult result;
+        XrEventDataBuffer e=xrStruct<XrEventDataBuffer>(XR_TYPE_EVENT_DATA_BUFFER);XrResult result;
         while((result=xrPollEvent(instance,&e))==XR_SUCCESS){
             if(e.type==XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED){
                 auto state=reinterpret_cast<XrEventDataSessionStateChanged*>(&e)->state;
@@ -780,28 +781,28 @@ struct Lab {
                     state==XR_SESSION_STATE_VISIBLE?S::visible:state==XR_SESSION_STATE_SYNCHRONIZED?S::synchronized:
                     state==XR_SESSION_STATE_STOPPING?S::stopping:state==XR_SESSION_STATE_EXITING?S::exiting:
                     state==XR_SESSION_STATE_LOSS_PENDING?S::loss:S::idle;
-                lifecycle.event(mapped,[&]{XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};begin.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;XR(xrBeginSession(session,&begin));},
+                lifecycle.event(mapped,[&]{XrSessionBeginInfo begin=xrStruct<XrSessionBeginInfo>(XR_TYPE_SESSION_BEGIN_INFO);begin.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;XR(xrBeginSession(session,&begin));},
                     [&]{XR(xrEndSession(session));},[&]{disarm();gpuTimer.invalidate();persist();});
             }else if(e.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING)exit=true;
-            e={XR_TYPE_EVENT_DATA_BUFFER};
+            e=xrStruct<XrEventDataBuffer>(XR_TYPE_EVENT_DATA_BUFFER);
         }
         if(result!=XR_EVENT_UNAVAILABLE)check(result,"xrPollEvent");
     }
     uint32_t acquireEye(size_t eye){
-        XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+        XrSwapchainImageAcquireInfo acquire=xrStruct<XrSwapchainImageAcquireInfo>(XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO);
         uint32_t index=0;
         XR(xrAcquireSwapchainImage(eyes[eye].swap,&acquire,&index));
         return index;
     }
     bool waitEye(size_t eye,XrDuration timeout){
-        XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+        XrSwapchainImageWaitInfo wait=xrStruct<XrSwapchainImageWaitInfo>(XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO);
         wait.timeout=timeout;
         const auto result=xrWaitSwapchainImage(eyes[eye].swap,&wait);
         check(result,"xrWaitSwapchainImage");
         return result==XR_SUCCESS;
     }
     void releaseEye(size_t eye){
-        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        XrSwapchainImageReleaseInfo release=xrStruct<XrSwapchainImageReleaseInfo>(XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO);
         XR(xrReleaseSwapchainImage(eyes[eye].swap,&release));
     }
     void drawEye(size_t i,const XrView& eyeView,uint32_t index,
@@ -862,15 +863,15 @@ struct Lab {
         layerView.pose=p;layerView.fov=f;layerView.subImage.swapchain=e.swap;layerView.subImage.imageRect.extent={e.width,e.height};
     }
     void frame(){
-        XrFrameWaitInfo wait{XR_TYPE_FRAME_WAIT_INFO};XrFrameState state{XR_TYPE_FRAME_STATE};XR(xrWaitFrame(session,&wait,&state));
+        XrFrameWaitInfo wait=xrStruct<XrFrameWaitInfo>(XR_TYPE_FRAME_WAIT_INFO);XrFrameState state=xrStruct<XrFrameState>(XR_TYPE_FRAME_STATE);XR(xrWaitFrame(session,&wait,&state));
         const auto cpuStart=std::chrono::steady_clock::now();
-        XrFrameBeginInfo begin{XR_TYPE_FRAME_BEGIN_INFO};XR(xrBeginFrame(session,&begin));
+        XrFrameBeginInfo begin=xrStruct<XrFrameBeginInfo>(XR_TYPE_FRAME_BEGIN_INFO);XR(xrBeginFrame(session,&begin));
         FrameEnd end(session,state.predictedDisplayTime);
         auto acquire=[this](size_t eye){return acquireEye(eye);};
         auto ready=[this](size_t eye,XrDuration timeout){return waitEye(eye,timeout);};
         auto release=[this](size_t eye){releaseEye(eye);};
-        std::array<XrCompositionLayerProjectionView,2> layers{{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}}};
-        XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};layer.space=space;
+        std::array<XrCompositionLayerProjectionView,2> layers{xrStruct<XrCompositionLayerProjectionView>(XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW),xrStruct<XrCompositionLayerProjectionView>(XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW)};
+        XrCompositionLayerProjection layer=xrStruct<XrCompositionLayerProjection>(XR_TYPE_COMPOSITION_LAYER_PROJECTION);layer.space=space;
         const XrCompositionLayerBaseHeader* submitted=nullptr;
         auto outcome=scalevr::FrameOutcome::runtimeSkip;
         if(state.shouldRender){
@@ -879,8 +880,8 @@ struct Lab {
             frameTiming.stereoGpu.count+=gpu.count;
             frameTiming.stereoGpu.totalMs+=gpu.totalMs;
             frameTiming.stereoGpu.peakMs=std::max(frameTiming.stereoGpu.peakMs,gpu.peakMs);
-            std::array<XrView,2> views{{{XR_TYPE_VIEW},{XR_TYPE_VIEW}}};XrViewState vs{XR_TYPE_VIEW_STATE};uint32_t count=0;
-            XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};locate.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;locate.displayTime=state.predictedDisplayTime;locate.space=space;
+            std::array<XrView,2> views{xrStruct<XrView>(XR_TYPE_VIEW),xrStruct<XrView>(XR_TYPE_VIEW)};XrViewState vs=xrStruct<XrViewState>(XR_TYPE_VIEW_STATE);uint32_t count=0;
+            XrViewLocateInfo locate=xrStruct<XrViewLocateInfo>(XR_TYPE_VIEW_LOCATE_INFO);locate.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;locate.displayTime=state.predictedDisplayTime;locate.space=space;
             XR(xrLocateViews(session,&locate,&vs,2,&count,views.data()));
             if(count==2&&(vs.viewStateFlags&XR_VIEW_STATE_POSITION_VALID_BIT)&&(vs.viewStateFlags&XR_VIEW_STATE_ORIENTATION_VALID_BIT)){
                 const bool rendered=stereoImages.render(state.predictedDisplayPeriod,acquire,ready,release,
@@ -926,7 +927,6 @@ struct Lab {
 };
 }
 void android_main(android_app* app){
-    app_dummy();
     try{
         Lab lab;lab.init(app);
         while(!app->destroyRequested&&!lab.exit){

@@ -17,7 +17,7 @@ int main(){
         requested.save(file);
         GraphicsOptions loaded;loaded.load(file);
         assert(loaded.backend==backend);
-        const std::array<std::string,4> names={"OpenGL 3.3","Vulkan/Zink","DX11 (preview)","DX12 (preview)"};
+        const std::array<std::string,4> names={"OpenGL 3.3","Vulkan/Zink","DX11 preview","DX12 experimental"};
         assert(loaded.label(18)==names[backend]);
     }
     {std::ofstream old(file);old<<"SCALE_GRAPHICS 3\n";
@@ -37,5 +37,5 @@ int main(){
     v1.adjust(18,1);assert(v1.backend==3);
     v1.adjust(18,1);assert(v1.backend==3);
     fs::remove(file);fs::remove(dir);
-    std::cout<<"PASS: graphics schemas 1-4; all four requested API selections roundtrip and presets preserve choice\n";
+    std::cout<<"PASS: graphics legacy schemas and current exact backend choices; all four requested API selections roundtrip and presets preserve choice\n";
 }

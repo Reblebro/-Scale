@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include <set>
+#include <map>
 #include <vector>
 
 int main(){
@@ -16,15 +17,21 @@ int main(){
         assert(tree->base>=24 && tree->base+tree->height+5<=ForestWorldHeight-2);
         assert(std::hypot(tree->x-0.5,tree->z+7.)>=35);
         assert(natural::treeMatter(*tree,tree->x,tree->base+2,tree->z)==2);
+        // The old radius-only cube clipped asymmetric, leaned crowns.
+        // Count the complete canonical raster, merging overlaps with wood
+        // priority exactly as the world does, and require age-appropriate
+        // minimum occupancy instead of imposing an elder canopy on saplings.
+        std::map<Cell,int> occupied;
+        natural::rasterTree(*tree,{{tree->x-natural::TreeReach,tree->base-4,tree->z-natural::TreeReach},
+            {tree->x+natural::TreeReach+1,ForestWorldHeight,tree->z+natural::TreeReach+1}},
+            [&](int x,int y,int z,int material){auto& v=occupied[{x,y,z}];v=std::max(v,material);});
         int leafCount=0,woodCount=0;
-        const int r=int(tree->radius*1.6)+1;
-        for(int z=tree->z-r;z<=tree->z+r;++z)
-            for(int x=tree->x-r;x<=tree->x+r;++x)
-                for(int y=tree->base;y<=std::min(ForestWorldHeight-2,tree->base+tree->height+6);++y){
-                    const int material=natural::treeMatter(*tree,x,y,z);
-                    leafCount+=(material==1);woodCount+=(material==2);
-                }
-        assert(leafCount>150 && woodCount>25);
+        for(const auto& [cell,material]:occupied){
+            assert(natural::treeMatter(*tree,cell.x,cell.y,cell.z)==material);
+            leafCount+=material==1;woodCount+=material==2;
+        }
+        constexpr int minLeaves[]{120,700,4000},minWood[]{300,650,1200};
+        assert(tree->age>=0&&tree->age<=2&&leafCount>minLeaves[tree->age]&&woodCount>minWood[tree->age]);
         ++rooted;elders+=tree->elder;withCanopies+=leafCount>500;
     }
     assert(rooted>100 && elders>1 && withCanopies>50);

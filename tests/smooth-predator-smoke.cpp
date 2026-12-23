@@ -52,12 +52,12 @@ int main(){
     // crossbow's support-hand release. The final pose must equal its cache.
     constexpr int hz=120;
     const int frames=int(std::ceil(dread::FallDuration*hz));
-    for(int role=0;role<3;role++){
+    for(int role=0;role<3;role++)for(bool indexed:{false,true}){
         settlement::GoblinRig rig;rig.build(true,role);
         Geometry last,next,settled;double peak=0,priorAngle=0,priorSupport=0;
         for(int frame=0;frame<=frames;frame++){
             const double t=std::min(1.,frame/(hz*dread::FallDuration));
-            rig.pose(next,.72,.68,1.3,t,.43,.44,-1,.65);
+            rig.pose(next,.72,.68,1.3,t,.43,.44,-1,indexed,.65);
             const double angle=dread::fallAngle(t),support=dread::supportHeight(next.points,angle);
             assert(!next.points.empty());
             if(frame){assert(next.points.size()==last.points.size());
@@ -68,11 +68,11 @@ int main(){
             }
             last.points.swap(next.points);priorAngle=angle;priorSupport=support;
         }
-        rig.pose(settled,0,0,0,1);assert(settled.points.size()==last.points.size());
+        rig.pose(settled,0,0,0,1,0,-1,-1,indexed);assert(settled.points.size()==last.points.size());
         for(std::size_t i=0;i<last.points.size();i++){
             const auto a=last.points[i],b=settled.points[i];assert(length({a.x-b.x,a.y-b.y,a.z-b.z})<1e-6);
         }
-        std::cout<<"Role "<<role<<": "<<frames+1<<" collapse samples; peak vertex step "<<peak<<".\n";
+        std::cout<<"Role "<<role<<(indexed?" indexed":" full")<<": "<<frames+1<<" collapse samples; peak vertex step "<<peak<<".\n";
         assert(peak<.13);
     }
     double prior=dread::jawAngle(0),peak=0;

@@ -30,7 +30,9 @@ int main(int argc,char** argv){
         if(SDL_Init(platform::InitVideo))throw std::runtime_error(SDL_GetError());
         SDL_GL_SetAttribute(17,3);SDL_GL_SetAttribute(18,3);SDL_GL_SetAttribute(21,1);SDL_GL_SetAttribute(6,24);
         auto* w=SDL_CreateWindow("Goblin weapons",0,0,960,1000,platform::OpenGL|platform::Hidden);
-        if(!w)throw std::runtime_error(SDL_GetError());auto ctx=SDL_GL_CreateContext(w);if(!ctx)throw std::runtime_error(SDL_GetError());
+        if(!w)throw std::runtime_error(SDL_GetError());
+        auto ctx=SDL_GL_CreateContext(w);
+        if(!ctx)throw std::runtime_error(SDL_GetError());
         {
             Renderer renderer("assets");Mesh mesh,floorMesh;Geometry ground;
             ground.box({-8,-.15,-8},{8,0,8},Stone,{.25f,.21f,.18f});floorMesh.upload(ground);
