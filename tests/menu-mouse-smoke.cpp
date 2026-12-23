@@ -15,12 +15,12 @@ int main(){
             assert(menuui::hitPause(r.x+r.w*.5f,r.y+r.h*.5f,width,height,false)==row);
         }
         const auto s=menuui::scale(width,height);
-        const auto x=(width-596*s)/2,y=(height-544*s)/2;
+        const auto x=(width-596*s)/2,y=(height-582*s)/2;
         for(const auto& [action,offsetY]: {std::pair{0,65.f},std::pair{1,103.f},std::pair{2,141.f},
                                           std::pair{3,179.f},std::pair{4,217.f},std::pair{5,255.f},
                                           std::pair{6,293.f},std::pair{7,331.f},
                                           std::pair{8,369.f},std::pair{9,413.f},
-                                          std::pair{10,452.f},std::pair{11,490.f}})
+                                          std::pair{10,452.f},std::pair{11,490.f},std::pair{12,529.f}})
             assert(menuui::hitSettingsHome(x+100*s,y+offsetY*s,width,height)==action);
         // Two-column material paging must begin with a left-column item and
         // keep the focused item visible, including partial final pages.
@@ -77,7 +77,7 @@ int main(){
         for(int i=0;i<12;++i)fits(menuui::materialTile(i,width,height));
         for(int i=0;i<48;++i)fits(menuui::inventoryTile(i,width,height));
         const auto s=menuui::scale(width,height);
-        const float x=(width-596*s)*.5f,y=(height-544*s)*.5f;
+        const float x=(width-596*s)*.5f,y=(height-582*s)*.5f;
         assert(menuui::hitSettingsHome(x+100*s,y+490*s,width,height)==11);
     }
     assert(menuui::hitPause(0,0,0,0,true)==-1);

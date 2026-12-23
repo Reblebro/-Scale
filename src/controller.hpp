@@ -23,11 +23,14 @@ class Controller {
     bool allowTaps=false;
     bool captureActive=false,captureNeutral=false;
     enum class Mode { Idle, One, Two, Locked };
-    enum class DualMode { Undecided, Scrub };
+    enum class DualMode { Undecided, Scrub, Pinch, Pan, ScaleSwipe };
     Mode mode=Mode::Idle;
     DualMode dualMode=DualMode::Undecided;
     bool blocked=false,suppressClick=false,pendingClick=false,clickEvent=false;
-    float originX=0,originY=0;
+    float originX=0,originY=0,originDistance=0,lastPanX=0,lastPanY=0;
+    bool advancedTouch=false,mapTouch=false;
+    double touchGain=1.;
+    int zoomEvent=0;float panEventX=0,panEventY=0;
     int lastStep=0,scrubEvent=0,touchCount=0;
     struct FingerContact {bool active=false;float x=0,y=0;};
     std::array<FingerContact,8> streamedFingers{};
@@ -121,7 +124,8 @@ private:
     void resetTouch(bool block){
         mode=Mode::Idle;dualMode=DualMode::Undecided;
         blocked=block;suppressClick=block;pendingClick=false;
-        clickEvent=false;touchClickArmed=false;gesture=Swipe::None;lastStep=scrubEvent=touchCount=0;
+        clickEvent=false;touchClickArmed=false;gesture=Swipe::None;lastStep=scrubEvent=touchCount=zoomEvent=0;
+        panEventX=panEventY=originDistance=lastPanX=lastPanY=0;
         streamedFingers.fill({});
         commandHeld=commandStarted=commandReleased=false;
         touchHoldSeconds=0;commandDirection=-1;
@@ -176,13 +180,37 @@ private:
                 }
             }
         }else{
+            float distance=0.;
+            if(advancedTouch){
+                std::array<FingerContact,2> pair{};int n=0;
+                for(const auto& f:streamedFingers)if(f.active&&n<2)pair[n++]=f;
+                if(n==2)distance=std::hypot(pair[0].x-pair[1].x,pair[0].y-pair[1].y);
+            }
             if(mode!=Mode::Two){
                 mode=Mode::Two;dualMode=DualMode::Undecided;
-                originX=x;originY=y;lastStep=0;
+                originX=x;originY=y;originDistance=distance;lastPanX=x;lastPanY=y;lastStep=0;
                 suppressClick=true;pendingClick=false;
                 return;
             }
             const float dx=x-originX,dy=y-originY;
+            if(advancedTouch){
+                const float spread=distance-originDistance;
+                if(dualMode==DualMode::Undecided){
+                    if(std::abs(spread)>.065f&&std::abs(spread)>std::hypot(dx,dy)*.80f)dualMode=DualMode::Pinch;
+                    else if(mapTouch&&std::hypot(dx,dy)>.055f)dualMode=DualMode::Pan;
+                    else if(!mapTouch&&std::abs(dy)>.10f&&std::abs(dy)>std::abs(dx)*1.3f)dualMode=DualMode::ScaleSwipe;
+                }
+                if(dualMode==DualMode::Pinch||dualMode==DualMode::ScaleSwipe){
+                    const float offset=dualMode==DualMode::Pinch?spread:-dy;
+                    const int step=std::clamp(int(std::lround(offset*9.f*float(touchGain))),-8,8);
+                    zoomEvent+=step-lastStep;lastStep=step;return;
+                }
+                if(dualMode==DualMode::Pan){
+                    panEventX+=float(touchGain)*(x-lastPanX);panEventY+=float(touchGain)*(y-lastPanY);
+                    lastPanX=x;lastPanY=y;return;
+                }
+                if(mapTouch)return;
+            }
             if(dualMode==DualMode::Undecided){
                 if(std::abs(dy)>=.28f && std::abs(dy)>std::abs(dx)*1.35f){
                     gesture=dy<0?Swipe::Map:Swipe::Flashlight;
@@ -312,7 +340,7 @@ public:
         tapDown.fill(false);tapComplete.fill(false);transientPressed.fill(false);
         allowTaps=false;
         gyroStream.beginFrame();
-        frameStarted=true;gesture=Swipe::None;scrubEvent=0;clickEvent=false;
+        frameStarted=true;gesture=Swipe::None;scrubEvent=zoomEvent=0;panEventX=panEventY=0;clickEvent=false;
         commandStarted=commandReleased=false;
         sawTouchEvent=false;sawButtonRelease=false;
     }
@@ -530,6 +558,14 @@ public:
         return gameplayHeld(Sprint) && gameplayHeld(Crouch) &&
             (pressed(Sprint) || pressed(Crouch));
     }
+    void advancedGestures(bool enabled,bool mapContext,double gain){
+        if(advancedTouch!=enabled||mapTouch!=mapContext){
+            resetTouch(true);advancedTouch=enabled;mapTouch=mapContext;
+        }
+        touchGain=std::isfinite(gain)?std::clamp(gain,.5,2.):1.;
+    }
+    int zoomSteps() const{return zoomEvent;}
+    std::pair<float,float> mapPan() const{return {panEventX,panEventY};}
     Swipe swipe() const{return gesture;}
     int scrubSteps() const{return scrubEvent;}
     bool touchpadClicked() const{return clickEvent;}

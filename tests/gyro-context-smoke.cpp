@@ -90,6 +90,13 @@ int main(){
     const auto inverted=filter.step(motion,.01,1.,true,true,true);
     assert(normal.yaw==-inverted.yaw && normal.pitch==-inverted.pitch);
     filter.reset();
+    auto roll=filter.step({.20f,-.30f,.40f},.05,1.,true,false,false,.025,false);
+    auto reversedRoll=filter.step({.20f,-.30f,.40f},.05,1.,true,false,false,.025,true);
+    assert(roll.roll<0&&roll.roll==-reversedRoll.roll);
+    auto dead=filter.step({.04f,.05f,.06f},.05,1.,true,false,false,.08,false);
+    assert(dead.yaw==0.&&dead.pitch==0.&&dead.roll==0.);
+    assert(filter.step({.20f,-.30f,.40f},.05,1.,false).roll==0.);
+    filter.reset();
     d=filter.step({0,0,0},1./60.,1.,true);
     assert(d.yaw==0 && d.pitch==0);
 }

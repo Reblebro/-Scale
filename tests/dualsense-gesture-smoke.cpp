@@ -655,5 +655,21 @@ int main(){
     assert(pad.connected() && pad.connectionRevision()!=lostRevision);
     assert(pad.gyroSample().available && !pad.pressed(Controller::Jump));
     assert(!pad.gameplayHeld(Controller::Jump)); // new device inherits no hold
+    // New contextual gestures coexist with the previous default binding.
+    buttons[0]=0;pad.advancedGestures(true,false,1.);empty();
+    fingers[0]={true,.43f,.5f};fingers[1]={true,.57f,.5f};frame();
+    fingers[0].x=.24f;fingers[1].x=.76f;frame();
+    assert(pad.zoomSteps()>0&&pad.scrubSteps()==0&&pad.swipe()==Swipe::None);
+    frame();assert(pad.zoomSteps()==0);
+    fingers[0].x=.40f;fingers[1].x=.60f;frame();assert(pad.zoomSteps()<0);
+    empty();pad.advancedGestures(true,true,1.);
+    const auto mapFrame=[&](){pad.sample(true,false,true);};
+    mapFrame();mapFrame();
+    fingers[0]={true,.32f,.40f};fingers[1]={true,.52f,.40f};mapFrame();
+    fingers[0].x+=.18f;fingers[1].x+=.18f;fingers[0].y+=.12f;fingers[1].y+=.12f;mapFrame();
+    const auto [panX,panY]=pad.mapPan();assert(panX>.15f&&panY>.09f&&pad.zoomSteps()==0);
+    // Leaving the map while still touching cannot produce a stale scale action.
+    pad.advancedGestures(true,false,1.);frame();assert(pad.zoomSteps()==0);
+    empty();
     std::cout<<"PASS DualSense snapshots, SDL events, remapped buttons and gyro lifecycle\\n";
 }

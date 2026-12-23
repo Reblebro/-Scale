@@ -63,7 +63,7 @@ class GyroMotion {
     double stationarySeconds=0;
     static constexpr double deadZone=.025;
 public:
-    struct Delta {double yaw=0,pitch=0;};
+    struct Delta {double yaw=0,pitch=0,roll=0;};
     void reset(){bias={};sum={};stationarySeconds=0;}
     // Learn only when aim/inspection is inactive and the entire sensor is
     // close to stationary. Never learn deliberate aiming as stationary bias.
@@ -80,18 +80,19 @@ public:
         }
     }
     Delta step(const GyroRates& rates,double dt,double sensitivity,bool enabled,
-               bool invertYaw=false,bool invertPitch=false){
+               bool invertYaw=false,bool invertPitch=false,double threshold=deadZone,bool invertRoll=false){
         if(!enabled || !finiteGyro(rates) || !std::isfinite(dt) || dt<=0 || dt>.15 ||
            !std::isfinite(sensitivity) || sensitivity<=0)return {};
         // SDL2 angular velocity is radians/second. The local X and Y axes
         // produce pitch and yaw; inversion is applied once at this boundary.
         // No render-rate-dependent filter or angular momentum after stopping.
-        const auto clean=[](double v){
-            return std::abs(v)<deadZone?0.0:std::clamp(v,-7.0,7.0);
+        const auto clean=[threshold](double v){
+            return std::abs(v)<std::clamp(threshold,.005,.18)?0.0:std::clamp(v,-7.0,7.0);
         };
         const double x=clean(double(rates[0])-bias[0]),y=clean(double(rates[1])-bias[1]);
         return {(invertYaw?1.0:-1.0)*y*dt*sensitivity,
-                (invertPitch?1.0:-1.0)*x*dt*sensitivity};
+                (invertPitch?1.0:-1.0)*x*dt*sensitivity,
+                (invertRoll?1.0:-1.0)*clean(double(rates[2])-bias[2])*dt*sensitivity};
     }
 };
 }

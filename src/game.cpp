@@ -373,6 +373,45 @@ void Game::applyGyroAim(double yawDelta,double pitchDelta){
     if(!gyroAimAllowed() || !std::isfinite(yawDelta) || !std::isfinite(pitchDelta))return;
     applyAimDelta(yaw,pitch,std::clamp(yawDelta,-.10,.10),std::clamp(pitchDelta,-.10,.10));
 }
+void Game::applyGyroVehicle(double yawDelta,double pitchDelta,double rollDelta){
+    if(!gyroVehicleAllowed()||!std::isfinite(yawDelta)||!std::isfinite(pitchDelta)||!std::isfinite(rollDelta))return;
+    // The pilot control only changes existing yaw and vertical thrust
+    // intent. Navigation still uses the authoritative water/hull sweeps.
+    applyAimDelta(yaw,pitch,std::clamp(yawDelta+.55*rollDelta,-.10,.10),
+                  std::clamp(pitchDelta,-.08,.08));
+    gyroDiveTrim=std::clamp(gyroDiveTrim+pitchDelta*1.7,-.85,.85);
+}
+void Game::touchGesture(int zoom,float panX,float panY){
+    if(!advancedTouchEnabled||!std::isfinite(panX)||!std::isfinite(panY))return;
+    zoom=std::clamp(zoom,-8,8);
+    if(map&&surveyReady&&surveyPage==SurveyPage::Map){
+        if(zoom)setSurveyScale(survey_nav::scaleStep(surveyMapScale,zoom>0?1:-1));
+        if(panX!=0.f||panY!=0.f){
+            const auto chart=surveyChart();
+            const auto previous=waypointPicking?chart.groundAt(waypointX,waypointZ):std::nullopt;
+            surveyPan.x=std::clamp(surveyPan.x-double(std::clamp(panX,-1.f,1.f))*chart.widthMeters(),-4096.,4096.);
+            surveyPan.z=std::clamp(surveyPan.z-double(std::clamp(panY,-1.f,1.f))*chart.widthMeters(),-4096.,4096.);
+            if(previous){auto marker=surveyChart().locate(*previous);waypointX=marker.x;waypointZ=marker.z;}
+        }
+    }else if(wantsCapture()&&!scoutSub.piloting&&zoom)wheel(zoom);
+}
+bool Game::touchTab(int direction){
+    if(!advancedTouchEnabled||!surveyTouchActive())return false;
+    setSurveyPage(field_ui::adjacent(surveyPage,direction<0?field_ui::Direction::Previous:field_ui::Direction::Next));
+    return true;
+}
+bool Game::touchQuickPing(){
+    if(!advancedTouchEnabled||!surveyReady||level>=0||northTerminal)return false;
+    if(map){
+        if(surveyPage!=SurveyPage::Map)return false;
+        commitSurveyWaypoint(waypointPicking?waypointX:.5,waypointPicking?waypointZ:.5);return true;
+    }
+    if(!wantsCapture()||scoutSub.piloting)return false;
+    focus();
+    const Vec at=target?camera()+viewDirection(yaw,pitch)*target->distance:feet;
+    if(personalWaypoint.set(at)){message("Personal waypoint set");return true;}
+    return false;
+}
 void Game::setNorthTouchCursor(bool down,float x,float y){
     northTouchCursor=down && northTerminal;
     if(!northTouchCursor || !std::isfinite(x) || !std::isfinite(y))return;
@@ -517,7 +556,7 @@ void Game::movement(double dt,const Motion& controls) {
     if(scoutSub.piloting){
         clearFractal();
         campaign_sub::advance(scoutSub,dt,controls.ahead,controls.across,
-            controls.rise-(controls.crouch?1.:0.),yaw,
+            std::clamp(controls.rise-(controls.crouch?1.:0.)+(gyroVehicleEnabled?gyroDiveTrim:0.),-1.,1.),yaw,
             [&](Vec p){return world.waterAt(p);},[&](Box b){return scoutClear(b);},flow,fieldKits.boost(fieldkit::Kit::Scout));
         feet=*scoutSub.position;
         return;
@@ -1388,13 +1427,15 @@ void Game::key(int key) {
             if(key==T)settingsPage=2;
             if(key==G)settingsPage=3;
             if(key==M)tuxedoKittenMeow();
+            if(key==D){settingsPage=4;dualSenseRow=0;}
             if(key==Enter){
                 if(settingsRow==9)settingsPage=2;
                 else if(settingsRow==10)settingsPage=3;
                 else if(settingsRow==11)tuxedoKittenMeow();
+                else if(settingsRow==12){settingsPage=4;dualSenseRow=0;}
             }
             if(key==Up)settingsRow=std::max(0,settingsRow-1);
-            if(key==Down)settingsRow=std::min(11,settingsRow+1);
+            if(key==Down)settingsRow=std::min(12,settingsRow+1);
             if(key==Left || key==Right){
                 const int dir=key==Right?1:-1;
                 if(settingsRow==0)sensitivity=std::clamp(sensitivity+dir*.1,.4,2.6);
@@ -1406,6 +1447,18 @@ void Game::key(int key) {
                 else if(settingsRow==6)gyroInspectSensitivity=std::clamp(gyroInspectSensitivity+dir*.1,.2,3.);
                 else if(settingsRow==7)gyroInvertYaw=dir>0;
                 else if(settingsRow==8)gyroInvertPitch=dir>0;
+            }
+        }else if(settingsPage==4){
+            if(key==Up)dualSenseRow=std::max(0,dualSenseRow-1);
+            if(key==Down)dualSenseRow=std::min(5,dualSenseRow+1);
+            if(key==Left||key==Right||key==Enter){
+                const int direction=key==Left?-1:1;
+                if(dualSenseRow==0)gyroVehicleEnabled=direction>0;
+                else if(dualSenseRow==1)gyroVehicleSensitivity=std::clamp(gyroVehicleSensitivity+direction*.1,.2,3.);
+                else if(dualSenseRow==2)gyroDeadzone=std::clamp(gyroDeadzone+direction*.005,.005,.18);
+                else if(dualSenseRow==3)gyroInvertRoll=direction>0;
+                else if(dualSenseRow==4)advancedTouchEnabled=direction>0;
+                else if(dualSenseRow==5)touchSensitivity=std::clamp(touchSensitivity+direction*.1,.5,2.);
             }
         }else if(settingsPage==3){
             if(key==Up)graphicsRow=graphicsui::step(graphicsRow,-1);
@@ -3770,7 +3823,7 @@ void Game::returnToCamp(){
     message("Returned to camp");
 }
 void Game::openSurvey(){
-    map=true;
+    map=true;surveyPan={};
     setSurveyPage(SurveyPage::Map);
     surveyMapAction=scoutSub.position&&!scoutSub.piloting?0:1;
     if(worldThreads.tracking>=0)journalRow=worldThreads.tracking;
@@ -3809,7 +3862,10 @@ survey_nav::Chart Game::surveyChart() const{
     const int pin=worldThreads.tracking;
     if(!routeBearing(pin).empty())include(journalGoal(pin,worldThreads.stage[pin]));
     else if(keelRoutePinned())include(*keelSurveyGoal());
-    return survey_nav::Chart::around(feet,extent).narrowed(feet,surveyMapScale);
+    auto chart=survey_nav::Chart::around(feet,extent).narrowed(feet,surveyMapScale);
+    chart.centerX=std::clamp(chart.centerX+surveyPan.x/32.,-64.,64.);
+    chart.centerZ=std::clamp(chart.centerZ+surveyPan.z/32.,-64.,64.);
+    return chart;
 }
 void Game::setSurveyScale(survey_nav::Scale scale){
     if(!surveyReady||!map||surveyPage!=SurveyPage::Map||scale==surveyMapScale)return;
@@ -5819,7 +5875,7 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         return;
     }
     if(!settingsPage)return;
-    const float w=596*s,h=(settingsPage==1?544:550)*s;
+    const float w=596*s,h=(settingsPage==1?582:550)*s;
     const float x=(width-w)/2,y=(height-h)/2;
     if(settingsPage!=3 && hit(x+w-138*s,y+5*s,128*s,33*s)){key(platform::Escape);return;}
     if(settingsPage==1){
@@ -5837,6 +5893,7 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
             case 9:settingsRow=9;key(platform::Enter);break;
             case 10:settingsRow=10;key(platform::G);break;
             case 11:settingsRow=11;tuxedoKittenMeow();break;
+            case 12:settingsRow=12;key(platform::Enter);break;
         }
         return;
     }
@@ -5853,6 +5910,14 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         const auto row=graphicsui::row(layout,graphicsui::position(selected));
         if(mouseX>=row.x+232*layout.s && mouseX<row.x+255*layout.s)key(platform::Left);
         else if(mouseX>=row.x+351*layout.s)key(platform::Right);
+        return;
+    }
+    if(settingsPage==4){
+        for(int i=0;i<6;++i)if(hit(x+17*s,y+(55+60*i)*s,w-34*s,48*s)){
+            dualSenseRow=i;
+            if(mouseX>x+w-230*s)key(mouseX>x+w-110*s?platform::Right:platform::Left);
+            return;
+        }
         return;
     }
     if(settingsPage!=2)return;
@@ -5912,9 +5977,9 @@ void Game::menuScroll(int steps){
 
 void Game::drawSettings(float s){
     const auto dash=graphicsui::frame(fieldWidth,fieldHeight);
-    const float w=(settingsPage==3?dash.w:596*s),h=(settingsPage==3?dash.h:(settingsPage==1?544:550)*s),
+    const float w=(settingsPage==3?dash.w:596*s),h=(settingsPage==3?dash.h:(settingsPage==1?582:550)*s),
         x=(fieldWidth-w)/2,y=(fieldHeight-h)/2;
-    const std::string heading=settingsPage==1?"Settings":settingsPage==3?"Graphics":
+    const std::string heading=settingsPage==1?"Settings":settingsPage==3?"Graphics":settingsPage==4?"DualSense Controls":
         controlTab==0?"Controls: "+std::string(input::category(input::actions[bindingRow].first)):
                       "Controls: Gamepad";
     const float menuScale=settingsPage==3?dash.s:s;
@@ -6016,6 +6081,23 @@ void Game::drawSettings(float s){
         renderer.text(x+818*k,y+568*k,status,subduedInk,statusScale);
         return;
     }
+    if(settingsPage==4){
+        const std::array<const char*,6> labels={"Scout Sub gyro steering","Vehicle gyro sensitivity","Gyro dead zone (rad/s)","Invert gyro roll","Advanced touch gestures","Touch sensitivity"};
+        const std::array<std::string,6> values={gyroVehicleEnabled?"ON":"OFF",number(gyroVehicleSensitivity*100,0)+"%",
+            number(gyroDeadzone,3),gyroInvertRoll?"ON":"OFF",advancedTouchEnabled?"ON":"OFF",number(touchSensitivity*100,0)+"%"};
+        for(int i=0;i<6;++i){
+            const bool selected=dualSenseRow==i;const float rowY=y+(55+60*i)*s;
+            raisedMenuButton(renderer,x+17*s,rowY,w-34*s,48*s,s,selected);
+            renderer.text(x+29*s,rowY+13*s,labels[i],selected?creamInk:menuInk,.83f*s);
+            renderer.text(x+w-218*s,rowY+13*s,"<",goldInk,.85f*s);
+            renderer.text(x+w-180*s,rowY+13*s,values[i],selected?goldInk:menuInk,.80f*s);
+            renderer.text(x+w-42*s,rowY+13*s,">",goldInk,.85f*s);
+        }
+        renderer.text(x+23*s,y+432*s,"Pinch / two-finger vertical: scale   |   Map: pan / zoom",menuInk,.65f*s);
+        renderer.text(x+23*s,y+460*s,"Single flick: field tabs   |   Centre click: waypoint",menuInk,.65f*s);
+        renderer.text(x+23*s,y+488*s,"Scout: gyro yaw / roll turn, pitch trims depth",menuMuted,.65f*s);
+        return;
+    }
     if(settingsPage==1){
         const std::array<std::string,9> settingsLabels={
             "Mouse sensitivity","Joystick sensitivity","3D resolution",
@@ -6060,11 +6142,12 @@ void Game::drawSettings(float s){
                               selected?Color{.91f,.72f,1.f,.98f}:Color{.57f,.40f,.72f,.83f});
             renderer.text(x+w-35*s,top+9*s+lift,">",selected?goldInk:menuMuted,.84f*s);
         }
-        const std::array<const char*,3> settingsButtons={
+        const std::array<const char*,4> settingsButtons={
             "Controls & Button Mapping      ENTER","Graphics                              G",
-            "TUXEDO KITTEN    [ MEOW ]    M"
+            "TUXEDO KITTEN    [ MEOW ]    M",
+            "DualSense advanced controls        D"
         };
-        for(int i=9;i<12;++i){
+        for(int i=9;i<13;++i){
             const bool selected=settingsRow==i;
             const auto row=menuui::settingsHomeRow(i,fieldWidth,fieldHeight);
             const float top=row.y;
@@ -6073,7 +6156,7 @@ void Game::drawSettings(float s){
                           settingsButtons[i-9],selected?creamInk:menuInk,
                           i==11?.82f*s:.90f*s);
         }
-        renderer.text(x+25*s,y+515*s,
+        renderer.text(x+25*s,y+553*s,
             std::string(touchSurfaceConnected?"Touchpad: FOUND":"Touchpad: NOT DETECTED")+
             "   |   "+(gyroSensorSampling?"Gyro: SAMPLING":
                      gyroSensorConnected?"Gyro: WAITING FOR DATA":"Gyro: UNAVAILABLE"),
@@ -6391,6 +6474,8 @@ bool Game::save(bool durable) try {
     out<<"gyrocontrols "<<gyroAimMode<<" "<<gyroAimSensitivity<<" "
         <<gyroInspectEnabled<<" "<<gyroInspectSensitivity<<" "
         <<gyroInvertYaw<<" "<<gyroInvertPitch<<"\n";
+    out<<"dualsense2 "<<gyroVehicleEnabled<<" "<<gyroVehicleSensitivity<<" "<<gyroDeadzone<<" "
+        <<gyroInvertRoll<<" "<<advancedTouchEnabled<<" "<<touchSensitivity<<"\n";
     out<<"hotbar "<<int(placement[selected])<<"\n";
     out<<"rig "<<generator.rpm<<" "<<generator.turns<<" "<<generator.field<<" "<<generator.test<<"\n";
     for(int i=0;i<ItemLimit;i++)if(bag[i])out<<"bag "<<i<<" "<<bag[i]<<"\n";
@@ -6763,6 +6848,13 @@ void Game::load(){
                 gyroInspectEnabled=inspect!=0;
                 gyroAimSensitivity=std::clamp(gain,.2,3.);
                 gyroInspectSensitivity=std::clamp(inspectGain,.2,3.);
+            }
+        }else if(key=="dualsense2"){
+            int vehicle,roll,touch;double gain,deadzone,touchGain;
+            if(entry>>vehicle>>gain>>deadzone>>roll>>touch>>touchGain&&std::isfinite(gain)&&std::isfinite(deadzone)&&std::isfinite(touchGain)){
+                gyroVehicleEnabled=vehicle!=0;gyroVehicleSensitivity=std::clamp(gain,.2,3.);
+                gyroDeadzone=std::clamp(deadzone,.005,.18);gyroInvertRoll=roll!=0;
+                advancedTouchEnabled=touch!=0;touchSensitivity=std::clamp(touchGain,.5,2.);
             }
         }else if(key=="look"){
             double value;
@@ -7257,6 +7349,16 @@ void Game::previewWitness(const std::filesystem::path& path){
 }
 
 void Game::previewGraphics(const std::filesystem::path& path){
+    if(const char* proof=std::getenv("SCALE_DUALSENSE_CAPTURE_ONLY");proof&&std::string_view(proof)=="1"){
+        readOnly();key(platform::Escape);key(platform::T);key(platform::D);
+        if(settingsPage!=4)throw std::runtime_error("DualSense settings page unavailable");
+        key(platform::Right);key(platform::Down);key(platform::Right);
+        if(!gyroVehicleEnabled||gyroVehicleSensitivity<=.8)throw std::runtime_error("DualSense settings controls failed");
+        draw(1280,720);renderer.settle();capture(path.string()+"-dualsense-settings.ppm");
+        key(platform::Escape);key(platform::Escape);key(platform::Escape);
+        if(paused||settingsPage)throw std::runtime_error("DualSense settings return failed");
+        std::cout<<"PASS live DualSense settings UI and actual value changes\n";return;
+    }
     // Opt-in native immersion proof: fixed, reproducible cameras and a real
     // generated coastal world, never a player save or synthetic sky mock.
     if(const char* proof=std::getenv("SCALE_TACTILE_CAPTURE_ONLY");
@@ -7952,6 +8054,13 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         if(!okay)throw std::runtime_error(std::string("World threads: ")+why);
     };
     require(surveyReady&&worldThreadSites.coast,"default world has a room for every thread");
+    openSurvey();const auto overview=surveyChart();
+    touchGesture(1,.15f,-.08f);
+    require(surveyMapScale==survey_nav::Scale::Area&&std::abs(surveyChart().centerX-overview.centerX)>.1,
+        "touchpad pinch and pan did not update the real Keeper Map");
+    require(touchTab(1)&&surveyPage==SurveyPage::Journal,"touchpad flick did not switch field tabs");
+    surveyMapScale=survey_nav::Scale::Overview;surveyPan={};map=false;setSurveyPage(SurveyPage::Map);
+
     using namespace platform;
     const auto travel=[&](threads::Place site,int tier=0,bool water=false){
         feet=worldThreadSites.at(site);precision=tier;zoom=goalZoom=double(tier);
@@ -8744,10 +8853,15 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     if(!std::filesystem::create_directory(temp))throw std::runtime_error("World threads fixture already exists; use a fresh output file");
     const auto sample=temp/"world.save";
     saveFile=sample;
+    gyroVehicleEnabled=true;gyroVehicleSensitivity=1.3;gyroInvertRoll=true;
+    gyroDeadzone=.055;advancedTouchEnabled=true;touchSensitivity=1.4;
     require(save(),"existing world save transaction writes quest receipts");
     saveFile.clear();
     {
         Game restored(renderer,data,sample,true,true);
+        require(restored.gyroVehicleEnabled&&restored.gyroInvertRoll&&restored.advancedTouchEnabled&&
+            std::abs(restored.gyroVehicleSensitivity-1.3)<1.e-6&&std::abs(restored.gyroDeadzone-.055)<1.e-6&&
+            std::abs(restored.touchSensitivity-1.4)<1.e-6,"DualSense advanced preferences survive native save/load");
         require(restored.worldThreads.paid==15&&restored.worldThreads.warningRaised()&&
             restored.worldThreads.stage[3]==3&&
             restored.worldThreads.tideLogFiled()&&restored.progression.balance()==54&&
@@ -9134,6 +9248,16 @@ void Game::verifyCampaignScout(){
     check(scoutHull.vertices>0,"scout hull did not upload");
     controllerInteractOrAscend();
     check(scoutSub.piloting && !swimming.active,"controller interact did not board from campaign swimming");
+    // Exercise the actual vehicle control adapter, using the real
+    // boarded Scout. Restore test setup before ordinary helm checks.
+    const double oldYaw=yaw,oldPitch=pitch;const bool oldVehicle=gyroVehicleEnabled;
+    gyroVehicleEnabled=true;
+    check(gyroVehicleAllowed()&&!gyroAimAllowed(),"Scout gyro context overlaps weapon aim");
+    applyGyroVehicle(.04,-.07,.03);
+    check(std::abs(std::remainder(yaw-oldYaw,2.*Pi))>.045&&gyroDiveTrim<-.1,
+          "gyro yaw/roll steering and pitch trim not connected");
+    resetGyroVehicle();check(gyroDiveTrim==0.,"lost gyro context leaves thrust trim");
+    gyroVehicleEnabled=oldVehicle;yaw=oldYaw;pitch=oldPitch;
     const auto helmStart=*scoutSub.position;
     for(int i=0;i<60;++i)movement(1./60.,{});
     check(length(*scoutSub.position-helmStart)>.008 &&

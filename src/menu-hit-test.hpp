@@ -63,13 +63,13 @@ inline Rect homeDesktop(int width,int height){
     return {baseX+51*s,baseY+657*s,144*s,36*s};
 }
 inline Rect settingsHomeRow(int row,int width,int height){
-    const float s=scale(width,height),w=596*s,h=544*s;
+    const float s=scale(width,height),w=596*s,h=582*s;
     const float left=(width-w)/2,top=(height-h)/2;
     const float y=row<9?52+38*row:401+39*(row-9)-(row==11?1:0);
     return {left+17*s,top+y*s,w-34*s,(row<9?36.f:34.f)*s};
 }
 inline int hitSettingsHome(float x,float y,int width,int height){
-    for(int row=0;row<12;++row)
+    for(int row=0;row<13;++row)
         if(settingsHomeRow(row,width,height).contains(x,y))return row;
     return -1;
 }

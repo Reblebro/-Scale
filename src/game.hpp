@@ -464,6 +464,9 @@ class Game {
     int gyroAimMode=1; // 0 off, 1 ADS, 2 always while armed
     bool gyroInspectEnabled=false,gyroInvertYaw=false,gyroInvertPitch=false;
     double gyroAimSensitivity=.8,gyroInspectSensitivity=.8;
+    bool gyroVehicleEnabled=false,gyroInvertRoll=false,advancedTouchEnabled=true;
+    double gyroVehicleSensitivity=.8,gyroDeadzone=.025,touchSensitivity=1.,gyroDiveTrim=0.;
+    int dualSenseRow=0;
     bool northTouchCursor=false;
     float northTouchX=.5f,northTouchY=.5f;
     bool previousJump{},dirtyGrid=true,done{},autosaveFailed{};
@@ -572,6 +575,7 @@ class Game {
     survey_nav::Waypoint personalWaypoint;
     int surveyMapAction{};
     survey_nav::Scale surveyMapScale{survey_nav::Scale::Overview};
+    Vec surveyPan{};
     void setSurveyScale(survey_nav::Scale scale);
     std::string surveyWaterReadout(Vec point) const;
     bool waypointPicking{};
@@ -711,6 +715,18 @@ public:
     bool gyroInspectionAllowed() const{return gyroInspectEnabled && objectInspection;}
     double gyroAimGain() const{return gyroAimSensitivity;}
     double gyroInspectGain() const{return gyroInspectSensitivity;}
+    double gyroDeadZone() const{return gyroDeadzone;}
+    bool gyroVehicleAllowed() const{return gyroVehicleEnabled&&scoutSub.piloting&&wantsCapture();}
+    double gyroVehicleGain() const{return gyroVehicleSensitivity;}
+    bool gyroRollInverted() const{return gyroInvertRoll;}
+    void applyGyroVehicle(double yaw,double pitch,double roll);
+    void resetGyroVehicle(){gyroDiveTrim=0.;}
+    bool advancedTouch() const{return advancedTouchEnabled;}
+    double touchGain() const{return touchSensitivity;}
+    bool surveyTouchActive() const{return map&&surveyReady&&!northTerminal;}
+    void touchGesture(int zoom,float panX,float panY);
+    bool touchTab(int direction);
+    bool touchQuickPing();
     void openCommandWheel();
     void selectCommandWheel(int index);
     void pointCommandWheel(float x,float y);

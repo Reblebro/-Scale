@@ -957,6 +957,7 @@ int main(int argc,char* argv[]) {
                     if(captured && clickCount<clicks.size())clicks[clickCount++]=code-input::FirstMouse;
                 }else if(code && code<input::FirstMouse)game->key(code);
             };
+            controller.advancedGestures(game&&game->advancedTouch(),game&&game->surveyTouchActive(),game?game->touchGain():1.);
             controller.beginFrame();
             while(running&&SDL_PollEvent(&event)){
                 using namespace platform;
@@ -1251,7 +1252,14 @@ int main(int argc,char* argv[]) {
                     game&&controller.pressed(Pad::View),
                     menuMove!=gamepad::MenuDirection::None,swipe!=Pad::Swipe::None);
                 using enum menu_frame_input::Action;
-                switch(action){
+                bool advancedConsumed=false;
+                if(game&&game->advancedTouch()&&game->surveyTouchActive()&&action!=Cancel){
+                    const auto [panX,panY]=controller.mapPan();
+                    game->touchGesture(controller.zoomSteps(),panX,panY);
+                    if(action==Gesture)advancedConsumed=game->touchTab(swipe==Pad::Swipe::PreviousMaterial||swipe==Pad::Swipe::Day?-1:1);
+                    else if(controller.touchpadClicked())advancedConsumed=game->touchQuickPing();
+                }
+                switch(advancedConsumed?None:action){
                     case Cancel:menuKey(platform::Escape);break;
                     case Confirm:menuKey(platform::Enter);break;
                     case Cycle:menuKey(platform::Tab);break;
@@ -1296,9 +1304,11 @@ int main(int argc,char* argv[]) {
                         case Pad::Swipe::None:break;
                     }
                     if(controller.scrubSteps()!=0)game->shiftSolarTime(controller.scrubSteps());
+                    if(game->advancedTouch())game->touchGesture(controller.zoomSteps(),0,0);
                     // Click on release; no click action after swipes. Xbox L3+R3 still toggles.
                     const bool sticksTime=controller.timeTogglePressed();
-                    if(controller.touchpadClicked() || sticksTime)game->key(platform::P);
+                    if(controller.touchpadClicked() && game->advancedTouch())game->touchQuickPing();
+                    else if(controller.touchpadClicked() || sticksTime)game->key(platform::P);
                 }
             }
             // Mouse clicks already consume this request in the SDL event loop.
@@ -1362,8 +1372,10 @@ int main(int argc,char* argv[]) {
                 const auto& gyro=controller.gyroSample();
                 const int nextGyroContext=focused && gyro.streaming?
                     (game->gyroInspectionAllowed()?2:
+                     captured&&game->gyroVehicleAllowed()?3:
                      captured && game->gyroAimActive(controls.aim)?1:0):0;
                 if(!gyro.streaming || !focused)gyroMotion.reset();
+                if(nextGyroContext!=3||gyroContext!=3)game->resetGyroVehicle();
                 // Events collected before a context transition cannot rotate
                 // the newly opened view. The next batch belongs to that view.
                 if(gyro.streaming && focused && nextGyroContext==gyroContext){
@@ -1373,9 +1385,10 @@ int main(int argc,char* argv[]) {
                             continue;
                         }
                         const auto d=gyroMotion.step(sample.rates,sample.seconds,
-                            nextGyroContext==1?game->gyroAimGain():game->gyroInspectGain(),true,
-                            game->gyroYawInverted(),game->gyroPitchInverted());
+                            nextGyroContext==1?game->gyroAimGain():nextGyroContext==3?game->gyroVehicleGain():game->gyroInspectGain(),true,
+                            game->gyroYawInverted(),game->gyroPitchInverted(),game->gyroDeadZone(),game->gyroRollInverted());
                         if(nextGyroContext==1)game->applyGyroAim(d.yaw,d.pitch);
+                        else if(nextGyroContext==3)game->applyGyroVehicle(d.yaw,d.pitch,d.roll);
                         else game->rotateInspection(d.yaw,d.pitch);
                     }
                 }

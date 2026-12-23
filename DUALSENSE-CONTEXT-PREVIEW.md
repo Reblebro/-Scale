@@ -19,3 +19,20 @@ This is a GitHub prerelease, not an automatic stable update. Linux and Windows n
 Versioned save settings remain compatible with old worlds; default gyro mode is disabled. Xbox/controller and keyboard actions are preserved.
 
 Stable channel: `v0.8.21`. Preview tag: `v0.8.23`, `prerelease=true`, `Latest=false`.
+
+## Advanced context (realism sprint)
+
+The in-game Settings → DualSense advanced controls page enables adjustable,
+timestamp-integrated Scout Sub yaw, roll and pitch trim, retains independent ADS
+and inspection aim, and exposes gyro dead zone, vehicle sensitivity, roll
+inversion, and touch sensitivity. Vehicle gyro starts Off; no input is retained
+on focus loss, stale samples, exit, or context transition. All thrust still
+passes the existing water/solid hull constraint. No motion blur is introduced.
+
+Advanced gestures are optional: spread/pinch and two-finger vertical gestures
+request existing scale tiers; on Keeper Map a two-finger drag pans and pinch
+changes map scale, while a single directional flick moves between field tabs.
+A centre click places the current personal waypoint (not a quest marker).
+L3+R3 remains the time toggle. Disabling advanced gestures restores previous
+touch bindings. The separate optional dualsense2 save line preserves old saves.
+SDK and injected SDL event tests do not certify physical PS5 controller behavior.
