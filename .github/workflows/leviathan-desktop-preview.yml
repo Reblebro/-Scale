@@ -284,7 +284,7 @@ jobs:
           if-no-files-found: error
   windows:
     runs-on: windows-2022
-    timeout-minutes: 70
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -546,9 +546,11 @@ jobs:
                 $null=$check.Handle
                 $stdout=$check.StandardOutput.ReadToEndAsync()
                 $stderr=$check.StandardError.ReadToEndAsync()
-                # Retain the cleanup gate's bounded twelve-minute Windows
-                # software GL art/weather allowance; every image is required.
-                $timeout=if ($argsLine -in @($weatherArgs,$artArgs)) { 720000 } elseif ($argsLine -eq $fractalArgs) { 600000 } elseif ($argsLine -in @($storyArgs,$tactileArgs,$dxArgs,$coastDxArgs,$liveDxArgs,$temporalDxArgs)) { 480000 } else { 300000 }
+                # The full 36-frame software GL weather matrix reached five
+                # of six cameras before the previous 12-minute timeout. Keep
+                # every frame and comparison required; bound weather at 20 min.
+                # Art retains its original 12-minute allowance.
+                $timeout=if ($argsLine -eq $weatherArgs) { 1200000 } elseif ($argsLine -eq $artArgs) { 720000 } elseif ($argsLine -eq $fractalArgs) { 600000 } elseif ($argsLine -in @($storyArgs,$tactileArgs,$dxArgs,$coastDxArgs,$liveDxArgs,$temporalDxArgs)) { 480000 } else { 300000 }
                 if (!$check.WaitForExit($timeout)) {
                   $check.Kill(); $check.WaitForExit()
                   $stdout.GetAwaiter().GetResult() | Write-Host
