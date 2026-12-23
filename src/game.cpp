@@ -2908,8 +2908,9 @@ void Game::drawWaterCues(const View& view){
         const auto cell=floorCell(view.camera/ocean_optics::snowSpacing(size));
         const Vec current=world.seed?campaign_water::current(view.camera,*world.seed):Vec{};
         unsigned shown=0;
-        for(int z=-2;z<=2&&shown<18;++z)for(int x=-2;x<=2&&shown<18;++x)
-            for(int y=-1;y<=1&&shown<18;++y){
+        const unsigned cap=quality>=3?32u:18u;
+        for(int z=-2;z<=2&&shown<cap;++z)for(int x=-2;x<=2&&shown<cap;++x)
+            for(int y=-1;y<=1&&shown<cap;++y){
                 const auto fleck=ocean_optics::snow(cell+Cell{x,y,z},size,marineSnowClock,current);
                 const Vec local=fleck.position-view.camera;
                 const double ahead=dot(local,view.forward),range=length(local);
@@ -2922,7 +2923,12 @@ void Game::drawWaterCues(const View& view){
                 const float glow=float((.14+.64*beam)*fade);
                 if(glow<.015f)continue;
                 const Vec a=view.right*fleck.radius,b=view.up*(fleck.radius*.69);
-                geometry.triangle(local-a-b,local+a-b,local+b,Quartz,{glow*.54f,glow*.83f,glow});
+                if(quality>=3){
+                    // Softly illuminated diamond-shaped suspended flecks,
+                    // two triangles, no large opaque billboard or RNG.
+                    geometry.triangle(local-a,local-b,local+b,Quartz,{glow*.48f,glow*.72f,glow});
+                    geometry.triangle(local+b,local-b,local+a,Quartz,{glow*.54f,glow*.83f,glow});
+                }else geometry.triangle(local-a-b,local+a-b,local+b,Quartz,{glow*.54f,glow*.83f,glow});
                 ++shown;
             }
     }
@@ -3061,6 +3067,7 @@ void Game::drawField(){
         // surface in this loaded column. Enclosed pockets get neutral optics.
         const bool seaColumn=view.coastalOptics&&eye.y<shore_waterline::SeaY&&
             world.waterAt({eye.x,shore_waterline::SeaY-.06,eye.z});
+        view.verifiedSeaColumn=seaColumn;
         const double depth=seaColumn?ocean_optics::seaDepth(shore_waterline::SeaY,eye.y):1.1;
         const auto medium=ocean_optics::medium(depth,light);
         view.sky={float(medium.scatter.x),float(medium.scatter.y),float(medium.scatter.z)};

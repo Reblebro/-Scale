@@ -69,6 +69,7 @@ struct View {
     int gateLightCount{};
     bool submerged=false; // camera is inside actual campaign water; rendering only
     bool coastalOptics=false; // seeded campaign sea plane, not lab/legacy maps
+    bool verifiedSeaColumn=false; // actual admitted open column, not flooded pockets
     Vec waterExtinction{.185,.085,.052}; // Beer-Lambert exponent base 2 per metre
 
     Vec rustleCenter{}; // camera-relative before any float conversion

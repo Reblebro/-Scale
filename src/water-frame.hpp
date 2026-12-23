@@ -90,6 +90,9 @@ inline Field capture(const View& v,int detail){
         f.mist={float(std::remainder(v.camera.x*.092+v.camera.z*.048-clock*9,2*Pi)),
             float(std::remainder(-v.camera.x*.041+v.camera.z*.083+clock*7,2*Pi)),v.daylight,float(v.sun.y)};
     }
+    // Existing mist row is inactive below water. -1 distinguishes an actual
+    // open sea column without expanding the historical replay ABI.
+    if(v.submerged&&v.coastalOptics&&v.verifiedSeaColumn&&detail>=3)f.mist[3]=-1.f;
     const Vec sun=(v.dayCycle||v.forestLighting)?v.sun:unit({.42,.86,.27});
     f.sun={float(sun.x),float(sun.y),float(sun.z),v.twilight};
     return f;

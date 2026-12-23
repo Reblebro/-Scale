@@ -382,6 +382,7 @@ uniform vec4 rippleEyePhase;
 uniform float rippleFrequency,rippleBlend,rippleAmount;
 uniform bool submerged;
 uniform vec3 waterExtinction;
+uniform bool stratifiedWater;
 uniform vec2 causticEyePhase;
 uniform vec2 coastOptics; // enabled, sea plane relative to the eye
 uniform vec3 beamDirection;
@@ -636,18 +637,30 @@ vec2 oceanChop(vec2 p,vec2 dx,vec2 dy,out vec4 crest,out vec2 micro){
     vec2 fine=sx*p.x+sz*p.y+oceanFinePhase;
     crest=sin(phase)*window;
     micro=sin(fine)*fineWindow;
-    vec4 coarseSlope=cos(phase)*window*vec4(.046,.054,.050,.032);
-    vec2 fineSlope=cos(fine)*fineWindow*vec2(.026,.020);
+    vec4 harmonicWindow=1.-smoothstep(vec4(.43),vec4(2.14),2.*max(abs(kx*fx.x+kz*fx.y),abs(kx*fy.x+kz*fy.y)));
+    vec4 coarseSlope=cos(phase)*window*vec4(.055,.063,.058,.038)
+        +cos(2.*phase+.37)*harmonicWindow*vec4(.012,.009,.014,.007);
+    vec2 fineSlope=cos(fine)*fineWindow*vec2(.034,.027);
     vec2 slope=transpose(J)*vec2(
         dot(coarseSlope,vec4(.94552,-.73428,-.41482,.96473))+dot(fineSlope,vec2(-.20765,-.71654)),
         dot(coarseSlope,vec4(.32557,.67885,-.90991,-.26323))+dot(fineSlope,vec2(.97820,-.69755)));
     return slope/(1.+2.25*dot(slope,slope));
 }
 vec3 underwaterColumn(vec3 radiance,float path){
-    vec3 transmission=exp2(-path*waterExtinction);
+    vec3 extinction=waterExtinction;
+    vec3 scattered=sky;
+    if(stratifiedWater){
+        float a=max(0.,coastOptics.y),b=max(0.,coastOptics.y-surface.y);
+        float depth=(smoothstep(.55,7.5,a)+4.*smoothstep(.55,7.5,.5*(a+b))+smoothstep(.55,7.5,b))/6.;
+        extinction=mix(vec3(.198,.080,.055),vec3(.285,.159,.104),depth);
+        float deeper=clamp(depth-smoothstep(.55,7.5,a),-.7,.7);
+        scattered=mix(sky,max(vec3(.004,.010,.023),sky*vec3(.35,.27,.70)),max(0.,deeper));
+        scattered+=vec3(.011,.044,.041)*max(0.,-deeper)*ambient;
+    }
+    vec3 transmission=exp2(-path*extinction);
     // Blend to identical clear-color radiance before the finite render
     // horizon; distant geometry cannot leave a hard edge against the medium.
-    return mix(mix(sky,radiance,transmission),sky,smoothstep(fog*.80,fog,path));
+    return mix(mix(scattered,radiance,transmission),sky,smoothstep(fog*.80,fog,path));
 }
 vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     vec3 N=geometry;
@@ -697,7 +710,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     // A broad glint survives low-quality settings; omit the bright lobe at night.
     vec3 halfVector=normalize(eye+normalize(fieldSun)+vec3(1e-6));
     float lit=smoothstep(.02,.27,fieldSun.y)*smoothstep(.32,.65,ambient);
-    float glint=pow(max(0.,dot(N,halfVector)),56.)*lit;
+    float glint=pow(max(0.,dot(N,halfVector)),organic?86.:56.)*lit;
     if(tex.y<-120. && geometry.y>.65){
         float bed=clamp((tex.y+128.-.0001)/.9999,0.,1.);
         // Visual hint of confirmed shallow bed, never a claim of transparency.
@@ -765,8 +778,8 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             float bed=clamp((tex.y+128.-.0001)/.9999,0.,1.);
             float feather=smoothstep(.64,.98,bed)*smoothstep(.35,.94,shore);
             vec3 sand=mix(vec3(.065,.085,.078),vec3(.36,.35,.25),smoothstep(.18,.95,ambient));
-            color=mix(color,sand,feather*.68*(1.-.55*fresnel));
-            swash*=1.-.51*feather;
+            color=mix(color,sand,feather*.78*(1.-.60*fresnel));
+            swash*=1.-.64*feather;
         }
         float foam=swash*(.18+.68*smoothstep(.22,.88,scatter))*viewFade;
         vec3 fizz=mix(vec3(.081,.13,.16),vec3(.62,.81,.78),smoothstep(.18,.92,ambient));
@@ -1361,6 +1374,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             crest=clamp(.46+dot(crossing,vec4(.17,.20,.18,.13))+dot(fine,vec2(.11,.09)),0.,1.);
         }
         float focus=crest*crest;focus*=focus;
+        if(organicOcean)focus=mix(focus,pow(smoothstep(.29,.88,crest),2.4),.76);
         float gain=(1.-smoothstep(0.,8.,depth))*smoothstep(.06,.40,fieldSun.y);
         gain*=max(0.,dot(geometricNormal,fieldSun))*ambient*directLight;
         light+=vec3(.49,.72,.64)*focus*gain*.82;
@@ -3223,6 +3237,7 @@ void Renderer::configureField(unsigned shader){
     const auto ocean=waterframe::capture(view,graphics_.detail);
     glUniform3fv(uni(shader,"waterEyePhase"),1,ocean.low.data());
     glUniform1i(uni(shader,"organicOcean"),ocean.curl[3]>1.f);
+    glUniform1i(uni(shader,"stratifiedWater"),view.submerged&&ocean.mist[3]<-.5f);
     if(ocean.curl[3]>1.f){
         glUniform3fv(uni(shader,"oceanCurlPhase"),1,ocean.curl.data());
         glUniform4fv(uni(shader,"oceanChopPhase"),1,ocean.chop.data());

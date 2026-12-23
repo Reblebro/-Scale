@@ -20,6 +20,11 @@ int main(){
         assert((transmission(optics.extinction,0.)==Vec{1,1,1}));
         assert(near.x<near.y&&near.y<near.z&&far.x<near.x&&far.y<near.y&&far.z<near.z);
     }
+    const auto mixed=averageExtinction(0.,8.);
+    assert(length(averageExtinction(8.,0.)-mixed)<1.e-12);
+    assert(mixed.x>top.extinction.x&&mixed.x<bottom.extinction.x);
+    assert(mixed.y>top.extinction.y&&mixed.y<bottom.extinction.y);
+    assert(length(averageExtinction(2.,2.)-medium(2.,1.).extinction)<1.e-12);
     for(int tier=0;tier<9;++tier){
         const double size=std::ldexp(1.,-2*tier),step=snowSpacing(size);
         const Cell c{-56231,421,13529};

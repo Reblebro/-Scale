@@ -520,8 +520,7 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
     // Camera forward distance matches the original world shader's haze.
     if(submerged){
         float path=length(input.world);
-        color=lerp(skyColor.rgb,color,exp2(-path*fieldExtinction.xyz));
-        color=lerp(color,skyColor.rgb,smoothstep(drawFogTwoSided.x*.8,drawFogTwoSided.x,path));
+        color=dxCapturedWaterColumn(color,path,drawFogTwoSided.x,input.world.y);
     }else{
         float travel=length(input.world);
         float3 ray=dxUnit(input.world,float3(0,1,0));

@@ -26,6 +26,13 @@ inline Vec transmission(Vec extinction,double meters){
     const double path=std::isfinite(meters)?std::max(0.,meters):0.;
     return {std::exp2(-path*extinction.x),std::exp2(-path*extinction.y),std::exp2(-path*extinction.z)};
 }
+// Simpson integration over a straight path through a depth-varying medium.
+// Endpoint depth is bounded by the actual optical sea plane, not fake bathymetry.
+inline Vec averageExtinction(double fromDepth,double toDepth){
+    const double a=std::isfinite(fromDepth)?std::max(0.,fromDepth):0.;
+    const double b=std::isfinite(toDepth)?std::max(0.,toDepth):0.;
+    return (medium(a,1.).extinction+medium((a+b)*.5,1.).extinction*4.+medium(b,1.).extinction)/6.;
+}
 inline double particleBody(double size){
     return std::isfinite(size)?std::clamp(size,1./65536.,1.):1.;
 }

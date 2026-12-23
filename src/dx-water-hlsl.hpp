@@ -25,8 +25,10 @@ float2 dxCapturedOcean(float2 p,float2 dx,float2 dy,out float4 crest,out float2 
     float2 fine=sx*p.x+sz*p.y+replayWaterFineCaustic.xy;
     crest=sin(phase)*retain;
     micro=sin(fine)*fineRetain;
-    float4 coarseSlope=cos(phase)*retain*float4(.046,.054,.050,.032);
-    float2 fineSlope=cos(fine)*fineRetain*float2(.026,.020);
+    float4 harmonicWindow=1.-smoothstep(.43,2.14,2.*max(abs(kx*fx.x+kz*fx.y),abs(kx*fy.x+kz*fy.y)));
+    float4 coarseSlope=cos(phase)*retain*float4(.055,.063,.058,.038)
+        +cos(2.*phase+.37)*harmonicWindow*float4(.012,.009,.014,.007);
+    float2 fineSlope=cos(fine)*fineRetain*float2(.034,.027);
     float2 slope=float2(
         dot(coarseSlope,float4(.94552,-.73428,-.41482,.96473))+dot(fineSlope,float2(-.20765,-.71654)),
         dot(coarseSlope,float4(.32557,.67885,-.90991,-.26323))+dot(fineSlope,float2(.97820,-.69755)));
@@ -40,9 +42,17 @@ float2 dxCapturedCapillary(float2 p,float frequency,float2 phase,float2 dx,float
     float2 slopes=cos(float2(dot(p,k0),dot(p,k1))+phase)*fade;
     return float2(.855004,.518622)*slopes.x*.105+float2(-.476283,.879291)*slopes.y*.075;
 }
-float3 dxCapturedWaterColumn(float3 radiance,float path,float fog) {
-    return lerp(lerp(skyColor.rgb,radiance,exp2(-path*fieldExtinction.xyz)),
-        skyColor.rgb,smoothstep(fog*.80,fog,path));
+float3 dxCapturedWaterColumn(float3 radiance,float path,float fog,float relativeY) {
+    float3 extinction=fieldExtinction.xyz,scattered=skyColor.rgb;
+    if(replayWaterMist.w<-.5){
+        float a=max(0.,replayWaterControl.w),b=max(0.,replayWaterControl.w-relativeY);
+        float depth=(smoothstep(.55,7.5,a)+4.*smoothstep(.55,7.5,.5*(a+b))+smoothstep(.55,7.5,b))/6.;
+        extinction=lerp(float3(.198,.080,.055),float3(.285,.159,.104),depth);
+        float deeper=clamp(depth-smoothstep(.55,7.5,a),-.7,.7);
+        scattered=lerp(skyColor.rgb,max(float3(.004,.010,.023),skyColor.rgb*float3(.35,.27,.70)),max(0.,deeper));
+        scattered+=float3(.011,.044,.041)*max(0.,-deeper)*sunAndAmbient.w;
+    }
+    return lerp(lerp(scattered,radiance,exp2(-path*extinction)),skyColor.rgb,smoothstep(fog*.80,fog,path));
 }
 bool dxOmitInternalWater(float2 uv,float quality,bool underwater){
     return quality==3.&&underwater&&uv.y<=-63.5&&uv.y>=-64.5;
@@ -78,7 +88,7 @@ float3 dxCapturedWater(float3 surface,float3 geometry,float2 uv,float3 surfaceDx
     if(submerged){
         float window=smoothstep(.60,.71,facing);
         float3 water=lerp(float3(.015,.12,.18),float3(.26,.51,.55),window)*(.36+.64*ambient);
-        return dxCapturedWaterColumn(water*(.94+.12*window),travel,fog);
+        return dxCapturedWaterColumn(water*(.94+.12*window),travel,fog,surface.y);
     }
     float grazing=1.-facing,grazing2=grazing*grazing;
     float fresnel=.0204+.9796*grazing2*grazing2*grazing;
@@ -91,7 +101,7 @@ float3 dxCapturedWater(float3 surface,float3 geometry,float2 uv,float3 surfaceDx
     float3 body=lerp(float3(.009,.058,.087),float3(.035,.28,.325),saturate(ambient));
     float3 halfVector=normalize(eye+normalize(sun)+1e-6);
     float lit=smoothstep(.02,.27,sun.y)*smoothstep(.32,.65,ambient);
-    float glint=pow(max(0.,dot(N,halfVector)),56.)*lit;
+    float glint=pow(max(0.,dot(N,halfVector)),organic?86.:56.)*lit;
     if(uv.y<-120.&&geometry.y>.65){
         float bed=saturate((uv.y+128.-.0001)/.9999);
         if(bed>0.)body=lerp(body,float3(.16,.24,.19)*(.18+.82*ambient),bed*.67);
@@ -144,8 +154,8 @@ float3 dxCapturedWater(float3 surface,float3 geometry,float2 uv,float3 surfaceDx
             float bed=clamp((uv.y+128.-.0001)/.9999,0.,1.);
             float feather=smoothstep(.64,.98,bed)*smoothstep(.35,.94,shore);
             float3 sand=lerp(float3(.065,.085,.078),float3(.36,.35,.25),smoothstep(.18,.95,ambient));
-            color=lerp(color,sand,feather*.68*(1.-.55*fresnel));
-            swash*=1.-.51*feather;
+            color=lerp(color,sand,feather*.78*(1.-.60*fresnel));
+            swash*=1.-.64*feather;
         }
         float foam=swash*(.18+.68*smoothstep(.22,.88,scatter))*viewFade;
         float3 fizz=lerp(float3(.081,.13,.16),float3(.62,.81,.78),smoothstep(.18,.92,ambient));
@@ -180,6 +190,7 @@ float3 dxProjectedWater(float3 relativePoint,float3 dx3,float3 dy3,float3 normal
         crest=saturate(.46+dot(crossing,float4(.17,.20,.18,.13))+dot(fine,float2(.11,.09)));
     }
     float focus=crest*crest;focus*=focus;
+    if(replayWaterCurl.w>1.)focus=lerp(focus,pow(smoothstep(.29,.88,crest),2.4),.76);
     float gain=(1.-smoothstep(0.,8.,depth))*smoothstep(.06,.40,sun.y);
     gain*=max(0.,dot(normal,sun))*sunAndAmbient.w*directLight;
     return float3(.49,.72,.64)*focus*gain*.82;

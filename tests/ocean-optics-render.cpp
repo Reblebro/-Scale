@@ -35,8 +35,8 @@ int main(int argc,char** argv){
             v.waterExtinction=medium.extinction;
             return v;
         };
-        const auto draw=[&](const char* name,double depth,double distance){
-            auto v=view(depth);
+        const auto draw=[&](const char* name,double depth,double distance,bool sea=false){
+            auto v=view(depth);v.verifiedSeaColumn=sea;
             r.start(v,w,h);r.faceCulling(false);
             r.draw(plate,v.camera+Vec{0,0,distance},distance*.72,0,nullptr,1.05f);
             r.finishHud();r.settle();r.screenshot(out/name);
@@ -57,6 +57,19 @@ int main(int argc,char** argv){
         check(shallow[1]>deep[1]+20&&deep[2]>deep[1]*2,"shallow teal gives way to deeper blue scatter");
         check(std::abs(int(horizon[i])-int(horizon[0]))<=2&&std::abs(int(horizon[i+2])-int(horizon[2]))<=2,
               "horizon merges into the same clear-color radiance");
+        const auto lowA=draw("stratified-low-off.ppm",2.0,12.);
+        const auto lowB=draw("stratified-low-on.ppm",2.0,12.,true);
+        check(lowA==lowB,"Low retains exact legacy medium");
+        opt.detail=3;
+        const auto flat=draw("stratified-off.ppm",2.0,12.);
+        const auto strata=draw("stratified-on.ppm",2.0,12.,true);
+        unsigned delta=0;
+        for(std::size_t j=0;j<flat.size();j+=3)
+            delta+=std::max({std::abs(int(flat[j])-strata[j]),
+                std::abs(int(flat[j+1])-strata[j+1]),std::abs(int(flat[j+2])-strata[j+2])})>2;
+        check(delta>2000,"true sea column changes native depth gradient");
+        check(strata==draw("stratified-repeat.ppm",2.0,12.,true),"gradient deterministic");
+        std::cout<<"PASS verified sea column gradient: "<<delta<<" changed pixels, Low exact\n";
         std::cout<<"PASS native OpenGL distance attenuation "<<int(shallow[i])<<" -> "<<int(far[i])
                  <<" red; depth-conditioned clear-scatter and seamless horizon\n";
     }

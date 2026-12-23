@@ -37,6 +37,10 @@ int main(){
     const auto submerged=waterframe::capture(v,3);
     assert(waterframe::valid(submerged)&&submerged.weather[0]==0.f&&submerged.weather[1]==-submerged.control[3]&&
         submerged.fineCaustic[2]==float(exact(4.1,2.7,397))&&submerged.fineCaustic[3]==float(exact(-3.6,4.9,-953)));
+    assert(submerged.mist[3]==0.f);
+    v.verifiedSeaColumn=true;
+    const auto verified=waterframe::capture(v,3);
+    assert(waterframe::valid(verified)&&verified.mist[3]==-1.f&&waterframe::capture(v,1).mist[3]==0.f);
     v.submerged=false;v.skyMode=2;v.daylight=.02f;v.sun=unit({.47,-.82,.21});
     const auto moon=waterframe::capture(v,3);
     assert(moon.lunar[1]>0.f&&moon.lunar[3]>.97f);
