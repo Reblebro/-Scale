@@ -238,6 +238,13 @@ jobs:
           test "$(grep -c 'PASS FRACTAL FAUNA' fractal-native.txt)" = 3
           test "$(grep -c 'PASS fractal macro clue' fractal-native.txt)" = 3
           python3 ../tools/verify_fractal_captures.py fractal-proof/frame --nested --vault
+      - name: Retain Linux restored-camp diagnostic even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: restored-camp-linux-diagnostic
+          path: installed/field-journal.ppm.pulse-*.ppm
+          if-no-files-found: warn
       - name: Retain native Linux immersion proof
         uses: actions/upload-artifact@v4
         with:
@@ -635,11 +642,11 @@ jobs:
                   python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_dx_replay_capture.py') $captureArchive $captureProof
                   if ($LASTEXITCODE -ne 0) { throw 'Windows D3D12 WARP captured output is invalid' }
                   if ($argsLine -eq $campDxArgs) {
-                    python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_restored_camp_capture.py') "$journalProof.pulse-streaming.ppm" "$journalProof.pulse-modules.ppm" $campProof
-                    if ($LASTEXITCODE -ne 0) { throw 'Restored-camp ground continuity regression' }
                     Copy-Item -LiteralPath $campProof -Destination (Join-Path (Get-Location).Path 'field-journal.ppm.pulse-modules-WARP.ppm')
                     Copy-Item -LiteralPath "$journalProof.pulse-modules.ppm" -Destination (Join-Path (Get-Location).Path 'field-journal.ppm.pulse-modules.ppm')
                     Copy-Item -LiteralPath "$journalProof.pulse-streaming.ppm" -Destination (Join-Path (Get-Location).Path 'field-journal.ppm.pulse-streaming.ppm')
+                    python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_restored_camp_capture.py') "$journalProof.pulse-streaming.ppm" "$journalProof.pulse-modules.ppm" $campProof
+                    if ($LASTEXITCODE -ne 0) { throw 'Restored-camp ground continuity regression' }
                   }
                 }
                 if ($argsLine -like '*--verify-world-threads*') {
@@ -712,6 +719,13 @@ jobs:
             }
 
           } finally { Pop-Location }
+      - name: Retain Windows restored-camp diagnostic even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: restored-camp-windows-diagnostic
+          path: installed/field-journal.ppm.pulse-*.ppm
+          if-no-files-found: warn
       - name: Retain native Windows immersion proof
         uses: actions/upload-artifact@v4
         with:

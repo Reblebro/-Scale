@@ -4,6 +4,9 @@ namespace dxfractal {
 // Append AFTER WorldMaterialHlsl. Keep weather simulation on the CPU using
 // the actual replay's view state. cloudPhase is GL-style world-anchored
 // xy low bank, zw high cirrus (each cycle normalized to one).
+// Debris retains the same GL sightline/convex face intersections. Bounded
+// loops exclude distant candidates; shade only the winning hit, with no
+// implicit texture gradients inside a variable-trip HLSL loop.
 inline constexpr char SkyFieldHlsl[]=R"HLSL(
 float3 dxSkyHash(float2 p) {
     float3 q=frac(p.xyx*float3(.1031,.1030,.0973));
@@ -116,8 +119,6 @@ float4 dxSplitPlanet(float3 ray,float day,float quality,float overcast) {
                 }
             }
         }
-        // Same sightline intersections and convex face planes as GL.
-        // Keep loops bounded; GL excludes distant candidates before sampling.
         int debris=-1;
         float3 debrisHit=float3(0,0,0),debrisHash=float3(0,0,0),debrisNormal=float3(0,0,1);
         [loop] for(int i=0;i<16;++i){
@@ -155,8 +156,6 @@ float4 dxSplitPlanet(float3 ray,float day,float quality,float overcast) {
                 nearest=z;
             }
         }
-        // Shade the winning convex intersection once. In particular no
-        // implicit texture gradients inside a variable-trip HLSL loop.
         if(debris>=0){
             float lit=max(0.,dot(debrisNormal,key));
             float grit=dxSkyNoise(debrisHit*.35+debrisHash);

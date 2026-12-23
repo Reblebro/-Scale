@@ -8726,6 +8726,12 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         const auto coldPreviews=std::count_if(restored.chunks.begin(),restored.chunks.end(),[](const auto& entry){
             return entry.second.depth<0&&entry.second.streamPreview.vertices>0;
         });
+        require(coldPreviews>0,"cold restored camp must submit admitted real roof previews");
+        for(const auto& [tile,mesh]:restored.chunks)if(mesh.depth<0&&mesh.streamPreview.vertices){
+            require(restored.world.tileReady(tile.x,tile.z) && !restored.world.meshVersion(tile) && !restored.world.exactMeshVersion(tile) &&
+                mesh.streamPreview.terrainSurface && mesh.streamPreview.vertices==32*32*6,
+                "cold roof preview must use bounded admitted natural terrain geometry");
+        }
         restored.world.stream(floorCell(restored.feet),4);
         for(int warm=0;warm<50;++warm){
             restored.draw(320,180);
