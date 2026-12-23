@@ -140,8 +140,18 @@ jobs:
           done
           # Overnight final gate: run lifetime checks where LeakSanitizer can
           # inspect threads (the disposable local cloud sandbox cannot).
+          # Use the same checksum-pinned OpenXR headers as the Windows mock.
+          # The sanitizer does not require a headset or OpenXR loader.
+          mkdir -p xr-sdk/include/openxr
+          for name in openxr.h openxr_platform.h openxr_platform_defines.h; do
+            curl --fail --silent --show-error --location --retry 3 "https://raw.githubusercontent.com/KhronosGroup/OpenXR-SDK/release-1.1.49/include/openxr/$name" -o "xr-sdk/include/openxr/$name"
+          done
+          printf '%s\n' \
+            'c95add5901e57a0ffb38cac8aa8e4dd4b234be43661d819ac55dbc9ca2533170  xr-sdk/include/openxr/openxr.h' \
+            '1fd138d9db2de2bfc32167695e41823680196c6bc774ce196a91eaea8e76aa48  xr-sdk/include/openxr/openxr_platform.h' \
+            '59a5369c34013beeea505aa0465768acad558ac016bab3320780e2a653a07bfb  xr-sdk/include/openxr/openxr_platform_defines.h' | sha256sum -c -
           for check in fractal-dimensions-test fractal-nested-test fractal-fauna-smoke dx-replay-test dx-temporal-motion-test keeper-dispatch-test vr-scale-comfort-test vr-hand-tracking-test leviathan-quest-swim-test leviathan-native-cut-cell-volume-test; do
-            c++ -std=c++20 -O1 -g -Isrc -fno-omit-frame-pointer -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -no-pie "tests/$check.cpp" -o "$check-overnight-sanitized"
+            c++ -std=c++20 -O1 -g -Isrc -Ixr-sdk/include -fno-omit-frame-pointer -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -no-pie "tests/$check.cpp" -o "$check-overnight-sanitized"
             ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "./$check-overnight-sanitized"
             echo "PASS overnight ASan/UBSan/LSan: $check"
           done
