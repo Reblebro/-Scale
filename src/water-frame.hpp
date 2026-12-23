@@ -49,7 +49,7 @@ inline Field capture(const View& v,int detail){
     const double time=std::fmod(v.effectTime,1200.)*(tau/1200.);
     const auto wave=[&](double x,double z,int cycle){return std::remainder(v.camera.x*x+v.camera.z*z-time*cycle,tau);};
     f.low={float(wave(.67,.39,151)),float(wave(-1.37,1.75,397)),float(wave(5.7,2.8,953)),1.f};
-    const bool organic=v.coastalOptics&&detail>=3;
+    const bool organic=v.coastalOptics&&detail>=2;
     f.curl[3]=v.coastalOptics?(organic?2.f:1.f):0.f;
     if(organic){
         const double drift=(v.weather.active?v.weather.shift:0.)*(tau/fieldweather::Period);
@@ -92,7 +92,7 @@ inline Field capture(const View& v,int detail){
     }
     // Existing mist row is inactive below water. -1 distinguishes an actual
     // open sea column without expanding the historical replay ABI.
-    if(v.submerged&&v.coastalOptics&&v.verifiedSeaColumn&&detail>=3)f.mist[3]=-1.f;
+    if(v.submerged&&v.coastalOptics&&v.verifiedSeaColumn&&detail>=2)f.mist[3]=-1.f;
     const Vec sun=(v.dayCycle||v.forestLighting)?v.sun:unit({.42,.86,.27});
     f.sun={float(sun.x),float(sun.y),float(sun.z),v.twilight};
     return f;

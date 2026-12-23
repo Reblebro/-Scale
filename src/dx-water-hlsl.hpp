@@ -28,7 +28,12 @@ float2 dxCapturedOcean(float2 p,float2 dx,float2 dy,out float4 crest,out float2 
     float4 harmonicWindow=1.-smoothstep(.43,2.14,2.*max(abs(kx*fx.x+kz*fx.y),abs(kx*fy.x+kz*fy.y)));
     float4 coarseSlope=cos(phase)*retain*float4(.055,.063,.058,.038)
         +cos(2.*phase+.37)*harmonicWindow*float4(.012,.009,.014,.007);
-    float2 fineSlope=cos(fine)*fineRetain*float2(.034,.027);
+    float2 footprint=max(abs(sx*fx.x+sz*fx.y),abs(sx*fy.x+sz*fy.y));
+    float2 cap2=1.-smoothstep(.42,2.13,2.*footprint);
+    float2 cap3=1.-smoothstep(.42,2.13,3.*footprint);
+    float2 fineSlope=cos(fine)*fineRetain*float2(.044,.037)
+        +cos(2.*fine+float2(.41,-.28))*cap2*float2(.052,.043)
+        +cos(3.*fine+float2(.83,.17))*cap3*float2(.026,.021);
     float2 slope=float2(
         dot(coarseSlope,float4(.94552,-.73428,-.41482,.96473))+dot(fineSlope,float2(-.20765,-.71654)),
         dot(coarseSlope,float4(.32557,.67885,-.90991,-.26323))+dot(fineSlope,float2(.97820,-.69755)));
@@ -56,7 +61,7 @@ float3 dxCapturedWaterColumn(float3 radiance,float path,float fog,float relative
     return lerp(lerp(scattered,radiance,exp2(-path*extinction)),skyColor.rgb,smoothstep(fog*.80,fog,path));
 }
 bool dxOmitInternalWater(float2 uv,float quality,bool underwater){
-    return quality==3.&&underwater&&uv.y<=-63.5&&uv.y>=-64.5;
+    return quality>=2.&&underwater&&uv.y<=-63.5&&uv.y>=-64.5;
 }
 float3 dxCapturedWater(float3 surface,float3 geometry,float2 uv,float3 surfaceDx,float3 surfaceDy,
         float fog,float distanceToEye,bool submerged,float3 farAir,out float3 reflectionNormal){
@@ -114,6 +119,11 @@ float3 dxCapturedWater(float3 surface,float3 geometry,float2 uv,float3 surfaceDx
         }
     }
     float3 color=lerp(body,skyReflection,fresnel)+waterSunTint.rgb*glint*.55;
+    if(organic){
+        float ridge=smoothstep(.26,.89,dot(crest,float4(.34,.27,.24,.15)));
+        float lace=smoothstep(.12,.83,abs(micro.x*micro.y));
+        color+=skyReflection*(.025+.12*ridge)*lace*(.36+.64*fresnel)*lit;
+    }
     if(replayWaterLunar.w>0.&&geometry.y>.65){
         float3 halfMoon=normalize(eye+replayWaterLunar.xyz+1e-6);
         float shine=max(0.,dot(N,halfMoon));

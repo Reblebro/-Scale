@@ -239,6 +239,9 @@ int main(int argc,char** argv){
             const auto expected=photo(3,true,-1,"undersea-bank-reference.ppm");
             const auto raw=photo(3,true,0,"undersea-voxel-curtain.ppm");
             require(actual==expected&&actual!=raw,"internal face must reveal exactly the actual depth-attenuated shore");
+            require(photo(2,true,1,"undersea-standard-tagged.ppm")==photo(2,true,-1,"undersea-standard-reference.ppm")&&
+                    photo(2,true,1,"undersea-standard-repeat.ppm")!=photo(2,true,0,"undersea-standard-curtain.ppm"),
+                    "Standard removes only the verified internal curtain, like Ultra");
             require(photo(1,true,1,"undersea-low-tagged.ppm")==photo(1,true,0,"undersea-low-control.ppm"),
                     "Low keeps the exact original water face path");
             require(photo(3,false,1,"above-sea-tagged.ppm")==photo(3,false,0,"above-sea-control.ppm"),

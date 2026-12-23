@@ -851,6 +851,25 @@ jobs:
               python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_dx_replay_capture.py') $archive $capture
               if ($LASTEXITCODE -ne 0) { throw "$scene native readback rejected" }
             }
+            # Same generated coastal and submerged garden cameras in native GL
+            # and WARP, with an exact retained replay for each. Not hardware FPS.
+            $env:SCALE_WEATHER_CAPTURE_ONLY='1'
+            $env:SCALE_DX_REFLECTION_PROOF='1'
+            $env:SCALE_DX_CAPTURE_STAGE='reflect-west,reflect-east,garden-bounce'
+            $oceanLog=Run-Exact ('--renderer opengl --no-save --preview-graphics "'+$prefix+'" --render-packet-proof') 'ocean-gl'
+            if ($oceanLog -notlike '*PASS actual shoreline reflection witnesses and underwater luminous garden*') { throw 'Missing real ocean camera proof' }
+            Remove-Item Env:SCALE_WEATHER_CAPTURE_ONLY,Env:SCALE_DX_REFLECTION_PROOF,Env:SCALE_DX_CAPTURE_STAGE
+            foreach ($scene in @('reflect-west','reflect-east','garden-bounce')) {
+              $archive="$prefix-$scene.ppm.dxreplay"
+              $capture="$prefix-$scene-WARP.ppm"
+              if (!(Test-Path -LiteralPath $archive)) { throw "Missing exact ocean replay $scene" }
+              $out=Run-Exact ('--dx-preview d3d12 --dx-hidden --dx-warp --dx-frames 1 --dx-replay "'+$archive+'" --dx-capture "'+$capture+'"') $scene
+              if ($out -notlike '*Present S_OK 1*' -or $out -notlike '*DX12 readback:*') { throw "$scene ocean pair did not present/read back" }
+              python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_dx_replay_capture.py') $archive $capture
+              if ($LASTEXITCODE -ne 0) { throw "$scene ocean replay rejected" }
+            }
+            python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_ocean_parity.py') --prefix $prefix --output (Join-Path $evidence.FullName 'ocean-metrics.json')
+            if ($LASTEXITCODE -ne 0) { throw 'Exact three-scene ocean pair measurements failed' }
           } finally { Pop-Location }
           $fractal=Get-ChildItem parity/fractal -Recurse -Filter frame-waystone-nested-inside.ppm | Select-Object -First 1
           if (!$fractal) { throw 'Exact matched fractal pairs missing' }
@@ -872,6 +891,7 @@ jobs:
             parity/metrics.json
             parity/weather/*.ppm
             parity/weather/*.txt
+            parity/weather/ocean-metrics.json
             parity/fractal/*.ppm
           if-no-files-found: warn
   release-candidate:

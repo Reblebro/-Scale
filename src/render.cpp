@@ -640,7 +640,15 @@ vec2 oceanChop(vec2 p,vec2 dx,vec2 dy,out vec4 crest,out vec2 micro){
     vec4 harmonicWindow=1.-smoothstep(vec4(.43),vec4(2.14),2.*max(abs(kx*fx.x+kz*fx.y),abs(kx*fy.x+kz*fy.y)));
     vec4 coarseSlope=cos(phase)*window*vec4(.055,.063,.058,.038)
         +cos(2.*phase+.37)*harmonicWindow*vec4(.012,.009,.014,.007);
-    vec2 fineSlope=cos(fine)*fineWindow*vec2(.034,.027);
+    // Physically motivated shorter capillary bands, attached to the same
+    // continuously wrapped world phases. Filter each harmonic independently
+    // before adding slope: no camera-relative shimmer or distant grain.
+    vec2 footprint=max(abs(sx*fx.x+sz*fx.y),abs(sx*fy.x+sz*fy.y));
+    vec2 cap2=1.-smoothstep(vec2(.42),vec2(2.13),2.*footprint);
+    vec2 cap3=1.-smoothstep(vec2(.42),vec2(2.13),3.*footprint);
+    vec2 fineSlope=cos(fine)*fineWindow*vec2(.044,.037)
+        +cos(2.*fine+vec2(.41,-.28))*cap2*vec2(.052,.043)
+        +cos(3.*fine+vec2(.83,.17))*cap3*vec2(.026,.021);
     vec2 slope=transpose(J)*vec2(
         dot(coarseSlope,vec4(.94552,-.73428,-.41482,.96473))+dot(fineSlope,vec2(-.20765,-.71654)),
         dot(coarseSlope,vec4(.32557,.67885,-.90991,-.26323))+dot(fineSlope,vec2(.97820,-.69755)));
@@ -724,6 +732,14 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         }
     }
     vec3 color=mix(body,skyReflection,fresnel)+sunTint*glint*.55;
+    if(organic){
+        // Broken crested microfacets produce restrained silver lines instead
+        // of broad airbrushed bands. The existing Fresnel/solar response
+        // supplies the energy; no invented landscape reflection.
+        float ridge=smoothstep(.26,.89,crest.x*.34+crest.y*.27+crest.z*.24+crest.w*.15);
+        float lace=smoothstep(.12,.83,abs(micro.x*micro.y));
+        color+=skyReflection*(.025+.12*ridge)*lace*(.36+.64*fresnel)*lit;
+    }
     if(fieldLunar.w>0. && geometry.y>.65){
         // A subdued blue specular path, aligned with the sky moon rather
         // than the hidden sun, follows the same anti-aliased wave normal.
@@ -845,7 +861,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         // not real curtains. Reveal the continuous terrain roof through
         // the original depth-attenuated water column; leave dry-side
         // shoreline and all real/edited boundaries alone.
-        if(surfaceQuality==3 && submerged && tex.y<=-63.5 && tex.y>=-64.5)discard;
+        if(surfaceQuality>=2 && submerged && tex.y<=-63.5 && tex.y>=-64.5)discard;
         float travel=length(surface);
         vec3 color=waterColor(geometricNormal,-surface/max(travel,.0001),surfaceDx.xz,surfaceDy.xz);
         float fogAmount=smoothstep(fog*.44,fog,distanceToEye);

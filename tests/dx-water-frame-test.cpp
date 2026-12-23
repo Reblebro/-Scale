@@ -40,6 +40,7 @@ int main(){
     assert(submerged.mist[3]==0.f);
     v.verifiedSeaColumn=true;
     const auto verified=waterframe::capture(v,3);
+    assert(waterframe::capture(v,2).mist[3]==-1.f&&waterframe::capture(v,2).curl[3]==2.f);
     assert(waterframe::valid(verified)&&verified.mist[3]==-1.f&&waterframe::capture(v,1).mist[3]==0.f);
     v.submerged=false;v.skyMode=2;v.daylight=.02f;v.sun=unit({.47,-.82,.21});
     const auto moon=waterframe::capture(v,3);
