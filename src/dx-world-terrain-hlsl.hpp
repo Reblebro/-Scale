@@ -67,11 +67,12 @@ float3 dxTerrainPigment(DxTerrainContext ctx,float3 normal,int layer,float2 uv,f
         float edge=smoothstep(.38,.48,split)*(1.-smoothstep(.48,.62,split));
         float resolved=1.-smoothstep(.065,.24,fwidth(split));
         float3 bark=lerp(float3(.235,.154,.109),float3(.434,.310,.220),plate);
-        float fiberContrast=(fine-.5)*(1.-smoothstep(.08,.29,fwidth(fine)));
+        float fiberContrast=(fine-.5)*(1.-smoothstep(.08,.29,fwidth(fine)))*(surfaceQuality>=2?1.35:1.);
         bark+=fiberContrast*float3(.142,.104,.073);
-        bark*=1.-crease*resolved*(surfaceQuality>=2?.27:.18);
+        bark*=1.-crease*resolved*(surfaceQuality>=2?.42:.18);
         bark+=edge*resolved*float3(.029,.019,.013);
         relief=.64*plate+.23*fiberContrast+.13*edge*resolved;
+        if(surfaceQuality>=2)relief+=resolved*(.17*edge-.26*crease);
         // No low-frequency green paste on the root flare. Moss, where wanted,
         // belongs to discrete growth/ground-cover art, not a slope color mask.
         output=bark*(1.+bend*.07);
@@ -184,11 +185,11 @@ void dxTerrainGeology(float3 relative,float3 whole,float3 fine,float3 dx,float3 
         height=lerp(height,grit,.22*fade);
     }
 
-    if(surfaceQuality>=3.0 && (layer==1 || layer==2 || layer==42 ||
+    if(surfaceQuality>=2.0 && (layer==1 || layer==2 || layer==42 ||
        layer==3 || layer==4 || layer==5 || layer==6 || layer==7 || layer==13 || layer==15)){
-        float distanceFade=1.-smoothstep(7.,22.,length(relative));
+        float distanceFade=1.-smoothstep(surfaceQuality==2.?3.5:7.,surfaceQuality==2.?10.:22.,length(relative));
         float scaleFade=1.-smoothstep(4.,16.,invBody);
-        float mask=distanceFade*scaleFade;
+        float mask=distanceFade*scaleFade*(surfaceQuality==2.?.58:1.);
         if(mask>0.){
             bool mineral=layer==3||layer==4||layer==5||layer==6||layer==7||layer==13||layer==15;
             float wear=layer==42?smoothstep(-.43,.35,uv.x):0.;

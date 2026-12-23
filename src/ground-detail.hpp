@@ -411,7 +411,7 @@ inline int emitFloor(Geometry& mesh,const World& world,int tx,int tz,std::uint64
         const double dry=std::clamp(random(patch,2)*1.09+.10*double(stone)-.20*double(roots),0.,1.);
         const double kind=random(key,4);
         const auto first=mesh.points.size();
-        if(kind<(verge?.83:roots?.83:stone?.75:.69)){
+        if(kind<(verge?.83:roots?.78:stone?.75:.69)){
             const auto anchor=[&](Vec foot)->BladeSupport{
                 const double fx=tx*32.+foot.x,fz=tz*32.+foot.z;
                 const int ix=int(std::floor(fx)),iz=int(std::floor(fz));
@@ -447,7 +447,7 @@ inline int emitFloor(Geometry& mesh,const World& world,int tx,int tz,std::uint64
                 return y;
             };
             const double pick=random(key,304);
-            const Litter type=roots?(pick<.33?Litter::Twigs:pick<.63?Litter::Pinecone:Litter::Moss):
+            const Litter type=roots?(pick<.24?Litter::Twigs:pick<.42?Litter::Pinecone:Litter::Moss):
                 pick<.15?Litter::Twigs:pick<.27?Litter::Pinecone:pick<.52?Litter::Moss:Litter::Gravel;
             if(!litterProp(mesh,at,key,type,footprint))continue;
         }else pebble(mesh,at,key,roots);

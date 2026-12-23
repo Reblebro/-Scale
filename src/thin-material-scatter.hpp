@@ -13,13 +13,13 @@ float thinMaterialScatter(float nl,float nv,float vl,float thickness){
     float forward=max(0.,-vl);
     float path=thickness/(.36+.64*abs(nv));
     float transmitted=exp(-path)*back*(.24+.76*forward*forward);
-    return clamp(.36*wrap+.80*transmitted,0.,.75);
+    return .75*(1.-exp(-2.4*(.50*wrap+1.32*transmitted)));
 }
 )SCATTER";
 inline float response(float nl,float nv,float vl,float thickness){
     const float wrap=std::max(0.f,(nl+.42f)/1.42f)-std::max(0.f,nl);
     const float back=std::max(0.f,-nl),forward=std::max(0.f,-vl);
     const float path=thickness/(.36f+.64f*std::abs(nv));
-    return std::clamp(.36f*wrap+.80f*std::exp(-path)*back*(.24f+.76f*forward*forward),0.f,.75f);
+    return .75f*(1.f-std::exp(-2.4f*(.50f*wrap+1.32f*std::exp(-path)*back*(.24f+.76f*forward*forward))));
 }
 }

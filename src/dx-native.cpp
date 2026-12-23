@@ -397,13 +397,13 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
         float3 scatterView=-input.world/max(length(input.world),1.e-8);
         float3 scatterNormal=receiver;
 )HLSL"
-    R"HLSL(        float opticalDepth=lerp(amberScatter?1.25:.83,amberScatter?.38:.19,saturate(dot(albedo,float3(.30,.59,.11))));
-        if(leafScatter&&tag>.25)opticalDepth*=.30;
+    R"HLSL(        float opticalDepth=lerp(amberScatter?.88:.59,amberScatter?.26:.13,saturate(dot(albedo,float3(.30,.59,.11))));
+        if(leafScatter&&tag>.25)opticalDepth*=.28;
         float3 scatterTint=amberScatter?float3(1.35,.58,.12):layer==12?float3(.85,.55,.20):float3(1.08,1.18,.34);
         float scatterNV=dot(scatterNormal,scatterView);
         if(leafScatter&&!submerged){
             float response=thinMaterialScatter(dot(scatterNormal,sun),scatterNV,dot(scatterView,sun),opticalDepth);
-            light+=scatterTint*waterSunTint.rgb*response*1.45*ambient*lerp(.22,1.,directLight)*smoothstep(.015,.22,sun.y);
+            light+=scatterTint*waterSunTint.rgb*response*2.25*ambient*lerp(.22,1.,directLight)*smoothstep(.015,.22,sun.y);
         }
         if(!leafScatter&&layer==9&&drawFogTwoSided.y>.5&&tag>.25&&sun.y>.03&&!submerged){
             float back=max(0.,dot(-receiver,sun));
@@ -434,7 +434,7 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
                 float d2=dot(d,d),r2=sapRelic[localIndex].w;
                 if(d2>1.e-16&&r2>0.&&d2<r2){
                     float3 L=d*rsqrt(d2);float fall=1.-d2/r2;
-                    light+=scatterTint*float3(1.03,.49,.13)*1.6*fall*fall*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
+                    light+=scatterTint*float3(1.03,.49,.13)*2.15*fall*fall*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
                 }
                 d=roofCracks[localIndex].xyz-input.world;float radius=roofCracks[localIndex].w;
                 if(vault&&radius>0.&&d.y>0.){
@@ -442,7 +442,7 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
                     float lateral=length(d.xz-float2(.27,-.18)*d.y)/radius;
                     float reach=1.-smoothstep(radius*.85,radius*2.5,d.y);
                     float dapple=1.-smoothstep(.14,.85,lateral);
-                    light+=scatterTint*float3(1.,.84,.57)*replaySettings.x*dapple*dapple*reach*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
+                    light+=scatterTint*float3(1.,.84,.57)*replaySettings.x*1.6*dapple*dapple*reach*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
                 }
             }
         }

@@ -169,7 +169,9 @@ float4 dxSplitPlanet(float3 ray,float day,float quality,float overcast) {
             float reflected=dot(rock,float3(.2126,.7152,.0722));
             float heat=clamp(rock.r-rock.g*1.45,0.,.8);
             float3 dim=float3(.022,.032,.053)+reflected*float3(.17,.225,.31)+heat*float3(.16,.033,.005);
-            result=float4(lerp(rock,dim,night),lerp(.99,quality==0.0?.76:lerp(.91,.30,overcast),day)*smoothstep(0.,.075,ray.y));
+            float opacity=lerp(.99,quality==0.0?.76:lerp(.91,.30,overcast),day)*smoothstep(0.,.075,ray.y);
+            if(quality>=2.0)opacity*=exp(-3.9*smoothstep(.45,.88,day)*(1.-smoothstep(.12,.37,ray.y)));
+            result=float4(lerp(rock,dim,night),opacity);
         }
     }
     return result;

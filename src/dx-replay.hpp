@@ -255,7 +255,7 @@ inline void validatePost(const renderpacket::PostPass& p,unsigned w,unsigned h){
 inline void validateWater(const Archive& a){
     if(!a.water)return;
     require(waterframe::valid(*a.water)&&
-        (a.water->curl[3]!=2.f||a.detail==3u)&&
+        (a.water->curl[3]!=2.f||a.detail>=2u)&&
         a.water->weather[1]==-a.water->control[3]&&
         a.water->weather[2]==float(a.view.fog),"invalid replay water metadata");
     if(a.field&&a.field->medium[3]>.5f)

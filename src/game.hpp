@@ -65,7 +65,8 @@ struct GeneratorState {
     void advance(double dt,double load);
 };
 struct Chunks {
-    bool proxyOnly=false;
+    bool proxyOnly=false,streamPreviewRejected=false;
+    Mesh streamPreview; // exact dry natural roof while the full art mesh is pending
     Mesh terrain,proxy,exact,contours,shoreTaper,trees,leafSprigs,openCrown,openSprigs,crownFlourishes,groundCover,shoreStories,trailPosts,trailSuspended,trailFlames,trailGlass;
     std::vector<Vec> lanternPivots;
     std::uint64_t version=0,treeVersion=0,exactVersion=0;
@@ -655,6 +656,7 @@ class Game {
     void surveyClick(float x,float y,int width,int height);
 
     void updateLesson();
+    bool streamPreviewMesh(Chunks& mesh,Cell chunk);
     void terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly);
     void groundCoverMesh(Chunks& mesh,Cell chunk,bool proxyOnly);
     void finerMesh(const World& matter,DetailMesh& mesh,Bounds area,int level,std::uint64_t revision);

@@ -52,14 +52,14 @@ inline void crownAccent(Geometry& target,Vec center,Vec n,Vec tangent,Vec bitang
 }
 // Sight-line-safe render geometry: only original timber owners with
 // foliage ahead grow secondary and tertiary wood. Collision remains voxel
-// authored. A small tapered pentagon gives each branch actual depth.
+// authored. A small tapered ring gives each branch actual depth.
 inline Vec crownSnap(Vec p){return Vec{std::floor(p.x*16384.+.5)/16384.,
     std::floor(p.y*16384.+.5)/16384.,std::floor(p.z*16384.+.5)/16384.};}
 inline void crownBranchSegment(Geometry& wood,Vec a,Vec b,double ra,double rb){
     const Vec axis=unit(b-a),u=unit(cross(axis,std::abs(axis.y)>.8?Vec{1,0,0}:Vec{0,1,0}));
     const Vec v=cross(axis,u);
-    for(int i=0;i<5;i++){
-        const auto ring=[&](int n){const double t=n*2.*Pi/5.;return u*std::cos(t)+v*std::sin(t);};
+    for(int i=0;i<7;i++){
+        const auto ring=[&](int n){const double t=n*2.*Pi/7.;return u*std::cos(t)+v*std::sin(t);};
         const Vec p=ring(i),q=ring(i+1);
         const Vec c=crownSnap(a+p*ra),d=crownSnap(a+q*ra),e=crownSnap(b+q*rb),f=crownSnap(b+p*rb);
         const auto first=wood.points.size();
@@ -123,12 +123,12 @@ inline void crownCluster(Geometry& cards,Geometry& tips,Vec center,Vec n,Vec tan
         const auto k=mix(seed+std::uint32_t(i)*0x9e3779b9u);
         const double turn=(i*.37+random(k,0)*.17)*2.*Pi;
         const double roll=(random(k,8)-.5)*2.18;
-        const double reach=(large?.63:.42)+.36*random(k,16);
+        const double reach=(large?.53:.34)+.44*random(k,16);
         const Vec along=unit(axis*std::cos(turn)+across*std::sin(turn)+n*(.24+.56*random(k,24)));
         const auto stage=float(random(k,16));
         const Color ink{.72f+.30f*stage,.78f+.27f*stage,.64f+.35f*stage};
         const Vec stem=foot+axis*((i%3-1)*.18)+n*((i/3)*.24-.14+.12*random(k,8));
-        leaf(cards,stem,along,roll,reach,reach*(.17+.12*random(k,0)),ink,i>=3);
+        leaf(cards,stem,along,roll,reach,reach*(.12+.13*random(k,0)),ink,i>=3);
     }
     // Outer spritz is a separate, distance-bounded detail stream. Smaller
     // tips point across the bigger blades rather than making one planar fan.
@@ -330,6 +330,7 @@ void mesh(Geometry& shell,Geometry& sprigs,Bounds bounds,SampleTree sample,bool 
                                  std::uint32_t(CellHash{}(p+Sides[side]*97)));
                 }
             }
+            // Secondary wood requires the immutable wide Ultra stencil.
             if(dense&&detail&&rawId(p)==Timber)crownBranch(shell,p,bounds.lo,rawId);
             const int material=id(p);if(!material)continue;
             for(int side=0;side<6;++side){

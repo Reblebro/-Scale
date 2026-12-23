@@ -1936,6 +1936,30 @@ const std::vector<Vec>& Game::cachedTrail(Cell tile){
     return cached.posts;
 }
 
+bool Game::streamPreviewMesh(Chunks& mesh,Cell chunk){
+    // Render-only bridge: exact admitted dry, unedited natural roof shapes.
+    // Never infer water, plant silhouettes, authored blocks or unknown cells.
+    if(mesh.depth>=0||mesh.streamPreviewRejected||!world.tileReady(chunk.x,chunk.z)||
+       world.meshVersion(chunk)!=0||world.exactMeshVersion(chunk)!=0)return false;
+    if(mesh.streamPreview.vertices)return true;
+    const Cell origin{chunk.x*32,0,chunk.z*32};
+    for(int z=0;z<32;++z)for(int x=0;x<32;++x){
+        const auto* roof=world.roof(origin+Cell{x,0,z});
+        if(!roof||roof->low()<=shore_waterline::SeaY+.25){mesh.streamPreviewRejected=true;return false;}
+    }
+    Geometry preview;preview.points.reserve(32*32*6);
+    for(int z=0;z<32;++z)for(int x=0;x<32;++x){
+        const Cell column=origin+Cell{x,0,z};
+        const auto& roof=*world.roof(column);
+        int id=world.sample(0,column+Cell{0,int(std::ceil(roof.height(.5,.5)))-1,0}).id;
+        if(!id||arbor::treeMaterial(id))id=Grass;
+        if(id==Water){mesh.streamPreviewRejected=true;return false;}
+        terrain::roofTop(preview,roof,{double(x),0,double(z)},id,{.93f,.96f,.95f});
+    }
+    mesh.streamPreview.uploadTerrain(preview);
+    return mesh.streamPreview.vertices!=0;
+}
+
 void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     horizon::Scope timing(horizon::TerrainMesh);
     Geometry near,far,exact,contours,shoreTaper,trees,leafSprigs,openCrown,openSprigs,crownFlourishes,trailPosts,trailSuspended,trailFlames,trailGlass;
@@ -2409,6 +2433,7 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
     mesh.trailPosts.upload(trailPosts);mesh.trailSuspended.upload(trailSuspended);mesh.trailFlames.upload(trailFlames);mesh.trailGlass.upload(trailGlass);
     mesh.version=world.meshVersion(chunk);mesh.exactVersion=world.exactMeshVersion(chunk);
     mesh.lastTerrainUpload=std::chrono::steady_clock::now();mesh.depth=depth;mesh.proxyOnly=proxyOnly;
+    if(mesh.streamPreview.vertices)mesh.streamPreview=Mesh{};
 }
 
 void Game::groundCoverMesh(Chunks& mesh,Cell chunk,bool proxyOnly){
@@ -3165,6 +3190,43 @@ void Game::drawField(){
         view.fractalHostFade=float(fractalHostFade.coverage());
         view.fractalHostMode=precision>2?2:1;
     }
+    const double requestedFog=view.fog;
+    if(modernWorld&&world.seed&&world.sculptedTerrain&&precision==0&&!underground&&!view.submerged){
+        // Never expose the unfinished tile edge as a floating shelf. Query
+        // only already-uploaded visual meshes, not physical terrain storage.
+        // Preserve the full target view distance for background streaming.
+        const auto tile=parent(floorCell(feet),32);
+        int previews=0;
+        // Up to three inexpensive already-admitted roof uploads. They fill
+        // near dry holes immediately; the heavy art upload remains one/frame.
+        for(int radius=0;radius<=2&&previews<3;++radius)for(int dz=-radius;dz<=radius&&previews<3;++dz)
+            for(int dx=-radius;dx<=radius&&previews<3;++dx){
+                if(std::max(std::abs(dx),std::abs(dz))!=radius)continue;
+                const Cell at{tile.x+dx,0,tile.z+dz};
+                if(at.x<-64||at.x>=64||at.z<-64||at.z>=64)continue;
+                const Vec corner{at.x*32.,0.,at.z*32.};
+                if(radius&&!view.sees({corner,corner+Vec{32.,double(world.heightLimit()),32.}},
+                    double(fieldWidth)/fieldHeight,requestedFog))continue;
+                auto& candidate=chunks[at];
+                if(candidate.streamPreview.vertices&&(world.meshVersion(at)||world.exactMeshVersion(at)))
+                    candidate.streamPreview=Mesh{};
+                if(!candidate.streamPreview.vertices&&streamPreviewMesh(candidate,at))++previews;
+            }
+        const auto haveMesh=[&](int x,int z){
+            if(x<-64||x>=64||z<-64||z>=64)return true;
+            const Cell at{x,0,z};
+            const auto it=chunks.find(at);
+            return it!=chunks.end()&&(it->second.depth>=0||
+                (it->second.streamPreview.vertices&&!world.meshVersion(at)&&!world.exactMeshVersion(at)));
+        };
+        double frontier=requestedFog;
+        const double spread=double(fieldWidth)/std::max(1,fieldHeight)/view.fov;
+        for(double across:{-.94,-.47,0.,.47,.94}){
+            const Vec ray=view.forward+view.right*(across*spread);
+            frontier=std::min(frontier,terrain_view_budget::frontierDistance(eye.x,eye.z,ray.x,ray.z,requestedFog,haveMesh));
+        }
+        view.fog=terrain_view_budget::frontierFog(requestedFog,view.near,frontier);
+    }
     renderer.start(view,fieldWidth,fieldHeight,lamps);
     endPhase(FramePhase::Setup);
     std::array<Cut,FineDepth> cuts{};
@@ -3182,14 +3244,14 @@ void Game::drawField(){
         return std::abs(pair.first.x-current.x)>residentRadius ||
                std::abs(pair.first.z-current.z)>residentRadius;
     });
-    const int drawRadius=precision>=6?1:view.fog>64?3:2;
+    const int drawRadius=precision>=6?1:requestedFog>64?3:2;
     if(drawRadius==3)world.streamInteractive(floorCell(feet),drawRadius,
         length(smoothInput)>.2?unit(smoothInput):Vec{std::sin(yaw),0,-std::cos(yaw)});
     const double aspect=double(fieldWidth)/fieldHeight;
     const auto inView=[&](Cell tile){
         const Vec corner{tile.x*32.0,0,tile.z*32.0};
         const double padding=modernWorld && precision>=4?8.0:24.0;
-        return view.sees({corner,corner+Vec{32,double(world.heightLimit()),32}},aspect,view.fog+padding);
+        return view.sees({corner,corner+Vec{32,double(world.heightLimit()),32}},aspect,requestedFog+padding);
     };
     int rebuilds=0;
     const int rebuildBudget=modernWorld?1:std::abs(goalZoom-zoom)>0.1?1:2;
@@ -3392,6 +3454,13 @@ void Game::drawField(){
             renderer.draw(mesh.trailSuspended,location);
             renderer.draw(mesh.trailFlames,location,1,0,nullptr,glow);
         }
+    }
+    // Preview surfaces are submitted only while the complete owning tile is
+    // absent, so there is no overlapping terrain or altered collision.
+    if(modernWorld&&world.seed&&world.sculptedTerrain&&precision==0&&!underground&&!view.submerged){
+        for(const auto& [tile,mesh]:chunks)if(mesh.depth<0&&mesh.streamPreview.vertices&&
+            !world.meshVersion(tile)&&!world.exactMeshVersion(tile)&&inView(tile))
+            renderer.draw(mesh.streamPreview,{double(tile.x*32),0.,double(tile.z*32)});
     }
     drawMatterDetails(detail,visibleDepth,cuts);
     renderer.faceCulling(false);
@@ -8644,8 +8713,33 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         restored.draw(1280,720);
         auto workshop=output;workshop+=".pulse-workshop.ppm";restored.capture(workshop);
         restored.map=false;restored.armed=true;restored.aiming=true;restored.sightBlend=1.;
+        // Same restored camp, same heading/position. The first-frame photo
+        // previously caught a missing stream tile, not a physical shoreline.
+        // The diagnostic waits for the real native mesh budget, no teleport
+        // or fabricated geometry, and leaves gameplay/saves unchanged.
+        const auto renderOnlyRevision=restored.world.revision();
+        const auto renderOnlyFeet=restored.feet;
+        const auto renderOnlyStock=restored.bag;
+        const auto renderOnlyBalance=restored.progression.balance();
+        restored.draw(1280,720);
+        auto streaming=output;streaming+=".pulse-streaming.ppm";restored.capture(streaming);
+        const auto coldPreviews=std::count_if(restored.chunks.begin(),restored.chunks.end(),[](const auto& entry){
+            return entry.second.depth<0&&entry.second.streamPreview.vertices>0;
+        });
+        restored.world.stream(floorCell(restored.feet),4);
+        for(int warm=0;warm<50;++warm){
+            restored.draw(320,180);
+            if(warm>=15&&std::all_of(restored.chunks.begin(),restored.chunks.end(),
+                [](const auto& entry){return entry.second.depth>=0;}))break;
+        }
         restored.draw(1280,720);
         auto rifle=output;rifle+=".pulse-modules.ppm";restored.capture(rifle);
+        require(restored.world.revision()==renderOnlyRevision&&restored.feet==renderOnlyFeet&&
+            restored.bag==renderOnlyStock&&restored.progression.balance()==renderOnlyBalance,
+            "restored-camp presentation never edits terrain, pose, stock or receipts");
+        for(const auto& [_,mesh]:restored.chunks)
+            require(mesh.depth<0||!mesh.streamPreview.vertices,"full art mesh must replace the temporary roof");
+        std::cout<<"PASS restored-camp module witness: same camera with actual native stream warm-up; cold roof previews "<<coldPreviews<<"\n";
         restored.armed=restored.aiming=false;restored.sightBlend=0.;
         const auto expandedSave=temp/"dispatch-expanded.save";
         restored.saveFile=expandedSave;require(restored.save(),"save new receipt schema");restored.readOnly();

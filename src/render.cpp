@@ -441,11 +441,12 @@ vec3 groundColor(vec3 p,vec3 normal,out float relief){
         float edge=smoothstep(.38,.48,split)*(1.-smoothstep(.48,.62,split));
         float resolved=1.-smoothstep(.065,.24,fwidth(split));
         vec3 bark=mix(vec3(.235,.154,.109),vec3(.434,.310,.220),plate);
-        float fiberContrast=(fine-.5)*(1.-smoothstep(.08,.29,fwidth(fine)));
+        float fiberContrast=(fine-.5)*(1.-smoothstep(.08,.29,fwidth(fine)))*(surfaceQuality>=2?1.35:1.);
         bark+=fiberContrast*vec3(.142,.104,.073);
-        bark*=1.-crease*resolved*(surfaceQuality>=2?.27:.18);
+        bark*=1.-crease*resolved*(surfaceQuality>=2?.42:.18);
         bark+=edge*resolved*vec3(.029,.019,.013);
         relief=.64*plate+.23*fiberContrast+.13*edge*resolved;
+        if(surfaceQuality>=2)relief+=resolved*(.17*edge-.26*crease);
         // No low-frequency green paste on the root flare. Moss, where wanted,
         // belongs to discrete growth/ground-cover art, not a slope color mask.
         return bark*(1.+bend*.07);
@@ -1109,11 +1110,11 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         }
 )GLSL") +
     std::string(R"GLSL(
-        if(surfaceQuality==3 && (layer==1 || layer==2 || layer==42 ||
+        if(surfaceQuality>=2 && (layer==1 || layer==2 || layer==42 ||
            layer==3 || layer==4 || layer==5 || layer==6 || layer==7 || layer==13 || layer==15)){
-            float distanceFade=1.-smoothstep(7.,22.,distanceToEye);
+            float distanceFade=1.-smoothstep(surfaceQuality==2?3.5:7.,surfaceQuality==2?10.:22.,distanceToEye);
             float scaleFade=1.-smoothstep(4.,16.,detailInvBody);
-            float mask=distanceFade*scaleFade;
+            float mask=distanceFade*scaleFade*(surfaceQuality==2?.58:1.);
             if(mask>0.){
                 vec3 p=terrainPosition;
                 bool mineral=layer==3||layer==4||layer==5||layer==6||layer==7||layer==13||layer==15;
@@ -1350,13 +1351,13 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     bool thinScatter=leafScatter||amberScatter;
     vec3 scatterView=-surface/max(length(surface),1.e-8);
     vec3 scatterNormal=geometricNormal;
-    float opticalDepth=mix(amberScatter?1.25:.83,amberScatter?.38:.19,clamp(dot(albedo,vec3(.30,.59,.11)),0.,1.));
-    if(leafScatter&&coastalReceiver>.25)opticalDepth*=.30;
+    float opticalDepth=mix(amberScatter?.88:.59,amberScatter?.26:.13,clamp(dot(albedo,vec3(.30,.59,.11)),0.,1.));
+    if(leafScatter&&coastalReceiver>.25)opticalDepth*=.28;
     vec3 scatterTint=amberScatter?vec3(1.35,.58,.12):layer==12?vec3(.85,.55,.20):vec3(1.08,1.18,.34);
     float scatterNV=dot(scatterNormal,scatterView);
     if(leafScatter && !submerged){
         float response=thinMaterialScatter(dot(scatterNormal,fieldSun),scatterNV,dot(scatterView,fieldSun),opticalDepth);
-        light+=scatterTint*sunTint*response*1.45*ambient*mix(.22,1.,directLight)*smoothstep(.015,.22,fieldSun.y);
+        light+=scatterTint*sunTint*response*2.25*ambient*mix(.22,1.,directLight)*smoothstep(.015,.22,fieldSun.y);
     }
     // Preserve the inexpensive earlier leaf path for the low quality tier.
     // Ultra's marked thin leaf cards transmit a little warm green light
@@ -1451,7 +1452,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             light+=vec3(1.03,.49,.13)*(.78*fall*fall*facing);
             if(amberScatter&&dot(d,d)>1.e-16){
                 vec3 L=d/length(d);
-                light+=scatterTint*vec3(1.03,.49,.13)*1.6*fall*fall*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
+                light+=scatterTint*vec3(1.03,.49,.13)*2.15*fall*fall*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
             }
         }
     }
@@ -1480,7 +1481,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             light+=vec3(1.,.84,.57)*fractalCrackStrength*dapple*dapple*reach*facing;
             if(amberScatter){
                 vec3 L=normalize(delta);
-                light+=scatterTint*vec3(1.,.84,.57)*fractalCrackStrength*dapple*dapple*reach*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
+                light+=scatterTint*vec3(1.,.84,.57)*fractalCrackStrength*1.6*dapple*dapple*reach*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
             }
         }
     }
@@ -2091,7 +2092,13 @@ void main(){
             float heat=clamp(rockColor.r-rockColor.g*1.45,0.,.8);
             vec3 nightRock=vec3(.022,.032,.053)+reflected*vec3(.17,.225,.31)+heat*vec3(.16,.033,.005);
             vec3 backdrop=outputColor;
-            outputColor=mix(outputColor,mix(rockColor,nightRock,nightSurface),mix(.99,skyWeatherDetail==0?.76:mix(.91,.30,fieldWeather.w),day)*smoothstep(0.,.075,ray.y));
+            float opacity=mix(.99,skyWeatherDetail==0?.76:mix(.91,.30,fieldWeather.w),day)*smoothstep(0.,.075,ray.y);
+            // The split world is distant celestial matter, not a foreground
+            // saucer. At a daylight grazing ray, atmospheric path length
+            // extinguishes its hard limb; looking high or at twilight still
+            // reveals its authored fault and night silhouette.
+            if(skyWeatherDetail>=2)opacity*=exp(-3.9*smoothstep(.45,.88,day)*(1.-smoothstep(.12,.37,ray.y)));
+            outputColor=mix(outputColor,mix(rockColor,nightRock,nightSurface),opacity);
             celestialDelta=outputColor-backdrop;
             celestialHit=true;
         }

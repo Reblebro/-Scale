@@ -24,5 +24,21 @@ int main(){
     for(std::size_t i=0;i<order.size();++i)assert(tiles[i].id==order[i]);
     terrain_view_budget::nearestFirst(tiles.data(),0);
     terrain_view_budget::nearestFirst(tiles.data(),1);
+    using terrain_view_budget::frontierDistance;
+    using terrain_view_budget::frontierFog;
+    const auto all=[](int,int){return true;};
+    const auto missingEast=[](int x,int){return x<1;};
+    const auto missingWest=[](int x,int){return x>=0;};
+    const auto diagonal=[](int x,int z){return x==0&&z==0;};
+    assert(frontierDistance(31.5,8.,1.,0.,120.,missingEast)==.5);
+    assert(frontierDistance(.25,8.,-1.,0.,120.,missingWest)==.25);
+    assert(frontierDistance(1.,1.,1.,1.,120.,all)==120.);
+    assert(std::abs(frontierDistance(30.,30.,1.,1.,120.,diagonal)-std::sqrt(8.))<1.e-10);
+    assert(frontierDistance(-1.,1.,1.,0.,120.,missingWest)==0.);
+    assert(frontierDistance(1.e20,1.,1.,0.,120.,all)==120.);
+    assert(frontierFog(120.,.034,120.)==120.);
+    assert(std::abs(frontierFog(120.,.034,.5)-.46)<1.e-10);
+    assert(std::abs(frontierFog(120.,.034,0.)-.102)<1.e-10);
+    std::cout<<"PASS transient streaming fog: exact grid crossings, bounded known-mesh frontier, unchanged mature view\n";
     std::cout<<"PASS stable near-first submission and exact nearby and edited terrain with bounded far proxy reuse\n";
 }

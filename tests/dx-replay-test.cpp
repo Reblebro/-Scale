@@ -185,6 +185,16 @@ int main(){
     dxreplay::write(v7,path);
     auto v7Back=dxreplay::read(path);
     assert(v7Back.water&&v7Back.shadow&&sameWater(*v7.water,*v7Back.water));
+    shadowFrame.settings.detail=2;
+    auto standard=dxreplay::fromFrame(shadowFrame);
+    assert(standard.detail==2u&&standard.water&&standard.water->curl[3]==2.f);
+    dxreplay::write(standard,path);
+    auto standardBack=dxreplay::read(path);
+    assert(standardBack.detail==2u&&sameWater(*standard.water,*standardBack.water));
+    auto forbidden=standard;forbidden.detail=1u;
+    bool blocked=false;
+    try{dxreplay::validateWater(forbidden);}catch(const std::exception&){blocked=true;}
+    assert(blocked);
     v7.shadow.reset();v7.cachedCanopy=false;
     dxreplay::write(v7,path);
     v7Back=dxreplay::read(path);

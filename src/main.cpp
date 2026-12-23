@@ -628,8 +628,8 @@ int main(int argc,char* argv[]) {
                 throw std::runtime_error("Live DX12 prototype cannot be combined with another renderer.");
             explicitBackend=true;requestedBackend=BackendRequest::D3D12;
         }
-        if(renderPacketProof&&(!noSave||(!fractalTest&&!graphicsPreview)||smoke.empty()))
-            throw std::runtime_error("--render-packet-proof requires --no-save with --verify-fractal or --preview-graphics.");
+        if(renderPacketProof&&(!noSave||(!fractalTest&&!graphicsPreview&&!worldThreadTest)||smoke.empty()))
+            throw std::runtime_error("--render-packet-proof requires --no-save with --verify-fractal, --verify-world-threads or --preview-graphics.");
         std::optional<renderpacket::RetainGeometry> retainedPacketGeometry;
         std::optional<renderpacket::Recorder> packetRecorder;
         if(renderPacketProof){retainedPacketGeometry.emplace();packetRecorder.emplace();}
