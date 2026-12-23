@@ -1,6 +1,8 @@
 #include "../src/atmosphere.hpp"
 #include "../src/platform.hpp"
 #include "../src/world.hpp"
+#include "../src/render-command-packet.hpp"
+#include "../src/dx-replay.hpp"
 #include <cassert>
 #include <iostream>
 #include <stdexcept>
@@ -99,12 +101,19 @@ int main(int argc,char** argv){
     if(!w)throw std::runtime_error(SDL_GetError());
     auto ctx=SDL_GL_CreateContext(w);if(!ctx)throw std::runtime_error(SDL_GetError());
     {
-        Renderer r("assets");r.setNorthTexture();
-        Mesh h,l,e,b,g;h.upload(head);l.upload(left);e.upload(right);b.upload(body);
+        renderpacket::Recorder recorder;renderpacket::RetainGeometry retain;Renderer r("assets");r.setNorthTexture();r.recordPackets(&recorder);
+        Mesh h,l,e,b,g,mantle;h.upload(head);l.upload(left);e.upload(right);
+        const auto uploadBody=[&](){
+            Geometry solid,fabric;
+            for(const auto& v:body.points)(int(v.id)==WitnessMantleTexture?fabric:solid).points.push_back(v);
+            b.upload(solid);mantle.upload(fabric);
+        };
+        uploadBody();
         Geometry terrain;terrain.box({-12,-.15,-12},{12,0,12},Grass);g.uploadTerrain(terrain);
-        const auto capture=[&](Vec camera,Vec target,float ambient,const char* name,bool torch=true,float fov=1.0f,bool cover=false){
+        const auto capture=[&](Vec camera,Vec target,float ambient,const char* name,bool torch=true,float fov=1.0f,bool cover=false,double size=1.){
             View v;v.camera=camera;v.forward=unit(target-camera);v.right=unit(cross(v.forward,{0,1,0}));v.up=cross(v.right,v.forward);
-            v.ambient=ambient;v.fov=fov;v.sky={.10f,.15f,.17f};v.fog=50;v.far=60;v.skyMode=0;v.torchRange=torch?8:0;
+            v.ambient=ambient;v.fov=fov;v.sky={.10f,.15f,.17f};v.fog=50;v.far=60;v.skyMode=0;v.torchRange=torch?8:0;v.detailBody=size;v.near=.025*size;
+            r.graphics().preset(1);r.graphics().resolution=100;
             std::array<Light,8> lights{};
             if(!torch)lights[0]={rig.pose.neck+Vec{-.9,.35,.95},1.5f,true};
             r.start(v,960,540,lights);r.draw(g);r.draw(b);r.draw(h,rig.pose.neck);
@@ -114,7 +123,13 @@ int main(int argc,char** argv){
                 Mesh tree;tree.uploadTerrain(trunk);r.draw(tree);
             }
             r.draw(l,rig.pose.neck+witnessSocket(-1),1,0,nullptr,.12f);r.draw(e,rig.pose.neck+witnessSocket(1),1,0,nullptr,.12f);
-            r.finishHud();r.settle();if(argc>1)r.screenshot(std::filesystem::path(argv[1])/name);
+            r.translucent(true);r.draw(mantle);r.translucent(false);
+            r.finishHud();r.settle();if(argc>1){
+                const auto path=std::filesystem::path(argv[1])/name;r.screenshot(path);
+                const auto* packet=r.lastRecordedFrame();
+                assert(packet&&packet->complete&&!packet->missingGeometry);
+                dxreplay::write(dxreplay::fromFrame(*packet),path.string()+".dxreplay");
+            }
         };
         capture({.05,1.75,1.98},rig.pose.neck,.35f,"witness-face.ppm");
         capture({.70,1.50,4.50},{0,1.15,.25},.38f,"witness-body.ppm",true,2.2f);
@@ -125,8 +140,10 @@ int main(int argc,char** argv){
         capture(rig.pose.neck+Vec{.04,.02,1.05},rig.pose.neck,.29f,"witness-detail.ppm",true,2.0f);
         capture(rig.pose.neck+Vec{.15,.07,2.65},rig.pose.neck,.065f,"witness-cover.ppm",false,1.6f,true);
         for(int i=0;i<180;++i)rig.update(frame,false,false,false,{},5.1,1.0/60,ground);
-        skin.pose(body,rig.pose);b.upload(body);
+        skin.pose(body,rig.pose);uploadBody();
         capture({1.3,2.4,5.8},{0,rig.pose.neck.y*.54,0},.40f,"witness-standing.ppm",true,1.8f);
+        capture({.42,.0234,2.5},{0,rig.pose.neck.y*.72,0},.28f,"witness-looming-2cm.ppm",false,1.65f,false,1./64.);
+        capture({.42,.00146,2.5},{0,rig.pose.neck.y*.72,0},.25f,"witness-looming-mm.ppm",false,1.65f,false,1./1024.);
     }
     SDL_GL_DeleteContext(ctx);SDL_DestroyWindow(w);SDL_Quit();
     std::cout<<"PASS: sculpted face bounds/normals, recessed eyes, contact rig, OpenGL portrait\n";

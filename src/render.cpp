@@ -1650,7 +1650,15 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         float travel=length(surface);
         color=weatherAir(color,surface/max(travel,.001),mix(travel,fieldWeather.z,haze));
     }
-    pixel=vec4(color,1.0);
+    float clothAlpha=1.;
+    if(layer==44&&abs(coastalReceiver-.245)<.003){
+        float edge=1.-tex.y;
+        // Drape and sleeve silhouettes use continuous coverage rather than
+        // pixel-sized hard cutouts. Opaque fiber body retains normal lighting.
+        float width=clamp(max(fwidth(tex.y)*1.3,.055),.055,.18);
+        clothAlpha=smoothstep(0.,width,edge);
+    }
+    pixel=vec4(color,clothAlpha);
 }
 )GLSL");
 const char* fieldFragment=fieldFragmentStorage.c_str();

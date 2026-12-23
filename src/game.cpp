@@ -3190,6 +3190,7 @@ void Game::drawField(){
         view.fractalHostFade=float(fractalHostFade.coverage());
         view.fractalHostMode=precision>2?2:1;
     }
+    witnessAtmosphere(view);
     const double requestedFog=view.fog;
     if(modernWorld&&world.seed&&world.sculptedTerrain&&precision==0&&!underground&&!view.submerged){
         // Never expose the unfinished tile edge as a floating shelf. Query
@@ -3372,7 +3373,7 @@ void Game::drawField(){
         else if(north)localCenter=*north+Vec{0,1,0};
         else for(const auto& gate:gates)if(gate && length(*gate-eye)<14){localCenter=*gate+Vec{0,1,0};break;}
         if(localCenter && renderer.beginCreatureShadow(*localCenter,radius)){
-            if(castWitness){witnessBody.upload(true);
+            if(castWitness){witnessBody.upload(true);witnessMantle.upload(true);
                 for(const auto& part:witnessPose())renderer.shadowCreature(part.mesh->render,part.origin,witness.scale,part.heading,part.tilt);}
             if(north && length(*north-*localCenter)<radius+2){
                 const int lod=prepareNorth(length(*north-eye));
@@ -7159,6 +7160,40 @@ void Game::previewWitness(const std::filesystem::path& path){
     solarClock=solarcycle::CycleSeconds*.40;night=false;flashlight=true;
     for(int i=0;i<15;i++)draw(1280,720);
     capture(path);
+
+    if(const char* proof=std::getenv("SCALE_REALISM_WITNESS_SCALE_PROOF");proof&&std::string_view(proof)=="1"){
+        const auto original=witness;const auto originalFeet=feet;
+        const auto originalZoom=zoom,originalGoal=goalZoom,originalYaw=yaw,originalPitch=pitch;
+        const int originalPrecision=precision;
+        const double originalSolar=solarClock;
+        for(int tier:{fractal::RevealTier,fractal::RevealTier+2}){
+            // Same terrain coordinates, actual scale owner, no actor clone.
+            zoom=goalZoom=double(tier);precision=surfaceTier();
+            witness=original;witness.uprightTime=4.;witness.crouched=false;
+            feet=originalFeet;feet.y-=.0145;
+            witness.sight.observe(camera(),0.,witness.scale);
+            const auto before=witness.feet;
+            moveWitness(1./60);
+            if(witness.scale!=original.scale||!witness.macroHostPresence||!witness.active||
+               length(witness.feet-before)>.12)
+                throw std::runtime_error("Macro Witness did not retain its physical world-scale identity");
+            if(!(body()<.02))throw std::runtime_error("Fixture did not enter miniature player tier");
+            witness.crouched=false;witness.rig.ready=false;
+            for(int i=0;i<120;++i)updateWitnessRig(1./60);
+            const auto aim=witness.rig.frame.point(witness.rig.pose.chest)-camera();
+            yaw=std::atan2(aim.x,-aim.z);pitch=std::atan2(aim.y,std::hypot(aim.x,aim.z));
+            witnessDread=.82;solarClock=solarcycle::CycleSeconds*.40;
+            for(int i=0;i<10;++i)draw(480,270);
+            draw(1280,720);renderer.settle();
+            auto image=path;image+=(tier==fractal::RevealTier?"-scale-2cm.ppm":"-scale-mm.ppm");
+            capture(image);
+            std::cout<<"PASS same-world macro Witness at player body scale "<<body()
+                     <<", actor scale "<<witness.scale<<" and same coordinate envelope\n";
+        }
+        feet=originalFeet;zoom=originalZoom;goalZoom=originalGoal;precision=originalPrecision;
+        yaw=originalYaw;pitch=originalPitch;solarClock=originalSolar;
+        witness=original;witnessDread=witnessStance=0.;lastBodyPose.reset();updateWitnessRig(0.);
+    }
 
     // Exercise the same sight query used during pursuit. The preview runs in
     // a temporary world. Build an opaque screen between the two eye points.
@@ -11267,7 +11302,7 @@ bool Game::descend(bool shortcut){
     if(level<0){surfaceYaw=yaw;surfacePitch=pitch;}
     else rope[level]={innerFeet,yaw,pitch,innerZoom};
     // A successful portal crossing ends the previous realm's audio session.
-    resetWorldAudio();footstepGait.reset();ambientGain=0;
+    resetWorldAudio();footstepGait.reset();ambientGain=0;witnessDread=witnessStance=0.;
     clearFractal();
     family=gate;level=child;
     innerFeet=micro::Arrival;
@@ -11285,7 +11320,7 @@ void Game::ascend(){
     const double scale=innerSize()*micro::parentScale(previous);
     const Vec parentPoint=micro::toParent(family,previous,innerFeet)+
         (previous==0?gateAnchor(family)-micro::Entrances[family]:Vec{});
-    resetWorldAudio();footstepGait.reset();ambientGain=0;
+    resetWorldAudio();footstepGait.reset();ambientGain=0;witnessDread=witnessStance=0.;
     level--;
     vertical.reset();grounded=false;smoothInput={};previousJump=false;portalZoom=false;
     for(auto& bolt:bolts)bolt.age=1;
@@ -11393,6 +11428,7 @@ void Game::drawMicro(){
     flashLight(lights);
     view.effectTime=playTime;view.gateLightCount=2;
     view.gateLights={micro::Arrival+Vec{0,1,-2},micro::Descent+Vec{0,1,0}};
+    witnessAtmosphere(view);
     renderer.start(view,fieldWidth,fieldHeight,lights);
     if(sceneryFamily!=family || sceneryLevel!=level)makeParentScenery();
     const int local=realmTier();
@@ -11451,7 +11487,7 @@ void Game::drawMicro(){
         }
         if(witness.active && witness.rig.ready && witness.family==family && witness.level==level &&
             length(witness.feet-eye)<42*witness.scale && renderer.beginCreatureShadow(witness.feet+Vec{0,2,0}*witness.scale,7*witness.scale)){
-            witnessBody.upload(true);
+            witnessBody.upload(true);witnessMantle.upload(true);
             for(const auto& part:witnessPose())renderer.shadowCreature(part.mesh->render,part.origin,witness.scale,part.heading,part.tilt);
             renderer.endCreatureShadow();
         }

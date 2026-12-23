@@ -62,7 +62,7 @@ jobs:
           ./dx-live-api-test
           c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/terrain-view-budget-test.cpp -o terrain-view-budget-test
           ./terrain-view-budget-test
-          for check in thin-material-scatter-test ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke field-weather-test tactile-effects-smoke fractal-dimensions-test fractal-nested-test fractal-fauna-smoke fractal-vault-test dx-captured-frame-test dx-replay-test dx-shadow-packet-test dx-water-frame-test dx-fractal-world-shader-test dx-replay-state-test dx-geology-volume-test dx-world-material-test dx-postprocess dx-colored-bounce-test dx-screen-reflection-test dx-temporal-motion-test vr-openxr-fractal-test vr-scale-comfort-test vr-stereo-test vr-rig-test vr-swapchain-test vr-frame-timing-test vr-fractal-lab-host-test; do
+          for check in witness-horror-smoke view-visibility-smoke thin-material-scatter-test ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke field-weather-test tactile-effects-smoke fractal-dimensions-test fractal-nested-test fractal-fauna-smoke fractal-vault-test dx-captured-frame-test dx-replay-test dx-shadow-packet-test dx-water-frame-test dx-fractal-world-shader-test dx-replay-state-test dx-geology-volume-test dx-world-material-test dx-postprocess dx-colored-bounce-test dx-screen-reflection-test dx-temporal-motion-test vr-openxr-fractal-test vr-scale-comfort-test vr-stereo-test vr-rig-test vr-swapchain-test vr-frame-timing-test vr-fractal-lab-host-test; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc "tests/$check.cpp" -o "$check"
             "./$check"
           done
@@ -72,6 +72,14 @@ jobs:
           c++ -std=c++20 -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -Wall -Wextra -Werror -pthread -Isrc tests/fractal-macro-clues-test.cpp src/world.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o fractal-macro-clues-test
           ./fractal-macro-clues-test
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -c src/atmosphere.cpp -o immersion-atmosphere.o
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -c src/contact-rig.cpp -o immersion-contact.o
+          for smoke in witness-anatomy-smoke witness-crawl-smoke witness-self-clearance-smoke; do
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc "tests/$smoke.cpp" immersion-contact.o -o "$smoke"
+            "./$smoke"
+          done
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/horror-render-smoke.cpp immersion-render.o immersion-atmosphere.o immersion-contact.o -Wl,-l:libSDL2-2.0.so.0 -o horror-render-smoke
+          mkdir -p witness-realism-proof
+          timeout 180 xvfb-run -a ./horror-render-smoke "$PWD/witness-realism-proof"
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/living-sky-render.cpp immersion-render.o immersion-atmosphere.o -Wl,-l:libSDL2-2.0.so.0 -o living-sky-render
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/ocean-optics-render.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o ocean-optics-render
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/graphics-options-smoke.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o graphics-options-smoke
@@ -214,6 +222,9 @@ jobs:
           mkdir -p immersion-proof
           SCALE_IMMERSION_CAPTURE_ONLY=1 timeout 180 xvfb-run -a ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/immersion-proof/frame" | tee immersion-native.txt
           grep -Fq 'PASS immersion camera proof:' immersion-native.txt
+          mkdir -p witness-world-proof
+          SCALE_REALISM_WITNESS_SCALE_PROOF=1 timeout 300 xvfb-run -a ./scale-frontier --renderer opengl --no-save --preview-witness "$PWD/witness-world-proof/frame.ppm" | tee witness-world-native.txt
+          test "$(grep -c 'PASS same-world macro Witness' witness-world-native.txt)" = 2
           python3 ../tools/verify_immersion_captures.py immersion-proof/frame
           mkdir -p preset-proof
           SCALE_PRESET_CAPTURE_ONLY=1 timeout 300 xvfb-run -a -s '-screen 0 2560x1440x24' ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/preset-proof/frame" | tee preset-native.txt
@@ -242,6 +253,16 @@ jobs:
           test "$(grep -c 'PASS FRACTAL FAUNA' fractal-native.txt)" = 3
           test "$(grep -c 'PASS fractal macro clue' fractal-native.txt)" = 3
           python3 ../tools/verify_fractal_captures.py fractal-proof/frame --nested --vault
+      - name: Retain native Witness anatomy, night and scale capture packets
+        uses: actions/upload-artifact@v4
+        with:
+          name: witness-scale-native-gl
+          path: |
+            witness-realism-proof/witness-body.ppm*
+            witness-realism-proof/witness-cover.ppm*
+            witness-realism-proof/witness-standing.ppm*
+            witness-realism-proof/witness-looming-*.ppm*
+          if-no-files-found: error
       - name: Retain native fitted view-model and replay packets
         uses: actions/upload-artifact@v4
         with:
@@ -268,6 +289,7 @@ jobs:
             installed/tactile-proof/*.ppm
             installed/weather-proof/*.ppm
             installed/fractal-proof/*.ppm
+            installed/witness-world-proof/*.ppm
             installed/field-journal.ppm.shore-polish-*.ppm
             installed/field-journal.ppm.pulse-*.ppm
           if-no-files-found: error
@@ -337,7 +359,7 @@ jobs:
           if errorlevel 1 exit /b 1
           terrain-view-budget-test.exe
           if errorlevel 1 exit /b 1
-          for %%i in (thin-material-scatter-test ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke field-weather-test tactile-effects-smoke dx-captured-frame-test dx-replay-test dx-shadow-packet-test dx-water-frame-test dx-fractal-world-shader-test dx-replay-state-test dx-geology-volume-test dx-world-material-test dx-colored-bounce-test dx-screen-reflection-test dx-temporal-motion-test vr-openxr-fractal-test vr-scale-comfort-test vr-stereo-test vr-rig-test vr-swapchain-test vr-frame-timing-test) do (
+          for %%i in (witness-horror-smoke view-visibility-smoke thin-material-scatter-test ocean-optics-test keeper-dispatch-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke arboreal-mesh-smoke field-weather-test tactile-effects-smoke dx-captured-frame-test dx-replay-test dx-shadow-packet-test dx-water-frame-test dx-fractal-world-shader-test dx-replay-state-test dx-geology-volume-test dx-world-material-test dx-colored-bounce-test dx-screen-reflection-test dx-temporal-motion-test vr-openxr-fractal-test vr-scale-comfort-test vr-stereo-test vr-rig-test vr-swapchain-test vr-frame-timing-test) do (
             cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc /Isrc tests\%%i.cpp /Fe:%%i.exe
             if errorlevel 1 exit /b 1
             %%i.exe
@@ -838,6 +860,10 @@ jobs:
         with:
           name: fitted-viewmodel-native-gl
           path: parity/fitted
+      - uses: actions/download-artifact@v4
+        with:
+          name: witness-scale-native-gl
+          path: parity/witness
       - name: Native WARP six-scene RGB and luma parity (not hardware FPS)
         shell: pwsh
         run: |
@@ -931,6 +957,15 @@ jobs:
               python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_module_corners.py') $capture
               if ($LASTEXITCODE -ne 0) { throw "$scene view-model corner regression" }
             }
+            $witness=(Resolve-Path '..\witness').Path
+            foreach ($scene in @('witness-body','witness-cover','witness-standing','witness-looming-2cm','witness-looming-mm')) {
+              $archive=Join-Path $witness "$scene.ppm.dxreplay"
+              $capture=Join-Path $witness "$scene-WARP.ppm"
+              $out=Run-Exact ('--dx-preview d3d12 --dx-hidden --dx-warp --dx-frames 1 --dx-replay "'+$archive+'" --dx-capture "'+$capture+'"') $scene
+              if ($out -notlike '*Present S_OK 1*' -or $out -notlike '*DX12 readback:*') { throw "$scene failed native replay" }
+              python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_dx_replay_capture.py') $archive $capture
+              if ($LASTEXITCODE -ne 0) { throw "$scene readback rejected" }
+            }
           } finally { Pop-Location }
           $fractal=Get-ChildItem parity/fractal -Recurse -Filter frame-waystone-nested-inside.ppm | Select-Object -First 1
           if (!$fractal) { throw 'Exact matched fractal pairs missing' }
@@ -955,6 +990,7 @@ jobs:
             parity/weather/ocean-metrics.json
             parity/fractal/*.ppm
             parity/fitted/*.ppm
+            parity/witness/*.ppm
           if-no-files-found: warn
   release-candidate:
     needs: [linux,windows,six-scene-parity]

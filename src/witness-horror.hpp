@@ -33,6 +33,42 @@ struct Event {
 inline double horizontal(Vec p){return std::hypot(p.x,p.z);}
 inline double quietTarget(double range){const double t=std::clamp((range-12.)/18.,0.,1.);return t*t*(3-2*t);}
 inline double quietStep(double previous,double target,double dt){return std::lerp(previous,target,-std::expm1(-dt*(target<previous?3.5:.8)));}
+// A macro-scale creature remains a world object when a player traverses a
+// host transition. Legacy realms and ordinary local scale changes retain
+// their historical behavior; no teleport or ghost copy is introduced.
+inline double presenceScale(double player,double previous,bool surface,bool hostJourney,bool active){
+    if(!surface||!std::isfinite(player)||player<=0.)return player;
+    if(hostJourney){
+        if(!active)return std::max(player,1.);
+        if(previous>=.60)return std::max(player,previous);
+    }
+    return player;
+}
+inline double lockTarget(double range,double sightAge,bool visible){
+    if(!visible||!std::isfinite(range)||range<0.||!std::isfinite(sightAge))return 0.;
+    const double near=std::clamp((28.-range)/22.,0.,1.);
+    const double sight=std::clamp((.45-sightAge)/.45,0.,1.);
+    return near*near*(3.-2.*near)*sight;
+}
+inline double lockStep(double prior,double target,double dt){
+    if(!std::isfinite(prior)||!std::isfinite(target)||!std::isfinite(dt)||dt<0.)return 0.;
+    prior=std::clamp(prior,0.,1.);target=std::clamp(target,0.,1.);
+    return std::lerp(prior,target,-std::expm1(-std::min(dt,.25)*(target>prior?2.2:.85)));
+}
+// Original, bounded diegetic two-pulse heartbeat with chitinous low resonance.
+// A stance impulse can add weight without changing the camera/projection.
+inline double presenceSample(double time,double pressure,double stance){
+    if(!std::isfinite(time)||!std::isfinite(pressure)||!std::isfinite(stance))return 0.;
+    pressure=std::clamp(pressure,0.,1.);stance=std::clamp(stance,0.,1.);
+    const double period=1.12-.32*pressure;
+    const double phase=std::fmod(std::max(time,0.),period);
+    const auto pulse=[](double t){return t<0.||t>.20?0.:
+        std::min(1.,t*130.)*std::exp(-t*21.)*std::sin(2.*Pi*(47.*t-23.*t*t));};
+    const double beat=pulse(phase)+.66*pulse(phase-.20);
+    const double rasp=std::sin(2.*Pi*83.*time)*std::sin(2.*Pi*1.47*time);
+    return std::clamp(pressure*(.095*beat+.018*rasp)+.075*stance*std::sin(2.*Pi*37.*time),-.22,.22);
+}
+
 // A shared animation clock drives grasp, lift, jaw motion and release.
 constexpr double FallDuration=2.05, BiteDuration=1.90;
 constexpr double FeedDuration=FallDuration+Pieces*BiteDuration+.85;

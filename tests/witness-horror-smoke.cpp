@@ -30,6 +30,31 @@ int main(){
     assert(gain<.0001);
     for(int i=0;i<600;i++)gain=dread::quietStep(gain,1,1./60);
     assert(gain>.999);
+    // Zero-motion-blur visual lock and spatial audio are independent of
+    // player scale, and never become a stale global effect after losing LOS.
+    assert(dread::presenceScale(1./64.,1.,true,true,true)==1.);
+    assert(dread::presenceScale(1./1024.,1.,true,true,true)==1.);
+    assert(dread::presenceScale(1./64.,1.,false,true,true)==1./64.);
+    assert(dread::presenceScale(.5,1.,true,false,true)==.5);
+    assert(dread::lockTarget(3.,0.,true)==1.&&dread::lockTarget(3.,.5,true)==0.);
+    assert(dread::lockTarget(3.,0.,false)==0.&&dread::lockTarget(28.,0.,true)==0.);
+    double reference=-1.;
+    for(int hz:{30,60,120}){
+        double pressure=0.;
+        for(int i=0;i<hz*2;++i)pressure=dread::lockStep(pressure,1.,1./hz);
+        if(reference<0.)reference=pressure;
+        else assert(std::abs(reference-pressure)<1.e-9);
+        for(int i=0;i<hz*12;++i)pressure=dread::lockStep(pressure,0.,1./hz);
+        assert(pressure<.0001);
+    }
+    double energy=0.;
+    for(int i=0;i<48000;++i){
+        const double t=i/24000.;
+        const auto audio=dread::presenceSample(t,1.,1.);
+        assert(std::isfinite(audio)&&std::abs(audio)<=.22&&dread::presenceSample(t,0.,0.)==0.);
+        energy+=audio*audio;
+    }
+    assert(energy>1.);
     dread::Event event;
     event.notice({1,2,3});assert(event.interesting());event.tick(31);assert(!event.interesting());
     event.enter(dread::Mode::Feed);assert(event.age==0);

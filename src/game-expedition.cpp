@@ -652,8 +652,18 @@ void Game::damageWitness(int amount,Vec direction){
 
 void Game::updateWitness(double dt){
     if(modernWorld && !wantsCapture() && witness.horror.mode!=dread::Mode::Watch)return;
+    const auto previous=witness.rig.limbs;
     moveWitness(dt);
     if(witness.active)updateWitnessRig(dt);
+    const bool present=modernWorld&&combatEnabled&&witness.active&&witness.family==family&&witness.level==level;
+    const double range=present?length(witness.feet-camera())/witness.scale:1000.;
+    witnessDread=dread::lockStep(witnessDread,dread::lockTarget(range,witness.sight.age,present&&witness.sight.known),dt);
+    witnessStance*=std::exp(-std::max(0.,dt)*6.);
+    if(present&&witness.macroHostPresence&&body()<.10&&range<12.)
+        for(std::size_t i=0;i<previous.size();++i)
+            if(previous[i].phase!=contact::Phase::Stance&&witness.rig.limbs[i].phase==contact::Phase::Stance)
+                witnessStance=std::max(witnessStance,1.-range/12.);
+
 }
 
 void Game::moveWitness(double dt){
@@ -661,7 +671,16 @@ void Game::moveWitness(double dt){
     const Vec player=surface?feet:innerFeet;
     const Vec eye=camera(),forward=viewDirection(yaw,pitch);
     const auto right=unit(cross(forward,{0,1,0}));
-    const double scale=surface?body():innerSize();
+    if(witness.family!=family || witness.level!=level){
+        witness={};witness.family=family;witness.level=level;
+    }
+    const double playerScale=surface?body():innerSize();
+    // A physical encounter keeps its actual world dimensions throughout a
+    // macro-to-fractal transition, including nested chambers and growth.
+    const bool macroJourney=modernWorld&&surface&&(goalZoom>=fractal::RevealTier||
+        (witness.macroHostPresence&&playerScale<.98));
+    const double scale=dread::presenceScale(playerScale,witness.scale,modernWorld&&surface,macroJourney,witness.active);
+    witness.macroHostPresence=macroJourney&&scale>=.60;
     const double aspect=double(fieldWidth)/fieldHeight;
     const auto obstructed=[&](Vec from,Vec to){
         const auto offset=to-from;
@@ -696,10 +715,6 @@ void Game::moveWitness(double dt){
         }
         return false;
     };
-    if(witness.family!=family || witness.level!=level){
-        witness={};
-        witness.family=family;witness.level=level;
-    }
     if(witness.scale!=scale){
         const bool knew=witness.sight.known && witness.sight.age<.35;
         witness.sight={};witness.horror.finish(12);witness.horror.interestKnown=false;
@@ -1303,6 +1318,15 @@ void Game::refreshWitnessMesh(double dt){
         const float t=float(stain*dread::smooth((patch-.25)/.65)*.78);
         v.r=std::lerp(v.r,.24f,t);v.g=std::lerp(v.g,.032f,t);v.b=std::lerp(v.b,.025f,t);
     }
+    // The draped fabric is still the same posed geometry, now submitted
+    // after opaque limbs with smooth alpha edges and normal depth testing.
+    witnessMantle.geometry.points.clear();
+    auto& bodyPoints=witnessBody.geometry.points;
+    const auto end=std::stable_partition(bodyPoints.begin(),bodyPoints.end(),[](const Vertex& v){
+        return int(v.id)!=WitnessMantleTexture;
+    });
+    witnessMantle.geometry.points.assign(end,bodyPoints.end());bodyPoints.erase(end,bodyPoints.end());
+    witnessMantle.measure();witnessMantle.dirty=true;
     witnessBody.measure();witnessBody.dirty=true;lastBodyPose=pose;witnessProxy=proxy;
 }
 
@@ -1322,7 +1346,7 @@ void Game::refreshWitnessStains(){
         part->dirty=true;part->upload();
     }
 }
-std::array<Game::WitnessPart,5> Game::witnessPose() const{
+std::array<Game::WitnessPart,6> Game::witnessPose() const{
     const auto skull=witness.feet+rotatePart(witness.rig.pose.neck,witness.heading)*witness.scale;
     const auto socket=[&](int side){
         return skull+rotatePart(cranialCant(witnessSocket(side)),witness.gazeYaw,witness.gazePitch)*witness.scale;
@@ -1335,7 +1359,8 @@ std::array<Game::WitnessPart,5> Game::witnessPose() const{
              {&witnessFace,skull,witness.gazeYaw,witness.gazePitch},
              {&witnessJaw,jawOrigin,witness.gazeYaw,jawPitch},
              {&witnessEyes[0],socket(-1),witness.eyeYaw,witness.eyePitch},
-             {&witnessEyes[1],socket(1),witness.eyeYaw,witness.eyePitch}}};
+             {&witnessEyes[1],socket(1),witness.eyeYaw,witness.eyePitch},
+             {&witnessMantle,witness.feet,witness.heading,0}}};
 }
 
 void Game::drawWitness(const View& view){
@@ -1348,10 +1373,14 @@ void Game::drawWitness(const View& view){
                    witness.feet+Vec{5,7,5}*s},
                   double(fieldWidth)/std::max(1,fieldHeight),view.far))return;
     renderer.setNorthTexture();
-    witnessBody.upload(true);
-    for(const auto& part:witnessPose())
+    witnessBody.upload(true);witnessMantle.upload(true);
+    for(const auto& part:witnessPose()){
+        const bool fabric=part.mesh==&witnessMantle;
+        if(fabric)renderer.translucent(true);
         renderer.draw(part.mesh->render,part.origin,witness.scale,part.heading,nullptr,
             (part.mesh==&witnessEyes[0] || part.mesh==&witnessEyes[1])?witnesseye::emissive(false):0.f,0,0,false,part.tilt);
+        if(fabric)renderer.translucent(false);
+    }
 }
 
 double Game::witnessHit(Vec eye,Vec direction,double reach) const{
@@ -1889,15 +1918,36 @@ bool Game::horrorPlan(double dt,bool watched,bool hasLine,Vec eye,Vec head,
     return true;
 }
 
+void Game::witnessAtmosphere(View& view) const{
+    if(!modernWorld||!combatEnabled||view.submerged||witness.family!=family||witness.level!=level)return;
+    // Local grass reacts around the planted world-scale body. Keep the
+    // camera perfectly still: no artificial shake or motion blur.
+    if(witness.macroHostPresence&&witnessStance>.001&&witness.active&&view.rustleStrength==0.f){
+        view.rustleCenter=witness.feet-view.camera;
+        view.rustleRadius=float(3.*witness.scale);
+        view.rustleStrength=float(.045*witness.scale*witnessStance);
+    }
+    if(witnessDread<=.001)return;
+    const float weight=float(std::clamp(witnessDread,0.,1.));
+    const auto ash=[&](Color c){
+        const float gray=.30f*c.r+.59f*c.g+.11f*c.b;
+        return Color{std::lerp(c.r,gray*.77f,weight*.62f),std::lerp(c.g,gray*.88f,weight*.62f),std::lerp(c.b,gray*1.04f,weight*.62f)};
+    };
+    view.sky=ash(view.sky);view.sunTint=ash(view.sunTint);
+    view.ambient*=1.-.26f*weight;
+    view.shadowWeight=std::min(1.f,view.shadowWeight*(1.f+.24f*weight));
+}
 void Game::updateHorrorAudio(double dt){
     const bool enabled=modernWorld && wantsCapture();
     const bool present=combatEnabled && witness.active && witness.family==family && witness.level==level;
     const double range=present?length(witness.feet-camera())/witness.scale:1000;
     ambientGain=dread::quietStep(ambientGain,present?dread::quietTarget(range):1.,dt);
+    const Vec right{std::cos(yaw),0,std::sin(yaw)};
+    witnessPresenceAudio(enabled&&present?witnessDread:0.,enabled&&present?witnessStance:0.,
+        present?dot(unit(witness.feet-camera()),right):0.);
     forestAudio(enabled,ambientGain,night);
     if(!enabled)return;
     auto& h=witness.horror;
-    const Vec right{std::cos(yaw),0,std::sin(yaw)};
     if(present && learnedVoices.any() && h.mimicTimer<=0 && range<27 &&
        (h.mode==dread::Mode::Concealed || h.mode==dread::Mode::Watch) && !witness.observed){
         std::array<int,6> choices{};int count=0;

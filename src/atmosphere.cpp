@@ -234,8 +234,17 @@ Color skullColor(Vec p,double facing){
     const double plateShade=(p.y>.205 && p.y<.40 && facing>.3)?skullChips(p.x,p.y).edge*ease(.205,.26,p.y)*(1-ease(.35,.40,p.y))*ease(.3,.9,facing):0.;
     const double bone=side*mottling*(1-.52*stain)*(1-.61*crack)*(1-erosion)*(1-hollow)*(1-.37*plateShade);
     const double fill=ease(.12,.90,cavity);
-    return {float(std::lerp(.68*bone,.016,fill)),float(std::lerp(.64*bone,.013,fill)),
-            float(std::lerp(.57*bone,.010,fill))};
+    // An asymmetric obsidian mineral crust encroaches from one temple.
+    // Preserve pale frontal ridges and the actual cut orbital geometry.
+    const double plateField=.94*mound(p.x,p.y,-.16,.20,.12,.25)+.71*mound(p.x,p.y,.20,-.10,.09,.18)
+        +.34*mound(p.x,p.y,-.04,.34,.18,.08)
+        +.13*std::sin(p.x*47.+p.y*19.)*std::sin(p.z*51.-p.y*37.);
+    const double mineral=ease(.22,.74,plateField)*(1.-.72*fill);
+    const double vein=(1.-ease(.007,.041,std::abs(std::sin(p.y*31.+p.x*9.+std::sin(p.z*17.)*.7))))*mineral;
+    const auto channel=[&](double white,double black,double highlight,double cavityTone){
+        return float(std::lerp(std::lerp(white*bone,black+.055*bone,mineral)+highlight*vein,cavityTone,fill));
+    };
+    return {channel(.68,.030,.12,.010),channel(.64,.035,.14,.011),channel(.57,.055,.21,.014)};
 }
 // S9 dental sculpt: a true crown/neck/point profile rather than ten round
 // tapered pegs. The two lateral enamel ridges remain legible in silhouette;
@@ -634,7 +643,7 @@ void WitnessSkin::build(bool distant){
                 if(dot(n,Vec{p.x,0,p.z})<0)n=n*-1;
                 const float dye=float(.095+.026*std::cos(2*Pi*column/folds*7));
                 return Vertex{float(p.x),float(p.y),float(p.z),float(n.x),float(n.y),float(n.z),
-                    float(column)/folds,float(row)/lengthwise,float(WitnessMantleTexture),dye*.83f,dye*.87f,dye};
+                    float(column)/folds,float(row)/lengthwise,float(WitnessMantleTexture)+.245f,dye*.83f,dye*.87f,dye};
             };
             const auto a=sample(j,k),b=sample(j,k+1),c=sample(j+1,k+1),d=sample(j+1,k);
             const auto tri=[&](Vertex a,Vertex b,Vertex c){
@@ -846,7 +855,7 @@ void skeletalBone(Geometry& mesh,Vec start,Vec end,Vec across,double width,doubl
 const Geometry& skeletalTemplate(bool arm,bool distant,int which){
     static const auto forms=[] {
         std::array<Geometry,12> result;
-        const Color bone{.53f,.48f,.40f},secondary{.43f,.39f,.33f};
+        const Color bone{.47f,.44f,.40f},secondary{.14f,.16f,.20f};
         for(int proxy=0;proxy<2;++proxy)for(int limb=0;limb<2;++limb){
             const bool a=limb==0;
             auto* g=result.data()+proxy*6+limb*3;
@@ -876,6 +885,23 @@ void livingLimb(Geometry& mesh,const contact::Chain& chain,bool arm,bool distant
     // Small dark connective structures, not a continuous skin sleeve.
     const Vec flex=unit(cross(across,lower));
     const double jointRadius=arm?.041:.052;
+    const Vec ridge=b+flex*(arm?.046:.057)+across*(side<0?.018:-.009);
+    // Interleaved black plates interrupt the human silhouette: elongated,
+    // asymmetric chitin segments stay attached to the actual solved limbs.
+    const Color basalt{.074f,.086f,.118f};
+    const Vec outer=across*(side<0?-.041:.037);
+    const Vec lowerRim=unit(cross(lower,across));
+    const Vec middle=b+lower*(length(c-b)*.48)+outer+lowerRim*.024;
+    const double span=length(c-b);
+    taper(mesh,b+lower*(span*.12)+outer,middle,.050,.036,.57,WitnessSkinTexture,basalt,distant?5:10);
+    taper(mesh,middle,c-lower*(span*.12)+outer,.036,.014,.68,WitnessSkinTexture,{.10f,.11f,.16f},distant?5:10);
+    const Vec upperCrest=a+upper*(length(b-a)*(side<0?.62:.47))+outer;
+    taper(mesh,a+upper*.065+outer,upperCrest,.055,.028,.66,WitnessSkinTexture,basalt,distant?5:10);
+
+    // Dark chitin overlapping the condyles: articulated attached slivers,
+    // never a separate limb or a new contact anchor.
+    taper(mesh,ridge-upper*.105,ridge+flex*.025,.023,.012,.72,WitnessSkinTexture,{.055f,.058f,.065f},distant?5:10);
+    taper(mesh,ridge+flex*.025,ridge+lower*.115,.012,.020,.68,WitnessSkinTexture,{.086f,.082f,.094f},distant?5:10);
     mesh.stone(b+flex*.010,jointRadius,WitnessSkinTexture,{.20f,.17f,.13f},distant?4:6,distant?7:12);
     for(int sideOfJoint:{-1,1}){
         const Vec offset=across*(sideOfJoint*(arm?.040:.052));
@@ -929,8 +955,8 @@ void drapeMantle(Geometry& out,const contact::Pose& pose,bool proxy){
         const double side=std::sin(angle),wrap=std::cos(angle);
         const double fold=std::cos(32*u+1.8*t+.72*std::sin(8*u-2*t));
         const double pleat=(.019+.043*t)*fold+.015*std::cos(53*u-t);
-        const double worn=.084*std::sin(24*u+.9)+.057*std::sin(66*u);
-        const double tear=.21*std::max(0.,std::cos(26*u+.3))*std::max(0.,std::cos(8*u-.7));
+        const double worn=.108*std::sin(24*u+.9)+.076*std::sin(66*u);
+        const double tear=.31*std::max(0.,std::cos(26*u+.3))*std::max(0.,std::cos(8*u-.7));
         const double hood=std::max(0.,wrap*.8+.36*side);
         const Vec collar=pose.chest-axis*.04+across*(side*.48)+rear*(wrap*.27)
             +Vec{0,.105+.16*hood-.035*side,0};
@@ -939,7 +965,7 @@ void drapeMantle(Geometry& out,const contact::Pose& pose,bool proxy){
         Vec hem=pose.pelvis+across*(side*(.63+pleat))+rear*(.30+.43*wrap);
         // The front edges fall beside the upper arms, leaving the sternum open.
         hem+=axis*(.68*(1-wrap)*.5);
-        hem.y=std::max(.15,pose.pelvis.y-.65+.24*(1-wrap)+worn+tear);
+        hem.y=std::max(.15,pose.pelvis.y-.81+.24*(1-wrap)+worn+tear+.11*side);
         const double v=1-t;
         return collar*(v*v)+mid*(2*t*v)+hem*(t*t)
             +(rear*wrap+across*side)*(pleat*std::sin(Pi*t));
@@ -957,7 +983,7 @@ void drapeMantle(Geometry& out,const contact::Pose& pose,bool proxy){
             const float hem=float(y)/rows;
             const float tone=.10f+.055f*hem+.012f*std::cos(x*1.63f);
             return Vertex{float(p.x),float(p.y),float(p.z),float(n.x),float(n.y),float(n.z),
-                float(x)/columns,float(y)/rows,float(WitnessMantleTexture),tone*.82f,tone*.86f,tone};
+                float(x)/columns,float(y)/rows,float(WitnessMantleTexture)+.245f,tone*.82f,tone*.86f,tone};
         };
         const auto a=vertex(j,i),b=vertex(j,i+1),c=vertex(j+1,i+1),d=vertex(j+1,i);
         for(const auto& v:{a,b,c,a,c,d})out.points.push_back(v);
@@ -1061,6 +1087,7 @@ struct ForestMixer {
     std::uint32_t seed=1721357;
     std::uint64_t samples{};
     double wind{},gain{},target{},voiceTime=10,voicePan{},voiceStrength{};
+    double dreadGain{},dreadTarget{},stanceGain{},stanceTarget{},dreadPan{};
     struct Clip {std::vector<float> data;std::size_t position{};int channels=1;double left=1,right=1;bool ambient{};};
     campaign_sensory::Audio water;
     static_assert(campaign_sensory::Audio::Rate==Rate);
@@ -1111,7 +1138,11 @@ struct ForestMixer {
                 const double ambience=water.sample(gain*(.10*wind+(dark?.009*insect:0.)),white);
                 const double call=voiceSample()*voiceStrength*(voiceAmbient?gain:1.);
                 voiceTime+=1./Rate;
-                double left=ambience+call*(.7-.3*voicePan),right=ambience+call*(.7+.3*voicePan);
+                dreadGain+=(dreadTarget-dreadGain)*.0008;
+                stanceGain+=(stanceTarget-stanceGain)*.0015;
+                const double resonance=dread::presenceSample(t,dreadGain,stanceGain);
+                double left=ambience+call*(.7-.3*voicePan)+resonance*(.82-.18*dreadPan),
+                    right=ambience+call*(.7+.3*voicePan)+resonance*(.82+.18*dreadPan);
                 for(auto& clip:clips)if(clip.position+clip.channels<=clip.data.size()){
                     const double quiet=clip.ambient?gain:1.;
                     left+=quiet*clip.left*clip.data[clip.position];right+=quiet*clip.right*clip.data[clip.position+clip.channels-1];
@@ -1135,12 +1166,16 @@ void queueHorrorClip(int slot,std::vector<float> clip,int channels,double pan,do
     active={std::move(clip),0,channels,strength*(1.-.65*std::max(0.,pan)),strength*(1.+.65*std::min(0.,pan)),ambient};forestMixer.fill();
 }
 }
+void witnessPresenceAudio(double pressure,double stance,double pan){
+    forestMixer.dreadTarget=std::clamp(pressure,0.,1.);forestMixer.stanceTarget=std::clamp(stance,0.,1.);
+    forestMixer.dreadPan=std::clamp(pan,-1.,1.);
+}
 void forestAudio(bool enabled,double gain,bool night){
     if(enabled && !forestMixer.open())return;
     if(!forestMixer.device)return;
     forestMixer.target=enabled?std::clamp(gain,0.,1.):0.;forestMixer.dark=night;
     if(!enabled){
-        forestMixer.voiceTime=10;
+        forestMixer.voiceTime=10;forestMixer.dreadTarget=forestMixer.stanceTarget=0.;
         for(auto& clip:forestMixer.clips)if(clip.ambient)clip.position=clip.data.size();
     }
     forestMixer.fill();
@@ -1156,6 +1191,7 @@ void resetWorldAudio(){
     if(forestMixer.device)SDL_ClearQueuedAudio(forestMixer.device);
     for(auto& clip:forestMixer.clips)clip.position=clip.data.size();
     forestMixer.gain=forestMixer.target=forestMixer.wind=0;
+    forestMixer.dreadGain=forestMixer.dreadTarget=forestMixer.stanceGain=forestMixer.stanceTarget=forestMixer.dreadPan=0.;
     forestMixer.water={};
     forestMixer.voiceTime=10;forestMixer.voiceStrength=0;
     forestMixer.voiceAmbient=false;forestMixer.dark=false;

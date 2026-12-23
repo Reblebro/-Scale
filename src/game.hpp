@@ -288,14 +288,15 @@ class Game {
     std::array<Mesh,2> hamletTrim,hamletFlames;
     void makeFortressDetails();
     void makeGoblinModels();
-    WitnessMesh witnessBody,witnessFace,witnessJaw;
+    WitnessMesh witnessBody,witnessFace,witnessJaw,witnessMantle;
     std::array<WitnessMesh,2> witnessEyes;
     std::optional<contact::Pose> lastBodyPose;
     bool witnessProxy=false;
     struct WitnessPart {const WitnessMesh* mesh;Vec origin;double heading,tilt;};
-    std::array<WitnessPart,5> witnessPose() const;
+    std::array<WitnessPart,6> witnessPose() const;
     void refreshWitnessMesh(double dt);
-    double witnessCueCooldown{};
+    double witnessCueCooldown{},witnessDread{},witnessStance{};
+    void witnessAtmosphere(View& view) const;
     struct Deer {Vec feet{};double heading{},stride{},idle{},fallSpeed{};};
     std::map<Cell,Deer> forestDeer;
     std::set<Cell> consumedDeer;
@@ -346,7 +347,7 @@ class Game {
         bool seekingCover{},holdingCover{};
         // A rare, time-limited threat display. Normal locomotion stays quadrupedal.
         double uprightCooldown=12.0, uprightTime{};
-        bool observed{},active{},crouched{},groundedPose{},climbing{},falling{};
+        bool observed{},active{},crouched{},groundedPose{},climbing{},falling{},macroHostPresence{};
         contact::Rig rig;
         contact::HitRecoil hitRecoil;
     } witness;

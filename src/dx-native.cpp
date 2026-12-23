@@ -414,6 +414,24 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
         input.material,input.uv,cameraAndTime.w,sunAndAmbient.xyz,skyColor.rgb,
         sunAndAmbient.w,submerged?1.e8:drawFogTwoSided.x,worldOriginQuality.w,useArray,drawFogTwoSided.w>.5,wholePhase.w,
         albedo,materialNormal,materialRoughness);
+    if(layer==40){
+        float3 p=float3(input.uv,input.uv.x*.31-input.uv.y*.19);
+        float weather=geologyVolume.Sample(geologySampler,p*.30+float3(.17,.38,.51));
+        float grain=geologyVolume.Sample(geologySampler,p*1.30+float3(.36,.10,.29));
+        float pores=geologyVolume.Sample(geologySampler,p*5.8+float3(.08,.63,.32));
+        float pit=1.-smoothstep(.19,.44,pores);
+        float dirt=smoothstep(.52,.80,weather)*.46;
+        float3 bone=input.color*(.57+.55*weather+.24*grain-.14*pit);
+        albedo=lerp(bone,bone*float3(.54,.48,.40),dirt);
+        materialNormal=face;
+    }else if(layer==41)albedo=input.color*float3(.95,.90,.83);
+    if(layer==43)albedo=input.color;
+    if(layer==44){
+        float3 uvw=float3(input.uv*float2(1.6,.85),.37);
+        float worn=geologyVolume.Sample(geologySampler,uvw*.53);
+        float nap=geologyVolume.Sample(geologySampler,uvw*float3(2.7,.24,1.));
+        albedo=input.color*(.58+.30*worn+.23*nap);
+    }
     if(layer!=14){
         // Use the actual GL surface-light equations on the admitted material
         // reflectance. In particular shadow transmission multiplies diffuse
@@ -513,6 +531,11 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
         float emissive=drawFogTwoSided.z;
         float3 lit=albedo*max(light,emissive.xxx);
         if(sap)lit=lerp(lit,input.color*(.56+.16*max(n.y,0.)),.66);
+        if(layer==43){
+            float3 V=dxUnit(-input.world,n),H=dxUnit(V+sun,n);
+            float glint=pow(max(0.,dot(H,n)),160.)*ambient*directLight*.42;
+            lit+=float3(.80,.78,.66)*glint;
+        }
         // Preserve authored time-varying light floors rather than dimming
         // them along with unlit stone when the sun drops below the horizon.
         if(layer==65)lit=max(lit,input.color*(.70+.20*sin(cameraAndTime.w*2.3+input.uv.y*4.)));
@@ -584,7 +607,12 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
         color=dxWeatherAir(color,ray,lerp(travel,replayWaterWeather.z,haze),
             replayWaterLow.w>.5?replayWaterSun.xyz:sunAndAmbient.xyz,replaySettings.w,replayWaterWeather,replayWaterMist);
     }
-    result.color=float4(depthRange.z>0.5?max(color,float3(0,0,0)):saturate(color),1.0);
+    float clothAlpha=1.;
+    if(layer==44&&abs(frac(input.material)-.245)<.003){
+        float width=clamp(max(fwidth(input.uv.y)*1.3,.055),.055,.18);
+        clothAlpha=smoothstep(0.,width,1.-input.uv.y);
+    }
+    result.color=float4(depthRange.z>0.5?max(color,float3(0,0,0)):saturate(color),clothAlpha);
     }
     return result;
 }

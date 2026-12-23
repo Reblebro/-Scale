@@ -10,8 +10,8 @@ inline double smooth(double a,double b,double v){
 // the sclera stays dim, and the skull retains complete depth occlusion.
 inline float milkWhite(double theta,bool clouded){
     const double pupil=clouded?.065:.19;
-    return float((clouded?.40:.32)*smooth(pupil*.95,pupil*2.4,theta)*
+    return float((clouded?.425:.39)*smooth(pupil*.95,pupil*2.4,theta)*
                  (1.-smooth(clouded?.51:.58,clouded?.88:.99,theta)));
 }
-inline float emissive(bool /* clouded */){return .20f;}
+inline float emissive(bool /* clouded */){return .22f;}
 }
