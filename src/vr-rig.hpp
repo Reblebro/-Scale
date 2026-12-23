@@ -50,8 +50,10 @@ struct TrackingRig {
     Pose toWorld(Pose tracked)const{
         return {origin+rotate(orientation(),tracked.position)*scale,compose(orientation(),tracked.orientation)};
     }
-    bool rescale(double next,Vec head,double floor){
-        if(!finite(head)||!std::isfinite(floor)||!std::isfinite(next)||next<.125||next>4||next==scale)return false;
+    bool rescale(double next,Vec head,double floor){return rescaleBounded(next,head,floor,.125,4.);}
+    bool rescaleBounded(double next,Vec head,double floor,double minimum,double maximum){
+        if(!finite(head)||!std::isfinite(floor)||!std::isfinite(next)||!std::isfinite(minimum)||
+           !std::isfinite(maximum)||minimum<=0||maximum<minimum||next<minimum||next>maximum||next==scale)return false;
         Vec pivot=toWorld({head,{}}).position;
         const double eyeHeight=std::clamp((pivot.y-floor)/scale,.65,2.2);
         scale=next;pivot.y=floor+eyeHeight*scale;
@@ -61,6 +63,12 @@ struct TrackingRig {
         if(!finite(surface)||!finite(head)||!std::isfinite(currentFloor))return false;
         const double clearance=std::clamp((toWorld({head,{}}).position.y-currentFloor)/scale,.65,2.2);
         origin=surface+Vec{0,clearance*scale,0}-rotate(orientation(),head)*scale;return true;
+    }
+    bool smoothTurn(double x,Vec head,bool valid,double dt){
+        if(!valid||!finite(head)||!std::isfinite(x)||!std::isfinite(dt)||dt<=0||std::abs(x)<=.18)return false;
+        const auto pivot=toWorld({head,{}}).position;
+        yaw=std::remainder(yaw-std::clamp(x,-1.,1.)*Pi*.65*std::min(dt,.05),2*Pi);
+        origin=pivot-rotate(orientation(),head)*scale;return true;
     }
     // Keep the physical head pivot fixed when applying a confirmed turn.
     bool snap(double x,double y,Vec head,bool valid,SnapTurnInput::Time now){

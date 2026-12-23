@@ -35,7 +35,9 @@ public:
             ready &= image.state == State::writable;
         }
         if (!ready) return false;
-        draw(indices); // no simulation or GPU work for an incomplete stereo pair
+        // If draw throws, keep ownership for fail-closed teardown. A GPU
+        // failure may leave queued work; it is not safe to release blindly.
+        draw(indices);
         discardWritable(release);
         return true;
     }

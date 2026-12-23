@@ -1,7 +1,7 @@
 name: Quest 2 Leviathan tracked swimming
 on:
   push:
-    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water, leviathan/w04-native-quest-autonomy, physics/nexus-native-human-fish-convergence]
+    branches: [john/leviathan-lab10-build-fix, physics/leviathan-convergence, physics/dipper-questlab11-preview, physics/dipper-questlab12, leviathan/w7-native-shared-water, leviathan/w04-native-quest-autonomy, physics/nexus-native-human-fish-convergence, john/dx12-dlss-and-fractal-polish]
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,6 +15,8 @@ jobs:
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-stereo-test.cpp -o /tmp/scale-vr-test && /tmp/scale-vr-test
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-terrain-test.cpp -o /tmp/scale-vr-terrain && /tmp/scale-vr-terrain
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-rig-test.cpp -o /tmp/scale-vr-rig && /tmp/scale-vr-rig
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-openxr-fractal-test.cpp -o /tmp/scale-vr-openxr-fractal && /tmp/scale-vr-openxr-fractal
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Isrc tests/vr-fractal-lab-host-test.cpp -o /tmp/vr-fractal-lab-host-test && /tmp/vr-fractal-lab-host-test
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-arena-test.cpp -o /tmp/scale-vr-arena && /tmp/scale-vr-arena
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-selection-test.cpp -o /tmp/scale-vr-selection && /tmp/scale-vr-selection
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-world-test.cpp -o /tmp/scale-vr-world && /tmp/scale-vr-world

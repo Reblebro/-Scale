@@ -22,8 +22,9 @@ struct TimingSamples {
 
 enum class FrameOutcome { submitted, runtimeSkip, invalidViews, imageWait };
 
+inline constexpr std::uint64_t Target120HzNs=8'333'333;
 struct FrameTiming {
-    unsigned frames{}, runtimeSkips{}, invalidViews{}, imageWaits{}, submitOverBudget{};
+    unsigned frames{}, runtimeSkips{}, invalidViews{}, imageWaits{}, submitOverBudget{},target120Misses{};
     std::int64_t lastPeriodNs{};
     TimingSamples submitWall, stereoGpu;
     void finish(FrameOutcome outcome,std::uint64_t elapsedNs,std::int64_t periodNs) {
@@ -32,6 +33,7 @@ struct FrameTiming {
         switch(outcome){
             case FrameOutcome::submitted:
                 submitWall.add(elapsedNs);
+                if(elapsedNs>Target120HzNs)++target120Misses;
                 if(periodNs>0&&elapsedNs>static_cast<std::uint64_t>(periodNs))
                     ++submitOverBudget;
                 break;
