@@ -1,4 +1,5 @@
 #include "dx-native.hpp"
+#include "thin-material-scatter.hpp"
 #include "natural-world.hpp"
 #include "dx-geometry-bridge.hpp"
 #include "dx-preview-scene.hpp"
@@ -231,19 +232,25 @@ bool dxHostDiscard(float3 relative,float rawMaterial,float quality) {
     float grain=frac(sin(dot(cell,float3(12.9898,78.233,39.425)))*43758.5453);
     return grain<fieldHost.w;
 }
-float3 dxFieldLight(float3 pos,float3 n,float microAlignmentWidth,uint lightMask) {
+float3 dxFieldLight(float3 pos,float3 n,float microAlignmentWidth,uint lightMask,bool thinScatter,float3 scatterNormal,float3 scatterView,float3 scatterTint,float opticalDepth) {
     float3 light=float3(0,0,0);
     const float trailRadius2=DX_TRAIL_RADIUS_SQUARED;
     [loop] for(int j=0;j<(int)fieldFlags.z;++j){
         if((lightMask&(1u<<(uint)j))==0u)continue;
         float3 d=fieldLamps[j].xyz-pos;float d2=dot(d,d);
-        float strength=fieldLamps[j].w;
+        float strength=fieldLamps[j].w,power=0.;
         if(strength<0. && d2<trailRadius2){
             float fall=1.0-d2/trailRadius2;
             float facing=.48+.52*max(0.0,dot(n,d/max(sqrt(d2),.001)));
-            light+=fieldTints[j].rgb*(-strength)*fall*fall*facing;
+            power=(-strength)*fall*fall;
+            light+=fieldTints[j].rgb*power*facing;
         }else if(strength>0. && d2<30.303){
-            light+=fieldTints[j].rgb*strength*(1.0-d2*.033)/(1.0+d2*.4);
+            power=strength*(1.0-d2*.033)/(1.0+d2*.4);
+            light+=fieldTints[j].rgb*power;
+        }
+        if(thinScatter&&power>0.&&d2>1.e-16){
+            float3 L=d*rsqrt(d2);
+            light+=scatterTint*fieldTints[j].rgb*min(power,2.5)*thinMaterialScatter(dot(scatterNormal,L),dot(scatterNormal,scatterView),dot(scatterView,L),opticalDepth);
         }
     }
     [loop] for(int gateIndex=0;gateIndex<(int)fieldFlags.y;++gateIndex){
@@ -363,7 +370,23 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
             directLight=lerp(1.,direct,weight);
             light*=lerp(float3(1,1,1),lerp(float3(.25,.32,.38),float3(1.04,1,.93),direct),weight);
         }
-        if(layer==9&&drawFogTwoSided.y>.5&&tag>.25&&sun.y>.03&&!submerged){
+        bool sap=layer==13&&!terrain&&abs(tag-.2275390625)<.0001;
+        bool vault=tag>.229&&tag<.240;
+        bool leafScatter=worldOriginQuality.w>=2.&&terrain&&drawFogTwoSided.y>.5&&(layer==9||layer==12);
+        bool amberScatter=worldOriginQuality.w>=2.&&!terrain&&(sap||(layer==18&&vault));
+        bool thinScatter=leafScatter||amberScatter;
+        float3 scatterView=-input.world/max(length(input.world),1.e-8);
+        float3 scatterNormal=receiver;
+)HLSL"
+    R"HLSL(        float opticalDepth=lerp(amberScatter?1.25:.83,amberScatter?.38:.19,saturate(dot(albedo,float3(.30,.59,.11))));
+        if(leafScatter&&tag>.25)opticalDepth*=.30;
+        float3 scatterTint=amberScatter?float3(1.35,.58,.12):layer==12?float3(.85,.55,.20):float3(1.08,1.18,.34);
+        float scatterNV=dot(scatterNormal,scatterView);
+        if(leafScatter&&!submerged){
+            float response=thinMaterialScatter(dot(scatterNormal,sun),scatterNV,dot(scatterView,sun),opticalDepth);
+            light+=scatterTint*waterSunTint.rgb*response*1.45*ambient*lerp(.22,1.,directLight)*smoothstep(.015,.22,sun.y);
+        }
+        if(!leafScatter&&layer==9&&drawFogTwoSided.y>.5&&tag>.25&&sun.y>.03&&!submerged){
             float back=max(0.,dot(-receiver,sun));
             float toward=max(0.,dot(dxUnit(input.world,face),sun));
             float transmit=back*lerp(.38,1.,toward)*lerp(.34,1.,directLight)*smoothstep(.03,.22,sun.y);
@@ -383,15 +406,29 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
             float sharp=1.-saturate(max(fwidth(input.uv.x),fwidth(input.uv.y))*1.2);
             albedo*=1.-finePhase.w*sharp*(1.-smoothstep(.005,.055,min(edge.x,edge.y)));
         }
-        bool sap=layer==13&&!terrain&&abs(tag-.2275390625)<.0001;
-        bool vault=tag>.229&&tag<.240;
         light+=dxLocalLight(input.world,n,localRelic,float3(.28,.83,.76)*.85,localRelic.w*localRelic.w,.28);
         [unroll] for(int localIndex=0;localIndex<2;++localIndex){
             if(vault||sap)light+=dxLocalLight(input.world,n,sapRelic[localIndex],float3(1.03,.49,.13)*.78,sapRelic[localIndex].w,.25);
             if(vault)light+=dxCrackLight(input.world,n,roofCracks[localIndex]);
+            if(amberScatter){
+                float3 d=sapRelic[localIndex].xyz-input.world;
+                float d2=dot(d,d),r2=sapRelic[localIndex].w;
+                if(d2>1.e-16&&r2>0.&&d2<r2){
+                    float3 L=d*rsqrt(d2);float fall=1.-d2/r2;
+                    light+=scatterTint*float3(1.03,.49,.13)*1.6*fall*fall*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
+                }
+                d=roofCracks[localIndex].xyz-input.world;float radius=roofCracks[localIndex].w;
+                if(vault&&radius>0.&&d.y>0.){
+                    float3 L=dxUnit(d,float3(0,1,0));
+                    float lateral=length(d.xz-float2(.27,-.18)*d.y)/radius;
+                    float reach=1.-smoothstep(radius*.85,radius*2.5,d.y);
+                    float dapple=1.-smoothstep(.14,.85,lateral);
+                    light+=scatterTint*float3(1.,.84,.57)*replaySettings.x*dapple*dapple*reach*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
+                }
+            }
         }
         uint lightMask=dxLightMask(input.position.xy);
-        light+=dxFieldLight(input.world,n,microAlignmentWidth,lightMask);
+        light+=dxFieldLight(input.world,n,microAlignmentWidth,lightMask,thinScatter,scatterNormal,scatterView,scatterTint,opticalDepth);
         light+=dxColoredBounce(input.world,n,lightMask);
 )HLSL"
     R"HLSL(        if(submerged&&replayWaterLow.w>.5)
@@ -414,7 +451,7 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
             float fresnel=.035+.965*pow(1.-saturate(dot(v,h)),5.);
             float spec=min(.16,distribution*visibility*fresnel/max(4.*nv*nl,.04));
             lit+=float3(1.,.88,.70)*spec*nl*ambient*directLight*.72;
-            if(layer==9)lit+=albedo*float3(.58,.78,.19)*pow(max(0.,dot(-v,sun)),3.)*ambient*directLight*.28;
+            if(!leafScatter&&layer==9)lit+=albedo*float3(.58,.78,.19)*pow(max(0.,dot(-v,sun)),3.)*ambient*directLight*.28;
         }
         float peak=max(lit.x,max(lit.y,lit.z));
         color=lit*(float3(1.06,1.04,1.025)-.08*min(lit,1.));
@@ -483,7 +520,7 @@ float4 skyPS(SkyVertex v):SV_TARGET {
     return float4(depthRange.z>0.5?max(color,float3(0,0,0)):saturate(color),1.0);
 }
 )HLSL";
-std::string worldReplayShaderSource(){return std::string("#define DX_TRAIL_RADIUS_SQUARED 40.96\n")+std::string("#define DX_FRACTAL_SHARED_GEOLOGY 1\n#define DX_TERRAIN_MATERIAL 1\n")+shaderSource+dxfractal::MaterialArrayHlsl+dxfractal::WorldMaterialHlsl+dxfractal::TerrainMaterialHlsl+dxshadow::SamplingHlsl+dxfractal::AtmosphereHlsl+dxwater::Hlsl+dxlight::ShaderHlsl+replayPixelSource;}
+std::string worldReplayShaderSource(){return std::string("#define DX_TRAIL_RADIUS_SQUARED 40.96\n")+std::string("#define DX_FRACTAL_SHARED_GEOLOGY 1\n#define DX_TERRAIN_MATERIAL 1\n")+shaderSource+dxfractal::MaterialArrayHlsl+dxfractal::WorldMaterialHlsl+dxfractal::TerrainMaterialHlsl+dxshadow::SamplingHlsl+dxfractal::AtmosphereHlsl+dxwater::Hlsl+dxlight::ShaderHlsl+thinscatter::Shader+replayPixelSource;}
 void check(HRESULT hr,const char* where){
     if(SUCCEEDED(hr))return;
     std::ostringstream msg;msg<<where<<" failed (HRESULT 0x"<<std::hex<<std::uppercase<<static_cast<unsigned>(hr)<<")";

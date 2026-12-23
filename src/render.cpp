@@ -1,4 +1,5 @@
 #include "dx-geology-volume.hpp"
+#include "thin-material-scatter.hpp"
 #include "world-material-textures.hpp"
 #include <cstring>
 #if defined(__SSE2__) || defined(_M_X64)
@@ -399,6 +400,7 @@ uniform vec4 fieldLunar; // sky moon direction and night contribution
 uniform float depthNear,depthNormalization;
 #endif
 out vec4 pixel;
+)GLSL") + thinscatter::Shader + std::string(R"GLSL(
 // The noise is a volume in world units. A newly cut wall samples the same
 // folded beds as its floor and neighboring chunks, at every mesh resolution.
 vec3 groundColor(vec3 p,vec3 normal,out float relief){
@@ -1279,9 +1281,24 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         // openings. Local lamps and the torch are added afterwards.
         light*=mix(vec3(1.0),mix(vec3(.25,.32,.38),vec3(1.04,1.00,.93),direct),shadowWeight);
     }
+    bool sap=layer==13&&!terrainSurface&&abs(coastalReceiver-.2275390625)<.0001;
+    bool leafScatter=surfaceQuality>=2&&terrainSurface&&twoSidedLeaf&&(layer==9||layer==12);
+    bool amberScatter=surfaceQuality>=2&&!terrainSurface&&(sap||(layer==18&&coastalReceiver>.229&&coastalReceiver<.240));
+    bool thinScatter=leafScatter||amberScatter;
+    vec3 scatterView=-surface/max(length(surface),1.e-8);
+    vec3 scatterNormal=geometricNormal;
+    float opticalDepth=mix(amberScatter?1.25:.83,amberScatter?.38:.19,clamp(dot(albedo,vec3(.30,.59,.11)),0.,1.));
+    if(leafScatter&&coastalReceiver>.25)opticalDepth*=.30;
+    vec3 scatterTint=amberScatter?vec3(1.35,.58,.12):layer==12?vec3(.85,.55,.20):vec3(1.08,1.18,.34);
+    float scatterNV=dot(scatterNormal,scatterView);
+    if(leafScatter && !submerged){
+        float response=thinMaterialScatter(dot(scatterNormal,fieldSun),scatterNV,dot(scatterView,fieldSun),opticalDepth);
+        light+=scatterTint*sunTint*response*1.45*ambient*mix(.22,1.,directLight)*smoothstep(.015,.22,fieldSun.y);
+    }
+    // Preserve the inexpensive earlier leaf path for the low quality tier.
     // Ultra's marked thin leaf cards transmit a little warm green light
     // toward the observer. No alpha blend; sky holes are actual geometry.
-    if(layer==9 && twoSidedLeaf && coastalReceiver>.25 && fieldSun.y>.03 && !submerged){
+    if(!leafScatter && layer==9 && twoSidedLeaf && coastalReceiver>.25 && fieldSun.y>.03 && !submerged){
         float back=max(0.,dot(-geometricNormal,fieldSun));
         float toward=max(0.,dot(normalize(surface),fieldSun));
         float transmit=back*mix(.38,1.,toward)*mix(.34,1.,directLight)*smoothstep(.03,.22,fieldSun.y);
@@ -1353,18 +1370,25 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             power=lamps[i].w*(1.0-d2*0.033)/(1.0+d2*0.4);
             light+=lampTint[i]*lamps[i].w*(1.0-d2*0.033)/(1.0+d2*0.4);
         }
+        if(thinScatter&&power>0.&&d2>1.e-16){
+            vec3 L=delta*inversesqrt(d2);
+            light+=scatterTint*lampTint[i]*min(power,2.5)*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
+        }
         // Only the strongest front-side lamp gets a sheen evaluation.
         if(materialGloss && power>glossLampPower && d2>.0001 && dot(glossNormal,delta)>0.){
             glossLampPower=power;glossLampRay=delta*inversesqrt(d2);glossLampColor=lampTint[i];
         }
     }
-    bool sap=layer==13&&!terrainSurface&&abs(coastalReceiver-.2275390625)<.0001;
     if(fractalSurface||sap)for(int i=0;i<rootheartSapCount;++i){
         vec3 d=rootheartSap[i].xyz-surface;
         float fall=max(0.,1.-dot(d,d)/rootheartSap[i].w);
         if(fall>0.){
             float facing=.25+.75*max(dot(normalize(faceNormal),d/max(length(d),.00015)),0.);
             light+=vec3(1.03,.49,.13)*(.78*fall*fall*facing);
+            if(amberScatter&&dot(d,d)>1.e-16){
+                vec3 L=d/length(d);
+                light+=scatterTint*vec3(1.03,.49,.13)*1.6*fall*fall*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
+            }
         }
     }
     if(fractalLight.w>0.){
@@ -1377,7 +1401,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         }
     }
 )GLSL") +
-    std::string(R"GLSL(    if(fractalSurface&&fractalCrackStrength>0.){
+    std::string(R"GLSL(    if((fractalSurface||amberScatter)&&fractalCrackStrength>0.){
         for(int i=0;i<2;i++){
             vec3 delta=fractalCracks[i].xyz-surface;
             float radius=fractalCracks[i].w;
@@ -1390,6 +1414,10 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             float dapple=1.-smoothstep(.14,.85,lateral);
             float facing=.18+.82*max(0.,dot(normalize(faceNormal),normalize(delta)));
             light+=vec3(1.,.84,.57)*fractalCrackStrength*dapple*dapple*reach*facing;
+            if(amberScatter){
+                vec3 L=normalize(delta);
+                light+=scatterTint*vec3(1.,.84,.57)*fractalCrackStrength*dapple*dapple*reach*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
+            }
         }
     }
     for(int i=0;i<gateLightCount;i++){
@@ -1517,7 +1545,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         float spec=min(.16,distribution*visibility*fresnel/max(4.*nv*nl,.04));
         lit+=vec3(1.,.88,.70)*spec*nl*ambient*directLight*.72;
     }
-    if(surfaceQuality==3 && terrainSurface && layer==9){
+    if(!leafScatter && surfaceQuality==3 && terrainSurface && layer==9){
         // Grass blades and canopy leaves keep their existing thin-surface
         // transmission in addition to the bounded cuticle sheen.
         vec3 V=-surface*inversesqrt(max(dot(surface,surface),1e-8));
