@@ -43,7 +43,8 @@ float2 dxCapturedCapillary(float2 p,float frequency,float2 phase,float2 dx,float
     return float2(.855004,.518622)*slopes.x*.105+float2(-.476283,.879291)*slopes.y*.075;
 }
 float3 dxCapturedWaterColumn(float3 radiance,float path,float fog,float relativeY) {
-    float3 extinction=fieldExtinction.xyz,scattered=skyColor.rgb;
+    float3 extinction=fieldExtinction.xyz;
+    float3 scattered=skyColor.rgb;
     if(replayWaterMist.w<-.5){
         float a=max(0.,replayWaterControl.w),b=max(0.,replayWaterControl.w-relativeY);
         float depth=(smoothstep(.55,7.5,a)+4.*smoothstep(.55,7.5,.5*(a+b))+smoothstep(.55,7.5,b))/6.;
@@ -67,7 +68,7 @@ float3 dxCapturedWater(float3 surface,float3 geometry,float2 uv,float3 surfaceDx
     float2 micro=0.;
     bool organic=replayWaterCurl.w>1.&&abs(geometry.y)>.65;
     if(abs(geometry.y)>.65){
-        float2 slope;
+        float2 slope=float2(0.,0.);
         if(organic)slope=dxCapturedOcean(p,dx,dy,crest,micro);
         else{
             const float3 kx=float3(.67,-1.37,5.7),kz=float3(.39,1.75,2.8);
@@ -85,11 +86,12 @@ float3 dxCapturedWater(float3 surface,float3 geometry,float2 uv,float3 surfaceDx
     }
     reflectionNormal=N;
     float facing=abs(dot(N,eye));
+    float3 result=float3(0.,0.,0.);
     if(submerged){
         float window=smoothstep(.60,.71,facing);
         float3 water=lerp(float3(.015,.12,.18),float3(.26,.51,.55),window)*(.36+.64*ambient);
-        return dxCapturedWaterColumn(water*(.94+.12*window),travel,fog,surface.y);
-    }
+        result=dxCapturedWaterColumn(water*(.94+.12*window),travel,fog,surface.y);
+    }else{
     float grazing=1.-facing,grazing2=grazing*grazing;
     float fresnel=.0204+.9796*grazing2*grazing2*grazing;
     float reflectionY=abs(reflect(-eye,N).y);
@@ -168,8 +170,10 @@ float3 dxCapturedWater(float3 surface,float3 geometry,float2 uv,float3 surfaceDx
         float scatter=pow(max(0.,dot(ray,sun)),4.);
         farColor+=farAir+float3(.16,.064,.022)*replayWaterSun.w*scatter;
     }
-    return dxWeatherAir(lerp(color,farColor,fogAmount),ray,lerp(travel,replayWaterWeather.z,fogAmount),
+    result=dxWeatherAir(lerp(color,farColor,fogAmount),ray,lerp(travel,replayWaterWeather.z,fogAmount),
         sun,replayWaterSun.w,replayWaterWeather,replayWaterMist);
+    }
+    return result;
 }
 float3 dxProjectedWater(float3 relativePoint,float3 dx3,float3 dy3,float3 normal,float tag,int layer,
                         float directLight){
