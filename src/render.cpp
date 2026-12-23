@@ -1835,7 +1835,8 @@ void main(){
     pixel=vec4(clamp(result,0.,1.),1);
 }
 )GLSL";
-constexpr const char* skyFragment=R"GLSL(#version 330 core
+// Keep individual literals well below the MSVC budget as sky art grows.
+const std::string skyFragmentStorage = std::string(R"GLSL(#version 330 core
 in vec2 screen;
 out vec4 pixel;
 uniform vec3 forward,right,up,sky;
@@ -1953,7 +1954,7 @@ vec3 planetCrust(vec3 p,vec3 key){
     vec3 stone=mix(vec3(.20,.16,.15),vec3(.64,.42,.30),smoothstep(.23,.77,coarse));
     return stone*(.07+1.10*sun)*relief+vec3(.019,.026,.042)*(1.-sun)+vec3(.22,.11,.045)*pow(1.-max(0.,n.z),4.)*sun;
 }
-void main(){
+)GLSL")+R"GLSL(void main(){
     vec3 ray=normalize(forward+(screen.x*aspect*right+screen.y*up)/fov);
     float h=clamp(ray.y,0.0,1.0);
     vec3 outputColor=sky;
@@ -2122,6 +2123,7 @@ void main(){
     pixel=vec4(weatherAir(outputColor,ray,fieldWeather.z),1.0);
 }
 )GLSL";
+const char* skyFragment=skyFragmentStorage.c_str();
 constexpr const char* hudVertex=R"GLSL(#version 330 core
 layout(location=0) in vec2 pos;
 layout(location=1) in vec2 uv;
