@@ -32,17 +32,18 @@ struct Panel {
     }
     Rect zoomButton() const {return at(frame.w/s-151,frame.h/s-72,133,25);}
     Rect row(int n,Page page) const{
+        if(page==Page::Dispatch)return at(18+(n%2)*288,109+(n/2)*50,282,45);
         return page==Page::Journal?at(18,109+n*47,frame.w/s-36,42):
              at(18,109+n*56,frame.w/s-36,51);
     }
     Rect button(Page page) const {
-        return at(frame.w/s-184,page==Page::Journal?400:323,166,29);
+        return at(frame.w/s-184,page==Page::Journal?400:page==Page::Dispatch?379:323,166,29);
     }
 };
 inline Panel panel(Page page,int width,int height,bool scout=false,bool tabs=true){
     const float w=page==Page::Map?438.f:606.f;
     const float h=page==Page::Map?(tabs?(scout?642.f:617.f):(scout?484.f:462.f)):
-        page==Page::Journal?458.f:379.f;
+        page==Page::Journal?458.f:page==Page::Dispatch?432.f:379.f;
     const float s=std::max(.0001f,std::min({2.2f,width/1280.f,height/720.f,
                      float(std::max(1,width-12))/(w+10),float(std::max(1,height-12))/(h+12)}));
     return {{(width-w*s)*.5f,(height-h*s)*.5f,w*s,h*s},s};

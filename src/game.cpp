@@ -3822,7 +3822,7 @@ bool Game::observeGarden(){
     if(deviceTarget||gateTarget)return false;
     const auto name=std::string(lantern_gardens::Names[*id]);
     if(gardenLog.observe(*id))
-        message(name+" logged on the Survey Map. The colony brightens as you swim near.");
+        message(name+" logged. Its glow pulses in the Echo Wreck's old signal rhythm.");
     else message(name+" / Already logged. Leave the colony intact.");
     return true;
 }
@@ -4664,6 +4664,15 @@ int Game::tideDispatchObservations() const{
         if(tidePoolSites[i]&&tidePoolLog.seen(i))++n;
     return n;
 }
+keeper_dispatch::Evidence Game::dispatchEvidence() const{
+    keeper_dispatch::Evidence out;
+    for(const auto& id:fractalJournal.found)if(id.kind>=0&&id.kind<=2)out.hosts|=1u<<unsigned(id.kind);
+    for(const auto& id:fractalNestedJournal.found)if(id.kind>=0&&id.kind<=2)out.nested|=1u<<unsigned(id.kind);
+    for(int i=0;i<lantern_gardens::Count;++i)if(gardenSites[i]&&gardenLog.seen(i))++out.gardens;
+    out.wreck=worldThreads.tideLogFiled();
+    out.keel=keelSurvey.stage()==keel_survey::Stage::Calibrated;
+    return out;
+}
 bool Game::dispatchActionAvailable() const{
     using namespace keeper_dispatch;
     if(dispatchRow==0){
@@ -4674,8 +4683,12 @@ bool Game::dispatchActionAvailable() const{
     if(!fieldKitService())return false;
     if(dispatchRow==1)return !dispatchLog.has(Receipt::TideChart)&&
         tideDispatchObservations()>=RequiredMarks&&progression.canEarn(TideChartPay);
-    return !dispatchLog.has(Receipt::RepairSupply)&&bag[Iron]>=IronBlocks*FullBlock&&
+    if(dispatchRow==2)return !dispatchLog.has(Receipt::RepairSupply)&&bag[Iron]>=IronBlocks*FullBlock&&
         bag[Quartz]>=QuartzBlocks*FullBlock&&progression.canEarn(RepairSupplyPay);
+    if(dispatchRow<3||dispatchRow>=Count)return false;
+    const auto r=Expanded[std::size_t(dispatchRow-3)];
+    return !dispatchLog.has(r)&&ready(r,dispatchEvidence())&&progression.canEarn(payment(r))&&
+        (r!=Receipt::WaystoneRepair||(bag[Copper]>=2*FullBlock&&bag[Quartz]>=FullBlock));
 }
 void Game::activateDispatch(){
     using namespace keeper_dispatch;
@@ -4707,13 +4720,27 @@ void Game::activateDispatch(){
         }
         dispatchNotice=dispatchLog.tideChart(tideDispatchObservations(),true,progression)?
             "Tide-pool chart filed. +8 Lifebloom.":"Make space for 8 Lifebloom.";
-    }else{
+    }else if(dispatchRow==2){
         if(dispatchLog.has(Receipt::RepairSupply)){dispatchNotice="Repair stock already delivered.";return;}
         if(bag[Iron]<IronBlocks*FullBlock||bag[Quartz]<QuartzBlocks*FullBlock){
             dispatchNotice="Bring 3 iron blocks and 2 quartz blocks.";return;
         }
         dispatchNotice=dispatchLog.repairSupply(true,FullBlock,bag[Iron],bag[Quartz],progression)?
             "Stock accepted: 3 iron and 2 quartz traded for 10 Lifebloom.":"Make space for 10 Lifebloom.";
+    }else if(dispatchRow>=3&&dispatchRow<Count){
+        const auto r=Expanded[std::size_t(dispatchRow-3)];
+        if(dispatchLog.has(r)){dispatchNotice="This expedition is already filed.";return;}
+        if(!ready(r,dispatchEvidence())){dispatchNotice="Follow the clues in any order, then come back.";return;}
+        const bool hadCompass=dispatchLog.compass();
+        if(!dispatchLog.file(r,dispatchEvidence(),true,FullBlock,bag[Copper],bag[Quartz],progression)){
+            dispatchNotice=r==Receipt::WaystoneRepair?"Bring two copper and one quartz block; leave room for payment.":"Make space for the expedition reward.";
+            return;
+        }
+        dispatchNotice="Record accepted. +"+std::to_string(payment(r))+" Lifebloom.";
+        if(!hadCompass&&dispatchLog.compass()){
+            dispatchNotice="Both records joined. Resonant Compass calibrated.";
+            compassScanAt=-1.;
+        }
     }
 }
 void Game::drawDispatch(){
@@ -4728,21 +4755,33 @@ void Game::drawDispatch(){
     const int readyMarks=tideDispatchObservations();
     int availableMarks=0;
     for(const auto& at:tidePoolSites)availableMarks+=bool(at);
-    const std::array<std::string,Count> state{
+    std::array<std::string,Count> state{
         lead==Lead::Closed?"ARCHIVED":lead==Lead::Unavailable?"NO ROUTE":lead==Lead::Return?"READY TO FILE":
             std::to_string(dispatchLog.clues(worldThreads,keelSurvey))+" / 5 CLUES",
         dispatchLog.has(Receipt::TideChart)?"FILED":availableMarks<RequiredMarks?"NO SITES":
             std::to_string(std::min(readyMarks,RequiredMarks))+" / 2 MARKS",
         dispatchLog.has(Receipt::RepairSupply)?"DELIVERED":"3 IRON / 2 QUARTZ"
     };
+    const auto evidence=dispatchEvidence();
+    const int hosts=int(bool(evidence.hosts&Coast))+int(bool(evidence.hosts&Root))+int(bool(evidence.hosts&Waystone));
+    const std::array<std::string,5> progress{
+        std::to_string(hosts)+" / 3 MINIATURE RELICS",
+        std::to_string(std::min(evidence.gardens,2))+" / 2 REEFS + WRECK",
+        "ROOT + AMBER SEED RELICS",
+        "RECORDER + KEEL BEARING",
+        "WAYMARK + 2 COPPER / QUARTZ"
+    };
+    for(std::size_t i=0;i<Expanded.size();++i)
+        state[i+3]=dispatchLog.has(Expanded[i])?"FILED":
+            ready(Expanded[i],evidence)?"READY AT CAMP":progress[i];
     for(int i=0;i<Count;++i){
         const auto row=view.row(i,SurveyPage::Dispatch);
         const bool focused=i==dispatchRow;
         renderer.rect(row.x,row.y,row.w,row.h,focused?Color{.13f,.25f,.29f,.98f}:
             row.contains(menuMouseX,menuMouseY)?Color{.17f,.20f,.29f,.98f}:Color{.08f,.15f,.19f,.98f});
         if(focused)renderer.rect(row.x,row.y,3*s,row.h,mint);
-        surveyLine(renderer,{row.x+12*s,row.y+7*s,row.w*.58f,18*s},names[i],creamInk,.91f*s);
-        surveyLine(renderer,{row.x+12*s,row.y+29*s,row.w*.8f,14*s},state[i],goldInk,.67f*s);
+        surveyLine(renderer,{row.x+12*s,row.y+7*s,row.w-24*s,18*s},names[i],creamInk,.82f*s);
+        surveyLine(renderer,{row.x+12*s,row.y+26*s,row.w-24*s,14*s},state[i],goldInk,.62f*s);
     }
     std::string_view hint;
     if(dispatchRow==0){
@@ -4760,14 +4799,24 @@ void Game::drawDispatch(){
     }else if(dispatchRow==1){
         hint=availableMarks<RequiredMarks?"Not enough tide-pool sites in this region.":
             "Shrink, log two distinct tide-pool marks, then return to camp for 8 Lifebloom.";
-    }else hint="Deliver 3 iron blocks and 2 quartz blocks at camp for 10 Lifebloom.";
-    surveyLine(renderer,view.at(22,279,560,20),hint,menuInk,.73f*s);
-    surveyLine(renderer,view.at(22,302,560,18),dispatchNotice.empty()?
-        "Accepting a lead never moves you or locks another route.":dispatchNotice,menuAccent,.71f*s);
+    }else if(dispatchRow==2)hint="Deliver 3 iron blocks and 2 quartz blocks at camp for 10 Lifebloom.";
+    else{
+        constexpr std::array<std::string_view,5> clues{
+            "The old keeper's tide mark leads to Tidelace, Rootheart and Waymark relics.",
+            "Follow the Echo Wreck's warning to two living Lantern Gardens and the keel.",
+            "Study Rootheart's tiny inhabitants and recover the nested Amber Seed relic.",
+            "Read the Echo Wreck recorder, then chart its keel bearing at the camp desk.",
+            "Find Waymark Chamber; return with two copper blocks and one quartz to restore its marker."
+        };
+        hint=clues[std::size_t(std::clamp(dispatchRow-3,0,4))];
+    }
+    surveyLine(renderer,view.at(22,315,560,20),hint,menuInk,.70f*s);
+    surveyLine(renderer,view.at(22,342,560,18),dispatchNotice.empty()?
+        dispatchLog.compass()?"RESONANT COMPASS ACTIVE / nearby anomalies only":"All expeditions are optional; join both new records for a Resonant Compass.":dispatchNotice,menuAccent,.71f*s);
     const auto action=view.button(SurveyPage::Dispatch);
-    const auto label=dispatchRow==0?"Open lead":dispatchRow==1?"File chart":"Deliver stock";
+    const auto label=dispatchRow==0?"Open lead":dispatchRow==1?"File chart":dispatchRow==2?"Deliver stock":"File expedition";
     surveyButton(renderer,action,s,label,false,action.contains(menuMouseX,menuMouseY),dispatchActionAvailable());
-    surveyLine(renderer,view.at(22,326,370,25),
+    surveyLine(renderer,view.at(22,382,370,25),
         gamepadConnected?"D-pad: browse / A or Cross: confirm":"Arrows: browse / Enter: confirm",menuMuted,.65f*s);
 }
 
@@ -5118,6 +5167,31 @@ void Game::drawHud(){
     const bool scoutTelemetry=scoutSub.piloting&&scoutSub.position&&modernWorld&&world.seed&&world.sculptedTerrain;
     const double heightMeters=level>=0?micro::details(level).cellMeters*innerSize():body();
     heighthud::draw(renderer,px,py,s,meters(hullHeight()*heightMeters)+" tall");
+    if(dispatchLog.compass()&&surveyReady&&level<0&&!flying&&!map&&!paused&&body()==1.){
+        const Vec origin=scoutSub.piloting&&scoutSub.position?*scoutSub.position:feet;
+        if(compassScanAt<0.||playTime<compassScanAt||playTime-compassScanAt>=.75){
+            compassScanAt=playTime;compassSignal.reset();compassOcean=false;
+            double best=30.;
+            if(swimming.active||scoutSub.piloting){
+                for(int i=0;i<lantern_gardens::Count;++i)if(gardenSites[i]&&!gardenLog.seen(i)){
+                    const double d=length(*gardenSites[i]-origin);
+                    if(d<best){best=d;compassSignal=*gardenSites[i];compassOcean=true;}
+                }
+            }else{
+                for(const auto& a:nearbyFractalAnchors(origin))
+                    if(!fractalJournal.contains(a)&&length(a.base-origin)<best&&admitFractal(a)){
+                        best=length(a.base-origin);compassSignal=a.base;
+                    }
+            }
+        }
+        if(compassSignal){
+            Vec d=*compassSignal-origin;
+            if(length(d)<=30.){
+                const std::string label=std::string(compassOcean?"REEF RESONANCE ":"MICRO RESONANCE ")+bearing(std::atan2(d.x,-d.z));
+                heighthud::draw(renderer,px,py+54*s,s,label);
+            }
+        }
+    }
     if(level>=0)renderer.text(px,py+26*s,micro::details(level).name,soft,0.78f*s);
     else if(scoutSub.piloting && wantsCapture()){
         const auto hatch=gamepadConnected?gamepad::physicalName(gamepadBindings->physical(1)):bindings->name(platform::E);
@@ -6177,7 +6251,7 @@ void Game::load(){
     swimming.reset();
     worldThreads={};
     personalWaypoint={};waypointPicking=false;surveyMapScale=survey_nav::Scale::Overview;
-    visited.clear();surveyAtlas.clear();gardenLog={};tidePoolLog={};dispatchLog={};
+    visited.clear();surveyAtlas.clear();gardenLog={};tidePoolLog={};dispatchLog={};compassScanAt=-1.;compassSignal.reset();compassOcean=false;
     fieldKits={};
     keelSurvey={};
     echoShoal.reset();fishMeshRevision=0;coastalFish.clear();
@@ -6865,29 +6939,53 @@ void Game::previewNorth(const std::filesystem::path& path){
 void Game::previewGoblin(const std::filesystem::path& path){
     if(!modernWorld || !world.seed)throw std::runtime_error("Goblin preview requires a modern world");
     const auto seed=*world.seed;
-    double z=44;
-    while(z<100 && (!natural::trailLand(0,z,seed) || !natural::trailLand(0,z+4,seed)))z+=2;
-    const auto onTrail=[&](double depth){double x=natural::trailX(0,depth,seed);return Vec{x,natural::surfaceHeight(x,depth,seed)+.015,depth};};
-    feet=onTrail(z);world.stream(floorCell(feet),2);
-    auto ground=[&](Vec p){if(const auto* r=world.roof(floorCell(p)))p.y=r->height(p.x-std::floor(p.x),p.z-std::floor(p.z))+.015;return p;};
-    feet=ground(feet);family=level=-1;witness.active=false;
-    auto& guard=goblin();guard.feet=ground(onTrail(z+2.6));
-    guard.yaw=std::atan2(feet.x-guard.feet.x,feet.z-guard.feet.z)+.25;
+    readOnly();combatEnabled=false;witness.active=false;family=level=-1;armed=false;
+    if(const char* preset=std::getenv("SCALE_GOBLIN_VISUAL_PRESET")){
+        if(std::string_view(preset)=="standard")renderer.graphics().preset(1);
+        else if(std::string_view(preset)=="high")renderer.graphics().preset(2);
+    }
+    // The surface faction guards are fortress-cell scale. Populate their
+    // real seeded district and choose a physically clear camera at that scale.
+    // Never place a full-size fictitious actor on the overworld trail.
+    settlement::Territories::install(world,seed,territoryFocus);
+    territoryReady=true;territoryBuildStage=20;activeGoblinVillage=0;
+    zoom=goalZoom=FineDepth;precision=FineDepth;
+    const double cell=settlement::Fortress::cell;
+    auto& guard=goblin();world.stream(floorCell(guard.feet),2);
+    territoryOrder=settlement::Territories::constructionOrder(guard.feet,seed,territoryFocus);
+    guard.yaw=0.;
     solarClock=solarcycle::CycleSeconds*.40;night=false;flashlight=false;
-    auto capturePose=[&](const char* label){const Vec target=guard.feet+Vec{0,.80,0}-camera();
-        yaw=std::atan2(target.x,-target.z);pitch=std::atan2(target.y,std::hypot(target.x,target.z));
+    auto capturePose=[&](const char* label,double range){
+        bool found=false;
+        for(int i=0;i<16&&!found;++i){
+            const double a=i*Pi/8.;
+            Vec candidate=guard.feet+Vec{std::sin(a)*range*cell,.35*cell,std::cos(a)*range*cell};
+            if(overlapsField(candidate,body()))continue;
+            const double drop=sweepField(candidate,body(),1,-2.*cell,PlayerHeight);
+            if(drop<=-2.*cell)continue;
+            candidate.y+=drop+.015*cell;
+            if(overlapsField(candidate,body()))continue;
+            const Vec eye=candidate+Vec{0,EyeHeight*body(),0};
+            const Vec target=guard.feet+Vec{0,.80*goblinScale(),0}-eye;
+            if(world.ray(eye,unit(target),FineDepth,length(target)-.10*cell))continue;
+            feet=candidate;yaw=std::atan2(target.x,-target.z);pitch=std::atan2(target.y,std::hypot(target.x,target.z));
+            found=true;
+        }
+        if(!found)throw std::runtime_error("Goblin proof: no clear camera on the real district floor");
+        benchmarkGoblinSubmissions=0;
         for(int frame=0;frame<8;frame++)draw(1280,720);
-        capture(path.string()+"-"+label+".ppm");};
-    capturePose("idle");
-    feet=ground(onTrail(z+1.10));flashlight=true;capturePose("close");
-    feet=ground(onTrail(z));flashlight=false;
+        if(benchmarkGoblinSubmissions<=0)throw std::runtime_error("Goblin proof did not draw an actual guard");
+        benchmarkGoblinSubmissions=-1;
+        capture(path.string()+"-"+label+".ppm");
+    };
+    capturePose("idle",4.4);
+    flashlight=true;capturePose("close",2.2);flashlight=false;
     guard.visualClock=.5;guard.stride=Pi*.5;guard.visualMotion=1.;
-    capturePose("moving");
-    // Verify existing guard hit detection and chest state remain intact.
-    Vec direction=unit(guard.feet+Vec{0,.9,0}-camera());
-    if(goblinHit(camera(),direction,8)>=8 || guard.health!=110 || guard.looted)
+    capturePose("moving",4.4);
+    const Vec direction=unit(guard.feet+Vec{0,.9*goblinScale(),0}-camera());
+    if(goblinHit(camera(),direction,8.*cell)>=8.*cell || guard.health!=110 || guard.looted)
         throw std::runtime_error("Goblin rendering changed the guard's gameplay state");
-    std::cout<<"Articulated goblin rendered in the actual surface world; guard hit and chest state intact.\n";
+    std::cout<<"Articulated goblin rendered in the actual surface world at physical scale; guard hit and chest state intact.\n";
 }
 
 void Game::previewWitness(const std::filesystem::path& path){
@@ -8098,6 +8196,22 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     require(std::any_of(flora.begin(),flora.end(),[&](const auto& p){
         return p.name==lantern_gardens::Names[garden];}),
         "observed colony appears as a named destination on the atlas");
+    // The new deep story consumes the real reef journal, not a second
+    // quest counter. Observe another physically reachable colony in any order.
+    int secondGarden=-1;
+    for(int id=0;id<lantern_gardens::Count&&secondGarden<0;++id)if(id!=garden&&gardenSites[id]){
+        world.stream(floorCell(*gardenSites[id]),1);
+        const auto wet=submergedGarden(id);if(!wet)continue;
+        for(Vec offset:{Vec{0,.31,2.1},Vec{0,.31,-2.1},Vec{2.1,.31,0},Vec{-2.1,.31,0}}){
+            feet=*wet+offset;swimming.active=true;grounded=false;
+            const Vec dir=*wet+GardenCenter-camera();yaw=std::atan2(dir.x,-dir.z);pitch=std::atan2(dir.y,std::hypot(dir.x,dir.z));
+            if(overlapsField(feet,body())||aimedGarden()!=id)continue;
+            key(E);if(gardenLog.seen(id)){secondGarden=id;break;}
+        }
+    }
+    require(secondGarden>=0&&dispatchEvidence().gardens>=2&&
+        keeper_dispatch::ready(keeper_dispatch::Receipt::DeepLantern,dispatchEvidence()),
+        "two real submerged observations combine with wreck and keel evidence");
     // Coastal micro-marks are independent of the journal's quests or payout.
     int tideMark=-1;
     for(int id=0;id<tide_pool_marks::Count;++id)if(tidePoolSites[id]){
@@ -8416,7 +8530,33 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         restored.dispatchRow=2;restored.activateDispatch();
         require(restored.progression.balance()==restoredBalance,"restored contracts cannot pay twice");
         std::cout<<"PASS Keeper Dispatches: optional physical chain, atlas and supply contracts, receipts and reload\n";
-        restored.readOnly();
+        // This loaded campaign carries two actual reef observations, the
+        // recovered recorder and the calibrated keel. File both new branches.
+        // The native loader restores position before the first grounding
+        // tick. Use the exact same seeded-camp witness setup as travel()
+        // above; production still requires the grounded on-foot service.
+        restored.feet=restored.worldThreadSites.at(threads::Place::Camp);
+        restored.precision=0;restored.zoom=restored.goalZoom=0.;
+        restored.level=-1;restored.flying=false;restored.swimming.reset();
+        restored.world.stream(floorCell(restored.feet),1);
+        require(!restored.world.waterAt(restored.camera()),"restored camp is dry");
+        restored.grounded=true;
+        require(restored.fieldKitService(),"restored camp permits new expedition hand-in");
+        const auto beforeNew=restored.progression.balance();
+        restored.dispatchRow=4;restored.activateDispatch();restored.activateDispatch();
+        restored.dispatchRow=6;restored.activateDispatch();restored.activateDispatch();
+        require(restored.dispatchLog.has(Receipt::DeepLantern)&&restored.dispatchLog.has(Receipt::TrenchChart)&&
+            restored.progression.balance()==beforeNew+38&&!restored.dispatchLog.compass(),
+            "independent deep chapter and trench contract paid once from real discoveries");
+        restored.setSurveyPage(SurveyPage::Dispatch);
+        restored.map=true;restored.draw(1280,720);
+        auto expanded=output;expanded+=".expanded-dispatch.ppm";restored.capture(expanded);
+        const auto expandedSave=temp/"dispatch-expanded.save";
+        restored.saveFile=expandedSave;require(restored.save(),"save new receipt schema");restored.readOnly();
+        Game expandedReload(renderer,data,expandedSave,true,true);expandedReload.readOnly();
+        require(expandedReload.dispatchLog.has(Receipt::DeepLantern)&&expandedReload.dispatchLog.has(Receipt::TrenchChart)&&
+            expandedReload.progression.balance()==beforeNew+38,"new optional ocean receipts survive campaign reload");
+        std::cout<<"PASS expanded Keeper Dispatches: deep chapter, trench chart, UI and schema-2 reload\n";
     }
     {
         std::ofstream fixture(sample,std::ios::binary);
@@ -11932,12 +12072,15 @@ bool Game::useFractal(){
     if(fractalNestedRelicTarget&&fractalNestedActive&&fractalNested){
         const auto a=fractalNested->chamber.anchor;
         if(fractalNestedJournal.discover(a)){
-            message(std::string("Rare survey relic: ")+fractal::nestedName(a.kind));
+            message(std::string("Rare survey relic: ")+fractal::nestedName(a.kind)+(a.kind==fractal::Kind::Root?" / The living root shelters a whole colony.":" / A smaller echo of the keeper's mark."));
             fractalNestedRelicTarget=false;return true;
         }
     }
     if(!fractalRelicTarget||!fractalJournal.discover(fractalSite->anchor))return false;
-    message(std::string("Discovered: ")+fractal::name(fractalSite->anchor.kind));
+    const auto kind=fractalSite->anchor.kind;
+    const char* inscription=kind==fractal::Kind::Coast?" / The tide carries the warning inland.":
+        kind==fractal::Kind::Root?" / Beneath the root, the warning sleeps in amber.":" / The waymark joins the tide and root signs.";
+    message(std::string("Discovered: ")+fractal::name(kind)+inscription);
     fractalRelicTarget=false;
     return true;
 }
@@ -12333,6 +12476,14 @@ void Game::verifyFractal(const std::filesystem::path& data,const std::filesystem
     std::filesystem::remove(scratch);
     std::cout<<"PASS fractal seeded host discovery, same coordinates, authoritative floor/walls, side exits, native journal and macro release\n";
     std::cout<<"PASS nested fractal three hosts, two physical tiers, no teleport, safe grow and native journal reload\n";
+    const auto evidence=dispatchEvidence();
+    require(evidence.discovered(keeper_dispatch::Coast|keeper_dispatch::Root|keeper_dispatch::Waystone)&&
+        (evidence.nested&keeper_dispatch::Root)&&
+        keeper_dispatch::ready(keeper_dispatch::Receipt::HiddenRoad,evidence)&&
+        keeper_dispatch::ready(keeper_dispatch::Receipt::HabitatSurvey,evidence)&&
+        keeper_dispatch::ready(keeper_dispatch::Receipt::WaystoneRepair,evidence),
+        "all three physical miniature discoveries count for the optional dispatch branches");
+    std::cout<<"PASS physical fractal relics satisfy hidden-road, habitat and waystone contract evidence\n";
 }
 
 

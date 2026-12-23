@@ -59,6 +59,41 @@ int main(){
     assert(!replay.tideChart(2,true,purse));
     std::stringstream old;Log{}.write(old);
     assert(old.str().empty());
+    // Every discovery order is valid, including discovery before selecting
+    // any dispatch. Each contract pays exactly once and never mandates another.
+    std::array<int,7> discoveries{0,1,2,3,4,5,6};
+    int expandedOrders=0;
+    do{
+        Evidence e;Log l;lifebloom::Progression balance;
+        std::int64_t copper=2*block,crystal=block;
+        for(int d:discoveries){
+            if(d<3)e.hosts|=1u<<d;
+            else if(d==3)e.nested|=Root;
+            else if(d==4)e.wreck=true;
+            else if(d==5)e.keel=true;
+            else e.gardens=2;
+            for(auto r:Expanded){
+                assert(!l.file(r,e,false,block,copper,crystal,balance));
+                if(ready(r,e)&&!l.has(r))assert(l.file(r,e,true,block,copper,crystal,balance));
+                else assert(!l.file(r,e,true,block,copper,crystal,balance));
+            }
+        }
+        assert(l.compass()&&copper==0&&crystal==0&&balance.balance()==84);
+        std::stringstream serialized;l.write(serialized);serialized>>key;
+        Log reopened;assert(key=="keeper_dispatch"&&reopened.read(serialized)&&reopened.compass());
+        for(auto r:Expanded)assert(reopened.has(r)&&!reopened.file(r,e,true,block,copper,crystal,balance));
+        ++expandedOrders;
+    }while(std::next_permutation(discoveries.begin(),discoveries.end()));
+    assert(expandedOrders==5040);
+    {Log old;std::istringstream in("1 7");assert(old.read(in)&&old.has(Receipt::Archive)&&!old.compass());
+        for(auto bad:{"1 8","2 256","2 0","3 8","2 8 trailing"}){std::istringstream b(bad);assert(!old.read(b)&&old.has(Receipt::Archive));}}
+    {Log l;Evidence e{7,7,2,true,true};lifebloom::Progression bank;std::int64_t copper=2*block,crystal=block;
+        assert(bank.earn(lifebloom::Progression::MaxCredits));
+        assert(!l.file(Receipt::WaystoneRepair,e,true,block,copper,crystal,bank)&&copper==2*block&&crystal==block);
+        assert(bank.spend(100));
+        assert(!l.file(Receipt::WaystoneRepair,e,true,block,copper,copper,bank));
+        --copper;assert(!l.file(Receipt::WaystoneRepair,e,true,block,copper,crystal,bank)&&crystal==block);}
+    std::cout<<"PASS 5040 expansion discovery orders, 5 optional payouts, compass, stock and v1/v2 migrations\n";
     assert(itineraries==120);
     std::cout<<"PASS 120 flexible dispatch orders, wallet and stock transactions, and persistence\n";
 }

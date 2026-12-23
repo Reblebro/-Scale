@@ -575,6 +575,10 @@ class Game {
     keeper_dispatch::Log dispatchLog;
     keeper_dispatch::Lead dispatchLead() const;
     int tideDispatchObservations() const;
+    keeper_dispatch::Evidence dispatchEvidence() const;
+    double compassScanAt{-1.};
+    std::optional<Vec> compassSignal;
+    bool compassOcean{};
     bool dispatchActionAvailable() const;
     void activateDispatch();
     double surveyPoll{};
