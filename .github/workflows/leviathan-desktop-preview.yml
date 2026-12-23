@@ -138,6 +138,13 @@ jobs:
             c++ -std=c++20 -O1 -g -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Isrc -fno-omit-frame-pointer -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all "tests/$check-test.cpp" -o "$check-sanitized"
             ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "./$check-sanitized"
           done
+          # Overnight final gate: run lifetime checks where LeakSanitizer can
+          # inspect threads (the disposable local cloud sandbox cannot).
+          for check in fractal-dimensions-test fractal-nested-test fractal-fauna-smoke dx-replay-test dx-temporal-motion-test keeper-dispatch-test vr-scale-comfort-test vr-hand-tracking-test leviathan-quest-swim-test leviathan-native-cut-cell-volume-test; do
+            c++ -std=c++20 -O1 -g -Isrc -fno-omit-frame-pointer -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -no-pie "tests/$check.cpp" -o "$check-overnight-sanitized"
+            ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "./$check-overnight-sanitized"
+            echo "PASS overnight ASan/UBSan/LSan: $check"
+          done
           python3 -m unittest discover -s tests -p 'test_*.py'
           cd installed
           test -x Play-Leviathan-Lab.sh

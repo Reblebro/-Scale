@@ -55,3 +55,44 @@ The D3D12 path now uses the same interpolated vertex light as GL for ordinary pr
 For pure MSAA requests at 2x spatial resolution, a constrained single-sample native target uses its four linear supersample taps instead of unnecessarily applying an additional edge filter; explicit hybrid FXAA requests or lower internal resolutions retain their prior fallback behavior. Requested settings and actual limited-MSAA status remain truthful. Tone curve, native HDR and actual MSAA where budget admits it remain unchanged.
 
 Five assembled replay shader entries validated through SPIR-V; camera/frame ABI, native replay version compatibility and flag validation, signed geology phase, post target policy, tiled bounce, shadow caster/receiver, captured frames and temporal-motion tests passed. New Python metric tests distinguish exact match, offset, and invalid readback. A separate hosted Windows six-scene parity job reuses two exact native fractal replay pairs, captures four fresh actual GL weather packets, replays them in native WARP, validates real presents/readbacks, and writes all RGB MAE, luma and gradient correlations to metrics.json. It fails on worsened *both* previous target metrics for either forest or Ultra, not mere process exit. Previous metrics are context from a different content tree; a successful shader compile alone does not establish a measured improvement. Six-scene native WARP results remain a pending gate, not claimed hardware performance.
+
+## Phase 8: independent regression and native evidence gates
+
+The corrected phase-5–7 cumulative source restores the exact pre-existing
+`fireCooldown=autoFireEnabled?0.15:0.0;` statement before applying the virtual
+wet-pulse module. The compiled `game-expedition.o` is byte-identical to the
+preceding equivalent expression, preserving default behavior while restoring the
+legacy static regression contract. No player save, feed or release was modified.
+
+The final local Linux production executable (SHA-256
+`9065fbff4921d8d2548f3ed00b80b49cca88adf0ca58400d658df0338337a1b0`)
+completed all 304 Python tests, including real-executable update tests with a
+disposable installed layout. All 276 C++ source checks were enumerated: 275
+native executable tests passed, plus one legacy syntax-only compile check.
+Two historical tests initially could not find their tracked reference headers;
+both were recompiled against `tests/fixtures` and passed. The regression runner
+records per-invocation test/object hashes and requires complete current results,
+so stale receipts and absent tests cannot silently pass.
+
+Ten additional ASan/UBSan checks passed locally. LeakSanitizer could not inspect
+threads in the cloud sandbox (ptrace restriction), not an assertion or leak
+failure; the original blocked logs are retained, and the final hosted Linux job
+runs all ten with leak detection explicitly enabled. All sixteen assembled
+SM5-path shader entry points compiled into validated SPIR-V, and both GLES
+comfort shaders validated. This supplements, not replaces, native Windows FXC
+and WARP, which remain hosted gates. Real native OpenGL weather witnesses and
+all three miniature hosts, including both tiers, physical exits, reload, and
+optional dispatch evidence, passed on the exact executable. The water profile
+recorded 600 completed frames over two scale tiers on Mesa llvmpipe with no
+fence failures/timeouts or fallback drains; software timing is not a GPU claim.
+
+A dedicated final workflow reproduces Phase 1's exact four-material Linux GL
+A/B, compares actual byte-identical draw archives, and downloads the two already
+verified Windows archives (exact run IDs and SHA-256 receipts) to replay the
+same draw stream through native D3D12 WARP. Every frame must present and read back
+successfully; the metrics tool checks the expected dimensions and a measurable
+response, including the small sap subject. The local GL before/after changes
+were 2,944 canopy pixels, 6,923 fern pixels, 17,979 amber pixels and 1,187 sap
+pixels. This is an authored fixture, not a hardware or full-world benchmark.
+All remaining sequential native hosted gates must pass before calling this
+sprint complete. No forced quests, main merge, public release or feed changes.

@@ -1,0 +1,112 @@
+name: Overnight exact thin-material A-B
+on:
+  push:
+    branches: [john/overnight-sss-and-world-depth]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: overnight-material-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  exact-gl-packets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Match actual material geometry before and after Phase 1
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libgl1-mesa-dri xvfb
+          mkdir -p "${GITHUB_WORKSPACE}/material-proof"/{before,after}
+          git worktree add --detach "$RUNNER_TEMP/material-before" 63ba4825f7797b30edc3822e4ba00c1613237d9e
+          git worktree add --detach "$RUNNER_TEMP/material-after" 8de50774964940361734ad4477171d2d06c2cc15
+          cp "$RUNNER_TEMP/material-after/tests/thin-material-scatter-render.cpp" "$RUNNER_TEMP/material-before/tests/thin-material-scatter-render.cpp"
+          export LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy
+          for side in before after; do
+            (cd "$RUNNER_TEMP/material-$side" && c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/thin-material-scatter-render.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o material-test && xvfb-run -a ./material-test "$GITHUB_WORKSPACE/material-proof/$side")
+          done
+          for scene in canopy fern amber sap; do
+            cmp "material-proof/before/$scene.dxreplay" "material-proof/after/$scene.dxreplay"
+            ! cmp -s "material-proof/before/$scene.ppm" "material-proof/after/$scene.ppm"
+          done
+          sha256sum material-proof/{before,after}/* > material-proof/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: overnight-exact-material-packets
+          path: material-proof
+          if-no-files-found: error
+  exact-warp-ab:
+    needs: exact-gl-packets
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: overnight-exact-material-packets
+          path: material-proof
+      - name: Reuse the two verified exact Windows archives
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=(Get-Location).Path
+          $env:LOCALAPPDATA=Join-Path $root 'material-profile/local'
+          $env:APPDATA=Join-Path $root 'material-profile/roaming'
+          $env:TEMP=Join-Path $root 'material-profile/temp'
+          $env:TMP=$env:TEMP
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA,$env:APPDATA,$env:TEMP | Out-Null
+          $env:SCALE_DISABLE_UPDATE_CHECKS='1'
+          $env:SDL_AUDIODRIVER='dummy'
+          $runs=@(@{side='before';id='51238053657';sha='63ba4825f7797b30edc3822e4ba00c1613237d9e'},@{side='after';id='51250988423';sha='8de50774964940361734ad4477171d2d06c2cc15'})
+          foreach ($run in $runs) {
+            $info=gh run view $run.id --json headSha,conclusion | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $info.headSha -ne $run.sha -or $info.conclusion -ne 'success') { throw 'Exact accepted run missing' }
+            $dest=Join-Path $root "material-$($run.side)"
+            gh run download $run.id --name leviathan-desktop-windows --dir $dest
+            if ($LASTEXITCODE -ne 0) { throw 'Exact Windows archive unavailable' }
+            gh run download $run.id --name leviathan-desktop-checksums --dir $dest
+            if ($LASTEXITCODE -ne 0) { throw 'Exact checksum receipt unavailable' }
+            $zip=Get-ChildItem $dest -Recurse -Filter 'Scale-v0.8.28-Windows-x64.zip' -File | Select-Object -First 1
+            $checksums=Get-ChildItem $dest -Recurse -Filter SHA256SUMS.txt -File | Select-Object -First 1
+            if (!$zip -or !$checksums) { throw 'Missing archive or checksum receipt' }
+            $hash=(Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if (!(Select-String -LiteralPath $checksums.FullName -Pattern "^$hash\s+\*?Scale-v0\.8\.28-Windows-x64\.zip$")) { throw 'Archive checksum mismatch' }
+            $game=Join-Path $dest game
+            Expand-Archive -LiteralPath $zip.FullName -DestinationPath $game
+            $exePath=Join-Path $game '!Scale.exe'
+            if (!(Test-Path -LiteralPath $exePath -PathType Leaf)) { throw 'Exact packaged !Scale.exe missing' }
+            $exe=Get-Item -LiteralPath $exePath
+            Push-Location $exe.Directory.FullName
+            try {
+              $outdir=Join-Path $root "material-proof/$($run.side)"
+              foreach ($scene in @('canopy','fern','amber','sap')) {
+                # Use the same archived draw stream for both compiled renderers.
+                $archive=Join-Path $root "material-proof/after/$scene.dxreplay"
+                $capture=Join-Path $outdir "$scene-WARP.ppm"
+                $out=Join-Path $outdir "$scene-WARP.stdout.txt"
+                $err=Join-Path $outdir "$scene-WARP.stderr.txt"
+                $argsLine='--dx-preview d3d12 --dx-hidden --dx-warp --dx-frames 1 --dx-replay "'+$archive+'" --dx-capture "'+$capture+'"'
+                $proc=Start-Process -FilePath $exe.FullName -ArgumentList $argsLine -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+                if (!$proc.WaitForExit(120000)) { $proc.Kill(); throw 'WARP replay timed out' }
+                $lines=(Get-Content $out,$err -Raw | Out-String); Write-Host $lines
+                if ($proc.ExitCode -ne 0 -or $lines -notlike '*Present S_OK 1*' -or $lines -notlike '*DX12 readback:*') { throw 'Native replay failed' }
+              }
+            } finally { Pop-Location }
+          }
+          python tools/verify_thin_material_ab.py material-proof
+          if ($LASTEXITCODE -ne 0) { throw 'Exact native before/after gate failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: overnight-exact-material-native-proof
+          path: material-proof
+          if-no-files-found: error
