@@ -40,7 +40,7 @@ int main(int argc,char** argv){
     auto get=reinterpret_cast<Get>(__real_SDL_GL_GetProcAddress("glGetIntegerv"));require(get,"no glGetIntegerv");
     {
         Renderer r("assets");
-        auto& g=r.graphics();g=GraphicsOptions{};
+        auto& g=r.graphics();g=GraphicsOptions{};g.aa=0; // explicitly exercise direct path, not Standard FXAA
         View v;v.sky={.13f,.45f,.67f};
         auto start=[&](int ww=320,int hh=180){
             r.start(v,ww,hh);

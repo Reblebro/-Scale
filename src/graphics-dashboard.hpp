@@ -35,12 +35,12 @@ inline constexpr std::array<const char*,Count> Names{{
 // forcing a scrolling help pane or misleading GPU-performance promises.
 inline constexpr std::array<const char*,Count> Hints{{
     "Resolution: Low 70%, High 100%, Ultra 200% (4K at 1080p). Adjust anytime.",
-    "Anti-aliasing: MSAA is true hardware multisampling where supported.",
+    "Anti-aliasing: Standard/High edge AA; MSAA uses hardware samples.",
     "Bloom: optional HDR glow around bright lights and muzzle flashes.",
     "Canopy shadows: atlas capability limits are shown; settings stay saved.",
     "Sun rays: atmospheric canopy shafts, NOT hardware ray tracing.",
     "Render distance: changes fog and visible world detail.",
-    "Micro detail: High adds near-field turf fibres and geological flecks.",
+    "Micro detail: Standard has close-up grain; High adds extra geological octaves.",
     "Foliage: controls leaf and undergrowth mesh density.",
     "VSync: prevents tearing; may increase input latency.",
     "FPS cap: picture presets keep your cap; PACE 120 sets a 120 cap.",

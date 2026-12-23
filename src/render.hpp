@@ -88,10 +88,10 @@ struct View {
 };
 // User-selectable graphics settings, independent of saves and simulation.
 struct GraphicsOptions {
-    int resolution=100, aa=0, bloom=0, shadows=2, rays=2, distance=2, detail=2, foliage=2,
+    int resolution=100, aa=1, bloom=0, shadows=2, rays=2, distance=2, detail=2, foliage=2,
         vsync=1, fps=3, occlusion=0, shadowRange=2, anisotropy=0, shadowFilter=1,
         hdr=0, exposure=2, bloomThreshold=2, bloomQuality=1, backend=0;
-    // Display-neutral defaults maintain the exact original picture.
+    // The default Standard preset uses lightweight edge AA; saved explicit options are preserved.
     // motionBlur is a legacy v5 migration field; rendering never reads it.
     int sharpen=0,saturation=2,contrast=2,gamma=2,temperature=2,
         grain=0,vignette=0,motionBlur=0,depthOfField=0,

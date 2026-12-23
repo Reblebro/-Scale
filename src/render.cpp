@@ -466,8 +466,10 @@ vec3 groundColor(vec3 p,vec3 normal,out float relief){
     }
     vec3 folded=p+vec3(0.18,0.32,-0.13)*(drift-0.5);
     float body=texture(geology,folded*(5.0/64.0)).r;
-    float fleck=texture(geology,folded*(24.0/64.0)).r;
-    float sand=surfaceQuality>=2?texture(geology,p*(92.0/64.0)).r:fleck;
+    float fleck=texture(geology,folded*((surfaceQuality==2?96.0:24.0)/64.0)).r;
+    // Standard reuses one fine-band sample for grain and micro relief.
+    // High retains the separate medium and sand octaves.
+    float sand=surfaceQuality>=3?texture(geology,p*(92.0/64.0)).r:fleck;
     relief=.20*body+.48*fleck+.32*sand;
     // Geological veins follow warped *three-dimensional* strata. The prior
     // cosine of x/y/z painted broad concentric rings on horizontal dirt.
@@ -521,6 +523,15 @@ vec3 groundColor(vec3 p,vec3 normal,out float relief){
     else if(layer==10)pigment=mix(vec3(0.45,0.28,0.22),vec3(0.64,0.43,0.32),body);
     else if(layer==12)pigment=mix(vec3(0.63,0.53,0.36),vec3(0.82,0.74,0.54),body);
     else if(layer==15)pigment=stone*0.64;
+    if(surfaceQuality>=2 && (layer==1||layer==2||layer==42||layer==3||layer==4||layer==5||layer==6||layer==7||layer==13||layer==15)){
+        // Reuse the fine sample already acquired for pigment and height.
+        // Fade with the actual sample footprint to suppress distant shimmer.
+        float resolved=(1.-smoothstep(.045,.19,fwidth(sand)))*
+                       (1.-smoothstep(.018,.075,max(length(dFdx(p)),length(dFdy(p)))));
+        float grains=(sand-.5)*resolved;
+        pigment*=1.+grains*(surfaceQuality==2?.43:.26);
+        relief+=grains*(surfaceQuality==2?.42:.24);
+    }
     return pigment*(0.82+0.22*fleck+0.17*sand);
 }
 // Stable world-space microstructure. Frequency changes only by fixed powers
@@ -1700,13 +1711,15 @@ void main(){
         vec3 se=texture(scene,uv+texel*vec2(1,-1)).rgb;
         float a=luma(nw),b=luma(ne),c=luma(sw),d=luma(se),m=luma(center);
         float low=min(m,min(min(a,b),min(c,d))),high=max(m,max(max(a,b),max(c,d)));
-        if(high-low>max(.025,high*.12)){
+        if(high-low>max(.020,high*.10)){
             vec2 direction=vec2(-((a+b)-(c+d)),(a+c)-(b+d));
             float reduce=max((a+b+c+d)*.03125,.0078125);
-            direction=clamp(direction/(min(abs(direction.x),abs(direction.y))+reduce),vec2(-8),vec2(8))*texel;
+            direction=clamp(direction/(min(abs(direction.x),abs(direction.y))+reduce),vec2(-6),vec2(6))*texel;
             vec3 inner=.5*(texture(scene,uv-direction/6.0).rgb+texture(scene,uv+direction/6.0).rgb);
-            vec3 outer=.5*inner+.25*(texture(scene,uv-direction*.5).rgb+texture(scene,uv+direction*.5).rgb);
-            float y=luma(outer);vec3 filtered=(y<low || y>high)?inner:outer;
+            // Two fewer dependent texture taps; gently retain the center
+            // on shallow edges so fine fabric/leaf detail stays legible.
+            float edgeWeight=smoothstep(.020,.16,high-low);
+            vec3 filtered=mix(center,inner,mix(.45,.90,edgeWeight));
             // Keep the four-sample reconstruction even if FXAA is enabled
             // (or the requested MSAA target was unavailable).
             result=supersampled?mix(result,filtered,.25):filtered;
@@ -2404,7 +2417,7 @@ void GraphicsOptions::preset(int level){
     *this=GraphicsOptions{};
     backend=savedBackend;fovScale=savedFov;vsync=savedVsync;fps=savedFps;upscaler=savedUpscaler;
     resolution=graphicsbackend::PresetRenderPercents[std::size_t(level)];
-    if(level==0){shadows=1;rays=0;distance=1;detail=1;foliage=1;shadowRange=1;shadowFilter=0;weaponFX=1;}
+    if(level==0){aa=0;shadows=1;rays=0;distance=1;detail=1;foliage=1;shadowRange=1;shadowFilter=0;weaponFX=1;}
     if(level==2){
         aa=1;bloom=1;occlusion=1;shadows=3;rays=3;
         detail=3;foliage=3;anisotropy=3;shadowFilter=2;weaponFX=3;
@@ -2412,7 +2425,7 @@ void GraphicsOptions::preset(int level){
     if(level==3){aa=3;bloom=2;occlusion=4;shadows=5;rays=4;distance=3;detail=3;foliage=4;shadowRange=3;anisotropy=4;shadowFilter=3;hdr=1;bloomQuality=2;weaponFX=3;aoPower=3;aoRadius=3;bloomPower=3;bloomRadius=2;}
     // Keep normal view distance and character detail at a lower GPU budget.
     // 120 is a cap, not a claim about the player's display or hardware.
-    if(level==4){shadows=1;rays=0;foliage=1;shadowRange=1;shadowFilter=0;fps=4;vsync=0;}
+    if(level==4){aa=0;shadows=1;rays=0;foliage=1;shadowRange=1;shadowFilter=0;fps=4;vsync=0;}
     // Motion blur is permanently removed; depth of field and grain remain opt-in.
 }
 void GraphicsOptions::load(const std::filesystem::path& file){

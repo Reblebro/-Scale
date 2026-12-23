@@ -294,13 +294,13 @@ float4 postPS(PostVertex input) : SV_Target0 {
         float a=luma(colorAt(uv+texels.xy*float2(-1,1))),b=luma(colorAt(uv+texels.xy*float2(1,1)));
         float c=luma(colorAt(uv+texels.xy*float2(-1,-1))),d=luma(colorAt(uv+texels.xy*float2(1,-1)));
         float m=luma(center),low=min(m,min(min(a,b),min(c,d))),high=max(m,max(max(a,b),max(c,d)));
-        if(high-low>max(.025,high*.12)){
+        if(high-low>max(.020,high*.10)){
             float2 direction=float2(-((a+b)-(c+d)),(a+c)-(b+d));
             float reduce=max((a+b+c+d)*.03125,.0078125);
-            direction=clamp(direction/(min(abs(direction.x),abs(direction.y))+reduce),-8.,8.)*texels.xy;
+            direction=clamp(direction/(min(abs(direction.x),abs(direction.y))+reduce),-6.,6.)*texels.xy;
             float3 inside=.5*(colorAt(uv-direction/6.)+colorAt(uv+direction/6.));
-            float3 outside=.5*inside+.25*(colorAt(uv-direction*.5)+colorAt(uv+direction*.5));
-            float y=luma(outside);float3 filtered=(y<low||y>high)?inside:outside;
+            float edgeWeight=smoothstep(.020,.16,high-low);
+            float3 filtered=lerp(center,inside,lerp(.45,.90,edgeWeight));
             result=supersampled?lerp(result,filtered,.25):filtered;
         }
     }

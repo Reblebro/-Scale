@@ -7,6 +7,7 @@ int main(){
     for(int p=0;p<5;++p){
         g.backend=2;g.fovScale=3;g.fps=2;g.vsync=1;g.preset(p);
         assert(g.matchingPreset()==p);
+        assert(g.aa==(p==3?3:(p==1||p==2?1:0)));
         assert(g.backend==2&&g.fovScale==3);
         assert((p==4 && g.fps==4 && g.vsync==0) || (p!=4 && g.fps==2 && g.vsync==1));
         for (int field : {0,2,14,24,35}){

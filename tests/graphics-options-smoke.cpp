@@ -184,7 +184,8 @@ int main(int argc,char** argv){
         check(pixels("legacy-blur-disabled.ppm")==base,"legacy motion field affected actual pixels");
         r.graphics().motionBlur=0;
 
-        r.graphics().aa=1;render("fxaa.ppm",1);auto aa=pixels("fxaa.ppm");check(aa!=base,"FXAA no effect");
+        r.graphics().aa=0;render("no-aa.ppm",1);auto noAA=pixels("no-aa.ppm");
+        r.graphics().aa=1;render("fxaa.ppm",1);auto aa=pixels("fxaa.ppm");check(aa==base&&aa!=noAA,"Standard edge AA not applied or override ignored");
         // Request actual multisampling, not a renamed post filter. Drivers may cap it.
         r.graphics().aa=3;render("msaa4.ppm",1);check(r.activeSamples()>=2,"no actual multisample target");
         check(pixels("msaa4.ppm")!=base,"MSAA no effect");

@@ -99,6 +99,8 @@ jobs:
           timeout 120 xvfb-run -a ./trail-lantern-render-smoke "$PWD/lantern-fixture-proof"
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/realism-material-smoke.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o realism-material-smoke
           timeout 120 xvfb-run -a ./realism-material-smoke "$PWD/material-fixture-proof"
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Isrc tests/close-ground-edge-render.cpp immersion-render.o src/world.cpp src/settlement.cpp -Wl,-l:libSDL2-2.0.so.0 -o close-ground-edge-render
+          timeout 120 xvfb-run -a ./close-ground-edge-render "$PWD/close-ground-edge-proof"
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/fractal-host-render.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o fractal-host-render
           timeout 90 xvfb-run -a ./fractal-host-render "$PWD/fractal-host-fixture-proof"
           for check in fractal-material-render micro-flashlight-render thin-material-scatter-render; do

@@ -93,8 +93,8 @@ float3 dxTerrainPigment(DxTerrainContext ctx,float3 normal,int layer,float2 uv,f
     }else{
     float3 folded=float3(0.18,0.32,-0.13)*(drift-0.5);
     float body=dxTerrainSample(ctx,int3(500,500,500),6400,folded*(5.0/64.0));
-    float fleck=dxTerrainSample(ctx,int3(2400,2400,2400),6400,folded*(24.0/64.0));
-    float sand=surfaceQuality>=2?dxTerrainSample(ctx,int3(9200,9200,9200),6400,0.0):fleck;
+    float fleck=dxTerrainSample(ctx,surfaceQuality==2.?int3(9600,9600,9600):int3(2400,2400,2400),6400,folded*((surfaceQuality==2.?96.:24.)/64.0));
+    float sand=surfaceQuality>=3?dxTerrainSample(ctx,int3(9200,9200,9200),6400,0.0):fleck;
     relief=.20*body+.48*fleck+.32*sand;
     // Geological veins follow warped *three-dimensional* strata. The prior
     // cosine of x/y/z painted broad concentric rings on horizontal dirt.
@@ -147,6 +147,13 @@ float3 dxTerrainPigment(DxTerrainContext ctx,float3 normal,int layer,float2 uv,f
     else if(layer==10)pigment=lerp(float3(0.45,0.28,0.22),float3(0.64,0.43,0.32),body);
     else if(layer==12)pigment=lerp(float3(0.63,0.53,0.36),float3(0.82,0.74,0.54),body);
     else if(layer==15)pigment=stone*0.64;
+    if(surfaceQuality>=2 && (layer==1||layer==2||layer==42||layer==3||layer==4||layer==5||layer==6||layer==7||layer==13||layer==15)){
+        float resolved=(1.-smoothstep(.045,.19,fwidth(sand)))*
+                       (1.-smoothstep(.018,.075,max(length(ctx.dx),length(ctx.dy))));
+        float grains=(sand-.5)*resolved;
+        pigment*=1.+grains*(surfaceQuality==2.?.43:.26);
+        relief+=grains*(surfaceQuality==2.?.42:.24);
+    }
     output=pigment*(0.82+0.22*fleck+0.17*sand);
     }
     }
@@ -154,7 +161,8 @@ float3 dxTerrainPigment(DxTerrainContext ctx,float3 normal,int layer,float2 uv,f
 }
 
 
-// Only use this for captured terrain draw spans. Ordinary authored atlas
+)HLSL"
+    R"HLSL(// Only use this for captured terrain draw spans. Ordinary authored atlas
 // meshes (and the separately tagged Ultra coastal host) have other inputs.
 void dxTerrainGeology(float3 relative,float3 whole,float3 fine,float3 dx,float3 dy,
                        float3 n,float3 tint,int layer,float2 uv,float surfaceQuality,
