@@ -81,7 +81,7 @@ expedition::Wildlife& Game::wildlife(int set,int depth){
 
 void Game::updateExpedition(double dt){
     hurtCooldown=std::max(0.0,hurtCooldown-dt);
-    recoil=std::max(0.0,recoil-dt*4);
+    recoil=weaponpose::recoverVisual(recoil,dt,rifleModules.visualRecovery());
     for(auto& chip:toolChips)chip.age=std::min(1.,chip.age+dt);
     sightBlend=armed?weaponpose::advanceAim(sightBlend,aiming,dt):0.;
     for(auto& bolt:bolts){
@@ -209,7 +209,9 @@ void Game::fire(){
     }
     bag[PulseRounds]-=FullBlock;
     --rifleLoaded;
+    const bool submerged=level<0&&world.waterAt(eye);
     fireCooldown=autoFireEnabled?0.15:0.0;
+    fireCooldown=rifleModules.pulseCycle(fireCooldown,submerged);
     recoil=1;
     pulseFeedbackSound(0);
     const double intercept=witnessHit(eye,ray,obstacle);
@@ -234,6 +236,7 @@ void Game::fire(){
     double guardStop;const int guardID=goblinTarget(eye,ray,obstacle,guardStop);
     double stop=guardStop;
     const int damage=85+25*damageLevel;
+    bool armorCue=false;
     if(level>=0 && wildlife(family,level).hit(eye,ray,guardStop,stop,damage)){
         surface=pulsefx::Impact::Creature;hitNormal=ray*-1;
         message(modernWorld && level!=expedition::Village?"Zombie hit":"Crawler down");
@@ -241,7 +244,11 @@ void Game::fire(){
     else if(guardID>=0 && guardStop<obstacle){
         surface=pulsefx::Impact::Creature;hitNormal=ray*-1;
         auto& guard=guards[guardID];
+        const int priorHealth=guard.health;
         guard.health=std::max(0,guard.health-damage);
+        // Fictional armor-stagger feedback is a visible threshold of the
+        // existing guard health, not a new protection/damage mechanic.
+        armorCue=priorHealth>55&&guard.health<=55;
         if(guard.health==0)guard.beginCollapse();
         else guard.impact.receive(ray,guard.yaw,guard.visualClock,damage);
         guard.alert=true;
@@ -265,6 +272,9 @@ void Game::fire(){
         bolt.waterFraction=pulsefx::waterEntry(
             [&](double t){return world.waterAt(eye+ray*(stop*t));},
             (8.*size)/std::max(stop,1e-8));
+    bolt.wetWakeFrom=submerged?0.:bolt.waterFraction;
+    bolt.hydro=rifleModules.enabled(rifle_modules::Module::Hydro);
+    bolt.armorCue=armorCue;
 }
 
 void Game::makeExpeditionModels(){
@@ -290,6 +300,9 @@ void Game::makeExpeditionModels(){
         Geometry arm;techsuit::build(arm,i%2,i/2);wardrobeArms[i].upload(arm);
     }
     sightModel.upload(rifleOptic);rifleGlow.upload(accent);rifleLens.upload(lens);
+    for(int i=0;i<rifle_modules::Count;++i){
+        Geometry part;rifleart::module(part,i);pulseModules[std::size_t(i)].upload(part);
+    }
     rifle.upload(longGun);
     // Physical North terminal monitor, permanently mounted on the home block.
     Geometry terminal;
@@ -438,6 +451,22 @@ void Game::drawWeapon(){
                     0,0,false,shotPitch);
             }
         }
+        if(quality>=2&&bolt.wetWakeFrom>=0.){
+            // Bubbles follow only the existing game-owned pulse segment.
+            // Even a shot emerging onto dry land cannot create a water wake there.
+            const double front=pulsefx::travel(bolt.age,bolt.flight);
+            const double life=std::max(0.,bolt.age-bolt.flight);
+            if(life<pulsefx::WaterLife){
+                const int count=bolt.hydro?6:3;
+                for(int n=0;n<count;++n){
+                    const auto bubble=pulsefx::cavitation(n,count,front,bolt.wetWakeFrom,life,bolt.seed,bolt.scale);
+                    if(!bubble.visible)continue;
+                    const Vec at=bolt.from+axis*bubble.along+Vec{0,bubble.lift,0};
+                    if(level<0&&world.waterAt(at))
+                        renderer.draw(pulseDroplet,at,bubble.radius,angle,nullptr,float(bubble.glow),0,0,false,shotPitch);
+                }
+            }
+        }
         if(!pulsefx::impactVisible(bolt.impact,bolt.age,bolt.flight))continue;
         const double t=pulsefx::impactAge(bolt.age,bolt.flight);
         const Vec normal=pulsefx::outwardNormal(bolt.normal,direction);
@@ -445,6 +474,10 @@ void Game::drawWeapon(){
         const double facing=std::atan2(normal.x,normal.z);
         const double incline=pulsefx::visualPitch(normal);
         const bool supernatural=bolt.impact==pulsefx::Impact::Witness;
+        if(quality>=2&&bolt.armorCue){
+            const double cue=pulsefx::armorFlash(t);
+            if(cue>0.)renderer.draw(pulseShock,contact,.48*bolt.scale*(1.+t*2.),facing,nullptr,float(cue),0,0,false,incline);
+        }
         const bool metal=bolt.impact==pulsefx::Impact::Terrain &&
                          bolt.surface==pulsefx::SurfaceKind::Metal;
         const bool crystal=bolt.impact==pulsefx::Impact::Terrain &&
@@ -521,6 +554,8 @@ void Game::drawWeapon(){
     const auto at=pose.origin;
     const double modelScale=pose.scale,rotation=pose.heading,tilt=pose.incline;
     renderer.draw(rifle,at,modelScale,rotation,nullptr,0.68f,0,0,false,tilt);
+    for(int i=0;i<rifle_modules::Count;++i)if(rifleModules.enabled(rifle_modules::Module(i)))
+        renderer.draw(pulseModules[std::size_t(i)],at,modelScale,rotation,nullptr,.84f,0,0,false,tilt);
     renderer.draw(wardrobeArms[wardrobe.mesh()],at,modelScale,rotation,nullptr,0.68f,0,0,false,tilt);
     {
         renderer.draw(sightModel,at,modelScale,rotation,nullptr,0.68f,0,0,false,tilt);

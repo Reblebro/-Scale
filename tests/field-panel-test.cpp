@@ -41,7 +41,7 @@ int main(){
             }
             const auto action=view.button(page);
             assert(inside(action,view.frame));
-            for(int i=0;i<(page==Dispatch?8:page==Journal?4:3);++i){
+            for(int i=0;i<(page==Dispatch?8:page==Journal?4:6);++i){
                 const auto row=view.row(i,page);
                 assert(inside(row,view.frame));
                 assert(row.y+row.h<action.y);

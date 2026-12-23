@@ -16,6 +16,10 @@ inline double easeAim(double progress){
     const double t=std::clamp(progress,0.,1.);
     return t*t*(3.-2.*t);
 }
+inline double recoverVisual(double remaining,double dt,double rate=4.){
+    if(!std::isfinite(remaining)||!std::isfinite(dt)||!std::isfinite(rate))return 0.;
+    return std::max(0.,std::clamp(remaining,0.,1.)-std::max(0.,dt)*std::clamp(rate,0.,8.));
+}
 inline double visualKick(double remaining){
     const double t=std::clamp(remaining,0.,1.);
     return t*t;

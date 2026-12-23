@@ -32,7 +32,7 @@ struct Panel {
     }
     Rect zoomButton() const {return at(frame.w/s-151,frame.h/s-72,133,25);}
     Rect row(int n,Page page) const{
-        if(page==Page::Dispatch)return at(18+(n%2)*288,109+(n/2)*50,282,45);
+        if(page==Page::Dispatch||page==Page::Workshop)return at(18+(n%2)*288,109+(n/2)*50,282,45);
         return page==Page::Journal?at(18,109+n*47,frame.w/s-36,42):
              at(18,109+n*56,frame.w/s-36,51);
     }

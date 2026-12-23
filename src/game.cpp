@@ -1515,7 +1515,7 @@ void Game::key(int key) {
             setSurveyPage(field_ui::adjacent(surveyPage,key==Tab?Cycle:key==Right?Next:Previous));
         }else if(surveyPage==SurveyPage::Workshop){
             if(key==Up || key==Down){
-                fieldKitRow=std::clamp(fieldKitRow+(key==Up?-1:1),0,fieldkit::Count-1);
+                fieldKitRow=std::clamp(fieldKitRow+(key==Up?-1:1),0,WorkshopCount-1);
                 fieldKitNotice.clear();
             }
             if(key==Enter || key==Space)buyFieldKit();
@@ -2928,6 +2928,7 @@ void Game::drawField(){
     // monumental trees. Calibrate the normal-sized surface, not micro-realms.
     if(modernWorld && precision==0)view.fov=grounddetail::SurfaceProjection;
     view.fov*=std::array<float,5>{1.25f,1.111111f,1.f,.909091f,.833333f}[renderer.graphics().fovScale];
+    if(armed&&!scoutSub.piloting)view.fov*=rifleModules.projection(level<0?body():innerSize(),sightBlend);
     view.far=200;view.fog=std::lerp(122.0,37.0,std::min(1.0,zoom/2));
     if(modernWorld && precision>=4){
         view.fog=std::lerp(37.0,22.0,double(precision-4)/(FineDepth-4));
@@ -3727,7 +3728,7 @@ void Game::surveyClick(float mouseX,float mouseY,int width,int height){
         return;
     }
     const bool journal=surveyPage==SurveyPage::Journal;
-    const int count=journal?threads::Count:fieldkit::Count;
+    const int count=journal?threads::Count:WorkshopCount;
     for(int i=0;i<count;++i){
         if(!view.row(i,surveyPage).contains(mouseX,mouseY))continue;
         if(journal)journalRow=i;
@@ -4826,6 +4827,19 @@ bool Game::fieldKitService() const{
     return std::hypot(feet.x-at.x,feet.z-at.z)<=6. && std::abs(feet.y-at.y)<=2.6;
 }
 void Game::buyFieldKit(){
+    if(fieldKitRow>=fieldkit::Count&&fieldKitRow<WorkshopCount){
+        const auto module=rifle_modules::Module(fieldKitRow-fieldkit::Count);
+        using enum rifle_modules::Result;
+        switch(rifleModules.change(module,fieldKitService(),progression)){
+            case Purchased:fieldKitNotice="Module installed and active.";break;
+            case Enabled:fieldKitNotice="Module activated. No charge.";break;
+            case Disabled:fieldKitNotice="Module removed. Reinstall free at camp.";break;
+            case CampOnly:fieldKitNotice="Fit modules at Base Camp, on foot.";break;
+            case Credits:fieldKitNotice="Not enough Lifebloom. Nothing spent.";break;
+            default:break;
+        }
+        return;
+    }
     using enum fieldkit::Purchase;
     switch(fieldKits.buy(fieldkit::Kit(fieldKitRow),fieldKitService(),worldThreads.anyComplete(),progression)){
         case Installed:fieldKitNotice="Installed. No need to equip it.";break;
@@ -4838,42 +4852,54 @@ void Game::buyFieldKit(){
 }
 void Game::drawFieldWorkshop(float){
     const auto view=field_ui::panel(SurveyPage::Workshop,fieldWidth,fieldHeight);
-    const auto [x,y,w,h]=view.frame;
-    const float s=view.s;
+    const auto [x,y,w,h]=view.frame;const float s=view.s;
     menuFrame(renderer,x,y,w,h,s,"Field Workshop");
     const auto credits=std::to_string(progression.balance())+" LIFEBLOOM";
     renderer.text(x+w-20*s-renderer.textWidth(credits,.77f*s),y+15*s,credits,goldInk,.77f*s);
     drawSurveyTabs(view);
-    surveyLine(renderer,view.at(19,88,568,15),"EXPEDITION GEAR / INSTALLED KITS STAY ACTIVE",menuInk,.66f*s);
-    for(int i=0;i<fieldkit::Count;++i){
-        const auto& plan=fieldkit::Plans[i];
+    surveyLine(renderer,view.at(19,88,568,15),"EXPEDITION KITS / OPTIONAL PULSE MODULES",menuInk,.66f*s);
+    for(int i=0;i<WorkshopCount;++i){
+        const bool module=i>=fieldkit::Count,focused=i==fieldKitRow;
         const auto kit=fieldkit::Kit(i);
-        const bool installed=fieldKits.installed(kit),focused=i==fieldKitRow;
+        const auto mod=rifle_modules::Module(i-fieldkit::Count);
+        const bool owned=module?rifleModules.owned(mod):fieldKits.installed(kit);
+        const bool active=module?rifleModules.enabled(mod):owned;
+        const std::string_view name=module?rifle_modules::Plans[std::size_t(mod)].name:fieldkit::Plans[std::size_t(kit)].name;
+        const std::string_view description=module?rifle_modules::Plans[std::size_t(mod)].description:fieldkit::Plans[std::size_t(kit)].description;
+        const int cost=module?rifle_modules::Plans[std::size_t(mod)].price:fieldkit::Cost;
         const auto row=view.row(i,SurveyPage::Workshop);
         renderer.rect(row.x,row.y,row.w,row.h,focused?Color{.13f,.25f,.29f,.98f}:
             row.contains(menuMouseX,menuMouseY)?Color{.17f,.20f,.29f,.98f}:Color{.08f,.15f,.19f,.98f});
         if(focused)renderer.rect(row.x,row.y,3*s,row.h,mint);
-        renderer.text(row.x+12*s,row.y+4*s,plan.name,installed?mint:creamInk,.91f*s);
-        const auto tag=installed?"INSTALLED":"18 LIFEBLOOM";
-        renderer.text(row.x+row.w-11*s-renderer.textWidth(tag,.69f*s),row.y+7*s,tag,installed?mint:goldInk,.69f*s);
-        surveyLine(renderer,{row.x+12*s,row.y+29*s,row.w-24*s,17*s},plan.description,creamInk,.72f*s);
+        surveyLine(renderer,{row.x+10*s,row.y+3*s,row.w-20*s,14*s},name,active?mint:creamInk,.75f*s);
+        const auto tag=active?"ACTIVE":owned?"STOWED":std::to_string(cost)+" LIFEBLOOM";
+        surveyLine(renderer,{row.x+10*s,row.y+17*s,row.w-20*s,12*s},tag,active?mint:goldInk,.60f*s);
+        surveyLine(renderer,{row.x+10*s,row.y+30*s,row.w-20*s,13*s},description,creamInk,.58f*s);
     }
-    const bool installed=fieldKits.installed(fieldkit::Kit(fieldKitRow));
-    const bool eligible=!installed&&fieldKitService()&&worldThreads.anyComplete()&&progression.balance()>=18;
-    std::string hint=fieldKitNotice;
-    if(hint.empty()){
-        if(installed)hint="Installed and active.";
-        else if(!fieldKitService())hint="Browse anywhere. Install at Base Camp.";
-        else if(!worldThreads.anyComplete())hint="Complete any journal story to unlock installation.";
-        else if(progression.balance()<18)hint="Not enough Lifebloom. Nothing will be spent.";
-        else hint="One-time purchase. No need to equip.";
+    bool eligible=false;std::string label,hint=fieldKitNotice;
+    if(fieldKitRow>=fieldkit::Count){
+        const auto mod=rifle_modules::Module(fieldKitRow-fieldkit::Count);
+        const auto& plan=rifle_modules::Plans[std::size_t(mod)];
+        eligible=rifleModules.canChange(mod,fieldKitService(),progression);
+        label=rifleModules.enabled(mod)?"Stow module":rifleModules.owned(mod)?"Fit module":"Install for "+std::to_string(plan.price);
+        if(hint.empty())hint=!fieldKitService()?"Browse anywhere. Fit or stow modules at camp.":rifleModules.owned(mod)?"Swap owned modules for free.":"Optional upgrade, paid once with earned Lifebloom.";
+    }else{
+        const bool installed=fieldKits.installed(fieldkit::Kit(fieldKitRow));
+        eligible=!installed&&fieldKitService()&&worldThreads.anyComplete()&&progression.balance()>=fieldkit::Cost;
+        label=installed?"Installed":"Install for 18";
+        if(hint.empty()){
+            if(installed)hint="Installed and active.";
+            else if(!fieldKitService())hint="Browse anywhere. Install at Base Camp.";
+            else if(!worldThreads.anyComplete())hint="Complete any journal story to unlock installation.";
+            else if(progression.balance()<18)hint="Not enough Lifebloom. Nothing will be spent.";
+            else hint="One-time purchase. No need to equip.";
+        }
     }
     surveyLine(renderer,view.at(22,287,562,24),hint,menuAccent,.75f*s);
     const auto action=view.button(SurveyPage::Workshop);
-    surveyButton(renderer,action,s,installed?"Installed":"Install for 18",false,
-                 action.contains(menuMouseX,menuMouseY),eligible);
+    surveyButton(renderer,action,s,label,false,action.contains(menuMouseX,menuMouseY),eligible);
     surveyLine(renderer,view.at(22,330,375,24),gamepadConnected?
-        "D-pad: browse / A or Cross: install / B: close":"Arrows: browse / Enter: install / Esc: close",menuInk,.64f*s);
+        "D-pad: browse / A or Cross: fit / B: close":"Arrows: browse / Enter: fit / Esc: close",menuInk,.64f*s);
 }
 
 std::vector<Game::AtlasLandmark> Game::surveyLandmarks() const{
@@ -5720,7 +5746,7 @@ void Game::menuScroll(int steps){
             dispatchRow=std::clamp(dispatchRow-delta,0,keeper_dispatch::Count-1);
             dispatchNotice.clear();
         }else if(surveyPage==SurveyPage::Workshop){
-            fieldKitRow=std::clamp(fieldKitRow-delta,0,fieldkit::Count-1);
+            fieldKitRow=std::clamp(fieldKitRow-delta,0,WorkshopCount-1);
             fieldKitNotice.clear();
         }
     }else if(northTerminal){
@@ -6174,7 +6200,7 @@ bool Game::save(bool durable) try {
                 <<(fractalNestedActive&&fractalNested&&zoom>=fractal::NestedRevealTier?1:0)<<"\n";
         }
     }
-    if(modernWorld){threads::write(out,worldThreads);fieldKits.write(out);keelSurvey.write(out);personalWaypoint.write(out);gardenLog.write(out);tidePoolLog.write(out);dispatchLog.write(out);}
+    if(modernWorld){threads::write(out,worldThreads);fieldKits.write(out);rifleModules.write(out);keelSurvey.write(out);personalWaypoint.write(out);gardenLog.write(out);tidePoolLog.write(out);dispatchLog.write(out);}
     out<<"goblinreputation";
     for(int trust:goblinReputation)out<<" "<<std::clamp(trust,0,100);
     out<<"\n";
@@ -6252,7 +6278,7 @@ void Game::load(){
     worldThreads={};
     personalWaypoint={};waypointPicking=false;surveyMapScale=survey_nav::Scale::Overview;
     visited.clear();surveyAtlas.clear();gardenLog={};tidePoolLog={};dispatchLog={};compassScanAt=-1.;compassSignal.reset();compassOcean=false;
-    fieldKits={};
+    fieldKits={};rifleModules={};
     keelSurvey={};
     echoShoal.reset();fishMeshRevision=0;coastalFish.clear();
     if(saveFile.empty())return;
@@ -6275,7 +6301,7 @@ void Game::load(){
         return;
     }
     progression={}; // historical saves have no Lifebloom economy record
-    bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false,keelSeen=false,waypointSeen=false,gardenSeen=false,tidePoolSeen=false,dispatchSeen=false;
+    bool progressionSeen=false,wardrobeSeen=false,threadsSeen=false,kitsSeen=false,modulesSeen=false,keelSeen=false,waypointSeen=false,gardenSeen=false,tidePoolSeen=false,dispatchSeen=false;
     bool complete=false,positionSeen=false,scoutSeen=false,seedSeen=false,fractalSeen=false,fractalNestedSeen=false,fractalResidentSeen=false;
     bool modeSeen=false,rollSeen=false,lessonSeen=false,realmSeen=false,reputationSeen=false;
     std::bitset<ItemLimit> savedStacks;
@@ -6336,6 +6362,10 @@ void Game::load(){
                 keepDamaged("Field kit record is invalid or newer. Original save kept intact.");
             }
             kitsSeen=true;
+        }else if(key=="rifle_modules"){
+            if(modulesSeen||!rifleModules.read(entry))
+                keepDamaged("Pulse module record is invalid. Original save kept intact.");
+            modulesSeen=true;
         }else if(key=="keel_survey"){
             if(keelSeen||!keelSurvey.read(entry))
                 keepDamaged("Keel Survey record is invalid. Original save kept intact.");
@@ -8551,11 +8581,33 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         restored.setSurveyPage(SurveyPage::Dispatch);
         restored.map=true;restored.draw(1280,720);
         auto expanded=output;expanded+=".expanded-dispatch.ppm";restored.capture(expanded);
+        // Optional modules use earned credits, are never required, and
+        // each purchase can be stowed/re-enabled at camp without a charge.
+        const auto moduleBalance=restored.progression.balance();
+        for(int i=0;i<rifle_modules::Count;++i){
+            const auto mod=rifle_modules::Module(i);
+            restored.fieldKitRow=fieldkit::Count+i;restored.buyFieldKit();
+            require(restored.rifleModules.owned(mod)&&restored.rifleModules.enabled(mod),"optional pulse module purchased");
+            const auto paid=restored.progression.balance();
+            restored.buyFieldKit();require(!restored.rifleModules.enabled(mod),"module stows at camp");
+            restored.buyFieldKit();require(restored.rifleModules.enabled(mod)&&restored.progression.balance()==paid,"owned module refits free");
+        }
+        require(restored.progression.balance()==moduleBalance-46,"all three module costs charged exactly once");
+        restored.setSurveyPage(SurveyPage::Workshop);restored.map=true;
+        restored.draw(1280,720);
+        auto workshop=output;workshop+=".pulse-workshop.ppm";restored.capture(workshop);
+        restored.map=false;restored.armed=true;restored.aiming=true;restored.sightBlend=1.;
+        restored.draw(1280,720);
+        auto rifle=output;rifle+=".pulse-modules.ppm";restored.capture(rifle);
+        restored.armed=restored.aiming=false;restored.sightBlend=0.;
         const auto expandedSave=temp/"dispatch-expanded.save";
         restored.saveFile=expandedSave;require(restored.save(),"save new receipt schema");restored.readOnly();
         Game expandedReload(renderer,data,expandedSave,true,true);expandedReload.readOnly();
         require(expandedReload.dispatchLog.has(Receipt::DeepLantern)&&expandedReload.dispatchLog.has(Receipt::TrenchChart)&&
-            expandedReload.progression.balance()==beforeNew+38,"new optional ocean receipts survive campaign reload");
+            expandedReload.progression.balance()==beforeNew+38-46,"new optional ocean receipts survive campaign reload");
+        for(int i=0;i<rifle_modules::Count;++i)require(expandedReload.rifleModules.owned(rifle_modules::Module(i))&&
+            expandedReload.rifleModules.enabled(rifle_modules::Module(i)),"pulse module survives actual native campaign save");
+        std::cout<<"PASS optional pulse modules: camp purchase, free swap, native workshop and save reload\n";
         std::cout<<"PASS expanded Keeper Dispatches: deep chapter, trench chart, UI and schema-2 reload\n";
     }
     {
@@ -8565,7 +8617,8 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
         fixture.close();
         Game portable(renderer,data,sample,true,true);
         require(!portable.saveFile.empty()&&portable.bag[Dirt]==999999LL*FullBlock&&!portable.dispatchLog.has(Receipt::Archive)&&
-            !portable.dispatchLog.has(Receipt::TideChart)&&!portable.dispatchLog.has(Receipt::RepairSupply),
+            !portable.dispatchLog.has(Receipt::TideChart)&&!portable.dispatchLog.has(Receipt::RepairSupply)&&
+            !portable.rifleModules.owned(rifle_modules::Module::Optic),
             "Windows newlines and above-cap stored inventory survive loading");
         portable.readOnly();
     }
@@ -8737,6 +8790,8 @@ void Game::verifyWorldThreads(const std::filesystem::path& data,const std::files
     bool recoveryCaptured=false;
     for(const auto damaged:{
             "FRONTIER 7\nmode 1\nscout1 invalid\nend\n",
+            "FRONTIER 7\nmode 1\nrifle_modules 1 1 2\nend\n",
+            "FRONTIER 7\nmode 1\nrifle_modules 1 1 1\nrifle_modules 1 2 2\nend\n",
             "FRONTIER 7\nmode 1\nkeeper_dispatch 1 8\nend\n",
             "FRONTIER 7\nmode 1\nkeeper_dispatch 1 1\nkeeper_dispatch 1 2\nend\n",
             "FRONTIER 7\nmode 1\npos broken\nend\n",
@@ -11170,6 +11225,7 @@ void Game::drawMicro(){
     const auto eye=camera(),dir=frame.forward,right=frame.right;
     View view{eye,dir,right,frame.up};
     view.fov*=std::array<float,5>{1.25f,1.111111f,1.f,.909091f,.833333f}[renderer.graphics().fovScale];
+    if(armed&&!scoutSub.piloting)view.fov*=rifleModules.projection(level<0?body():innerSize(),sightBlend);
     view.ambient=modernWorld?(level==0?.76f:.80f):(level>=4?.84f:.86f);
     // The room uses a stable local light direction rather than the surface
     // world's day/night clock. Only local terrain casts these shadows.

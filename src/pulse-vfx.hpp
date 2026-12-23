@@ -116,6 +116,20 @@ inline Vec fragmentOffset(Vec normal,std::uint32_t seed,int index,double age,dou
     return (n*.027+velocity*travel+Vec{0,-type.gravity*age*age,0})*scale;
 }
 inline constexpr double WaterLife=.34,ToolLife=.30;
+struct Bubble {bool visible{};double along{},lift{},radius{},glow{};};
+inline Bubble cavitation(int index,int count,double front,double wetFrom,double age,
+                         std::uint32_t seed,double scale){
+    if(index<0||index>=count||count<=0||count>8||!std::isfinite(front)||!std::isfinite(wetFrom)||
+       !std::isfinite(age)||!std::isfinite(scale)||front<wetFrom||wetFrom<0||wetFrom>1||age<0||age>=WaterLife||scale<=0)return {};
+    const double along=std::lerp(wetFrom,std::clamp(front,wetFrom,1.),(index+.45)/count);
+    const double variant=double(mix(seed^unsigned(index*97))&255u)/255.;
+    const double fade=1.-age/WaterLife;
+    return {true,along,scale*age*(.22+.38*variant),scale*(.12+.13*variant)*fade,.72*fade};
+}
+inline double armorFlash(double age){
+    if(age<0||age>=.16)return 0.;
+    const double t=1.-age/.16;return t*t;
+}
 inline int toolFragments(int quality){return quality>=3?7:quality>=2?4:2;}
 inline int waterDrops(int quality){return quality>=3?6:quality>=2?3:0;}
 template<class Wet> double waterEntry(Wet wet,double denseEnd=1.){

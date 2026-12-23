@@ -20,6 +20,7 @@
 #include "campaign-sub.hpp"
 #include "world-threads.hpp"
 #include "field-kits.hpp"
+#include "rifle-modules.hpp"
 #include "keel-survey.hpp"
 #include "coastal-shoal.hpp"
 #include "lantern-gardens.hpp"
@@ -179,6 +180,7 @@ class Game {
     Mesh pulseWake,pulseCore,pulseShock,pulseSparks,pulseEmber,pulseScorch,pulseMuzzle;
     Mesh trailHanging,trailWick,trailPane;
     Mesh pulseWoodMark,pulseMetalMark,pulseWaterRing,pulseDroplet;
+    std::array<Mesh,rifle_modules::Count> pulseModules;
     Mesh pulseSoil,pulseStone,pulseWood,pulseMetal,pulseCrystal,pulseFlesh;
     std::array<Mesh,2> northModels;
     std::array<northart::Rig,2> northRigs;
@@ -385,7 +387,8 @@ class Game {
         Vec normal{};std::uint32_t seed{};
         pulsefx::SurfaceKind surface=pulsefx::SurfaceKind::Stone;
         double flight=pulsefx::Flight;
-        double waterFraction=-1;
+        double waterFraction=-1,wetWakeFrom=-1;
+        bool hydro{},armorCue{};
     };
     std::uint32_t shotSequence{};
     std::array<Bolt,12> bolts{};
@@ -564,7 +567,9 @@ class Game {
     survey_nav::Chart surveyChart() const;
     void chooseSurveyAction(int action);
     void commitSurveyWaypoint(double x,double z);
+    static constexpr int WorkshopCount=fieldkit::Count+rifle_modules::Count;
     int fieldKitRow{};
+    rifle_modules::Locker rifleModules;
     std::string fieldKitNotice;
     bool fieldKitService() const;
     void buyFieldKit();

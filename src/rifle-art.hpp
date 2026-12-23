@@ -62,6 +62,17 @@ inline void line(Geometry& g,Vec a,Vec b,double radius,Color color,int m=RifleGl
     g.tube(a,b,radius,m,color,6);
 }
 inline constexpr double Scale=.64,Forward=.72,Side=.49,Drop=.32,AimDrop=Scale*.316,HipTurn=.13;
+// Decorative fictional energy cells; coordinates are in game model units.
+inline void module(Geometry& g,int id){
+    const std::array<Color,3> shades{{{.40f,.88f,1.25f},{1.1f,.56f,.25f},{.31f,1.08f,.88f}}};
+    if(id<0||id>=3)return;
+    const Color shade=shades[std::size_t(id)];
+    const double z=std::array<double,3>{-.23,-.72,.63}[std::size_t(id)];
+    for(double sign:{-1.,1.}){
+        const Vec center{sign*.151,.025,z};
+        g.stone(center,.046,RifleGlowTexture,shade,3,6);
+    }
+}
 inline void build(Geometry& body,Geometry& optic,Geometry& glow,Geometry& lens,bool includeSuit=true){
     // Chunky dark receiver, silver-gray bevels and a stepped forward shroud.
     panel(body,{-.125,-.15,-.63},{.125,.105,.38},.035,graphite);
