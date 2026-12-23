@@ -2091,6 +2091,10 @@ void main(){
             float reflected=dot(rockColor,vec3(.2126,.7152,.0722));
             float heat=clamp(rockColor.r-rockColor.g*1.45,0.,.8);
             vec3 nightRock=vec3(.022,.032,.053)+reflected*vec3(.17,.225,.31)+heat*vec3(.16,.033,.005);
+            // Preserve illuminated fault heat above the dense tangent air.
+            // The contribution is confined to fractured warm material and
+            // vanishes at the horizon and at night.
+            rockColor+=vec3(.14,.012,.002)*smoothstep(.055,.24,heat)*smoothstep(.30,.52,ray.y)*day;
             vec3 backdrop=outputColor;
             float opacity=mix(.99,skyWeatherDetail==0?.76:mix(.91,.30,fieldWeather.w),day)*smoothstep(0.,.075,ray.y);
             // The split world is distant celestial matter, not a foreground

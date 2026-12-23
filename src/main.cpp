@@ -267,11 +267,26 @@ struct Window {
             if(SDL_Init(platform::InitVideo)==0){
                 SDL_GL_ResetAttributes();
                 SDL_GL_SetAttribute(17,3);SDL_GL_SetAttribute(18,3);SDL_GL_SetAttribute(21,1);
+                // SDL defaults only request RGB332 minima. Mesa WGL can select
+                // RGBA4444, visibly quantizing otherwise full-detail terrain.
+                // Require a true 8-bit drawable on both native platforms.
+                SDL_GL_SetAttribute(0,8);SDL_GL_SetAttribute(1,8);SDL_GL_SetAttribute(2,8);
+                SDL_GL_SetAttribute(3,8);SDL_GL_SetAttribute(4,32);
                 SDL_GL_SetAttribute(5,1);SDL_GL_SetAttribute(6,24);
                 const auto flags=platform::OpenGL|platform::Resizable|platform::HighDpi|(hidden?platform::Hidden:0);
                 handle=SDL_CreateWindow("!Scale",platform::Center,platform::Center,campaignProfile?1920:capture?2560:1280,campaignProfile?1080:capture?1440:720,flags);
                 if(handle)context=SDL_GL_CreateContext(handle);
                 if(context){
+                    int red=0,green=0,blue=0;
+                    if(SDL_GL_GetAttribute(0,&red)!=0||SDL_GL_GetAttribute(1,&green)!=0||
+                        SDL_GL_GetAttribute(2,&blue)!=0||red<8||green<8||blue<8){
+                        SDL_GL_DeleteContext(context);context=nullptr;
+                        SDL_DestroyWindow(handle);handle=nullptr;SDL_Quit();
+                        if(!why.empty())why+="; ";
+                        why+="OpenGL drawable does not provide 8-bit RGB";
+                        continue;
+                    }
+                    std::cout<<"OpenGL drawable RGB bits: "<<red<<"/"<<green<<"/"<<blue<<"\n";
                     offscreen=std::string_view(SDL_GetCurrentVideoDriver())=="offscreen";
                     fullscreen=!hidden && !offscreen && !windowed && SDL_SetWindowFullscreen(handle,platform::Fullscreen)==0;
                     SDL_GL_SetSwapInterval(hidden?0:1);

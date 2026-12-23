@@ -106,6 +106,7 @@ const Uint8* SDL_GetKeyboardState(int*);
 const char* SDL_GetScancodeName(int);
 void SDL_GetWindowSize(SDL_Window*,int*,int*);
 int SDL_GL_SetAttribute(int,int);
+int SDL_GL_GetAttribute(int,int*);
 SDL_GLContext SDL_GL_CreateContext(SDL_Window*);
 void SDL_GL_DeleteContext(SDL_GLContext);
 int SDL_GL_SetSwapInterval(int);
