@@ -1,6 +1,7 @@
 // Native Quest lab, not yet the full !Scale world renderer.
 #include <android_native_app_glue.h>
 #include <android/log.h>
+#include <string_view>
 #include <jni.h>
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
@@ -26,6 +27,7 @@
 #include "vr-swapchain.hpp"
 #include "vr-openxr-session.hpp"
 #include "vr-fractal-bridge.hpp"
+#include "vr-hand-tracking.hpp"
 #include "quest-gpu-timer.hpp"
 #include <chrono>
 #include <memory>
@@ -75,7 +77,7 @@ struct Lab {
     EGLConfig config{};std::array<Eye,2> eyes;
     scalevr::StereoImages stereoImages;
     unsigned consecutiveImageMisses{};
-    GLuint program{},vao{},vbo{};GLint matrix{},fogCenter{},fogRadius{},fogTint{};
+    GLuint program{},vao{},vbo{},comfortProgram{};GLint matrix{},fogCenter{},fogRadius{},fogTint{},comfortStrength{};
     scalevr::SessionLifecycle lifecycle;
     bool &running=lifecycle.running,&exit=lifecycle.exit,&focused=lifecycle.focused;
     XrActionSet controls{XR_NULL_HANDLE};
@@ -86,6 +88,9 @@ struct Lab {
     std::array<XrSpace,2> handSpaces{};
     scalevr::TrackingRig rig;
     scalevr::FractalResidence miniature;
+    scalevr::ComfortScale comfortScale;
+    scalevr::ScaleGesture scaleGesture;
+    scalevr::XrPinchReader pinchReader;
     std::optional<double> miniatureFloor;double miniatureFall{};unsigned miniatureDrawRevision=~0u;
     bool smoothTurning=false;
     GLuint handVao{},handVbo{},selectionVao{},selectionVbo{};
@@ -101,7 +106,7 @@ struct Lab {
     struct Chunk {Mesh terrain,blocks;};
     leviathan::WaterArea pool{world};
     leviathan::TrackedSwimmer swim;
-    Mesh waterMesh,miniatureMesh;
+    Mesh waterMesh,miniatureMesh,wristGauge;
     std::array<Mesh,3> miniatureMarkers;
     static constexpr auto miniatureLocations=scalevr::QuestMiniatureLocations;
     std::array<Mesh,16> johnParts{};
@@ -324,7 +329,7 @@ struct Lab {
     std::optional<scalevr::SurfaceHit> selected,landingPreview;
     std::unique_ptr<scalevr::SaveWorker<scalevr::LabWorld::SaveSnapshot>> saveWriter;
     scalevr::SaveSchedule saveSchedule;
-    void disarm(){swim.suspend();landingDemand.reset();landingPreview.reset();rig.turnInput.clear();for(auto& button:buttons)button.press(0,false);}
+    void disarm(){comfortScale.clear();scaleGesture.clear();wristGauge.count=0;swim.suspend();landingDemand.reset();landingPreview.reset();rig.turnInput.clear();for(auto& button:buttons)button.press(0,false);}
     void persist(scalevr::SaveSchedule::Time now=scalevr::SaveSchedule::Clock::now()){
         if(!saveWriter||!world.saveDirty)return;
         if(saveWriter->savedGeneration()==world.saveGeneration){
@@ -404,12 +409,13 @@ struct Lab {
             for(auto& e:eyes){glDeleteFramebuffers(1,&e.fbo);glDeleteRenderbuffers(1,&e.depth);}
             glDeleteBuffers(1,&arenaVbo);glDeleteVertexArrays(1,&arenaVao);
             glDeleteBuffers(1,&horizonVbo);glDeleteVertexArrays(1,&horizonVao);
-            freeMesh(waterMesh);freeMesh(miniatureMesh);for(auto& marker:miniatureMarkers)freeMesh(marker);for(auto& part:johnParts)freeMesh(part);for(auto& part:reefFishParts)freeMesh(part);
+            freeMesh(waterMesh);freeMesh(miniatureMesh);freeMesh(wristGauge);glDeleteProgram(comfortProgram);for(auto& marker:miniatureMarkers)freeMesh(marker);for(auto& part:johnParts)freeMesh(part);for(auto& part:reefFishParts)freeMesh(part);
             for(auto& chunk:chunks){freeMesh(chunk.terrain);freeMesh(chunk.blocks);}
             glDeleteBuffers(1,&selectionVbo);glDeleteVertexArrays(1,&selectionVao);
             glDeleteBuffers(1,&handVbo);glDeleteVertexArrays(1,&handVao);
             glDeleteBuffers(1,&vbo);glDeleteVertexArrays(1,&vao);glDeleteProgram(program);
         }
+        pinchReader.release();
         for(auto& e:eyes)if(e.swap!=XR_NULL_HANDLE)xrDestroySwapchain(e.swap);
         for(auto hand:handSpaces)if(hand!=XR_NULL_HANDLE)xrDestroySpace(hand);
         if(space!=XR_NULL_HANDLE)xrDestroySpace(space);
@@ -440,6 +446,12 @@ struct Lab {
         program=glCreateProgram();glAttachShader(program,vs);glAttachShader(program,fs);glLinkProgram(program);
         glDeleteShader(vs);glDeleteShader(fs);GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);require(ok,"shader link");matrix=glGetUniformLocation(program,"m");
         fogCenter=glGetUniformLocation(program,"fogCenter");fogRadius=glGetUniformLocation(program,"fogRadius");fogTint=glGetUniformLocation(program,"fogTint");
+        const GLuint cvs=shader(GL_VERTEX_SHADER,"#version 300 es\nout vec2 uv; void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));uv=p*2.0-1.0;gl_Position=vec4(uv,0,1);}");
+        const GLuint cfs=shader(GL_FRAGMENT_SHADER,"#version 300 es\nprecision mediump float; in vec2 uv; uniform float strength; out vec4 c; void main(){c=vec4(0,0,0,smoothstep(.36,1.0,length(uv))*strength);}");
+        comfortProgram=glCreateProgram();glAttachShader(comfortProgram,cvs);glAttachShader(comfortProgram,cfs);glLinkProgram(comfortProgram);
+        glDeleteShader(cvs);glDeleteShader(cfs);glGetProgramiv(comfortProgram,GL_LINK_STATUS,&ok);require(ok,"comfort vignette link");
+        comfortStrength=glGetUniformLocation(comfortProgram,"strength");
+
         // No full-world mesh: allocate resident chunks on the first valid stereo frame.
         world.dirtyCells.clear();world.dirtyBlocks.clear();world.structuresDirty=false;
         auto meshBuffer=[](GLuint& vao,GLuint& vbo){
@@ -604,6 +616,7 @@ struct Lab {
             if((location.locationFlags&required)==required)out[i]=pose(location.pose);
         }
         const auto rawHands=out;
+        const auto pinches=pinchReader.sample(space,time);
         const double oldYaw=rig.yaw;
         if(smoothTurning){
             rig.smoothTurn(stick.currentState.x,head,stick.isActive&&out[1].has_value(),elapsed);
@@ -628,6 +641,12 @@ struct Lab {
         const bool jump=buttons[2].press(teleportTrigger.currentState,teleportActive);
         const bool preview=teleportActive&&(jump||(buttons[2].armed&&teleportTrigger.currentState>=.20f));
         bool shrink=press(3,shrinkAction,1,false,right),grow=press(4,growAction,1,false,right);
+        if(!arenaMode){
+            const int handGesture=scaleGesture.hands(pinches);
+            const int stickGesture=scaleGesture.thumbstick(stick.currentState.x,stick.currentState.y,stick.isActive&&right);
+            const int direction=handGesture?handGesture:stickGesture;
+            if(direction){shrink|=direction<0;grow|=direction>0;}
+        }
         bool build=press(5,buildAction,0,false,left&&right),remove=press(6,removeAction,0,false,left&&right);
         Vec worldHead=rig.toWorld({head,{}}).position;
         auto floor=world.height(worldHead);
@@ -652,11 +671,14 @@ struct Lab {
                 (arenaMode&&!arena.room(landingPreview->point,rig.scale))))landingPreview.reset();
         }
         bool changed=false,moved=false;
+        if((!floor||swim.wet||arenaMode)&&comfortScale.active)comfortScale.clear();
         if(floor&&!swim.wet&&!arenaMode){
-            updateMiniature(head,*floor,walking.currentState.x,walking.currentState.y,walking.isActive&&left,elapsed);
-            if(shrink!=grow){
+            updateMiniature(head,*floor,walking.currentState.x,walking.currentState.y,walking.isActive&&left&&!comfortScale.active&&shrink==grow,elapsed);
+            if(shrink!=grow||comfortScale.active){
                 const auto stance=miniatureFloor.value_or(world.height(rig.toWorld({head,{}}).position).value_or(*floor));
-                moved=scalevr::fractalScale(rig,miniature,head,stance,shrink,grow);
+                if(shrink!=grow)comfortScale.request(rig,miniature,head,stance,shrink?-1:1);
+                moved=comfortScale.advance(rig,miniature,head,stance,elapsed,
+                    headTracked&&(left||right||(pinches[0]&&pinches[1])));
                 if(moved&&rig.scale<=fractal::RevealSize)miniatureFloor=stance;
             }
             if(fill&&right&&!moved&&miniature.parentActive){
@@ -704,7 +726,7 @@ struct Lab {
             }
         }
         if(!moved){out=rawHands;for(auto& hand:out)if(hand)hand=rig.toWorld(*hand);}
-        if(moved){swim.suspend();out={};selected.reset();landingPreview.reset();__android_log_print(ANDROID_LOG_INFO,"ScaleQuest","Rig scale=%.3f",rig.scale);}
+        if(moved){swim.suspend();out={};selected.reset();landingPreview.reset();if(!comfortScale.active)__android_log_print(ANDROID_LOG_INFO,"ScaleQuest","Rig scale=%.3f",rig.scale);}
         if(changed){
             if(!miniature.parentActive)miniature.clear();
             updateMiniatureMarkers();landingPreview.reset();
@@ -713,6 +735,10 @@ struct Lab {
             vibrate(.25f);
         }
         updateSwimming(time,head,rawHands,out);
+        const auto wrist=pinches[0]?std::optional<scalevr::Pose>(pinches[0]->wrist):rawHands[0];
+        if(wrist)uploadMesh(wristGauge,scalevr::wristScaleGauge(rig.toWorld(*wrist),rig.scale,rig.yaw));
+        else wristGauge.count=0;
+
         return out;
     }
     void init(android_app* app){
@@ -725,7 +751,15 @@ struct Lab {
         XrInstanceCreateInfo ci=xrStruct<XrInstanceCreateInfo>(XR_TYPE_INSTANCE_CREATE_INFO);ci.next=&ai;
         std::strncpy(ci.applicationInfo.applicationName,"!Scale Quest Lab",XR_MAX_APPLICATION_NAME_SIZE-1);
         ci.applicationInfo.applicationVersion=10;ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,0);
-        ci.enabledExtensionCount=2;ci.enabledExtensionNames=extensions;XR(xrCreateInstance(&ci,&instance));
+        uint32_t extCount{};XR(xrEnumerateInstanceExtensionProperties(nullptr,0,&extCount,nullptr));
+        require(extCount<=1024,"OpenXR extension count out of range");
+        std::vector<XrExtensionProperties> available(extCount,xrStruct<XrExtensionProperties>(XR_TYPE_EXTENSION_PROPERTIES));
+        if(extCount)XR(xrEnumerateInstanceExtensionProperties(nullptr,extCount,&extCount,available.data()));
+        const bool handsAvailable=std::any_of(available.begin(),available.end(),[](const auto& e){
+            return std::string_view(e.extensionName)==XR_EXT_HAND_TRACKING_EXTENSION_NAME;});
+        std::vector<const char*> chosen{extensions[0],extensions[1]};
+        if(handsAvailable)chosen.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
+        ci.enabledExtensionCount=uint32_t(chosen.size());ci.enabledExtensionNames=chosen.data();XR(xrCreateInstance(&ci,&instance));
         XrSystemGetInfo si=xrStruct<XrSystemGetInfo>(XR_TYPE_SYSTEM_GET_INFO);si.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;XR(xrGetSystem(instance,&si,&system));
         PFN_xrGetOpenGLESGraphicsRequirementsKHR requirements{};
         XR(xrGetInstanceProcAddr(instance,"xrGetOpenGLESGraphicsRequirementsKHR",reinterpret_cast<PFN_xrVoidFunction*>(&requirements)));
@@ -750,6 +784,8 @@ struct Lab {
         auto version=XR_MAKE_VERSION(major,minor,0);require(version>=req.minApiVersionSupported&&version<=req.maxApiVersionSupported,"Unsupported GLES version");
         XrGraphicsBindingOpenGLESAndroidKHR binding=xrStruct<XrGraphicsBindingOpenGLESAndroidKHR>(XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR);binding.display=display;binding.config=config;binding.context=context;
         XrSessionCreateInfo sc=xrStruct<XrSessionCreateInfo>(XR_TYPE_SESSION_CREATE_INFO);sc.next=&binding;sc.systemId=system;XR(xrCreateSession(instance,&sc,&session));
+        if(pinchReader.open(handsAvailable,instance,system,session,xrGetInstanceProcAddr))log("OpenXR hand tracking ready for release/reacquire scale pinch.");
+
         XrReferenceSpaceCreateInfo rs=xrStruct<XrReferenceSpaceCreateInfo>(XR_TYPE_REFERENCE_SPACE_CREATE_INFO);rs.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_LOCAL;rs.poseInReferenceSpace.orientation.w=1;
         XR(xrCreateReferenceSpace(session,&rs,&space));
         initControls();
@@ -854,6 +890,16 @@ struct Lab {
             glUniformMatrix4fv(matrix,1,GL_FALSE,handMatrix.data());
             glVertexAttrib3f(1,hand==0?.2f:1.f,.7f,hand==0?1.f:.2f);
             glDrawArrays(GL_LINES,0,6);
+        }
+        if(wristGauge.count){
+            glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());glBindVertexArray(wristGauge.vao);
+            glDrawArrays(GL_TRIANGLES,0,wristGauge.count);
+        }
+        if(comfortScale.vignette>0.f){
+            glUseProgram(comfortProgram);glUniform1f(comfortStrength,comfortScale.vignette);
+            glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+            glBindVertexArray(vao);glDrawArrays(GL_TRIANGLES,0,3);
+            glDisable(GL_BLEND);glDepthMask(GL_TRUE);glEnable(GL_DEPTH_TEST);glUseProgram(program);
         }
         // Depth is private scratch, cleared before the next draw.
         // Preserve the runtime color attachment for composition.

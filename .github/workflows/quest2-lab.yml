@@ -16,6 +16,7 @@ jobs:
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-terrain-test.cpp -o /tmp/scale-vr-terrain && /tmp/scale-vr-terrain
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-rig-test.cpp -o /tmp/scale-vr-rig && /tmp/scale-vr-rig
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-openxr-fractal-test.cpp -o /tmp/scale-vr-openxr-fractal && /tmp/scale-vr-openxr-fractal
+      - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-scale-comfort-test.cpp -o /tmp/scale-vr-comfort && /tmp/scale-vr-comfort
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Isrc tests/vr-fractal-lab-host-test.cpp -o /tmp/vr-fractal-lab-host-test && /tmp/vr-fractal-lab-host-test
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-arena-test.cpp -o /tmp/scale-vr-arena && /tmp/scale-vr-arena
       - run: c++ -std=c++20 -O2 -Wall -Wextra -Werror tests/vr-selection-test.cpp -o /tmp/scale-vr-selection && /tmp/scale-vr-selection

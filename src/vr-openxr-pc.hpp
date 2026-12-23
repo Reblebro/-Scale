@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cstring>
 #include <vector>
+#include "vr-hand-tracking.hpp"
 namespace scalevr {
 template<class T> T xrValue(XrStructureType type){T v{};v.type=type;return v;}
 class PcOpenXr {
@@ -30,6 +31,7 @@ class PcOpenXr {
     XrActionSet actions{};
     XrAction walk{},turn{},shrink{},grow{},trigger{},grip{},aim{},comfort{};
     std::array<XrSpace,2> handSpaces{};
+    XrPinchReader pinchReader;
     std::array<SelectionTrigger,5> edges{};
     std::array<XrPath,2> hands{};
     struct Eye {XrSwapchain swap{};uint32_t w{},h{};std::vector<XrSwapchainImageD3D12KHR> images;};
@@ -84,9 +86,10 @@ class PcOpenXr {
         for(unsigned h=0;h<2;++h){XrActionSpaceCreateInfo sc=xrValue<XrActionSpaceCreateInfo>(XR_TYPE_ACTION_SPACE_CREATE_INFO);sc.action=aim;sc.subactionPath=hands[h];sc.poseInActionSpace.orientation.w=1;check(CreateActionSpace(session,&sc,&handSpaces[h]));}
     }
 public:
-    struct Input {float walkX{},walkY{},turnX{},turnY{},trigger{},grip{};bool shrink{},grow{},firePressed{},interactPressed{},toggleTurn{},active{};std::array<std::optional<Pose>,2> aim{};};
+    struct Input {float walkX{},walkY{},turnX{},turnY{},trigger{},grip{};bool shrink{},grow{},firePressed{},interactPressed{},toggleTurn{},active{};std::array<std::optional<Pose>,2> aim{};std::array<std::optional<PinchHand>,2> pinches{};};
     PcOpenXr()=default;PcOpenXr(const PcOpenXr&)=delete;PcOpenXr& operator=(const PcOpenXr&)=delete;
     ~PcOpenXr(){
+        pinchReader.release();
         for(auto& e:eye)if(e.swap)DestroySwapchain(e.swap);
         for(auto h:handSpaces)if(h)DestroySpace(h);
         if(space)DestroySpace(space);
@@ -95,7 +98,7 @@ public:
         if(actions)DestroyActionSet(actions);
     }
     // Must be invoked before xrCreateSession, on the same owner thread.
-    void open(XrInstance i,PFN_xrGetInstanceProcAddr get,ID3D12Device* device,ID3D12CommandQueue* queue){
+    void open(XrInstance i,PFN_xrGetInstanceProcAddr get,ID3D12Device* device,ID3D12CommandQueue* queue,bool handTracking=false){
         if(instance||!i||!get||!device||!queue)throw std::invalid_argument("OpenXR bridge needs fresh instance/device/direct queue");
         instance=i;resolver=get;
 #define RESOLVE(n) resolve(n,"xr" #n)
@@ -125,6 +128,7 @@ public:
             throw std::runtime_error("D3D12 device below OpenXR feature level");
         XrGraphicsBindingD3D12KHR graphics=xrValue<XrGraphicsBindingD3D12KHR>(XR_TYPE_GRAPHICS_BINDING_D3D12_KHR);graphics.device=device;graphics.queue=queue;
         XrSessionCreateInfo sc=xrValue<XrSessionCreateInfo>(XR_TYPE_SESSION_CREATE_INFO);sc.next=&graphics;sc.systemId=system;check(CreateSession(instance,&sc,&session));
+        (void)pinchReader.open(handTracking,instance,system,session,get);
         XrReferenceSpaceCreateInfo sp=xrValue<XrReferenceSpaceCreateInfo>(XR_TYPE_REFERENCE_SPACE_CREATE_INFO);sp.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_LOCAL;sp.poseInReferenceSpace.orientation.w=1;
         check(CreateReferenceSpace(session,&sp,&space));controls();
         uint32_t count{};check(EnumerateViewConfigurationViews(instance,system,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,0,&count,nullptr));
@@ -185,7 +189,7 @@ public:
         const auto analog=[&](XrAction act,unsigned edge,float& value){g.action=act;g.subactionPath=hands[1];XrActionStateFloat v=xrValue<XrActionStateFloat>(XR_TYPE_ACTION_STATE_FLOAT);check(GetActionStateFloat(session,&g,&v));value=v.isActive?v.currentState:0.f;return edges[edge].press(value,v.isActive&&out.aim[1].has_value());};
         vector(walk,0,out.walkX,out.walkY);vector(turn,1,out.turnX,out.turnY);
         if(!out.aim[0])out.walkX=out.walkY=0;if(!out.aim[1])out.turnX=out.turnY=0;
-        out.shrink=boolean(shrink,0);out.grow=boolean(grow,1);out.firePressed=analog(trigger,2,out.trigger);out.interactPressed=analog(grip,3,out.grip);out.toggleTurn=boolean(comfort,4,0);out.active=true;return out;
+        out.shrink=boolean(shrink,0);out.grow=boolean(grow,1);out.firePressed=analog(trigger,2,out.trigger);out.interactPressed=analog(grip,3,out.grip);out.toggleTurn=boolean(comfort,4,0);out.pinches=pinchReader.sample(space,time);out.active=true;return out;
     }
     // Renderer callback must render the actual runtime image in RENDER_TARGET
     // state, leave it in RENDER_TARGET, and complete submission on the original queue.
