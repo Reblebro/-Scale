@@ -1187,14 +1187,20 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         float fine=surfaceQuality>=2?texture(geology,vec3(uv*19.2,.61)).r:grit;
         float relief=.5;
         if(layer==69){
-            // Slightly darker, continuous weathered fortress limestone.
-            // No brick-grid mortar mask or dark outlines between blocks.
-            // Keep subtle geological variation and fine pitting instead.
+            // Real cell facing joints: intermittent recessed mortar along
+            // weathered contact edges, never a uniform black brick grid.
             float chip=smoothstep(.73,.90,grit);
             vec3 limestone=vec3(.82,.81,.78);
+            vec2 cellEdge=min(fract(uv),1.-fract(uv));
+            float contact=min(cellEdge.x,cellEdge.y);
+            float thickness=.012+.035*broad+.012*(grit-.5);
+            float recess=(1.-smoothstep(thickness,thickness+.035,contact))*
+                (.29+.71*smoothstep(.28,.73,broad+.19*grit));
+            recess*=1.-smoothstep(.08,.32,footprint);
             albedo=tint*limestone*(.74+.28*broad+.11*grit+.07*fine);
             albedo*=1.-.045*chip;
-            relief=.32+.40*grit+.28*fine;
+            albedo=mix(albedo,albedo*vec3(.44,.48,.49),recess*.77);
+            relief=.32+.40*grit+.28*fine-.42*recess;
         }else if(layer==70){
             // Long oak grain, knots and naturally dark saw-cut edges.
             float sweep=uv.x*3.8+.35*sin(uv.y*4.4+broad*2.8);
@@ -1221,6 +1227,13 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         }
         if(surfaceQuality>=2 && footprint<.38)
             faceNormal=materialNormal(surface,normalize(faceNormal),relief,.005);
+    }else if(layer==73){
+        vec3 p=vec3(tex,tex.x*.31-tex.y*.19);
+        float fleck=texture(geology,p*5.1+vec3(.21,.17,.62)).r;
+        float ridge=texture(geology,p*vec3(3.1,14.2,4.7)).r;
+        albedo=skinTint*(.60+.29*fleck+.22*ridge);
+        float grazing=pow(1.-abs(dot(normalize(faceNormal),normalize(-surface))),3.);
+        albedo+=vec3(.10,.17,.22)*grazing*.32;
     }else if(layer>=53 && layer<=57){
         // Character-local procedural materials. Unlike the first-person rifle,
         // these use normal world lighting, including the canopy and lanterns.
@@ -1229,10 +1242,23 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         float fine=texture(geology,p*9.5+vec3(.39,.11,.27)).r;
         float broad=texture(geology,p*.43).r;
         albedo=tint*(.76+.34*broad+.10*fine);
-        if(layer==53)albedo=skinTint*(.86+.20*broad+.08*fine);
+        if(layer==53){
+            float pores=texture(geology,p*32.+vec3(.51,.22,.08)).r;
+            float resolved=1.-smoothstep(.018,.062,max(length(dFdx(tex)),length(dFdy(tex))));
+            float pit=(1.-smoothstep(.21,.47,pores))*resolved;
+            albedo=skinTint*(.72+.26*broad+.14*fine-.19*pit);
+            albedo=mix(albedo,albedo*vec3(.87,.74,.68),smoothstep(.57,.82,grain)*.28);
+            if(surfaceQuality>=2)faceNormal=materialNormal(surface,normalize(faceNormal),fine*.38+pores*.62,.0017);
+        }
         if(layer==54){float strand=texture(geology,p*vec3(19.,1.8,2.)).r;float filaments=.5+.5*sin(tex.x*155.+grain*3.);filaments=mix(filaments,.5,smoothstep(.025,.10,fwidth(tex.x)));albedo=tint*(.53+.29*strand+.17*grain+.16*filaments);}
-        if(layer==55)albedo=tint*(.55+.39*broad+.25*fine);
-        if(layer==56)albedo=tint*(.60+.37*grain+.13*fine);
+        if(layer==55){
+            float crease=pow(1.-abs(2.*grain-1.),5.);
+            albedo=tint*(.52+.40*broad+.20*fine-.14*crease);
+        }
+        if(layer==56){
+            float tarnish=smoothstep(.58,.82,broad)*smoothstep(.34,.66,grain);
+            albedo=mix(tint*(.53+.37*grain+.16*fine),tint*.54+vec3(.082,.045,.026),tarnish*.72);
+        }
         if(layer==57){float weave=sin(tex.x*430.)*sin(tex.y*330.);weave*=1.-smoothstep(.05,.15,max(length(dFdx(tex)),length(dFdy(tex))));albedo=tint*(.72+.30*broad+.11*weave);}
     }else if(layer>=62 && layer<=68){
         vec3 p=vec3(tex,tex.x*.31-tex.y*.19);
@@ -1544,6 +1570,12 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             }
         }
         lit+=vec3(.80,.78,.66)*glint;
+    }
+    if(layer==73){
+        vec3 N=normalize(faceNormal),V=normalize(-surface),H=normalize(V+fieldSun);
+        float fresnel=.08+.92*pow(1.-abs(dot(N,V)),5.);
+        float shine=pow(max(0.,dot(N,H)),32.)*ambient*directLight;
+        lit+=vec3(.34,.51,.63)*fresnel*(.15+.80*shine);
     }
     if(layer==53 || layer==54 || layer==56 || layer==59){
         vec3 N=normalize(faceNormal),V=normalize(-surface),H=normalize(V+fieldSun);

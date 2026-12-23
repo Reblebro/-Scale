@@ -12015,7 +12015,7 @@ void Game::verifyHorror(const std::filesystem::path& path){
 void Game::clearFractal(){
     clearNestedFractal();
     fractalColony.reset();
-    for(auto& model:fractalFaunaModels)if(model.vertices)model.clear();
+    for(auto& poses:fractalFaunaModels)for(auto& model:poses)if(model.vertices)model.clear();
     fractalActive=fractalRelicTarget=false;fractalDeferred.reset();
     fractalRestoreOwner.reset();fractalRestoreNested=false;
     fractalSite.reset();fractalScan.reset();fractalRevision=0;
@@ -12733,7 +12733,7 @@ void Game::updateFractalFauna(double dt){
         &*fractalSite:nullptr;
     if(!site){
         fractalColony.update(nullptr,fractalDeferred,false,dt,feet,false,[](Box){return true;},[](Vec){return false;});
-        for(auto& mesh:fractalFaunaModels)if(mesh.vertices)mesh.clear();
+        for(auto& poses:fractalFaunaModels)for(auto& mesh:poses)if(mesh.vertices)mesh.clear();
         return;
     }
     const Vec eye=camera(),direction=viewDirection(yaw,pitch);
@@ -12751,16 +12751,23 @@ void Game::drawFractalFauna(){
     using namespace fractal_fauna;
     if(!fractalActive||!fractalSite||zoom<fractal::RevealTier||level>=0||
        fractalColony.siteID!=fractal::identity(fractalSite->anchor))return;
-    if(!fractalFaunaModels[0].vertices){
-        Geometry tail,mite,mote;
-        fractal_fauna_art::springtail(tail);
-        fractal_fauna_art::tideMite(mite);
-        fractal_fauna_art::mote(mote);
-        fractalFaunaModels[0].upload(tail);fractalFaunaModels[1].upload(mite);fractalFaunaModels[2].upload(mote);
-    }
+    static_assert(fractal_fauna_art::GaitFrames==std::tuple_size_v<decltype(fractalFaunaModels)::value_type>);
     for(const auto& a:fractalColony.animals)if(a.alive){
         const bool glow=a.kind==Species::Mote;
-        renderer.draw(fractalFaunaModels[std::size_t(a.kind)],a.feet+Vec{0,poseLift(a),0},1.,a.heading,
+        const double cycles=a.clock*(a.kind==Species::Springtail?4.4+2.4*a.alarm:a.kind==Species::TideMite?5.2+1.7*a.alarm:6.2);
+        const auto frame=std::size_t(std::fmod(cycles,1.)*fractal_fauna_art::GaitFrames)%fractal_fauna_art::GaitFrames;
+        auto& pose=fractalFaunaModels[std::size_t(a.kind)][frame];
+        if(!pose.vertices){
+            // Lazily admit only the phases actually shown; keep one draw per
+            // animal and bound the first frame to the six resident actors.
+            const double phase=2.*Pi*double(frame)/fractal_fauna_art::GaitFrames;
+            Geometry art;
+            if(a.kind==Species::Springtail)fractal_fauna_art::springtail(art,phase);
+            else if(a.kind==Species::TideMite)fractal_fauna_art::tideMite(art,phase);
+            else fractal_fauna_art::mote(art,phase);
+            pose.upload(art);
+        }
+        renderer.draw(pose,a.feet+Vec{0,poseLift(a),0},1.,a.heading,
             nullptr,glow?float(.50+.6*a.alarm+.10*std::sin(a.clock*6.)):0.f,0,0,false,
             glow?.24*std::sin(a.clock*4.):0.);
     }

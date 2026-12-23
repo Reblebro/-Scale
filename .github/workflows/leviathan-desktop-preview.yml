@@ -69,6 +69,13 @@ jobs:
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -c src/render.cpp -o immersion-render.o
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/fractal-fauna-art-smoke.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o fractal-fauna-art-smoke
           ./fractal-fauna-art-smoke
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/fractal-fauna-realism-render.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o fractal-fauna-realism-render
+          timeout 120 xvfb-run -a ./fractal-fauna-realism-render "$PWD/fauna-realism-proof"
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tests/goblin-art-smoke.cpp src/settlement.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o goblin-art-smoke
+          mkdir -p goblin-realism-proof
+          timeout 180 xvfb-run -a ./goblin-art-smoke "$PWD/goblin-realism-proof"
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/goblin-foot-ik-smoke.cpp -o goblin-foot-ik-smoke
+          ./goblin-foot-ik-smoke
           c++ -std=c++20 -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -Wall -Wextra -Werror -pthread -Isrc tests/fractal-macro-clues-test.cpp src/world.cpp immersion-render.o -Wl,-l:libSDL2-2.0.so.0 -o fractal-macro-clues-test
           ./fractal-macro-clues-test
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -c src/atmosphere.cpp -o immersion-atmosphere.o
@@ -225,6 +232,9 @@ jobs:
           mkdir -p witness-world-proof
           SCALE_REALISM_WITNESS_SCALE_PROOF=1 timeout 300 xvfb-run -a ./scale-frontier --renderer opengl --no-save --preview-witness "$PWD/witness-world-proof/frame.ppm" | tee witness-world-native.txt
           test "$(grep -c 'PASS same-world macro Witness' witness-world-native.txt)" = 2
+          mkdir -p goblin-world-proof
+          SCALE_GOBLIN_VISUAL_PRESET=high timeout 300 xvfb-run -a ./scale-frontier --renderer opengl --no-save --preview-goblin "$PWD/goblin-world-proof/frame" | tee goblin-world-native.txt
+          grep -Fq 'guard hit and chest state intact' goblin-world-native.txt
           python3 ../tools/verify_immersion_captures.py immersion-proof/frame
           mkdir -p preset-proof
           SCALE_PRESET_CAPTURE_ONLY=1 timeout 300 xvfb-run -a -s '-screen 0 2560x1440x24' ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/preset-proof/frame" | tee preset-native.txt
@@ -253,6 +263,16 @@ jobs:
           test "$(grep -c 'PASS FRACTAL FAUNA' fractal-native.txt)" = 3
           test "$(grep -c 'PASS fractal macro clue' fractal-native.txt)" = 3
           python3 ../tools/verify_fractal_captures.py fractal-proof/frame --nested --vault
+      - name: Retain character, masonry and fauna native art
+        uses: actions/upload-artifact@v4
+        with:
+          name: goblins-fauna-native-gl
+          path: |
+            goblin-realism-proof/goblin-front.ppm*
+            goblin-realism-proof/goblin-face.ppm*
+            goblin-realism-proof/settlement-masonry-chest.ppm*
+            fauna-realism-proof/*.ppm*
+          if-no-files-found: error
       - name: Retain native Witness anatomy, night and scale capture packets
         uses: actions/upload-artifact@v4
         with:
@@ -290,6 +310,7 @@ jobs:
             installed/weather-proof/*.ppm
             installed/fractal-proof/*.ppm
             installed/witness-world-proof/*.ppm
+            installed/goblin-world-proof/*.ppm
             installed/field-journal.ppm.shore-polish-*.ppm
             installed/field-journal.ppm.pulse-*.ppm
           if-no-files-found: error
@@ -864,6 +885,10 @@ jobs:
         with:
           name: witness-scale-native-gl
           path: parity/witness
+      - uses: actions/download-artifact@v4
+        with:
+          name: goblins-fauna-native-gl
+          path: parity/fauna
       - name: Native WARP six-scene RGB and luma parity (not hardware FPS)
         shell: pwsh
         run: |
@@ -966,6 +991,17 @@ jobs:
               python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_dx_replay_capture.py') $archive $capture
               if ($LASTEXITCODE -ne 0) { throw "$scene readback rejected" }
             }
+            $fauna=(Resolve-Path '..\fauna').Path
+            foreach ($scene in @('goblin-front','goblin-face','settlement-masonry-chest','springtail','tide-mite','waymark-mote')) {
+              $packet=Get-ChildItem $fauna -Recurse -Filter "$scene.ppm.dxreplay" | Select-Object -First 1
+              if (!$packet) { throw "Missing character replay $scene" }
+              $archive=$packet.FullName
+              $capture=Join-Path $packet.Directory.FullName "$scene-WARP.ppm"
+              $out=Run-Exact ('--dx-preview d3d12 --dx-hidden --dx-warp --dx-frames 1 --dx-replay "'+$archive+'" --dx-capture "'+$capture+'"') $scene
+              if ($out -notlike '*Present S_OK 1*' -or $out -notlike '*DX12 readback:*') { throw "$scene failed native replay" }
+              python (Join-Path $env:GITHUB_WORKSPACE 'tools/verify_dx_replay_capture.py') $archive $capture
+              if ($LASTEXITCODE -ne 0) { throw "$scene readback rejected" }
+            }
           } finally { Pop-Location }
           $fractal=Get-ChildItem parity/fractal -Recurse -Filter frame-waystone-nested-inside.ppm | Select-Object -First 1
           if (!$fractal) { throw 'Exact matched fractal pairs missing' }
@@ -991,6 +1027,7 @@ jobs:
             parity/fractal/*.ppm
             parity/fitted/*.ppm
             parity/witness/*.ppm
+            parity/fauna/**/*.ppm
           if-no-files-found: warn
   release-candidate:
     needs: [linux,windows,six-scene-parity]

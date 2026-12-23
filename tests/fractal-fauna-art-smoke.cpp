@@ -6,15 +6,21 @@
 int main(){
     using namespace fractal_fauna;
     const auto require=[](bool ok,const char* why){if(!ok)throw std::runtime_error(why);};
+    std::array<std::size_t,3> counts{};
+    std::array<double,3> signature{};
+    bool changed[3]{};
+    for(std::size_t frame=0;frame<fractal_fauna_art::GaitFrames;++frame){
+    const double phase=2.*Pi*double(frame)/fractal_fauna_art::GaitFrames;
     std::array<Geometry,3> models;
-    fractal_fauna_art::springtail(models[0]);
-    fractal_fauna_art::tideMite(models[1]);
-    fractal_fauna_art::mote(models[2]);
+    fractal_fauna_art::springtail(models[0],phase);
+    fractal_fauna_art::tideMite(models[1],phase);
+    fractal_fauna_art::mote(models[2],phase);
     for(std::size_t i=0;i<models.size();++i){
         const auto kind=static_cast<Species>(i);
         const auto& vertices=models[i].points;
         require(vertices.size()>=500&&vertices.size()<=3800,"cached animal exceeds art triangle budget");
         int emitters=0;
+        double sum=0.;
         for(const auto& p:vertices){
             require(std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z),"nonfinite mm pose");
             require(std::abs(length({p.nx,p.ny,p.nz})-1.)<1e-4,"invalid geometric normal");
@@ -26,9 +32,16 @@ int main(){
                         "rendered animal escapes existing motion hull");
             }
             emitters+=p.id==float(Lamp);
+            sum+=p.y+double(p.z)*p.z;
         }
         require(emitters>=20&&emitters<int(vertices.size()),"emissive detail is missing or floods coat");
+        if(frame==0){counts[i]=vertices.size();signature[i]=sum;}
+        else {require(counts[i]==vertices.size(),"gait topology changed");changed[i]=changed[i]||std::abs(signature[i]-sum)>1.e-6;}
+
         std::cout<<"FAUNA ART species "<<i<<" triangles "<<vertices.size()/3
                  <<" emissive vertices "<<emitters<<" mm envelope verified\n";
     }
+    }
+    for(bool moved:changed)require(moved,"articulation did not move across eight phases");
+    std::cout<<"PASS 24 cached gait envelopes and distinct moving poses\n";
 }

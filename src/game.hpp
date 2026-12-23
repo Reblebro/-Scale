@@ -110,7 +110,7 @@ class Game {
     void refreshNestedFractal(bool restoring=false);
     void drawNestedFractal();
     fractal_fauna::Colony fractalColony;
-    std::array<Mesh,3> fractalFaunaModels;
+    std::array<std::array<Mesh,8>,3> fractalFaunaModels;
     void updateFractalFauna(double dt);
     void drawFractalFauna();
     void verifyFractalFaunaAtCourt(Vec court,const std::filesystem::path& output);

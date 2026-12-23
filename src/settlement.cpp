@@ -347,7 +347,16 @@ void face(Geometry& g,bool low){
         double shade=1.-.27*(bump(x,y,-.04,1.256,.028,.018)+bump(x,y,.04,1.256,.028,.018))
             -.12*(bump(x,y,-.065,1.191,.030,.030)+bump(x,y,.065,1.191,.030,.030));
         double warmth=.11*(bump(x,y,-.05,1.229,.041,.025)+bump(x,y,.05,1.229,.041,.025))+.09*bump(x,y,0,1.225,.030,.019);
-        if(p.z<0){shade=1;warmth=0;}p.r=float(olive.r*(shade+warmth));p.g=float(olive.g*(shade-.3*warmth));p.b=float(olive.b*(shade+.4*warmth));
+        if(p.z<0){shade=1;warmth=0;}
+        // Weathered, asymmetrical healed creases, not a painted grid.
+        const double scarCenter=1.215+.48*(x+.051)+.002*std::sin(x*91.);
+        const double scar=p.z>0&&x<-.027?
+            std::exp(-std::pow((y-scarCenter)/.0026,2))*bump(x,y,-.052,1.218,.028,.038):0.;
+        const double blotch=.5+.5*std::sin(x*116.+y*43.)*std::sin(y*139.-p.z*51.);
+        shade*=.83+.17*blotch;
+        p.r=float(std::lerp(olive.r*(shade+warmth),.50,scar*.62));
+        p.g=float(std::lerp(olive.g*(shade-.3*warmth),.31,scar*.62));
+        p.b=float(std::lerp(olive.b*(shade+.4*warmth),.21,scar*.62));
     }
     // Almond-shaped visible eye surface, seated between upper and lower lids.
     for(double s:{-1.,1.}){
@@ -413,9 +422,10 @@ void pauldron(Geometry& g,Vec p,int s,bool low){
         auto plate=[=](double u,double v){double a=s*(u-.5)*Pi*1.36,b=.18+v*1.45;
             double rx=.079-layer*.007,rz=.088-layer*.006;
             return center+Vec{s*(rx*std::cos(a)*std::sin(b)-.013),.083*std::cos(b),rz*std::sin(a)*std::sin(b)};};
-        surface(g,low?13:28,low?6:15,B,tint(bronze,.88+layer*.08),plate,false);
-        for(int i=0;i<20;i++){Vec a=plate(i/20.,1),b=plate((i+1)/20.,1);rod(g,a,b,.0034,B,gold,8);}
-        for(int i=1;i<8;i++){Vec a=plate(i/8.,.90);oval(g,a,{.0034,.0034,.0034},B,gold,8,6);}
+        const Color iron{.23f,.25f,.27f},honed{.40f,.41f,.39f};
+        surface(g,low?13:32,low?6:17,B,tint(iron,.84+layer*.08),plate,false);
+        for(int i=0;i<20;i++){Vec a=plate(i/20.,1),b=plate((i+1)/20.,1);rod(g,a,b,.0034,B,honed,8);}
+        for(int i=1;i<8;i++){Vec a=plate(i/8.,.90);oval(g,a,{.0034,.0034,.0034},B,{.34f,.30f,.25f},8,6);}
         // Raised etched border running through the curved plate itself.
         for(int i=0;i<18;i++){Vec a=plate(i/18.,.74),b=plate((i+1)/18.,.74);rod(g,a,b,.0013,B,edgeLeather,6);}
         if(!low)for(int i=0;i<7;i++){double u=.15+i*.115;Vec a=plate(u,.40),b=plate(u+.027,.54),c=plate(u,.67),d=plate(u-.027,.54);
@@ -505,11 +515,23 @@ void GoblinRig::build(bool low,int weaponClass){
     // Two additional overlapping scarf folds, with weathered stitched edges.
     for(int j=0;j<3;j++){Vec a{-.135,1.015-j*.015,.125},b{-.064,1.00-j*.022,.155},c{.045,.94-j*.015,.169},d{.120,1.003-j*.024,.128};
         sweep(bones[scarf].mesh,a,b,c,d,.009,.004,.58,C,tint(cloth,1.18+j*.12),12,24);}
-    auto& tab=bones[tabard].mesh;auto fabric=[](double u,double v){return Vec{(.5-u)*(.18-.035*v),.705-v*.30+.013*std::cos(u*23)*v*v,.102+.013*std::sin(u*16+v*4)+.01*v};};
+    auto& tab=bones[tabard].mesh;auto fabric=[](double u,double v){return Vec{(.5-u)*(.18-.035*v),.705-v*.30+.013*std::cos(u*23)*v*v+.007*std::sin(u*61.)*v*v*v,.102+.013*std::sin(u*16+v*4)+.01*v};};
     surface(tab,24,30,C,cloth,fabric,false);for(double u:{.04,.96})for(int i=0;i<24;i++)rod(tab,fabric(u,i/24.)+Vec{0,0,.002},fabric(u,(i+1)/24.)+Vec{0,0,.002},.0016,B,gold,6);gear(tab,{0,.505,.121},.028,16);
     auto& waist=bones[pelvis].mesh;for(double y:{.65,.70}){ring(waist,{0,y,0},.143,.099,.033,L,edgeLeather);ring(waist,{0,y-.015,0},.146,.101,.003,B,bronze);buckle(waist,{.034,y,.106},.023,.016);}
     strap(torso,{-.132,1.015,.080},{.115,.79,.093},.022);buckle(torso,{-.018,.91,.115},.019,.014);
     for(double y:{.83,.88,.94}){buckle(torso,{.026,y,.097},.013,.010,8);}
+    // Three overlapping dark iron lamellae sit on the existing leather
+    // cuirass. Each is attached to the existing chest bone, not a new rig.
+    for(int band=0;band<3;++band){
+        const double y=.835+band*.040;
+        const auto lamella=[=](double u,double v){
+            const double x=(u-.5)*(.185+band*.012);
+            return Vec{x,y+.035*v+.006*std::cos(u*Pi),.092+.016*std::sin(u*Pi)+.003*v};
+        };
+        surface(torso,low?12:24,low?4:8,B,{.19f,.207f,.219f},lamella,false);
+        for(int j=0;j<16;++j)rod(torso,lamella(j/16.,.05),lamella((j+1)/16.,.05),.0012,B,{.33f,.34f,.35f},6);
+        for(double u:{.12,.88})oval(torso,lamella(u,.75)+Vec{0,0,.0015},{.0026,.0026,.0022},B,{.40f,.33f,.25f},8,6);
+    }
     // Saddle stitching and seams down each side of the fitted leather coat.
     for(double s:{-1.,1.})for(int i=0;i<25;i++){
         double y=.785+i*.0075,x=s*(.074+.026*(y-.785)/.188),z=.077-.01*std::abs(y-.88);
@@ -978,22 +1000,22 @@ void chest(Geometry& mesh,bool open){
     constexpr Color wood{0.63f,0.39f,0.20f},metal{0.78f,0.66f,0.40f},gem{0.39f,1.11f,0.77f};
     const double height=0.34;
     for(double x:{-0.39,0.35}){
-        mesh.box({x,0,-0.25},{x+0.045,height,0.28},Timber,wood);
+        mesh.box({x,0,-0.25},{x+0.045,height,0.28},FortressWoodTexture,wood);
         mesh.tube({x+0.019,0.13,0.29},{x+0.019,0.32,0.29},0.028,BrassTexture,metal,7);
     }
-    mesh.box({-0.35,0.01,-0.24},{0.35,0.09,0.27},Timber,wood);
-    mesh.box({-0.35,0.09,-0.24},{0.35,height,-0.19},Timber,wood);
-    mesh.box({-0.35,0.09,0.21},{0.35,height,0.27},Timber,wood);
+    mesh.box({-0.35,0.01,-0.24},{0.35,0.09,0.27},FortressWoodTexture,wood);
+    mesh.box({-0.35,0.09,-0.24},{0.35,height,-0.19},FortressWoodTexture,wood);
+    mesh.box({-0.35,0.09,0.21},{0.35,height,0.27},FortressWoodTexture,wood);
     for(int i=-2;i<=2;i++){
         const double x=i*0.144;
         mesh.tube({x,0.13,0.278},{x+0.041,0.27,0.278},0.018,BrassTexture,metal,6);
     }
-    if(open)mesh.box({-0.41,height,-0.25},{0.41,0.85,-0.18},Timber,wood);
+    if(open)mesh.box({-0.41,height,-0.25},{0.41,0.85,-0.18},FortressWoodTexture,wood);
     else{
         for(int i=0;i<8;i++){
             const double a=Pi*i/8,b=Pi*(i+1)/8;
             const auto pos=[&](double x,double t){return Vec{x,height+0.25*std::sin(t),0.257*std::cos(t)};};
-            mesh.quad(pos(-0.40,a),pos(0.40,a),pos(0.40,b),pos(-0.40,b),Timber,wood);
+            mesh.quad(pos(-0.40,a),pos(0.40,a),pos(0.40,b),pos(-0.40,b),FortressWoodTexture,wood);
             for(double x:{-0.27,0.27})
                 mesh.tube(pos(x,a)+Vec{0,0.016,0},pos(x,b)+Vec{0,0.016,0},0.023,BrassTexture,metal,6);
         }

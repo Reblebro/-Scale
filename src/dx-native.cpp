@@ -432,6 +432,78 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
         float nap=geologyVolume.Sample(geologySampler,uvw*float3(2.7,.24,1.));
         albedo=input.color*(.58+.30*worn+.23*nap);
     }
+)HLSL"
+    R"HLSL(    if(layer>=69&&layer<=71){
+        float2 uv=input.uv;
+        float footprint=max(length(ddx(uv)),length(ddy(uv)));
+        float broad=geologyVolume.Sample(geologySampler,float3(uv*.71,.29));
+        float grit=geologyVolume.Sample(geologySampler,float3(uv*5.6,.43));
+        float fine=worldOriginQuality.w>=2.?geologyVolume.Sample(geologySampler,float3(uv*19.2,.61)):grit;
+        float3 tint=input.color;
+        if(layer==69){
+            float chip=smoothstep(.73,.90,grit);
+            float2 cellEdge=min(frac(uv),1.-frac(uv));
+            float contact=min(cellEdge.x,cellEdge.y);
+            float thickness=.012+.035*broad+.012*(grit-.5);
+            float recess=(1.-smoothstep(thickness,thickness+.035,contact))*
+                (.29+.71*smoothstep(.28,.73,broad+.19*grit));
+            recess*=1.-smoothstep(.08,.32,footprint);
+            albedo=tint*float3(.82,.81,.78)*(.74+.28*broad+.11*grit+.07*fine)*(1.-.045*chip);
+            albedo=lerp(albedo,albedo*float3(.44,.48,.49),recess*.77);
+        }else if(layer==70){
+            float sweep=uv.x*3.8+.35*sin(uv.y*4.4+broad*2.8);
+            float rings=.5+.5*cos(sweep*18.+grit*5.5);
+            float knot=smoothstep(.78,.93,broad)*.18;
+            float cut=1.-smoothstep(.025,.075,min(frac(uv.x*2.3),1.-frac(uv.x*2.3)));
+            albedo=tint*float3(1.06,.94,.78)*(.57+.31*broad+.17*rings+.11*fine)*(1.-.20*cut-.16*knot);
+        }else{
+            float2 tile=uv*float2(1.75,2.85);
+            tile.x+=fmod(floor(tile.y),2.)*.5;
+            float2 edge=min(frac(tile),1.-frac(tile));
+            float grout=1.-smoothstep(.015,.075,min(edge.x,edge.y));
+            float id=frac(sin(dot(floor(tile),float2(223.6,163.9)))*39487.16);
+            float scratch=.5+.5*sin((uv.x+grit*.035)*92.);
+            albedo=tint*float3(.71,.78,.85)*(.75+.23*broad+.09*fine+.05*scratch);
+            albedo*=lerp(.77,1.12,id);albedo=lerp(albedo,albedo*.32,grout*.88);
+            if(worldOriginQuality.w>=2.)albedo+=float3(.02,.045,.028)*smoothstep(.75,.95,broad);
+        }
+    }
+    if((layer>=53&&layer<=57)||layer==73){
+        float3 p=float3(input.uv,input.uv.x*.31-input.uv.y*.19);
+        float3 tint=input.color;
+        if(layer==73){
+            float fleck=geologyVolume.Sample(geologySampler,p*5.1+float3(.21,.17,.62));
+            float ridge=geologyVolume.Sample(geologySampler,p*float3(3.1,14.2,4.7));
+            albedo=tint*(.60+.29*fleck+.22*ridge)+float3(.10,.17,.22)*pow(1.-abs(dot(face,dxUnit(-input.world,face))),3.)*.32;
+        }else{
+            float grain=geologyVolume.Sample(geologySampler,p*1.7+float3(.14,.31,.52));
+            float fine=geologyVolume.Sample(geologySampler,p*9.5+float3(.39,.11,.27));
+            float broad=geologyVolume.Sample(geologySampler,p*.43);
+            albedo=tint*(.76+.34*broad+.10*fine);
+            if(layer==53){
+                float pores=geologyVolume.Sample(geologySampler,p*32.+float3(.51,.22,.08));
+                float resolved=1.-smoothstep(.018,.062,max(length(ddx(input.uv)),length(ddy(input.uv))));
+                float pit=(1.-smoothstep(.21,.47,pores))*resolved;
+                albedo=tint*(.72+.26*broad+.14*fine-.19*pit);
+                albedo=lerp(albedo,albedo*float3(.87,.74,.68),smoothstep(.57,.82,grain)*.28);
+            }else if(layer==54){
+                float strand=geologyVolume.Sample(geologySampler,p*float3(19.,1.8,2.));
+                float filaments=.5+.5*sin(input.uv.x*155.+grain*3.);
+                filaments=lerp(filaments,.5,smoothstep(.025,.10,fwidth(input.uv.x)));
+                albedo=tint*(.53+.29*strand+.17*grain+.16*filaments);
+            }else if(layer==55){
+                float crease=pow(1.-abs(2.*grain-1.),5.);
+                albedo=tint*(.52+.40*broad+.20*fine-.14*crease);
+            }else if(layer==56){
+                float tarnish=smoothstep(.58,.82,broad)*smoothstep(.34,.66,grain);
+                albedo=lerp(tint*(.53+.37*grain+.16*fine),tint*.54+float3(.082,.045,.026),tarnish*.72);
+            }else if(layer==57){
+                float weave=sin(input.uv.x*430.)*sin(input.uv.y*330.);
+                weave*=1.-smoothstep(.05,.15,max(length(ddx(input.uv)),length(ddy(input.uv))));
+                albedo=tint*(.72+.30*broad+.11*weave);
+            }
+        }
+    }
     if(layer!=14){
         // Use the actual GL surface-light equations on the admitted material
         // reflectance. In particular shadow transmission multiplies diffuse
@@ -538,6 +610,17 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
         }
         // Preserve authored time-varying light floors rather than dimming
         // them along with unlit stone when the sun drops below the horizon.
+        if(layer==73){
+            float3 V=dxUnit(-input.world,n),H=dxUnit(V+sun,n);
+            float fresnel=.08+.92*pow(1.-abs(dot(n,V)),5.);
+            float shine=pow(max(0.,dot(n,H)),32.)*ambient*directLight;
+            lit+=float3(.34,.51,.63)*fresnel*(.15+.80*shine);
+        }
+        if(layer==53||layer==54||layer==56||layer==59){
+            float3 V=dxUnit(-input.world,n),H=dxUnit(V+sun,n);
+            float shine=pow(max(0.,dot(n,H)),layer==59?65.:layer==56?22.:layer==53?32.:13.);
+            lit+=float3(1.,.72,.42)*shine*ambient*directLight*(layer==56?.40:layer==59?.15:layer==53?.055:.085);
+        }
         if(layer==65)lit=max(lit,input.color*(.70+.20*sin(cameraAndTime.w*2.3+input.uv.y*4.)));
         if(layer==68)lit=max(lit,input.color*(1.05+.30*sin(cameraAndTime.w*1.8+input.uv.x*3.)));
         if(layer==58)lit=max(lit,input.color*1.15);
