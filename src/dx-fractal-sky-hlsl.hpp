@@ -72,12 +72,13 @@ float3 dxPlanetCrust(float3 hit,float3 key) {
     return stone*(.07+1.10*lit)*relief+float3(.019,.026,.042)*(1.0-lit)+
            float3(.22,.11,.045)*pow(1.0-saturate(n.z),4.0)*lit;
 }
-float4 dxSplitPlanet(float3 ray,float day) {
+float4 dxSplitPlanet(float3 ray,float day,float quality,float overcast) {
     const float3 plane=float3(.4833,.4214,-.7674);
     float4 result=float4(0,0,0,0);
-    if(dot(ray,plane)>.70 && ray.y>0.0){
+    float front=dot(ray,plane);
+    if(front>.70 && ray.y>0.0){
         float3 side=normalize(cross(float3(0,1,0),plane)),up=cross(plane,side);
-        float2 p=float2(dot(ray,side),dot(ray,up))/.405;
+        float2 p=float2(dot(ray,side),dot(ray,up))/(quality==0.0?.405:.442*max(front,.01));
         float3 rock=float3(0,0,0);
         float nearest=-10.0;
         const float3 key=float3(.81,.44,.38);
@@ -168,12 +169,13 @@ float4 dxSplitPlanet(float3 ray,float day) {
             float reflected=dot(rock,float3(.2126,.7152,.0722));
             float heat=clamp(rock.r-rock.g*1.45,0.,.8);
             float3 dim=float3(.022,.032,.053)+reflected*float3(.17,.225,.31)+heat*float3(.16,.033,.005);
-            result=float4(lerp(rock,dim,night),lerp(.99,.76,day));
+            result=float4(lerp(rock,dim,night),lerp(.99,quality==0.0?.76:lerp(.91,.30,overcast),day)*smoothstep(0.,.075,ray.y));
         }
     }
     return result;
 }
-float3 dxFractalSkyField(float3 ray,float3 sunDirection,float3 sky,float elapsed,
+)HLSL"
+    R"HLSL(float3 dxFractalSkyField(float3 ray,float3 sunDirection,float3 sky,float elapsed,
                          float quality,float daylight,float twilight,float overcast,float4 cloudPhase,bool dayCycle=true) {
     ray=dxUnit(ray,float3(0,1,0));
     float3 solar=dayCycle?dxUnit(sunDirection,float3(0,1,0)):normalize(float3(.42,.61,.67));
@@ -215,11 +217,11 @@ float3 dxFractalSkyField(float3 ray,float3 sunDirection,float3 sky,float elapsed
         night=lerp(night,float3(.64,.69,.75)*(.28+.72*shade),disk);
     }
     float3 air=lerp(night,daySky,day);
-    float4 planet=dxSplitPlanet(ray,day);
+    float4 planet=dxSplitPlanet(ray,day,quality,overcast);
     float3 celestialDelta=(planet.rgb-air)*planet.a;
     float3 outputColor=air+celestialDelta;
     // Exactly the captured, world-relative GL phases; no second time drift.
-    float2 low=ray.xz*(.044/max(ray.y,.065))+cloudPhase.xy;
+    float2 low=ray.xz*(.044/sqrt(ray.y*ray.y+.0049));
     float2 high=ray.xz*(.058/max(ray.y,.068))*float2(.54,1.8)+cloudPhase.zw;
     float2 lowDx=ddx(low),lowDy=ddy(low),highDx=ddx(high),highDy=ddy(high);
     float transmission=1.;
@@ -236,29 +238,47 @@ float3 dxFractalSkyField(float3 ray,float3 sunDirection,float3 sky,float elapsed
         transmission=1.-cirrusAlpha;
         outputColor=lerp(outputColor,lerp(nightInk,highInk,day),cirrusAlpha);
         if(quality>=2.0){
-            float broad=dxCloudOctave(low,.20,lowDx,lowDy);
-            float folds=dxCloudOctave(low*3.,.33,lowDx*3.,lowDy*3.);
-            float shape=.74*broad+.26*folds;
-            if(quality>=3.0)shape=.90*shape+.10*dxCloudOctave(low*7.,.72,lowDx*7.,lowDy*7.);
-            float cover=smoothstep(.43-.12*overcast,.64-.09*overcast,shape)*fade;
-            float2 key=lerp(moon.xz,solar.xz,smoothstep(.15,.55,day))*.008;
-            float ahead=dxCloudOctave(low+key,.20,lowDx,lowDy);
-            float rim=saturate(.50+(broad-ahead)*1.9);
-            float silver=(1.-smoothstep(.49,.66,shape))*sun*sun;
-            float body=saturate(.26+.40*rim+.44*silver);
-            float3 tint=lerp(float3(.25,.34,.46),float3(.90,.93,.97),body);
-            tint=lerp(tint,float3(.92,.49,.29)*(.54+.46*body),haze*(.42+.58*sun));
-            tint=lerp(tint,float3(.62,.73,.79),exp(-ray.y*5.)*.20*(1.-haze));
-            tint=lerp(tint,float3(.42,.48,.56)*(.77+.24*rim),overcast*.47);
-            float cumulusAlpha=cover*.89;
-            transmission*=1.-cumulusAlpha;
-            outputColor=lerp(outputColor,lerp(nightInk*(.55+.45*rim),tint,day),cumulusAlpha);
+            float2 key=lerp(moon.xz,solar.xz,smoothstep(.15,.55,day))*.010;
+            float cloudTransmission=1.;
+            float3 scattered=float3(0,0,0);
+            int layers=quality>=3.0?5:3;
+            [loop] for(int i=0;i<5;++i){
+                if(i>=layers)break;
+                float t=((float)i+.5)/(float)layers;
+                float depth=lerp(.72,1.32,t);
+                float2 q=low*depth+cloudPhase.xy;
+                float2 qDx=lowDx*depth,qDy=lowDy*depth;
+                float layer=.15+.18*t;
+                float broad=dxCloudOctave(q,layer,qDx,qDy);
+                float folds=dxCloudOctave(q*3.,.33+.10*t,qDx*3.,qDy*3.);
+                float shape=.72*broad+.28*folds;
+                if(quality>=3.)shape=.89*shape+.11*dxCloudOctave(q*7.,.70+.12*t,qDx*7.,qDy*7.);
+                float profile=sin(t*3.14159265);
+                float density=smoothstep(.42-.12*overcast,.65-.09*overcast,shape)*profile;
+                float ahead=dxCloudOctave(q+key,layer,qDx,qDy);
+                float rim=saturate(.48+(broad-ahead)*2.9);
+                float silver=(1.-smoothstep(.48,.69,shape))*pow(sun,5.);
+                float body=saturate(.12+.62*rim+.50*silver);
+                float3 tint=lerp(float3(.17,.25,.37),float3(.98,.96,.91),body);
+                tint=lerp(tint,float3(1.,.49,.23)*(.43+.57*body),haze*(.40+.60*sun));
+                tint=lerp(tint,float3(.62,.73,.79),exp(-ray.y*5.)*.20*(1.-haze));
+                tint=lerp(tint,float3(.39,.48,.57)*(.83+.17*rim),overcast*.69);
+                float3 cloudNight=nightInk*(.38+.62*rim);
+                float optical=density*fade*(1.10+2.10*overcast+.42*exp(-ray.y*5.))/(float)layers;
+                float alpha=1.-exp(-optical);
+                scattered+=cloudTransmission*alpha*lerp(cloudNight,tint,day);
+                cloudTransmission*=1.-alpha;
+            }
+            transmission*=cloudTransmission;
+            float3 shaft=lerp(float3(.09,.13,.20),float3(.48,.30,.12),haze);
+            scattered+=shaft*pow(sun,12.)*(1.-cloudTransmission)*cloudTransmission*day*.42;
+            outputColor=outputColor*cloudTransmission+scattered;
         }
     }
     if(planet.a>0. && quality>0. && day>.50){
         // Weather attenuates celestial contrast, not the atmospheric ink.
         float opticalDepth=smoothstep(.50,.86,day)*
-            ((1.-transmission)*2.6+overcast*2.4*smoothstep(.02,.24,h));
+            ((1.-transmission)*3.2+overcast*2.7*smoothstep(.02,.24,h)+.08/max(.18,h));
         outputColor-=celestialDelta*(transmission*(1.-exp(-opticalDepth)));
     }
     return outputColor;

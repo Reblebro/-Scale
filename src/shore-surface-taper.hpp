@@ -32,6 +32,21 @@ inline bool taperBank(const TerrainRoof& roof){
     return roof.high()>shore_waterline::WaterCell&&roof.low()<ClipY&&roof.low()>=shore_waterline::SeaY-2.;
 }
 
+// Decide whether the distant tile can retain its exact natural bed and a
+// separate sea plane. Unknown roofs and authored terrain are strict vetoes.
+template<class Roof,class Surface>
+bool coastalProxyTile(bool authored,const Roof& roofAt,const Surface& surfaceAt){
+    if(authored)return false;
+    bool sea=false,bank=false;
+    for(int z=0;z<32;++z)for(int x=0;x<32;++x){
+        const auto* roof=roofAt(x,z);
+        if(!roof)return false;
+        sea|=surfaceAt(x,z).water;
+        bank|=roof->high()>=shore_waterline::WaterCell;
+    }
+    return sea&&bank;
+}
+
 struct Node {
     Cell cell;
     unsigned side{};

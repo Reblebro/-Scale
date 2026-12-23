@@ -2002,10 +2002,10 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
         }
     };
     std::array<std::int8_t,33*33> shoreCorners;
-    if(forestMesh&&!proxyOnly)shoreCorners.fill(-1);
+    if(forestMesh)shoreCorners.fill(-1);
     std::array<float,33*33> bedCorners;
     std::array<float,34*34> bedColumns;
-    if(forestMesh&&!proxyOnly){bedCorners.fill(-1.f);bedColumns.fill(-1.f);}
+    if(forestMesh){bedCorners.fill(-1.f);bedColumns.fill(-1.f);}
     // Each of the four neighboring columns is shared by up to four corners.
     // Cache its conservative depth classification once per chunk rebuild.
     const auto bedColumn=[&](Cell root){
@@ -2064,7 +2064,7 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
         }
         return shoreColumns.emplace(p,col).first->second;
     };
-    const auto taperWaterline=[&](int x,int z){
+    const auto taperWaterline=[&](int x,int z,Geometry& waterline){
         const Cell p=origin+Cell{x,shore_waterline::WaterCell,z};
         const auto col=shoreColumn(p);
         if(!col.bank)return;
@@ -2078,12 +2078,12 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
             const auto poly=shore_surface::clip(*col.bank,side);
             if(poly.count<3||!shore_surface::connected({p,side},shoreColumn))continue;
             const Vec horizontal{double(x),0.,double(z)};
-            const auto first=shoreTaper.points.size();
+            const auto first=waterline.points.size();
             for(int i=1;i+1<poly.count;++i)
-                shoreTaper.triangle(horizontal+poly.points[0],horizontal+poly.points[i],
+                waterline.triangle(horizontal+poly.points[0],horizontal+poly.points[i],
                     horizontal+poly.points[i+1],Water,{1,1,1});
-            for(std::size_t i=first;i<shoreTaper.points.size();++i){
-                auto& vertex=shoreTaper.points[i];
+            for(std::size_t i=first;i<waterline.points.size();++i){
+                auto& vertex=waterline.points[i];
                 const double u=vertex.x-x,v=vertex.z-z;
                 const float lip=shore_surface::featherBank(col.bank->height(u,v));
                 vertex.u=std::max(float(shore_surface::weightedCorner(u,v,contact)),lip);
@@ -2127,7 +2127,7 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
         const Cell column=origin+Cell{x,0,z};
         const auto* profile=world.roof(column);
         if(forestMesh&&profile&&shore_surface::taperBank(*profile))
-            taperWaterline(x,z);
+            taperWaterline(x,z,shoreTaper);
         int firstY=std::max(1,std::min(top-10,depth-11));
         // Looking down from the canopy must not drop the ground below it.
         if(forestMesh && profile)firstY=std::min(firstY,std::max(1,int(std::floor(profile->low()))-1));
@@ -2273,9 +2273,46 @@ void Game::terrainMesh(Chunks& mesh,Cell chunk,int depth,bool proxyOnly) {
         }
         return 0.25*(proxyHeight(x-1,z-1)+proxyHeight(x,z-1)+proxyHeight(x-1,z)+proxyHeight(x,z));
     };
+    // A coastal tile must retain two distinct physical surfaces: the actual
+    // natural roof (including the submerged silt bed) and the level sea.
+    // The old coarse far mesh used the ground heights for Water material,
+    // turning an entire 4m land quad into a floating/sloping water shelf.
+    // Only unedited, entirely admitted natural roof tiles use this visual
+    // proxy; authored cells remain under their existing exact mesh policy.
+    const bool coastalProxy=forestMesh&&shore_surface::coastalProxyTile(
+        world.meshVersion(chunk)!=0||world.exactMeshVersion(chunk)!=0,
+        [&](int x,int z){return world.roof(origin+Cell{x,0,z});},
+        [&](int x,int z){return shoreColumn(origin+Cell{x,shore_waterline::WaterCell,z});});
+    if(coastalProxy){
+        for(int z=0;z<32;++z)for(int x=0;x<32;++x){
+            const Cell col=origin+Cell{x,0,z};
+            const auto& roof=*world.roof(col);
+            const Cell p=col+Cell{0,shore_waterline::WaterCell,0};
+            const auto cap=col+Cell{0,int(std::ceil(roof.height(.5,.5)))-1,0};
+            int mat=coarse(cap).id;
+            if(!mat||mat==Water||arbor::treeMaterial(mat))
+                mat=roof.high()<24.5?Sand:Grass;
+            const Color tint{.93f,.96f,.95f};
+            const auto roofStart=far.points.size();
+            terrain::roofTop(far,roof,{double(x),0,double(z)},mat,tint);
+            shadePath(far,roofStart,x,z,mat);
+            const auto surfaceColumn=shoreColumn(p);
+            if(surfaceColumn.water||surfaceColumn.bank)markCoastalOptics(far,roofStart);
+            if(surfaceColumn.water){
+                const auto begin=far.points.size();
+                far.face({double(x),double(shore_waterline::WaterCell),double(z)},1.,3,Water,tint);
+                for(std::size_t i=begin;i<far.points.size();++i){
+                    auto& v=far.points[i];
+                    int xx=x+int(v.x>x),zz=z+int(v.z>z);
+                    v.u=shoreCorner(xx,zz);
+                    v.v=shore_waterline::WaterTag+bedCorner(xx,zz);
+                }
+            }else if(surfaceColumn.bank)taperWaterline(x,z,far);
+        }
+    }
     std::array<double,81> surface{};
     for(int z=0;z<=8;z++)for(int x=0;x<=8;x++)surface[z*9+x]=proxyCorner(x*4,z*4);
-    for(int z=0;z<8;z++)for(int x=0;x<8;x++){
+    if(!coastalProxy)for(int z=0;z<8;z++)for(int x=0;x<8;x++){
         const int y=proxyHeight(x*4+2,z*4+2);
         const Cell column=origin+Cell{x*4+2,0,z*4+2};
         int id=coarse(column+Cell{0,y-1,0}).id;
@@ -7430,9 +7467,12 @@ void Game::previewGraphics(const std::filesystem::path& path){
         // regression below remains mandatory when this diagnostic is absent.
         if(const char* replayProof=std::getenv("SCALE_DX_WEATHER_REPLAY_ONLY");
            replayProof&&std::string_view(replayProof)=="1"){
-            for(const auto& scene:shots){
+            auto replayShots=std::vector<WeatherShot>(shots.begin(),shots.end());
+            if(const char* extra=std::getenv("SCALE_REALISM_SKY_REPLAY");extra&&std::string_view(extra)=="1")
+                replayShots.push_back({"sunset",trail,trailYaw,.10,17.75,damp});
+            for(const auto& scene:replayShots){
                 const std::string_view label=scene.label;
-                if(label!="coastal-mist"&&label!="forest-shafts"&&label!="night"&&label!="front-clear")continue;
+                if(label!="coastal-mist"&&label!="forest-shafts"&&label!="night"&&label!="front-clear"&&label!="sunset")continue;
                 feet=scene.place;yaw=scene.heading;pitch=scene.pitch;
                 world.stream(floorCell(feet),3);
                 solarClock=solarcycle::CycleSeconds*scene.hour/24.;

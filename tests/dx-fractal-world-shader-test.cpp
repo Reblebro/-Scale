@@ -26,7 +26,10 @@ int main(int argc,char**){
     assert(hlsl.find("tag>.229 && tag<.240")!=hlsl.npos);
     constexpr std::string_view sky=dxfractal::SkyFieldHlsl;
     assert(sky.find("dxSplitPlanet")!=sky.npos && sky.size()<15000);
-    assert(sky.find("debris>=0")!=sky.npos && sky.find("transmission*=1.-cumulusAlpha")!=sky.npos);
+    assert(sky.find("debris>=0")!=sky.npos && sky.find("transmission*=cloudTransmission")!=sky.npos);
+    assert(sky.find("cloudTransmission*=1.-alpha")!=sky.npos &&
+           sky.find("1.-exp(-optical)")!=sky.npos &&
+           sky.find("quality>=3.0?5:3")!=sky.npos);
     constexpr std::string_view air=dxfractal::AtmosphereHlsl;
     assert(air.find("dxWeatherAir")!=air.npos && air.find("SampleCmpLevelZero")!=air.npos);
     assert(hlsl.find("22592u")!=hlsl.npos && hlsl.find("dxFractalWorldSplit")!=hlsl.npos);

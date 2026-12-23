@@ -1,7 +1,7 @@
 name: Leviathan desktop preview
 on:
   push:
-    branches: [release/leviathan-desktop-preview, john/field-journal-water, john/fractal-scale-dimensions, john/dx12-dlss-and-fractal-polish, john/overnight-sss-and-world-depth]
+    branches: [release/leviathan-desktop-preview, john/field-journal-water, john/fractal-scale-dimensions, john/dx12-dlss-and-fractal-polish, john/overnight-sss-and-world-depth, john/realism-horror-and-dualsense]
   pull_request:
     branches: [release/leviathan-desktop-preview]
     paths: [src/scale-version.hpp]
@@ -828,7 +828,8 @@ jobs:
             $env:LIBGL_ALWAYS_SOFTWARE='1'
             $env:SCALE_WEATHER_CAPTURE_ONLY='1'
             $env:SCALE_DX_WEATHER_REPLAY_ONLY='1'
-            $env:SCALE_DX_CAPTURE_STAGE='coastal-mist,forest-shafts,night,front-clear'
+            $env:SCALE_REALISM_SKY_REPLAY='1'
+            $env:SCALE_DX_CAPTURE_STAGE='coastal-mist,forest-shafts,night,front-clear,sunset'
             function Run-Exact([string]$argsLine,[string]$label) {
               $out=Join-Path $evidence.FullName "$label.stdout.txt"
               $err=Join-Path $evidence.FullName "$label.stderr.txt"
@@ -840,8 +841,8 @@ jobs:
             }
             $glLog=Run-Exact ('--renderer opengl --no-save --preview-graphics "'+$prefix+'" --render-packet-proof') 'gl'
             if ($glLog -notlike '*PASS DX weather replay witnesses:*') { throw 'Missing actual GL weather proof' }
-            Remove-Item Env:SCALE_WEATHER_CAPTURE_ONLY,Env:SCALE_DX_WEATHER_REPLAY_ONLY,Env:SCALE_DX_CAPTURE_STAGE
-            foreach ($scene in @('coastal-mist-high-live','forest-shafts-high-live','night-high-live','front-clear-ultra-4k')) {
+            Remove-Item Env:SCALE_WEATHER_CAPTURE_ONLY,Env:SCALE_DX_WEATHER_REPLAY_ONLY,Env:SCALE_DX_CAPTURE_STAGE,Env:SCALE_REALISM_SKY_REPLAY
+            foreach ($scene in @('coastal-mist-high-live','forest-shafts-high-live','night-high-live','front-clear-ultra-4k','sunset-high-live')) {
               $archive="$prefix-$scene.ppm.dxreplay"
               $capture="$prefix-$scene-WARP.ppm"
               if (!(Test-Path -LiteralPath $archive)) { throw "Missing actual archive $scene" }

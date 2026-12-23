@@ -15,6 +15,18 @@ void require(bool b,const char* message){if(!b)throw std::runtime_error(message)
 int main(int argc,char** argv){
     const fs::path out=argc>1?argv[1]:fs::temp_directory_path()/"scale-shore-waterline";
     fs::create_directories(out);
+    const TerrainRoof shallow{{22.7,23.1,23.3,22.8}},dry{{24.3,24.4,24.6,24.5}};
+    const auto admitted=[&](int x,int){return x<16?&shallow:&dry;};
+    const auto actualSea=[](int x,int){return shore_surface::Column{{},x<16};};
+    require(shore_surface::coastalProxyTile(false,admitted,actualSea),
+            "natural mixed coastal tile uses separate bed and level sea");
+    require(!shore_surface::coastalProxyTile(true,admitted,actualSea),
+            "authored edits remain under exact terrain policy");
+    require(!shore_surface::coastalProxyTile(false,[&](int x,int z)->const TerrainRoof*{
+                return x==7&&z==9?nullptr:admitted(x,z);},actualSea),
+            "unknown roof must not invent an ocean skirt");
+    require(!shore_surface::coastalProxyTile(false,admitted,[](int,int){return shore_surface::Column{};}),
+            "dry or isolated terrain must not acquire a water surface");
     require(shore_surface::featherBank(24.)==1.f&&shore_surface::featherBank(23.6)==0.f,
             "exact bank feather endpoints");
     float prior=1.f;for(int i=0;i<=32;i++){

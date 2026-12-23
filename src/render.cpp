@@ -1853,27 +1853,44 @@ vec3 weatherSky(vec3 color,vec3 ray,vec3 sun,float day,float facing,out float tr
     transmittance=1.-cirrusAlpha;
     color=mix(color,mix(nightInk,highInk,day),cirrusAlpha);
     if(skyWeatherDetail==1)return color;
-    vec2 p=ray.xz*(.044/max(ray.y,.065))+skyWeatherPhase.xy;
-    float broad=skyCloudNoise(p,.20);
-    float folds=skyCloudNoise(p*3.,.33);
-    float shape=.74*broad+.26*folds;
-    if(skyWeatherDetail>=3)shape=.90*shape+.10*skyCloudNoise(p*7.,.72);
-    float cover=smoothstep(.43-.12*fieldWeather.w,.64-.09*fieldWeather.w,shape)*horizonFade;
-    // A fixed sample towards the light source shades the windward edge.
-    // This is direct single-shell lighting, not unbounded ray marching.
-    vec2 key=mix(moon.xz,sun.xz,smoothstep(.15,.55,day))*.008;
-    float ahead=skyCloudNoise(p+key,.20);
-    float rim=clamp(.50+(broad-ahead)*1.9,0.,1.);
-    float silver=(1.-smoothstep(.49,.66,shape))*facing*facing;
-    float body=clamp(.26+.40*rim+.44*silver,0.,1.);
-    vec3 lowInk=mix(vec3(.25,.34,.46),vec3(.90,.93,.97),body);
-    lowInk=mix(lowInk,vec3(.92,.49,.29)*(.54+.46*body),haze*(.42+.58*facing));
-    lowInk=mix(lowInk,vec3(.62,.73,.79),air*.20*(1.-haze));
-    lowInk=mix(lowInk,vec3(.42,.48,.56)*(.77+.24*rim),fieldWeather.w*.47);
-    vec3 cloudNight=nightInk*(.55+.45*rim);
-    float cumulusAlpha=cover*.89;
-    transmittance*=1.-cumulusAlpha;
-    return mix(color,mix(cloudNight,lowInk,day),cumulusAlpha);
+    // Sample a bounded thickness of cloud, not a single projected sheet.
+    // A smooth spherical-shell-like denominator keeps grazing rays finite.
+    vec2 p=ray.xz*(.044/sqrt(ray.y*ray.y+.0049));
+    vec2 key=mix(moon.xz,sun.xz,smoothstep(.15,.55,day))*.010;
+    float transmission=1.;
+    vec3 scattered=vec3(0.);
+    int layers=skyWeatherDetail>=3?5:3;
+    for(int i=0;i<5;++i){
+        if(i>=layers)break;
+        float t=(float(i)+.5)/float(layers);
+        vec2 q=p*mix(.72,1.32,t)+skyWeatherPhase.xy;
+        float layer=.15+.18*t;
+        float broad=skyCloudNoise(q,layer);
+        float folds=skyCloudNoise(q*3.,.33+.10*t);
+        float shape=.72*broad+.28*folds;
+        if(skyWeatherDetail>=3)shape=.89*shape+.11*skyCloudNoise(q*7.,.70+.12*t);
+        float profile=sin(t*3.14159265);
+        float density=smoothstep(.42-.12*fieldWeather.w,.65-.09*fieldWeather.w,shape)*profile;
+        float ahead=skyCloudNoise(q+key,layer);
+        float rim=clamp(.48+(broad-ahead)*2.9,0.,1.);
+        float silver=(1.-smoothstep(.48,.69,shape))*pow(facing,5.);
+        float body=clamp(.12+.62*rim+.50*silver,0.,1.);
+        vec3 lowInk=mix(vec3(.17,.25,.37),vec3(.98,.96,.91),body);
+        lowInk=mix(lowInk,vec3(1.,.49,.23)*(.43+.57*body),haze*(.40+.60*facing));
+        lowInk=mix(lowInk,vec3(.62,.73,.79),air*.20*(1.-haze));
+        lowInk=mix(lowInk,vec3(.39,.48,.57)*(.83+.17*rim),fieldWeather.w*.69);
+        vec3 cloudNight=nightInk*(.38+.62*rim);
+        float optical=density*horizonFade*(1.10+2.10*fieldWeather.w+.42*air)/float(layers);
+        float alpha=1.-exp(-optical);
+        scattered+=transmission*alpha*mix(cloudNight,lowInk,day);
+        transmission*=1.-alpha;
+    }
+    transmittance*=transmission;
+    // A broad forward lobe and warm silver lining survive gaps between
+    // cloud volumes, with no temporal noise or motion blur.
+    vec3 shaft=mix(vec3(.09,.13,.20),vec3(.48,.30,.12),haze);
+    scattered+=shaft*pow(facing,12.)*(1.-transmission)*transmission*day*.42;
+    return color*transmission+scattered;
 }
 // Seeded piecewise-linear fault instead of the smooth wavy ribbon.
 float riftNoise(float y){
@@ -1957,7 +1974,7 @@ void main(){
     if(front>.70 && ray.y>0.){
         vec3 side=normalize(cross(vec3(0,1,0),planet));
         vec3 vertical=cross(planet,side);
-        vec2 p=vec2(dot(ray,side),dot(ray,vertical))/.405;
+        vec2 p=vec2(dot(ray,side),dot(ray,vertical))/(skyWeatherDetail==0?.405:.442*max(front,.01));
         vec3 rockColor=vec3(0.);float closest=-10.;
         const vec3 key=vec3(.81,.44,.38);
         for(int plate=0;plate<2;++plate){
@@ -2044,7 +2061,7 @@ void main(){
             float heat=clamp(rockColor.r-rockColor.g*1.45,0.,.8);
             vec3 nightRock=vec3(.022,.032,.053)+reflected*vec3(.17,.225,.31)+heat*vec3(.16,.033,.005);
             vec3 backdrop=outputColor;
-            outputColor=mix(outputColor,mix(rockColor,nightRock,nightSurface),mix(.99,.76,day));
+            outputColor=mix(outputColor,mix(rockColor,nightRock,nightSurface),mix(.99,skyWeatherDetail==0?.76:mix(.91,.30,fieldWeather.w),day)*smoothstep(0.,.075,ray.y));
             celestialDelta=outputColor-backdrop;
             celestialHit=true;
         }
@@ -2056,8 +2073,8 @@ void main(){
         // split world. Extinguish the distant contrast, not the cloud ink:
         // this preserves the base sky, the clear-view geometry and night.
         float daylightScatter=smoothstep(.50,.86,day);
-        float opticalDepth=daylightScatter*((1.-skyTransmission)*2.6+
-            fieldWeather.w*2.4*smoothstep(.02,.24,h));
+        float opticalDepth=daylightScatter*((1.-skyTransmission)*3.2+
+            fieldWeather.w*2.7*smoothstep(.02,.24,h)+.08/max(.18,h));
         outputColor-=celestialDelta*(skyTransmission*(1.-exp(-opticalDepth)));
     }
     if(canopyActive)outputColor+=canopyAir(ray,45.0);
