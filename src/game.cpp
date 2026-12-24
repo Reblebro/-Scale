@@ -12219,7 +12219,7 @@ void Game::verifyHorror(const std::filesystem::path& path){
 void Game::clearFractal(){
     clearNestedFractal();
     fractalColony.reset();
-    for(auto& poses:fractalFaunaModels)for(auto& model:poses)if(model.vertices)model.clear();
+    for(auto* cache:{&fractalFaunaModels,&fractalFaunaShadows})for(auto& poses:*cache)for(auto& model:poses)if(model.vertices)model.clear();
     fractalActive=fractalRelicTarget=false;fractalDeferred.reset();
     fractalRestoreOwner.reset();fractalRestoreNested=false;
     fractalSite.reset();fractalScan.reset();fractalRevision=0;
@@ -12937,7 +12937,7 @@ void Game::updateFractalFauna(double dt){
         &*fractalSite:nullptr;
     if(!site){
         fractalColony.update(nullptr,fractalDeferred,false,dt,feet,false,[](Box){return true;},[](Vec){return false;});
-        for(auto& poses:fractalFaunaModels)for(auto& mesh:poses)if(mesh.vertices)mesh.clear();
+        for(auto* cache:{&fractalFaunaModels,&fractalFaunaShadows})for(auto& poses:*cache)for(auto& mesh:poses)if(mesh.vertices)mesh.clear();
         return;
     }
     const Vec eye=camera(),direction=viewDirection(yaw,pitch);
@@ -12971,8 +12971,25 @@ void Game::drawFractalFauna(){
             else fractal_fauna_art::mote(art,phase);
             pose.upload(art);
         }
-        renderer.draw(pose,a.feet+Vec{0,poseLift(a),0},1.,a.heading,
-            nullptr,glow?float(.50+.6*a.alarm+.10*std::sin(a.clock*6.)):0.f,0,0,false,
+        // Contact-only shadow receiver: actual admitted floor belonging to
+        // this animal's terrace. Keep the full footprint inside that owner
+        // tile (a shadow may never float across a cliff or a removed tile).
+        if(const auto ground=fractal_fauna_art::shadowGround(*fractalSite,fractalDeferred,a.feet)){
+                auto& shadow=fractalFaunaShadows[std::size_t(a.kind)][frame];
+                if(!shadow.vertices){
+                    Geometry art;fractal_fauna_art::contactShadow(art,a.kind,2.*Pi*double(frame)/fractal_fauna_art::GaitFrames);
+                    shadow.upload(art);
+                }
+                const double lift=poseLift(a);
+                const float opacity=glow?.56f:float(1.-.65*std::clamp(lift/.0035,0.,1.));
+                renderer.translucent(true);
+                renderer.draw(shadow,{a.feet.x,*ground,a.feet.z},1.,a.heading,nullptr,opacity);
+                renderer.translucent(false);
+        }
+        // The authored feet sit just above their admitted collision anchor.
+        // Presentation can settle that 0.2mm visual gap without moving AI.
+        renderer.draw(pose,a.feet+Vec{0,poseLift(a)-(glow?0.:.00020),0},1.,a.heading,
+            nullptr,glow?float(.16+.12*a.alarm+.04*std::sin(a.clock*6.)):0.f,0,0,false,
             glow?.24*std::sin(a.clock*4.):0.);
     }
 }

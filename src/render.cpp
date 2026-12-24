@@ -880,6 +880,12 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         return;
     }
     if(layer==74){pixel=vec4(tint*(.80+.20*ambient),1.);return;}
+    if(layer==76){
+        float radial=length(tex-.5)*2.;
+        float coverage=1.-smoothstep(.08,1.,radial);
+        pixel=vec4(.012,.014,.016,coverage*coverage*clamp(tint.r*emissive,0.,.83));
+        return;
+    }
     if(layer==75){
         float radial=length(tex-.5)*2.;
         float coverage=(1.-smoothstep(.16,.99,radial))*(1.-smoothstep(.72,1.,radial));
@@ -1238,9 +1244,13 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         vec3 p=vec3(tex,tex.x*.31-tex.y*.19);
         float fleck=texture(geology,p*5.1+vec3(.21,.17,.62)).r;
         float ridge=texture(geology,p*vec3(3.1,14.2,4.7)).r;
-        albedo=skinTint*(.60+.29*fleck+.22*ridge);
+        float pit=texture(geology,p*vec3(20.,27.,19.)+vec3(.31,.46,.09)).r;
+        float resolved=1.-smoothstep(.035,.16,max(length(dFdx(tex)),length(dFdy(tex))));
+        float pores=(1.-smoothstep(.20,.46,pit))*resolved;
+        albedo=skinTint*(.52+.35*fleck+.34*ridge-.26*pores);
+        if(surfaceQuality>=2)faceNormal=materialNormal(surface,normalize(faceNormal),pit*.66+ridge*.34,.025);
         float grazing=pow(1.-abs(dot(normalize(faceNormal),normalize(-surface))),3.);
-        albedo+=vec3(.10,.17,.22)*grazing*.32;
+        albedo+=vec3(.10,.13,.17)*grazing*.36;
     }else if(layer>=53 && layer<=57){
         // Character-local procedural materials. Unlike the first-person rifle,
         // these use normal world lighting, including the canopy and lanterns.
@@ -1608,7 +1618,7 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         vec3 N=normalize(faceNormal),V=normalize(-surface),H=normalize(V+fieldSun);
         float fresnel=.08+.92*pow(1.-abs(dot(N,V)),5.);
         float shine=pow(max(0.,dot(N,H)),32.)*ambient*directLight;
-        lit+=vec3(.34,.51,.63)*fresnel*(.15+.80*shine);
+        lit+=vec3(.40,.43,.46)*fresnel*(.20+1.10*shine);
     }
     if(layer==53 || layer==54 || layer==56 || layer==59){
         vec3 N=normalize(faceNormal),V=normalize(-surface),H=normalize(V+fieldSun);

@@ -86,6 +86,25 @@ inline std::vector<TerrainVertex> questFaunaMesh(fractal_fauna::Species species,
     }
     return questMesh(art);
 }
+inline std::vector<TerrainVertex> questFaunaShadow(fractal_fauna::Species species,unsigned frame){
+    Geometry art;fractal_fauna_art::contactShadow(art,species,2.*Pi*(frame%fractal_fauna_art::GaitFrames)/fractal_fauna_art::GaitFrames);
+    std::vector<TerrainVertex> out;out.reserve(art.points.size()*6);
+    // A compact radial mesh carries the desktop patch's real position and
+    // opacity in vertex color for the lab GLES path (no desktop atlas UV).
+    for(std::size_t i=0;i<art.points.size();i+=6){
+        const auto& a=art.points[i];const auto& c=art.points[i+2];
+        const float cx=(a.x+c.x)*.5f,cz=(a.z+c.z)*.5f,rx=(c.x-a.x)*.5f,rz=(c.z-a.z)*.5f;
+        const auto sample=[&](double t,double radius,float alpha){return TerrainVertex{
+            cx+rx*float(std::cos(t)*radius),0,cz+rz*float(std::sin(t)*radius),alpha,0,0};};
+        for(int j=0;j<12;++j){
+            const double b=2.*Pi*j/12.,n=2.*Pi*(j+1)/12.;
+            const auto center=sample(0,0,a.r),p=sample(b,.5,a.r*.35f),q=sample(n,.5,a.r*.35f),
+                r=sample(b,1,0),s=sample(n,1,0);
+            out.insert(out.end(),{center,q,p,p,q,s,p,s,r});
+        }
+    }
+    return out;
+}
 inline int updateQuestFauna(fractal_fauna::Colony& colony,const LabWorld& world,const FractalResidence& residence,Vec player,double dt){
     if(!residence.parentActive||residence.childActive||!residence.parent){colony.reset();return 0;}
     const auto clear=[&](Box b){

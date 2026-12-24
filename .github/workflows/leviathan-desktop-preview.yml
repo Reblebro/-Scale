@@ -313,6 +313,28 @@ jobs:
             witness-realism-proof/witness-standing.ppm*
             witness-realism-proof/witness-looming-*.ppm*
           if-no-files-found: error
+      - name: Match arthropod art and physical contact footprint against accepted Phase 2
+        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        run: |
+          set -euo pipefail
+          mkdir -p fauna-strike/{before,after} "$RUNNER_TEMP/fauna-before-output"
+          git worktree add --detach "$RUNNER_TEMP/fauna-base" beb6e1b2deddcd31d40db164bfec6b51d67e6fad
+          (
+            cd "$RUNNER_TEMP/fauna-base"
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/fractal-fauna-realism-render.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o fauna-before
+            LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy timeout 180 xvfb-run -a ./fauna-before "$RUNNER_TEMP/fauna-before-output"
+          )
+          for scene in springtail tide-mite waymark-mote; do
+            cp "$RUNNER_TEMP/fauna-before-output/$scene.ppm"* fauna-strike/before/
+            cp "fauna-realism-proof/$scene.ppm"* "fauna-realism-proof/$scene-no-shadow.ppm"* fauna-strike/after/
+          done
+          python3 tools/verify_visual_strike_fauna.py fauna-strike --gl-only
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        with:
+          name: visual-strike-fauna-gl
+          path: fauna-strike
+          if-no-files-found: error
       - name: Match Witness pose and camera against accepted Phase 1
         if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
         run: |
@@ -979,6 +1001,11 @@ jobs:
         with:
           name: visual-strike-witness-gl
           path: parity/witness-strike
+      - uses: actions/download-artifact@v4
+        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        with:
+          name: visual-strike-fauna-gl
+          path: parity/fauna-strike
       - name: Native WARP six-scene RGB and luma parity (not hardware FPS)
         shell: pwsh
         run: |
@@ -1219,6 +1246,59 @@ jobs:
         with:
           name: visual-strike-witness-native-pairs
           path: parity/witness-strike
+          if-no-files-found: warn
+      - name: Matched native WARP arthropod and isolated contact-shadow views
+        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $workspace=(Get-Location).Path
+          $run=gh run view 51624220260 --json headSha,conclusion | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.headSha -ne 'beb6e1b2deddcd31d40db164bfec6b51d67e6fad' -or $run.conclusion -ne 'success') { throw 'Fauna base run rejected' }
+          gh run download 51624220260 --name scale-tested-candidates-do-not-publish --dir fauna-base
+          if ($LASTEXITCODE -ne 0) { throw 'Exact fauna base unavailable' }
+          if ((Get-Content -LiteralPath 'fauna-base/COMMIT.txt' -Raw).Trim() -ne 'beb6e1b2deddcd31d40db164bfec6b51d67e6fad') { throw 'Fauna base source identity rejected' }
+          $zip=Get-Item -LiteralPath 'fauna-base/Scale-v0.8.28-Windows-x64.zip'
+          $expected='f55c2bde9bad79e9274ef088c06e2baae298e91e98d7a8db6ec5865a78750ffc'
+          if (!(Select-String -LiteralPath 'fauna-base/SHA256SUMS.txt' -Pattern "^$expected\s+Scale-v0\.8\.28-Windows-x64\.zip$")) { throw 'Fauna base manifest rejected' }
+          if ((Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Fauna base package digest rejected' }
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath fauna-base/game
+          $profile=New-Item -ItemType Directory -Force fauna-profile
+          $env:LOCALAPPDATA=Join-Path $profile.FullName 'local'
+          $env:APPDATA=Join-Path $profile.FullName 'roam'
+          $env:TEMP=Join-Path $profile.FullName 'tmp'
+          $env:TMP=$env:TEMP
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA,$env:APPDATA,$env:TEMP | Out-Null
+          $env:SCALE_DISABLE_UPDATE_CHECKS='1'
+          $env:SDL_AUDIODRIVER='dummy'
+          foreach ($side in @('before','after')) {
+            $game=if ($side -eq 'before') { 'fauna-base/game' } else { 'parity/game' }
+            Push-Location $game
+            try {
+              $exe=(Resolve-Path -LiteralPath '!Scale.exe').Path
+              $scenes=@('springtail','tide-mite','waymark-mote')
+              if ($side -eq 'after') { $scenes+=@('springtail-no-shadow','tide-mite-no-shadow','waymark-mote-no-shadow') }
+              foreach ($scene in $scenes) {
+                $archive=Join-Path $workspace "parity/fauna-strike/$side/$scene.ppm.dxreplay"
+                $capture=Join-Path $workspace "parity/fauna-strike/$side/$scene-WARP.ppm"
+                $out="$capture.stdout.txt"; $err="$capture.stderr.txt"
+                $argsLine='--dx-preview d3d12 --dx-hidden --dx-warp --dx-frames 1 --dx-replay "'+$archive+'" --dx-capture "'+$capture+'"'
+                $proc=Start-Process -FilePath $exe -ArgumentList $argsLine -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+                if (!$proc.WaitForExit(120000)) { $proc.Kill(); throw 'Fauna WARP replay timeout' }
+                $lines=(Get-Content $out,$err -Raw | Out-String)
+                if ($proc.ExitCode -ne 0 -or $lines -notlike '*Present S_OK 1*' -or $lines -notlike '*DX12 readback:*') { throw "Native fauna replay failed: $side/$scene" }
+              }
+            } finally { Pop-Location }
+          }
+          python tools/verify_visual_strike_fauna.py parity/fauna-strike
+          if ($LASTEXITCODE -ne 0) { throw 'Fauna native art/contact gate rejected' }
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        with:
+          name: visual-strike-fauna-native-pairs
+          path: parity/fauna-strike
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()

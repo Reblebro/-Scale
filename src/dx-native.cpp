@@ -385,6 +385,10 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
     bool submerged=fieldExtinction.w>.5;
     if(layer==74){
         result.color=float4(input.color*(.80+.20*sunAndAmbient.w),1.);
+    }else if(layer==76){
+        float radial=length(input.uv-.5)*2.;
+        float coverage=1.-smoothstep(.08,1.,radial);
+        result.color=float4(.012,.014,.016,coverage*coverage*clamp(input.color.r*drawFogTwoSided.z,0.,.83));
     }else if(layer==75){
         float radial=length(input.uv-.5)*2.;
         float coverage=(1.-smoothstep(.16,.99,radial))*(1.-smoothstep(.72,1.,radial));
@@ -482,7 +486,11 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
         if(layer==73){
             float fleck=geologyVolume.Sample(geologySampler,p*5.1+float3(.21,.17,.62));
             float ridge=geologyVolume.Sample(geologySampler,p*float3(3.1,14.2,4.7));
-            albedo=tint*(.60+.29*fleck+.22*ridge)+float3(.10,.17,.22)*pow(1.-abs(dot(face,dxUnit(-input.world,face))),3.)*.32;
+            float pit=geologyVolume.Sample(geologySampler,p*float3(20.,27.,19.)+float3(.31,.46,.09));
+            float resolved=1.-smoothstep(.035,.16,max(length(ddx(input.uv)),length(ddy(input.uv))));
+            float pores=(1.-smoothstep(.20,.46,pit))*resolved;
+            albedo=tint*(.52+.35*fleck+.34*ridge-.26*pores)+float3(.10,.13,.17)*pow(1.-abs(dot(face,dxUnit(-input.world,face))),3.)*.36;
+            if(worldOriginQuality.w>=2.)materialNormal=dxVaultRelief(surfaceDx,surfaceDy,face,pit*.66+ridge*.34,.025,wholePhase.w);
         }else{
             float grain=geologyVolume.Sample(geologySampler,p*1.7+float3(.14,.31,.52));
             float fine=geologyVolume.Sample(geologySampler,p*9.5+float3(.39,.11,.27));
@@ -646,7 +654,7 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
             float3 V=dxUnit(-input.world,n),H=dxUnit(V+sun,n);
             float fresnel=.08+.92*pow(1.-abs(dot(n,V)),5.);
             float shine=pow(max(0.,dot(n,H)),32.)*ambient*directLight;
-            lit+=float3(.34,.51,.63)*fresnel*(.15+.80*shine);
+            lit+=float3(.40,.43,.46)*fresnel*(.20+1.10*shine);
         }
         if(layer==53||layer==54||layer==56||layer==59){
             float3 V=dxUnit(-input.world,n),H=dxUnit(V+sun,n);

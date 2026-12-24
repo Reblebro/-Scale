@@ -18,7 +18,7 @@ int main(){
     for(std::size_t i=0;i<models.size();++i){
         const auto kind=static_cast<Species>(i);
         const auto& vertices=models[i].points;
-        require(vertices.size()>=500&&vertices.size()<=3800,"cached animal exceeds art triangle budget");
+        require(vertices.size()>=500&&vertices.size()<=10200,"cached animal exceeds art triangle budget");
         int emitters=0;
         double sum=0.;
         for(const auto& p:vertices){
@@ -34,7 +34,11 @@ int main(){
             emitters+=p.id==float(Lamp);
             sum+=p.y+double(p.z)*p.z;
         }
-        require(emitters>=20&&emitters<int(vertices.size()),"emissive detail is missing or floods coat");
+        require(emitters>=20&&emitters<int(vertices.size()/12),"localized emitter detail missing or floods coat");
+        Geometry footprint;fractal_fauna_art::contactShadow(footprint,kind,phase);
+        require(footprint.points.size()==6*(i==0?7:i==1?9:1),"unexpected body/foot contact patch count");
+        for(const auto& v:footprint.points)require(v.id==float(FractalContactTexture)&&v.y==0&&
+            std::hypot(v.x,v.z)<.0041&&v.r>=0&&v.r<=.83&&v.u>=0&&v.u<=1&&v.v>=0&&v.v<=1,"contact patch leaves support");
         if(frame==0){counts[i]=vertices.size();signature[i]=sum;}
         else {require(counts[i]==vertices.size(),"gait topology changed");changed[i]=changed[i]||std::abs(signature[i]-sum)>1.e-6;}
 

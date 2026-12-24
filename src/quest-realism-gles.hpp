@@ -19,8 +19,8 @@ uniform float fogRadius;
 uniform vec3 fogTint;
 uniform vec3 eye;
 uniform float clockSeconds;
-uniform float wet,dread,witnessInvScale;
-uniform int materialMode; // 0 controls/rig, 1 terrain, 2 water, 3 miniature, 4 shroud, 5 Witness bone
+uniform float wet,dread,witnessInvScale,faunaShadowOpacity;
+uniform int materialMode; // 0 controls/rig, 1 terrain, 2 water, 3 miniature, 4 shroud, 5 Witness bone, 6 contact shadow, 7 fauna
 out vec4 c;
 vec3 waveNormal(vec2 p){
     float t=clockSeconds;
@@ -34,12 +34,13 @@ vec3 waterColumn(vec3 color,float travel){
     return mix(scatter,color,trans);
 }
 void main(){
+    if(materialMode==6){c=vec4(.012,.014,.016,clamp(tint.r*faunaShadowOpacity,0.,.83));return;}
     float f=fogRadius>0.0?smoothstep(fogRadius*.72,fogRadius,length(point.xz-fogCenter)):0.;
     vec3 color=tint;
     float alpha=1.;
     // Render derivative normals only on actual solid surfaces, never on
     // controller lines, wrist UI, or transformed articulated proxy meshes.
-    if(materialMode==1||materialMode==3||materialMode==4||materialMode==5){
+    if(materialMode==1||materialMode==3||materialMode==4||materialMode==5||materialMode==7){
         vec3 n=cross(dFdx(point),dFdy(point));
         float area=length(n);
         if(area>1.e-10){
@@ -62,6 +63,15 @@ void main(){
                     ((.28+.72*forward*forward)*back+.70*bent*bent*bent*(.25+.75*back)+.32*rim*rim*back);
                 vec3 glow=interior*2.1*(vec3(1.35,.43,.055)*warm+vec3(.72,1.05,.23)*leaf);
                 color+=glow/(1.+glow*.42);
+            }
+            if(materialMode==7){
+                vec3 q=point*1000.;
+                float pores=.5+.5*sin(q.x*29.+q.z*17.)*sin(q.y*33.-q.z*21.);
+                float visible=1.-smoothstep(.035,.25,max(length(dFdx(q)),length(dFdy(q))));
+                color*=1.-.19*smoothstep(.62,.95,pores)*visible;
+                vec3 v=normalize(eye-point+vec3(0.,.000001,0.)),h=normalize(v+normalize(vec3(.45,.82,.35)));
+                float rim=.08+.92*pow(1.-abs(dot(n,v)),5.);
+                color+=vec3(.40,.43,.46)*rim*(.055+.38*pow(max(0.,dot(n,h)),32.)*sun);
             }
             if(materialMode==4||materialMode==5){
                 float awe=smoothstep(4.,48.,witnessInvScale);

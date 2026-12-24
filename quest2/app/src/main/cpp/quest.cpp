@@ -81,7 +81,7 @@ struct Lab {
     EGLConfig config{};std::array<Eye,2> eyes;
     scalevr::StereoImages stereoImages;
     unsigned consecutiveImageMisses{};
-    GLuint program{},vao{},vbo{},comfortProgram{},skyProgram{};GLint skyTangents{},skyForward{},skyRight{},skyUp{},skyClock{},skyWet{},skyDread{};GLint matrix{},fogCenter{},fogRadius{},fogTint{},comfortStrength{},realismEye{},realismClock{},realismWet{},realismMaterial{},realismDread{},realismWitnessInvScale{};
+    GLuint program{},vao{},vbo{},comfortProgram{},skyProgram{};GLint skyTangents{},skyForward{},skyRight{},skyUp{},skyClock{},skyWet{},skyDread{};GLint matrix{},fogCenter{},fogRadius{},fogTint{},comfortStrength{},realismEye{},realismClock{},realismWet{},realismMaterial{},realismDread{},realismWitnessInvScale{},realismFaunaShadowOpacity{};
     float realismTime{};
     scalevr::SessionLifecycle lifecycle;
     bool &running=lifecycle.running,&exit=lifecycle.exit,&focused=lifecycle.focused;
@@ -117,7 +117,7 @@ struct Lab {
     scalevr::QuestWitnessArt witnessArt;
     Mesh witnessBody,witnessMantle,witnessHead;
     std::array<Mesh,2> witnessEyes;
-    std::array<std::array<Mesh,fractal_fauna_art::GaitFrames>,3> faunaMeshes;
+    std::array<std::array<Mesh,fractal_fauna_art::GaitFrames>,3> faunaMeshes,faunaShadowMeshes;
     fractal_fauna::Colony fauna;
     Vec sharedViewer{};
     double witnessDread{};
@@ -274,7 +274,17 @@ struct Lab {
         }
         for(const auto& animal:fauna.animals)if(animal.alive){
             const auto frame=unsigned(std::floor(animal.clock*(animal.alarm>0.?11.:6.)))%fractal_fauna_art::GaitFrames;
-            part(faunaMeshes[unsigned(animal.kind)][frame],animal.feet+Vec{0,fractal_fauna::poseLift(animal),0},scalevr::questYaw(animal.heading),3);
+            const auto heading=scalevr::questYaw(animal.heading);
+            const bool flying=animal.kind==fractal_fauna::Species::Mote;
+            if(miniature.parent){
+                if(const auto ground=fractal_fauna_art::shadowGround(*miniature.parent,miniature.parentDeferred,animal.feet)){
+                    glUniform1f(realismFaunaShadowOpacity,flying?.56f:float(1.-.65*std::clamp(fractal_fauna::poseLift(animal)/.0035,0.,1.)));
+                    glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
+                    part(faunaShadowMeshes[unsigned(animal.kind)][frame],{animal.feet.x,*ground,animal.feet.z},heading,6);
+                    glDepthMask(GL_TRUE);glDisable(GL_BLEND);
+                }
+            }
+            part(faunaMeshes[unsigned(animal.kind)][frame],animal.feet+Vec{0,fractal_fauna::poseLift(animal)-(flying?0.:.00020),0},heading,7);
         }
         glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());glUniform1i(realismMaterial,0);
         glUniform3f(realismEye,float(eye.x),float(eye.y),float(eye.z));
@@ -478,7 +488,8 @@ struct Lab {
             glDeleteBuffers(1,&horizonVbo);glDeleteVertexArrays(1,&horizonVao);
             freeMesh(waterMesh);freeMesh(miningCracks);freeMesh(witnessBody);freeMesh(witnessMantle);freeMesh(witnessHead);
             for(auto& eye:witnessEyes)freeMesh(eye);
-            for(auto& species:faunaMeshes)for(auto& mesh:species)freeMesh(mesh);freeMesh(miniatureMesh);freeMesh(wristGauge);glDeleteProgram(comfortProgram);glDeleteProgram(skyProgram);for(auto& marker:miniatureMarkers)freeMesh(marker);for(auto& part:johnParts)freeMesh(part);for(auto& part:reefFishParts)freeMesh(part);
+            for(auto* cache:{&faunaMeshes,&faunaShadowMeshes}){for(auto& species:*cache)for(auto& mesh:species)freeMesh(mesh);}
+            freeMesh(miniatureMesh);freeMesh(wristGauge);glDeleteProgram(comfortProgram);glDeleteProgram(skyProgram);for(auto& marker:miniatureMarkers)freeMesh(marker);for(auto& part:johnParts)freeMesh(part);for(auto& part:reefFishParts)freeMesh(part);
             for(auto& chunk:chunks){freeMesh(chunk.terrain);freeMesh(chunk.blocks);}
             glDeleteBuffers(1,&selectionVbo);glDeleteVertexArrays(1,&selectionVao);
             glDeleteBuffers(1,&handVbo);glDeleteVertexArrays(1,&handVao);
@@ -516,7 +527,7 @@ struct Lab {
         glDeleteShader(vs);glDeleteShader(fs);GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);require(ok,"shader link");matrix=glGetUniformLocation(program,"m");
         fogCenter=glGetUniformLocation(program,"fogCenter");fogRadius=glGetUniformLocation(program,"fogRadius");fogTint=glGetUniformLocation(program,"fogTint");
         realismEye=glGetUniformLocation(program,"eye");realismClock=glGetUniformLocation(program,"clockSeconds");
-        realismWet=glGetUniformLocation(program,"wet");realismMaterial=glGetUniformLocation(program,"materialMode");realismDread=glGetUniformLocation(program,"dread");realismWitnessInvScale=glGetUniformLocation(program,"witnessInvScale");
+        realismWet=glGetUniformLocation(program,"wet");realismMaterial=glGetUniformLocation(program,"materialMode");realismDread=glGetUniformLocation(program,"dread");realismWitnessInvScale=glGetUniformLocation(program,"witnessInvScale");realismFaunaShadowOpacity=glGetUniformLocation(program,"faunaShadowOpacity");
         const GLuint cvs=shader(GL_VERTEX_SHADER,"#version 300 es\nout vec2 uv; void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));uv=p*2.0-1.0;gl_Position=vec4(uv,0,1);}");
         const GLuint cfs=shader(GL_FRAGMENT_SHADER,"#version 300 es\nprecision mediump float; in vec2 uv; uniform float strength; out vec4 c; void main(){c=vec4(0,0,0,smoothstep(.36,1.0,length(uv))*strength);}");
         comfortProgram=glCreateProgram();glAttachShader(comfortProgram,cvs);glAttachShader(comfortProgram,cfs);glLinkProgram(comfortProgram);
@@ -530,8 +541,11 @@ struct Lab {
         skyRight=glGetUniformLocation(skyProgram,"rightRay");skyUp=glGetUniformLocation(skyProgram,"upRay");
         skyClock=glGetUniformLocation(skyProgram,"clockSeconds");skyWet=glGetUniformLocation(skyProgram,"wet");skyDread=glGetUniformLocation(skyProgram,"dread");
         for(unsigned kind=0;kind<faunaMeshes.size();++kind)
-            for(unsigned frame=0;frame<faunaMeshes[kind].size();++frame)
-                uploadMesh(faunaMeshes[kind][frame],scalevr::questFaunaMesh(static_cast<fractal_fauna::Species>(kind),frame));
+            for(unsigned frame=0;frame<faunaMeshes[kind].size();++frame){
+                const auto species=static_cast<fractal_fauna::Species>(kind);
+                uploadMesh(faunaMeshes[kind][frame],scalevr::questFaunaMesh(species,frame));
+                uploadMesh(faunaShadowMeshes[kind][frame],scalevr::questFaunaShadow(species,frame));
+            }
 
         // No full-world mesh: allocate resident chunks on the first valid stereo frame.
         world.dirtyCells.clear();world.dirtyBlocks.clear();world.structuresDirty=false;
