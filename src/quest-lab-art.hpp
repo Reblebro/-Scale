@@ -89,10 +89,13 @@ inline std::vector<TerrainVertex> questFaunaMesh(fractal_fauna::Species species,
 inline int updateQuestFauna(fractal_fauna::Colony& colony,const LabWorld& world,const FractalResidence& residence,Vec player,double dt){
     if(!residence.parentActive||residence.childActive||!residence.parent){colony.reset();return 0;}
     const auto clear=[&](Box b){
-        for(double x:{b.lo.x,b.hi.x})for(double z:{b.lo.z,b.hi.z}){
-            auto h=world.height({x,0,z});
-            if(h&&*h>b.lo.y+.0002)return false;
-        }return true;
+        for(double x:{b.lo.x,b.hi.x}) {
+            for(double z:{b.lo.z,b.hi.z}) {
+                auto h=world.height({x,0,z});
+                if(h&&*h>b.lo.y+.0002)return false;
+            }
+        }
+        return true;
     };
     return colony.update(&*residence.parent,residence.parentDeferred,residence.parentFound,dt,player,false,clear,[](Vec){return false;});
 }
