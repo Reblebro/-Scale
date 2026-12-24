@@ -276,6 +276,7 @@ jobs:
           SCALE_WEATHER_CAPTURE_ONLY=1 timeout 720 xvfb-run -a -s '-screen 0 2560x1440x24' ./scale-frontier --renderer opengl --no-save --preview-graphics "$PWD/weather-proof/frame" | tee weather-native.txt
           grep -Fq 'PASS seeded weather capture matrix:' weather-native.txt
           python3 ../tools/verify_realism_sprint.py --weather weather-proof/frame --story story-proof/frame --tactile tactile-proof/frame --floor floor-proof/frame
+          python3 ../tools/verify_realism_final_captures.py --mining tactile-proof/frame --witness witness-world-proof/frame.ppm --dualsense dualsense-proof/frame
           mkdir -p fractal-proof
           SCALE_VERIFY_FRACTAL_FAUNA=1 SCALE_FRACTAL_VERIFY_FAST=1 timeout 600 xvfb-run -a ./scale-frontier --renderer opengl --no-save --verify-fractal "$PWD/fractal-proof/frame" | tee fractal-native.txt
           grep -Fq 'PASS fractal seeded host discovery' fractal-native.txt
