@@ -1300,6 +1300,21 @@ jobs:
           name: visual-strike-fauna-native-pairs
           path: parity/fauna-strike
           if-no-files-found: warn
+      - name: Bind cumulative native visual evidence to exact final candidate
+        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip=@(Get-ChildItem parity-package -Filter 'Scale-v0.8.28-Windows-x64.zip' -File -Recurse)
+          if ($zip.Count -ne 1) { throw 'Unique exact Windows parity archive required' }
+          python tools/verify_visual_strike_final.py parity --source $env:GITHUB_SHA --package $zip[0].FullName --output parity/visual-strike-final-manifest.json
+          if ($LASTEXITCODE -ne 0) { throw 'Final cumulative native visual ledger rejected' }
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        with:
+          name: visual-strike-final-evidence-manifest
+          path: parity/visual-strike-final-manifest.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
