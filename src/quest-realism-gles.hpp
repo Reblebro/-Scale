@@ -49,11 +49,19 @@ void main(){
             float resolved=1.-smoothstep(.02,.17,max(length(dFdx(point)),length(dFdy(point))));
             color*=.69+.32*sun+.045*rock*resolved;
             if(materialMode==3){
-                vec3 viewRay=normalize(eye-point+vec3(0.,.0001,0.));
-                float thin=pow(clamp(1.-abs(dot(viewRay,n)),0.,1.),2.);
-                float warm=max(0.,tint.r-tint.b*1.25);
-                float leaf=max(0.,tint.g-tint.r*1.15);
-                color+=thin*(vec3(.24,.10,.018)*warm+vec3(.065,.18,.035)*leaf);
+                // Lab meshes use authored pigmentation, not desktop atlas IDs.
+                // Restrict transmission to green thin growth and amber resin.
+                vec3 v=normalize(eye-point+vec3(0.,.000001,0.));
+                vec3 l=normalize(vec3(.45,.82,.35));
+                float nv=dot(n,v),nl=dot(n,l),vl=dot(v,l);
+                float warm=smoothstep(.09,.32,tint.r-tint.b)*smoothstep(.03,.20,tint.r-tint.g);
+                float leaf=smoothstep(.06,.23,tint.g-tint.r)*smoothstep(.04,.20,tint.g-tint.b);
+                float thickness=mix(.30,.58,warm),back=max(0.,-nl*(nv<0.?-1.:1.));
+                float forward=max(0.,-vl),bent=clamp(forward-.45*abs(nv),0.,1.),rim=1.-min(abs(nv),1.);
+                float interior=exp(-thickness/(.32+.68*abs(nv)))*
+                    ((.28+.72*forward*forward)*back+.70*bent*bent*bent*(.25+.75*back)+.32*rim*rim*back);
+                vec3 glow=interior*2.1*(vec3(1.35,.43,.055)*warm+vec3(.72,1.05,.23)*leaf);
+                color+=glow/(1.+glow*.42);
             }
             if(wet>.5){
                 float caustic=pow(.5+.5*sin(point.x*3.7+point.z*4.4+clockSeconds*1.6)*

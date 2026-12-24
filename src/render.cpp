@@ -1396,9 +1396,16 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     if(leafScatter&&coastalReceiver>.25)opticalDepth*=.28;
     vec3 scatterTint=amberScatter?vec3(1.35,.58,.12):layer==12?vec3(.85,.55,.20):vec3(1.08,1.18,.34);
     float scatterNV=dot(scatterNormal,scatterView);
+    vec3 interiorRadiance=vec3(0.,0.,0.);
+    vec3 interiorTint=amberScatter?vec3(1.35,.43,.055):layer==12?vec3(.93,.65,.16):vec3(.72,1.05,.23);
+    // Thin sheets and resin carry spectral radiance independently of diffuse
+    // albedo; otherwise dark pigments and sap's facet floor bury the glow.
+
     if(leafScatter && !submerged){
         float response=thinMaterialScatter(dot(scatterNormal,fieldSun),scatterNV,dot(scatterView,fieldSun),opticalDepth);
         light+=scatterTint*sunTint*response*2.25*ambient*mix(.22,1.,directLight)*smoothstep(.015,.22,fieldSun.y);
+        interiorRadiance+=interiorTint*sunTint*thinMaterialInterior(dot(scatterNormal,fieldSun),scatterNV,dot(scatterView,fieldSun),opticalDepth)
+            *2.1*ambient*mix(.18,1.,directLight)*smoothstep(.015,.17,fieldSun.y);
     }
     // Preserve the inexpensive earlier leaf path for the low quality tier.
     // Ultra's marked thin leaf cards transmit a little warm green light
@@ -1479,6 +1486,8 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         if(thinScatter&&power>0.&&d2>1.e-16){
             vec3 L=delta*inversesqrt(d2);
             light+=scatterTint*lampTint[i]*min(power,2.5)*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
+            interiorRadiance+=interiorTint*lampTint[i]*min(power,2.5)*1.5*
+                thinMaterialInterior(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
         }
         // Only the strongest front-side lamp gets a sheen evaluation.
         if(materialGloss && power>glossLampPower && d2>.0001 && dot(glossNormal,delta)>0.){
@@ -1494,6 +1503,11 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             if(amberScatter&&dot(d,d)>1.e-16){
                 vec3 L=d/length(d);
                 light+=scatterTint*vec3(1.03,.49,.13)*2.15*fall*fall*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
+                // Sap's own source is embedded in the translucent cluster.
+                // Multiple internal bounces still reach a front-facing facet.
+                float volume=sap?exp(-opticalDepth*1.4)*(.34+.66*(1.-abs(scatterNV))):0.;
+                interiorRadiance+=interiorTint*vec3(1.03,.77,.35)*4.6*fall*fall*
+                    (thinMaterialInterior(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth)+1.9*volume);
             }
         }
     }
@@ -1523,6 +1537,8 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
             if(amberScatter){
                 vec3 L=normalize(delta);
                 light+=scatterTint*vec3(1.,.84,.57)*fractalCrackStrength*1.6*dapple*dapple*reach*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
+                interiorRadiance+=interiorTint*vec3(1.,.84,.57)*fractalCrackStrength*5.8*dapple*dapple*reach*
+                    thinMaterialInterior(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
             }
         }
     }
@@ -1561,6 +1577,9 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
         // lighting, with an amber floor rather than a uniform neon block.
         lit=mix(lit,tint*(.56+.16*max(faceNormal.y,0.)),.66);
     }
+    // A soft shoulder preserves tinted interiors instead of clipping white.
+    if(thinScatter)lit+=interiorRadiance/(vec3(1.,1.,1.)+interiorRadiance*.42);
+
     if(layer==43){
         vec3 eyeNormal=normalize(faceNormal),v=normalize(-surface);
         vec3 halfSum=v+fieldSun;

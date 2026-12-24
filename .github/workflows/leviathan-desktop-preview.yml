@@ -1,12 +1,13 @@
 name: Leviathan desktop preview
 on:
   push:
-    branches: [release/leviathan-desktop-preview, john/field-journal-water, john/fractal-scale-dimensions, john/dx12-dlss-and-fractal-polish, john/overnight-sss-and-world-depth, john/realism-horror-and-dualsense]
+    branches: [release/leviathan-desktop-preview, john/field-journal-water, john/fractal-scale-dimensions, john/dx12-dlss-and-fractal-polish, john/overnight-sss-and-world-depth, john/realism-horror-and-dualsense, john/horror-sss-and-fauna-overhaul]
   pull_request:
     branches: [release/leviathan-desktop-preview]
     paths: [src/scale-version.hpp]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: leviathan-desktop-verified-platform-pair-${{ github.ref }}
   cancel-in-progress: true
@@ -311,6 +312,24 @@ jobs:
             witness-realism-proof/witness-cover.ppm*
             witness-realism-proof/witness-standing.ppm*
             witness-realism-proof/witness-looming-*.ppm*
+          if-no-files-found: error
+      - name: Match exact base and candidate thin-material draw streams
+        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        run: |
+          set -euo pipefail
+          mkdir -p material-proof/{before,after}
+          cp thin-material-scatter-render-proof/* material-proof/after/
+          git worktree add --detach "$RUNNER_TEMP/material-base" 6e75256983ced3947186782d904df028a6cf12a5
+          (cd "$RUNNER_TEMP/material-base" && c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/thin-material-scatter-render.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o material-test && LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy xvfb-run -a ./material-test "$GITHUB_WORKSPACE/material-proof/before")
+          for scene in canopy fern amber sap; do
+            cmp "material-proof/before/$scene.dxreplay" "material-proof/after/$scene.dxreplay"
+          done
+          python3 tools/verify_visual_strike_material.py material-proof --gl-only
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        with:
+          name: visual-strike-material
+          path: material-proof
           if-no-files-found: error
       - name: Retain native fitted view-model and replay packets
         uses: actions/upload-artifact@v4
@@ -928,6 +947,11 @@ jobs:
         with:
           name: staged-excavation-native-gl
           path: parity/mining
+      - uses: actions/download-artifact@v4
+        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        with:
+          name: visual-strike-material
+          path: parity/material
       - name: Native WARP six-scene RGB and luma parity (not hardware FPS)
         shell: pwsh
         run: |
@@ -1065,6 +1089,54 @@ jobs:
             '--pair','ultra',"$prefix-front-clear-ultra-4k.ppm","$prefix-front-clear-ultra-4k-WARP.ppm")
           python @metricArgs
           if ($LASTEXITCODE -ne 0) { throw 'Measured six-scene parity gate failed' }
+      - name: Genuine matched base/candidate native WARP material fixtures
+        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $workspace=(Get-Location).Path
+          $run=gh run view 51521231978 --json headSha,conclusion | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.headSha -ne '6e75256983ced3947186782d904df028a6cf12a5' -or $run.conclusion -ne 'success') { throw 'Base run identity rejected' }
+          gh run download 51521231978 --name leviathan-desktop-windows --dir material-base
+          if ($LASTEXITCODE -ne 0) { throw 'Exact Windows base unavailable' }
+          $zip=Get-ChildItem material-base -Recurse -Filter 'Scale-v0.8.28-Windows-x64.zip' -File | Select-Object -First 1
+          if (!$zip -or (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne '664134b1bba6f3f390745a6e84ffdfdfead4c3c264669d06f8db6594afcd83ba') { throw 'Base package digest rejected' }
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath material-base/game
+          $profile=New-Item -ItemType Directory -Force material-profile
+          $env:LOCALAPPDATA=Join-Path $profile.FullName 'local'
+          $env:APPDATA=Join-Path $profile.FullName 'roam'
+          $env:TEMP=Join-Path $profile.FullName 'tmp'
+          $env:TMP=$env:TEMP
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA,$env:APPDATA,$env:TEMP | Out-Null
+          $env:SCALE_DISABLE_UPDATE_CHECKS='1'
+          $env:SDL_AUDIODRIVER='dummy'
+          foreach ($side in @('before','after')) {
+            $game=if ($side -eq 'before') { 'material-base/game' } else { 'parity/game' }
+            Push-Location $game
+            try {
+              $exe=(Resolve-Path -LiteralPath '!Scale.exe').Path
+              foreach ($scene in @('canopy','fern','amber','sap')) {
+                $archive=Join-Path $workspace "parity/material/after/$scene.dxreplay"
+                $capture=Join-Path $workspace "parity/material/$side/$scene-WARP.ppm"
+                $out="$capture.stdout.txt"; $err="$capture.stderr.txt"
+                $argsLine='--dx-preview d3d12 --dx-hidden --dx-warp --dx-frames 1 --dx-replay "'+$archive+'" --dx-capture "'+$capture+'"'
+                $proc=Start-Process -FilePath $exe -ArgumentList $argsLine -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+                if (!$proc.WaitForExit(120000)) { $proc.Kill(); throw 'WARP replay timeout' }
+                $lines=(Get-Content $out,$err -Raw | Out-String)
+                if ($proc.ExitCode -ne 0 -or $lines -notlike '*Present S_OK 1*' -or $lines -notlike '*DX12 readback:*') { throw "Native material replay failed: $side/$scene" }
+              }
+            } finally { Pop-Location }
+          }
+          python tools/verify_visual_strike_material.py parity/material
+          if ($LASTEXITCODE -ne 0) { throw 'Dramatic native material gate rejected' }
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        with:
+          name: visual-strike-native-material-pairs
+          path: parity/material
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:

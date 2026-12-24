@@ -239,7 +239,7 @@ bool dxHostDiscard(float3 relative,float rawMaterial,float quality) {
     float grain=frac(sin(dot(cell,float3(12.9898,78.233,39.425)))*43758.5453);
     return grain<fieldHost.w;
 }
-float3 dxFieldLight(float3 pos,float3 n,float microAlignmentWidth,uint lightMask,bool thinScatter,float3 scatterNormal,float3 scatterView,float3 scatterTint,float opticalDepth) {
+float3 dxFieldLight(float3 pos,float3 n,float microAlignmentWidth,uint lightMask,bool thinScatter,float3 scatterNormal,float3 scatterView,float3 scatterTint,float opticalDepth,float3 interiorTint,inout float3 interiorRadiance) {
     float3 light=float3(0,0,0);
     const float trailRadius2=DX_TRAIL_RADIUS_SQUARED;
     [loop] for(int j=0;j<(int)fieldFlags.z;++j){
@@ -258,6 +258,8 @@ float3 dxFieldLight(float3 pos,float3 n,float microAlignmentWidth,uint lightMask
         if(thinScatter&&power>0.&&d2>1.e-16){
             float3 L=d*rsqrt(d2);
             light+=scatterTint*fieldTints[j].rgb*min(power,2.5)*thinMaterialScatter(dot(scatterNormal,L),dot(scatterNormal,scatterView),dot(scatterView,L),opticalDepth);
+            interiorRadiance+=interiorTint*fieldTints[j].rgb*min(power,2.5)*1.5*
+                thinMaterialInterior(dot(scatterNormal,L),dot(scatterNormal,scatterView),dot(scatterView,L),opticalDepth);
         }
     }
     [loop] for(int gateIndex=0;gateIndex<(int)fieldFlags.y;++gateIndex){
@@ -550,9 +552,16 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
         if(leafScatter&&tag>.25)opticalDepth*=.28;
         float3 scatterTint=amberScatter?float3(1.35,.58,.12):layer==12?float3(.85,.55,.20):float3(1.08,1.18,.34);
         float scatterNV=dot(scatterNormal,scatterView);
+    float3 interiorRadiance=float3(0.,0.,0.);
+    float3 interiorTint=amberScatter?float3(1.35,.43,.055):layer==12?float3(.93,.65,.16):float3(.72,1.05,.23);
+    // Thin sheets and resin carry spectral radiance independently of diffuse
+    // albedo; otherwise dark pigments and sap's facet floor bury the glow.
+
         if(leafScatter&&!submerged){
             float response=thinMaterialScatter(dot(scatterNormal,sun),scatterNV,dot(scatterView,sun),opticalDepth);
             light+=scatterTint*waterSunTint.rgb*response*2.25*ambient*lerp(.22,1.,directLight)*smoothstep(.015,.22,sun.y);
+        interiorRadiance+=interiorTint*waterSunTint.rgb*thinMaterialInterior(dot(scatterNormal,sun),scatterNV,dot(scatterView,sun),opticalDepth)
+            *2.1*ambient*lerp(.18,1.,directLight)*smoothstep(.015,.17,sun.y);
         }
         if(!leafScatter&&layer==9&&drawFogTwoSided.y>.5&&tag>.25&&sun.y>.03&&!submerged){
             float back=max(0.,dot(-receiver,sun));
@@ -584,6 +593,11 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
                 if(d2>1.e-16&&r2>0.&&d2<r2){
                     float3 L=d*rsqrt(d2);float fall=1.-d2/r2;
                     light+=scatterTint*float3(1.03,.49,.13)*2.15*fall*fall*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
+                // Sap's own source is embedded in the translucent cluster.
+                // Multiple internal bounces still reach a front-facing facet.
+                float volume=sap?exp(-opticalDepth*1.4)*(.34+.66*(1.-abs(scatterNV))):0.;
+                interiorRadiance+=interiorTint*float3(1.03,.77,.35)*4.6*fall*fall*
+                    (thinMaterialInterior(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth)+1.9*volume);
                 }
                 d=roofCracks[localIndex].xyz-input.world;float radius=roofCracks[localIndex].w;
                 if(vault&&radius>0.&&d.y>0.){
@@ -592,11 +606,13 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
                     float reach=1.-smoothstep(radius*.85,radius*2.5,d.y);
                     float dapple=1.-smoothstep(.14,.85,lateral);
                     light+=scatterTint*float3(1.,.84,.57)*replaySettings.x*1.6*dapple*dapple*reach*thinMaterialScatter(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
+                interiorRadiance+=interiorTint*float3(1.,.84,.57)*replaySettings.x*5.8*dapple*dapple*reach*
+                    thinMaterialInterior(dot(scatterNormal,L),scatterNV,dot(scatterView,L),opticalDepth);
                 }
             }
         }
         uint lightMask=dxLightMask(input.position.xy);
-        light+=dxFieldLight(input.world,n,microAlignmentWidth,lightMask,thinScatter,scatterNormal,scatterView,scatterTint,opticalDepth);
+        light+=dxFieldLight(input.world,n,microAlignmentWidth,lightMask,thinScatter,scatterNormal,scatterView,scatterTint,opticalDepth,interiorTint,interiorRadiance);
         // Keep the tiled colored indirect response. The directly illuminated
         // canopy is not a second unoccluded source; reserve its stronger
         // contribution for ground under the actual captured shade.
@@ -609,6 +625,9 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
         float emissive=drawFogTwoSided.z;
         float3 lit=albedo*max(light,emissive.xxx);
         if(sap)lit=lerp(lit,input.color*(.56+.16*max(n.y,0.)),.66);
+    // A soft shoulder preserves tinted interiors instead of clipping white.
+    if(thinScatter)lit+=interiorRadiance/(float3(1.,1.,1.)+interiorRadiance*.42);
+
         if(layer==43){
             float3 V=dxUnit(-input.world,n),H=dxUnit(V+sun,n);
             float glint=pow(max(0.,dot(H,n)),160.)*ambient*directLight*.42;
