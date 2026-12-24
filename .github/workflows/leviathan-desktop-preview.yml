@@ -1099,10 +1099,15 @@ jobs:
           $workspace=(Get-Location).Path
           $run=gh run view 51521231978 --json headSha,conclusion | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $run.headSha -ne '6e75256983ced3947186782d904df028a6cf12a5' -or $run.conclusion -ne 'success') { throw 'Base run identity rejected' }
-          gh run download 51521231978 --name leviathan-desktop-windows --dir material-base
-          if ($LASTEXITCODE -ne 0) { throw 'Exact Windows base unavailable' }
-          $zip=Get-ChildItem material-base -Recurse -Filter 'Scale-v0.8.28-Windows-x64.zip' -File | Select-Object -First 1
-          if (!$zip -or (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne '664134b1bba6f3f390745a6e84ffdfdfead4c3c264669d06f8db6594afcd83ba') { throw 'Base package digest rejected' }
+          # The direct desktop artifact is a preview-channel bundle; the
+          # pinned stable-candidate ZIP digest belongs to the aggregate.
+          gh run download 51521231978 --name scale-tested-candidates-do-not-publish --dir material-base
+          if ($LASTEXITCODE -ne 0) { throw 'Exact aggregate base unavailable' }
+          if ((Get-Content -LiteralPath 'material-base/COMMIT.txt' -Raw).Trim() -ne '6e75256983ced3947186782d904df028a6cf12a5') { throw 'Aggregate base source identity rejected' }
+          $zip=Get-Item -LiteralPath 'material-base/Scale-v0.8.28-Windows-x64.zip'
+          $expected='664134b1bba6f3f390745a6e84ffdfdfead4c3c264669d06f8db6594afcd83ba'
+          if (!(Select-String -LiteralPath 'material-base/SHA256SUMS.txt' -Pattern "^$expected\s+Scale-v0\.8\.28-Windows-x64\.zip$")) { throw 'Aggregate base manifest digest rejected' }
+          if ((Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Base package digest rejected' }
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath material-base/game
           $profile=New-Item -ItemType Directory -Force material-profile
           $env:LOCALAPPDATA=Join-Path $profile.FullName 'local'
