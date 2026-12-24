@@ -41,7 +41,7 @@ try {
     Expand-Archive -LiteralPath $LinuxZip -DestinationPath $package
     Remove-Item -LiteralPath (Join-Path $package 'scale-frontier') -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath (Join-Path $package 'Play-!Scale.sh') -ErrorAction SilentlyContinue
-    $units = @('dx-native','dx-sdl-window','main','contact-rig','world-picker','world','shovel','render','game','micro',
+    $units = @('dx-native','dx-sdl-window','main','net-transport','net-lobby','discord-presence','contact-rig','world-picker','world','shovel','render','game','micro',
         'expedition','game-expedition','terrain-tests','atmosphere','settlement','game-settlement','leviathan-desktop')
     $sources = @($units | ForEach-Object { Join-Path $PSScriptRoot "src/$_.cpp" })
     $exe = Join-Path $package '!Scale.exe'
@@ -53,7 +53,7 @@ try {
         $streamlineArgs = @('/DSCALE_ENABLE_STREAMLINE', "/I$StreamlineInclude")
         $streamlineLibs = @('wintrust.lib', 'crypt32.lib', 'bcrypt.lib')
     }
-    & cl.exe /nologo /std:c++20 /permissive- /EHsc /O2 /MT /utf-8 "/I$(Join-Path $sdk 'include')" @streamlineArgs @sources "/Fe:$exe" /link /MACHINE:X64 /STACK:16777216 (Join-Path $lib 'SDL2.lib') user32.lib d3d11.lib d3d12.lib dxgi.lib d3dcompiler.lib @streamlineLibs
+    & cl.exe /nologo /std:c++20 /permissive- /EHsc /O2 /MT /utf-8 "/I$(Join-Path $sdk 'include')" @streamlineArgs @sources "/Fe:$exe" /link /MACHINE:X64 /STACK:16777216 (Join-Path $lib 'SDL2.lib') user32.lib ws2_32.lib d3d11.lib d3d12.lib dxgi.lib d3dcompiler.lib @streamlineLibs
     if ($LASTEXITCODE -ne 0) { throw 'Windows compiler/linker failed.' }
     Copy-Item -LiteralPath (Join-Path $lib 'SDL2.dll') -Destination $package
     Copy-Item -LiteralPath (Join-Path $sdk 'LICENSE.txt') -Destination (Join-Path $package 'SDL2-LICENSE.txt')

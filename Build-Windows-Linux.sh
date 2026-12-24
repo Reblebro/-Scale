@@ -78,7 +78,7 @@ package="$work/package"
 mkdir "$package"
 unzip -q "$linux_zip" 'world/*' 'assets/*' 'README.md' -d "$package"
 "$compiler" "${compiler_options[@]}" -std=c++20 -O2 -pthread -static \
-    "$source_dir"/src/*.cpp "$sdl_target/lib/libSDL2.dll.a" -luser32 \
+    "$source_dir"/src/*.cpp "$sdl_target/lib/libSDL2.dll.a" -luser32 -lws2_32 \
     -o "$package/!Scale.exe"
 cp -- "$sdl_target/bin/SDL2.dll" "$package/"
 cp -- "$sdl_sdk/LICENSE.txt" "$package/SDL2-LICENSE.txt"

@@ -1,7 +1,7 @@
 name: Leviathan desktop preview
 on:
   push:
-    branches: [release/leviathan-desktop-preview, john/field-journal-water, john/fractal-scale-dimensions, john/dx12-dlss-and-fractal-polish, john/overnight-sss-and-world-depth, john/realism-horror-and-dualsense, john/horror-sss-and-fauna-overhaul]
+    branches: [release/leviathan-desktop-preview, john/field-journal-water, john/fractal-scale-dimensions, john/dx12-dlss-and-fractal-polish, john/overnight-sss-and-world-depth, john/realism-horror-and-dualsense, john/horror-sss-and-fauna-overhaul, john/coop-multiplayer-proximity-and-radios]
   pull_request:
     branches: [release/leviathan-desktop-preview]
     paths: [src/scale-version.hpp]
@@ -53,6 +53,10 @@ jobs:
           c++ -std=c++20 -O2 -Isrc tests/shore-waterline-render.cpp src/render.cpp -Wl,-l:libSDL2-2.0.so.0 -o shore-waterline-render
           timeout 90 xvfb-run -a ./shore-waterline-render "$PWD/shore-render-proof"
           ulimit -s 32768
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/net-transport-test.cpp src/net-transport.cpp src/net-lobby.cpp src/discord-presence.cpp -o net-transport-test
+          ./net-transport-test
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/net-transport-test.cpp src/net-transport.cpp src/net-lobby.cpp src/discord-presence.cpp -o net-transport-san
+          ASAN_OPTIONS=detect_leaks=1 ./net-transport-san
           for check in campaign-water-polish campaign-water-sensory leviathan-coupled-solid leviathan-cut-cell-pressure leviathan-cut-cell-transport leviathan-cut-cell-actor leviathan-native-cut-cell-volume leviathan-cut-cell-free-surface; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Isrc "tests/${check}-test.cpp" -o "$check-test"
             "./$check-test"
@@ -314,7 +318,7 @@ jobs:
             witness-realism-proof/witness-looming-*.ppm*
           if-no-files-found: error
       - name: Match arthropod art and physical contact footprint against accepted Phase 2
-        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         run: |
           set -euo pipefail
           mkdir -p fauna-strike/{before,after} "$RUNNER_TEMP/fauna-before-output"
@@ -330,13 +334,13 @@ jobs:
           done
           python3 tools/verify_visual_strike_fauna.py fauna-strike --gl-only
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         with:
           name: visual-strike-fauna-gl
           path: fauna-strike
           if-no-files-found: error
       - name: Match Witness pose and camera against accepted Phase 1
-        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         run: |
           set -euo pipefail
           mkdir -p witness-strike/{before,after} "$RUNNER_TEMP/witness-before-output"
@@ -352,13 +356,13 @@ jobs:
           done
           python3 tools/verify_visual_strike_witness.py witness-strike --gl-only
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         with:
           name: visual-strike-witness-gl
           path: witness-strike
           if-no-files-found: error
       - name: Match exact base and candidate thin-material draw streams
-        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         run: |
           set -euo pipefail
           mkdir -p material-proof/{before,after}
@@ -370,7 +374,7 @@ jobs:
           done
           python3 tools/verify_visual_strike_material.py material-proof --gl-only
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         with:
           name: visual-strike-material
           path: material-proof
@@ -464,6 +468,10 @@ jobs:
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           if errorlevel 1 exit /b 1
           powershell -NoProfile -ExecutionPolicy Bypass -File Build-Windows.ps1 -LinuxZip "verified\desktop-worlds.zip" -OutputDirectory release -Channel preview -RunDirectXValidation
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\net-transport-test.cpp src\net-transport.cpp src\net-lobby.cpp src\discord-presence.cpp /Fe:net-transport-test.exe /link ws2_32.lib
+          if errorlevel 1 exit /b 1
+          net-transport-test.exe
           if errorlevel 1 exit /b 1
           cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\dx-geometry-bridge-smoke.cpp /Fe:dx-geometry-bridge-smoke.exe
           if errorlevel 1 exit /b 1
@@ -992,17 +1000,17 @@ jobs:
           name: staged-excavation-native-gl
           path: parity/mining
       - uses: actions/download-artifact@v4
-        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         with:
           name: visual-strike-material
           path: parity/material
       - uses: actions/download-artifact@v4
-        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         with:
           name: visual-strike-witness-gl
           path: parity/witness-strike
       - uses: actions/download-artifact@v4
-        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         with:
           name: visual-strike-fauna-gl
           path: parity/fauna-strike
@@ -1144,7 +1152,7 @@ jobs:
           python @metricArgs
           if ($LASTEXITCODE -ne 0) { throw 'Measured six-scene parity gate failed' }
       - name: Genuine matched base/candidate native WARP material fixtures
-        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1191,13 +1199,13 @@ jobs:
           python tools/verify_visual_strike_material.py parity/material
           if ($LASTEXITCODE -ne 0) { throw 'Dramatic native material gate rejected' }
       - uses: actions/upload-artifact@v4
-        if: always() && github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: always() && (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         with:
           name: visual-strike-native-material-pairs
           path: parity/material
           if-no-files-found: warn
       - name: Matched native WARP Witness portrait and scale dread
-        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1242,13 +1250,13 @@ jobs:
           python tools/verify_visual_strike_witness.py parity/witness-strike
           if ($LASTEXITCODE -ne 0) { throw 'Witness native art gate rejected' }
       - uses: actions/upload-artifact@v4
-        if: always() && github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: always() && (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         with:
           name: visual-strike-witness-native-pairs
           path: parity/witness-strike
           if-no-files-found: warn
       - name: Matched native WARP arthropod and isolated contact-shadow views
-        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1295,13 +1303,13 @@ jobs:
           python tools/verify_visual_strike_fauna.py parity/fauna-strike
           if ($LASTEXITCODE -ne 0) { throw 'Fauna native art/contact gate rejected' }
       - uses: actions/upload-artifact@v4
-        if: always() && github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: always() && (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         with:
           name: visual-strike-fauna-native-pairs
           path: parity/fauna-strike
           if-no-files-found: warn
       - name: Bind cumulative native visual evidence to exact final candidate
-        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -1310,7 +1318,7 @@ jobs:
           python tools/verify_visual_strike_final.py parity --source $env:GITHUB_SHA --package $zip[0].FullName --output parity/visual-strike-final-manifest.json
           if ($LASTEXITCODE -ne 0) { throw 'Final cumulative native visual ledger rejected' }
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        if: (github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul' || github.ref == 'refs/heads/john/coop-multiplayer-proximity-and-radios')
         with:
           name: visual-strike-final-evidence-manifest
           path: parity/visual-strike-final-manifest.json
