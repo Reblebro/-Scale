@@ -313,6 +313,28 @@ jobs:
             witness-realism-proof/witness-standing.ppm*
             witness-realism-proof/witness-looming-*.ppm*
           if-no-files-found: error
+      - name: Match Witness pose and camera against accepted Phase 1
+        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        run: |
+          set -euo pipefail
+          mkdir -p witness-strike/{before,after} "$RUNNER_TEMP/witness-before-output"
+          git worktree add --detach "$RUNNER_TEMP/witness-base" 1094385a1646af6388d5d1e81a733cd09b0f05c0
+          (
+            cd "$RUNNER_TEMP/witness-base"
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc tests/horror-render-smoke.cpp src/render.cpp src/atmosphere.cpp src/contact-rig.cpp -Wl,-l:libSDL2-2.0.so.0 -o horror-before
+            LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy timeout 180 xvfb-run -a ./horror-before "$RUNNER_TEMP/witness-before-output"
+          )
+          for scene in witness-detail witness-body witness-standing witness-looming-2cm witness-looming-mm witness-cover; do
+            cp "$RUNNER_TEMP/witness-before-output/$scene.ppm"* witness-strike/before/
+            cp "witness-realism-proof/$scene.ppm"* witness-strike/after/
+          done
+          python3 tools/verify_visual_strike_witness.py witness-strike --gl-only
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        with:
+          name: visual-strike-witness-gl
+          path: witness-strike
+          if-no-files-found: error
       - name: Match exact base and candidate thin-material draw streams
         if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
         run: |
@@ -952,6 +974,11 @@ jobs:
         with:
           name: visual-strike-material
           path: parity/material
+      - uses: actions/download-artifact@v4
+        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        with:
+          name: visual-strike-witness-gl
+          path: parity/witness-strike
       - name: Native WARP six-scene RGB and luma parity (not hardware FPS)
         shell: pwsh
         run: |
@@ -1141,6 +1168,57 @@ jobs:
         with:
           name: visual-strike-native-material-pairs
           path: parity/material
+          if-no-files-found: warn
+      - name: Matched native WARP Witness portrait and scale dread
+        if: github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $workspace=(Get-Location).Path
+          $run=gh run view 51608061745 --json headSha,conclusion | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.headSha -ne '1094385a1646af6388d5d1e81a733cd09b0f05c0' -or $run.conclusion -ne 'success') { throw 'Witness base run rejected' }
+          gh run download 51608061745 --name scale-tested-candidates-do-not-publish --dir witness-base
+          if ($LASTEXITCODE -ne 0) { throw 'Exact Witness base unavailable' }
+          if ((Get-Content -LiteralPath 'witness-base/COMMIT.txt' -Raw).Trim() -ne '1094385a1646af6388d5d1e81a733cd09b0f05c0') { throw 'Witness base source identity rejected' }
+          $zip=Get-Item -LiteralPath 'witness-base/Scale-v0.8.28-Windows-x64.zip'
+          $expected='ad356f1d766ebe9b2c39512e147608d0ea1b50e9647c67b1ec9abf821d8eccfe'
+          if (!(Select-String -LiteralPath 'witness-base/SHA256SUMS.txt' -Pattern "^$expected\s+Scale-v0\.8\.28-Windows-x64\.zip$")) { throw 'Witness base manifest rejected' }
+          if ((Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Witness base package digest rejected' }
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath witness-base/game
+          $profile=New-Item -ItemType Directory -Force witness-profile
+          $env:LOCALAPPDATA=Join-Path $profile.FullName 'local'
+          $env:APPDATA=Join-Path $profile.FullName 'roam'
+          $env:TEMP=Join-Path $profile.FullName 'tmp'
+          $env:TMP=$env:TEMP
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA,$env:APPDATA,$env:TEMP | Out-Null
+          $env:SCALE_DISABLE_UPDATE_CHECKS='1'
+          $env:SDL_AUDIODRIVER='dummy'
+          foreach ($side in @('before','after')) {
+            $game=if ($side -eq 'before') { 'witness-base/game' } else { 'parity/game' }
+            Push-Location $game
+            try {
+              $exe=(Resolve-Path -LiteralPath '!Scale.exe').Path
+              foreach ($scene in @('witness-detail','witness-body','witness-standing','witness-looming-2cm','witness-looming-mm','witness-cover')) {
+                $archive=Join-Path $workspace "parity/witness-strike/$side/$scene.ppm.dxreplay"
+                $capture=Join-Path $workspace "parity/witness-strike/$side/$scene-WARP.ppm"
+                $out="$capture.stdout.txt"; $err="$capture.stderr.txt"
+                $argsLine='--dx-preview d3d12 --dx-hidden --dx-warp --dx-frames 1 --dx-replay "'+$archive+'" --dx-capture "'+$capture+'"'
+                $proc=Start-Process -FilePath $exe -ArgumentList $argsLine -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+                if (!$proc.WaitForExit(120000)) { $proc.Kill(); throw 'Witness WARP replay timeout' }
+                $lines=(Get-Content $out,$err -Raw | Out-String)
+                if ($proc.ExitCode -ne 0 -or $lines -notlike '*Present S_OK 1*' -or $lines -notlike '*DX12 readback:*') { throw "Native Witness replay failed: $side/$scene" }
+              }
+            } finally { Pop-Location }
+          }
+          python tools/verify_visual_strike_witness.py parity/witness-strike
+          if ($LASTEXITCODE -ne 0) { throw 'Witness native art gate rejected' }
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref == 'refs/heads/john/horror-sss-and-fauna-overhaul'
+        with:
+          name: visual-strike-witness-native-pairs
+          path: parity/witness-strike
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()

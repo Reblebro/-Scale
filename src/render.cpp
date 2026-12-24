@@ -1580,6 +1580,13 @@ vec3 waterColor(vec3 geometry,vec3 eye,vec2 dx,vec2 dy){
     // A soft shoulder preserves tinted interiors instead of clipping white.
     if(thinScatter)lit+=interiorRadiance/(vec3(1.,1.,1.)+interiorRadiance*.42);
 
+    if(layer==39||layer==40||layer==41||layer==44){
+        float dread=smoothstep(4.,48.,detailInvBody);
+        float gray=dot(lit,vec3(.2126,.7152,.0722));
+        float rim=pow(1.-abs(dot(normalize(faceNormal),normalize(-surface))),3.);
+        lit=mix(lit,vec3(gray*.52,gray*.55,gray*.62),dread*.86);
+        lit+=vec3(.065,.078,.105)*rim*dread*(.32+.68*max(directLight,.0));
+    }
     if(layer==43){
         vec3 eyeNormal=normalize(faceNormal),v=normalize(-surface);
         vec3 halfSum=v+fieldSun;

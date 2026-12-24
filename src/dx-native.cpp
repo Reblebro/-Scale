@@ -628,6 +628,13 @@ ReplayPixel replaySurface(PSInput input,bool frontFace) {
     // A soft shoulder preserves tinted interiors instead of clipping white.
     if(thinScatter)lit+=interiorRadiance/(float3(1.,1.,1.)+interiorRadiance*.42);
 
+        if(layer==39||layer==40||layer==41||layer==44){
+            float dread=smoothstep(4.,48.,wholePhase.w);
+            float gray=dot(lit,float3(.2126,.7152,.0722));
+            float rim=pow(1.-abs(dot(n,dxUnit(-input.world,n))),3.);
+            lit=lerp(lit,float3(gray*.52,gray*.55,gray*.62),dread*.86);
+            lit+=float3(.065,.078,.105)*rim*dread*(.32+.68*max(directLight,0.));
+        }
         if(layer==43){
             float3 V=dxUnit(-input.world,n),H=dxUnit(V+sun,n);
             float glint=pow(max(0.,dot(H,n)),160.)*ambient*directLight*.42;

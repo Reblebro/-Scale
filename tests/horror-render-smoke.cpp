@@ -10,7 +10,7 @@
 int main(int argc,char** argv){
     Geometry head,left,right,body;
     witnessHead(head);witnessEye(left,true);witnessEye(right,false);
-    assert(head.points.size()>110000 && head.points.size()<160000);
+    assert(head.points.size()>110000 && head.points.size()<180000);
     for(const auto& p:head.points){
         assert(std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z));
         assert(std::abs(length({p.nx,p.ny,p.nz})-1)<.001);
@@ -25,6 +25,20 @@ int main(int argc,char** argv){
     }
     assert(bone>110000 && teeth>500 && brightest>.60 && darkest<.02);
     assert(witnessSocket(-1).y>witnessSocket(1).y);
+    for(const Geometry* eye:{&left,&right}){
+        std::size_t bright=0;double darkArea=0,totalArea=0;
+        for(const auto& v:eye->points){
+            if(v.r>.3f){++bright;assert(v.r>v.g*8 && v.r>v.b*8 && v.z>.037);}
+
+        }
+        for(std::size_t i=0;i<eye->points.size();i+=3){
+            const auto& a=eye->points[i];const auto& b=eye->points[i+1];const auto& c=eye->points[i+2];
+            const double area=length(cross(Vec{b.x-a.x,b.y-a.y,b.z-a.z},Vec{c.x-a.x,c.y-a.y,c.z-a.z}))/2.;
+            totalArea+=area;
+            if(std::max({a.r,b.r,c.r})<.015f)darkArea+=area;
+        }
+        assert(bright>0 && totalArea>0 && darkArea>totalArea*.97);
+    }
     std::cout<<"Eye centers "<<witnessSocket(-1).z<<", "<<witnessSocket(1).z<<"\n";
     // Probe the actual triangles, not a texture or a precomputed mask.
     // The eye and mouth must recess physically relative to the brow and chin.

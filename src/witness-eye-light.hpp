@@ -6,12 +6,11 @@ inline double smooth(double a,double b,double v){
     const double x=std::clamp((v-a)/(b-a),0.0,1.0);
     return x*x*(3.0-2.0*x);
 }
-// Brightness is contained within the eye's frontal iris. The pupil stays dark,
-// the sclera stays dim, and the skull retains complete depth occlusion.
-inline float milkWhite(double theta,bool clouded){
-    const double pupil=clouded?.065:.19;
-    return float((clouded?.425:.39)*smooth(pupil*.95,pupil*2.4,theta)*
-                 (1.-smooth(clouded?.51:.58,clouded?.88:.99,theta)));
+// A compact crimson point is locked to the real rotating globe. Outside
+// the narrow frontal cap the response is exactly zero, including the iris
+// and rear hemisphere; neither the sockets nor the whole eyeballs glow.
+inline float crimsonPin(double theta,bool left){
+    return float((left?.96:.82)*(1.-smooth(left?.065:.055,left?.20:.18,theta)));
 }
-inline float emissive(bool /* clouded */){return .22f;}
+inline float emissive(bool /* left */){return .22f;}
 }

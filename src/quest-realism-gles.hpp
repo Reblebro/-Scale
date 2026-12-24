@@ -19,8 +19,8 @@ uniform float fogRadius;
 uniform vec3 fogTint;
 uniform vec3 eye;
 uniform float clockSeconds;
-uniform float wet,dread;
-uniform int materialMode; // 0 controls/rig, 1 terrain, 2 water, 3 miniature material
+uniform float wet,dread,witnessInvScale;
+uniform int materialMode; // 0 controls/rig, 1 terrain, 2 water, 3 miniature, 4 shroud, 5 Witness bone
 out vec4 c;
 vec3 waveNormal(vec2 p){
     float t=clockSeconds;
@@ -39,7 +39,7 @@ void main(){
     float alpha=1.;
     // Render derivative normals only on actual solid surfaces, never on
     // controller lines, wrist UI, or transformed articulated proxy meshes.
-    if(materialMode==1||materialMode==3||materialMode==4){
+    if(materialMode==1||materialMode==3||materialMode==4||materialMode==5){
         vec3 n=cross(dFdx(point),dFdy(point));
         float area=length(n);
         if(area>1.e-10){
@@ -62,6 +62,13 @@ void main(){
                     ((.28+.72*forward*forward)*back+.70*bent*bent*bent*(.25+.75*back)+.32*rim*rim*back);
                 vec3 glow=interior*2.1*(vec3(1.35,.43,.055)*warm+vec3(.72,1.05,.23)*leaf);
                 color+=glow/(1.+glow*.42);
+            }
+            if(materialMode==4||materialMode==5){
+                float awe=smoothstep(4.,48.,witnessInvScale);
+                float gray=dot(color,vec3(.2126,.7152,.0722));
+                float rim=pow(1.-abs(dot(n,normalize(eye-point+vec3(0.,.000001,0.)))),3.);
+                color=mix(color,vec3(gray*.52,gray*.55,gray*.62),awe*.86);
+                color+=vec3(.065,.078,.105)*rim*awe*(.32+.68*sun);
             }
             if(wet>.5){
                 float caustic=pow(.5+.5*sin(point.x*3.7+point.z*4.4+clockSeconds*1.6)*

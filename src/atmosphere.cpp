@@ -165,17 +165,17 @@ double frontDepth(double x,double y,double z,double facing){
     const double zygoma=.061*mound(x,y,-.161,.008+.28*(x+.161),.066,.020)+
         .058*mound(x,y,.159,-.005-.28*(x-.159),.064,.021);
     const double bridge=.043*mound(x,y,.005,.057,.025,.099);
-    const double temple=.064*(mound(x,y,-.198,.122,.047,.13)+mound(x,y,.198,.100,.050,.12));
-    const double cheek=.105*(mound(x,y,-.140,-.110,.053,.067)+mound(x,y,.137,-.124,.049,.069));
+    const double temple=.081*(mound(x,y,-.198,.122,.047,.13)+mound(x,y,.198,.100,.050,.12));
+    const double cheek=.119*(mound(x,y,-.140,-.110,.053,.067)+mound(x,y,.137,-.124,.049,.069));
     const double septum=.026*mound(x,y,.009+.09*(y+.044),-.064,.010,.046);
-    const double orbitChip=.035*mound(x,y,-.162,.166,.018,.016);
+    const double orbitChip=.049*mound(x,y,-.162,.166,.018,.016)-.037*mound(x,y,.145,.150,.024,.019);
     // Flattened frontal plates separated by weathered seams. Broad angular
     // relief rather than the rounded, balloon-like shape of the old head.
     const double frontal=.027*mound(x,y,-.081,.269,.096,.086)+.023*mound(x,y,.083,.283,.079,.082);
     const double chips=(y>.205 && y<.40 && facing>.12)?skullChips(x,y).relief*ease(.205,.26,y)*(1-ease(.35,.40,y)):0.;
     const double fossa=.041*(mound(x,y,-.126,-.085,.059,.041)+mound(x,y,.134,-.092,.051,.040));
     const double erosion=fossa+.012*mound(x,y,-.115,.308,.040,.045)+.009*mound(x,y,.11,.248,.035,.045);
-    const double suture=y>.20?-.005*(1-ease(.001,.005,cranialSeam(x,y))):0;
+    const double suture=y>.20?-.014*(1-ease(.0015,.009,cranialSeam(x,y))):0;
     const double alveolar=.018*mound(x,y,-.005,-.178,.108,.015)
         *(.77+.23*std::cos(x*340));
     // Lateral orbital buttresses protect the globe in profile. Keep the
@@ -211,8 +211,9 @@ Vec skullPoint(double latitude,double longitude){
     // breaks the vault outline even in profile, while the socket stays intact.
     const double crown=ease(.18,.33,y);
     const double notch=crown*mound(x,y,-.105,.321,.083,.077);
-    return {x+.017*crown-.012*notch,y-.032*notch-.012*crown*std::sin(longitude)*std::cos(latitude),
-            frontDepth(x,y,z+plate-.031*notch,c)};
+    const double broken=crown*mound(x,y,.141,.319,.046,.062);
+    return {x+.017*crown-.029*notch-.016*broken,y-.052*notch-.037*broken-.012*crown*std::sin(longitude)*std::cos(latitude),
+            frontDepth(x,y,z+plate-.048*notch-.028*broken,c)};
 }
 Vec frontPoint(double x,double y){
     const double lat=std::asin(std::clamp((y-SkullMid)/SkullHalf,-.999,.999));
@@ -227,7 +228,7 @@ Color skullColor(Vec p,double facing){
     const double septum=mound(p.x,p.y,.009+.09*(p.y+.044),-.064,.010,.046);
     // A dark interior with readable, ochre rim planes. Concentrate the
     // deepest pigment behind the eyeball, not across the whole face.
-    const double cavity=std::max({1-ease(.30,.76,l),1-ease(.30,.76,r),
+    const double cavity=std::max({1-ease(.46,.93,l),1-ease(.46,.93,r),
         recess(nose)*(1-.80*septum)})*ease(.20,.78,facing);
     const double stain=std::max({1-ease(.72,1.20,l),1-ease(.72,1.20,r),
         .56*(1-ease(.90,1.34,nose))})*ease(.20,.78,facing);
@@ -239,7 +240,7 @@ Color skullColor(Vec p,double facing){
     const double hollow=.37*(mound(p.x,p.y,-.154,-.097,.052,.053)+mound(p.x,p.y,.153,-.115,.045,.048));
     const double plateShade=(p.y>.205 && p.y<.40 && facing>.3)?skullChips(p.x,p.y).edge*ease(.205,.26,p.y)*(1-ease(.35,.40,p.y))*ease(.3,.9,facing):0.;
     const double bone=side*mottling*(1-.52*stain)*(1-.61*crack)*(1-erosion)*(1-hollow)*(1-.37*plateShade);
-    const double fill=ease(.12,.90,cavity);
+    const double fill=ease(.055,.63,cavity);
     // An asymmetric obsidian mineral crust encroaches from one temple.
     // Preserve pale frontal ridges and the actual cut orbital geometry.
     const double plateField=.94*mound(p.x,p.y,-.16,.20,.12,.25)+.71*mound(p.x,p.y,.20,-.10,.09,.18)
@@ -250,7 +251,7 @@ Color skullColor(Vec p,double facing){
     const auto channel=[&](double white,double black,double highlight,double cavityTone){
         return float(std::lerp(std::lerp(white*bone,black+.055*bone,mineral)+highlight*vein,cavityTone,fill));
     };
-    return {channel(.68,.030,.12,.010),channel(.64,.035,.14,.011),channel(.57,.055,.21,.014)};
+    return {channel(.70,.020,.11,.002),channel(.68,.023,.13,.003),channel(.63,.030,.17,.004)};
 }
 // S9 dental sculpt: a true crown/neck/point profile rather than ten round
 // tapered pegs. The two lateral enamel ridges remain legible in silhouette;
@@ -449,7 +450,7 @@ void witnessHead(Geometry& shape,Geometry* movingJaw){
         const double x=(i-7)*.0137;
         const auto key=mix(0x97a2u+unsigned(i)*173u+unsigned(row+1)*467u);
         const double distance=std::abs(x)/.096;
-        const double xx=row<0?x*.70-.009:x-.004;
+        const double xx=row<0?x*.68-.009:x*.87-.004;
         Vec base;
         if(row>0){
             const double y=-.175-.012*distance*distance+.0028*std::sin(i*1.23);
@@ -470,9 +471,9 @@ void witnessHead(Geometry& shape,Geometry* movingJaw){
         const double length=canine?(row>0?.064:.054):
             premolar?.031+.005*double((key>>8)&7)/7.0:
                      .028+.010*double(key&15)/15.0;
-        const Vec tip=base+Vec{.0028*std::sin(i*2.7),-row*length,
+        const Vec tip=base+Vec{.0068*std::sin(i*2.7+row),-row*length*(.86+.27*std::sin(i*4.1+row)),
                                -.007-.013*distance-.002*std::cos(i*.7)};
-        const float bone=.68f+.14f*float((key>>16)&15)/15.f;
+        const float bone=.53f+.27f*float((key>>16)&15)/15.f;
         tooth(row<0?jaw:shape,base,tip,
               canine?.0072:premolar?.0069:.0057,
               canine?.0086:premolar?.0081:.0067,
@@ -487,6 +488,27 @@ void witnessHead(Geometry& shape,Geometry* movingJaw){
         const double length=.028-.003*n;
         tooth(shape,base,base+Vec{side*.005,-length,-.006-n*.003},
               .0070,.0080,{.68f,.63f,.53f});
+    }
+    // Recessed second cutting arch, visible in the depth of the maw rather
+    // than a painted stripe. Upper and lower crowns belong to their existing
+    // separate rig meshes; the hinge and contact envelopes stay unchanged.
+    for(int row:{-1,1})for(int i=0;i<7;i++){
+        const double x=(i-3)*.017-.006;
+        Vec root;
+        if(row>0)root=frontPoint(x,-.171)+Vec{0,-.003,-.030};
+        else root=jawCurve(i<3?4:5,i<3?.18+.23*i:.17+.19*(i-3))+Vec{0,.016,-.024};
+        const double len=.034+.015*std::sin(i*3.2+row*.7);
+        tooth(row<0?jaw:shape,root,root+Vec{.007*std::cos(i*2.2),-row*len,-.014},.005,.006,
+            {.46f,.42f,.36f});
+    }
+    // Desiccated ligament strands connect behind each row but never bridge
+    // the separate animated jaw to the static skull.
+    for(int side:{-1,1})for(int i=0;i<4;i++){
+        const double x=side*(.086+.009*i);
+        const Vec root=frontPoint(x,-.138+.004*i);
+        shape.tube(root,root+Vec{side*.006,-.055-.004*i,-.028},.0035,WitnessSkinTexture,{.085f,.062f,.051f},5);
+        const Vec base=jawCurve(side<0?3:6,.14+i*.19);
+        jaw.tube(base,base+Vec{side*.005,.034+.007*i,-.013},.0035,WitnessSkinTexture,{.092f,.068f,.057f},5);
     }
     // Anterior bone ridges describe the tooth sockets: subtle, dark-edged
     // alveolar shelves are attached to their respective meshes, not a
@@ -520,8 +542,12 @@ void witnessHead(Geometry& shape,Geometry* movingJaw){
         const double t=std::clamp(d/.09,0.,1.);
         const double blend=t*t*(3.-2.*t);
         const double slope=1.-.13*(blend+d*(t<1.?6.*t*(1.-t)/.09:0.));
+        const double narrow=1.-.17*blend;
+        const double dxdy=.17*v.x*(t<1.?6.*t*(1.-t)/.09:0.);
+        v.x=float(v.x*narrow);
         v.y=float(v.y+.13*d*blend);
-        const Vec n=unit({v.nx,v.ny/slope,v.nz});
+        const double nx=v.nx/narrow;
+        const Vec n=unit({nx,(v.ny-dxdy*nx)/slope,v.nz});
         v.nx=float(n.x);v.ny=float(n.y);v.nz=float(n.z);
     }
 }
@@ -614,7 +640,7 @@ void WitnessSkin::build(bool distant){
     const int sides=distant?6:12;
     // Recessed thorax core with individually curved skeletal ribs and a
     // segmented spine. The ribs cast their own silhouette under lantern light.
-    const Color oldBone{.47f,.44f,.37f},marrow{.30f,.29f,.26f},dried{.15f,.13f,.12f};
+    const Color oldBone{.32f,.32f,.30f},marrow{.21f,.21f,.20f},dried{.10f,.10f,.11f};
     taper(trunk,{0,0,0},{.018,.27,-.025},.235,.105,.65,WitnessSkinTexture,dried,sides);
     taper(trunk,{.018,.27,-.025},{-.035,.76,-.105},.076,.103,.36,WitnessSkinTexture,soot,sides);
     taper(trunk,{-.035,.76,-.105},{0,1,0},.103,.118,.46,WitnessSkinTexture,dried,sides);
@@ -635,7 +661,7 @@ void WitnessSkin::build(bool distant){
             const double t=double(ring)/lengthwise,u=double(col)/folds;
             const double angle=u*2*Pi;
             const double fluting=.025*std::cos(7*angle+t*2)+.012*std::cos(11*angle-2.5*t);
-            const double torn=.072*std::sin(5*angle+.5)+.035*std::cos(9*angle);
+            const double torn=.115*std::sin(5*angle+.5)+.060*std::cos(9*angle)+.036*std::sin(15*angle);
             const double end=(i?.61:.31)+torn+.045*std::cos(angle);
             const double y=std::lerp(-.045,end,t);
             const double radius=.125+.070*(1-t)*(1-t)-.016*t+fluting*.42;
@@ -650,7 +676,7 @@ void WitnessSkin::build(bool distant){
                 const Vec down=vertex(std::min(lengthwise,row+1),column)-vertex(std::max(0,row-1),column);
                 Vec n=unit(cross(down,around));
                 if(dot(n,Vec{p.x,0,p.z})<0)n=n*-1;
-                const float dye=float(.095+.026*std::cos(2*Pi*column/folds*7));
+                const float dye=float(.058+.032*std::cos(2*Pi*column/folds*7));
                 return Vertex{float(p.x),float(p.y),float(p.z),float(n.x),float(n.y),float(n.z),
                     float(column)/folds,float(row)/lengthwise,float(WitnessMantleTexture)+.245f,dye*.83f,dye*.87f,dye};
             };
@@ -711,6 +737,10 @@ void WitnessSkin::build(bool distant){
     // Bony shoulder blades and a segmented spine under the stretched skin.
     for(int side:{-1,1}){
         taper(trunk,{side*.07,.63,-.16},{side*.29,.95,-.11},.045,.09,.63,WitnessSkinTexture,hide,sides);
+        const Vec crest=Vec{side*.31,.96,-.18};
+        const Vec base=Vec{side*.12,.72,-.20};
+        taper(trunk,base,crest,.070,.035,.54,WitnessBoneTexture,{.25f,.25f,.24f},sides);
+        taper(trunk,crest,{side*.41,.99,-.19},.035,.005,.58,WitnessBoneTexture,{.30f,.30f,.28f},sides);
         if(!distant)for(int i=0;i<5;i++){
             const double y=.49+i*.10;
             trunk.tube({side*.04,y,-.18},{side*.13,y+.045,-.21},.015,WitnessSkinTexture,tendon,6);
@@ -864,7 +894,7 @@ void skeletalBone(Geometry& mesh,Vec start,Vec end,Vec across,double width,doubl
 const Geometry& skeletalTemplate(bool arm,bool distant,int which){
     static const auto forms=[] {
         std::array<Geometry,12> result;
-        const Color bone{.47f,.44f,.40f},secondary{.14f,.16f,.20f};
+        const Color bone{.35f,.35f,.34f},secondary{.075f,.085f,.105f};
         for(int proxy=0;proxy<2;++proxy)for(int limb=0;limb<2;++limb){
             const bool a=limb==0;
             auto* g=result.data()+proxy*6+limb*3;
@@ -953,7 +983,7 @@ namespace {
 // Cut one continuous mantle around the shoulder girdle. The top follows
 // the clavicles while the hem hangs under gravity as the torso pitches.
 void drapeMantle(Geometry& out,const contact::Pose& pose,bool proxy){
-    const int columns=proxy?16:38,rows=proxy?5:11;
+    const int columns=proxy?20:48,rows=proxy?5:12;
     const Vec axis=unit(pose.chest-pose.pelvis);
     const Vec across=unit(pose.arms[1].root-pose.arms[0].root);
     const Vec back=unit(Vec{axis.x,0,axis.z})*-1;
@@ -964,17 +994,17 @@ void drapeMantle(Geometry& out,const contact::Pose& pose,bool proxy){
         const double side=std::sin(angle),wrap=std::cos(angle);
         const double fold=std::cos(32*u+1.8*t+.72*std::sin(8*u-2*t));
         const double pleat=(.019+.043*t)*fold+.015*std::cos(53*u-t);
-        const double worn=.108*std::sin(24*u+.9)+.076*std::sin(66*u);
-        const double tear=.31*std::max(0.,std::cos(26*u+.3))*std::max(0.,std::cos(8*u-.7));
+        const double worn=.19*std::sin(24*u+.9)+.115*std::sin(66*u)+.05*std::sin(117*u);
+        const double tear=.47*std::max(0.,std::cos(26*u+.3))*std::max(0.,std::cos(8*u-.7));
         const double hood=std::max(0.,wrap*.8+.36*side);
-        const Vec collar=pose.chest-axis*.04+across*(side*.48)+rear*(wrap*.27)
-            +Vec{0,.105+.16*hood-.035*side,0};
-        const Vec mid=pose.chest-axis*.40+across*(side*(.68+pleat))+rear*(.20+.38*wrap)
+        const Vec collar=pose.chest-axis*.04+across*(side*.59)+rear*(wrap*.29)
+            +Vec{0,.155+.29*hood-.065*side,0};
+        const Vec mid=pose.chest-axis*.40+across*(side*(.84+pleat))+rear*(.24+.44*wrap)
             +Vec{0,.04+.14*wrap,0};
-        Vec hem=pose.pelvis+across*(side*(.63+pleat))+rear*(.30+.43*wrap);
+        Vec hem=pose.pelvis+across*(side*(.79+pleat))+rear*(.34+.47*wrap);
         // The front edges fall beside the upper arms, leaving the sternum open.
         hem+=axis*(.68*(1-wrap)*.5);
-        hem.y=std::max(.15,pose.pelvis.y-.81+.24*(1-wrap)+worn+tear+.11*side);
+        hem.y=std::max(.15,pose.pelvis.y-1.03+.24*(1-wrap)+worn+tear+.21*side);
         const double v=1-t;
         return collar*(v*v)+mid*(2*t*v)+hem*(t*t)
             +(rear*wrap+across*side)*(pleat*std::sin(Pi*t));
@@ -984,19 +1014,73 @@ void drapeMantle(Geometry& out,const contact::Pose& pose,bool proxy){
     for(int j=0;j<=rows;j++)for(int i=0;i<=columns;i++)at(j,i)=point(j,i);
     for(int j=0;j<rows;j++)for(int i=0;i<columns;i++){
         const auto key=mix(unsigned(i)*1543u+871u);
-        if(j==rows-1 && key%7==0)continue;
+        if((j==rows-1 && key%4==0) || (j==rows-2 && key%13==0))continue;
         const auto vertex=[&](int y,int x){
             const Vec p=at(y,x);
             Vec n=unit(cross(at(y,std::min(columns,x+1))-at(y,std::max(0,x-1)),
                 at(std::min(rows,y+1),x)-at(std::max(0,y-1),x)));
             const float hem=float(y)/rows;
-            const float tone=.10f+.055f*hem+.012f*std::cos(x*1.63f);
+            const float tone=.056f+.040f*hem+.025f*std::cos(x*1.63f);
             return Vertex{float(p.x),float(p.y),float(p.z),float(n.x),float(n.y),float(n.z),
                 float(x)/columns,float(y)/rows,float(WitnessMantleTexture)+.245f,tone*.82f,tone*.86f,tone};
         };
         const auto a=vertex(j,i),b=vertex(j,i+1),c=vertex(j+1,i+1),d=vertex(j+1,i);
         for(const auto& v:{a,b,c,a,c,d})out.points.push_back(v);
         for(auto v:{c,b,a,d,c,a}){v.nx=-v.nx;v.ny=-v.ny;v.nz=-v.nz;out.points.push_back(v);}
+    }
+    // Layered serrated shoulder flags. The outer panels are smaller than
+    // the lower cloak and leave the skeletal sternum open. Their tips fade
+    // with the shared cloth coverage; no new collision body or rigid pose.
+    for(int side:{-1,1})for(int layer=0;layer<3;++layer){
+        const int segments=proxy?5:10,acrossSteps=proxy?3:5;
+        const Vec root=pose.chest+axis*(.075-.12*layer)+across*(side*(.34+.056*layer))+rear*(.19+.065*layer);
+        const auto point=[&](int j,int k){
+            const double t=double(j)/segments,u=2.*k/acrossSteps-1.;
+            const double taper=std::pow(1.-t,.72);
+            const double jag=.025*std::sin(k*2.7+layer*1.9+j*.73);
+            const double width=(.21+.028*layer)*taper+.004;
+            return root+across*(side*(.34*t+u*width+jag))
+                +rear*(.13*t+.075*std::sin(t*Pi)+.02*u)
+                -axis*((.60+.22*layer)*t+.060*u*t)
+                +Vec{0,.07*std::sin(Pi*t)-.08*t*t,0};
+        };
+        for(int j=0;j<segments;++j)for(int k=0;k<acrossSteps;++k){
+            const auto sample=[&](int r,int c){
+                const Vec p=point(r,c);
+                Vec n=unit(cross(point(r,std::min(acrossSteps,c+1))-point(r,std::max(0,c-1)),
+                    point(std::min(segments,r+1),c)-point(std::max(0,r-1),c)));
+                const float t=float(r)/segments;
+                const float tone=.042f+.030f*float(layer)+.025f*std::abs(float(c)/acrossSteps-.5f);
+                return Vertex{float(p.x),float(p.y),float(p.z),float(n.x),float(n.y),float(n.z),
+                    float(c)/acrossSteps,t,float(WitnessMantleTexture)+.245f,tone*.83f,tone*.93f,tone};
+            };
+            const auto a=sample(j,k),b=sample(j,k+1),c=sample(j+1,k+1),d=sample(j+1,k);
+            for(auto v:{a,b,c,a,c,d})out.points.push_back(v);
+            for(auto v:{c,b,a,d,c,a}){v.nx=-v.nx;v.ny=-v.ny;v.nz=-v.nz;out.points.push_back(v);}
+        }
+    }
+    // Fine, tapered strips behind each shoulder read as drifting smoke in
+    // the rim light. Low-alpha material coverage fades their entire length.
+    for(int side:{-1,1})for(int i=0;i<(proxy?2:5);++i){
+        const int steps=proxy?5:12;
+        const auto center=[&](double t){
+            return pose.chest+across*(side*(.37+.055*i+.24*t+.035*std::sin(t*7.+i)))
+                +rear*(.25+.15*t+.055*std::sin(t*9.+i*.9))
+                +axis*(.08+.14*std::sin(Pi*t)-.39*t);
+        };
+        for(int j=0;j<steps;++j){
+            const auto sample=[&](int k,int edge){
+                const double t=double(k)/steps;
+                const Vec p=center(t)+across*(edge*(.012+.010*std::sin(i+1.))*std::sin(Pi*t+.035));
+                const Vec n=unit(cross(across,center(std::min(1.,t+.01))-center(std::max(0.,t-.01))));
+                const float tone=.075f+.022f*float(1-t);
+                return Vertex{float(p.x),float(p.y),float(p.z),float(n.x),float(n.y),float(n.z),
+                    edge<0?0.f:1.f,.95f+.05f*float(t),float(WitnessMantleTexture)+.245f,tone*.72f,tone*.85f,tone};
+            };
+            const auto a=sample(j,-1),b=sample(j,1),c=sample(j+1,1),d=sample(j+1,-1);
+            for(auto v:{a,b,c,a,c,d})out.points.push_back(v);
+            for(auto v:{c,b,a,d,c,a}){v.nx=-v.nx;v.ny=-v.ny;v.nz=-v.nz;out.points.push_back(v);}
+        }
     }
 }
 }
@@ -1046,33 +1130,17 @@ void WitnessSkin::pose(Geometry& mesh,const contact::Pose& pose) const{
 void witnessEye(Geometry& eye,bool clouded){
     const double r=clouded?.041:.038;
     const int slices=64;
-    constexpr std::array<double,15> rings={0.,.10,.21,.29,.35,.44,.55,.63,.72,.83,1.02,1.33,1.72,2.35,Pi};
+    constexpr std::array<double,19> rings={0.,.035,.065,.09,.12,.16,.19,.23,.29,.35,.44,.55,.72,.83,1.02,1.33,1.72,2.35,Pi};
     struct P{Vec p,n;Color c;};
     const auto sample=[&](int j,int k){
         const double theta=rings[j],phi=2*Pi*k/slices;
         const Vec n{std::sin(theta)*std::cos(phi),std::sin(theta)*std::sin(phi),std::cos(theta)};
-        // The pale, cataract-like eye is almost all iris, with a tiny pupil.
-        // The other is dark and glassy, not an amber target/bullseye.
-        const double pupil=clouded?.065:.19;
-        const float filaments=float(.5+.5*std::sin(phi*23.+std::sin(phi*7.)*2.));
-        const float grain=float(.5+.5*std::sin(phi*9.+theta*29.));
-        const float irisFade=float(1-ease(.70,1.21,theta));
-        const float pin=float(1-ease(pupil*.6,pupil*1.7,theta));
-        const float cloud=float(.82+.12*grain+.06*filaments);
-        const Color pale{.29f*cloud,.32f*cloud,.25f*cloud};
-        const Color dark{.065f+.015f*grain,.066f+.011f*grain,.048f+.010f*grain};
-        const Color iris=clouded?pale:dark;
-        const float white=witnesseye::milkWhite(theta,clouded);
-        const Color sclera=clouded?Color{.065f,.067f,.052f}:Color{.028f,.027f,.024f};
-        const float fade=irisFade*(1-pin);
-        Color c{.009f*pin+iris.r*fade+sclera.r*(1-irisFade)*(1-pin),
-            .009f*pin+iris.g*fade+sclera.g*(1-irisFade)*(1-pin),
-            .008f*pin+iris.b*fade+sclera.b*(1-irisFade)*(1-pin)};
-        // A low, neutral-white luminance inside the socket, not a shining
-        // external disk. Keep the pin-black pupil and shaded orbital rim.
-        c.r=std::lerp(c.r,.77f,white);
-        c.g=std::lerp(c.g,.80f,white);
-        c.b=std::lerp(c.b,.83f,white);
+        const float heat=witnesseye::crimsonPin(theta,clouded);
+        const float grain=float(.5+.5*std::sin(phi*17.+theta*29.));
+        const float dark=.0025f+.0035f*grain;
+        // The globe is almost completely black; color belongs only to
+        // the forward pin, so real eye transforms keep the stare aimed.
+        const Color c{dark+heat*.91f,dark*.65f+heat*.024f,dark*.87f+heat*.035f};
         return P{n*r,n,c};
     };
     const auto triangle=[&](P a,P b,P c){

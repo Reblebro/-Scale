@@ -32,13 +32,14 @@ int main(){
     assert(!invalid.valid && sees(invalid)); // safety, not disappearance
     const Sphere nanRotation=placed(s,{0,0,0},1,NAN,0);
     assert(!nanRotation.valid && sees(nanRotation));
-    // Highlights live in the iris, not on the pupil or white orbit rings.
+    // A crimson pin lives only in the central cap, not the iris or socket.
     for(bool clouded:{true,false}){
-        const auto pupil=witnesseye::milkWhite(0,clouded);
-        const auto iris=witnesseye::milkWhite(clouded?.28:.42,clouded);
-        const auto back=witnesseye::milkWhite(1.4,clouded);
-        assert(pupil<.001f && iris>.12f && iris<.45f && back<.001f);
+        const auto pupil=witnesseye::crimsonPin(0,clouded);
+        const auto iris=witnesseye::crimsonPin(clouded?.28:.42,clouded);
+        const auto back=witnesseye::crimsonPin(1.4,clouded);
+        assert(pupil>.8f && pupil<=1.f && iris<.001f && back<.001f);
+        assert(witnesseye::crimsonPin(.10,clouded)>0.1f && witnesseye::crimsonPin(.25,clouded)==0.f);
         assert(witnesseye::emissive(clouded)<.25f);
     }
-    std::cout<<"PASS conservative view culling and recessed white god eyes\n";
+    std::cout<<"PASS conservative view culling and recessed crimson god eyes\n";
 }

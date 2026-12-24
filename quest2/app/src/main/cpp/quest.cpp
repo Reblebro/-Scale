@@ -81,7 +81,7 @@ struct Lab {
     EGLConfig config{};std::array<Eye,2> eyes;
     scalevr::StereoImages stereoImages;
     unsigned consecutiveImageMisses{};
-    GLuint program{},vao{},vbo{},comfortProgram{},skyProgram{};GLint skyTangents{},skyForward{},skyRight{},skyUp{},skyClock{},skyWet{},skyDread{};GLint matrix{},fogCenter{},fogRadius{},fogTint{},comfortStrength{},realismEye{},realismClock{},realismWet{},realismMaterial{},realismDread{};
+    GLuint program{},vao{},vbo{},comfortProgram{},skyProgram{};GLint skyTangents{},skyForward{},skyRight{},skyUp{},skyClock{},skyWet{},skyDread{};GLint matrix{},fogCenter{},fogRadius{},fogTint{},comfortStrength{},realismEye{},realismClock{},realismWet{},realismMaterial{},realismDread{},realismWitnessInvScale{};
     float realismTime{};
     scalevr::SessionLifecycle lifecycle;
     bool &running=lifecycle.running,&exit=lifecycle.exit,&focused=lifecycle.focused;
@@ -264,8 +264,8 @@ struct Lab {
         };
         if(witnessArt.ready&&length(witnessArt.anchor-sharedViewer)<28.){
             const auto heading=scalevr::questYaw(witnessArt.heading);
-            part(witnessBody,witnessArt.anchor,heading,1);
-            part(witnessHead,witnessArt.worldPoint(witnessArt.skull),heading,1);
+            part(witnessBody,witnessArt.anchor,heading,5);
+            part(witnessHead,witnessArt.worldPoint(witnessArt.skull),heading,5);
             for(unsigned i=0;i<2;++i)
                 part(witnessEyes[i],witnessArt.worldPoint(witnessArt.skull+witnessArt.sockets[i]),witnessArt.eyeOrientation(i,sharedViewer),0);
             glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);
@@ -516,7 +516,7 @@ struct Lab {
         glDeleteShader(vs);glDeleteShader(fs);GLint ok=0;glGetProgramiv(program,GL_LINK_STATUS,&ok);require(ok,"shader link");matrix=glGetUniformLocation(program,"m");
         fogCenter=glGetUniformLocation(program,"fogCenter");fogRadius=glGetUniformLocation(program,"fogRadius");fogTint=glGetUniformLocation(program,"fogTint");
         realismEye=glGetUniformLocation(program,"eye");realismClock=glGetUniformLocation(program,"clockSeconds");
-        realismWet=glGetUniformLocation(program,"wet");realismMaterial=glGetUniformLocation(program,"materialMode");realismDread=glGetUniformLocation(program,"dread");
+        realismWet=glGetUniformLocation(program,"wet");realismMaterial=glGetUniformLocation(program,"materialMode");realismDread=glGetUniformLocation(program,"dread");realismWitnessInvScale=glGetUniformLocation(program,"witnessInvScale");
         const GLuint cvs=shader(GL_VERTEX_SHADER,"#version 300 es\nout vec2 uv; void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));uv=p*2.0-1.0;gl_Position=vec4(uv,0,1);}");
         const GLuint cfs=shader(GL_FRAGMENT_SHADER,"#version 300 es\nprecision mediump float; in vec2 uv; uniform float strength; out vec4 c; void main(){c=vec4(0,0,0,smoothstep(.36,1.0,length(uv))*strength);}");
         comfortProgram=glCreateProgram();glAttachShader(comfortProgram,cvs);glAttachShader(comfortProgram,cfs);glLinkProgram(comfortProgram);
@@ -961,7 +961,7 @@ struct Lab {
         glUseProgram(program);glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
         const auto eyeWorld=rig.toWorld(pose(p)).position;
         glUniform3f(realismEye,float(eyeWorld.x),float(eyeWorld.y),float(eyeWorld.z));
-        glUniform1f(realismClock,realismTime);glUniform1f(realismWet,(!arenaMode&&swim.wet)?1.f:0.f);glUniform1f(realismDread,float(witnessDread));
+        glUniform1f(realismClock,realismTime);glUniform1f(realismWet,(!arenaMode&&swim.wet)?1.f:0.f);glUniform1f(realismDread,float(witnessDread));glUniform1f(realismWitnessInvScale,float(1./std::max(rig.scale,1.e-12)));
         glUniform1i(realismMaterial,0);
         drawWorld();
         if(!arenaMode){
