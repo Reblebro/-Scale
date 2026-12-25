@@ -1,0 +1,92 @@
+name: Publish verified v0.8.28 Christmas co-op
+on:
+  push:
+    branches: [release/v0.8.28-christmas-coop]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: publish-scale-v0.8.28
+  cancel-in-progress: false
+jobs:
+  validate-and-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      CANDIDATE: f764ffd04507120dc0bf003f8442671e75226dea
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f764ffd04507120dc0bf003f8442671e75226dea
+          persist-credentials: false
+      - name: Verify exact acceptance runs and immutable artifact
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          for run in 51780553222 51780553253; do
+            gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg sha "$CANDIDATE" '.head_sha == $sha and .status == "completed" and .conclusion == "success"'
+            gh api "repos/$GH_REPO/actions/runs/$run/jobs?per_page=100" > "jobs-$run.json"
+            gh api "repos/$GH_REPO/actions/runs/$run/jobs?per_page=100" | jq -e '[.jobs[].conclusion] | all(. == "success")'
+          done
+          jq -e '.total_count == 4' jobs-51780553222.json
+          jq -e '.total_count == 6' jobs-51780553253.json
+          gh api "repos/$GH_REPO/actions/artifacts/17850592473" | jq -e --arg sha "$CANDIDATE" '.expired == false and .digest == "sha256:1b6a70e1785be88736ba65a37d5dab7cbd2a613647b4515f5ee08d2f74a5c80f" and .workflow_run.id == 51780553222 and .workflow_run.head_sha == $sha'
+          mkdir release
+          gh run download 51780553222 --name scale-tested-candidates-do-not-publish --dir release
+          test "$(cat release/COMMIT.txt)" = "$CANDIDATE"
+          cd release
+          cat > expected.txt <<'EOF'
+          71fd7150de557a9a693a2148c2fcc18dbffd42436e2b83f8a8857136b06848f5  Scale-v0.8.28-Linux-x64-update.zip
+          45b96d56d6328d5af8f1350afc6eeb5bfd4c82e63297e0f1e16a06055aa949a9  Scale-v0.8.28-Linux-x64.zip
+          ac965ff7cb5b4d37245428a4995f2a453493b09c3a1a209d371052a13a5711da  Scale-v0.8.28-Windows-x64-update.zip
+          70088c202432cda7a3e1185ce77e5346962df4ca4122aa3bffc1bc18f7bec1ca  Scale-v0.8.28-Windows-x64.zip
+          EOF
+          sha256sum -c expected.txt
+          sha256sum -c SHA256SUMS.txt
+          test "$(find . -maxdepth 1 -name '*.zip' | wc -l)" -eq 4
+      - name: Check all four release archives and native Linux executable
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev
+          for asset in release/Scale-v0.8.28-Linux-x64*.zip; do
+            python3 release_gate.py "$asset" --tag v0.8.28 --platform linux
+          done
+          for asset in release/Scale-v0.8.28-Windows-x64*.zip; do
+            python3 release_gate.py "$asset" --tag v0.8.28 --platform windows
+          done
+          python3 - <<'PY'
+          import pathlib,json,zipfile
+          for p in pathlib.Path('release').glob('*.zip'):
+              with zipfile.ZipFile(p) as z:
+                  m=json.loads(z.read('scale-update.json'))
+                  assert m['version']=='v0.8.28' and m['channel']=='stable',p
+                  assert m['world']==('inherit' if p.name.endswith('-update.zip') else 'bundled'),p
+          PY
+      - name: Publish this exact tested commit as GitHub Latest
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v0.8.25
+          if gh release view v0.8.28 >/dev/null 2>&1 || gh api "repos/$GH_REPO/git/ref/tags/v0.8.28" >/dev/null 2>&1; then
+            echo "Version already exists; never replace an immutable release"; exit 1
+          fi
+          cat > release-notes.md <<'EOF'
+          ## Christmas co-op and bug-fix update
+
+          Windows and Linux x64. Includes the cumulative realism, visuals, world interaction, and co-op changes tested on the exact candidate.
+          - Fixed guest timeout/disconnect cleanup, stale peer audio and interpolation, voice enable without an active socket, and bounded audio playback queues.
+          - Added four-player host-authoritative co-op, trusted LAN discovery and explicit IP/invitation admission, shared world interactions, rescue and scale-aware proximity voice/radios.
+          - Improved save-safe updates and rollback, terrain excavation, controller and underwater interactions, creature visuals and horror encounters.
+
+          **Install:** Use the full Windows or Linux ZIP on a new machine. Existing stable installations can use their in-game updater; compact update archives inherit verified terrain. Keep both players on 0.8.28. From the main menu choose C CO-OP; host with a reachable LAN IPv4 address and port 34567, then scan LAN or share the private invitation. For different networks, use an already trusted routed network; live WAN/NAT traversal, Discord, physical microphones and headsets are not certified. Do not expose the plaintext gameplay socket to the public internet. Voice is opt-in and requires a separately shared private key.
+
+          Acceptance: all ten final hosted jobs passed (Windows, Linux, software WARP and Quest lab); native gameplay, installed update/rollback and save preservation verified. Hardware and live network tests remain separate. Source: f764ffd04507120dc0bf003f8442671e75226dea.
+          EOF
+          gh release create v0.8.28 release/Scale-v0.8.28-Linux-x64.zip release/Scale-v0.8.28-Linux-x64-update.zip release/Scale-v0.8.28-Windows-x64.zip release/Scale-v0.8.28-Windows-x64-update.zip release/SHA256SUMS.txt --target "$CANDIDATE" --title "v0.8.28 (Christmas Co-op & Bug Fixes)" --notes-file release-notes.md --latest
+          gh api "repos/$GH_REPO/releases/latest" | jq -e '.tag_name=="v0.8.28" and .draft==false and .prerelease==false and ([.assets[]|select(.state=="uploaded")]|length)==5'
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/v0.8.28" --jq .object.sha)" = "$CANDIDATE"
