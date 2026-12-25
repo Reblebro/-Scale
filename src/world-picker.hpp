@@ -74,7 +74,7 @@ class WorldPicker {
     double updaterPoll{};
     std::size_t cursor{};
     double wheelSteps{};
-    bool editing{},leave{};
+    bool editing{},leave{},coopFocus{},coopRequested{};
     int deleteMode{}; // 0 normal, 1 selected, 2 all
     void requestDelete(bool all);
     void confirmDelete();
@@ -108,6 +108,7 @@ public:
     // Owns the same slot lock the game should retain for its whole session.
     std::optional<LockedWorldSelection> lockedSelection();
     std::optional<std::filesystem::path> selection();
+    bool consumeCoopRequest(){bool result=coopRequested;coopRequested=false;return result;}
     bool finished() const {return leave;}
     void verify();
 };

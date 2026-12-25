@@ -11,7 +11,7 @@ void vec(Bytes& b,Vec p){scalar(b,p.x);scalar(b,p.y);scalar(b,p.z);}
 Vec readVec(std::span<const uint8_t> b,std::size_t p){return {real(b,p),real(b,p+8),real(b,p+16)};}
 bool position(Vec p){return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&
     std::abs(p.x)<=2048&&std::abs(p.z)<=2048&&p.y>=0&&p.y<=96;}
-constexpr std::size_t AvatarSize=56,EditSize=25,DeviceSize=24,BaseSceneSize=177+4*ItemLimit,LifeSceneSize=BaseSceneSize+16+4*13,SceneSize=LifeSceneSize+4*43+30;
+constexpr std::size_t AvatarSize=56,EditSize=25,DeviceSize=24,BaseSceneSize=177+4*ItemLimit,LifeSceneSize=BaseSceneSize+16+4*13,SceneSize=LifeSceneSize+4*43+30+8;
 static_assert(12+SceneSize+4*AvatarSize<=MaxPayload);
 void putEdit(Bytes& b,const Edit& e){
     b.push_back(uint8_t(e.level));b.push_back(uint8_t(e.id));b.push_back(uint8_t(e.architectural));b.push_back(uint8_t(bool(e.surface)));
@@ -77,6 +77,7 @@ void putScene(Bytes& b,const SharedScene& s){
         write32(b,u.epoch);vec(b,u.point);scalar(b,u.scale);
     }
     b.push_back(s.radios.relay);vec(b,s.radios.tower);b.push_back(s.radios.pingSlot);write32(b,s.radios.pingSerial);
+    for(auto ms:s.rttMs){b.push_back(uint8_t(ms>>8));b.push_back(uint8_t(ms));}
 }
 std::optional<SharedScene> getScene(std::span<const uint8_t> b){
     if(b.size()!=SceneSize||b[0]>1||b[1]>1||b[2]>1||b[3]>1)return {};
@@ -102,6 +103,7 @@ std::optional<SharedScene> getScene(std::span<const uint8_t> b){
     }
     constexpr auto r=LifeSceneSize+4*43;if(b[r]>1)return {};
     s.radios.relay=bool(b[r]);s.radios.tower=readVec(b,r+1);s.radios.pingSlot=b[r+25];s.radios.pingSerial=read32(b,r+26);
+    for(unsigned i=0;i<4;++i)s.rttMs[i]=uint16_t(uint16_t(b[r+30+2*i])<<8|b[r+31+2*i]);
     if(!validScene(s))return {};
     return s;
 }
@@ -399,7 +401,7 @@ void Session::ingestGuest(const Packet& p,uint64_t now){
     }
     if(p.channel!=Channel::Snapshot)return;
     const auto b=std::span(p.payload);
-    if(b.size()<12+SceneSize||b[0]!='R'||b[1]!=3||b[2]>4||b[3]||b.size()!=12+SceneSize+AvatarSize*b[2])return;
+    if(b.size()<12+SceneSize||b[0]!='R'||b[1]!=4||b[2]>4||b[3]||b.size()!=12+SceneSize+AvatarSize*b[2])return;
     const auto clock=r64(b,4);if(clock<remoteClock_)return;
     auto s=getScene(b.subspan(12,SceneSize));if(!s)return;
     std::array<std::optional<Avatar>,4> next{};
@@ -416,6 +418,7 @@ void Session::ingestGuest(const Packet& p,uint64_t now){
 }
 void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
     lobby_.pump(now);
+    if(lobby_.state()==LobbyState::Connected&&!voiceContext_)voiceContext_=lobby_.invitation();
     if(hosting()){
         Avatar a=local;a.slot=0;a.carrier=Unassigned;
         if(roster_[0]){a.consent=roster_[0]->consent;if(roster_[0]->posture==Posture::Perched||roster_[0]->posture==Posture::Navigator){
@@ -454,9 +457,10 @@ void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
             }
         }
         tickLife(now);tickCrew();scene_.team=team_;scene_.life=life_;scene_.radios=radios_;
+        scene_.rttMs={};for(auto slot:slots)if(slot<4)if(const auto* m=lobby_.metrics(slot))scene_.rttMs[slot]=uint16_t(std::clamp(m->rttMs,0.,65535.));
         if(roster_[0]&&(roster_[0]->posture==Posture::Perched||roster_[0]->posture==Posture::Navigator))correction_=roster_[0];
         if(!broadcasted_||now-lastBroadcast_>=33){
-            Bytes b{'R',3,0,0};u64(b,now);putScene(b,scene_);
+            Bytes b{'R',4,0,0};u64(b,now);putScene(b,scene_);
             for(auto& remote:roster_)if(remote){auto data=encodeAvatar(*remote);if(!data.empty()){++b[2];b.insert(b.end(),data.begin(),data.end());}}
             for(unsigned i:slots)if(admitted_[i])lobby_.queue(i,Channel::Snapshot,b,now);
             lastBroadcast_=now;broadcasted_=true;

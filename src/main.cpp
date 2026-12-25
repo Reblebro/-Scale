@@ -1118,6 +1118,7 @@ int main(int argc,char* argv[]) {
                 }
                 case TextInput:
                     if(focused&&picker)picker->text(event.text.text);
+                    else if(focused&&game&&game->coopTextActive())game->coopText(event.text.text);
                     break;
                 case Wheel:{
                     if(!focused)break;
@@ -1154,8 +1155,13 @@ int main(int argc,char* argv[]) {
                     if(!focused)break;
                     menuWheelCarry=0.;
                     const int code=event.key.keysym.scancode;
+                    if(game&&game->coopTextActive()&&(event.key.keysym.mod&0x00c0)){
+                        if(code==platform::V){game->coopPaste();break;}
+                        if(code==platform::A){game->coopSelectAllText();break;}
+                    }
                     if(event.key.repeat){
                         if(picker && code==Backspace)picker->key(code);
+                        else if(game&&game->coopTextActive()&&code==Backspace)game->key(code);
                         else if(game && game->navigating() && !game->remapping() &&
                                 (code==Up || code==Down || code==Left || code==Right))
                             game->menuInput(code,bindings.logical(code));
@@ -1166,6 +1172,10 @@ int main(int argc,char* argv[]) {
                     if(picker)gameInput(code);
                     else if(game->remapping())game->bindInput(code);
                     else if(code==platform::Escape)game->key(code);
+                    else if(game->cooperative()&&!game->navigating()&&
+                            (code==F4||code==F5||code==F6||code==F9||code==F10||code==F12||code==G))
+                        game->key(code); // explicit co-op controls, not discarded as unmapped keys
+
                     else if(game->navigating()){
                         const int action=bindings.logical(code);
                         if(action==F7 || action==F8 || action==F11)gameInput(action);
@@ -1388,7 +1398,15 @@ int main(int argc,char* argv[]) {
             if(game && game->consumeFullscreenMenuToggle())gameInput(platform::F11);
             if(!running || (picker && picker->finished()) || (game && game->finished()))break;
             if(picker){
-                if(auto selected=picker->lockedSelection()){
+                if(picker->consumeCoopRequest()){
+                    try{
+                        auto shell=std::make_unique<Game>(renderer,data,std::filesystem::path{},false,true);
+                        shell->readOnly();shell->enableWorldPicker("Co-op session");
+                        shell->useBindings(bindings);shell->useGamepadBindings(gamepadBindings);shell->openCoopDrawer(true);
+                        game=std::move(shell);lock.reset();picker.reset();
+                    }catch(const std::exception& e){if(picker)picker->error(e.what());}
+                    motionX=motionY=0;clickCount=0;
+                }else if(auto selected=picker->lockedSelection()){
                     try{
                         openWorld(selected->save,std::move(selected->lock));
                         picker.reset();
@@ -1476,6 +1494,7 @@ int main(int argc,char* argv[]) {
                 // Wall time keeps advancing, so refocusing causes no catch-up jump.
                 if(focused&&!suspendedThisFrame)game->update(dt,controls,elapsed);
                 game->voiceFrame(focused&&captured&&!suspendedThisFrame,keys[platform::V]||controller.touchpadVoiceHeld());
+                game->coopCommsFrame(focused&&!suspendedThisFrame,dt);
             }else {
                 sprint.reset();gyroMotion.reset();gyroContext=0;
                 picker->update(dt);

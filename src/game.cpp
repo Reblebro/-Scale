@@ -306,7 +306,7 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
     }
     refreshGrid();
 }
-Game::~Game(){closeCoopRadios();coopVoice.reset();resetWorldAudio();save();}
+Game::~Game(){stopCoopLoopback();coopEditField(-1);closeCoopRadios();coopVoice.reset();resetWorldAudio();save();}
 double Game::body() const {return std::pow(0.25,zoom);}
 double Game::timeRate() const {
     if(level>=0)return std::pow(0.28,level+2+innerZoom);
@@ -1395,9 +1395,10 @@ void Game::shiftSolarTime(int halfHours){
     if(nowNight!=night){night=nowNight;refreshGrid();}
 }
 void Game::key(int key) {
+    if(coopDrawer){coopDrawerKey(key);return;}
     if(key==platform::V&&voicePTT())return;
     if(coopSession&&wantsCapture()&&coopRadioKey(key))return;
-    if(coopDowned()&&key!=platform::Escape){if(key==platform::E)message("SOS | await teammate revive");return;}
+    if(coopDowned()&&!paused&&key!=platform::Escape){if(key==platform::E)message("SOS | await teammate revive");return;}
     if(coopSession&&wantsCapture()&&key==platform::B&&coopPlaceTeamSite())return;
     if(coopGuest()&&wantsCapture()&&key!=platform::Escape){
         if(key==platform::E)coopAction();
@@ -1543,6 +1544,7 @@ void Game::key(int key) {
         return;
     }
     if(paused){
+        if(key==C&&modernWorld){openCoopDrawer();return;}
         if(key==T){settingsPage=1;return;}
         if(key==Q || (key==W && !worldTitle.empty())){
             if(save()){
@@ -1553,7 +1555,8 @@ void Game::key(int key) {
             return;
         }
         if(key==Up)pauseSelection=std::max(0,pauseSelection-1);
-        if(key==Down)pauseSelection=std::min(4,pauseSelection+1);
+        if(key==Down&&modernWorld&&pauseSelection>=4)pauseSelection=5;
+        else if(key==Down)pauseSelection=std::min(4,pauseSelection+1);
         if(key==Enter){
             // Every visible pause option is reachable without a keyboard.
             // Preserve the same save-or-stay path as the original shortcuts.
@@ -1563,6 +1566,7 @@ void Game::key(int key) {
                 case 2:this->key(T);break;
                 case 3:toggleFullscreenFromMenu=true;break;
                 case 4:this->key(worldTitle.empty()?Q:W);break;
+                case 5:openCoopDrawer();break;
             }
             return;
         }
@@ -5772,7 +5776,8 @@ void Game::drawHud(){
     }
     if(commandWheelOpenFlag)drawCommandWheel(s);
     if(objectInspection)drawInspectionHud(s);
-    if(settingsPage)drawSettings(s);
+    if(coopDrawer)drawCoopDrawer();
+    else if(settingsPage)drawSettings(s);
     else if(paused){
         const float w=440*s,h=(worldTitle.empty()?263:300)*s,x=(width-w)/2,y=(height-h)/2;
         menuFrame(renderer,x,y,w,h,s,"!Scale");
@@ -5794,6 +5799,12 @@ void Game::drawHud(){
                           selected?creamInk:menuInk,.94f*s);
             if(selected)renderer.text(row.x+row.w-95*s,row.y+11*s+lift,
                                       "A / ENTER",goldInk,.69f*s);
+        }
+        if(modernWorld){
+            const auto c=menuui::coopPauseButton(width,height,!worldTitle.empty());
+            raisedMenuButton(renderer,c.x,c.y,c.w,c.h,s,pauseSelection==5,c.contains(menuMouseX,menuMouseY));
+            renderer.text(c.x+14*s,c.y+12*s,"C   CO-OP & COMMS",creamInk,.86f*s);
+            renderer.text(c.x+14*s,c.y+30*s,coopSession?"SESSION OPEN":"OFFLINE",menuMuted,.64f*s);
         }
         renderer.text(x+22*s,y+(worldTitle.empty()?238:285)*s,
                       "L STICK / D-PAD select   A / CROSS confirm",menuMuted,.70f*s);
@@ -5869,7 +5880,11 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
         }else if(hit(x+20*s,y+514*s,w-40*s,25*s))northTerminal=false;
         return;
     }
+    if(coopDrawer){coopDrawerClick(mouseX,mouseY,width,height);return;}
     if(!settingsPage && paused){
+        if(modernWorld&&menuui::coopPauseButton(width,height,!worldTitle.empty()).contains(mouseX,mouseY)){
+            pauseSelection=5;openCoopDrawer();return;
+        }
         const int action=menuui::hitPause(mouseX,mouseY,width,height,!worldTitle.empty());
         if(action>=0)pauseSelection=action;
         switch(action){
@@ -5997,6 +6012,7 @@ void Game::settingsClick(float mouseX,float mouseY,int width,int height){
 }
 void Game::menuScroll(int steps){
     if(bindingCapture || gamepadBindingCapture || steps==0)return;
+    if(coopDrawer){coopFocus=scale::coopui::step(coopFocus,-steps);return;}
     if(settingsPage==3)graphicsRow=graphicsui::step(graphicsRow,-steps); // focus only; no scrolling viewport
     else if(settingsPage==2){
         if(controlTab==0)
@@ -6427,7 +6443,7 @@ void Game::draw(int width,int height) {
     else if(!scoutSub.piloting)drawWeapon();
     endPhase(FramePhase::Sky);
     drawHud();
-    if(coopSession){
+    if(coopSession&&!coopDrawer){
         unsigned crew=0;for(const auto& a:coopSession->roster())crew+=bool(a);
         const float panelX=std::max(15.f,float(fieldWidth)-310.f);
         renderer.rect(panelX,104,290,24,{.055f,.073f,.079f,.92f});
@@ -6444,11 +6460,18 @@ void Game::draw(int width,int height) {
         const auto local=coopSession->localSlot();
         if(local<4){
             const auto& radio=scene.radios.units[local];
-            renderer.rect(panelX,lineY,290,53,{.055f,.073f,.079f,.92f});
-            renderer.text(panelX+8,lineY+5,radio.tier?std::string(radio.tier==2?"DEEP TRANSCEIVER":"COPPER WALKIE")+"  CH "+std::to_string(radio.channel)+(radio.dropped?" / SPEAKER":coopRadioTx?" / TX RADIO":" / PROXIMITY"):"RADIO WORKSHOP",mint,.65f);
+            const bool craftHelp=!radio.tier||coopCraftHintUntil>coopClock;
+            renderer.rect(panelX,lineY,290,craftHelp?53:34,{.055f,.073f,.079f,.92f});
+            const unsigned signal=coopSignal();
+            for(unsigned i=0;i<4;++i)renderer.rect(panelX+246+i*9,lineY+15-i*3,6,5+i*3,i<signal?mint:menuMuted);
+            renderer.text(panelX+8,lineY+5,radio.tier?std::string(radio.tier==2?"DEEP TRANSCEIVER":"COPPER WALKIE")+"  CH "+std::to_string(radio.channel)+(radio.dropped?" / SPKR":coopRadioTx?" / TX":" / PROX"):"RADIO WORKSHOP",mint,.65f);
             static constexpr const char* recipes[]={"Resin (1 Timber)","2 Amber Shards (2 Quartz)","Deep Reef Pearl (1 Quartz, dive)","Walkie (2 Cu, 1 Quartz, 1 Resin)","Deep (Walkie, 2 Amber, 1 Pearl)","Relay (4 Cu, 3 Iron, 2 Quartz)"};
-            renderer.text(panelX+8,lineY+19,std::string("F4 cycle / F5 ")+recipes[coopRadioRecipe],creamInk,.54f);
-            renderer.text(panelX+8,lineY+34,"F6 TX / F9 CH / G drop / F10 ping / F12 echo",mint,.54f);lineY+=55;
+            if(craftHelp){
+                renderer.text(panelX+8,lineY+19,std::string("F4 cycle / F5 ")+recipes[coopRadioRecipe],creamInk,.54f);
+                renderer.text(panelX+8,lineY+34,"F6 TX / F9 CH / G drop / F10 ping / F12 echo",mint,.54f);
+            }else renderer.text(panelX+8,lineY+20,"F6 TX / F9 CH / G drop / F4 craft",mint,.60f);
+            for(unsigned i=0;i<4;++i)renderer.rect(panelX+246+i*9,lineY+(craftHelp?39:24),6,6,(i==local&&coopVoice&&coopVoice->talking)||(coopRadioLast[i]&&coopClock-coopRadioLast[i]<250)?mint:menuMuted);
+            lineY+=craftHelp?55:36;
         }
         if(coopPingAt&&coopClock-coopPingAt<8000&&scene.radios.pingSlot<4&&coopSession->roster()[scene.radios.pingSlot]){
             const auto d=coopSession->roster()[scene.radios.pingSlot]->feet-feet;

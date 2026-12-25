@@ -18,7 +18,7 @@ std::optional<Hello> unpack(const Bytes& b){
     if((h.type==Msg::Discover||h.type==Msg::Punch)&&(h.slot||h.token||h.session))return {};
     if(h.type==Msg::Offer&&(!h.slot||h.token||h.session))return {};
     if(h.type==Msg::Hello&&(h.slot||h.session))return {};
-    if(h.type==Msg::Welcome&&(!h.slot||h.slot>3||h.token||!h.session))return {};
+    if(h.type==Msg::Welcome&&(!h.slot||h.slot>3||!h.token||!h.session))return {};
     return h;
 }
 uint64_t randomSession(){
@@ -70,7 +70,7 @@ void Lobby::handshake(const Datagram& d,uint64_t now){
             // received this LAN offer can use tokenless admission.
             std::erase_if(offered_,[&](const auto& o){return o.expires<=now||o.endpoint==d.source;});
             if(offered_.size()>=64)return;
-            offered_.push_back({d.source,h->nonce,now+5000});
+            offered_.push_back({d.source,h->nonce,now+15000});
             socket_.send(d.source,pack({Msg::Offer,h->nonce,0,0,uint8_t(links_.size()+1)}));
             return;
         }
@@ -85,7 +85,7 @@ void Lobby::handshake(const Datagram& d,uint64_t now){
         // to steal the same peer's slot or replace its sequence state.
         for(auto& link:links_){
             if(link->endpoint==d.source){
-                if(link->nonce==h->nonce)socket_.send(d.source,pack({Msg::Welcome,h->nonce,0,link->session,uint8_t(link->slot)}));
+                if(link->nonce==h->nonce)socket_.send(d.source,pack({Msg::Welcome,h->nonce,invitation_,link->session,uint8_t(link->slot)}));
                 return;
             }
         }
@@ -95,11 +95,11 @@ void Lobby::handshake(const Datagram& d,uint64_t now){
         auto link=std::make_unique<Link>(d.source,h->nonce,session,slot);
         link->peer.ingest(encode({Channel::Control,Kind::Keepalive,session,0,{}}),now);
         links_.push_back(std::move(link));
-        socket_.send(d.source,pack({Msg::Welcome,h->nonce,0,session,uint8_t(slot)}));
-    }else if(state_==LobbyState::Joining&&h->type==Msg::Welcome&&d.source==host_&&h->nonce==nonce_){
+        socket_.send(d.source,pack({Msg::Welcome,h->nonce,invitation_,session,uint8_t(slot)}));
+    }else if(state_==LobbyState::Joining&&h->type==Msg::Welcome&&d.source==host_&&h->nonce==nonce_&&(!invitation_||invitation_==h->token)){
         auto link=std::make_unique<Link>(host_,nonce_,h->session,0);
         link->peer.ingest(encode({Channel::Control,Kind::Keepalive,h->session,0,{}}),now);
-        links_.push_back(std::move(link));ownSlot_=h->slot;state_=LobbyState::Connected;
+        links_.push_back(std::move(link));ownSlot_=h->slot;invitation_=h->token;state_=LobbyState::Connected;
     }else if(state_==LobbyState::Offline&&h->type==Msg::Offer&&h->nonce==discoveryNonce_&&discovered_.size()<64){
         if(std::none_of(discovered_.begin(),discovered_.end(),[&](const auto& x){return x.address==d.source;}))
             discovered_.push_back({d.source,h->slot});

@@ -34,6 +34,7 @@ struct SharedScene {
     TeamSite team{};
     std::array<CrewLife,4> life{};
     radio::Network radios{};
+    std::array<uint16_t,4> rttMs{};
 };
 struct SharedDevice {
     Cell cell{},normal{0,1,0};
@@ -104,6 +105,12 @@ public:
     ~Session(){close();}
     bool host(Address bind,uint64_t token,bool lan=true,bool openDirect=false);
     bool join(Address bind,Invite,uint64_t nonce,uint64_t now);
+    bool discover(Address target,uint64_t nonce){return lobby_.discover({0,0},target,nonce);}
+    void pumpDiscovery(uint64_t now){lobby_.pump(now);}
+    const auto& discovered() const{return lobby_.discovered();}
+    bool joinDiscovered(Address target,uint64_t now){host_=false;voiceContext_=0;return lobby_.joinDiscovered(target,now);}
+    uint64_t invitation()const{return lobby_.invitation();}
+    bool socketOpen()const{return lobby_.local().has_value();}
     void close();
     bool hosting() const{return host_&&lobby_.state()==LobbyState::Hosting;}
     bool guest() const{return !host_&&(lobby_.state()==LobbyState::Joining||lobby_.state()==LobbyState::Connected||lobby_.state()==LobbyState::Disconnected);}
@@ -120,7 +127,7 @@ public:
     void tick(uint64_t now,const Avatar& local,const SharedScene& scene={});
     bool request(CrewAction,uint64_t now);
     bool requestTeam(TeamAction,uint8_t target,uint64_t now);
-    bool enableVoice(const voice::Key& key){return (hosting()||guest())&&secureVoice_.enable(key,voiceContext_);}
+    bool enableVoice(const voice::Key& key){return (hosting()||guest())&&voiceContext_&&secureVoice_.enable(key,voiceContext_);}
     void disableVoice(){secureVoice_.clear();discardVoice();}
     bool voiceEnabled() const{return secureVoice_.enabled();}
     bool submitVoice(const voice::Pcm&,uint64_t now,uint8_t route=0,bool echoAllowed=false);

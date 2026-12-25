@@ -14,6 +14,7 @@
 #include "north-art.hpp"
 #include "world.hpp"
 #include "net-session.hpp"
+#include "coop-ui.hpp"
 #include "voice-device.hpp"
 #include "micro.hpp"
 #include "expedition.hpp"
@@ -97,7 +98,31 @@ class Game {
     Renderer& renderer;
     World world;
     // Allocated only by explicit host/join actions, never ordinary launch.
-    std::unique_ptr<scale::net::Session> coopSession;
+    std::unique_ptr<scale::net::Session> coopSession,coopDiscovery;
+    std::unique_ptr<scale::net::DiscordRpc> coopDiscord;
+    std::unique_ptr<scale::voice::Devices> coopLoopback;
+    scale::voice::Settings coopDraftVoice{scale::voice::Mode::Listen,"",true,1.f,1.f};
+    bool coopDrawer=false,coopShell=false,coopDirect=false,coopSelectAll=false;
+    int coopFocus=0,coopTextField=-1,coopLanChoice=0,coopMicChoice=0;
+    std::string coopEndpoint="127.0.0.1:34567",coopKeyPath,coopNotice;
+    std::vector<std::string> coopMicNames;
+    std::optional<scale::net::Address> coopAdvertised;
+    uint64_t coopMenuClock=0,coopScanAt=0,coopDiscordAt=0,coopLoopbackAt=0;
+    unsigned coopDiscordCount=0;
+    uint64_t coopLoopbackMixed=0;
+    scale::voice::SpatialMixer coopLoopbackMixer;
+    scale::radio::Filter coopLoopbackFilter;
+    void coopEditField(int);
+    void closeCoopDrawer();
+    void stopCoopLoopback();
+    bool beginLanScan(scale::net::Address);
+    void coopControl(scale::coopui::Control,int delta=0);
+    void coopDrawerKey(int);
+    void coopDrawerClick(float,float,int,int);
+    void drawCoopDrawer();
+    unsigned coopSignal()const;
+    bool coopUiInput()const{return coopDrawer;}
+
     std::unique_ptr<scale::voice::Devices> coopVoice;
     bool coopVoiceArmed=false,coopVoiceFocused=false;
     uint64_t coopVoiceOutputAt=0;
@@ -106,7 +131,7 @@ class Game {
     std::array<uint8_t,4> coopVoiceRoutes{};
     std::array<uint32_t,4> coopRadioEpoch{};
     std::array<uint64_t,4> coopRadioLast{};
-    uint64_t coopEchoAt=0,coopPingAt=0;
+    uint64_t coopEchoAt=0,coopPingAt=0,coopCraftHintUntil=0;
     uint32_t coopPingSeen=0;
     bool coopRadioTx=false,coopEchoOptIn=false;
     int coopRadioRecipe=0;
@@ -733,8 +758,16 @@ public:
     bool startCoopGuest(scale::net::Invite invite,uint64_t nonce);
     bool enableCoopVoice(const scale::voice::Key&,const scale::voice::Settings&);
     bool configureCoopRadios(const std::filesystem::path&);
+    bool cooperative() const{return bool(coopSession);}
     bool voicePTT() const{return coopVoice&&coopVoice->settings.mode==scale::voice::Mode::PushToTalk;}
     void voiceFrame(bool active,bool held);
+    void openCoopDrawer(bool shell=false);
+    void coopCommsFrame(bool focused,double dt);
+    void coopText(std::string_view);
+    void coopPaste();
+    void coopSelectAllText(){if(coopTextActive())coopSelectAll=true;}
+    bool coopTextActive()const{return coopDrawer&&coopTextField>=0;}
+
     void verifyCoopRender(const std::filesystem::path& data,const std::filesystem::path& prefix);
     void verifyWorldThreads(const std::filesystem::path& data,const std::filesystem::path& output);
     void previewFortress(const std::filesystem::path& prefix);

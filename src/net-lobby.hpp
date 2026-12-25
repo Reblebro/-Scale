@@ -44,6 +44,7 @@ public:
     std::optional<Address> local() const{return socket_.local();}
     LobbyState state() const{return state_;}
     unsigned ownSlot() const{return ownSlot_;}
+    uint64_t invitation() const{return invitation_;}
     std::vector<unsigned> slots() const;
     const std::vector<DiscoveredHost>& discovered() const{return discovered_;}
     const Metrics* metrics(unsigned slot) const;

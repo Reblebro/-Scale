@@ -10,6 +10,11 @@
 #include <random>
 #include <fstream>
 #include <sstream>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 using namespace scale::net;
 namespace {
 bool coopProofHideRadio=false;
@@ -188,6 +193,7 @@ bool Game::startCoopHost(Address bind,uint64_t token,bool direct){
         },feet);
     if(!next->publishWorld(sharedWorld(world,devices)))return false;
     readOnly();coopWorldRevision=worldStamp(world,devices);coopSession=std::move(next);
+    if(auto local=coopSession->local();local&&bind.ip){coopAdvertised=Address{bind.ip,local->port};coopEndpoint=formatAddress(*coopAdvertised);}
     message("Co-op host ready | E for crew");return true;
 }
 bool Game::startCoopGuest(Invite invite,uint64_t nonce){
@@ -197,10 +203,344 @@ bool Game::startCoopGuest(Invite invite,uint64_t nonce){
     readOnly();coopSession=std::move(next);message("Connecting to host world");return true;
 }
 bool Game::enableCoopVoice(const scale::voice::Key& key,const scale::voice::Settings& settings){
-    if(!coopSession||settings.mode==scale::voice::Mode::Muted||!coopSession->enableVoice(key))return false;
-    coopVoice=std::make_unique<scale::voice::Devices>();coopVoice->settings=settings;
+    if(!coopSession||!coopSession->enableVoice(key))return false;
+    coopVoice=std::make_unique<scale::voice::Devices>();coopVoice->settings=settings;coopDraftVoice=settings;
     message("Encrypted co-op voice enabled | explicit mic mode");
     return true; // No SDL microphone or playback device opened until active play.
+}
+namespace {
+uint64_t coopNonce(){
+    uint64_t nonce=0;
+    std::span<uint8_t> bytes(reinterpret_cast<uint8_t*>(&nonce),sizeof(nonce));
+    if(!scale::voice::secureRandom(bytes))return 0;
+    return nonce;
+}
+unsigned coopPid(){
+#ifdef _WIN32
+    return unsigned(_getpid());
+#else
+    return unsigned(getpid());
+#endif
+}
+const char* modeName(scale::voice::Mode mode){
+    using scale::voice::Mode;
+    switch(mode){case Mode::Muted:return "MUTED";case Mode::Listen:return "LISTEN ONLY";case Mode::PushToTalk:return "PUSH TO TALK";case Mode::OpenMic:return "OPEN MIC";}
+    return "MUTED";
+}
+}
+void Game::openCoopDrawer(bool shell){
+    if(!modernWorld)return;
+    coopShell=coopShell||shell;coopDrawer=true;paused=true;settingsPage=0;coopFocus=0;
+    if(coopVoice)coopDraftVoice=coopVoice->settings;
+    coopNotice="Offline until you explicitly host or join. Voice requires a private key.";
+    if(coopSession)coopNotice="Session world is read-only. Original saves are not overwritten.";
+}
+void Game::stopCoopLoopback(){
+    if(coopLoopback)coopLoopback->stop();
+    coopLoopback.reset();coopLoopbackMixer={};coopLoopbackFilter={};coopLoopbackAt=0;
+}
+void Game::coopEditField(int next){
+    if(coopTextField==next)return;
+    if(coopTextField>=0)SDL_StopTextInput();
+    coopTextField=next;coopSelectAll=next>=0;
+    if(next>=0)SDL_StartTextInput();
+}
+void Game::closeCoopDrawer(){
+    stopCoopLoopback();coopEditField(-1);coopDiscovery.reset();coopScanAt=0;coopDrawer=false;
+    if(coopShell&&!coopSession){pickWorld=true;}
+}
+void Game::coopText(std::string_view text){
+    if(!coopTextActive())return;
+    auto& field=coopTextField==0?coopEndpoint:coopKeyPath;
+    const unsigned cap=coopTextField==0?80:240;
+    if(!scale::coopui::textInput(text,cap)||(!coopSelectAll&&field.size()+text.size()>cap)){coopNotice="Input rejected: basic characters and bounded length only.";return;}
+    if(coopSelectAll){field.clear();coopSelectAll=false;}
+    field.append(text);
+}
+void Game::coopPaste(){
+    if(!coopTextActive())return;
+    char* copied=SDL_GetClipboardText();if(!copied)return;
+    const unsigned cap=coopTextField==0?80:240;
+    std::size_t count=0;while(count<=cap&&copied[count])++count;
+    std::string_view value(copied,count);
+    if(scale::coopui::textInput(value,cap)){
+        auto& field=coopTextField==0?coopEndpoint:coopKeyPath;field.assign(value);coopSelectAll=false;
+    }else coopNotice="Clipboard value rejected: invalid or too long.";
+    SDL_free(copied);
+}
+bool Game::beginLanScan(Address target){
+    if(coopSession||!target.port)return false;
+    auto nonce=coopNonce();if(!nonce)return false;
+    auto scan=std::make_unique<Session>();
+    if(!scan->discover(target,nonce))return false;
+    coopDiscovery=std::move(scan);coopScanAt=coopMenuClock;coopLanChoice=0;return true;
+}
+void Game::coopControl(scale::coopui::Control c,int delta){
+    using scale::coopui::Control;using scale::voice::Mode;
+    const auto refuse=[&](const char* reason){coopNotice=reason;};
+    const auto updateVoice=[&](){if(coopVoice){coopVoice->stop();coopVoice->settings=coopDraftVoice;coopVoiceOutputAt=0;}};
+    if(c!=Control::Endpoint&&c!=Control::KeyFile)coopEditField(-1);
+    switch(c){
+    case Control::Endpoint:coopEditField(coopTextField==0?-1:0);break;
+    case Control::KeyFile:coopEditField(coopTextField==1?-1:1);break;
+    case Control::Host:{
+        if(coopSession){refuse("A session is already running.");break;}
+        const auto address=parseAddress(coopEndpoint);const auto token=coopNonce();
+        if(!address||!address->ip||address->ip==0xffffffffu||!token){refuse("Enter your reachable numeric IPv4:port before hosting.");break;}
+        coopDiscovery.reset();
+        if(!startCoopHost({0,address->port},token,coopDirect)){refuse("Host could not bind, or this world/scale is not supported.");break;}
+        coopAdvertised=*address;
+        coopNotice="Hosting read-only world. LAN discovery is enabled; copy invite for trusted peers.";
+        break;}
+    case Control::Direct:
+        if(coopSession){refuse("Direct-IP policy is fixed until you leave this session.");break;}
+        coopDirect=!coopDirect;
+        coopNotice=coopDirect?"Direct IP open: anyone reaching this port can request to join. Trusted networks only.":"Direct IP closed: invitation or nearby LAN discovery required.";
+        break;
+    case Control::Scan:{
+        if(coopSession){refuse("Leave current session before scanning.");break;}
+        if(!saveFile.empty()){refuse("Join from Main Menu > Co-op to preserve your save.");break;}
+        const auto endpoint=scale::coopui::joinAddress(coopEndpoint);
+        const auto port=endpoint?endpoint->address.port:scale::coopui::DefaultPort;
+        if(beginLanScan({0xffffffffu,port}))coopNotice="Scanning local subnet. Choose a discovered host, then Join LAN.";
+        else refuse("LAN discovery socket could not open.");
+        break;}
+    case Control::Discovered:
+        if(coopDiscovery&&!coopDiscovery->discovered().empty()){
+            const int count=int(coopDiscovery->discovered().size());coopLanChoice=(coopLanChoice+(delta<0?count-1:1))%count;
+        }else refuse("No LAN hosts found. Scan again on the same Wi-Fi.");
+        break;
+    case Control::JoinLan:{
+        if(coopSession||!coopDiscovery||coopDiscovery->discovered().empty()){refuse("Scan LAN and choose a host first.");break;}
+        if(!saveFile.empty()){refuse("Join from Main Menu > Co-op to preserve this saved world.");break;}
+        const auto address=coopDiscovery->discovered()[std::size_t(coopLanChoice)%coopDiscovery->discovered().size()].address;
+        if(!coopDiscovery->joinDiscovered(address,coopClock)){refuse("LAN join request failed; rescan.");break;}
+        readOnly();coopSession=std::move(coopDiscovery);coopNotice="Joining LAN host. Receiving safe in-memory world copy.";
+        break;}
+    case Control::JoinIp:{
+        if(coopSession){refuse("Leave current session before joining another.");break;}
+        if(!saveFile.empty()){refuse("Join from Main Menu > Co-op to preserve this saved world.");break;}
+        const auto invite=scale::coopui::joinAddress(coopEndpoint);const auto nonce=coopNonce();
+        if(!invite||!nonce){refuse("Enter IPv4:port or paste a valid sc1/ invite.");break;}
+        coopDiscovery.reset();
+        if(!startCoopGuest(*invite,nonce)){refuse("Could not open guest session.");break;}
+        coopNotice=invite->token?"Joining invitation. World is in memory only.":"Joining direct IP; host must explicitly allow direct admission.";
+        break;}
+    case Control::Copy:{
+        if(!coopSession||!coopSession->hosting()){refuse("Host a world first.");break;}
+        // User may explicitly replace the advertised address, never the bound port.
+        auto advertised=parseAddress(coopEndpoint);auto local=coopSession->local();
+        if(advertised&&local&&advertised->ip&&advertised->ip!=0xffffffffu&&advertised->port==local->port)coopAdvertised=*advertised;
+        if(!coopAdvertised){refuse("Enter the host's reachable IPv4 with the bound port.");break;}
+        const auto invite=makeJoinSecret({*coopAdvertised,coopSession->invitation()});
+        if(invite.empty()||SDL_SetClipboardText(invite.c_str())!=0){refuse("Clipboard unavailable; check host address.");break;}
+        coopNotice="Invite copied privately. Share only with intended peers; voice key is separate.";
+        break;}
+    case Control::Discord:{
+        if(!coopSession&&!coopShell){refuse("Open Main Menu > Co-op or host first to enable Discord.");break;}
+        if(coopDiscord){coopDiscord.reset();coopNotice="Discord integration disconnected.";break;}
+        auto rpc=std::make_unique<DiscordRpc>();
+        if(!rpc->connectLocal()||!rpc->subscribe(coopNonce())){refuse("Local Discord IPC unavailable. Use copied invite instead.");break;}
+        if(coopSession&&coopSession->hosting()){
+            if(!coopAdvertised||!rpc->publish({*coopAdvertised,coopSession->invitation()},1,coopPid(),coopNonce())){
+                refuse("Discord activity requires a reachable host address.");break;
+            }
+        }
+        coopDiscord=std::move(rpc);coopDiscordAt=0;coopDiscordCount=0;
+        coopNotice="Explicit Discord IPC enabled. Incoming join prompts require Join IP confirmation.";
+        break;}
+    case Control::Leave:
+        if(coopSession){
+            stopCoopLoopback();voiceFrame(false,false);closeCoopRadios();coopRadioFile.clear();
+            coopVoice.reset();coopSession->close();coopSession.reset();coopDiscord.reset();
+            coopNotice="Session closed. Original save remains unchanged.";
+            // Never continue a guest or read-only host replica as the original save.
+            if(!worldTitle.empty())pickWorld=true;else done=true;
+            closeCoopDrawer();
+        }else if(coopShell){closeCoopDrawer();}
+        else {coopDiscovery.reset();coopDiscord.reset();coopNotice="No network session is open.";}
+        break;
+    case Control::LoadKey:{
+        if(!coopSession||!coopSession->ready()){refuse("Host or join first. No voice devices opened.");break;}
+        const auto path=std::filesystem::path(coopKeyPath);auto key=scale::voice::loadKey(path);
+        if(!key){refuse("Private key file rejected: exactly 64 hexadecimal characters required.");break;}
+        stopCoopLoopback();voiceFrame(false,false);
+        const bool ok=enableCoopVoice(*key,coopDraftVoice);scale::voice::wipeKey(*key);
+        if(ok){coopKeyPath.clear();coopNotice="Private key enabled; mic remains closed until explicit play or self-test.";}
+        else refuse("Voice key enable failed.");
+        break;}
+    case Control::Mode:{
+        int value=(int(coopDraftVoice.mode)+(delta<0?3:1))%4;
+        coopDraftVoice.mode=Mode(value);stopCoopLoopback();updateVoice();
+        if(coopDraftVoice.mode==Mode::Muted){if(coopSession)coopSession->discardVoice();for(auto& e:coopEcho)e.clear();}
+        coopNotice=coopDraftVoice.mode==Mode::OpenMic?"Open mic selected explicitly. It starts only in focused active play.":"Voice mode updated. Load a private key for network voice.";
+        break;}
+    case Control::Device:{
+        stopCoopLoopback();
+        if(coopMicNames.empty()){scale::voice::Devices probe;coopMicNames=probe.devices();coopMicChoice=0;}
+        else {int n=int(coopMicNames.size());coopMicChoice=(coopMicChoice+(delta<0?n-1:1))%n;}
+        coopDraftVoice.device=coopMicNames.empty()?"":coopMicNames[coopMicChoice];updateVoice();
+        coopNotice="Input device selected. No microphone is recording.";break;}
+    case Control::Loopback:
+        if(coopLoopback){stopCoopLoopback();coopNotice="Local mic test stopped.";}
+        else{
+            if(!coopSession||!coopSession->ready()){refuse("Host or join first. No microphone opened.");break;}
+            if(coopVoice)coopVoice->stop();
+            auto device=std::make_unique<scale::voice::Devices>();device->settings=coopDraftVoice;
+            if(!device->capture(true)||!device->output()){refuse("Microphone or playback unavailable; local test remained closed.");break;}
+            coopLoopback=std::move(device);coopLoopbackAt=coopMenuClock;coopLoopbackMixed=0;
+            coopNotice="Local-only mic test, 8 seconds. Headphones recommended. No transmission.";
+        }
+        break;
+    case Control::Proximity:coopDraftVoice.volume=std::clamp(coopDraftVoice.volume+(delta<0?-.10f:.10f),0.f,1.f);if(coopVoice)coopVoice->settings.volume=coopDraftVoice.volume;break;
+    case Control::Radio:coopDraftVoice.radioVolume=std::clamp(coopDraftVoice.radioVolume+(delta<0?-.10f:.10f),0.f,1.f);if(coopVoice)coopVoice->settings.radioVolume=coopDraftVoice.radioVolume;break;
+    case Control::Pitch:coopDraftVoice.pitch=!coopDraftVoice.pitch;if(coopVoice)coopVoice->settings.pitch=coopDraftVoice.pitch;break;
+    case Control::Close:closeCoopDrawer();break;
+    default:break;
+    }
+}
+void Game::coopDrawerKey(int key){
+    using namespace platform;using scale::coopui::Control;
+    if(coopTextActive()){
+        if(key==Escape||key==Enter){coopEditField(-1);return;}
+        if(key==Backspace){auto& f=coopTextField==0?coopEndpoint:coopKeyPath;if(coopSelectAll){f.clear();coopSelectAll=false;}else if(!f.empty())f.pop_back();}
+        return;
+    }
+    if(key==Escape){closeCoopDrawer();return;}
+    if(key==Up)coopFocus=scale::coopui::step(coopFocus,-1);
+    if(key==Down||key==Tab)coopFocus=scale::coopui::step(coopFocus,1);
+    if(key==Enter||key==Space)coopControl(Control(coopFocus));
+    if(key==Left||key==Right){
+        const auto c=Control(coopFocus);
+        if(c==Control::Device||c==Control::Mode||c==Control::Discovered||c==Control::Proximity||c==Control::Radio)
+            coopControl(c,key==Left?-1:1);
+    }
+}
+void Game::coopDrawerClick(float x,float y,int width,int height){
+    using scale::coopui::Control;
+    const auto chosen=scale::coopui::hit(x,y,width,height);if(chosen<0){coopEditField(-1);return;}
+    coopFocus=chosen;const auto c=Control(chosen);
+    if(c==Control::Proximity||c==Control::Radio){
+        const float v=scale::coopui::slider(scale::coopui::layout(width,height).box(c),x);
+        if(c==Control::Proximity)coopDraftVoice.volume=v;else coopDraftVoice.radioVolume=v;
+        if(coopVoice){coopVoice->settings.volume=coopDraftVoice.volume;coopVoice->settings.radioVolume=coopDraftVoice.radioVolume;}
+        coopEditField(-1);return;
+    }
+    coopControl(c);
+}
+void Game::coopCommsFrame(bool focused,double dt){
+    coopMenuClock+=uint64_t(std::clamp(dt*1000.,1.,100.));
+    if(!focused){stopCoopLoopback();coopEditField(-1);coopDiscovery.reset();return;}
+    if(coopDiscovery){
+        coopDiscovery->pumpDiscovery(coopMenuClock);
+        if(coopMenuClock-coopScanAt>14000){
+            bool found=!coopDiscovery->discovered().empty();coopDiscovery.reset();
+            coopNotice=found?"LAN scan expired. Scan again to join.":"No LAN hosts found. Check Wi-Fi/subnet and scan again.";
+        }
+    }
+    if(coopDiscord){
+        coopDiscord->pump();
+        if(!coopDiscord->active()){coopDiscord.reset();coopNotice="Discord IPC closed.";}
+        else{
+            if(auto join=coopDiscord->takeJoin()){
+                coopEndpoint=makeJoinSecret(*join);openCoopDrawer();coopNotice="Discord join received. Confirm Join IP / invite.";
+            }
+            if(coopSession&&coopSession->hosting()&&coopAdvertised){
+                unsigned count=0;for(const auto& a:coopSession->roster())count+=bool(a);
+                if(count&&count!=coopDiscordCount&&coopMenuClock-coopDiscordAt>=1000){
+                    coopDiscordAt=coopMenuClock;coopDiscordCount=count;
+                    coopDiscord->publish({*coopAdvertised,coopSession->invitation()},count,coopPid(),coopNonce());
+                }
+            }
+        }
+    }
+    if(!coopLoopback)return;
+    if(!coopDrawer||!coopSession||!coopSession->ready()||coopMenuClock-coopLoopbackAt>=8000){
+        stopCoopLoopback();coopNotice="Local-only mic test finished.";return;
+    }
+    const bool radio=coopMenuClock-coopLoopbackAt>=4000;
+    for(int i=0;i<3&&coopLoopback->queuedBlocks()<2;++i){
+        auto pcm=coopLoopback->read(false);if(!pcm)break;
+        auto encoded=scale::voice::encode(*pcm);auto decoded=scale::voice::decode(encoded);
+        scale::voice::wipePcm(*pcm);if(!decoded)continue;
+        if(radio){auto f=coopLoopbackFilter.process(*decoded,1.,false,false,false,false);scale::voice::wipePcm(*decoded);*decoded=f;scale::voice::wipePcm(f);}
+        scale::voice::Stereo out{};coopLoopbackMixer.mix(*decoded,out,{.45*(radio?coopDraftVoice.radioVolume:coopDraftVoice.volume),0.,
+            radio?1.:coopDraftVoice.pitch?scale::voice::pitchRatio(MinHeight):1.,false,false});
+        scale::voice::wipePcm(*decoded);if(!coopLoopback->write(out))break;++coopLoopbackMixed;
+    }
+}
+unsigned Game::coopSignal()const{
+    if(!coopSession||!coopSession->ready())return 0;
+    const auto own=coopSession->localSlot();if(own>=4||!coopSession->roster()[own])return 0;
+    const auto& radios=coopSession->scene().radios;const auto& unit=radios.units[own];double strength=0.;
+    for(const auto& a:coopSession->roster())if(a&&a->slot!=own){
+        const auto& tx=radios.units[a->slot];
+        if(tx.tier&&!tx.dropped)strength=std::max(strength,scale::radio::path(radios,a->slot,own,tx.channel,lifeEye(a->feet,a->height),camera()).strength);
+        if(unit.tier&&!unit.dropped)strength=std::max(strength,scale::radio::path(radios,own,a->slot,unit.channel,camera(),lifeEye(a->feet,a->height)).strength);
+    }
+    return scale::coopui::bars(strength);
+}
+void Game::drawCoopDrawer(){
+    using namespace scale::coopui;using C=Control;
+    const auto l=layout(fieldWidth,fieldHeight);const float s=l.s;
+    const Color bg{.034f,.048f,.061f,.98f},panel{.067f,.091f,.116f,.98f},selected{.13f,.24f,.29f,1},accent{.38f,.91f,.78f},ink{.87f,.92f,.92f},muted{.57f,.67f,.72f},gold{.96f,.72f,.36f};
+    renderer.rect(l.x,l.y,l.w,l.h,bg);renderer.rect(l.x,l.y,l.w,3*s,accent);
+    auto label=[&](float x,float y,std::string_view t,Color color,float size=.78f){renderer.text(l.x+x*s,l.y+y*s,t,color,size*s);};
+    auto fit=[&](menuui::Rect r,std::string text,Color color,float size=.78f){
+        float scale=size*s;while(renderer.textWidth(text,scale)>r.w-20*s&&!text.empty())text.pop_back();
+        renderer.text(r.x+10*s,r.y+12*s,text,color,scale);
+    };
+    auto row=[&](C c,std::string text,bool enabled=true){
+        const auto r=l.box(c);const bool focus=int(c)==coopFocus||r.contains(menuMouseX,menuMouseY);
+        renderer.rect(r.x,r.y,r.w,r.h,focus?selected:panel);
+        if(focus)renderer.rect(r.x,r.y,3*s,r.h,enabled?accent:muted);
+        fit(r,std::move(text),enabled?ink:muted);
+    };
+    label(24,19,"CO-OP & COMMS",accent,1.45f);
+    label(750,24,coopSession?coopSession->hosting()?"HOSTING  /  READ ONLY":coopSession->ready()?"CONNECTED  /  REPLICA":"CONNECTING":"OFFLINE  /  NO SOCKET",accent,.76f);
+    label(24,62,"01  SESSION / LOBBY",gold,.86f);label(536,62,"02  VOICE / RADIO",gold,.86f);
+    row(C::Endpoint,"IPv4:port / invite   "+(coopEndpoint.starts_with("sc1/")&&coopTextField!=0?std::string("Private invite ready"):coopEndpoint)+(coopTextField==0?(coopSelectAll?"  [replace]":"_"):""));
+    row(C::Host,"Host world",!coopSession);row(C::Direct,std::string("Direct: ")+(coopDirect?"OPEN":"INVITE / LAN"),!coopSession);
+    row(C::Scan,"Scan LAN",!coopSession);
+    std::string found="No discovered host";
+    if(coopDiscovery&&!coopDiscovery->discovered().empty()){
+        const auto& hosts=coopDiscovery->discovered();const auto& h=hosts[std::size_t(coopLanChoice)%hosts.size()];
+        found=std::to_string(coopLanChoice+1)+"/"+std::to_string(hosts.size())+" "+formatAddress(h.address)+" "+std::to_string(h.players)+"/4";
+    }
+    row(C::Discovered,found,bool(coopDiscovery));row(C::JoinLan,"Join LAN host",!coopSession);row(C::JoinIp,"Join IP / invite",!coopSession);
+    row(C::Copy,"Copy Discord invite",coopSession&&coopSession->hosting());row(C::Discord,coopDiscord?"Discord IPC: DISCONNECT":"Discord IPC: ENABLE");
+    label(24,329,"CREW / HOST RTT / SCALE / ACTIVE ZONE / CH",muted,.70f);
+    for(unsigned i=0;i<4;++i){
+        auto r=l.at(24,352+42*i,480,38);renderer.rect(r.x,r.y,r.w,r.h,panel);
+        std::string line="0"+std::to_string(i+1)+"  EMPTY SLOT";
+        if(coopSession&&coopSession->roster()[i]){
+            const auto& a=*coopSession->roster()[i];
+            const auto& u=coopSession->scene().radios.units[i];
+            std::string height=a.height<.005?std::to_string(a.height*1000).substr(0,4)+"mm":a.height<.1?std::to_string(a.height*100).substr(0,4)+"cm":std::to_string(a.height).substr(0,4)+"m";
+            const char* zone=a.posture==Posture::Swim?"WATER":a.posture==Posture::Pilot||a.posture==Posture::Navigator?"SCOUT":a.posture==Posture::Perched?"PERCH":a.height<.1?"FRACTAL":"SURFACE";
+            line="0"+std::to_string(i+1)+(i==coopSession->localSlot()?" YOU ":" PEER ")+height+"  "+zone+"  "+
+                (i==0?std::string("HOST"):coopSession->scene().rttMs[i]?std::to_string(coopSession->scene().rttMs[i])+"ms":"--ms")+"  "+(u.tier?"CH"+std::to_string(u.channel):"--");
+            if(coopRadioLast[i]&&coopClock-coopRadioLast[i]<250)line+="  RX";
+        }
+        fit(r,line,coopSession&&coopSession->roster()[i]?ink:muted,.73f);
+    }
+    row(C::Leave,coopSession?"Leave session / return to main menu":"Cancel session setup");
+    row(C::KeyFile,coopTextField==1?"Key file: "+coopKeyPath+(coopSelectAll?"  [replace]":"_"):coopKeyPath.empty()?"Private voice key file (click to enter path)":"Private key file path ready");
+    row(C::LoadKey,(coopSession&&coopSession->voiceEnabled())?"Reload private key / ENCRYPTED":"Load separate private voice key",coopSession&&coopSession->ready());
+    row(C::Mode,std::string("Mic mode  /  ")+modeName(coopDraftVoice.mode));
+    row(C::Device,std::string("Input device  /  ")+(coopDraftVoice.device.empty()?"System default":coopDraftVoice.device));
+    row(C::Loopback,coopLoopback?"STOP LOCAL MICROPHONE TEST":"Mic loopback self-test (8 seconds)",coopSession&&coopSession->ready());
+    const float amplitude=float(coopLoopback?coopLoopback->inputLevel:coopVoice?coopVoice->inputLevel:0);
+    label(538,331,coopLoopback?(coopMenuClock-coopLoopbackAt<4000?"LOCAL / MICRO PITCH":"LOCAL / RADIO FILTER"):"MIC LEVEL / CLOSED IN MENU",coopLoopback?gold:muted,.70f);
+    const auto meter=l.at(820,332,180,12);renderer.rect(meter.x,meter.y,meter.w,meter.h,panel);
+    renderer.rect(meter.x,meter.y,meter.w*std::clamp(amplitude*3.f,0.f,1.f),meter.h,accent);
+    auto sliderRow=[&](C c,const char* name,float value){row(c,std::string(name)+"  "+std::to_string(int(value*100))+"%");auto r=l.box(c);const auto bar=l.at(778,(r.y-l.y)/s+13,207,12);renderer.rect(bar.x,bar.y,bar.w,bar.h,{.025f,.04f,.05f});renderer.rect(bar.x,bar.y,bar.w*value,bar.h,accent);};
+    sliderRow(C::Proximity,"Proximity volume",coopDraftVoice.volume);sliderRow(C::Radio,"Radio volume",coopDraftVoice.radioVolume);
+    row(C::Pitch,std::string("Scale pitch shift  /  ")+(coopDraftVoice.pitch?"ON":"OFF"));
+    label(536,501,"Voice encrypted. Game UDP plaintext.",muted,.68f);
+    label(536,518,"F12 Witness echo consent during play.",muted,.68f);
+    row(C::Close,"Back / Esc");
+    auto status=l.at(24,584,982,32);renderer.rect(status.x,status.y,status.w,status.h,panel);fit(status,coopNotice,accent,.72f);
 }
 bool Game::coopRadioKey(int key){
     using namespace platform;using scale::radio::Action;
@@ -209,8 +549,8 @@ bool Game::coopRadioKey(int key){
     const auto& state=coopSession->scene().radios;const auto& own=state.units[slot];
     auto request=[&](Action a,uint8_t v=0){const bool ok=coopSession->requestRadio(a,v,coopClock);
         message(ok?"Radio request accepted / awaiting host":"Radio action blocked: station, resources or range");return true;};
-    if(key==F4){coopRadioRecipe=(coopRadioRecipe+1)%6;return true;}
-    if(key==F5){static constexpr Action actions[]={Action::Resin,Action::Amber,Action::Pearl,Action::Walkie,Action::Deep,Action::Relay};return request(actions[coopRadioRecipe]);}
+    if(key==F4){coopRadioRecipe=(coopRadioRecipe+1)%6;coopCraftHintUntil=coopClock+6500;return true;}
+    if(key==F5){coopCraftHintUntil=coopClock+6500;static constexpr Action actions[]={Action::Resin,Action::Amber,Action::Pearl,Action::Walkie,Action::Deep,Action::Relay};return request(actions[coopRadioRecipe]);}
     if(key==F6){coopRadioTx=!coopRadioTx;message(coopRadioTx?"Radio transmit selected | tune channel":"Proximity transmit selected");return true;}
     if(key==F9)return request(Action::Channel,own.channel%4+1);
     if(key==F10)return request(Action::Ping);
@@ -221,7 +561,7 @@ bool Game::coopRadioKey(int key){
     }
     if(key==G){
         if(!own.tier||own.dropped)for(uint8_t i=0;i<4;++i)if(state.units[i].dropped&&length(feet-state.units[i].point)<=std::max(.08,PlayerHeight*body()*.75))return request(Action::PickUp,i);
-        if(own.tier&&!own.dropped)return request(Action::Drop);
+        if(own.tier&&!own.dropped){if(!coopRadioTx&&coopSession->scene().chestPresent&&length(feet-coopSession->scene().chest)<2.)return false;return request(Action::Drop);}
     }
     return false;
 }
@@ -358,6 +698,7 @@ void Game::voiceFrame(bool active,bool held){
                     ac.gain=path.strength*(wall?.17:1.);
                 }else ac={path.strength,0,1.,false,false};
             }
+            ac.gain*=std::clamp(route?audio.settings.radioVolume:audio.settings.volume,0.f,1.f);
             audio.mixers[slot].mix(*frame,mixed,ac);++audio.mixedBlocks;wipePcm(*frame);
         }
         if(!audio.write(mixed))break;
@@ -957,8 +1298,94 @@ void Game::verifyCoopRender(const std::filesystem::path& data,const std::filesys
     if(radioGuest->coopEcho[0].size())throw std::runtime_error("Native radio consent revocation failed to purge");
     scale::voice::wipePcm(radioPcm);
     radioGuest->voiceFrame(false,false);radioGuest->coopVoice.reset();coopVoice.reset();
+    radioGuest->coopSession->disableVoice();coopSession->disableVoice();
+    // Exercise the actual pause button and drawer hitboxes, with a live
+    // admitted crew and a synthetic private key. All audio remains SDL dummy.
+    using scale::coopui::Control;
+    // Keep this guest live while stale synthetic participants from former
+    // capture views time out. The roster then reflects two actual peers.
+    radioPump(1600);
+    key(platform::Escape);
+    const auto pauseButton=menuui::coopPauseButton(1280,720,!worldTitle.empty());
+    settingsClick(pauseButton.x+pauseButton.w*.5f,pauseButton.y+pauseButton.h*.5f,1280,720);
+    if(!coopDrawer||!paused||coopLoopback)throw std::runtime_error("Native co-op pause drawer failed");
+    key(platform::Escape);
+    for(int i=0;i<5;++i)key(platform::Up);
+    for(int i=0;i<5;++i)key(platform::Down);
+    if(pauseSelection!=5)throw std::runtime_error("Native controller-style navigation could not focus co-op side button");
+    key(platform::Enter);
+    if(!coopDrawer)throw std::runtime_error("Native controller-style confirmation did not open drawer");
+    auto ui=scale::coopui::layout(1280,720);
+    const auto click=[&](Control c){auto r=ui.box(c);settingsClick(r.x+r.w*.5f,r.y+r.h*.5f,1280,720);};
+    click(Control::Copy);
+    if(!coopAdvertised)throw std::runtime_error("Native copy invite address absent");
+    // Clipboard is the controlled offscreen/Xvfb test environment, not the user's.
+    auto inviteSecret=makeJoinSecret({*coopAdvertised,coopSession->invitation()});
+    char* copiedInvite=SDL_GetClipboardText();
+    const bool clipboardOk=copiedInvite&&std::string_view(copiedInvite)==inviteSecret;
+    if(copiedInvite)SDL_free(copiedInvite);
+    SDL_SetClipboardText("");
+    if(!clipboardOk||!parseJoinSecret(inviteSecret))throw std::runtime_error("Native clipboard invite roundtrip rejected");
+    shot("coop-ui-lobby");
+    auto voiceKeyFile=std::filesystem::path(prefix.string()+"-fixture.key");
+    {std::ofstream out(voiceKeyFile);out<<"71"<<std::string(62,'1');}
+    click(Control::KeyFile);coopText(voiceKeyFile.string());key(platform::Enter);click(Control::LoadKey);
+    if(!coopVoice||!coopSession->voiceEnabled()||coopVoice->recording())throw std::runtime_error("Native UI voice-key load failed");
+    auto testKey=scale::voice::loadKey(voiceKeyFile);
+    if(!testKey||!radioGuest->enableCoopVoice(*testKey,listen))throw std::runtime_error("Native UI peer voice key failed");
+    scale::voice::wipeKey(*testKey);std::filesystem::remove(voiceKeyFile);
+    click(Control::Mode);
+    if(coopDraftVoice.mode!=scale::voice::Mode::PushToTalk||coopVoice->recording())throw std::runtime_error("Native mic mode selector failed");
+    auto slider=ui.box(Control::Proximity);settingsClick(slider.x+slider.w*.76f,slider.y+slider.h*.5f,1280,720);
+    if(coopDraftVoice.volume<=0.f||coopDraftVoice.volume>=1.f)throw std::runtime_error("Native volume slider failed");
+    click(Control::Device); // explicitly enumerate dummy device; never open actual mic
+    click(Control::Loopback);
+    if(!coopLoopback||!coopLoopback->recording()||coopVoice->recording())throw std::runtime_error("Native local test did not open isolated dummy capture");
+    for(unsigned i=0;i<12;++i){
+        radioPump(2);coopCommsFrame(true,.02);std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    if(!coopLoopbackMixed||!coopLoopback->playing())throw std::runtime_error("Native local loopback did not process dummy input");
+    shot("coop-ui-loopback");
+    coopCommsFrame(false,.01);
+    if(coopLoopback||coopVoice->recording())throw std::runtime_error("Native loopback focus loss did not close capture");
+    click(Control::Pitch);
+    click(Control::Close);
+    if(coopDrawer||!paused)throw std::runtime_error("Native close drawer did not restore pause");
+    key(platform::Escape);
+    if(paused||!wantsCapture())throw std::runtime_error("Native close pause did not restore play");
+    scale::voice::Pcm uiPcm{};uiPcm.fill(800);
+    if(!radioGuest->coopSession->submitVoice(uiPcm,radioGuest->coopClock,1))throw std::runtime_error("Native radio HUD sender failed");
+    radioPump(8);voiceFrame(true,false);
+    if(!coopSignal()||!coopRadioLast[peer])throw std::runtime_error("Native radio HUD signal or voice pip missing");
+    scale::voice::wipePcm(uiPcm);
+    for(Vec offset:{Vec{-2.5,.002,0},Vec{2.5,.002,0},Vec{0,.002,2.5},Vec{0,.002,-2.5}}){
+        const auto candidate=radioGuest->feet+offset;
+        if(!world.overlaps(candidate,1.)&&!world.waterAt(candidate)){feet=candidate;break;}
+    }
+    radioPump(5);aimAt(radioGuest->feet+Vec{0,.9,0});shot("coop-ui-hud");
+    radioGuest->voiceFrame(false,false);voiceFrame(false,false);radioGuest->coopVoice.reset();coopVoice.reset();
     radioGuest->coopSession->disableVoice();coopSession->disableVoice();radioGuest->coopSession->close();
     SDL_QuitSubSystem(0x10);
+    std::cout<<"PASS native co-op UI: real pause drawer, private invite, key/mode/device/volume/pitch, dummy local loopback, focus-loss closure and live radio signal/pips\n";
+    // A separately opened disposable world verifies the actual host and join
+    // UI actions without using any saved world or connecting to a public peer.
+    auto uiHost=std::make_unique<Game>(renderer,data,std::filesystem::path{},false,true);
+    auto uiPeer=std::make_unique<Game>(renderer,data,std::filesystem::path{},false,true);
+    uiHost->openCoopDrawer(true);uiPeer->openCoopDrawer(true);
+    if(uiHost->coopSession||uiPeer->coopSession||uiHost->coopLoopback||uiPeer->coopLoopback)throw std::runtime_error("Native offline UI opened a socket/device");
+    UdpSocket probe;if(!probe.open({0x7f000001,0}))throw std::runtime_error("Native UI fixture port unavailable");
+    auto endpoint=probe.local();probe.close();if(!endpoint)throw std::runtime_error("Native UI fixture address unavailable");
+    uiHost->coopEndpoint=formatAddress(*endpoint);
+    auto hostButton=ui.box(Control::Host);uiHost->settingsClick(hostButton.x+hostButton.w*.5f,hostButton.y+hostButton.h*.5f,1280,720);
+    if(!uiHost->coopSession||!uiHost->coopSession->hosting())throw std::runtime_error("Native UI host button failed");
+    if(!uiPeer->beginLanScan(*endpoint))throw std::runtime_error("Native UI LAN scan fixture failed");
+    for(unsigned i=0;i<30;++i){uiHost->coopTick(.01);uiPeer->coopCommsFrame(true,.01);std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+    auto joinButton=ui.box(Control::JoinLan);uiPeer->settingsClick(joinButton.x+joinButton.w*.5f,joinButton.y+joinButton.h*.5f,1280,720);
+    for(unsigned i=0;i<90;++i){uiHost->coopTick(.01);if(uiPeer->coopSession)uiPeer->coopTick(.01);std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+    if(!uiPeer->coopSession||!uiPeer->coopSession->ready()||uiHost->world.seed!=uiPeer->world.seed)
+        throw std::runtime_error("Native real drawer LAN join did not replicate world");
+    uiHost->coopSession->close();uiPeer->coopSession->close();
+    std::cout<<"PASS native co-op lobby actions: offline drawer, actual host button and loopback LAN-discovered join, no saved world writes\n";
     std::cout<<"PASS native physical radios: actual workbench stock, reef pearl, Field Workshop upgrade, drop/pickup, shared relay and save reload; actual dummy-only guest radio playback and consent purge\n";
     coopSession->close();guest->close();coopSession.reset();
     std::cout<<"PASS native co-op boulder: actual loopback guest, exact 2.34375 cm, consented shoulder, safe dismount; matched control and five live frames\n";

@@ -33,6 +33,10 @@ inline int paletteFirst(int selected,int count){
     const int last=((count-12+1)/2)*2;
     return std::clamp((selected/2-3)*2,0,last);
 }
+inline Rect coopPauseButton(int width,int height,bool hasWorld){
+    const float s=scale(width,height),h=(hasWorld?300:263)*s;
+    return {width*.5f+232*s,(height-h)*.5f+52*s,220*s,50*s};
+}
 // Both crafting and the two-column build palette use the same geometry for
 // rendering and input. The raised face is decorative; hitboxes stay stable.
 inline Rect craftRow(int visibleRow,int width,int height){
@@ -61,6 +65,10 @@ inline Rect homeDesktop(int width,int height){
     const float s=std::max(.35f,std::min(width/1280.0f,height/720.0f));
     const float baseX=(width-1280*s)*.5f,baseY=(height-720*s)*.5f;
     return {baseX+51*s,baseY+657*s,144*s,36*s};
+}
+inline Rect homeCoop(int width,int height){
+    const auto r=homeDesktop(width,height);
+    return {r.x+r.w+17*(r.w/144.f),r.y,165*(r.w/144.f),r.h};
 }
 inline Rect settingsHomeRow(int row,int width,int height){
     const float s=scale(width,height),w=596*s,h=582*s;

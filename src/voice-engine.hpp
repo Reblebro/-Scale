@@ -19,7 +19,7 @@ bool secureRandom(std::span<uint8_t>);
 void wipeKey(Key&) noexcept;
 void wipePcm(Pcm&) noexcept;
 enum class Mode:uint8_t { Muted, Listen, PushToTalk, OpenMic };
-struct Settings {Mode mode=Mode::Muted;std::string device;bool pitch=true;float volume=1.f;};
+struct Settings {Mode mode=Mode::Muted;std::string device;bool pitch=true;float volume=1.f,radioVolume=1.f;};
 struct Frame {uint8_t slot{};uint64_t counter{};Prefix prefix{};Pcm pcm{};uint8_t route=0;bool echoAllowed=false;};
 // Group-authenticated frames with separate out-of-band 256-bit secret.
 // Session identifiers/tokens are NOT keys; no plaintext fallback.

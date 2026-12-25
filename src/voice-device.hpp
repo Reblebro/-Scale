@@ -27,6 +27,13 @@ public:
         for(auto& j:jitter)j.reset();
         mixers={};outputFailed_=false;
     }
+    std::vector<std::string> devices(){
+        std::vector<std::string> result{""};
+        if(!initialize())return result;
+        const int n=std::clamp(SDL_GetNumAudioDevices(1),0,32);
+        for(int i=0;i<n;++i)if(const char* name=SDL_GetAudioDeviceName(i,1);name&&*name)result.emplace_back(name);
+        return result;
+    }
     bool capture(bool requested){
         if(!requested){stopInput();return false;}
         if(input_)return true;
@@ -40,7 +47,7 @@ public:
         }
         SDL_ClearQueuedAudio(input_);SDL_PauseAudioDevice(input_,0);return true;
     }
-    std::optional<Pcm> read(){
+    std::optional<Pcm> read(bool gate=true){
         if(!input_)return {};
         constexpr unsigned bytes=sizeof(Pcm);
         const auto queued=SDL_GetQueuedAudioSize(input_);
@@ -48,7 +55,7 @@ public:
         if(queued<bytes)return {};
         Pcm pcm{};if(SDL_DequeueAudio(input_,pcm.data(),bytes)!=bytes){wipePcm(pcm);return {};}
         inputLevel=level(pcm);talking=inputLevel>=.009;
-        if(!talking){wipePcm(pcm);return {};} // noise gate; no silence recording sent
+        if(gate&&!talking){wipePcm(pcm);return {};} // noise gate; no silence recording sent
         return pcm;
     }
     bool output(){
@@ -66,7 +73,7 @@ public:
     unsigned queuedBlocks() const{return output_?SDL_GetQueuedAudioSize(output_)/sizeof(Stereo):0;}
     bool write(Stereo& stereo){
         if(!output_||SDL_GetQueuedAudioSize(output_)>=sizeof(Stereo)*3)return false;
-        for(float& s:stereo)s=std::clamp(s*std::clamp(settings.volume,0.f,1.f),-1.f,1.f);
+        for(float& s:stereo)s=std::clamp(s,-1.f,1.f);
         return SDL_QueueAudio(output_,stereo.data(),sizeof(Stereo))==0;
     }
     bool recording() const{return input_!=0;}

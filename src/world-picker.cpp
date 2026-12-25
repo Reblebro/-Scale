@@ -744,7 +744,10 @@ void WorldPicker::key(int code){
     // SDL scancode 76 is Delete. Keep deletion behind the confirmation view,
     // even for the keyboard shortcut, and never act on the New World row.
     if(!editing && code==ForwardDelete){requestDelete(false);return;}
-    if(code==Enter){activate();return;}
+    if(!editing&&code==C){coopRequested=true;return;}
+    if(!editing&&code==Right){coopFocus=true;return;}
+    if(!editing&&code==Left){coopFocus=false;return;}
+    if(code==Enter){if(!editing&&coopFocus)coopRequested=true;else activate();return;}
     if(editing){
         if(code==Tab){editingSeed=!editingSeed;return;}
         if(code==Up){editingSeed=false;return;}
@@ -766,7 +769,7 @@ void WorldPicker::key(int code){
     }
     const int delta=code==Up||code==W?-1:code==Down||code==S?1:
         code==Home?-MaxSlots-1:code==End?MaxSlots+1:0;
-    if(delta){wheelSteps=0.;move(delta);}
+    if(delta){coopFocus=false;wheelSteps=0.;move(delta);}
     if(code==N)setEditing(true);
 }
 void WorldPicker::text(std::string_view input){
@@ -806,6 +809,7 @@ void WorldPicker::click(float x,float y,int width,int height){
     const Area deleteAll{l.x+194*s,l.y+495*s,235*s,38*s};
     // Available from the home page, outside world creation/deletion dialogs.
     const auto desktop=menuui::homeDesktop(width,height);
+    if(!deleteMode && !editing && menuui::homeCoop(width,height).contains(x,y)){coopRequested=true;return;}
     if(!deleteMode && !editing && desktop.contains(x,y)){
         key(platform::Escape);return;
     }
@@ -1124,8 +1128,10 @@ void WorldPicker::draw(int width,int height){
     {
         const auto desktop=menuui::homeDesktop(width,height);
         button(renderer,{desktop.x,desktop.y,desktop.w,desktop.h},s,"DESKTOP",false);
+        const auto coop=menuui::homeCoop(width,height);
+        button(renderer,{coop.x,coop.y,coop.w,coop.h},s,"C  CO-OP",coopFocus);
     }
-    renderer.text(px(216),py(678),"L STICK / D-PAD SELECT  |  A / ENTER CONFIRM",subtle,.64f*s);
+    renderer.text(px(390),py(678),"A / ENTER CONFIRM",subtle,.64f*s);
     if(!updaterDisplay.empty())
         renderer.text(px(580),py(679),updaterDisplay,gold,.62f*s);
     renderer.text(px(1060),py(679),"BY REBLEBRO4200",subtle,.62f*s);
