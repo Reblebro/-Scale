@@ -41,6 +41,16 @@ int main(){
     assert(parseJoinSecret(makeJoinSecret(invite))==invite);
     const auto event=std::string("{\"cmd\":\"DISPATCH\",\"evt\":\"ACTIVITY_JOIN\",\"data\":{\"secret\":\"")+makeJoinSecret(invite)+"\"},\"nonce\":null}";
     assert(parseDiscordJoin(event)==invite);
+    // Unknown JSON numbers must be accepted lexically on Android as well as
+    // desktop, without platform-dependent floating conversion.
+    auto numericEvent=[&](std::string_view token){
+        return event.substr(0,event.size()-1)+",\"number\":"+std::string(token)+"}";
+    };
+    for(auto n:{"0","-0","12","-12.34","1e+3","0.5E-2",R"([0,-1.2e3,{"x":0.0}])"})
+        assert(parseDiscordJoin(numericEvent(n))==invite);
+    for(auto n:{"","-","01","-01","+1",".5","1.","1e","1e+","1e-","nan","inf","Infinity","--1","1..0","1f","[1,01]"})
+        assert(!parseDiscordJoin(numericEvent(n)));
+    assert(!parseDiscordJoin(numericEvent(std::string(129,'9'))));
     assert(!parseDiscordJoin(event+"{}")&&!parseDiscordJoin("{\"evt\":\"ACTIVITY_JOIN\",\"data\":{\"secret\":\"bad\"}}"));
     auto discord=discordFrame(0,discordHandshake());assert(discord.size()==8+discordHandshake().size()&&discord[0]==0);
     auto activity=discordActivity(invite,3,100,1);

@@ -90,8 +90,33 @@ struct DiscordJoinParser {
         while(pos<input.size()&&std::string_view(",]} \t\r\n").find(input[pos])==std::string_view::npos)++pos;
         auto value=input.substr(start,pos-start);
         if(value=="true"||value=="false"||value=="null")return true;
-        double n=0;auto r=std::from_chars(value.data(),value.data()+value.size(),n);
-        return !value.empty()&&r.ec==std::errc{}&&r.ptr==value.data()+value.size();
+        // Unknown numbers are syntax only: no numeric value is consumed.
+        // Android NDK libc++ has no floating-point std::from_chars here.
+        // Validate the complete JSON number grammar without locale-dependent
+        // conversion, NaN/Infinity, leading zeros or partial tokens.
+        if(value.empty()||value.size()>128)return false;
+        std::size_t i=0;
+        const auto digit=[](char c){return c>='0'&&c<='9';};
+        if(value[i]=='-')++i;
+        if(i==value.size())return false;
+        if(value[i]=='0')++i;
+        else{
+            if(value[i]<'1'||value[i]>'9')return false;
+            while(i<value.size()&&digit(value[i]))++i;
+        }
+        if(i<value.size()&&value[i]=='.'){
+            const auto begin=++i;
+            while(i<value.size()&&digit(value[i]))++i;
+            if(begin==i)return false;
+        }
+        if(i<value.size()&&(value[i]=='e'||value[i]=='E')){
+            ++i;
+            if(i<value.size()&&(value[i]=='+'||value[i]=='-'))++i;
+            const auto begin=i;
+            while(i<value.size()&&digit(value[i]))++i;
+            if(begin==i)return false;
+        }
+        return i==value.size();
     }
     std::optional<Invite> parse(){
         if(input.size()>MaxDiscordFrame||!ch('{'))return {};
