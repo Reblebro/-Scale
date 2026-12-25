@@ -81,6 +81,14 @@ jobs:
           ./quest-coop-bridge-test
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -DSCALE_WORLD_RUNTIME_ONLY -pthread -Isrc tests/quest-coop-bridge-test.cpp src/world.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o quest-coop-bridge-san
           ASAN_OPTIONS=detect_leaks=1 ./quest-coop-bridge-san
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/coop-cumulative-test.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o coop-cumulative-test
+          ./coop-cumulative-test
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/coop-cumulative-test.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o coop-cumulative-san
+          ASAN_OPTIONS=detect_leaks=1 ./coop-cumulative-san
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/voice-device-stress-test.cpp src/voice-engine.cpp -Wl,-l:libSDL2-2.0.so.0 -o voice-device-stress-test
+          SDL_AUDIODRIVER=dummy ./voice-device-stress-test
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/voice-device-stress-test.cpp src/voice-engine.cpp -Wl,-l:libSDL2-2.0.so.0 -o voice-device-stress-san
+          SDL_AUDIODRIVER=dummy ASAN_OPTIONS=detect_leaks=1 ./voice-device-stress-san
           for check in campaign-water-polish campaign-water-sensory leviathan-coupled-solid leviathan-cut-cell-pressure leviathan-cut-cell-transport leviathan-cut-cell-actor leviathan-native-cut-cell-volume leviathan-cut-cell-free-surface; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Isrc "tests/${check}-test.cpp" -o "$check-test"
             "./$check-test"
@@ -541,6 +549,10 @@ jobs:
           if errorlevel 1 exit /b 1
           quest-coop-bridge-test.exe
           if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\coop-cumulative-test.cpp src\net-session.cpp src\voice-engine.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:coop-cumulative-test.exe /link ws2_32.lib
+          if errorlevel 1 exit /b 1
+          coop-cumulative-test.exe
+          if errorlevel 1 exit /b 1
           cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\dx-geometry-bridge-smoke.cpp /Fe:dx-geometry-bridge-smoke.exe
           if errorlevel 1 exit /b 1
           dx-geometry-bridge-smoke.exe
@@ -582,7 +594,16 @@ jobs:
           }
           foreach ($name in $files.Keys) {
             $dest="xr-sdk/include/openxr/$name"
-            Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/KhronosGroup/OpenXR-SDK/release-1.1.49/include/openxr/$name" -OutFile $dest
+            for ($attempt=1; $attempt -le 3; $attempt++) {
+              try {
+                Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/KhronosGroup/OpenXR-SDK/release-1.1.49/include/openxr/$name" -OutFile $dest
+                break
+              } catch {
+                if ($attempt -eq 3) { throw }
+                Write-Warning "Pinned SDK fetch attempt $attempt failed; retrying."
+                Start-Sleep -Seconds (3*$attempt)
+              }
+            }
             if ((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant() -ne $files[$name]) { throw "OpenXR header checksum mismatch: $name" }
           }
       - name: Native PC Link lab and paired WARP stereo witness
@@ -653,6 +674,10 @@ jobs:
             $env:GALLIUM_DRIVER='llvmpipe'
             $env:LIBGL_ALWAYS_SOFTWARE='1'
             $exe=(Resolve-Path -LiteralPath '!Scale.exe').Path
+            $voice=Start-Process -FilePath $exe -ArgumentList '--coop-voice-device-proof' -PassThru -RedirectStandardOutput "$root/voice.txt" -RedirectStandardError "$root/voice-error.txt"
+            if (!$voice.WaitForExit(60000)) { $voice.Kill(); throw 'Dummy-only Windows audio queue proof timed out' }
+            Get-Content "$root/voice.txt","$root/voice-error.txt"
+            if ($voice.ExitCode -ne 0 -or !(Select-String -LiteralPath "$root/voice.txt" -SimpleMatch '4096 queue writes, strict three-block limit' -Quiet)) { throw 'Dummy-only Windows audio queue proof failed' }
             $proc=Start-Process -FilePath $exe -ArgumentList '--play-test' -PassThru -RedirectStandardOutput "$root/stdout.txt" -RedirectStandardError "$root/stderr.txt"
             if (!$proc.WaitForExit(600000)) { $proc.Kill(); throw 'Native Windows gameplay timed out' }
             Get-Content "$root/stdout.txt","$root/stderr.txt"

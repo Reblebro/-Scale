@@ -329,6 +329,10 @@ bool Session::radioAudible(uint8_t from,uint8_t to,uint8_t route) const{
     return radio::path(scene_.radios,from,to,route,lifeEye(roster_[from]->feet,roster_[from]->height),
                        lifeEye(roster_[to]->feet,roster_[to]->height)).strength>0;
 }
+void Session::discardVoiceFrom(uint8_t slot){
+    for(auto at=voiceFrames_.begin();at!=voiceFrames_.end();)
+        if(at->slot==slot){voice::wipePcm(at->pcm);at=voiceFrames_.erase(at);}else ++at;
+}
 void Session::acceptVoice(const Packet& p,std::optional<uint8_t> expected,uint64_t now){
     auto f=secureVoice_.open(p.payload,expected);
     if(!f)return;
@@ -409,7 +413,15 @@ void Session::ingestGuest(const Packet& p,uint64_t now){
         auto a=decodeAvatar(b.subspan(12+SceneSize+i*AvatarSize,AvatarSize));if(!a||next[a->slot])return;next[a->slot]=*a;
     }
     if(!next[0]||lobby_.ownSlot()>=4||!next[lobby_.ownSlot()])return;
-    remoteClock_=clock;remoteAt_=now;scene_=*s;
+    remoteClock_=clock;remoteAt_=now;
+    for(unsigned i=0;i<4;++i){
+        // A reused roster slot must not inherit a queued voice frame or
+        // the old player's interpolation history on a listening guest.
+        if((roster_[i]&&!next[i])||scene_.radios.units[i].epoch!=s->radios.units[i].epoch){
+            discardVoiceFrom(uint8_t(i));tracks_[i]={};
+        }
+    }
+    scene_=*s;
     for(unsigned i=0;i<4;++i){
         if(next[i])tracks_[i].accept({clock,next[i]->feet.x,next[i]->feet.y,next[i]->feet.z,next[i]->height});
         else tracks_[i]={};
@@ -438,7 +450,7 @@ void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
                 if(!radio.dropped)radio=scale::radio::Unit{};
                 radio.echo=false;radio.resin=radio.amber=radio.pearl=0;radio.epoch=epoch;scene_.radios=radios_;
 
-                for(auto at=voiceFrames_.begin();at!=voiceFrames_.end();)if(at->slot==i){voice::wipePcm(at->pcm);at=voiceFrames_.erase(at);}else ++at;
+                discardVoiceFrom(i);
                 if(slotReset_)slotReset_(i);
             }
             if(!identity)continue;
@@ -475,7 +487,12 @@ void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
         }
     }
     lobby_.pump(now);
-    if(!host_&&lobby_.state()==LobbyState::Disconnected){worldReady_=false;roster_={};correction_.reset();discardVoice();}
+    if(!host_&&lobby_.state()==LobbyState::Disconnected){
+        // Timeout is fail-closed: no stale session key, pending world or
+        // buffered PCM. Rejoining requires the normal explicit join path.
+        worldReady_=false;roster_={};tracks_={};correction_.reset();worldPending_.reset();
+        disableVoice();voiceContext_=0;
+    }
 }
 bool Session::request(CrewAction actionValue,uint64_t now){
     if(hosting()){action(0,actionValue);return true;}

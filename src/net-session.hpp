@@ -61,6 +61,7 @@ class Session {
     uint64_t voiceContext_=0;
     std::deque<voice::Frame> voiceFrames_;
     void acceptVoice(const Packet&,std::optional<uint8_t>,uint64_t);
+    void discardVoiceFrom(uint8_t slot);
     std::array<std::optional<Avatar>,4> roster_{};
     std::array<SnapshotTrack,4> tracks_{};
     std::array<uint64_t,4> receivedAt_{},peerIdentity_{};
@@ -127,7 +128,7 @@ public:
     void tick(uint64_t now,const Avatar& local,const SharedScene& scene={});
     bool request(CrewAction,uint64_t now);
     bool requestTeam(TeamAction,uint8_t target,uint64_t now);
-    bool enableVoice(const voice::Key& key){return (hosting()||guest())&&voiceContext_&&secureVoice_.enable(key,voiceContext_);}
+    bool enableVoice(const voice::Key& key){return socketOpen()&&(hosting()||state()==LobbyState::Joining||state()==LobbyState::Connected)&&voiceContext_&&secureVoice_.enable(key,voiceContext_);}
     void disableVoice(){secureVoice_.clear();discardVoice();}
     bool voiceEnabled() const{return secureVoice_.enabled();}
     bool submitVoice(const voice::Pcm&,uint64_t now,uint8_t route=0,bool echoAllowed=false);

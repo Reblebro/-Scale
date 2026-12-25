@@ -8,6 +8,7 @@
 #include "gyro-controls.hpp"
 #include "sprint-control.hpp"
 #include "platform.hpp"
+#include "voice-device-proof.hpp"
 #include "world-picker.hpp"
 #include "scale-version.hpp"
 #include "vulkan-capabilities.hpp"
@@ -513,25 +514,7 @@ int main(int argc,char* argv[]) {
     SDL_SetMainReady();
 #endif
     for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--coop-voice-device-proof"){
-        // This proof is explicitly dummy-only even on a workstation with a
-        // real microphone. Verify the driver before creating either device.
-        SDL_SetHint("SDL_AUDIODRIVER","dummy");
-        if(SDL_Init(0x10)!=0){std::cerr<<"Dummy SDL audio initialization failed\n";return 2;}
-        const char* driver=SDL_GetCurrentAudioDriver();
-        if(!driver||std::string_view(driver)!="dummy"){SDL_Quit();std::cerr<<"No dummy driver; microphone not opened\n";return 2;}
-        bool ok=false;
-        {
-            scale::voice::Devices devices;
-            ok=!devices.recording()&&!devices.playing()&&!devices.capture(false)&&devices.capture(true)&&devices.recording();
-            for(unsigned n=0;n<25&&devices.queuedInputFrames()==0;++n)std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            ok=ok&&devices.queuedInputFrames()>0&&!devices.read()&&devices.inputLevel==0.;
-            devices.stopInput();ok=ok&&!devices.recording()&&devices.output();
-            scale::voice::Stereo silence{};ok=ok&&devices.write(silence);
-            devices.stop();ok=ok&&!devices.recording()&&!devices.playing();
-        }
-        SDL_Quit();
-        if(ok)std::cout<<"PASS dummy-only SDL capture/playback lifecycle: default closed, explicit start, gate silence, stop and clear\n";
-        return ok?0:2;
+        return scale::voice::dummyDeviceProof()?0:2;
     }
     bool interactive=true;
     try {

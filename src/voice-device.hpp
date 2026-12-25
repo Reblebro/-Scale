@@ -51,7 +51,7 @@ public:
         if(!input_)return {};
         constexpr unsigned bytes=sizeof(Pcm);
         const auto queued=SDL_GetQueuedAudioSize(input_);
-        if(queued>bytes*10){SDL_ClearQueuedAudio(input_);talking=false;return {};}
+        if(queued>bytes*10){SDL_ClearQueuedAudio(input_);inputLevel=0.;talking=false;return {};}
         if(queued<bytes)return {};
         Pcm pcm{};if(SDL_DequeueAudio(input_,pcm.data(),bytes)!=bytes){wipePcm(pcm);return {};}
         inputLevel=level(pcm);talking=inputLevel>=.009;
@@ -70,10 +70,11 @@ public:
         }
         SDL_PauseAudioDevice(output_,0);return true;
     }
-    unsigned queuedBlocks() const{return output_?SDL_GetQueuedAudioSize(output_)/sizeof(Stereo):0;}
+    unsigned queuedOutputBytes() const{return output_?SDL_GetQueuedAudioSize(output_):0;}
+    unsigned queuedBlocks() const{return queuedOutputBytes()/sizeof(Stereo);}
     bool write(Stereo& stereo){
-        if(!output_||SDL_GetQueuedAudioSize(output_)>=sizeof(Stereo)*3)return false;
-        for(float& s:stereo)s=std::clamp(s,-1.f,1.f);
+        if(!output_||queuedOutputBytes()>sizeof(Stereo)*2)return false;
+        for(float& s:stereo)s=std::isfinite(s)?std::clamp(s,-1.f,1.f):0.f;
         return SDL_QueueAudio(output_,stereo.data(),sizeof(Stereo))==0;
     }
     bool recording() const{return input_!=0;}
