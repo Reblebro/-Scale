@@ -4,6 +4,7 @@
 #include "world.hpp"
 #include "coop-asymmetric.hpp"
 #include "voice-engine.hpp"
+#include "voice-radio.hpp"
 #include <functional>
 namespace scale::net {
 constexpr double MinHeight=PlayerHeight/1024.;
@@ -32,6 +33,7 @@ struct SharedScene {
     std::array<uint32_t,ItemLimit> chestStock{};
     TeamSite team{};
     std::array<CrewLife,4> life{};
+    radio::Network radios{};
 };
 struct SharedDevice {
     Cell cell{},normal{0,1,0};
@@ -75,6 +77,10 @@ class Session {
     std::optional<SharedWorld> latestWorld_;
     bool host_=false;
     TeamSite team_{};
+    radio::Network radios_{};
+    std::function<std::optional<Vec>(const Avatar&,radio::Action)> radioGate_;
+    bool radioAction(uint8_t,radio::Action,uint8_t);
+    bool radioAudible(uint8_t,uint8_t,uint8_t) const;
     std::array<CrewLife,4> life_{};
     uint64_t lifeTick_=0;
     std::optional<Vec> rescueSpawn_;
@@ -117,7 +123,11 @@ public:
     bool enableVoice(const voice::Key& key){return (hosting()||guest())&&secureVoice_.enable(key,voiceContext_);}
     void disableVoice(){secureVoice_.clear();discardVoice();}
     bool voiceEnabled() const{return secureVoice_.enabled();}
-    bool submitVoice(const voice::Pcm&,uint64_t now);
+    bool submitVoice(const voice::Pcm&,uint64_t now,uint8_t route=0,bool echoAllowed=false);
+    bool requestRadio(radio::Action,uint8_t,uint64_t);
+    void radioGate(std::function<std::optional<Vec>(const Avatar&,radio::Action)> gate){radioGate_=std::move(gate);}
+    std::string saveRadios() const{return radio::save(radios_);}
+    bool loadRadios(std::string_view bytes){if(!hosting())return false;auto n=radio::restore(bytes);if(!n)return false;radios_=*n;scene_.radios=radios_;return true;}
     std::optional<voice::Frame> takeVoice(){if(voiceFrames_.empty())return {};auto f=voiceFrames_.front();voice::wipePcm(voiceFrames_.front().pcm);voiceFrames_.pop_front();return f;}
     void discardVoice(){for(auto& f:voiceFrames_)voice::wipePcm(f.pcm);voiceFrames_.clear();}
 

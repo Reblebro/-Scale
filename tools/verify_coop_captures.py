@@ -15,7 +15,7 @@ def read_ppm(path):
     return w,h,b
 
 def compare(root, suffix=""):
-    names=("macro-control","macro-micro","micro-giant","shoulder-giant","shoulder-pair","dismounted")
+    names=("macro-control","macro-micro","micro-giant","shoulder-giant","shoulder-pair","dismounted","radio-control","radio-walkie","radio-speaker","radio-deep","radio-relay")
     frames={}
     for name in names:
         stem=root/f"frame-coop-{name}.ppm"
@@ -42,6 +42,18 @@ def compare(root, suffix=""):
     if len(colors)<40 or max(colors.values())>.85*colors.total():
         raise ValueError("Carrier/rider overview is clipped or flat")
 
+    for name in names[7:]:
+        rw,rh,rgb=frames[name]
+        patch=Counter(rgb[3*(y*rw+x):3*(y*rw+x)+3] for y in range(rh//4,3*rh//4,2) for x in range(rw//4,3*rw//4,2))
+        if len(patch)<50 or max(patch.values())>.9*patch.total(): raise ValueError(f"Invalid radio view: {name}")
+    if len({frames[n][2] for n in names[7:]})!=4: raise ValueError("Radio frames duplicate")
+    rw,rh,control=frames["radio-control"]
+    ww,wh,walkie=frames["radio-walkie"]
+    if (rw,rh)!=(ww,wh): raise ValueError("Radio matched control dimensions differ")
+    changes=sum(max(abs(control[i+k]-walkie[i+k]) for k in range(3))>=20 for i in range(0,len(control),3))
+    if changes<100: raise ValueError(f"Physical handset not distinguishable: {changes} pixels")
+    print(f"PASS physical radio matched handset: {changes} pixels changed")
+    print(f"PASS physical radio {'WARP' if suffix else 'GL'}: four native radio scenes")
     print(f"PASS co-op native {'WARP' if suffix else 'GL'}: six real frames, {changed} control changes >=20 ({center} center)")
 
 if __name__=="__main__":

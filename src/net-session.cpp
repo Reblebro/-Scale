@@ -11,7 +11,7 @@ void vec(Bytes& b,Vec p){scalar(b,p.x);scalar(b,p.y);scalar(b,p.z);}
 Vec readVec(std::span<const uint8_t> b,std::size_t p){return {real(b,p),real(b,p+8),real(b,p+16)};}
 bool position(Vec p){return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&
     std::abs(p.x)<=2048&&std::abs(p.z)<=2048&&p.y>=0&&p.y<=96;}
-constexpr std::size_t AvatarSize=56,EditSize=25,DeviceSize=24,BaseSceneSize=177+4*ItemLimit,SceneSize=BaseSceneSize+16+4*13;
+constexpr std::size_t AvatarSize=56,EditSize=25,DeviceSize=24,BaseSceneSize=177+4*ItemLimit,LifeSceneSize=BaseSceneSize+16+4*13,SceneSize=LifeSceneSize+4*43+30;
 static_assert(12+SceneSize+4*AvatarSize<=MaxPayload);
 void putEdit(Bytes& b,const Edit& e){
     b.push_back(uint8_t(e.level));b.push_back(uint8_t(e.id));b.push_back(uint8_t(e.architectural));b.push_back(uint8_t(bool(e.surface)));
@@ -61,7 +61,7 @@ bool validScene(const SharedScene& s){
         std::all_of(s.chestStock.begin(),s.chestStock.end(),[](uint32_t n){return n<=100000;})&&
         (!s.team.present?(!s.team.open&&!s.team.cleared&&!s.team.beacon):
             position(s.team.origin.v())&&s.team.origin.y>=1&&s.team.origin.y<94)&&
-        std::all_of(s.life.begin(),s.life.end(),validLife);
+        std::all_of(s.life.begin(),s.life.end(),validLife)&&radio::valid(s.radios);
 }
 void putScene(Bytes& b,const SharedScene& s){
     b.push_back(s.scoutPresent);b.push_back(s.scoutPiloted);b.push_back(s.witnessPresent);b.push_back(s.northAnomaly);
@@ -72,6 +72,11 @@ void putScene(Bytes& b,const SharedScene& s){
     for(bool flag:{s.team.present,s.team.open,s.team.cleared,s.team.beacon})b.push_back(flag);
     for(int v:{s.team.origin.x,s.team.origin.y,s.team.origin.z})write32(b,std::bit_cast<uint32_t>(int32_t(v)));
     for(auto l:s.life){b.push_back(l.downed);write32(b,l.submergedMs);write32(b,l.bleedMs);write32(b,l.graceMs);}
+    for(const auto& u:s.radios.units){
+        for(auto v:{u.tier,u.channel,u.resin,u.amber,u.pearl,uint8_t(u.dropped),uint8_t(u.echo)})b.push_back(v);
+        write32(b,u.epoch);vec(b,u.point);scalar(b,u.scale);
+    }
+    b.push_back(s.radios.relay);vec(b,s.radios.tower);b.push_back(s.radios.pingSlot);write32(b,s.radios.pingSerial);
 }
 std::optional<SharedScene> getScene(std::span<const uint8_t> b){
     if(b.size()!=SceneSize||b[0]>1||b[1]>1||b[2]>1||b[3]>1)return {};
@@ -90,6 +95,13 @@ std::optional<SharedScene> getScene(std::span<const uint8_t> b){
         const auto o=off+16+i*13;if(b[o]>1)return {};
         s.life[i]={read32(b,o+1),read32(b,o+5),read32(b,o+9),bool(b[o])};
     }
+    for(unsigned i=0;i<4;++i){
+        const auto o=LifeSceneSize+i*43;if(b[o+5]>1||b[o+6]>1)return {};
+        auto& u=s.radios.units[i];u.tier=b[o];u.channel=b[o+1];u.resin=b[o+2];u.amber=b[o+3];u.pearl=b[o+4];
+        u.dropped=bool(b[o+5]);u.echo=bool(b[o+6]);u.epoch=read32(b,o+7);u.point=readVec(b,o+11);u.scale=real(b,o+35);
+    }
+    constexpr auto r=LifeSceneSize+4*43;if(b[r]>1)return {};
+    s.radios.relay=bool(b[r]);s.radios.tower=readVec(b,r+1);s.radios.pingSlot=b[r+25];s.radios.pingSerial=read32(b,r+26);
     if(!validScene(s))return {};
     return s;
 }
@@ -160,7 +172,7 @@ bool Session::join(Address bind,Invite invite,uint64_t nonce,uint64_t now){
 void Session::close(){
     disableVoice();voiceContext_=0;lobby_.close();roster_={};tracks_={};receivedAt_={};peerIdentity_={};admitted_={};worldSend_={};worldSent_={};worldRecv_={};
     scene_={};worldWire_.clear();worldGeneration_=0;lastBroadcast_=remoteClock_=remoteAt_=0;broadcasted_=worldReady_=host_=false;
-    correction_.reset();worldPending_.reset();latestWorld_.reset();team_={};life_={};lifeTick_=0;rescueSpawn_.reset();
+    correction_.reset();worldPending_.reset();latestWorld_.reset();team_={};life_={};radios_={};lifeTick_=0;rescueSpawn_.reset();
 }
 bool Session::publishWorld(const SharedWorld& world){
     if(!hosting())return false;
@@ -261,30 +273,94 @@ void Session::tickLife(uint64_t now){
     }
     scene_.life=life_;
 }
+bool Session::radioAction(uint8_t slot,radio::Action action,uint8_t value){
+    using radio::Action;
+    if(!hosting()||slot>=4||!roster_[slot])return false;
+    auto& u=radios_.units[slot];const auto& actor=*roster_[slot];
+    if(action==Action::ConsentOff){u.echo=false;scene_.radios=radios_;return true;}
+    if(life_[slot].downed)return false;
+    if(action==Action::ConsentOn){u.echo=true;scene_.radios=radios_;return true;}
+    if(action==Action::Channel){if(!u.tier||u.dropped||value<1||value>4)return false;u.channel=value;}
+    else if(action==Action::Ping){if(u.tier!=2||u.dropped)return false;radios_.pingSlot=slot;++radios_.pingSerial;}
+    else if(action==Action::PickUp){
+        if(u.tier&&!u.dropped)return false;
+        if(value>=4||!radios_.units[value].dropped)return false;
+        auto& found=radios_.units[value];
+        if(length(actor.feet-found.point)>std::max(.08,actor.height*.75))return false;
+        if(!visible_||!visible_(lifeEye(actor.feet,actor.height),found.point+Vec{0,.06*found.scale,0}))return false;
+        if(value==slot)u.dropped=false;
+        else {
+            if(u.tier)return false;
+            u.tier=found.tier;u.channel=found.channel;found.tier=0;found.dropped=false;
+        }
+    }else {
+        if(!radioGate_)return false;
+        if(action==Action::Resin&&u.resin>=99)return false;
+        if(action==Action::Amber&&u.amber>97)return false;
+        if(action==Action::Pearl&&u.pearl>=99)return false;
+        if(action==Action::Walkie&&(u.tier||!u.resin))return false;
+        if(action==Action::Deep&&(u.tier!=1||u.dropped||u.amber<2||!u.pearl))return false;
+        if(action==Action::Relay&&radios_.relay)return false;
+        if(action==Action::Drop&&(!u.tier||u.dropped))return false;
+        auto point=radioGate_(actor,action);if(!point||!radio::pointValid(*point))return false;
+        switch(action){
+            case Action::Resin:++u.resin;break;
+            case Action::Amber:u.amber+=2;break;
+            case Action::Pearl:++u.pearl;break;
+            case Action::Walkie:--u.resin;u.tier=1;break;
+            case Action::Deep:u.amber-=2;--u.pearl;u.tier=2;break;
+            case Action::Relay:radios_.relay=true;radios_.tower=*point;break;
+            case Action::Drop:u.dropped=true;u.point=*point;u.scale=actor.height/PlayerHeight;break;
+            default:return false;
+        }
+    }
+    scene_.radios=radios_;return true;
+}
+bool Session::requestRadio(radio::Action action,uint8_t value,uint64_t now){
+    if(hosting())return radioAction(0,action,value);
+    if(!worldReady_||localSlot()>=4)return false;
+    return lobby_.queue(0,Channel::Control,Bytes{'Q',1,uint8_t(action),value},now);
+}
+bool Session::radioAudible(uint8_t from,uint8_t to,uint8_t route) const{
+    if(!route)return true;
+    if(from>=4||to>=4||!roster_[from]||!roster_[to])return false;
+    return radio::path(scene_.radios,from,to,route,lifeEye(roster_[from]->feet,roster_[from]->height),
+                       lifeEye(roster_[to]->feet,roster_[to]->height)).strength>0;
+}
 void Session::acceptVoice(const Packet& p,std::optional<uint8_t> expected,uint64_t now){
     auto f=secureVoice_.open(p.payload,expected);
-    if(!f||f->route!=0||f->slot==localSlot()||!roster_[f->slot])return;
-    if(voiceFrames_.size()>=24){voice::wipePcm(voiceFrames_.front().pcm);voiceFrames_.pop_front();}
-    voiceFrames_.push_back(*f);voice::wipePcm(f->pcm);
-    // Only the authenticated, admitted origin can be relayed. The original
-    // ciphertext is never decrypted and resent as plaintext.
-    if(hosting())for(auto i:lobby_.slots())if(i!=f->slot&&i<4&&admitted_[i])
+    if(!f)return;
+    if(f->slot==localSlot()||!roster_[f->slot]||(f->route&&!radio::transmit(scene_.radios,f->slot,f->route))){
+        voice::wipePcm(f->pcm);return;
+    }
+    if(radioAudible(f->slot,localSlot(),f->route)){
+        if(voiceFrames_.size()>=24){voice::wipePcm(voiceFrames_.front().pcm);voiceFrames_.pop_front();}
+        voiceFrames_.push_back(*f);
+    }
+    voice::wipePcm(f->pcm);
+    // Forward authenticated ciphertext only to admitted, eligible receivers.
+    if(hosting())for(auto i:lobby_.slots())if(i!=f->slot&&i<4&&admitted_[i]&&radioAudible(f->slot,i,f->route))
         lobby_.queue(i,Channel::Voice,p.payload,now);
 }
-bool Session::submitVoice(const voice::Pcm& pcm,uint64_t now){
+bool Session::submitVoice(const voice::Pcm& pcm,uint64_t now,uint8_t route,bool echoAllowed){
     const auto slot=localSlot();
-    if(!secureVoice_.enabled()||!ready()||slot>=4||!roster_[slot])return false;
-    auto wire=secureVoice_.seal(slot,pcm);
+    if(!secureVoice_.enabled()||!ready()||slot>=4||!roster_[slot]||
+        (route&&!radio::transmit(scene_.radios,slot,route)))return false;
+    auto wire=secureVoice_.seal(slot,pcm,route,echoAllowed&&scene_.radios.units[slot].echo);
     if(wire.empty())return false;
     if(hosting()){
-        bool sent=false;for(auto i:lobby_.slots())if(i<4&&admitted_[i])sent=lobby_.queue(i,Channel::Voice,wire,now)||sent;
+        bool sent=false;for(auto i:lobby_.slots())if(i<4&&admitted_[i]&&radioAudible(slot,i,route))sent=lobby_.queue(i,Channel::Voice,wire,now)||sent;
         return sent;
     }
     return lobby_.queue(0,Channel::Voice,wire,now);
 }
 void Session::ingestHost(uint8_t slot,const Packet& p,uint64_t now){
     if(p.channel==Channel::Voice){if(roster_[slot])acceptVoice(p,slot,now);return;}
-    if(!roster_[slot]||life_[slot].downed)return;
+    if(!roster_[slot])return;
+    if(p.channel==Channel::Control&&p.payload.size()==4&&p.payload[0]=='Q'&&p.payload[1]==1&&p.payload[2]<=unsigned(radio::Action::ConsentOff)){
+        radioAction(slot,radio::Action(p.payload[2]),p.payload[3]);return;
+    }
+    if(life_[slot].downed)return;
     auto& actor=*roster_[slot];
     if(p.channel==Channel::Snapshot){
         auto requested=decodeAvatar(p.payload);
@@ -323,7 +399,7 @@ void Session::ingestGuest(const Packet& p,uint64_t now){
     }
     if(p.channel!=Channel::Snapshot)return;
     const auto b=std::span(p.payload);
-    if(b.size()<12+SceneSize||b[0]!='R'||b[1]!=2||b[2]>4||b[3]||b.size()!=12+SceneSize+AvatarSize*b[2])return;
+    if(b.size()<12+SceneSize||b[0]!='R'||b[1]!=3||b[2]>4||b[3]||b.size()!=12+SceneSize+AvatarSize*b[2])return;
     const auto clock=r64(b,4);if(clock<remoteClock_)return;
     auto s=getScene(b.subspan(12,SceneSize));if(!s)return;
     std::array<std::optional<Avatar>,4> next{};
@@ -346,6 +422,7 @@ void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
             a.feet=roster_[0]->feet;a.posture=roster_[0]->posture;a.carrier=roster_[0]->carrier;}}
         if(validAvatar(a)&&(!roster_[0]||!life_[0].downed))roster_[0]=a;
         if(validScene(shared))scene_=shared;
+        scene_.radios=radios_;
         auto slots=lobby_.slots();
         for(uint8_t i=1;i<4;++i){
             const auto identity=lobby_.identity(i);
@@ -354,6 +431,10 @@ void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
                 // receipts, chest balances, or a previous partner's consent.
                 roster_[i].reset();admitted_[i]=false;worldSent_[i]=0;worldSend_[i]={};receivedAt_[i]=0;
                 peerIdentity_[i]=identity;life_[i]={};
+                auto& radio=radios_.units[i];const auto epoch=radio.epoch+1;
+                if(!radio.dropped)radio=scale::radio::Unit{};
+                radio.echo=false;radio.resin=radio.amber=radio.pearl=0;radio.epoch=epoch;scene_.radios=radios_;
+
                 for(auto at=voiceFrames_.begin();at!=voiceFrames_.end();)if(at->slot==i){voice::wipePcm(at->pcm);at=voiceFrames_.erase(at);}else ++at;
                 if(slotReset_)slotReset_(i);
             }
@@ -372,10 +453,10 @@ void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
                 }
             }
         }
-        tickLife(now);tickCrew();scene_.team=team_;scene_.life=life_;
+        tickLife(now);tickCrew();scene_.team=team_;scene_.life=life_;scene_.radios=radios_;
         if(roster_[0]&&(roster_[0]->posture==Posture::Perched||roster_[0]->posture==Posture::Navigator))correction_=roster_[0];
         if(!broadcasted_||now-lastBroadcast_>=33){
-            Bytes b{'R',2,0,0};u64(b,now);putScene(b,scene_);
+            Bytes b{'R',3,0,0};u64(b,now);putScene(b,scene_);
             for(auto& remote:roster_)if(remote){auto data=encodeAvatar(*remote);if(!data.empty()){++b[2];b.insert(b.end(),data.begin(),data.end());}}
             for(unsigned i:slots)if(admitted_[i])lobby_.queue(i,Channel::Snapshot,b,now);
             lastBroadcast_=now;broadcasted_=true;

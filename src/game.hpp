@@ -101,6 +101,20 @@ class Game {
     std::unique_ptr<scale::voice::Devices> coopVoice;
     bool coopVoiceArmed=false,coopVoiceFocused=false;
     uint64_t coopVoiceOutputAt=0;
+    std::array<scale::radio::Echo,4> coopEcho;
+    std::array<scale::radio::Filter,4> coopRadioFilters;
+    std::array<uint8_t,4> coopVoiceRoutes{};
+    std::array<uint32_t,4> coopRadioEpoch{};
+    std::array<uint64_t,4> coopRadioLast{};
+    uint64_t coopEchoAt=0,coopPingAt=0;
+    uint32_t coopPingSeen=0;
+    bool coopRadioTx=false,coopEchoOptIn=false;
+    int coopRadioRecipe=0;
+    std::filesystem::path coopRadioFile;
+    std::string coopRadioPrior;
+    bool coopRadioKey(int key);
+    void closeCoopRadios();
+    std::array<Mesh,3> coopRadioMeshes;
     std::array<Mesh,3> coopAvatarMeshes;
     Mesh coopTorchMesh,coopChestMesh,coopToolMesh,coopRifleMesh,coopNorthAnomaly,coopLatchMesh,coopBeaconMesh,coopSOSMesh;
     std::optional<Vec> coopChest;
@@ -718,6 +732,7 @@ public:
     bool startCoopHost(scale::net::Address bind,uint64_t token,bool direct);
     bool startCoopGuest(scale::net::Invite invite,uint64_t nonce);
     bool enableCoopVoice(const scale::voice::Key&,const scale::voice::Settings&);
+    bool configureCoopRadios(const std::filesystem::path&);
     bool voicePTT() const{return coopVoice&&coopVoice->settings.mode==scale::voice::Mode::PushToTalk;}
     void voiceFrame(bool active,bool held);
     void verifyCoopRender(const std::filesystem::path& data,const std::filesystem::path& prefix);

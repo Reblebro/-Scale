@@ -8,8 +8,11 @@
 #include <algorithm>
 #include <cmath>
 #include <random>
+#include <fstream>
+#include <sstream>
 using namespace scale::net;
 namespace {
+bool coopProofHideRadio=false;
 bool coopProofHideActors=false; // isolated native capture only
 bool equalEdit(const Edit& a,const Edit& b){return a.level==b.level&&a.position==b.position&&a.id==b.id&&a.surface==b.surface&&a.architectural==b.architectural;}
 SharedWorld sharedWorld(const World& w,const std::unordered_map<Cell,Device,CellHash>& devices){
@@ -126,6 +129,46 @@ bool Game::startCoopHost(Address bind,uint64_t token,bool direct){
         else{if(!shared||!homestead::canReceive(stock))return false;--shared;stock+=FullBlock;}
         return true;
     });
+    next->radioGate([this](const Avatar& actor,scale::radio::Action action)->std::optional<Vec>{
+        using scale::radio::Action;
+        if(actor.slot>=4||actor.posture==Posture::Pilot||actor.posture==Posture::Navigator||actor.posture==Posture::Perched)return {};
+        const auto at=actor.feet;const double scale=actor.height/PlayerHeight;
+        auto& stock=actor.slot==0?bag:coopStocks[actor.slot];
+        auto pay=[&](std::initializer_list<std::pair<int,int>> costs){
+            for(auto [id,n]:costs)if(stock[id]<n*FullBlock)return false;
+            for(auto [id,n]:costs)stock[id]-=n*FullBlock;
+            return true;
+        };
+        if(action==Action::Drop||action==Action::Relay){
+            if(action==Action::Relay&&actor.height<1.4)return {};
+            const double width=action==Action::Relay?1.:scale*.28;
+            const auto forward=Vec{std::sin(actor.yaw),0,-std::cos(actor.yaw)};
+            Vec p=at+forward*(action==Action::Relay?2.:std::max(.006,scale*.65))+Vec{0,.02,0};
+            // A supported placement, no clipping or unbounded remote coordinates.
+            const auto drop=world.sweep(p,width,1,-std::max(.025,width*2.),action==Action::Relay?2.7:1.5);
+            p.y+=drop;
+            if(drop<=-std::max(.025,width*2.)+1e-6||world.overlaps(p,width,action==Action::Relay?2.7:1.5)||!scale::radio::pointValid(p))return {};
+            if(action==Action::Relay){
+                if(world.waterAt(p)||std::hypot(at.x-.5,at.z-2)>24||at.y<25||at.y>=39)return {};
+                if(!pay({{Copper,4},{Iron,3},{Quartz,2}}))return {};
+            }
+            return p;
+        }
+        if(action==Action::Pearl){
+            const Vec eye=lifeEye(at,actor.height);
+            if(!world.waterAt(eye)||!world.waterAt(eye+Vec{0,1.5,0})||!world.ray(eye,{0,-1,0},0,4.)||!pay({{Quartz,1}}))return {};
+            return at;
+        }
+        if(actor.height<1.4||world.waterAt(lifeEye(at,actor.height)))return {};
+        const bool workbench=length(at-(CraftTable.v()+Vec{.5,0,.5}))<6.;
+        const bool field=length(at-(CampStation.v()+Vec{.5,0,.5}))<6.||
+            std::any_of(devices.begin(),devices.end(),[&](const auto& e){return e.second.id==Fabricator&&length(at-e.first.v())<6.;});
+        if(action==Action::Resin&&workbench&&pay({{Timber,1}}))return at;
+        if(action==Action::Walkie&&workbench&&pay({{Copper,2},{Quartz,1}}))return at;
+        if(action==Action::Amber&&field&&pay({{Quartz,2}}))return at;
+        if(action==Action::Deep&&field)return at;
+        return {};
+    });
     next->teamGates([this](const Avatar& a){return world.waterAt(lifeEye(a.feet,a.height));},
         [this](Vec from,Vec to){
             const Vec diff=to-from;const double reach=length(diff);
@@ -159,52 +202,162 @@ bool Game::enableCoopVoice(const scale::voice::Key& key,const scale::voice::Sett
     message("Encrypted co-op voice enabled | explicit mic mode");
     return true; // No SDL microphone or playback device opened until active play.
 }
+bool Game::coopRadioKey(int key){
+    using namespace platform;using scale::radio::Action;
+    if(!coopSession->ready()||coopDowned())return false;
+    const auto slot=coopSession->localSlot();if(slot>=4)return false;
+    const auto& state=coopSession->scene().radios;const auto& own=state.units[slot];
+    auto request=[&](Action a,uint8_t v=0){const bool ok=coopSession->requestRadio(a,v,coopClock);
+        message(ok?"Radio request accepted / awaiting host":"Radio action blocked: station, resources or range");return true;};
+    if(key==F4){coopRadioRecipe=(coopRadioRecipe+1)%6;return true;}
+    if(key==F5){static constexpr Action actions[]={Action::Resin,Action::Amber,Action::Pearl,Action::Walkie,Action::Deep,Action::Relay};return request(actions[coopRadioRecipe]);}
+    if(key==F6){coopRadioTx=!coopRadioTx;message(coopRadioTx?"Radio transmit selected | tune channel":"Proximity transmit selected");return true;}
+    if(key==F9)return request(Action::Channel,own.channel%4+1);
+    if(key==F10)return request(Action::Ping);
+    if(key==F12){
+        coopEchoOptIn=!coopEchoOptIn;
+        if(!coopEchoOptIn)for(auto& e:coopEcho)e.clear();
+        return request(coopEchoOptIn?Action::ConsentOn:Action::ConsentOff);
+    }
+    if(key==G){
+        if(!own.tier||own.dropped)for(uint8_t i=0;i<4;++i)if(state.units[i].dropped&&length(feet-state.units[i].point)<=std::max(.08,PlayerHeight*body()*.75))return request(Action::PickUp,i);
+        if(own.tier&&!own.dropped)return request(Action::Drop);
+    }
+    return false;
+}
+bool Game::configureCoopRadios(const std::filesystem::path& path){
+    if(!coopSession||!coopSession->hosting()||!world.seed||path.extension()!=".scale-radio"||path==saveFile)return false;
+    std::error_code ec;
+    if(std::filesystem::is_symlink(path,ec))return false;
+    if(std::filesystem::exists(path,ec)){
+        if(ec||!std::filesystem::is_regular_file(path,ec)||std::filesystem::file_size(path,ec)>2200)return false;
+        std::ifstream input(path,std::ios::binary);std::string tag;uint64_t seed=0;
+        if(!(input>>tag>>seed)||tag!="SCALE-RADIO-WORLD-1"||seed!=*world.seed)return false;
+        input.ignore(std::numeric_limits<std::streamsize>::max(),'\n');
+        std::string bytes((std::istreambuf_iterator<char>(input)),{});
+        if(!coopSession->loadRadios(bytes))return false;
+        coopRadioPrior="SCALE-RADIO-WORLD-1 "+std::to_string(seed)+"\n"+bytes;
+    }
+    coopRadioFile=path;return true;
+}
+void Game::closeCoopRadios(){
+    if(coopRadioFile.empty()||!coopSession||!coopSession->hosting()||!world.seed)return;
+    const std::string bytes="SCALE-RADIO-WORLD-1 "+std::to_string(*world.seed)+"\n"+coopSession->saveRadios();
+    if(bytes==coopRadioPrior)return;
+    std::error_code ec;
+    if(std::filesystem::is_symlink(coopRadioFile,ec))return;
+    if(std::filesystem::exists(coopRadioFile,ec)){
+        if(ec||coopRadioPrior.empty()||!std::filesystem::is_regular_file(coopRadioFile,ec)||std::filesystem::file_size(coopRadioFile,ec)>2200)return;
+        std::ifstream in(coopRadioFile,std::ios::binary);std::string actual((std::istreambuf_iterator<char>(in)),{});
+        if(actual!=coopRadioPrior)return; // never replace unrelated/concurrently changed data
+    }
+    auto temp=coopRadioFile;temp+=".pending";
+    if(std::filesystem::exists(temp,ec)||std::filesystem::is_symlink(temp,ec))return;
+    {std::ofstream out(temp,std::ios::binary);if(!(out<<bytes))return;}
+    std::filesystem::rename(temp,coopRadioFile,ec);
+    if(ec){std::cerr<<"Radio save preserved; new state pending: "<<temp<<"\n";return;}
+    coopRadioPrior=bytes;
+}
 void Game::voiceFrame(bool active,bool held){
     if(!coopVoice||!coopSession)return;
     using namespace scale::voice;
     auto& audio=*coopVoice;
     if(!active||!coopSession->ready()||!coopSession->voiceEnabled()||audio.settings.mode==Mode::Muted){
         if(coopVoiceFocused)audio.stop();
+        for(auto& e:coopEcho)e.clear();
+        coopRadioFilters={};coopVoiceRoutes={};coopRadioLast={};
+        if(coopEchoOptIn){coopEchoOptIn=false;coopSession->requestRadio(scale::radio::Action::ConsentOff,0,coopClock);}
         coopVoiceFocused=false;coopVoiceArmed=false;coopVoiceOutputAt=0;coopSession->discardVoice();return;
     }
+    const auto own=coopSession->localSlot();if(own>=4)return;
+    const auto& scene=coopSession->scene();const auto& radios=scene.radios;
+    const auto& local=radios.units[own];
     if(!coopVoiceFocused){coopVoiceFocused=true;coopVoiceArmed=!held;}
     if(!held)coopVoiceArmed=true;
-    const bool capture=audio.settings.mode==Mode::OpenMic||
-        (audio.settings.mode==Mode::PushToTalk&&held&&coopVoiceArmed);
+    const bool capture=audio.settings.mode==Mode::OpenMic||(audio.settings.mode==Mode::PushToTalk&&held&&coopVoiceArmed);
     if(audio.capture(capture)){
         for(unsigned i=0;i<3;++i){
             auto pcm=audio.read();if(!pcm)break;
-            coopSession->submitVoice(*pcm,coopClock);wipePcm(*pcm);
+            // Do not silently broadcast proximity if a radio is missing.
+            if(!coopRadioTx||scale::radio::transmit(radios,own,local.channel))
+                coopSession->submitVoice(*pcm,coopClock,coopRadioTx?local.channel:0,coopEchoOptIn&&local.echo);
+            wipePcm(*pcm);
         }
     }
-    while(auto frame=coopSession->takeVoice()){if(frame->slot<4&&frame->route==0)
-        audio.jitter[frame->slot].push(*frame,coopClock);wipePcm(frame->pcm);}
+    for(uint8_t slot=0;slot<4;++slot){
+        if(coopRadioEpoch[slot]!=radios.units[slot].epoch||!coopSession->roster()[slot]){
+            coopRadioEpoch[slot]=radios.units[slot].epoch;audio.jitter[slot].reset();audio.mixers[slot]={};
+            coopRadioFilters[slot]={};coopEcho[slot].clear();coopRadioLast[slot]=0;
+        }
+        if(!coopEchoOptIn||!local.echo||!radios.units[slot].echo)coopEcho[slot].clear();
+        else coopEcho[slot].expire(coopClock);
+    }
+    while(auto frame=coopSession->takeVoice()){
+        if(frame->slot<4){
+            const auto slot=frame->slot;
+            if(coopVoiceRoutes[slot]!=frame->route){
+                audio.jitter[slot].reset();audio.mixers[slot]={};coopRadioFilters[slot]={};coopEcho[slot].clear();
+                coopVoiceRoutes[slot]=frame->route;
+            }
+            if(!frame->echoAllowed)coopEcho[slot].clear();
+            audio.jitter[slot].push(*frame,coopClock);
+            if(frame->route)coopEcho[slot].record(frame->pcm,coopClock,coopEchoOptIn&&local.echo&&radios.units[slot].echo&&frame->echoAllowed);
+            coopRadioLast[slot]=coopClock;
+        }
+        wipePcm(frame->pcm);
+    }
     if(!audio.output())return;
     if(!coopVoiceOutputAt)coopVoiceOutputAt=coopClock;
-    const auto own=coopSession->localSlot();
     const Vec listener=camera();
+    const bool nearbyWitness=scene.witnessPresent&&length(scene.witness-listener)<12.;
+    bool lone=true;
+    for(const auto& peer:coopSession->roster())if(peer&&peer->slot!=own&&length(peer->feet-feet)<2.5)lone=false;
+    if(nearbyWitness&&lone&&coopEchoOptIn&&local.echo&&(!coopEchoAt||coopClock-coopEchoAt>30000)){
+        for(uint8_t slot=0;slot<4;++slot)if(slot!=own&&coopRadioLast[slot]&&coopClock-coopRadioLast[slot]>240&&
+            coopEcho[slot].start(coopClock,radios.units[slot].echo)){coopEchoAt=coopClock;break;}
+    }
     for(unsigned block=0;block<3&&audio.queuedBlocks()<2;++block){
-        Stereo mixed{};
-        const auto at=std::max(coopClock,coopVoiceOutputAt);
+        Stereo mixed{};const auto at=std::max(coopClock,coopVoiceOutputAt);
         for(uint8_t slot=0;slot<4;++slot){
             if(slot==own)continue;
             auto actor=coopSession->visual(slot,coopClock);
             if(!actor){audio.jitter[slot].reset();audio.mixers[slot]={};continue;}
-            auto frame=audio.jitter[slot].pull(at);if(!frame)continue;
-            const Vec source=lifeEye(actor->feet,actor->height),offset=source-listener;
-            const double range=length(offset);
-            bool blocked=false,cavity=false;
-            const double maxRange=radius(actor->height);
-            if(range<maxRange){
-                const int tier=std::clamp(precision,0,4);
-                if(range>1e-5){
-                    const auto hit=world.ray(listener,offset/range,tier,range);
-                    blocked=hit&&hit->distance<range-std::max(.0005,actor->height*.008);
-                }
-                const auto ceiling=world.ray(listener,{0,1,0},tier,std::max(.006,body()*.9));
-                cavity=bool(ceiling);
+            auto frame=audio.jitter[slot].pull(at);
+            const auto route=coopVoiceRoutes[slot];
+            bool mimic=false;
+            if(!frame&&nearbyWitness&&lone&&route){frame=coopEcho[slot].pull(coopClock,coopEchoOptIn&&local.echo&&radios.units[slot].echo);mimic=bool(frame);}
+            bool squelch=false;
+            if(!frame&&route&&coopRadioLast[slot]&&coopClock-coopRadioLast[slot]>180){
+                frame=coopRadioFilters[slot].release();squelch=bool(frame);
             }
-            auto ac=spatial(source,listener,yaw,actor->height,world.waterAt(source)||world.waterAt(listener),blocked,cavity,audio.settings.pitch);
+            if(!frame)continue;
+            Vec source=lifeEye(actor->feet,actor->height);auto offset=source-listener;
+            double range=length(offset);
+            bool blocked=false,cavity=false;
+            const int tier=std::clamp(precision,0,4);
+            if(range>1e-5&&(route||range<radius(actor->height))){
+                const auto reach=std::min(range,64.);
+                const auto hit=world.ray(listener,offset/range,range>20.?0:tier,reach);
+                blocked=hit&&hit->distance<reach-std::max(.0005,actor->height*.008);
+            }
+            cavity=bool(world.ray(listener,{0,1,0},tier,std::max(.006,body()*.9)));
+            const bool wet=world.waterAt(source)||world.waterAt(listener);
+            auto ac=spatial(source,listener,yaw,actor->height,wet,blocked,cavity,audio.settings.pitch);
+            if(route){
+                const auto path=scale::radio::path(radios,slot,own,route,source,listener);
+                if(path.strength<=0){wipePcm(*frame);coopEcho[slot].clear();continue;}
+                if(!squelch){
+                    const bool interference=nearbyWitness||(scene.witnessPresent&&length(scene.witness-source)<12.);
+                    auto filtered=coopRadioFilters[slot].process(*frame,path.strength,blocked,wet,path.tier==2,interference,mimic);
+                    wipePcm(*frame);frame=filtered;wipePcm(filtered);
+                }
+                if(path.speaker){
+                    auto d=path.point-listener;const auto distance=length(d);
+                    bool wall=false;if(distance>1e-6){auto hit=world.ray(listener,d/distance,tier,distance);wall=hit&&hit->distance<distance-.001;}
+                    ac=spatial(path.point,listener,yaw,PlayerHeight*path.scale,world.waterAt(path.point)||world.waterAt(listener),wall,cavity,false);
+                    ac.gain=path.strength*(wall?.17:1.);
+                }else ac={path.strength,0,1.,false,false};
+            }
             audio.mixers[slot].mix(*frame,mixed,ac);++audio.mixedBlocks;wipePcm(*frame);
         }
         if(!audio.write(mixed))break;
@@ -258,6 +411,10 @@ void Game::coopTick(double dt){
         }
     }
     if(coopSession->ready()){
+        const auto& radio=coopSession->scene().radios;
+        if(radio.pingSerial!=coopPingSeen){coopPingSeen=radio.pingSerial;coopPingAt=coopClock;
+            if(radio.pingSlot<4&&coopSession->roster()[radio.pingSlot]){pulseFeedbackSound(7);message("RADIO emergency ping: teammate "+std::to_string(radio.pingSlot+1));}
+        }
         bool distress=false;
         for(unsigned i=0;i<4;++i)if(coopSession->roster()[i]&&coopSession->scene().life[i].downed)distress=true;
         if(distress&&coopClock-coopSOSAt>=2500){pulseFeedbackSound(7);coopSOSAt=coopClock;}
@@ -433,6 +590,64 @@ void Game::drawCoop(){
         Geometry beacon;beacon.stone({0,0,0},.026,GateEnergyTexture,{.6f,.96f,.82f},12,20);coopBeaconMesh.upload(beacon);
         Geometry sos;sos.tube({0,0,0},{0,.18,0},.025,NorthGlowTexture,{1,.25f,.18f},12);coopSOSMesh.upload(sos);
     }
+    if(!coopRadioMeshes[0].vertices){
+        const Color bronze{.61f,.32f,.13f},black{.13f,.17f,.19f},metal{.36f,.43f,.44f},glass{.23f,.85f,.64f};
+        for(unsigned tier=0;tier<2;++tier){
+            Geometry g;const double w=tier?.12:.084,h=tier?.29:.23,d=tier?.055:.044;
+            g.box({-w,0,-d},{w,h,d},SuitRubberTexture,black);
+            g.box({-w*.91,.018,-d-.003},{w*.91,h-.014,d+.003},BrassTexture,bronze);
+            g.box({-w*.82,.035,d+.005},{w*.82,h-.024,d+.015},SuitArmorTexture,metal);
+            for(double x:{-w*.88,w*.88})for(double y:{.025,h-.025})
+                g.stone({x,y,d+.015},.009,BrassTexture,black,5,10);
+            g.box({-w*.66,h*.55,d+.016},{w*.66,h*.81,d+.025},RifleLensTexture,{.06f,.21f,.19f});
+            for(unsigned i=0;i<4;++i)g.box({-w*.52+i*w*.29,h*.59,d+.026},{-w*.35+i*w*.29,h*.67+i*.008,d+.029},SuitLightTexture,glass);
+            for(unsigned i=0;i<6;++i)g.box({-w*.66,.045+i*.013,d+.016},{w*.66,.049+i*.013,d+.022},SuitRubberTexture,black);
+            g.tube({w*.54,h,0},{w*.54,h+.16,0},.012,BrassTexture,bronze,12);
+            g.tube({w*.54,h+.10,0},{w*.54,h+.22,0},.008,SuitRubberTexture,black,12);
+            g.tube({-w*.52,h,0},{-w*.52,h+.026,0},.027,Stone,black,16);
+            g.box({-w-.012,h*.35,-.025},{-w,h*.65,.022},SuitRubberTexture,black);
+            if(tier){
+                for(double x:{-w*.49,w*.49}){
+                    g.tube({x,.103,d+.018},{x,.17,d+.018},.019,RifleLensTexture,{.8f,.42f,.12f},16);
+                    g.tube({x,.106,d+.021},{x,.165,d+.021},.009,GateEnergyTexture,{.54f,.94f,.82f},12);
+                }
+                g.stone({0,.035,d+.02},.018,NorthGlowTexture,{.8f,.28f,.10f},8,12);
+            }
+            coopRadioMeshes[tier].upload(g);
+        }
+        Geometry tower;
+        tower.box({-.52,0,-.52},{.52,.18,.52},Stone,{.37f,.36f,.32f});
+        tower.box({-.36,.18,-.30},{.36,.88,.30},SuitArmorTexture,metal);
+        tower.box({-.29,.29,.31},{.29,.74,.345},BrassTexture,bronze);
+        for(double x:{-.17,0.,.17}){
+            tower.tube({x,.36,.355},{x,.65,.355},.069,RifleLensTexture,{.6f,.36f,.14f},16);
+            tower.tube({x,.4,.37},{x,.63,.37},.034,GateEnergyTexture,{.36f,.87f,.63f},12);
+            tower.tube({x,.32,.355},{x,.39,.355},.078,BrassTexture,bronze,12);
+        }
+        tower.tube({0,.88,0},{0,2.61,0},.038,BrassTexture,bronze,16);
+        for(double side:{-1.,1.}){
+            tower.tube({side*.34,.20,0},{0,2.15,0},.025,SuitArmorTexture,metal,10);
+            tower.tube({0,1.31,0},{side*.79,1.31,0},.025,BrassTexture,bronze,10);
+            tower.tube({0,2.05,0},{side*.52,2.05,0},.018,BrassTexture,bronze,10);
+            tower.stone({side*.79,1.31,0},.047,GateEnergyTexture,glass,8,12);
+            tower.tube({side*.52,2.05,0},{side*.52,2.40,0},.018,SuitRubberTexture,black,10);
+        }
+        tower.stone({0,2.61,0},.069,GateEnergyTexture,glass,12,16);
+        coopRadioMeshes[2].upload(tower);
+    }
+    const auto& radios=coopSession->scene().radios;
+    for(const auto& u:radios.units)if(!coopProofHideRadio&&u.tier&&u.dropped)renderer.draw(coopRadioMeshes[u.tier-1],u.point,u.scale);
+    if(!coopProofHideRadio&&radios.relay)renderer.draw(coopRadioMeshes[2],radios.tower);
+    const auto ownSlot=coopSession->localSlot();
+    if(ownSlot<4){
+        const auto& u=radios.units[ownSlot];
+        if(u.tier&&!u.dropped&&!coopProofHideRadio&&!coopProofHideActors&&(!armed||coopRadioTx)){
+            const double s=body();const auto forward=viewDirection(yaw,pitch);
+            const auto right=Vec{std::cos(yaw),0,std::sin(yaw)};
+            auto place=camera()+forward*(.54*s)+right*(.19*s)+Vec{0,-.27*s,0};
+            renderer.draw(coopRadioMeshes[u.tier-1],place,s,-yaw);
+        }
+    }
     const auto& scene=coopSession->scene();
     if(scene.chestPresent)renderer.draw(coopChestMesh,scene.chest);
     if(scene.northPresent&&scene.northAnomaly)
@@ -449,6 +664,8 @@ void Game::drawCoop(){
         const unsigned pose=scene.life[slot].downed?1:a->posture==Posture::Crouch?1:a->posture==Posture::Swim?2:0;
         renderer.draw(coopAvatarMeshes[pose],a->feet,s,-a->yaw,nullptr,0,0,0,false,a->posture==Posture::Swim?-.9:0.);
         if(scene.life[slot].downed){renderer.draw(coopSOSMesh,a->feet+Vec{0,a->height*.8,0},s,0,nullptr,1.f);continue;}
+        if(!coopProofHideRadio&&radios.units[slot].tier&&!radios.units[slot].dropped)
+            renderer.draw(coopRadioMeshes[radios.units[slot].tier-1],a->feet+Vec{std::cos(a->yaw)*.24*s,.63*s,std::sin(a->yaw)*.24*s},s,-a->yaw);
         if(a->tool)renderer.draw(a->tool==PulseRifle?coopRifleMesh:coopToolMesh,
             a->feet+Vec{std::cos(a->yaw)*.26*s,.67*s,std::sin(a->yaw)*.26*s},s,-a->yaw);
         if(a->torch)renderer.draw(coopTorchMesh,a->feet+Vec{0,1.33*s,0},s,-a->yaw,nullptr,.6f,0,0,false,a->pitch);
@@ -641,6 +858,108 @@ void Game::verifyCoopRender(const std::filesystem::path& data,const std::filesys
     if(!guest->scene().team.open||!guest->scene().team.cleared||!guest->scene().team.beacon)
         throw std::runtime_error("Native team site did not replicate");
     std::cout<<"PASS native asymmetric gate: physical vent clearance, macro beacon, rubble removal, micro latch and shared state\n";
+    // The inherited avatar captures stay Ultra. Close-range radio product
+    // framing uses the High materials with short scenery draw distance to
+    // keep the real submitted packet inside the existing portable budget.
+    renderer.graphics().preset(2);renderer.graphics().distance=1;renderer.graphics().foliage=1;
+    // Real recipe/stock and saved-state path in the disposable game world.
+    using scale::radio::Action;
+    zoom=goalZoom=0;precision=0;crouched=false;clearFractal();
+    const auto radioRecipe=[&](Action action){pump(5,false);if(!coopSession->requestRadio(action,0,coopClock))
+        throw std::runtime_error("Native radio recipe rejected: "+std::to_string(unsigned(action)));};
+    bag[Timber]=FullBlock;bag[Copper]=6*FullBlock;bag[Quartz]=6*FullBlock;bag[Iron]=3*FullBlock;
+    feet=CraftTable.v()+Vec{1.5,.05,.5};yaw=0;pitch=0;
+    radioRecipe(Action::Resin);radioRecipe(Action::Walkie);
+    if(bag[Timber]||bag[Copper]!=4*FullBlock||bag[Quartz]!=5*FullBlock)
+        throw std::runtime_error("Native walkie stock not conserved");
+    feet=hostFeet;pitch=-.10;yaw=0;pump(5,false);
+    coopProofHideRadio=true;shot("coop-radio-control");coopProofHideRadio=false;shot("coop-radio-walkie");
+    // Stable dry physical floor; camera sees the same speaker model that
+    // other players receive through the authoritative radio snapshot.
+    feet={19.2,61.001,23.5};yaw=Pi/2;pitch=-.6;
+    radioRecipe(Action::Drop);pump(10,false);
+    const auto speaker=coopSession->scene().radios.units[0].point;
+    if(!guest->scene().radios.units[0].dropped)throw std::runtime_error("Native dropped speaker snapshot absent");
+    const auto pickupFeet=feet;
+    feet=speaker+Vec{0,.012,.46};zoom=goalZoom=1.;precision=1;aimAt(speaker+Vec{0,.18,0});shot("coop-radio-speaker");
+    feet=pickupFeet;zoom=goalZoom=0;precision=0;
+    if(!coopSession->requestRadio(Action::PickUp,0,coopClock))throw std::runtime_error("Native speaker pickup rejected");
+    // Search the actual seeded coastal terrain for a submerged reef-bottom
+    // site with 1.5m water overhead; no fabricated pearl or water asset.
+    bool foundReef=false;
+    for(int x=-104;x<=-84&&!foundReef;x+=2)for(int z=-12;z<=12&&!foundReef;z+=2){
+        world.require(int(std::floor(x/32.)),int(std::floor(z/32.)));
+        for(int y=8;y<29;++y){
+            Vec p{double(x)+.5,double(y),double(z)+.5};const auto eye=lifeEye(p,PlayerHeight);
+            if(!world.overlaps(p,1.)&&world.waterAt(eye)&&world.waterAt(eye+Vec{0,1.5,0})&&world.ray(eye,{0,-1,0},0,4.)){
+                feet=p;foundReef=true;break;
+            }
+        }
+    }
+    if(!foundReef)throw std::runtime_error("Native radio pearl site not found");
+    radioRecipe(Action::Pearl);
+    feet=CampStation.v()+Vec{1.5,.05,.5};yaw=0;pitch=0;
+    radioRecipe(Action::Amber);radioRecipe(Action::Deep);
+    feet=hostFeet;pitch=-.10;yaw=0;pump(5,false);shot("coop-radio-deep");
+    // Use the camp's real coordinates, with an independent solid test slab
+    // for the placement support so the proof is deterministic across seeds.
+    for(int x=-5;x<=1;++x)for(int z=-6;z<=-1;++z)world.apply({0,{x,30,z},Stone,{},true});
+    feet={-2.5,31.001,-2.5};yaw=0;pitch=0;radioRecipe(Action::Relay);pump(10,false);
+    const auto tower=coopSession->scene().radios.tower;
+    if(!guest->scene().radios.relay||bag[Copper]||bag[Quartz]||bag[Iron])
+        throw std::runtime_error("Native relay not replicated or stock not conserved");
+    // Hide handset for the tower picture, not the tower itself.
+    coopProofHideActors=true;feet=tower+Vec{1.2,.01,3.2};aimAt(tower+Vec{0,1.25,0});shot("coop-radio-relay");coopProofHideActors=false;
+    const auto sidecar=std::filesystem::path(prefix.string()+"-proof.scale-radio");
+    if(!configureCoopRadios(sidecar))throw std::runtime_error("Native radio sidecar setup failed");
+    closeCoopRadios();
+    if(!std::filesystem::exists(sidecar)||!configureCoopRadios(sidecar))throw std::runtime_error("Native radio sidecar save/reload failed");
+    coopRadioFile.clear();
+    const auto state=coopSession->saveRadios();
+    auto saved=scale::radio::restore(state);if(!saved||!saved->relay||saved->units[0].tier!=2||!coopSession->loadRadios(state))
+        throw std::runtime_error("Native radio persistence rejected");
+    // Actual Game-to-Game radio audio via the shipped dummy SDL path.
+    // Rejoin at the disposable camp fixture and use guest-owned host stock.
+    guest->close();for(unsigned i=0;i<25;++i){coopTick(.01);std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+    feet={-2.5,31.001,-2.5};yaw=0;pitch=0;
+    auto radioGuest=std::make_unique<Game>(renderer,data,std::filesystem::path{},false,true);
+    if(!radioGuest->startCoopGuest({*coopSession->local(),87654321},5432))throw std::runtime_error("Native radio guest join rejected");
+    auto radioPump=[&](unsigned count){for(unsigned i=0;i<count;++i){coopTick(.01);radioGuest->coopTick(.01);std::this_thread::sleep_for(std::chrono::milliseconds(1));}};
+    radioPump(90);
+    const auto peer=radioGuest->coopSession->localSlot();
+    if(peer>=4||!radioGuest->coopSession->ready())throw std::runtime_error("Native radio guest not ready");
+    coopStocks[peer][Timber]=FullBlock;coopStocks[peer][Copper]=2*FullBlock;coopStocks[peer][Quartz]=FullBlock;
+    if(!radioGuest->coopSession->requestRadio(Action::Resin,0,coopClock)||!radioGuest->coopSession->requestRadio(Action::Walkie,0,coopClock))
+        throw std::runtime_error("Native radio guest craft request failed");
+    radioPump(30);
+    if(radioGuest->coopSession->scene().radios.units[peer].tier!=1||coopStocks[peer][Copper]||coopStocks[peer][Quartz]||coopStocks[peer][Timber])
+        throw std::runtime_error("Native guest stock or radio replication failed");
+    SDL_SetHint("SDL_AUDIODRIVER","dummy");
+    if(SDL_InitSubSystem(0x10)!=0||!SDL_GetCurrentAudioDriver()||std::string_view(SDL_GetCurrentAudioDriver())!="dummy")
+        throw std::runtime_error("Native radio requires dummy audio");
+    scale::voice::Key radioKey{};radioKey[0]=77;radioKey[31]=24;
+    if(!enableCoopVoice(radioKey,listen)||!radioGuest->enableCoopVoice(radioKey,listen))
+        throw std::runtime_error("Native radio voice opt-in failed");
+    scale::voice::wipeKey(radioKey);
+    radioGuest->coopEchoOptIn=true;
+    if(!coopSession->requestRadio(Action::ConsentOn,0,coopClock)||!radioGuest->coopSession->requestRadio(Action::ConsentOn,0,coopClock))
+        throw std::runtime_error("Native radio consent request failed");
+    radioPump(15);
+    scale::voice::Pcm radioPcm{};radioPcm.fill(850);
+    for(unsigned i=0;i<12;++i){
+        if(!coopSession->submitVoice(radioPcm,coopClock,1,true))throw std::runtime_error("Native radio send rejected");
+        radioPump(2);radioGuest->voiceFrame(true,false);std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    if(!radioGuest->coopVoice->mixedBlocks||radioGuest->coopVoiceRoutes[0]!=1||!radioGuest->coopEcho[0].size()||radioGuest->coopVoice->recording())
+        throw std::runtime_error("Native radio audio/consented buffer proof failed");
+    radioGuest->coopEchoOptIn=false;radioGuest->coopSession->requestRadio(Action::ConsentOff,0,coopClock);
+    radioGuest->voiceFrame(true,false);
+    if(radioGuest->coopEcho[0].size())throw std::runtime_error("Native radio consent revocation failed to purge");
+    scale::voice::wipePcm(radioPcm);
+    radioGuest->voiceFrame(false,false);radioGuest->coopVoice.reset();coopVoice.reset();
+    radioGuest->coopSession->disableVoice();coopSession->disableVoice();radioGuest->coopSession->close();
+    SDL_QuitSubSystem(0x10);
+    std::cout<<"PASS native physical radios: actual workbench stock, reef pearl, Field Workshop upgrade, drop/pickup, shared relay and save reload; actual dummy-only guest radio playback and consent purge\n";
     coopSession->close();guest->close();coopSession.reset();
     std::cout<<"PASS native co-op boulder: actual loopback guest, exact 2.34375 cm, consented shoulder, safe dismount; matched control and five live frames\n";
 }

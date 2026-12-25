@@ -540,7 +540,7 @@ int main(int argc,char* argv[]) {
         std::filesystem::path smoke;
         std::optional<scale::net::Invite> coopHost,coopJoin;
         bool coopProof=false;
-        std::filesystem::path coopVoiceKeyFile;
+        std::filesystem::path coopVoiceKeyFile,coopRadioFile;
         scale::voice::Settings coopVoiceSettings;coopVoiceSettings.mode=scale::voice::Mode::Listen;
         bool explicitVoiceSettings=false;
 
@@ -558,7 +558,8 @@ int main(int argc,char* argv[]) {
                 coopJoin=scale::net::parseJoinSecret(argv[++i]);
                 if(!coopJoin)throw std::runtime_error("Co-op join requires sc1/IPv4:port/hex-token.");
                 noSave=true;
-            }else if(arg=="--coop-voice-key-file"&&i+1<argc){coopVoiceKeyFile=argv[++i];explicitVoiceSettings=true;}
+            }else if(arg=="--coop-radio-file"&&i+1<argc){coopRadioFile=argv[++i];}
+            else if(arg=="--coop-voice-key-file"&&i+1<argc){coopVoiceKeyFile=argv[++i];explicitVoiceSettings=true;}
             else if(arg=="--coop-voice-mode"&&i+1<argc){
                 const std::string_view mode=argv[++i];explicitVoiceSettings=true;
                 if(mode=="ptt")coopVoiceSettings.mode=scale::voice::Mode::PushToTalk;
@@ -673,6 +674,7 @@ int main(int argc,char* argv[]) {
             }else throw std::runtime_error("Unknown option: "+std::string(arg));
         }
         if(coopHost&&coopJoin)throw std::runtime_error("Choose host or join, not both.");
+        if(!coopRadioFile.empty()&&!coopHost)throw std::runtime_error("Radio persistence requires explicit co-op host.");
         if(coopJoin&&explicitSave)throw std::runtime_error("Guest sessions cannot open a local save.");
         if(coopHost&&!explicitSave)noSave=true;
         if(benchmarkPreset>=0 && !benchmark)throw std::runtime_error("--benchmark-preset requires a benchmark.");
@@ -945,6 +947,7 @@ int main(int argc,char* argv[]) {
             if(coopHost)next->readOnly();
             if(coopHost&&!next->startCoopHost(coopHost->address,coopHost->token,false))
                 throw std::runtime_error("Could not host co-op session at the requested local address.");
+            if(!coopRadioFile.empty()&&!next->configureCoopRadios(coopRadioFile))throw std::runtime_error("Radio state file rejected (same world, .scale-radio required).");
             if(coopJoin){
                 std::random_device rng;
                 const uint64_t nonce=(uint64_t(rng())<<32)^uint64_t(rng());

@@ -88,17 +88,17 @@ bool SecureVoice::enable(const Key& key,uint64_t context){
     key_=key;context_=context;enabled_=true;return true;
 }
 void SecureVoice::clear() noexcept{wipeKey(key_);crypto_wipe(prefix_.data(),prefix_.size());send_=0;context_=0;enabled_=false;replay_={};}
-net::Bytes SecureVoice::seal(uint8_t slot,const Pcm& pcm,uint8_t route){
+net::Bytes SecureVoice::seal(uint8_t slot,const Pcm& pcm,uint8_t route,bool echoAllowed){
     if(!enabled_||slot>=4||route>4||send_==std::numeric_limits<uint64_t>::max())return {};
-    net::Bytes out(Wire);out[0]='V';out[1]=1;out[2]=slot;out[3]=route;std::copy(prefix_.begin(),prefix_.end(),out.begin()+4);
+    net::Bytes out(Wire);out[0]='V';out[1]=1;out[2]=slot;out[3]=uint8_t(route|((echoAllowed&&route)?0x80:0));std::copy(prefix_.begin(),prefix_.end(),out.begin()+4);
     const auto count=++send_;for(unsigned i=0;i<8;++i)out[20+i]=uint8_t(count>>(56-8*i));
     auto data=encode(pcm);const auto ad=associated(out,context_);
     crypto_aead_lock(out.data()+Header+Tag,out.data()+Header,key_.data(),out.data()+4,ad.data(),ad.size(),data.data(),data.size());
     crypto_wipe(data.data(),data.size());return out;
 }
 std::optional<Frame> SecureVoice::open(std::span<const uint8_t> wire,std::optional<uint8_t> expected){
-    if(!enabled_||wire.size()!=Wire||wire[0]!='V'||wire[1]!=1||wire[2]>=4||wire[3]>4||(expected&&wire[2]!=*expected))return {};
-    Frame result{};result.slot=wire[2];result.route=wire[3];result.counter=counter(wire);
+    if(!enabled_||wire.size()!=Wire||wire[0]!='V'||wire[1]!=1||wire[2]>=4||(wire[3]&0x7f)>4||(wire[3]==0x80)||(expected&&wire[2]!=*expected))return {};
+    Frame result{};result.slot=wire[2];result.route=wire[3]&0x7f;result.echoAllowed=bool(wire[3]&0x80);result.counter=counter(wire);
     if(!result.counter)return {};
     std::copy_n(wire.begin()+4,16,result.prefix.begin());
     auto& replay=replay_[result.slot];

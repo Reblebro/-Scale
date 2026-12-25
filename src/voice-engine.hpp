@@ -20,7 +20,7 @@ void wipeKey(Key&) noexcept;
 void wipePcm(Pcm&) noexcept;
 enum class Mode:uint8_t { Muted, Listen, PushToTalk, OpenMic };
 struct Settings {Mode mode=Mode::Muted;std::string device;bool pitch=true;float volume=1.f;};
-struct Frame {uint8_t slot{};uint64_t counter{};Prefix prefix{};Pcm pcm{};uint8_t route=0;};
+struct Frame {uint8_t slot{};uint64_t counter{};Prefix prefix{};Pcm pcm{};uint8_t route=0;bool echoAllowed=false;};
 // Group-authenticated frames with separate out-of-band 256-bit secret.
 // Session identifiers/tokens are NOT keys; no plaintext fallback.
 class SecureVoice {
@@ -33,7 +33,7 @@ public:
     bool enable(const Key&,uint64_t context=0);
     void clear() noexcept;
     bool enabled() const{return enabled_;}
-    net::Bytes seal(uint8_t slot,const Pcm&,uint8_t route=0);
+    net::Bytes seal(uint8_t slot,const Pcm&,uint8_t route=0,bool echoAllowed=false);
     std::optional<Frame> open(std::span<const uint8_t>,std::optional<uint8_t> expected={});
 };
 class Jitter {

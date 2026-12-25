@@ -306,7 +306,7 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
     }
     refreshGrid();
 }
-Game::~Game(){coopVoice.reset();resetWorldAudio();save();}
+Game::~Game(){closeCoopRadios();coopVoice.reset();resetWorldAudio();save();}
 double Game::body() const {return std::pow(0.25,zoom);}
 double Game::timeRate() const {
     if(level>=0)return std::pow(0.28,level+2+innerZoom);
@@ -1396,6 +1396,7 @@ void Game::shiftSolarTime(int halfHours){
 }
 void Game::key(int key) {
     if(key==platform::V&&voicePTT())return;
+    if(coopSession&&wantsCapture()&&coopRadioKey(key))return;
     if(coopDowned()&&key!=platform::Escape){if(key==platform::E)message("SOS | await teammate revive");return;}
     if(coopSession&&wantsCapture()&&key==platform::B&&coopPlaceTeamSite())return;
     if(coopGuest()&&wantsCapture()&&key!=platform::Escape){
@@ -6441,6 +6442,20 @@ void Game::draw(int width,int height) {
             renderer.text(panelX+8,lineY+7,std::string("VOICE ")+mode+(v.talking?" | TX":!v.micAvailable()?" | MIC UNAVAILABLE":""),mint,.66f);lineY+=26;
         }
         const auto local=coopSession->localSlot();
+        if(local<4){
+            const auto& radio=scene.radios.units[local];
+            renderer.rect(panelX,lineY,290,53,{.055f,.073f,.079f,.92f});
+            renderer.text(panelX+8,lineY+5,radio.tier?std::string(radio.tier==2?"DEEP TRANSCEIVER":"COPPER WALKIE")+"  CH "+std::to_string(radio.channel)+(radio.dropped?" / SPEAKER":coopRadioTx?" / TX RADIO":" / PROXIMITY"):"RADIO WORKSHOP",mint,.65f);
+            static constexpr const char* recipes[]={"Resin (1 Timber)","2 Amber Shards (2 Quartz)","Deep Reef Pearl (1 Quartz, dive)","Walkie (2 Cu, 1 Quartz, 1 Resin)","Deep (Walkie, 2 Amber, 1 Pearl)","Relay (4 Cu, 3 Iron, 2 Quartz)"};
+            renderer.text(panelX+8,lineY+19,std::string("F4 cycle / F5 ")+recipes[coopRadioRecipe],creamInk,.54f);
+            renderer.text(panelX+8,lineY+34,"F6 TX / F9 CH / G drop / F10 ping / F12 echo",mint,.54f);lineY+=55;
+        }
+        if(coopPingAt&&coopClock-coopPingAt<8000&&scene.radios.pingSlot<4&&coopSession->roster()[scene.radios.pingSlot]){
+            const auto d=coopSession->roster()[scene.radios.pingSlot]->feet-feet;
+            const double bearing=std::remainder(std::atan2(d.x,-d.z)-yaw,2*Pi)*180/Pi;
+            renderer.rect(panelX,lineY,290,24,{.14f,.12f,.03f,.95f});
+            renderer.text(panelX+8,lineY+7,"RADIO PING "+std::to_string(scene.radios.pingSlot+1)+" / "+std::to_string(int(length(d)))+"m / "+std::to_string(int(bearing))+" deg",mint,.64f);lineY+=26;
+        }
         if(local<4&&scene.life[local].downed){
             renderer.rect(panelX,lineY,290,24,{.18f,.035f,.035f,.95f});
             renderer.text(panelX+8,lineY+7,"SOS | BLEEDOUT "+std::to_string((scale::net::BleedoutMs-scene.life[local].bleedMs+999)/1000)+"s",mint,.76f);lineY+=26;

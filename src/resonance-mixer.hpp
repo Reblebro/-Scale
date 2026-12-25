@@ -36,10 +36,11 @@ class Pitch {
 public:
     float process(float in,double ratio){
         delay_[head_]=in;
-        if(ratio<=1.0001){head_=(head_+1)%delay_.size();return in;}
+        if(std::abs(ratio-1.)<=.0001){head_=(head_+1)%delay_.size();return in;}
         constexpr double window=288.;
-        phase_+=1.-std::clamp(ratio,1.,1.35);
+        phase_+=1.-std::clamp(ratio,.65,1.35);
         if(phase_<0)phase_+=window;
+        if(phase_>=window)phase_-=window;
         double other=phase_+window/2.;if(other>=window)other-=window;
         const double w=.5-.5*std::cos(2.*Pi*phase_/window);
         const auto out=float(w*sample(phase_+8.)+(1.-w)*sample(other+8.));
