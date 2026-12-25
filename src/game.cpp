@@ -424,6 +424,7 @@ void Game::look(double x,double y,bool controller) {
     applyAimDelta(yaw,pitch,x*0.0025*speed,-y*0.0025*speed);
 }
 void Game::wheel(double amount) {
+    if(coopDowned())return;
     if(!wantsCapture() || scoutSub.piloting)return;
     if(modernWorld){
         wheelCarry+=amount;
@@ -1394,6 +1395,8 @@ void Game::shiftSolarTime(int halfHours){
     if(nowNight!=night){night=nowNight;refreshGrid();}
 }
 void Game::key(int key) {
+    if(coopDowned()&&key!=platform::Escape){if(key==platform::E)message("SOS | await teammate revive");return;}
+    if(coopSession&&wantsCapture()&&key==platform::B&&coopPlaceTeamSite())return;
     if(coopGuest()&&wantsCapture()&&key!=platform::Escape){
         if(key==platform::E)coopAction();
         else if(key==platform::F)flashlight=!flashlight;
@@ -1825,6 +1828,7 @@ void Game::selectMaterial(int id) {
 }
 
 void Game::button(int button,bool modifier) {
+    if(coopDowned())return;
     if(coopGuest()){
         if(wantsCapture()&&button==1)coopGuestEdit(false);
         if(wantsCapture()&&button==3)coopGuestEdit(true);
@@ -1875,7 +1879,7 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
                 const auto& roster=coopSession->roster();
                 const bool riding=own<4&&roster[own]&&(roster[own]->posture==scale::net::Posture::Perched||
                     roster[own]->posture==scale::net::Posture::Navigator);
-                if(!riding)movement(std::min(dt,.05),controls);
+                if(!riding&&!coopDowned())movement(std::min(dt,.05),controls);
                 world.streamInteractive(floorCell(feet),precision>=6?1:3,{});
                 focus();
             }
@@ -1902,7 +1906,7 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
     if(!paused){
         const bool crewRiding=coopSession&&coopSession->hosting()&&coopSession->roster()[0]&&
             (coopSession->roster()[0]->posture==scale::net::Posture::Perched||coopSession->roster()[0]->posture==scale::net::Posture::Navigator);
-        if(wantsCapture()&&!crewRiding){
+        if(wantsCapture()&&!crewRiding&&!coopDowned()){
             const int steps=std::max(1,int(std::ceil(dt*60)));
             for(int i=0;i<steps;i++)movement(dt/steps,controls);
         }
@@ -1913,7 +1917,7 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
             // Streaming a 7x7 forest tile grid adds work without visible benefit.
             world.streamInteractive(floorCell(feet),precision>=6?1:3,
                 length(smoothInput)>.2?unit(smoothInput):Vec{std::sin(yaw),0,-std::cos(yaw)});
-            if(wantsCapture() && !scoutSub.piloting)descend(false);
+            if(wantsCapture() && !scoutSub.piloting && !coopDowned())descend(false);
             if(!scoutSub.piloting)focus();
             if(!crawled && feet.x>=72 && feet.x<=82 && feet.y<20 && feet.z>=20 && feet.z<=29){
                 crawled=true;message("Survey logged: Quartz chamber");
@@ -3211,6 +3215,14 @@ void Game::drawField(){
             const Vec source=a->feet+Vec{0,1.33*s,0}+viewDirection(a->yaw,a->pitch)*(.24*s);
             lamps[lampCount++]={source,float(std::clamp(.9*s,.015,.9)),true};
         }
+    if(coopSession&&coopSession->ready()&&coopSession->scene().team.beacon){
+        const auto at=coopSession->scene().team.beaconLight();
+        if(length(at-eye)<6.){
+            auto spot=std::find_if(lamps.begin(),lamps.end(),[](const Light& light){return light.strength<=0;});
+            if(spot==lamps.end())spot=std::min_element(lamps.begin(),lamps.end(),[](const Light& a,const Light& b){return a.strength<b.strength;});
+            *spot={at,2.2f,true,{.55f,1.f,.82f}};
+        }
+    }
     view.torchRange=flashlight?float(25*body()):0;
     view.microTorch=fractalActive && fractalSite.has_value() && precision>=fractal::RevealTier;
     flashLight(lamps);
@@ -6420,6 +6432,23 @@ void Game::draw(int width,int height) {
         renderer.text(panelX+8,111,coopSession->hosting()?"CO-OP HOST  "+std::to_string(crew)+"/4":
             coopSession->ready()?"CO-OP GUEST  "+std::to_string(crew)+"/4":coopSession->state()==scale::net::LobbyState::Disconnected?"CO-OP DISCONNECTED":"CO-OP CONNECTING",mint,.78f);
         const auto& scene=coopSession->scene();
+        float lineY=156;
+        const auto local=coopSession->localSlot();
+        if(local<4&&scene.life[local].downed){
+            renderer.rect(panelX,lineY,290,24,{.18f,.035f,.035f,.95f});
+            renderer.text(panelX+8,lineY+7,"SOS | BLEEDOUT "+std::to_string((scale::net::BleedoutMs-scene.life[local].bleedMs+999)/1000)+"s",mint,.76f);lineY+=26;
+        }
+        for(const auto& a:coopSession->roster())if(a&&a->slot!=local&&scene.life[a->slot].downed){
+            const Vec delta=a->feet-feet;const double az=std::remainder(std::atan2(delta.x,-delta.z)-yaw,2*Pi)*180/Pi;
+            const std::string bearing=std::abs(az)<15?"AHEAD":az<0?"LEFT "+std::to_string(int(-az)):"RIGHT "+std::to_string(int(az));
+            renderer.rect(panelX,lineY,290,40,{.18f,.035f,.035f,.95f});
+            renderer.text(panelX+8,lineY+5,"SOS "+std::to_string(a->slot+1)+" | "+bearing+" | "+std::to_string((scale::net::BleedoutMs-scene.life[a->slot].bleedMs+999)/1000)+"s",mint,.70f);
+            renderer.text(panelX+8,lineY+22,"Height "+std::to_string(a->height*1000)+"mm / dy "+std::to_string(delta.y)+"m",mint,.59f);lineY+=42;
+        }
+        if(scene.team.present&&length(feet-scene.team.origin.v())<10){
+            renderer.rect(panelX,lineY,290,24,{.055f,.073f,.079f,.92f});
+            renderer.text(panelX+8,lineY+7,std::string("TEAM | ")+(scene.team.open?"OPEN":"LATCH")+" / "+(scene.team.cleared?"CLEAR":"RUBBLE")+" / "+(scene.team.beacon?"LIT":"BEACON"),mint,.66f);
+        }
         if(scene.chestPresent&&length(feet-scene.chest)<2.){
             const auto material=coopSelectedMaterial();
             renderer.rect(panelX,130,290,24,{.055f,.073f,.079f,.92f});

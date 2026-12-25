@@ -1,6 +1,7 @@
 #include "game.hpp"
 #include "homestead.hpp"
 #include "shore-story.hpp"
+#include "atmosphere.hpp"
 #include <chrono>
 #include <thread>
 #include <iostream>
@@ -125,6 +126,23 @@ bool Game::startCoopHost(Address bind,uint64_t token,bool direct){
         else{if(!shared||!homestead::canReceive(stock))return false;--shared;stock+=FullBlock;}
         return true;
     });
+    next->teamGates([this](const Avatar& a){return world.waterAt(lifeEye(a.feet,a.height));},
+        [this](Vec from,Vec to){
+            const Vec diff=to-from;const double reach=length(diff);
+            if(reach<1e-6)return true;
+            const auto hit=world.ray(from,diff/reach,5,reach);
+            return !hit||hit->distance>=reach-.002;
+        },[this](TeamAction action,const TeamSite& site){
+            if(action==TeamAction::Latch){
+                for(int y=0;y<2;++y)world.apply({0,site.origin+Cell{0,y,0},Air});
+                return !world.sample(0,site.origin).solid()&&!world.sample(0,site.origin+Cell{0,1,0}).solid();
+            }
+            if(action==TeamAction::Leverage){
+                const auto rubble=site.origin+Cell{0,0,2};
+                world.apply({0,rubble,Air});return !world.sample(0,rubble).solid();
+            }
+            return action==TeamAction::Beacon;
+        },feet);
     if(!next->publishWorld(sharedWorld(world,devices)))return false;
     readOnly();coopWorldRevision=worldStamp(world,devices);coopSession=std::move(next);
     message("Co-op host ready | E for crew");return true;
@@ -181,10 +199,17 @@ void Game::coopTick(double dt){
             if(witness.active)updateWitnessRig(0);
         }
     }
+    if(coopSession->ready()){
+        bool distress=false;
+        for(unsigned i=0;i<4;++i)if(coopSession->roster()[i]&&coopSession->scene().life[i].downed)distress=true;
+        if(distress&&coopClock-coopSOSAt>=2500){pulseFeedbackSound(7);coopSOSAt=coopClock;}
+        if(coopDowned()){miningStroke.cancel();smoothInput={};scoutSub.leave();armed=false;health=0;}
+        else if(health==0)health=100;
+    }
     if(auto a=coopSession->takeCorrection()){
         if(coopGuest()||coopSession->hosting()){
             const double discrepancy=length(feet-a->feet);
-            if(!coopReadyOnce||discrepancy>.15*std::max(.01,a->height/PlayerHeight)||a->posture==Posture::Perched||a->posture==Posture::Navigator){
+            if(coopDowned()||!coopReadyOnce||discrepancy>.15*std::max(.01,a->height/PlayerHeight)||a->posture==Posture::Perched||a->posture==Posture::Navigator){
                 feet=a->feet;vertical.reset();smoothInput={};
             }
             // Scale may still be predicted by our own wheel; host is source of
@@ -196,8 +221,66 @@ void Game::coopTick(double dt){
         }
     }
 }
+bool Game::coopDowned() const{
+    if(!coopSession||!coopSession->ready())return false;
+    const auto slot=coopSession->localSlot();
+    return slot<4&&coopSession->scene().life[slot].downed;
+}
+bool Game::coopBuildTeamSite(Cell origin){
+    if(!coopSession||!coopSession->hosting()||coopSession->scene().team.present||origin.y<2||origin.y>=94)return false;
+    const std::array<Cell,3> cells={origin,origin+Cell{0,1,0},origin+Cell{0,0,2}};
+    for(const auto& cell:cells){
+        const Vec low=cell.v();const Box cube{low,low+Vec{1,1,1}};
+        if(world.overlaps(cube)||devices.contains(cell)||!validEdit({0,cell,Stone}))return false;
+        for(const auto& avatar:coopSession->roster())if(avatar&&World::playerBox(avatar->feet,avatar->height/PlayerHeight).intersects(cube))return false;
+    }
+    if(!world.sample(0,origin+Cell{0,-1,0}).solid()||!world.sample(0,origin+Cell{0,-1,2}).solid())return false;
+    if(!coopSession->installTeamSite(origin))return false;
+    for(const auto& cell:cells)world.apply({0,cell,Stone,{},true});
+    // 6.25 cm physical keyhole, open all the way through the stone bulkhead.
+    // The 2.34 cm and 1.46 mm bodies fit; the full-size player cannot.
+    const int n=subdivisions(2);
+    for(int x=0;x<n;++x)world.apply({2,{origin.x*n+x,origin.y*n,origin.z*n+n/2},Air});
+    notePlayerTerrainEdit(origin.v());return true;
+}
+bool Game::coopPlaceTeamSite(){
+    if(!coopSession||!coopSession->hosting()||coopDowned()||body()<.94||level>=0)return false;
+    if(coopSession->scene().team.present){message("Team gate already installed | E to cooperate");return true;}
+    const Vec forward=unit(Vec{std::sin(yaw),0,-std::cos(yaw)});
+    for(double distance:{3.,4.,5.}){
+        Cell c=floorCell(feet+forward*distance);
+        for(int rise:{0,1,-1,2})if(coopBuildTeamSite(c+Cell{0,rise,0})){
+            message("Team gate: micro latch / macro rubble and beacon | E");return true;
+        }
+    }
+    message("Find open ground with solid support to install team gate");return true;
+}
+bool Game::coopTeamAction(){
+    if(!coopSession||!coopSession->ready())return false;
+    if(coopDowned()){message("SOS active | teammate must revive you");return true;}
+    const auto slot=coopSession->localSlot();if(slot>=4||!coopSession->roster()[slot])return false;
+    const auto& own=*coopSession->roster()[slot];const auto eye=lifeEye(own.feet,own.height);const auto& scene=coopSession->scene();
+    for(const auto& peer:coopSession->roster())if(peer&&peer->slot!=slot&&scene.life[peer->slot].downed&&
+        length(eye-lifeEye(peer->feet,peer->height))<=rescueRange(own.height,peer->height)){
+        const bool sent=coopSession->requestTeam(TeamAction::Revive,peer->slot,coopClock);
+        message(sent?"Revive request / hold near teammate":"Revive blocked by distance or terrain");return true;
+    }
+    const auto& site=scene.team;if(!site.present)return false;
+    if(own.height<=PlayerHeight/64.&&!site.open&&length(eye-site.latch())<=.10){
+        coopSession->requestTeam(TeamAction::Latch,0,coopClock);message("Micro latch interaction requested");return true;
+    }
+    if(own.height>=1.4){
+        if(!site.cleared&&length(eye-(site.rubble()+Vec{-.51,0,0}))<=1.65){
+            coopSession->requestTeam(TeamAction::Leverage,0,coopClock);message("Macro leverage requested");return true;
+        }
+        if(!site.beacon&&length(eye-site.beaconPoint())<=1.65){
+            coopSession->requestTeam(TeamAction::Beacon,0,coopClock);message("Resonance beacon requested");return true;
+        }
+    }
+    return false;
+}
 bool Game::coopGuestEdit(bool build){
-    if(!coopGuest()||!coopSession->ready()||level>=0||armed)return false;
+    if(!coopGuest()||!coopSession->ready()||coopDowned()||level>=0||armed)return false;
     focus();if(!target||deviceTarget||gateTarget)return false;
     Edit e{target->level,build?target->previous:target->cell,build?coopSelectedMaterial():Air,{},build&&constructionActive()};
     if(!coopSession->requestEdit(e,coopClock)){message("Co-op edit unavailable");return false;}
@@ -205,6 +288,7 @@ bool Game::coopGuestEdit(bool build){
 }
 bool Game::coopAction(){
     if(!coopSession||!coopSession->ready())return false;
+    if(coopTeamAction())return true;
     const auto slot=coopSession->localSlot();
     const auto& roster=coopSession->roster();
     if(slot>=4||!roster[slot])return false;
@@ -227,7 +311,7 @@ bool Game::coopAction(){
     return false;
 }
 bool Game::coopChestAction(bool deposit){
-    if(!coopSession||!coopSession->ready()||!coopSession->scene().chestPresent||
+    if(!coopSession||!coopSession->ready()||coopDowned()||!coopSession->scene().chestPresent||
        length(feet-coopSession->scene().chest)>=2.)return false;
     if(coopSession->requestChest(uint8_t(coopSelectedMaterial()),deposit,coopClock))
         message(deposit?"Shared chest deposit requested":"Shared chest withdrawal requested");
@@ -286,18 +370,27 @@ void Game::drawCoop(){
         Geometry rifleProxy;rifleProxy.box({-.04,-.025,-.38},{.04,.08,.13},Stone,{.21f,.27f,.29f});
         rifleProxy.tube({0,.045,-.38},{0,.045,-.61},.027,Stone,{.34f,.39f,.41f},10);
         rifleProxy.box({-.03,-.11,-.12},{.03,0,-.065},Stone,{.18f,.25f,.28f});coopRifleMesh.upload(rifleProxy);
+        Geometry latch;latch.box({-.012,-.016,-.018},{.012,.016,.018},BrassTexture,{.74f,.48f,.19f});
+        latch.tube({0,0,0},{.017,.014,0},.004,GateRuneTexture,{.25f,.85f,.55f},8);coopLatchMesh.upload(latch);
+        Geometry beacon;beacon.stone({0,0,0},.026,GateEnergyTexture,{.6f,.96f,.82f},12,20);coopBeaconMesh.upload(beacon);
+        Geometry sos;sos.tube({0,0,0},{0,.18,0},.025,NorthGlowTexture,{1,.25f,.18f},12);coopSOSMesh.upload(sos);
     }
     const auto& scene=coopSession->scene();
     if(scene.chestPresent)renderer.draw(coopChestMesh,scene.chest);
     if(scene.northPresent&&scene.northAnomaly)
         renderer.draw(coopNorthAnomaly,scene.northHome+Vec{.5,1.02,.5},1,0,nullptr,.9f);
+    if(scene.team.present){
+        if(!scene.team.open)renderer.draw(coopLatchMesh,scene.team.latch());
+        if(scene.team.beacon)renderer.draw(coopBeaconMesh,scene.team.beaconLight(),1,0,nullptr,1.f);
+    }
     if(coopProofHideActors)return;
     for(uint8_t slot=0;slot<4;++slot){
         if(slot==coopSession->localSlot())continue;
         auto a=coopSession->visual(slot,coopClock);if(!a)continue;
         const double s=a->height/PlayerHeight;
-        const unsigned pose=a->posture==Posture::Crouch?1:a->posture==Posture::Swim?2:0;
+        const unsigned pose=scene.life[slot].downed?1:a->posture==Posture::Crouch?1:a->posture==Posture::Swim?2:0;
         renderer.draw(coopAvatarMeshes[pose],a->feet,s,-a->yaw,nullptr,0,0,0,false,a->posture==Posture::Swim?-.9:0.);
+        if(scene.life[slot].downed){renderer.draw(coopSOSMesh,a->feet+Vec{0,a->height*.8,0},s,0,nullptr,1.f);continue;}
         if(a->tool)renderer.draw(a->tool==PulseRifle?coopRifleMesh:coopToolMesh,
             a->feet+Vec{std::cos(a->yaw)*.26*s,.67*s,std::sin(a->yaw)*.26*s},s,-a->yaw);
         if(a->torch)renderer.draw(coopTorchMesh,a->feet+Vec{0,1.33*s,0},s,-a->yaw,nullptr,.6f,0,0,false,a->pitch);
@@ -437,6 +530,33 @@ void Game::verifyCoopRender(const std::filesystem::path& data,const std::filesys
     pump(40);
     if(small.posture!=Posture::Stand)throw std::runtime_error("Co-op safe dismount failed");
     auto actual=*coopSession->roster()[1];crouched=true;aimAt(actual.feet+Vec{.055,actual.height*.5,0});shot("coop-dismounted");
+    // After the six existing matched captures, verify an actual authored
+    // cooperative bulkhead and narrow passage in the disposable proof world.
+    const Cell site{20,61,20};
+    for(int x=18;x<=22;++x)for(int z=19;z<=24;++z)
+        world.apply({0,{x,60,z},Stone,{},true});
+    feet={18.5,61.001,20.5};crouched=false;yaw=0;pitch=0;zoom=goalZoom=0;precision=0;
+    pump(10,false);
+    if(!coopBuildTeamSite(site))throw std::runtime_error("Native team gate could not be installed");
+    const Vec passage{20.5,61.001,20.53125};
+    if(!world.overlaps(passage,1.)||world.overlaps(passage,1./64.))
+        throw std::runtime_error("Physical keyhole failed macro obstruction or micro clearance");
+    feet={19.3,61.001,20.5};pump(5,false);
+    if(coopSession->requestTeam(TeamAction::Latch,0,coopClock))
+        throw std::runtime_error("Macro player illegally latched gate");
+    if(!coopSession->requestTeam(TeamAction::Beacon,0,coopClock))
+        throw std::runtime_error("Native macro beacon activation failed");
+    feet={19.2,61.001,22.5};pump(5,false);
+    if(!coopSession->requestTeam(TeamAction::Leverage,0,coopClock)||world.sample(0,site+Cell{0,0,2}).solid())
+        throw std::runtime_error("Native macro leverage did not remove rubble");
+    zoom=goalZoom=3;precision=3;
+    feet={21.040,61.015,20.53125};pump(5,false);
+    if(!coopSession->requestTeam(TeamAction::Latch,0,coopClock)||world.overlaps(passage,1.))
+        throw std::runtime_error("Native micro latch failed to open macro route");
+    pump(35,false);
+    if(!guest->scene().team.open||!guest->scene().team.cleared||!guest->scene().team.beacon)
+        throw std::runtime_error("Native team site did not replicate");
+    std::cout<<"PASS native asymmetric gate: physical vent clearance, macro beacon, rubble removal, micro latch and shared state\n";
     coopSession->close();guest->close();coopSession.reset();
     std::cout<<"PASS native co-op boulder: actual loopback guest, exact 2.34375 cm, consented shoulder, safe dismount; matched control and five live frames\n";
 }

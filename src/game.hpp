@@ -98,7 +98,7 @@ class Game {
     // Allocated only by explicit host/join actions, never ordinary launch.
     std::unique_ptr<scale::net::Session> coopSession;
     std::array<Mesh,3> coopAvatarMeshes;
-    Mesh coopTorchMesh,coopChestMesh,coopToolMesh,coopRifleMesh,coopNorthAnomaly;
+    Mesh coopTorchMesh,coopChestMesh,coopToolMesh,coopRifleMesh,coopNorthAnomaly,coopLatchMesh,coopBeaconMesh,coopSOSMesh;
     std::optional<Vec> coopChest;
     std::array<uint32_t,ItemLimit> coopChestStock{};
     std::optional<uint64_t> coopReplicaSeed;
@@ -107,6 +107,11 @@ class Game {
     std::array<uint64_t,4> coopEditAt{};
     uint64_t coopClock{},coopWorldRevision=~uint64_t{};
     bool coopReadyOnce=false;
+    uint64_t coopSOSAt{};
+    bool coopDowned() const;
+    bool coopTeamAction();
+    bool coopBuildTeamSite(Cell origin);
+    bool coopPlaceTeamSite();
     int coopSelectedMaterial() const;
     scale::net::Avatar coopAvatar() const;
     scale::net::SharedScene coopScene() const;

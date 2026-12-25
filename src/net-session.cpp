@@ -11,7 +11,8 @@ void vec(Bytes& b,Vec p){scalar(b,p.x);scalar(b,p.y);scalar(b,p.z);}
 Vec readVec(std::span<const uint8_t> b,std::size_t p){return {real(b,p),real(b,p+8),real(b,p+16)};}
 bool position(Vec p){return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&
     std::abs(p.x)<=2048&&std::abs(p.z)<=2048&&p.y>=0&&p.y<=96;}
-constexpr std::size_t AvatarSize=56,EditSize=25,DeviceSize=24,SceneSize=177+4*ItemLimit;
+constexpr std::size_t AvatarSize=56,EditSize=25,DeviceSize=24,BaseSceneSize=177+4*ItemLimit,SceneSize=BaseSceneSize+16+4*13;
+static_assert(12+SceneSize+4*AvatarSize<=MaxPayload);
 void putEdit(Bytes& b,const Edit& e){
     b.push_back(uint8_t(e.level));b.push_back(uint8_t(e.id));b.push_back(uint8_t(e.architectural));b.push_back(uint8_t(bool(e.surface)));
     for(int p:{e.position.x,e.position.y,e.position.z})write32(b,std::bit_cast<uint32_t>(int32_t(p)));
@@ -57,7 +58,10 @@ bool validScene(const SharedScene& s){
         (!s.northPresent||(position(s.north)&&position(s.northHome)))&&(!s.chestPresent||position(s.chest))&&
         std::isfinite(s.witnessStep)&&std::abs(s.witnessStep)<1e8&&
         std::isfinite(s.northYaw)&&std::abs(s.northYaw)<=10&&
-        std::all_of(s.chestStock.begin(),s.chestStock.end(),[](uint32_t n){return n<=100000;});
+        std::all_of(s.chestStock.begin(),s.chestStock.end(),[](uint32_t n){return n<=100000;})&&
+        (!s.team.present?(!s.team.open&&!s.team.cleared&&!s.team.beacon):
+            position(s.team.origin.v())&&s.team.origin.y>=1&&s.team.origin.y<94)&&
+        std::all_of(s.life.begin(),s.life.end(),validLife);
 }
 void putScene(Bytes& b,const SharedScene& s){
     b.push_back(s.scoutPresent);b.push_back(s.scoutPiloted);b.push_back(s.witnessPresent);b.push_back(s.northAnomaly);
@@ -65,6 +69,9 @@ void putScene(Bytes& b,const SharedScene& s){
     b.push_back(s.northPresent);b.push_back(s.chestPresent);vec(b,s.north);vec(b,s.chest);scalar(b,s.northYaw);
     vec(b,s.northHome);b.push_back(s.witnessCrouched);b.push_back(s.witnessClimbing);b.push_back(s.witnessObserved);scalar(b,s.witnessStep);
     for(auto n:s.chestStock)write32(b,n);
+    for(bool flag:{s.team.present,s.team.open,s.team.cleared,s.team.beacon})b.push_back(flag);
+    for(int v:{s.team.origin.x,s.team.origin.y,s.team.origin.z})write32(b,std::bit_cast<uint32_t>(int32_t(v)));
+    for(auto l:s.life){b.push_back(l.downed);write32(b,l.submergedMs);write32(b,l.bleedMs);write32(b,l.graceMs);}
 }
 std::optional<SharedScene> getScene(std::span<const uint8_t> b){
     if(b.size()!=SceneSize||b[0]>1||b[1]>1||b[2]>1||b[3]>1)return {};
@@ -75,6 +82,14 @@ std::optional<SharedScene> getScene(std::span<const uint8_t> b){
     if(b[166]>1||b[167]>1||b[168]>1)return {};
     s.witnessCrouched=b[166];s.witnessClimbing=b[167];s.witnessObserved=b[168];s.witnessStep=real(b,169);
     for(unsigned i=0;i<ItemLimit;++i)s.chestStock[i]=read32(b,177+4*i);
+    const auto off=BaseSceneSize;
+    for(unsigned i=0;i<4;++i)if(b[off+i]>1)return {};
+    s.team={bool(b[off]),bool(b[off+1]),bool(b[off+2]),bool(b[off+3]),
+        {std::bit_cast<int32_t>(read32(b,off+4)),std::bit_cast<int32_t>(read32(b,off+8)),std::bit_cast<int32_t>(read32(b,off+12))}};
+    for(unsigned i=0;i<4;++i){
+        const auto o=off+16+i*13;if(b[o]>1)return {};
+        s.life[i]={read32(b,o+1),read32(b,o+5),read32(b,o+9),bool(b[o])};
+    }
     if(!validScene(s))return {};
     return s;
 }
@@ -145,7 +160,7 @@ bool Session::join(Address bind,Invite invite,uint64_t nonce,uint64_t now){
 void Session::close(){
     lobby_.close();roster_={};tracks_={};receivedAt_={};peerIdentity_={};admitted_={};worldSend_={};worldSent_={};worldRecv_={};
     scene_={};worldWire_.clear();worldGeneration_=0;lastBroadcast_=remoteClock_=remoteAt_=0;broadcasted_=worldReady_=host_=false;
-    correction_.reset();worldPending_.reset();latestWorld_.reset();
+    correction_.reset();worldPending_.reset();latestWorld_.reset();team_={};life_={};lifeTick_=0;rescueSpawn_.reset();
 }
 bool Session::publishWorld(const SharedWorld& world){
     if(!hosting())return false;
@@ -155,7 +170,7 @@ bool Session::publishWorld(const SharedWorld& world){
     worldWire_=std::move(wire);++worldGeneration_;return true;
 }
 void Session::action(uint8_t slot,CrewAction a){
-    if(slot>=4||!roster_[slot])return;
+    if(slot>=4||!roster_[slot]||life_[slot].downed)return;
     auto& actor=*roster_[slot];
     if(a==CrewAction::Dismount||a==CrewAction::LeaveCrew){
         if(actor.posture!=Posture::Perched&&actor.posture!=Posture::Navigator)return;
@@ -176,7 +191,7 @@ void Session::action(uint8_t slot,CrewAction a){
     }
     if(actor.height<1.4||actor.posture==Posture::Pilot||actor.posture==Posture::Navigator)return;
     for(auto& x:roster_){
-        if(!x||x->slot==slot||x->height>PlayerHeight/64.||!x->consent||x->carrier!=Unassigned||
+        if(!x||x->slot==slot||life_[x->slot].downed||x->height>PlayerHeight/64.||!x->consent||x->carrier!=Unassigned||
            x->posture==Posture::Pilot||length(actor.feet-x->feet)>2.)continue;
         x->carrier=slot;x->posture=Posture::Perched;x->consent=false;break;
     }
@@ -184,7 +199,7 @@ void Session::action(uint8_t slot,CrewAction a){
 void Session::tickCrew(){
     for(auto& x:roster_)if(x){
         if(x->posture==Posture::Perched){
-            if(x->carrier<4&&roster_[x->carrier]&&roster_[x->carrier]->height>=1.4){
+            if(x->carrier<4&&roster_[x->carrier]&&!life_[x->carrier].downed&&roster_[x->carrier]->height>=1.4){
                 const auto& c=*roster_[x->carrier];
                 x->feet=c.feet+Vec{std::cos(c.yaw)*.24,c.height*.84,std::sin(c.yaw)*.24};
             }else if(safeFeet_){
@@ -195,8 +210,59 @@ void Session::tickCrew(){
         }
     }
 }
+bool Session::installTeamSite(Cell origin){
+    if(!hosting()||team_.present||!position(origin.v())||origin.y<1||origin.y>=94)return false;
+    team_={true,false,false,false,origin};scene_.team=team_;return true;
+}
+bool Session::teamAction(uint8_t slot,TeamAction action,uint8_t target){
+    if(!hosting()||slot>=4||!roster_[slot]||life_[slot].downed||!visible_)return false;
+    const auto& actor=*roster_[slot];
+    if(actor.posture==Posture::Perched||actor.posture==Posture::Navigator||actor.posture==Posture::Pilot)return false;
+    const auto eye=lifeEye(actor.feet,actor.height);
+    if(action==TeamAction::Revive){
+        if(target>=4||target==slot||!roster_[target]||!life_[target].downed||life_[target].bleedMs>=BleedoutMs)return false;
+        const auto& casualty=*roster_[target];const Vec at=lifeEye(casualty.feet,casualty.height);
+        if(length(eye-at)>rescueRange(actor.height,casualty.height)||!visible_(eye,at))return false;
+        life_[target]={0,0,ReviveGraceMs,false};scene_.life=life_;return true;
+    }
+    if(!team_.present||!teamMutation_)return false;
+    Vec at{};double reach=1.65;
+    switch(action){
+        case TeamAction::Latch:
+            if(team_.open||actor.height>PlayerHeight/64.)return false;
+            at=team_.latch();reach=.10;break;
+        case TeamAction::Leverage:
+            if(team_.cleared||actor.height<1.4)return false;
+            at=team_.rubble()+Vec{-.51,0,0};break;
+        case TeamAction::Beacon:
+            if(team_.beacon||actor.height<1.4)return false;
+            at=team_.beaconPoint();break;
+        default:return false;
+    }
+    if(length(eye-at)>reach||!visible_(eye,at)||!teamMutation_(action,team_))return false;
+    if(action==TeamAction::Latch)team_.open=true;
+    if(action==TeamAction::Leverage)team_.cleared=true;
+    if(action==TeamAction::Beacon)team_.beacon=true;
+    scene_.team=team_;return true;
+}
+void Session::tickLife(uint64_t now){
+    const uint32_t elapsed=lifeTick_&&now>=lifeTick_?uint32_t(std::min<uint64_t>(now-lifeTick_,500)):0;
+    lifeTick_=now;
+    if(!submerged_)return;
+    for(uint8_t slot=0;slot<4;++slot)if(roster_[slot]){
+        auto& a=*roster_[slot];auto& life=life_[slot];
+        advanceLife(life,elapsed,a.posture!=Posture::Pilot&&a.posture!=Posture::Navigator&&submerged_(a));
+        if(!life.downed)continue;
+        a.consent=false;a.carrier=Unassigned;a.posture=Posture::Crouch;
+        if(life.bleedMs>=BleedoutMs&&safeFeet_&&rescueSpawn_){
+            if(auto safe=safeFeet_(a,*rescueSpawn_)){a.feet=*safe;a.posture=Posture::Stand;life={0,0,ReviveGraceMs,false};if(slot==0)correction_=a;}
+        }
+        if(slot==0&&life.downed)correction_=a;
+    }
+    scene_.life=life_;
+}
 void Session::ingestHost(uint8_t slot,const Packet& p,uint64_t now){
-    if(!roster_[slot])return;
+    if(!roster_[slot]||life_[slot].downed)return;
     auto& actor=*roster_[slot];
     if(p.channel==Channel::Snapshot){
         auto requested=decodeAvatar(p.payload);
@@ -213,7 +279,9 @@ void Session::ingestHost(uint8_t slot,const Packet& p,uint64_t now){
     }else if(p.channel==Channel::Control){
         if(p.payload.size()==3&&p.payload[0]=='C'&&p.payload[1]==1&&p.payload[2]<=unsigned(CrewAction::LeaveCrew))
             action(slot,CrewAction(p.payload[2]));
-        else if(p.payload.size()==4&&p.payload[0]=='T'&&p.payload[1]==1&&p.payload[2]<ItemLimit&&p.payload[2]>Air&&p.payload[3]<=1&&
+        else if(p.payload.size()==4&&p.payload[0]=='A'&&p.payload[1]==1&&p.payload[2]<=unsigned(TeamAction::Revive))
+            teamAction(slot,TeamAction(p.payload[2]),p.payload[3]);
+        else if(p.payload.size()==4&&p.payload[0]=='T' &&p.payload[1]==1&&p.payload[2]<ItemLimit&&p.payload[2]>Air&&p.payload[3]<=1&&
                 chestGate_&&scene_.chestPresent&&length(actor.feet-scene_.chest)<2.)
             chestGate_(slot,p.payload[2],bool(p.payload[3]));
         else if(p.payload.size()==EditSize+2&&p.payload[0]=='E'&&p.payload[1]==1&&editGate_&&
@@ -232,7 +300,7 @@ void Session::ingestGuest(const Packet& p,uint64_t now){
     }
     if(p.channel!=Channel::Snapshot)return;
     const auto b=std::span(p.payload);
-    if(b.size()<12+SceneSize||b[0]!='R'||b[1]!=1||b[2]>4||b[3]||b.size()!=12+SceneSize+AvatarSize*b[2])return;
+    if(b.size()<12+SceneSize||b[0]!='R'||b[1]!=2||b[2]>4||b[3]||b.size()!=12+SceneSize+AvatarSize*b[2])return;
     const auto clock=r64(b,4);if(clock<remoteClock_)return;
     auto s=getScene(b.subspan(12,SceneSize));if(!s)return;
     std::array<std::optional<Avatar>,4> next{};
@@ -253,7 +321,7 @@ void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
         Avatar a=local;a.slot=0;a.carrier=Unassigned;
         if(roster_[0]){a.consent=roster_[0]->consent;if(roster_[0]->posture==Posture::Perched||roster_[0]->posture==Posture::Navigator){
             a.feet=roster_[0]->feet;a.posture=roster_[0]->posture;a.carrier=roster_[0]->carrier;}}
-        if(validAvatar(a))roster_[0]=a;
+        if(validAvatar(a)&&(!roster_[0]||!life_[0].downed))roster_[0]=a;
         if(validScene(shared))scene_=shared;
         auto slots=lobby_.slots();
         for(uint8_t i=1;i<4;++i){
@@ -262,7 +330,7 @@ void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
                 // A newly admitted endpoint must never inherit old slot state,
                 // receipts, chest balances, or a previous partner's consent.
                 roster_[i].reset();admitted_[i]=false;worldSent_[i]=0;worldSend_[i]={};receivedAt_[i]=0;
-                peerIdentity_[i]=identity;
+                peerIdentity_[i]=identity;life_[i]={};
                 if(slotReset_)slotReset_(i);
             }
             if(!identity)continue;
@@ -280,10 +348,10 @@ void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
                 }
             }
         }
-        tickCrew();
+        tickLife(now);tickCrew();scene_.team=team_;scene_.life=life_;
         if(roster_[0]&&(roster_[0]->posture==Posture::Perched||roster_[0]->posture==Posture::Navigator))correction_=roster_[0];
         if(!broadcasted_||now-lastBroadcast_>=33){
-            Bytes b{'R',1,0,0};u64(b,now);putScene(b,scene_);
+            Bytes b{'R',2,0,0};u64(b,now);putScene(b,scene_);
             for(auto& remote:roster_)if(remote){auto data=encodeAvatar(*remote);if(!data.empty()){++b[2];b.insert(b.end(),data.begin(),data.end());}}
             for(unsigned i:slots)if(admitted_[i])lobby_.queue(i,Channel::Snapshot,b,now);
             lastBroadcast_=now;broadcasted_=true;
@@ -305,13 +373,18 @@ bool Session::request(CrewAction actionValue,uint64_t now){
     if(!worldReady_)return false;
     return lobby_.queue(0,Channel::Control,Bytes{'C',1,uint8_t(actionValue)},now);
 }
+bool Session::requestTeam(TeamAction action,uint8_t target,uint64_t now){
+    if(hosting())return teamAction(0,action,target);
+    if(!worldReady_||localSlot()>=4||scene_.life[localSlot()].downed)return false;
+    return lobby_.queue(0,Channel::Control,Bytes{'A',1,uint8_t(action),target},now);
+}
 bool Session::requestEdit(const Edit& edit,uint64_t now){
     if(!worldReady_||host_||!validEdit(edit))return false;
     Bytes b{'E',1};putEdit(b,edit);return lobby_.queue(0,Channel::Control,b,now);
 }
 bool Session::requestChest(uint8_t material,bool deposit,uint64_t now){
     if(material==Air||material>=ItemLimit||!scene_.chestPresent)return false;
-    if(hosting())return roster_[0]&&length(roster_[0]->feet-scene_.chest)<2.&&chestGate_&&chestGate_(0,material,deposit);
+    if(hosting())return roster_[0]&&!life_[0].downed&&length(roster_[0]->feet-scene_.chest)<2.&&chestGate_&&chestGate_(0,material,deposit);
     if(!worldReady_)return false;
     return lobby_.queue(0,Channel::Control,Bytes{'T',1,material,uint8_t(deposit)},now);
 }

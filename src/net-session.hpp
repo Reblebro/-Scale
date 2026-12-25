@@ -2,6 +2,7 @@
 #include "net-lobby.hpp"
 #include "net-world-sync.hpp"
 #include "world.hpp"
+#include "coop-asymmetric.hpp"
 #include <functional>
 namespace scale::net {
 constexpr double MinHeight=PlayerHeight/1024.;
@@ -28,6 +29,8 @@ struct SharedScene {
     double witnessStep{};
     double northYaw{};
     std::array<uint32_t,ItemLimit> chestStock{};
+    TeamSite team{};
+    std::array<CrewLife,4> life{};
 };
 struct SharedDevice {
     Cell cell{},normal{0,1,0};
@@ -66,6 +69,15 @@ class Session {
     std::optional<Avatar> correction_;
     std::optional<SharedWorld> latestWorld_;
     bool host_=false;
+    TeamSite team_{};
+    std::array<CrewLife,4> life_{};
+    uint64_t lifeTick_=0;
+    std::optional<Vec> rescueSpawn_;
+    std::function<bool(const Avatar&)> submerged_;
+    std::function<bool(Vec,Vec)> visible_;
+    std::function<bool(TeamAction,const TeamSite&)> teamMutation_;
+    bool teamAction(uint8_t,TeamAction,uint8_t);
+    void tickLife(uint64_t);
     // Host-owned admission: no movement, edit or dismount is accepted without
     // the canonical world simulation's geometry/resource checks.
     std::function<bool(const Avatar&,const Avatar&)> motionGate_;
@@ -95,6 +107,12 @@ public:
     bool publishWorld(const SharedWorld&);
     void tick(uint64_t now,const Avatar& local,const SharedScene& scene={});
     bool request(CrewAction,uint64_t now);
+    bool requestTeam(TeamAction,uint8_t target,uint64_t now);
+    bool installTeamSite(Cell origin);
+    void teamGates(std::function<bool(const Avatar&)> wet,std::function<bool(Vec,Vec)> visible,
+                   std::function<bool(TeamAction,const TeamSite&)> mutate,Vec spawn){
+        submerged_=std::move(wet);visible_=std::move(visible);teamMutation_=std::move(mutate);rescueSpawn_=spawn;
+    }
     bool requestEdit(const Edit&,uint64_t now);
     bool requestChest(uint8_t material,bool deposit,uint64_t now);
     void chestGate(std::function<bool(uint8_t,uint8_t,bool)> gate){chestGate_=std::move(gate);}
