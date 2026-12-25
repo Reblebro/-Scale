@@ -306,7 +306,7 @@ Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,
     }
     refreshGrid();
 }
-Game::~Game(){resetWorldAudio();save();}
+Game::~Game(){coopVoice.reset();resetWorldAudio();save();}
 double Game::body() const {return std::pow(0.25,zoom);}
 double Game::timeRate() const {
     if(level>=0)return std::pow(0.28,level+2+innerZoom);
@@ -1395,6 +1395,7 @@ void Game::shiftSolarTime(int halfHours){
     if(nowNight!=night){night=nowNight;refreshGrid();}
 }
 void Game::key(int key) {
+    if(key==platform::V&&voicePTT())return;
     if(coopDowned()&&key!=platform::Escape){if(key==platform::E)message("SOS | await teammate revive");return;}
     if(coopSession&&wantsCapture()&&key==platform::B&&coopPlaceTeamSite())return;
     if(coopGuest()&&wantsCapture()&&key!=platform::Escape){
@@ -6433,6 +6434,12 @@ void Game::draw(int width,int height) {
             coopSession->ready()?"CO-OP GUEST  "+std::to_string(crew)+"/4":coopSession->state()==scale::net::LobbyState::Disconnected?"CO-OP DISCONNECTED":"CO-OP CONNECTING",mint,.78f);
         const auto& scene=coopSession->scene();
         float lineY=156;
+        if(coopVoice){
+            const auto& v=*coopVoice;
+            const char* mode=v.settings.mode==scale::voice::Mode::PushToTalk?"PTT V / touchpad":v.settings.mode==scale::voice::Mode::OpenMic?"OPEN MIC":"LISTEN ONLY";
+            renderer.rect(panelX,lineY,290,24,{.055f,.073f,.079f,.92f});
+            renderer.text(panelX+8,lineY+7,std::string("VOICE ")+mode+(v.talking?" | TX":!v.micAvailable()?" | MIC UNAVAILABLE":""),mint,.66f);lineY+=26;
+        }
         const auto local=coopSession->localSlot();
         if(local<4&&scene.life[local].downed){
             renderer.rect(panelX,lineY,290,24,{.18f,.035f,.035f,.95f});

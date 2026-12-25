@@ -3,6 +3,7 @@
 #include "net-world-sync.hpp"
 #include "world.hpp"
 #include "coop-asymmetric.hpp"
+#include "voice-engine.hpp"
 #include <functional>
 namespace scale::net {
 constexpr double MinHeight=PlayerHeight/1024.;
@@ -53,6 +54,10 @@ std::optional<SharedWorld> decodeWorld(std::span<const uint8_t>);
 enum class CrewAction:uint8_t { Perch, Dismount, Navigate, LeaveCrew };
 class Session {
     Lobby lobby_;
+    voice::SecureVoice secureVoice_;
+    uint64_t voiceContext_=0;
+    std::deque<voice::Frame> voiceFrames_;
+    void acceptVoice(const Packet&,std::optional<uint8_t>,uint64_t);
     std::array<std::optional<Avatar>,4> roster_{};
     std::array<SnapshotTrack,4> tracks_{};
     std::array<uint64_t,4> receivedAt_{},peerIdentity_{};
@@ -90,6 +95,7 @@ class Session {
     void ingestGuest(const Packet&,uint64_t);
     void tickCrew();
 public:
+    ~Session(){close();}
     bool host(Address bind,uint64_t token,bool lan=true,bool openDirect=false);
     bool join(Address bind,Invite,uint64_t nonce,uint64_t now);
     void close();
@@ -108,6 +114,13 @@ public:
     void tick(uint64_t now,const Avatar& local,const SharedScene& scene={});
     bool request(CrewAction,uint64_t now);
     bool requestTeam(TeamAction,uint8_t target,uint64_t now);
+    bool enableVoice(const voice::Key& key){return (hosting()||guest())&&secureVoice_.enable(key,voiceContext_);}
+    void disableVoice(){secureVoice_.clear();discardVoice();}
+    bool voiceEnabled() const{return secureVoice_.enabled();}
+    bool submitVoice(const voice::Pcm&,uint64_t now);
+    std::optional<voice::Frame> takeVoice(){if(voiceFrames_.empty())return {};auto f=voiceFrames_.front();voice::wipePcm(voiceFrames_.front().pcm);voiceFrames_.pop_front();return f;}
+    void discardVoice(){for(auto& f:voiceFrames_)voice::wipePcm(f.pcm);voiceFrames_.clear();}
+
     bool installTeamSite(Cell origin);
     void teamGates(std::function<bool(const Avatar&)> wet,std::function<bool(Vec,Vec)> visible,
                    std::function<bool(TeamAction,const TeamSite&)> mutate,Vec spawn){

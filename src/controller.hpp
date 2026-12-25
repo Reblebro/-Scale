@@ -569,6 +569,7 @@ public:
     Swipe swipe() const{return gesture;}
     int scrubSteps() const{return scrubEvent;}
     bool touchpadClicked() const{return clickEvent;}
+    bool touchpadVoiceHeld() const{return scope==Scope::Gameplay&&rawCurrent[20];}
     bool connected() const{return pad && SDL_GameControllerGetAttached(pad);}
     std::uint64_t connectionRevision() const{return deviceRevision;}
     bool hasTouchSurface() const{return connected() &&

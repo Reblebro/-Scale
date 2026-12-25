@@ -14,6 +14,7 @@
 #include "north-art.hpp"
 #include "world.hpp"
 #include "net-session.hpp"
+#include "voice-device.hpp"
 #include "micro.hpp"
 #include "expedition.hpp"
 #include "movement.hpp"
@@ -97,6 +98,9 @@ class Game {
     World world;
     // Allocated only by explicit host/join actions, never ordinary launch.
     std::unique_ptr<scale::net::Session> coopSession;
+    std::unique_ptr<scale::voice::Devices> coopVoice;
+    bool coopVoiceArmed=false,coopVoiceFocused=false;
+    uint64_t coopVoiceOutputAt=0;
     std::array<Mesh,3> coopAvatarMeshes;
     Mesh coopTorchMesh,coopChestMesh,coopToolMesh,coopRifleMesh,coopNorthAnomaly,coopLatchMesh,coopBeaconMesh,coopSOSMesh;
     std::optional<Vec> coopChest;
@@ -713,6 +717,9 @@ public:
     void verifyCampaignScout();
     bool startCoopHost(scale::net::Address bind,uint64_t token,bool direct);
     bool startCoopGuest(scale::net::Invite invite,uint64_t nonce);
+    bool enableCoopVoice(const scale::voice::Key&,const scale::voice::Settings&);
+    bool voicePTT() const{return coopVoice&&coopVoice->settings.mode==scale::voice::Mode::PushToTalk;}
+    void voiceFrame(bool active,bool held);
     void verifyCoopRender(const std::filesystem::path& data,const std::filesystem::path& prefix);
     void verifyWorldThreads(const std::filesystem::path& data,const std::filesystem::path& output);
     void previewFortress(const std::filesystem::path& prefix);

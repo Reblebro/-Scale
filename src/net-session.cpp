@@ -151,14 +151,14 @@ std::optional<SharedWorld> decodeWorld(std::span<const uint8_t> b){
 }
 bool Session::host(Address bind,uint64_t token,bool lan,bool direct){
     if(!lobby_.host(bind,token,lan,direct))return false;
-    host_=true;return true;
+    host_=true;voiceContext_=token;return true;
 }
 bool Session::join(Address bind,Invite invite,uint64_t nonce,uint64_t now){
     if(!lobby_.join(bind,invite,nonce,now))return false;
-    host_=false;return true;
+    host_=false;voiceContext_=invite.token;return true;
 }
 void Session::close(){
-    lobby_.close();roster_={};tracks_={};receivedAt_={};peerIdentity_={};admitted_={};worldSend_={};worldSent_={};worldRecv_={};
+    disableVoice();voiceContext_=0;lobby_.close();roster_={};tracks_={};receivedAt_={};peerIdentity_={};admitted_={};worldSend_={};worldSent_={};worldRecv_={};
     scene_={};worldWire_.clear();worldGeneration_=0;lastBroadcast_=remoteClock_=remoteAt_=0;broadcasted_=worldReady_=host_=false;
     correction_.reset();worldPending_.reset();latestWorld_.reset();team_={};life_={};lifeTick_=0;rescueSpawn_.reset();
 }
@@ -261,7 +261,29 @@ void Session::tickLife(uint64_t now){
     }
     scene_.life=life_;
 }
+void Session::acceptVoice(const Packet& p,std::optional<uint8_t> expected,uint64_t now){
+    auto f=secureVoice_.open(p.payload,expected);
+    if(!f||f->route!=0||f->slot==localSlot()||!roster_[f->slot])return;
+    if(voiceFrames_.size()>=24){voice::wipePcm(voiceFrames_.front().pcm);voiceFrames_.pop_front();}
+    voiceFrames_.push_back(*f);voice::wipePcm(f->pcm);
+    // Only the authenticated, admitted origin can be relayed. The original
+    // ciphertext is never decrypted and resent as plaintext.
+    if(hosting())for(auto i:lobby_.slots())if(i!=f->slot&&i<4&&admitted_[i])
+        lobby_.queue(i,Channel::Voice,p.payload,now);
+}
+bool Session::submitVoice(const voice::Pcm& pcm,uint64_t now){
+    const auto slot=localSlot();
+    if(!secureVoice_.enabled()||!ready()||slot>=4||!roster_[slot])return false;
+    auto wire=secureVoice_.seal(slot,pcm);
+    if(wire.empty())return false;
+    if(hosting()){
+        bool sent=false;for(auto i:lobby_.slots())if(i<4&&admitted_[i])sent=lobby_.queue(i,Channel::Voice,wire,now)||sent;
+        return sent;
+    }
+    return lobby_.queue(0,Channel::Voice,wire,now);
+}
 void Session::ingestHost(uint8_t slot,const Packet& p,uint64_t now){
+    if(p.channel==Channel::Voice){if(roster_[slot])acceptVoice(p,slot,now);return;}
     if(!roster_[slot]||life_[slot].downed)return;
     auto& actor=*roster_[slot];
     if(p.channel==Channel::Snapshot){
@@ -291,6 +313,7 @@ void Session::ingestHost(uint8_t slot,const Packet& p,uint64_t now){
     }
 }
 void Session::ingestGuest(const Packet& p,uint64_t now){
+    if(p.channel==Channel::Voice){if(worldReady_)acceptVoice(p,{},now);return;}
     if(p.channel==Channel::Control){
         if(!worldRecv_.accept(p.payload))return;
         if(auto b=worldRecv_.take())if(auto w=decodeWorld(*b)){
@@ -331,6 +354,7 @@ void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
                 // receipts, chest balances, or a previous partner's consent.
                 roster_[i].reset();admitted_[i]=false;worldSent_[i]=0;worldSend_[i]={};receivedAt_[i]=0;
                 peerIdentity_[i]=identity;life_[i]={};
+                for(auto at=voiceFrames_.begin();at!=voiceFrames_.end();)if(at->slot==i){voice::wipePcm(at->pcm);at=voiceFrames_.erase(at);}else ++at;
                 if(slotReset_)slotReset_(i);
             }
             if(!identity)continue;
@@ -366,7 +390,7 @@ void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
         }
     }
     lobby_.pump(now);
-    if(!host_&&lobby_.state()==LobbyState::Disconnected){worldReady_=false;roster_={};correction_.reset();}
+    if(!host_&&lobby_.state()==LobbyState::Disconnected){worldReady_=false;roster_={};correction_.reset();discardVoice();}
 }
 bool Session::request(CrewAction actionValue,uint64_t now){
     if(hosting()){action(0,actionValue);return true;}

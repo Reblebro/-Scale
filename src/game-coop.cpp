@@ -153,6 +153,64 @@ bool Game::startCoopGuest(Invite invite,uint64_t nonce){
     if(!next->join({0,0},invite,nonce,0))return false;
     readOnly();coopSession=std::move(next);message("Connecting to host world");return true;
 }
+bool Game::enableCoopVoice(const scale::voice::Key& key,const scale::voice::Settings& settings){
+    if(!coopSession||settings.mode==scale::voice::Mode::Muted||!coopSession->enableVoice(key))return false;
+    coopVoice=std::make_unique<scale::voice::Devices>();coopVoice->settings=settings;
+    message("Encrypted co-op voice enabled | explicit mic mode");
+    return true; // No SDL microphone or playback device opened until active play.
+}
+void Game::voiceFrame(bool active,bool held){
+    if(!coopVoice||!coopSession)return;
+    using namespace scale::voice;
+    auto& audio=*coopVoice;
+    if(!active||!coopSession->ready()||!coopSession->voiceEnabled()||audio.settings.mode==Mode::Muted){
+        if(coopVoiceFocused)audio.stop();
+        coopVoiceFocused=false;coopVoiceArmed=false;coopVoiceOutputAt=0;coopSession->discardVoice();return;
+    }
+    if(!coopVoiceFocused){coopVoiceFocused=true;coopVoiceArmed=!held;}
+    if(!held)coopVoiceArmed=true;
+    const bool capture=audio.settings.mode==Mode::OpenMic||
+        (audio.settings.mode==Mode::PushToTalk&&held&&coopVoiceArmed);
+    if(audio.capture(capture)){
+        for(unsigned i=0;i<3;++i){
+            auto pcm=audio.read();if(!pcm)break;
+            coopSession->submitVoice(*pcm,coopClock);wipePcm(*pcm);
+        }
+    }
+    while(auto frame=coopSession->takeVoice()){if(frame->slot<4&&frame->route==0)
+        audio.jitter[frame->slot].push(*frame,coopClock);wipePcm(frame->pcm);}
+    if(!audio.output())return;
+    if(!coopVoiceOutputAt)coopVoiceOutputAt=coopClock;
+    const auto own=coopSession->localSlot();
+    const Vec listener=camera();
+    for(unsigned block=0;block<3&&audio.queuedBlocks()<2;++block){
+        Stereo mixed{};
+        const auto at=std::max(coopClock,coopVoiceOutputAt);
+        for(uint8_t slot=0;slot<4;++slot){
+            if(slot==own)continue;
+            auto actor=coopSession->visual(slot,coopClock);
+            if(!actor){audio.jitter[slot].reset();audio.mixers[slot]={};continue;}
+            auto frame=audio.jitter[slot].pull(at);if(!frame)continue;
+            const Vec source=lifeEye(actor->feet,actor->height),offset=source-listener;
+            const double range=length(offset);
+            bool blocked=false,cavity=false;
+            const double maxRange=radius(actor->height);
+            if(range<maxRange){
+                const int tier=std::clamp(precision,0,4);
+                if(range>1e-5){
+                    const auto hit=world.ray(listener,offset/range,tier,range);
+                    blocked=hit&&hit->distance<range-std::max(.0005,actor->height*.008);
+                }
+                const auto ceiling=world.ray(listener,{0,1,0},tier,std::max(.006,body()*.9));
+                cavity=bool(ceiling);
+            }
+            auto ac=spatial(source,listener,yaw,actor->height,world.waterAt(source)||world.waterAt(listener),blocked,cavity,audio.settings.pitch);
+            audio.mixers[slot].mix(*frame,mixed,ac);++audio.mixedBlocks;wipePcm(*frame);
+        }
+        if(!audio.write(mixed))break;
+        coopVoiceOutputAt=at+20;
+    }
+}
 void Game::coopTick(double dt){
     goalZoom=std::min(goalZoom,5.); // 1.46 mm is the supported co-op minimum.
     coopClock+=uint64_t(std::max(1.,std::min(100.,dt*1000.)));
@@ -447,6 +505,32 @@ void Game::verifyCoopRender(const std::filesystem::path& data,const std::filesys
        !guestGame->devices.contains(fixtureDevice)||guestGame->devices.at(fixtureDevice).id!=RoofTile)
         throw std::runtime_error("Actual guest world roof/device replica differs from host");
     std::cout<<"PASS native co-op guest Game: host seed, shaped roof edit and mounted roof device replicated without save writes\n";
+    // Explicit dummy-only audio path through the production Game objects.
+    // No microphone, audio file, or external peer is used.
+    SDL_SetHint("SDL_AUDIODRIVER","dummy");
+    if(SDL_InitSubSystem(0x10)!=0||!SDL_GetCurrentAudioDriver()||std::string_view(SDL_GetCurrentAudioDriver())!="dummy")
+        throw std::runtime_error("Co-op native voice proof requires SDL dummy audio; no capture attempted");
+    scale::voice::Key fixtureKey{};fixtureKey[0]=89;fixtureKey[31]=41;
+    scale::voice::Settings listen{};listen.mode=scale::voice::Mode::Listen;
+    if(!enableCoopVoice(fixtureKey,listen)||!guestGame->enableCoopVoice(fixtureKey,listen))
+        throw std::runtime_error("Co-op native voice opt-in failed");
+    scale::voice::wipeKey(fixtureKey);
+    scale::voice::Pcm fixturePcm{};fixturePcm.fill(900); // numeric dummy input only
+    for(unsigned i=0;i<12;++i){
+        if(!coopSession->submitVoice(fixturePcm,coopClock))throw std::runtime_error("Co-op native encrypted voice send failed");
+        tickGames(2);guestGame->voiceFrame(true,false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    scale::voice::wipePcm(fixturePcm);
+    if(!guestGame->coopVoice->playing()||guestGame->coopVoice->recording()||guestGame->coopVoice->mixedBlocks==0)
+        throw std::runtime_error("Native guest did not consume encrypted voice through spatial mixer");
+    guestGame->voiceFrame(false,false);
+    if(guestGame->coopVoice->playing()||guestGame->coopVoice->recording())
+        throw std::runtime_error("Native guest focus-loss audio did not close");
+    guestGame->coopVoice.reset();coopVoice.reset();guestGame->coopSession->disableVoice();coopSession->disableVoice();
+    SDL_QuitSubSystem(0x10);
+    message("Co-op host ready | E for crew");
+    std::cout<<"PASS native encrypted co-op voice: production guest, dummy-only listening, spatial frames and focus-loss close\n";
     auto guest=std::move(guestGame->coopSession);
     Avatar small=*coopSession->roster()[1];guestGame.reset();
     const auto pump=[&](unsigned count,bool acceptFeet=true){

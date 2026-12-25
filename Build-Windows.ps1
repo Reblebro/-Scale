@@ -41,7 +41,7 @@ try {
     Expand-Archive -LiteralPath $LinuxZip -DestinationPath $package
     Remove-Item -LiteralPath (Join-Path $package 'scale-frontier') -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath (Join-Path $package 'Play-!Scale.sh') -ErrorAction SilentlyContinue
-    $units = @('dx-native','dx-sdl-window','main','net-transport','net-lobby','net-session','discord-presence','contact-rig','world-picker','world','shovel','render','game','game-coop','micro',
+    $units = @('dx-native','dx-sdl-window','main','net-transport','net-lobby','net-session','voice-engine','discord-presence','contact-rig','world-picker','world','shovel','render','game','game-coop','micro',
         'expedition','game-expedition','terrain-tests','atmosphere','settlement','game-settlement','leviathan-desktop')
     $sources = @($units | ForEach-Object { Join-Path $PSScriptRoot "src/$_.cpp" })
     $exe = Join-Path $package '!Scale.exe'
@@ -63,6 +63,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Windows executable failed installation verification.' }
     $identity = (& $exe --version | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or $identity -cne ('!Scale '+$Release.Substring(1))) { throw 'Unexpected executable identity; stopping release.' }
+    & $exe --coop-voice-device-proof
+    if ($LASTEXITCODE -ne 0) { throw 'Dummy-only SDL voice lifecycle proof failed.' }
     & $exe --self-test
     if ($LASTEXITCODE -ne 0) { throw 'Windows model/terrain self-tests failed.' }
     # Portable DirectX scene validation before touching the Windows GPU API.

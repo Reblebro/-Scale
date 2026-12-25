@@ -57,14 +57,18 @@ jobs:
           ./net-transport-test
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/net-transport-test.cpp src/net-transport.cpp src/net-lobby.cpp src/discord-presence.cpp -o net-transport-san
           ASAN_OPTIONS=detect_leaks=1 ./net-transport-san
-          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/coop-replication-smoke.cpp src/net-session.cpp src/net-lobby.cpp src/net-transport.cpp -o coop-replication-smoke
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/coop-replication-smoke.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o coop-replication-smoke
           ./coop-replication-smoke
-          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/coop-replication-smoke.cpp src/net-session.cpp src/net-lobby.cpp src/net-transport.cpp -o coop-replication-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/coop-replication-smoke.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o coop-replication-san
           ASAN_OPTIONS=detect_leaks=1 ./coop-replication-san
-          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/coop-asymmetric-gameplay-test.cpp src/net-session.cpp src/net-lobby.cpp src/net-transport.cpp -o coop-asymmetric-gameplay-test
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/coop-asymmetric-gameplay-test.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o coop-asymmetric-gameplay-test
           ./coop-asymmetric-gameplay-test
-          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/coop-asymmetric-gameplay-test.cpp src/net-session.cpp src/net-lobby.cpp src/net-transport.cpp -o coop-asymmetric-san
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/coop-asymmetric-gameplay-test.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o coop-asymmetric-san
           ASAN_OPTIONS=detect_leaks=1 ./coop-asymmetric-san
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/proximity-voice-dsp-test.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o proximity-voice-dsp-test
+          ./proximity-voice-dsp-test
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/proximity-voice-dsp-test.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o proximity-voice-dsp-san
+          ASAN_OPTIONS=detect_leaks=1 ./proximity-voice-dsp-san
           for check in campaign-water-polish campaign-water-sensory leviathan-coupled-solid leviathan-cut-cell-pressure leviathan-cut-cell-transport leviathan-cut-cell-actor leviathan-native-cut-cell-volume leviathan-cut-cell-free-surface; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Isrc "tests/${check}-test.cpp" -o "$check-test"
             "./$check-test"
@@ -204,6 +208,7 @@ jobs:
           cd installed
           test -x Play-Leviathan-Lab.sh
           ./scale-frontier --check-install
+          SDL_AUDIODRIVER=dummy ./scale-frontier --coop-voice-device-proof
           c++ -std=c++20 -O2 ../tests/coastal-shoal-test.cpp -o coastal-shoal-test
           ./coastal-shoal-test
           SDL_VIDEODRIVER=dummy ./scale-frontier --leviathan-lab-smoke | tee lab.txt
@@ -298,10 +303,11 @@ jobs:
           test "$(grep -c 'PASS fractal macro clue' fractal-native.txt)" = 3
           python3 ../tools/verify_fractal_captures.py fractal-proof/frame --nested --vault
           mkdir -p coop-proof
-          SCALE_DX_CAPTURE_STAGE=coop- timeout 420 xvfb-run -a ./scale-frontier --renderer opengl --no-save --coop-render-proof "$PWD/coop-proof/frame" --render-packet-proof | tee coop-native.txt
+          SDL_AUDIODRIVER=dummy SCALE_DX_CAPTURE_STAGE=coop- timeout 420 xvfb-run -a ./scale-frontier --renderer opengl --no-save --coop-render-proof "$PWD/coop-proof/frame" --render-packet-proof | tee coop-native.txt
           grep -Fq 'PASS native co-op guest Game:' coop-native.txt
           grep -Fq 'PASS native co-op boulder:' coop-native.txt
           grep -Fq 'PASS native asymmetric gate:' coop-native.txt
+          grep -Fq 'PASS native encrypted co-op voice:' coop-native.txt
           python3 ../tools/verify_coop_captures.py coop-proof
       - name: Retain co-op world native frames and draw packets
         uses: actions/upload-artifact@v4
@@ -495,13 +501,17 @@ jobs:
           if errorlevel 1 exit /b 1
           net-transport-test.exe
           if errorlevel 1 exit /b 1
-          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\coop-replication-smoke.cpp src\net-session.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:coop-replication-smoke.exe /link ws2_32.lib
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\coop-replication-smoke.cpp src\net-session.cpp src\voice-engine.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:coop-replication-smoke.exe /link ws2_32.lib
           if errorlevel 1 exit /b 1
           coop-replication-smoke.exe
           if errorlevel 1 exit /b 1
-          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\coop-asymmetric-gameplay-test.cpp src\net-session.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:coop-asymmetric-gameplay-test.exe /link ws2_32.lib
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\coop-asymmetric-gameplay-test.cpp src\net-session.cpp src\voice-engine.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:coop-asymmetric-gameplay-test.exe /link ws2_32.lib
           if errorlevel 1 exit /b 1
           coop-asymmetric-gameplay-test.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\proximity-voice-dsp-test.cpp src\net-session.cpp src\voice-engine.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:proximity-voice-dsp-test.exe /link ws2_32.lib
+          if errorlevel 1 exit /b 1
+          proximity-voice-dsp-test.exe
           if errorlevel 1 exit /b 1
           cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\dx-geometry-bridge-smoke.cpp /Fe:dx-geometry-bridge-smoke.exe
           if errorlevel 1 exit /b 1

@@ -512,6 +512,27 @@ int main(int argc,char* argv[]) {
 #ifdef _WIN32
     SDL_SetMainReady();
 #endif
+    for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--coop-voice-device-proof"){
+        // This proof is explicitly dummy-only even on a workstation with a
+        // real microphone. Verify the driver before creating either device.
+        SDL_SetHint("SDL_AUDIODRIVER","dummy");
+        if(SDL_Init(0x10)!=0){std::cerr<<"Dummy SDL audio initialization failed\n";return 2;}
+        const char* driver=SDL_GetCurrentAudioDriver();
+        if(!driver||std::string_view(driver)!="dummy"){SDL_Quit();std::cerr<<"No dummy driver; microphone not opened\n";return 2;}
+        bool ok=false;
+        {
+            scale::voice::Devices devices;
+            ok=!devices.recording()&&!devices.playing()&&!devices.capture(false)&&devices.capture(true)&&devices.recording();
+            for(unsigned n=0;n<25&&devices.queuedInputFrames()==0;++n)std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            ok=ok&&devices.queuedInputFrames()>0&&!devices.read()&&devices.inputLevel==0.;
+            devices.stopInput();ok=ok&&!devices.recording()&&devices.output();
+            scale::voice::Stereo silence{};ok=ok&&devices.write(silence);
+            devices.stop();ok=ok&&!devices.recording()&&!devices.playing();
+        }
+        SDL_Quit();
+        if(ok)std::cout<<"PASS dummy-only SDL capture/playback lifecycle: default closed, explicit start, gate silence, stop and clear\n";
+        return ok?0:2;
+    }
     bool interactive=true;
     try {
         const auto base=executableDirectory();
@@ -519,6 +540,9 @@ int main(int argc,char* argv[]) {
         std::filesystem::path smoke;
         std::optional<scale::net::Invite> coopHost,coopJoin;
         bool coopProof=false;
+        std::filesystem::path coopVoiceKeyFile;
+        scale::voice::Settings coopVoiceSettings;coopVoiceSettings.mode=scale::voice::Mode::Listen;
+        bool explicitVoiceSettings=false;
 
         int renderPercent=100,benchmarkPreset=-1;bool explicitRenderScale=false;
         bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
@@ -534,7 +558,16 @@ int main(int argc,char* argv[]) {
                 coopJoin=scale::net::parseJoinSecret(argv[++i]);
                 if(!coopJoin)throw std::runtime_error("Co-op join requires sc1/IPv4:port/hex-token.");
                 noSave=true;
-            }else if(arg=="--coop-render-proof" && i+1<argc){coopProof=true;smoke=argv[++i];noSave=true;modernPreview=true;}
+            }else if(arg=="--coop-voice-key-file"&&i+1<argc){coopVoiceKeyFile=argv[++i];explicitVoiceSettings=true;}
+            else if(arg=="--coop-voice-mode"&&i+1<argc){
+                const std::string_view mode=argv[++i];explicitVoiceSettings=true;
+                if(mode=="ptt")coopVoiceSettings.mode=scale::voice::Mode::PushToTalk;
+                else if(mode=="open")coopVoiceSettings.mode=scale::voice::Mode::OpenMic;
+                else if(mode=="listen")coopVoiceSettings.mode=scale::voice::Mode::Listen;
+                else throw std::runtime_error("Voice mode must be listen, ptt, or open.");
+            }else if(arg=="--coop-voice-device"&&i+1<argc){coopVoiceSettings.device=argv[++i];explicitVoiceSettings=true;}
+            else if(arg=="--coop-voice-no-pitch"){coopVoiceSettings.pitch=false;explicitVoiceSettings=true;}
+            else if(arg=="--coop-render-proof" && i+1<argc){coopProof=true;smoke=argv[++i];noSave=true;modernPreview=true;}
             else if(arg=="--windowed")windowed=true;
             else if(arg=="--no-save")noSave=true;
             else if(arg=="--render-packet-proof")renderPacketProof=true;
@@ -599,7 +632,7 @@ int main(int argc,char* argv[]) {
             else if(arg=="--preview-modern" && i+1<argc){smoke=argv[++i];modernPreview=true;}
             else if(arg=="--preview-graphics" && i+1<argc){smoke=argv[++i];modernPreview=graphicsPreview=true;}
             else if(arg=="--help"){
-                std::cout<<"!Scale "<<scaleversion::Current<<"\n  --windowed     Start in a window\n  --software     Use the Mesa software renderer\n  --check-install  Check all bundle files without a display\n  --no-save      Play a temporary session\n  --coop-host sc1/IP:PORT/TOKEN  Host an explicit LAN session\n  --coop-join sc1/IP:PORT/TOKEN  Join a temporary host replica\n"
+                std::cout<<"!Scale "<<scaleversion::Current<<"\n  --windowed     Start in a window\n  --software     Use the Mesa software renderer\n  --check-install  Check all bundle files without a display\n  --no-save      Play a temporary session\n  --coop-host sc1/IP:PORT/TOKEN  Host an explicit LAN session\n  --coop-join sc1/IP:PORT/TOKEN  Join a temporary host replica\n  --coop-voice-key-file PATH   Explicit encrypted voice, listen-only by default\n  --coop-voice-mode listen|ptt|open   Opt into capture by PTT or open mic\n  --coop-voice-device NAME    Optional SDL microphone name\n"
                     "  --world PATH   Read terrain files from PATH\n  --save PATH    Open this save directly\n"
                     "  --self-test    Verify the game model and fortress geometry\n"
                     "  --campaign-swim-test  Verify campaign water movement without a display or save\n"
@@ -897,6 +930,8 @@ int main(int argc,char* argv[]) {
         std::unique_ptr<Game> game;
         std::unique_ptr<WorldPicker> picker;
         std::filesystem::path activeSave;
+        if(explicitVoiceSettings&&((!coopHost&&!coopJoin)||coopVoiceKeyFile.empty()))
+            throw std::runtime_error("Explicit co-op session and separate private --coop-voice-key-file are required for voice.");
         const auto openWorld=[&](const std::filesystem::path& path,std::unique_ptr<SaveLock> owned=nullptr){
             if(!owned)owned=std::make_unique<SaveLock>(path);
             if(!coopHost&&!coopJoin&&!campaign_save::preserveLegacyBackup(path))
@@ -915,6 +950,13 @@ int main(int argc,char* argv[]) {
                 const uint64_t nonce=(uint64_t(rng())<<32)^uint64_t(rng());
                 if(!nonce||!next->startCoopGuest(*coopJoin,nonce))
                     throw std::runtime_error("Could not open guest co-op session.");
+            }
+            if(explicitVoiceSettings){
+                auto key=scale::voice::loadKey(coopVoiceKeyFile);
+                if(!key)throw std::runtime_error("Private voice key file must contain exactly 64 hexadecimal characters.");
+                const bool enabled=next->enableCoopVoice(*key,coopVoiceSettings);
+                scale::voice::wipeKey(*key);
+                if(!enabled)throw std::runtime_error("Could not enable encrypted co-op voice.");
             }
             next->useBindings(bindings);
             next->useGamepadBindings(gamepadBindings);
@@ -1175,7 +1217,7 @@ int main(int argc,char* argv[]) {
                        controller.pressed(Controller::Start))game->cancelCommandWheel();
                     else game->executeCommandWheel();
                 }
-                else if(controller.commandWheelStarted() && captured)
+                else if(controller.commandWheelStarted() && captured && !game->voicePTT())
                     game->openCommandWheel();
             }
             // Quick View/Create = inventory, hold = command wheel.
@@ -1332,8 +1374,10 @@ int main(int argc,char* argv[]) {
                     if(game->advancedTouch())game->touchGesture(controller.zoomSteps(),0,0);
                     // Click on release; no click action after swipes. Xbox L3+R3 still toggles.
                     const bool sticksTime=controller.timeTogglePressed();
-                    if(controller.touchpadClicked() && game->advancedTouch())game->touchQuickPing();
-                    else if(controller.touchpadClicked() || sticksTime)game->key(platform::P);
+                    if(!game->voicePTT()){
+                        if(controller.touchpadClicked() && game->advancedTouch())game->touchQuickPing();
+                        else if(controller.touchpadClicked() || sticksTime)game->key(platform::P);
+                    }else if(sticksTime)game->key(platform::P);
                 }
             }
             // Mouse clicks already consume this request in the SDL event loop.
@@ -1428,6 +1472,7 @@ int main(int argc,char* argv[]) {
                 // Losing desktop focus suspends the campaign, not just its input.
                 // Wall time keeps advancing, so refocusing causes no catch-up jump.
                 if(focused&&!suspendedThisFrame)game->update(dt,controls,elapsed);
+                game->voiceFrame(focused&&captured&&!suspendedThisFrame,keys[platform::V]||controller.touchpadVoiceHeld());
             }else {
                 sprint.reset();gyroMotion.reset();gyroContext=0;
                 picker->update(dt);
