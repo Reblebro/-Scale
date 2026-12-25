@@ -1,6 +1,7 @@
 #include "campaign-swim-checks.hpp"
 #include "campaign-sub-checks.hpp"
 #include "game.hpp"
+#include <random>
 #include "menu-frame-input.hpp"
 #include "controller.hpp"
 #include "gamepad-menu-nav.hpp"
@@ -516,6 +517,9 @@ int main(int argc,char* argv[]) {
         const auto base=executableDirectory();
         auto data=base/"world",save=defaultSave();
         std::filesystem::path smoke;
+        std::optional<scale::net::Invite> coopHost,coopJoin;
+        bool coopProof=false;
+
         int renderPercent=100,benchmarkPreset=-1;bool explicitRenderScale=false;
         bool explicitBackend=false;BackendRequest requestedBackend=BackendRequest::OpenGL;
         bool dxLivePrototype=false,dxLiveSmoke=false,dxLiveWarp=false,dxLiveTemporal=false;
@@ -523,7 +527,15 @@ int main(int argc,char* argv[]) {
         bool renderPacketProof=false,fractalTest=false,worldThreadTest=false,generatedHorrorTest=false,windowed=false,witnessRecoilTest=false,verify=false,animationTest=false,patrolTest=false,playTest=false,scoutPlayTest=false,noSave=false,installation=false,startup=false,benchmark=false,goblinBenchmark=false,campaignBenchmark=false,explicitSave=false,menuPreview=false,witnessPreview=false,modernPreview=false,graphicsPreview=false,horrorVerify=false,goblinPreview=false,fortressPreview=false,districtPreview=false,northPreview=false,realmPreview=false;
         for(int i=1;i<argc;i++) {
             std::string_view arg=argv[i];
-            if(arg=="--windowed")windowed=true;
+            if(arg=="--coop-host" && i+1<argc){
+                coopHost=scale::net::parseJoinSecret(argv[++i]);
+                if(!coopHost)throw std::runtime_error("Co-op host requires sc1/IPv4:port/hex-token.");
+            }else if(arg=="--coop-join" && i+1<argc){
+                coopJoin=scale::net::parseJoinSecret(argv[++i]);
+                if(!coopJoin)throw std::runtime_error("Co-op join requires sc1/IPv4:port/hex-token.");
+                noSave=true;
+            }else if(arg=="--coop-render-proof" && i+1<argc){coopProof=true;smoke=argv[++i];noSave=true;modernPreview=true;}
+            else if(arg=="--windowed")windowed=true;
             else if(arg=="--no-save")noSave=true;
             else if(arg=="--render-packet-proof")renderPacketProof=true;
             else if(arg=="--dx-live-prototype")dxLivePrototype=true;
@@ -587,7 +599,7 @@ int main(int argc,char* argv[]) {
             else if(arg=="--preview-modern" && i+1<argc){smoke=argv[++i];modernPreview=true;}
             else if(arg=="--preview-graphics" && i+1<argc){smoke=argv[++i];modernPreview=graphicsPreview=true;}
             else if(arg=="--help"){
-                std::cout<<"!Scale "<<scaleversion::Current<<"\n  --windowed     Start in a window\n  --software     Use the Mesa software renderer\n  --check-install  Check all bundle files without a display\n  --no-save      Play a temporary session\n"
+                std::cout<<"!Scale "<<scaleversion::Current<<"\n  --windowed     Start in a window\n  --software     Use the Mesa software renderer\n  --check-install  Check all bundle files without a display\n  --no-save      Play a temporary session\n  --coop-host sc1/IP:PORT/TOKEN  Host an explicit LAN session\n  --coop-join sc1/IP:PORT/TOKEN  Join a temporary host replica\n"
                     "  --world PATH   Read terrain files from PATH\n  --save PATH    Open this save directly\n"
                     "  --self-test    Verify the game model and fortress geometry\n"
                     "  --campaign-swim-test  Verify campaign water movement without a display or save\n"
@@ -627,6 +639,9 @@ int main(int argc,char* argv[]) {
                 return 0;
             }else throw std::runtime_error("Unknown option: "+std::string(arg));
         }
+        if(coopHost&&coopJoin)throw std::runtime_error("Choose host or join, not both.");
+        if(coopJoin&&explicitSave)throw std::runtime_error("Guest sessions cannot open a local save.");
+        if(coopHost&&!explicitSave)noSave=true;
         if(benchmarkPreset>=0 && !benchmark)throw std::runtime_error("--benchmark-preset requires a benchmark.");
         const bool hidden=dxLiveSmoke || generatedHorrorTest || !smoke.empty() || playTest || scoutPlayTest || patrolTest || startup || benchmark || witnessRecoilTest;
         interactive=!hidden && !verify && !installation;
@@ -643,7 +658,7 @@ int main(int argc,char* argv[]) {
                 throw std::runtime_error("Live DX12 prototype cannot be combined with another renderer.");
             explicitBackend=true;requestedBackend=BackendRequest::D3D12;
         }
-        if(renderPacketProof&&(!noSave||(!fractalTest&&!graphicsPreview&&!worldThreadTest)||smoke.empty()))
+        if(renderPacketProof&&(!noSave||(!fractalTest&&!graphicsPreview&&!worldThreadTest&&!coopProof)||smoke.empty()))
             throw std::runtime_error("--render-packet-proof requires --no-save with --verify-fractal, --verify-world-threads or --preview-graphics.");
         std::optional<renderpacket::RetainGeometry> retainedPacketGeometry;
         std::optional<renderpacket::Recorder> packetRecorder;
@@ -821,6 +836,7 @@ int main(int argc,char* argv[]) {
                 patrol.verifyGoblinPatrol();return 0;
             }
             Game game(renderer,data,startup&&!noSave?save:std::filesystem::path{},startup&&!noSave,modernPreview || benchmark || scoutPlayTest || witnessRecoilTest || generatedHorrorTest);
+            if(coopProof){game.verifyCoopRender(data,smoke);return 0;}
             if(fractalTest){game.verifyFractal(data,smoke);return 0;}
             if(worldThreadTest){game.verifyWorldThreads(data,smoke);return 0;}
             if(scoutPlayTest){game.verifyCampaignScout();return 0;}
@@ -869,7 +885,7 @@ int main(int argc,char* argv[]) {
         const auto sharedControls=save.parent_path()/"controls";
         auto appliedGraphics=renderer.graphics();
         if(window.context)SDL_GL_SetSwapInterval(appliedGraphics.vsync);
-        const bool selectWorld=!explicitSave && !noSave && !save.empty();
+        const bool selectWorld=!coopHost&&!coopJoin&&!explicitSave && !noSave && !save.empty();
         if(selectWorld){
             save=save.parent_path()/"campaigns"/"0.6.0"/"world.save";
         }
@@ -883,13 +899,22 @@ int main(int argc,char* argv[]) {
         std::filesystem::path activeSave;
         const auto openWorld=[&](const std::filesystem::path& path,std::unique_ptr<SaveLock> owned=nullptr){
             if(!owned)owned=std::make_unique<SaveLock>(path);
-            if(!campaign_save::preserveLegacyBackup(path))
+            if(!coopHost&&!coopJoin&&!campaign_save::preserveLegacyBackup(path))
                 throw std::runtime_error("Could not protect the old world before migration. Original kept intact; check storage and the migration backup.");
-            auto next=std::make_unique<Game>(renderer,data,path,true,selectWorld || noSave);
+            auto next=std::make_unique<Game>(renderer,data,path,!coopJoin,selectWorld || noSave || bool(coopHost) || bool(coopJoin));
             if(selectWorld){
                 const auto options=WorldLibrary(save).list();
                 const auto chosen=std::find_if(options.begin(),options.end(),[&](const auto& option){return option.save==path;});
                 next->enableWorldPicker(chosen==options.end()?"Expedition":chosen->name);
+            }
+            if(coopHost)next->readOnly();
+            if(coopHost&&!next->startCoopHost(coopHost->address,coopHost->token,false))
+                throw std::runtime_error("Could not host co-op session at the requested local address.");
+            if(coopJoin){
+                std::random_device rng;
+                const uint64_t nonce=(uint64_t(rng())<<32)^uint64_t(rng());
+                if(!nonce||!next->startCoopGuest(*coopJoin,nonce))
+                    throw std::runtime_error("Could not open guest co-op session.");
             }
             next->useBindings(bindings);
             next->useGamepadBindings(gamepadBindings);

@@ -773,7 +773,9 @@ std::optional<miningstroke::Target> Game::miningTarget(bool exact) const{
     if(!homestead::canReceive(bag[harvestMaterial(id)]))return {};
     return miningstroke::Target{target->cell,target->level,level<0?precision:realmTier(),id,family,level,exact};
 }
+int Game::coopSelectedMaterial() const {return placement[selected];}
 void Game::requestMining(bool exact){
+    if(coopGuest()){coopGuestEdit(false);return;}
     focus();
     if(const auto next=miningTarget(exact)){
         const Vec at=camera()+viewDirection(yaw,pitch)*target->distance;
@@ -978,6 +980,7 @@ void Game::drawConstructionPreview(){
         renderer.draw(mesh,(*cell+homestead::DoorUp).v(),1,0,nullptr,1.0f);
 }
 void Game::place(bool exact) {
+    if(coopGuest()){coopGuestEdit(true);return;}
     focus();
     if(constructionActive()){
         const auto snap=constructionCell();
@@ -1391,6 +1394,15 @@ void Game::shiftSolarTime(int halfHours){
     if(nowNight!=night){night=nowNight;refreshGrid();}
 }
 void Game::key(int key) {
+    if(coopGuest()&&wantsCapture()&&key!=platform::Escape){
+        if(key==platform::E)coopAction();
+        else if(key==platform::F)flashlight=!flashlight;
+        else if(key==platform::I)coopGuestEdit(false);
+        else if(key==platform::G)coopChestAction(true);
+        else if(key==platform::Plus)wheel(1);
+        else if(key==platform::Minus)wheel(-1);
+        return;
+    }
     using namespace platform;
     if(commandWheelOpenFlag){
         if(key==platform::Escape || key==T){commandWheelOpenFlag=false;return;}
@@ -1696,6 +1708,7 @@ void Game::key(int key) {
     }
     if(key==B && level>=0){ascend();return;}
     if(key==E){
+        if(coopSession&&coopAction())return;
         if(useFractal())return;
         if(recoverKeelPlate() || recoverEchoRecorder() || scoutInteract() || useSignalStation() || useTideDesk() || readSmallRoad() || useRefuge() || observeGarden() || observeTidePoolMark() || readKeeperSign())return;
         const int oldFamily=family,oldLevel=level;
@@ -1718,7 +1731,7 @@ void Game::key(int key) {
         for(int id=1;id<ItemLimit;++id)if(bag[id]>0)++count;
         inventoryFocus=count>0?std::clamp(inventoryFocus,0,count-1):0;
     }
-    if(key==G)rollLoot();
+    if(key==G){if(coopSession&&coopChestAction(true))return;rollLoot();}
     // Keyboard players must also be able to reload the new rifle magazine.
     // Unarmed R retains its existing generator and machine-control action.
     if(key==R && armed && weapon==PulseRifle){reloadRifle();return;}
@@ -1812,6 +1825,11 @@ void Game::selectMaterial(int id) {
 }
 
 void Game::button(int button,bool modifier) {
+    if(coopGuest()){
+        if(wantsCapture()&&button==1)coopGuestEdit(false);
+        if(wantsCapture()&&button==3)coopGuestEdit(true);
+        return;
+    }
     if(!wantsCapture() || scoutSub.piloting)return;
     if(button==1){
         if(armed)fire();
@@ -1849,6 +1867,22 @@ void Game::frameDuration(double elapsed){
 }
 
 void Game::update(double dt,const Motion& controls,double elapsed) {
+    if(coopSession){
+        coopTick(dt);
+        if(coopGuest()){
+            if(coopSession->ready()&&wantsCapture()){
+                auto own=coopSession->localSlot();
+                const auto& roster=coopSession->roster();
+                const bool riding=own<4&&roster[own]&&(roster[own]->posture==scale::net::Posture::Perched||
+                    roster[own]->posture==scale::net::Posture::Navigator);
+                if(!riding)movement(std::min(dt,.05),controls);
+                world.streamInteractive(floorCell(feet),precision>=6?1:3,{});
+                focus();
+            }
+            statusTime=std::max(0.0,statusTime-dt);
+            return; // Host is sole AI, terrain transaction, and world-clock authority.
+        }
+    }
     const Vec cueStart=feet;
     const int cueLevel=level;
     const bool cuePilot=scoutSub.piloting;
@@ -1866,7 +1900,9 @@ void Game::update(double dt,const Motion& controls,double elapsed) {
         portalZoom=false;
     if(!wantsCapture()){smoothInput={};footstepGait.reset();miningStroke.cancel();}
     if(!paused){
-        if(wantsCapture()){
+        const bool crewRiding=coopSession&&coopSession->hosting()&&coopSession->roster()[0]&&
+            (coopSession->roster()[0]->posture==scale::net::Posture::Perched||coopSession->roster()[0]->posture==scale::net::Posture::Navigator);
+        if(wantsCapture()&&!crewRiding){
             const int steps=std::max(1,int(std::ceil(dt*60)));
             for(int i=0;i<steps;i++)movement(dt/steps,controls);
         }
@@ -3169,6 +3205,12 @@ void Game::drawField(){
             lamps[lampCount++]={p,lanternart::trailLightStrength(view.daylight,playTime,p),true};
         }
     }
+    if(coopSession&&coopSession->ready())for(unsigned i=0;i<4&&lampCount<lamps.size();++i)
+        if(i!=coopSession->localSlot())if(auto a=coopSession->visual(uint8_t(i),coopClock);a&&a->torch&&length(a->feet-eye)<32.){
+            const double s=a->height/PlayerHeight;
+            const Vec source=a->feet+Vec{0,1.33*s,0}+viewDirection(a->yaw,a->pitch)*(.24*s);
+            lamps[lampCount++]={source,float(std::clamp(.9*s,.015,.9)),true};
+        }
     view.torchRange=flashlight?float(25*body()):0;
     view.microTorch=fractalActive && fractalSite.has_value() && precision>=fractal::RevealTier;
     flashLight(lamps);
@@ -6333,7 +6375,7 @@ void Game::drawMachine(float s) const{
 void Game::draw(int width,int height) {
     fieldWidth=std::max(1,width);fieldHeight=std::max(1,height);
     if(level>=0)drawMicro();
-    else drawField();
+    else {drawField();if(coopSession)drawCoop();}
     renderer.drawSky();
     // Render only the nearby front glass surfaces over the complete opaque
     // scene and sky; the native light and opaque cage stay in their old pass.
@@ -6371,6 +6413,19 @@ void Game::draw(int width,int height) {
     else if(!scoutSub.piloting)drawWeapon();
     endPhase(FramePhase::Sky);
     drawHud();
+    if(coopSession){
+        unsigned crew=0;for(const auto& a:coopSession->roster())crew+=bool(a);
+        const float panelX=std::max(15.f,float(fieldWidth)-310.f);
+        renderer.rect(panelX,104,290,24,{.055f,.073f,.079f,.92f});
+        renderer.text(panelX+8,111,coopSession->hosting()?"CO-OP HOST  "+std::to_string(crew)+"/4":
+            coopSession->ready()?"CO-OP GUEST  "+std::to_string(crew)+"/4":coopSession->state()==scale::net::LobbyState::Disconnected?"CO-OP DISCONNECTED":"CO-OP CONNECTING",mint,.78f);
+        const auto& scene=coopSession->scene();
+        if(scene.chestPresent&&length(feet-scene.chest)<2.){
+            const auto material=coopSelectedMaterial();
+            renderer.rect(panelX,130,290,24,{.055f,.073f,.079f,.92f});
+            renderer.text(panelX+8,137,"CHEST "+std::string(materialName(material))+" "+std::to_string(scene.chestStock[material])+" | E take / G store",mint,.72f);
+        }
+    }
     renderer.finishHud();
     endPhase(FramePhase::Hud);
 }

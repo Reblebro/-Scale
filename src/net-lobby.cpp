@@ -132,5 +132,6 @@ bool Lobby::queue(unsigned slot,Channel channel,std::span<const uint8_t> bytes,u
 }
 std::optional<Packet> Lobby::take(unsigned slot){for(auto& l:links_)if(l->slot==slot)return l->peer.takeMessage();return {};}
 std::vector<unsigned> Lobby::slots() const {std::vector<unsigned> r;for(const auto& l:links_)r.push_back(l->slot);return r;}
+uint64_t Lobby::identity(unsigned slot) const{for(const auto& link:links_)if(link->slot==slot)return link->session;return 0;}
 const Metrics* Lobby::metrics(unsigned slot) const{for(const auto& l:links_)if(l->slot==slot)return &l->peer.metrics();return nullptr;}
 }

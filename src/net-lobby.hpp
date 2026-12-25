@@ -47,5 +47,6 @@ public:
     std::vector<unsigned> slots() const;
     const std::vector<DiscoveredHost>& discovered() const{return discovered_;}
     const Metrics* metrics(unsigned slot) const;
+    uint64_t identity(unsigned slot) const;
 };
 }

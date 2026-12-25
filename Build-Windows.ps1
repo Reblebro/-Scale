@@ -41,7 +41,7 @@ try {
     Expand-Archive -LiteralPath $LinuxZip -DestinationPath $package
     Remove-Item -LiteralPath (Join-Path $package 'scale-frontier') -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath (Join-Path $package 'Play-!Scale.sh') -ErrorAction SilentlyContinue
-    $units = @('dx-native','dx-sdl-window','main','net-transport','net-lobby','discord-presence','contact-rig','world-picker','world','shovel','render','game','micro',
+    $units = @('dx-native','dx-sdl-window','main','net-transport','net-lobby','net-session','discord-presence','contact-rig','world-picker','world','shovel','render','game','game-coop','micro',
         'expedition','game-expedition','terrain-tests','atmosphere','settlement','game-settlement','leviathan-desktop')
     $sources = @($units | ForEach-Object { Join-Path $PSScriptRoot "src/$_.cpp" })
     $exe = Join-Path $package '!Scale.exe'

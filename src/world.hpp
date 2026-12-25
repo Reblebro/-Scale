@@ -152,6 +152,7 @@ public:
     bool tileReady(int x,int z) const {return x< -64 || x>=64 || z< -64 || z>=64 || tiles.contains({x,0,z});}
     std::uint64_t treeVersion(Cell tile) const;
     void clearEdits();
+    void resetReplica(std::uint64_t value);
     Sample sample(int level,Cell pos) const;
     bool waterAt(Vec point) const;
     Composition composition(int level,Cell pos) const;

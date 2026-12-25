@@ -1,0 +1,108 @@
+#pragma once
+#include "net-lobby.hpp"
+#include "net-world-sync.hpp"
+#include "world.hpp"
+#include <functional>
+namespace scale::net {
+constexpr double MinHeight=PlayerHeight/1024.;
+constexpr uint8_t Unassigned=255;
+enum class Posture:uint8_t { Stand,Crouch,Swim,Pilot,Perched,Navigator };
+struct Avatar {
+    uint8_t slot=Unassigned;
+    Vec feet{};
+    double yaw{},pitch{},height=PlayerHeight;
+    Posture posture=Posture::Stand;
+    uint8_t tool=0;
+    bool torch=false;
+    uint8_t carrier=Unassigned;
+    bool consent=false;
+};
+struct SharedScene {
+    double solarClock{};
+    bool scoutPresent=false,scoutPiloted=false,witnessPresent=false,northAnomaly=false;
+    Vec scout{},witness{};
+    double scoutYaw{},witnessYaw{},witnessScale=1.;
+    bool northPresent=false,chestPresent=false;
+    Vec north{},chest{},northHome{};
+    bool witnessCrouched=false,witnessClimbing=false,witnessObserved=false;
+    double witnessStep{};
+    double northYaw{};
+    std::array<uint32_t,ItemLimit> chestStock{};
+};
+struct SharedDevice {
+    Cell cell{},normal{0,1,0};
+    int id{},material=Stone;
+    bool closed=true;
+    int doorPart{},quarterTurn{};
+    friend bool operator==(const SharedDevice&,const SharedDevice&)=default;
+};
+struct SharedWorld {
+    uint64_t seed=0;
+    std::vector<Edit> edits;
+    std::vector<SharedDevice> devices{};
+};
+bool validAvatar(const Avatar&);
+bool validEdit(const Edit&);
+Bytes encodeAvatar(const Avatar&);
+std::optional<Avatar> decodeAvatar(std::span<const uint8_t>);
+Bytes encodeWorld(const SharedWorld&);
+std::optional<SharedWorld> decodeWorld(std::span<const uint8_t>);
+enum class CrewAction:uint8_t { Perch, Dismount, Navigate, LeaveCrew };
+class Session {
+    Lobby lobby_;
+    std::array<std::optional<Avatar>,4> roster_{};
+    std::array<SnapshotTrack,4> tracks_{};
+    std::array<uint64_t,4> receivedAt_{},peerIdentity_{};
+    std::array<bool,4> admitted_{};
+    std::array<WorldSend,4> worldSend_{};
+    std::array<uint32_t,4> worldSent_{};
+    WorldReceive worldRecv_;
+    SharedScene scene_{};
+    Bytes worldWire_;
+    uint32_t worldGeneration_=0;
+    uint64_t lastBroadcast_=0,remoteClock_=0,remoteAt_=0;
+    bool broadcasted_=false,worldReady_=false;
+    std::optional<SharedWorld> worldPending_;
+    std::optional<Avatar> correction_;
+    std::optional<SharedWorld> latestWorld_;
+    bool host_=false;
+    // Host-owned admission: no movement, edit or dismount is accepted without
+    // the canonical world simulation's geometry/resource checks.
+    std::function<bool(const Avatar&,const Avatar&)> motionGate_;
+    std::function<bool(const Avatar&,const Edit&)> editGate_;
+    std::function<std::optional<Vec>(const Avatar&,Vec)> safeFeet_;
+    std::function<bool(uint8_t,uint8_t,bool)> chestGate_;
+    std::function<void(uint8_t)> slotReset_;
+    void action(uint8_t,CrewAction);
+    void ingestHost(uint8_t,const Packet&,uint64_t);
+    void ingestGuest(const Packet&,uint64_t);
+    void tickCrew();
+public:
+    bool host(Address bind,uint64_t token,bool lan=true,bool openDirect=false);
+    bool join(Address bind,Invite,uint64_t nonce,uint64_t now);
+    void close();
+    bool hosting() const{return host_&&lobby_.state()==LobbyState::Hosting;}
+    bool guest() const{return !host_&&(lobby_.state()==LobbyState::Joining||lobby_.state()==LobbyState::Connected||lobby_.state()==LobbyState::Disconnected);}
+    bool ready() const{return hosting()||worldReady_;}
+    LobbyState state() const{return lobby_.state();}
+    uint8_t localSlot() const{return hosting()?0:worldReady_?uint8_t(lobby_.ownSlot()):Unassigned;}
+    std::optional<Address> local() const{return lobby_.local();}
+    void gates(std::function<bool(const Avatar&,const Avatar&)> motion,
+               std::function<bool(const Avatar&,const Edit&)> edit,
+               std::function<std::optional<Vec>(const Avatar&,Vec)> safeFeet){
+        motionGate_=std::move(motion);editGate_=std::move(edit);safeFeet_=std::move(safeFeet);
+    }
+    bool publishWorld(const SharedWorld&);
+    void tick(uint64_t now,const Avatar& local,const SharedScene& scene={});
+    bool request(CrewAction,uint64_t now);
+    bool requestEdit(const Edit&,uint64_t now);
+    bool requestChest(uint8_t material,bool deposit,uint64_t now);
+    void chestGate(std::function<bool(uint8_t,uint8_t,bool)> gate){chestGate_=std::move(gate);}
+    void slotReset(std::function<void(uint8_t)> reset){slotReset_=std::move(reset);}
+    std::optional<SharedWorld> takeWorld(){auto x=std::move(worldPending_);worldPending_.reset();return x;}
+    std::optional<Avatar> takeCorrection(){auto x=correction_;correction_.reset();return x;}
+    const auto& roster() const{return roster_;}
+    const SharedScene& scene() const{return scene_;}
+    std::optional<Avatar> visual(uint8_t slot,uint64_t now) const;
+};
+}

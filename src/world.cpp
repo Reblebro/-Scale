@@ -650,6 +650,10 @@ MatterVolume World::write(Node& current,int layer,const Edit& edit,bool profile)
     return current.amount-previous;
 }
 
+void World::resetReplica(std::uint64_t value){
+    World replacement(data);replacement.setSeed(value);replacement.sculptedTerrain=sculptedTerrain;replacement.latticeFrom=latticeFrom;
+    *this=std::move(replacement);
+}
 void World::clearEdits() { disturbed.clear(); modified.clear(); changes.clear(); for(auto& s:own)s.clear();for(auto& s:descendants)s.clear(); changedTiles.clear(); changedExactTiles.clear(); changedTreeTiles.clear(); changedRoots.clear(); changedRootLevels.clear(); revision_++; }
 
 std::map<Cell,std::vector<Edit>> World::saveChunks() const {

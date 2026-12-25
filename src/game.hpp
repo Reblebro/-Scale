@@ -13,6 +13,7 @@
 #include "mining-stroke.hpp"
 #include "north-art.hpp"
 #include "world.hpp"
+#include "net-session.hpp"
 #include "micro.hpp"
 #include "expedition.hpp"
 #include "movement.hpp"
@@ -94,6 +95,28 @@ struct DetailMesh {
 class Game {
     Renderer& renderer;
     World world;
+    // Allocated only by explicit host/join actions, never ordinary launch.
+    std::unique_ptr<scale::net::Session> coopSession;
+    std::array<Mesh,3> coopAvatarMeshes;
+    Mesh coopTorchMesh,coopChestMesh,coopToolMesh,coopRifleMesh,coopNorthAnomaly;
+    std::optional<Vec> coopChest;
+    std::array<uint32_t,ItemLimit> coopChestStock{};
+    std::optional<uint64_t> coopReplicaSeed;
+    std::vector<Edit> coopReplicaEdits;
+    std::array<std::array<std::int64_t,ItemLimit>,4> coopStocks{};
+    std::array<uint64_t,4> coopEditAt{};
+    uint64_t coopClock{},coopWorldRevision=~uint64_t{};
+    bool coopReadyOnce=false;
+    int coopSelectedMaterial() const;
+    scale::net::Avatar coopAvatar() const;
+    scale::net::SharedScene coopScene() const;
+    void coopTick(double dt);
+    bool coopAction();
+    bool coopChestAction(bool deposit);
+    void drawCoop();
+    bool coopGuest() const{return coopSession&&coopSession->guest();}
+    bool coopGuestEdit(bool place);
+
     fractal::Journal fractalJournal;
     std::optional<fractal::Site> fractalSite;
     std::optional<Cell> fractalScan;
@@ -683,6 +706,9 @@ class Game {
 public:
     void verifyGoblinPatrol();
     void verifyCampaignScout();
+    bool startCoopHost(scale::net::Address bind,uint64_t token,bool direct);
+    bool startCoopGuest(scale::net::Invite invite,uint64_t nonce);
+    void verifyCoopRender(const std::filesystem::path& data,const std::filesystem::path& prefix);
     void verifyWorldThreads(const std::filesystem::path& data,const std::filesystem::path& output);
     void previewFortress(const std::filesystem::path& prefix);
     void previewMicroDistrict(const std::filesystem::path& prefix);
