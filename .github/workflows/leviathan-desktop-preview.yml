@@ -77,6 +77,10 @@ jobs:
           ./coop-ui-smoke
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/coop-ui-smoke.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o coop-ui-san
           ASAN_OPTIONS=detect_leaks=1 ./coop-ui-san
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -DSCALE_WORLD_RUNTIME_ONLY -pthread -Isrc tests/quest-coop-bridge-test.cpp src/world.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o quest-coop-bridge-test
+          ./quest-coop-bridge-test
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -DSCALE_WORLD_RUNTIME_ONLY -pthread -Isrc tests/quest-coop-bridge-test.cpp src/world.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o quest-coop-bridge-san
+          ASAN_OPTIONS=detect_leaks=1 ./quest-coop-bridge-san
           for check in campaign-water-polish campaign-water-sensory leviathan-coupled-solid leviathan-cut-cell-pressure leviathan-cut-cell-transport leviathan-cut-cell-actor leviathan-native-cut-cell-volume leviathan-cut-cell-free-surface; do
             c++ -std=c++20 -O2 -Wall -Wextra -Werror -DSCALE_LEVIATHAN_REFERENCE_NO_SAVE -Isrc "tests/${check}-test.cpp" -o "$check-test"
             "./$check-test"
@@ -319,6 +323,7 @@ jobs:
           grep -Fq 'PASS native physical radios:' coop-native.txt
           grep -Fq 'PASS native co-op UI:' coop-native.txt
           grep -Fq 'PASS native co-op lobby actions:' coop-native.txt
+          grep -Fq 'PASS native Quest co-op bridge:' coop-native.txt
           python3 ../tools/verify_coop_captures.py coop-proof
       - name: Retain co-op world native frames and draw packets
         uses: actions/upload-artifact@v4
@@ -531,6 +536,10 @@ jobs:
           cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\coop-ui-smoke.cpp src\net-session.cpp src\voice-engine.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:coop-ui-smoke.exe /link ws2_32.lib
           if errorlevel 1 exit /b 1
           coop-ui-smoke.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc /DSCALE_WORLD_RUNTIME_ONLY /Isrc tests\quest-coop-bridge-test.cpp src\world.cpp src\net-session.cpp src\voice-engine.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:quest-coop-bridge-test.exe /link ws2_32.lib /STACK:33554432
+          if errorlevel 1 exit /b 1
+          quest-coop-bridge-test.exe
           if errorlevel 1 exit /b 1
           cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\dx-geometry-bridge-smoke.cpp /Fe:dx-geometry-bridge-smoke.exe
           if errorlevel 1 exit /b 1

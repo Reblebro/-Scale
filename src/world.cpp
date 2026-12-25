@@ -1257,6 +1257,7 @@ std::vector<Bounds> detailBounds(Vec point,int depth) {
     return result;
 }
 
+#ifndef SCALE_WORLD_RUNTIME_ONLY
 // Deterministic S10 regression: physical fortification and openings must be
 // present in the same World that streams the player's overworld.
 void overworldFortressTests(const std::filesystem::path& path){
@@ -1505,3 +1506,5 @@ void overworldFortressTests(const std::filesystem::path& path){
     std::cout<<"PASS: 12 physical villages, 4 isolated factions, 8 joined dirt roads, no save pollution\n";
     std::cout<<"PASS: physically collidable tier-eight citadel, gates, bastions, keep and intact top-tier forest\\n";
 }
+
+#endif // SCALE_WORLD_RUNTIME_ONLY

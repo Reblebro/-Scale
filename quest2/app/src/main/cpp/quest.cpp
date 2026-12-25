@@ -33,6 +33,8 @@
 #include "vr-fractal-bridge.hpp"
 #include "vr-hand-tracking.hpp"
 #include "quest-gpu-timer.hpp"
+#include "quest-coop-audio.hpp"
+#include "quest-coop-scene.hpp"
 #include <chrono>
 #include <memory>
 #include <array>
@@ -98,6 +100,58 @@ struct Lab {
     scalevr::XrPinchReader pinchReader;
     std::optional<double> miniatureFloor;double miniatureFall{};unsigned miniatureDrawRevision=~0u;
     bool smoothTurning=false;
+    scalevr::coop::Client coop;
+    scalevr::coop::Audio coopAudio;
+    bool coopRequested=false,coopInitialPose=false,coopMicPermission=false,coopTorch=false;
+    double coopTargetHeight=PlayerHeight;
+    std::optional<Vec> coopLastHead;
+    scalevr::Quaternion coopHeadOrientation{};
+    uint64_t coopMeshRevision=~uint64_t(0);
+    double coopMeshRadius=0.;
+    Vec coopMeshOrigin{};
+    uint64_t coopMeshAt=0;
+    static uint64_t coopNow(){return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());}
+    void coopSuspend(){coopAudio.close();coop.suspend();coopLastHead.reset();}
+    void loadCoop(android_app* app){
+        if(!app->activity->internalDataPath)return;
+        const std::filesystem::path dir(app->activity->internalDataPath),file=dir/"coop-join.txt";
+        std::error_code ec;
+        if(!std::filesystem::exists(file,ec)||ec)return;
+        coopRequested=true; // even malformed explicit join never touches the solo save
+        std::ifstream in(file,std::ios::binary);std::array<char,181> text{};
+        in.read(text.data(),text.size());const auto n=size_t(in.gcount());in.close();
+        if(!std::filesystem::remove(file,ec)||ec){log("Co-op launch request could not be consumed; offline");return;}
+        const auto config=scalevr::coop::parseConfig(std::string_view(text.data(),n));
+        std::fill(text.begin(),text.end(),0);
+        if(!config){log("Invalid co-op launch request; offline");return;}
+        auto key=config->voiceMode==scale::voice::Mode::Muted?std::nullopt:scale::voice::loadKey(dir/"coop-voice.key");
+        // One-shot private debug configuration, never an exported Intent.
+        if(config->voiceMode!=scale::voice::Mode::Muted){
+            std::filesystem::remove(dir/"coop-voice.key",ec);
+            if(ec){if(key)scale::voice::wipeKey(*key);log("Co-op key could not be consumed; offline");return;}
+        }
+        std::array<uint8_t,8> entropy{};uint64_t nonce=0;
+        if(scale::voice::secureRandom(entropy))for(auto b:entropy)nonce=(nonce<<8)|b;
+        JNIEnv* env=nullptr;
+        auto* vm=app->activity->vm;
+        const auto envState=vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6);
+        const bool attachedHere=envState==JNI_EDETACHED&&vm->AttachCurrentThread(&env,nullptr)==JNI_OK;
+        if((envState==JNI_OK||attachedHere)&&env){
+            auto cls=env->GetObjectClass(app->activity->clazz);
+            if(cls){
+                auto method=env->GetMethodID(cls,"checkSelfPermission","(Ljava/lang/String;)I");
+                auto perm=env->NewStringUTF("android.permission.RECORD_AUDIO");
+                if(method&&perm)coopMicPermission=env->CallIntMethod(app->activity->clazz,method,perm)==0;
+                if(perm)env->DeleteLocalRef(perm);
+                env->DeleteLocalRef(cls);
+            }
+            if(env->ExceptionCheck()){env->ExceptionClear();coopMicPermission=false;}
+            if(attachedHere)vm->DetachCurrentThread();
+        }
+        if(coop.connect(*config,key,nonce,coopNow()))log("Co-op join requested; awaiting host admission");
+        else log("Co-op join failed closed");
+        if(key)scale::voice::wipeKey(*key);
+    }
     GLuint handVao{},handVbo{},selectionVao{},selectionVbo{};
     scalevr::LabWorld world{true};
     scalevr::StreamPlan stream;
@@ -109,6 +163,80 @@ struct Lab {
     std::optional<Vec> landingDemand;
     struct Mesh {GLuint vao{},vbo{};GLsizei count{};};
     struct Chunk {Mesh terrain,blocks;};
+    Mesh coopTerrain,coopDevices,coopTorchMesh,coopScoutMesh,coopChestMesh,coopWitnessMesh,coopNorthMesh,coopStatusMesh;
+    std::array<Mesh,3> coopAvatarMesh{},coopRadioMesh{};
+    void initCoopMeshes(){
+        for(unsigned i=0;i<3;++i)uploadMesh(coopAvatarMesh[i],scalevr::coop::vertices(scale::coop_art::avatar(i)));
+        const auto radios=scale::coop_art::radios();
+        for(unsigned i=0;i<3;++i)uploadMesh(coopRadioMesh[i],scalevr::coop::vertices(radios[i]));
+        Geometry g;g.tube({0,0,0},{0,0,-.24},.025,Stone,{.87f,.95f,.67f},12);
+        uploadMesh(coopTorchMesh,scalevr::coop::vertices(g));g={};
+        g.box({-.70,-.3,-1.4},{.70,.35,1.4},Stone,{.27f,.36f,.37f});g.stone({0,.35,-.65},.45,Stone,{.14f,.65f,.65f},12,18);
+        uploadMesh(coopScoutMesh,scalevr::coop::vertices(g));g={};
+        g.box({-.32,0,-.23},{.32,.36,.23},Timber,{.4f,.29f,.18f});g.box({-.34,.34,-.25},{.34,.48,.25},Stone,{.27f,.36f,.37f});
+        uploadMesh(coopChestMesh,scalevr::coop::vertices(g));g={};
+        g.tube({0,0,0},{0,1.42,0},.12,Stone,{.075f,.075f,.08f},12);g.stone({0,1.60,0},.16,Stone,{.15f,.15f,.15f},12,20);
+        g.stone({-.055,1.63,-.13},.026,Stone,{.98f,.08f,.12f});g.stone({.055,1.63,-.13},.026,Stone,{.98f,.08f,.12f});
+        uploadMesh(coopWitnessMesh,scalevr::coop::vertices(g));g={};
+        g.box({-.3,0,-.2},{.3,.6,.2},Stone,{.8f,.09f,.53f});uploadMesh(coopNorthMesh,scalevr::coop::vertices(g));g={};
+        g.stone({0,0,0},.045,Stone,{.25f,.90f,.65f});uploadMesh(coopStatusMesh,scalevr::coop::vertices(g));
+    }
+    void updateCoopMesh(uint64_t now){
+        if(!coop.ready())return;
+        const auto center=coop.local().feet+Vec{0,coop.local().height*.5,0};
+        const double radius=std::clamp(12.*coop.local().height/PlayerHeight,.05,12.);
+        if(coopMeshRevision==coop.revision&&length(center-coopMeshOrigin)<radius*.24&&
+           std::abs(radius-coopMeshRadius)<radius*.25)return;
+        if(coopMeshRevision==coop.revision&&now-coopMeshAt<140)return;
+        coopMeshOrigin=center;coopMeshRadius=radius;coopMeshRevision=coop.revision;coopMeshAt=now;
+        uploadMesh(coopTerrain,scalevr::coop::terrainMesh(*coop.terrain(),center,radius));
+        uploadMesh(coopDevices,scalevr::coop::devices(*coop.snapshot(),center,radius));
+    }
+    void drawCoopEye(const scalevr::Matrix& m,Vec eye){
+        if(!coop.ready())return;
+        glUniform1f(fogRadius,0);glUniform1i(realismMaterial,0);
+        glUniform3f(realismEye,float(eye.x),float(eye.y),float(eye.z));
+        glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());
+        auto draw=[](const Mesh& mesh){if(mesh.count){glBindVertexArray(mesh.vao);glDrawArrays(GL_TRIANGLES,0,mesh.count);}};
+        draw(coopTerrain);draw(coopDevices);
+        auto part=[&](const Mesh& mesh,Vec p,double size,double heading,double pitch=0.){
+            auto q=scalevr::compose({0,std::sin(heading*.5),0,std::cos(heading*.5)},{std::sin(pitch*.5),0,0,std::cos(pitch*.5)});
+            auto transform=scalevr::model({p-coopMeshOrigin,q});
+            for(int c=0;c<3;++c)for(int r=0;r<3;++r)transform[c*4+r]*=float(size);
+            const auto mat=scalevr::multiply(m,transform);
+            glUniformMatrix4fv(matrix,1,GL_FALSE,mat.data());
+            const auto local=scalevr::rotate({-q.x,-q.y,-q.z,q.w},eye-(p-coopMeshOrigin))/size;
+            glUniform3f(realismEye,float(local.x),float(local.y),float(local.z));draw(mesh);
+        };
+        const auto& scene=coop.scene();const auto now=coopNow();
+        for(uint8_t i=0;i<4;++i){
+            const auto& u=scene.radios.units[i];
+            if(u.tier&&u.dropped)part(coopRadioMesh[u.tier-1],u.point,u.scale,0.);
+            if(i==coop.local().slot)continue;
+            if(auto a=coop.visual(i,now)){
+                const double size=a->height/PlayerHeight;
+                const unsigned pose=scene.life[i].downed||a->posture==scale::net::Posture::Crouch?1:a->posture==scale::net::Posture::Swim?2:0;
+                part(coopAvatarMesh[pose],a->feet,size,-a->yaw,pose==2?-.9:0.);
+                if(a->torch)part(coopTorchMesh,a->feet+Vec{0,1.33*size,0},size,-a->yaw,a->pitch);
+                if(u.tier&&!u.dropped)part(coopRadioMesh[u.tier-1],a->feet+Vec{std::cos(a->yaw)*.24*size,.63*size,std::sin(a->yaw)*.24*size},size,-a->yaw);
+                if(scene.life[i].downed)part(coopStatusMesh,a->feet+Vec{0,a->height,0},size,0.);
+            }
+        }
+        if(coop.local().slot<4){
+            const auto& u=scene.radios.units[coop.local().slot];
+            if(u.tier&&!u.dropped&&coop.radioRoute()){
+                const double size=coop.local().height/PlayerHeight,heading=coop.local().yaw;
+                const auto eyeAt=scale::net::lifeEye(coop.local().feet,coop.local().height);
+                part(coopRadioMesh[u.tier-1],eyeAt+viewDirection(heading,coop.local().pitch)*(.54*size)+Vec{std::cos(heading)*.19*size,-.27*size,std::sin(heading)*.19*size},size,-heading);
+            }
+        }
+        if(scene.radios.relay)part(coopRadioMesh[2],scene.radios.tower,1,0);
+        if(scene.scoutPresent)part(coopScoutMesh,scene.scout,1,-scene.scoutYaw);
+        if(scene.chestPresent)part(coopChestMesh,scene.chest,1,0);
+        if(scene.witnessPresent)part(coopWitnessMesh,scene.witness,scene.witnessScale,-scene.witnessYaw);
+        if(scene.northPresent&&scene.northAnomaly)part(coopNorthMesh,scene.northHome,1,0);
+    }
+
     leviathan::WaterArea pool{world};
     leviathan::TrackedSwimmer swim;
     Mesh waterMesh,miniatureMesh,wristGauge,miningCracks;
@@ -406,7 +534,7 @@ struct Lab {
     std::optional<scalevr::SurfaceHit> selected,landingPreview;
     std::unique_ptr<scalevr::SaveWorker<scalevr::LabWorld::SaveSnapshot>> saveWriter;
     scalevr::SaveSchedule saveSchedule;
-    void disarm(){witnessDread=0.;mining.cancel();miningDrawStage=-1;miningCracks.count=0;comfortScale.clear();scaleGesture.clear();wristGauge.count=0;swim.suspend();landingDemand.reset();landingPreview.reset();rig.turnInput.clear();for(auto& button:buttons)button.press(0,false);}
+    void disarm(){if(coopRequested)coopSuspend();witnessDread=0.;mining.cancel();miningDrawStage=-1;miningCracks.count=0;comfortScale.clear();scaleGesture.clear();wristGauge.count=0;swim.suspend();landingDemand.reset();landingPreview.reset();rig.turnInput.clear();for(auto& button:buttons)button.press(0,false);}
     void persist(scalevr::SaveSchedule::Time now=scalevr::SaveSchedule::Clock::now()){
         if(!saveWriter||!world.saveDirty)return;
         if(saveWriter->savedGeneration()==world.saveGeneration){
@@ -477,6 +605,7 @@ struct Lab {
         return {{p.position.x,p.position.y,p.position.z},{p.orientation.x,p.orientation.y,p.orientation.z,p.orientation.w}};
     }
     ~Lab(){
+        coopAudio.close();coop.close();
         persist();
         if(context!=EGL_NO_CONTEXT&&eglGetCurrentContext()==context){
             // The runtime owns the color images. Finish outstanding GLES
@@ -486,6 +615,9 @@ struct Lab {
             for(auto& e:eyes){glDeleteFramebuffers(1,&e.fbo);glDeleteRenderbuffers(1,&e.depth);}
             glDeleteBuffers(1,&arenaVbo);glDeleteVertexArrays(1,&arenaVao);
             glDeleteBuffers(1,&horizonVbo);glDeleteVertexArrays(1,&horizonVao);
+            freeMesh(coopTerrain);freeMesh(coopDevices);freeMesh(coopTorchMesh);freeMesh(coopScoutMesh);freeMesh(coopChestMesh);freeMesh(coopWitnessMesh);freeMesh(coopNorthMesh);freeMesh(coopStatusMesh);
+            for(auto& mesh:coopAvatarMesh){freeMesh(mesh);}
+            for(auto& mesh:coopRadioMesh){freeMesh(mesh);}
             freeMesh(waterMesh);freeMesh(miningCracks);freeMesh(witnessBody);freeMesh(witnessMantle);freeMesh(witnessHead);
             for(auto& eye:witnessEyes)freeMesh(eye);
             for(auto* cache:{&faunaMeshes,&faunaShadowMeshes}){for(auto& species:*cache)for(auto& mesh:species)freeMesh(mesh);}
@@ -695,7 +827,7 @@ struct Lab {
     }
     std::array<std::optional<scalevr::Pose>,2> updateControls(XrTime time,Vec head,bool headTracked,double elapsed){
         std::array<std::optional<scalevr::Pose>,2> out{};
-        if(!focused||!headTracked){disarm();return out;}
+        if(!focused||!headTracked){disarm();if(coopRequested)coop.tick(coopNow(),false);return out;}
         XrActiveActionSet active{controls,XR_NULL_PATH};
         XrActionsSyncInfo sync=xrStruct<XrActionsSyncInfo>(XR_TYPE_ACTIONS_SYNC_INFO);sync.countActiveActionSets=1;sync.activeActionSets=&active;
         XrResult result=xrSyncActions(session,&sync);
@@ -747,6 +879,48 @@ struct Lab {
             if(direction){shrink|=direction<0;grow|=direction>0;}
         }
         bool build=press(5,buildAction,0,false,left&&right),remove=press(6,removeAction,0,false,left&&right);
+        if(coopRequested){
+            const auto now=coopNow();coop.tick(now,true);
+            if(!coop.ready()){coopAudio.close();coopLastHead.reset();return {};}
+            if(!coopInitialPose){coopInitialPose=true;coopTargetHeight=coop.local().height;log("Co-op host world admitted and synchronized");}
+            if(shrink)coopTargetHeight=std::max(scale::net::MinHeight,coopTargetHeight/4.);
+            if(grow)coopTargetHeight=std::min(PlayerHeight,coopTargetHeight*4.);
+            const auto direction=scalevr::rotate(scalevr::compose(rig.orientation(),coopHeadOrientation),{0,0,-1});
+            const double heading=std::atan2(direction.x,-direction.z);
+            const double pitch=std::asin(std::clamp(direction.y,-1.,1.));
+            const double dt=std::clamp(elapsed,0.,.05),size=coop.local().height/PlayerHeight;
+            Vec delta{};
+            if(coopLastHead){delta=scalevr::rotate(rig.orientation(),head-*coopLastHead)*size;delta.y=0.;}
+            coopLastHead=head;
+            if(left&&walking.isActive){
+                const double x=std::clamp(double(walking.currentState.x),-1.,1.),y=std::clamp(double(walking.currentState.y),-1.,1.);
+                if(std::hypot(x,y)>.2)delta+=Vec{std::cos(heading)*x+std::sin(heading)*y,0,std::sin(heading)*x-std::cos(heading)*y}*(2.1*size*dt);
+                if(coop.local().posture==scale::net::Posture::Swim)delta.y+=direction.y*y*size*dt;
+            }
+            const double step=std::exp(2.6*dt);
+            const double next=std::clamp(coopTargetHeight,coop.local().height/step,coop.local().height*step);
+            coop.move(delta,next,heading,pitch,coopTorch);
+            if(fill){if(!coop.radioRoute()||!coop.interactRadio(now))coop.interact(now);}
+            if(dig)coop.requestEdit(false,now);
+            if(build)coop.requestEdit(true,now);
+            if(remove){coop.toggleRoute();coopAudio.close();}
+            if(press(7,modeAction,0,false,left)){
+                const auto& u=coop.scene().radios.units[coop.local().slot];
+                if(teleportActive&&teleportTrigger.currentState>=.75f){coop.toggleMute();coopAudio.close();log(coop.muted()?"Co-op voice muted":"Co-op voice unmuted");}
+                else if(coop.radioRoute()&&u.tier)coop.radioAction(scale::radio::Action::Channel,uint8_t(1+u.channel%4),now);
+                else coopTorch=!coopTorch;
+            }
+            if(coop.carried()||coop.downed())coopTargetHeight=coop.local().height;
+            // Camera and both hands retain a common world-space host anchor.
+            rig.scale=coop.local().height/PlayerHeight;
+            const auto eye=scale::net::lifeEye(coop.local().feet,coop.local().height);
+            rig.origin=eye-scalevr::rotate(rig.orientation(),head)*rig.scale;
+            for(unsigned i=0;i<2;++i)out[i]=rawHands[i]?std::optional<scalevr::Pose>(rig.toWorld(*rawHands[i])):std::nullopt;
+            const bool held=teleportActive&&teleportTrigger.currentState>=.75f;
+            coopAudio.frame(coop,now,coopMicPermission&&coop.wantsCapture(held));
+            updateCoopMesh(now);
+            return out;
+        }
         Vec worldHead=rig.toWorld({head,{}}).position;
         auto floor=world.height(worldHead);
         swim.syncRegion(pool,worldHead-Vec{0,leviathan::WaterArea::EyeOffset,0},rig.orientation(),!arenaMode&&rig.scale==1.,&world);
@@ -876,7 +1050,8 @@ struct Lab {
         XR(xrGetInstanceProcAddr(instance,"xrGetOpenGLESGraphicsRequirementsKHR",reinterpret_cast<PFN_xrVoidFunction*>(&requirements)));
         require(requirements!=nullptr,"GLES requirements unavailable");
         XrGraphicsRequirementsOpenGLESKHR req=xrStruct<XrGraphicsRequirementsOpenGLESKHR>(XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR);XR(requirements(instance,system,&req));
-        if(app->activity->internalDataPath){
+        loadCoop(app);
+        if(!coopRequested&&app->activity->internalDataPath){
             const auto savePath=std::filesystem::path(app->activity->internalDataPath)/"quest-world-v1.txt";
             std::error_code ec;
             bool exists=std::filesystem::exists(savePath,ec);
@@ -890,6 +1065,7 @@ struct Lab {
                 });
         }
         initGraphics();
+        if(coopRequested)initCoopMeshes();
         (void)gpuTimer.init();
         GLint major=0,minor=0;glGetIntegerv(GL_MAJOR_VERSION,&major);glGetIntegerv(GL_MINOR_VERSION,&minor);
         auto version=XR_MAKE_VERSION(major,minor,0);require(version>=req.minApiVersionSupported&&version<=req.maxApiVersionSupported,"Unsupported GLES version");
@@ -959,6 +1135,10 @@ struct Lab {
         auto m=scalevr::multiply(scalevr::projection({f.angleLeft,f.angleRight,f.angleDown,f.angleUp},.05*rig.scale,
             miniature.childActive?.16:miniature.parentActive?1.2:100.),
             scalevr::view(rig.toWorld(pose(p))));
+        if(coopRequested){
+            auto viewPose=rig.toWorld(pose(p));viewPose.position=viewPose.position-coopMeshOrigin;
+            m=scalevr::multiply(scalevr::projection({f.angleLeft,f.angleRight,f.angleDown,f.angleUp},.05*rig.scale,100.),scalevr::view(viewPose));
+        }
         glBindFramebuffer(GL_FRAMEBUFFER,e.fbo);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,e.images.at(index).image,0);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,e.depth);
         require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Eye framebuffer incomplete");
@@ -968,7 +1148,7 @@ struct Lab {
             const Vec forward=scalevr::rotate(orientation,{0,0,-1}),right=scalevr::rotate(orientation,{1,0,0}),up=scalevr::rotate(orientation,{0,1,0});
             glUseProgram(skyProgram);glUniform4f(skyTangents,std::tan(f.angleLeft),std::tan(f.angleRight),std::tan(f.angleDown),std::tan(f.angleUp));
             glUniform3f(skyForward,float(forward.x),float(forward.y),float(forward.z));glUniform3f(skyRight,float(right.x),float(right.y),float(right.z));
-            glUniform3f(skyUp,float(up.x),float(up.y),float(up.z));glUniform1f(skyClock,realismTime);glUniform1f(skyWet,swim.wet?1.f:0.f);glUniform1f(skyDread,float(witnessDread));
+            glUniform3f(skyUp,float(up.x),float(up.y),float(up.z));glUniform1f(skyClock,realismTime);glUniform1f(skyWet,coopRequested?(coop.ready()&&coop.local().posture==scale::net::Posture::Swim?1.f:0.f):(swim.wet?1.f:0.f));glUniform1f(skyDread,float(witnessDread));
             glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glBindVertexArray(vao);glDrawArrays(GL_TRIANGLES,0,3);
             glDepthMask(GL_TRUE);glEnable(GL_DEPTH_TEST);
         }
@@ -977,6 +1157,23 @@ struct Lab {
         glUniform3f(realismEye,float(eyeWorld.x),float(eyeWorld.y),float(eyeWorld.z));
         glUniform1f(realismClock,realismTime);glUniform1f(realismWet,(!arenaMode&&swim.wet)?1.f:0.f);glUniform1f(realismDread,float(witnessDread));glUniform1f(realismWitnessInvScale,float(1./std::max(rig.scale,1.e-12)));
         glUniform1i(realismMaterial,0);
+        if(coopRequested){
+            glUniform1f(realismClock,coop.ready()?float(coop.scene().solarClock):realismTime);
+            glUniform1f(realismWet,coop.ready()&&coop.local().posture==scale::net::Posture::Swim?1.f:0.f);
+            drawCoopEye(m,eyeWorld-coopMeshOrigin);
+            if(coop.ready()){
+                glBindVertexArray(handVao);
+                for(size_t hand=0;hand<controllers.size();++hand)if(controllers[hand]){
+                    auto relative=*controllers[hand];relative.position=relative.position-coopMeshOrigin;
+                    auto handModel=scalevr::model(relative);
+                    for(int c=0;c<3;++c)for(int r=0;r<3;++r)handModel[c*4+r]*=float(rig.scale);
+                    const auto handMatrix=scalevr::multiply(m,handModel);
+                    glUniformMatrix4fv(matrix,1,GL_FALSE,handMatrix.data());
+                    glVertexAttrib3f(1,hand==0?(coop.radioRoute()?1.f:.2f):1.f,coop.voiceReady()?.9f:.4f,.6f);
+                    glDrawArrays(GL_LINES,0,6);
+                }
+            }
+        }else{
         drawWorld();
         if(!arenaMode){
             glUniform1i(realismMaterial,1);
@@ -1025,6 +1222,7 @@ struct Lab {
             glUniformMatrix4fv(matrix,1,GL_FALSE,m.data());glBindVertexArray(wristGauge.vao);
             glDrawArrays(GL_TRIANGLES,0,wristGauge.count);
         }
+        }
         if(comfortScale.vignette>0.f){
             glUseProgram(comfortProgram);glUniform1f(comfortStrength,comfortScale.vignette);
             glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
@@ -1065,11 +1263,14 @@ struct Lab {
                     [&](const std::array<uint32_t,2>& indices){
                         const Vec head=(pose(views[0].pose).position+pose(views[1].pose).position)*.5;
                         constexpr auto tracked=XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
+                        coopHeadOrientation=pose(views[0].pose).orientation;
                         const auto controllers=updateControls(state.predictedDisplayTime,head,(vs.viewStateFlags&tracked)==tracked,
                             double(state.predictedDisplayPeriod)*1e-9);
-                        streamWorld(rig.toWorld({head,{}}).position,views,double(state.predictedDisplayPeriod)*1e-9);
-                        uploadArena(controllers[1]);
-                        updateLabArt(rig.toWorld({head,{}}).position,double(state.predictedDisplayPeriod)*1e-9);
+                        if(!coopRequested){
+                            streamWorld(rig.toWorld({head,{}}).position,views,double(state.predictedDisplayPeriod)*1e-9);
+                            uploadArena(controllers[1]);
+                            updateLabArt(rig.toWorld({head,{}}).position,double(state.predictedDisplayPeriod)*1e-9);
+                        }
                         const auto measured=gpuTimer.measure();
                         for(size_t i=0;i<2;++i)
                             drawEye(i,views[i],indices[i],controllers,layers[i]);
@@ -1094,6 +1295,7 @@ struct Lab {
             disarm();
             stereoImages.recycle(ready,release);
         }
+        if(coopRequested&&outcome!=scalevr::FrameOutcome::submitted){coopSuspend();coop.tick(coopNow(),false);}
         end.submit(submitted);
         // Wall time spent preparing and submitting, not CPU busy time. It
         // excludes xrWaitFrame and the later save enqueue, and is not displayed FPS.
