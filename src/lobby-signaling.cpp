@@ -15,6 +15,9 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #else
@@ -312,9 +315,9 @@ std::string httpCurl(const ParsedUrl& url,const std::string& method,std::string_
     }
     const std::string fullUrl=("https://"+url.host+":"+std::to_string(url.port)+url.path);
     if(!validUrlChars(fullUrl)){error="invalid broker URL";return {};}
-    const unsigned seconds=std::max(1u,timeoutMs/1000);
+    const unsigned seconds=std::max<unsigned>(1u,timeoutMs/1000);
     std::string command="curl --silent --show-error --max-time "+std::to_string(seconds)+
-        " --connect-timeout "+std::to_string(std::max(1u,std::min(seconds,2u)));
+        " --connect-timeout "+std::to_string(std::max<unsigned>(1u,std::min<unsigned>(seconds,2u)));
     command+=" -X "+method+" -H \"Content-Type: application/json\" -H \"Accept: application/json\"";
     if(method=="POST"||!body.empty())command+=" --data-binary @\""+requestPath.string()+"\"";
     command+=" -o \""+responsePath.string()+"\" -w \"%{http_code}\" \""+fullUrl+"\" > \""+statusPath.string()+"\" 2> \""+errPath.string()+"\"";
@@ -585,7 +588,7 @@ std::vector<DiscoveredHost> parseLobbyList(std::string_view json,double pingMs){
             }
         }
         if(!host.address.ip||!host.address.port||host.lobby_id.empty())continue;
-        host.pingMs=std::max(0.,pingMs);
+        host.pingMs=std::max<double>(0.,pingMs);
         if(out.size()<64)out.push_back(std::move(host));
     }
     return out;
@@ -610,7 +613,7 @@ std::vector<Address> parseAddressArray(std::string_view json,std::string_view ke
     if(!value)return {};
     return parseAddressArrayValue(*value);
 }
-SignalingClient::SignalingClient(std::string baseUrl,unsigned timeoutMs):timeoutMs_(std::max(250u,std::min(timeoutMs,30000u))){
+SignalingClient::SignalingClient(std::string baseUrl,unsigned timeoutMs):timeoutMs_(std::max<unsigned>(250u,std::min<unsigned>(timeoutMs,30000u))){
     setBaseUrl(std::move(baseUrl));
 }
 void SignalingClient::setBaseUrl(std::string baseUrl){
