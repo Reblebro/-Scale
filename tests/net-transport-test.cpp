@@ -35,7 +35,16 @@ int main(){
     // Actual 4-player admission, invite token, discovery, and endpoint routing.
     Lobby lobby,first,second,third,extra,wrong,discovery;
     assert(lobby.state()==LobbyState::Offline&&!lobby.local());
+    LobbyInfo info{};
+    info.lobby_name="Axl's World";info.host_name="Axl";info.listed=true;
+    lobby.setInfo(info);
+    assert(lobby.info().lobby_name=="Axl's World"&&lobby.info().host_name=="Axl"&&lobby.info().listed);
+    // Oversized/control input is sanitized before it can enter discovery frames.
+    LobbyInfo bad{};bad.lobby_name=std::string(90,'A')+"\x01";bad.host_name=std::string(40,'B');bad.max_players=9;
+    Lobby checkInfo;checkInfo.setInfo(bad);
+    assert(checkInfo.info().lobby_name.size()<=40&&checkInfo.info().host_name.size()<=24&&checkInfo.info().max_players<=4);
     assert(lobby.host({0x7f000001,0},123456,true,false));
+    assert(lobby.info().lobby_id.size()==32&&lobby.info().player_count==1);
     auto endpoint=*lobby.local();
     Invite invite{endpoint,123456};
     assert(parseJoinSecret(makeJoinSecret(invite))==invite);
@@ -89,12 +98,15 @@ int main(){
     assert(discovery.discover({0x7f000001,0},endpoint,33));
     for(unsigned i=1;i<30;++i){lobby.pump(i);discovery.pump(i);std::this_thread::sleep_for(1ms);}
     assert(discovery.discovered().size()==1&&discovery.discovered()[0].address==endpoint);
+    assert(discovery.discovered()[0].lobby_name=="Axl's World"&&discovery.discovered()[0].host_name=="Axl");
+    assert(discovery.discovered()[0].maxPlayers==4&&discovery.discovered()[0].listed);
     assert(first.join({0x7f000001,0},invite,1,30));
     assert(second.join({0x7f000001,0},invite,2,30));
     assert(discovery.joinDiscovered(endpoint,30));
     assert(wrong.join({0x7f000001,0},{endpoint,12345},5,30));
     for(unsigned i=30;i<1000;i+=10){first.pump(i);second.pump(i);discovery.pump(i);wrong.pump(i);lobby.pump(i);std::this_thread::sleep_for(1ms);}
     assert(lobby.slots().size()==3&&first.ownSlot()&&second.ownSlot()&&discovery.ownSlot());
+    assert(lobby.info().player_count==4);
     assert(first.ownSlot()!=second.ownSlot()&&second.ownSlot()!=discovery.ownSlot()&&first.ownSlot()!=discovery.ownSlot());
     assert(wrong.state()==LobbyState::Joining);
     assert(extra.join({0x7f000001,0},invite,4,1000));

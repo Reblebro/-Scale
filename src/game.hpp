@@ -14,6 +14,7 @@
 #include "north-art.hpp"
 #include "world.hpp"
 #include "net-session.hpp"
+#include "lobby-browser.hpp"
 #include "coop-ui.hpp"
 #include "voice-device.hpp"
 #include "micro.hpp"
@@ -98,13 +99,23 @@ class Game {
     Renderer& renderer;
     World world;
     // Allocated only by explicit host/join actions, never ordinary launch.
-    std::unique_ptr<scale::net::Session> coopSession,coopDiscovery;
+    std::unique_ptr<scale::net::Session> coopSession,coopDiscovery,coopPendingGuest;
+    std::unique_ptr<scale::net::LobbyBrowser> coopBrowser;
     std::unique_ptr<scale::net::DiscordRpc> coopDiscord;
     std::unique_ptr<scale::voice::Devices> coopLoopback;
     scale::voice::Settings coopDraftVoice{scale::voice::Mode::Listen,"",true,1.f,1.f};
     bool coopDrawer=false,coopShell=false,coopDirect=false,coopSelectAll=false;
+    bool coopListed=true,coopAdvanced=false,coopPendingStun=false;
     int coopFocus=0,coopTextField=-1,coopLanChoice=0,coopMicChoice=0;
-    std::string coopEndpoint="127.0.0.1:34567",coopKeyPath,coopNotice;
+    std::string coopEndpoint,coopKeyPath,coopNotice,coopHostName,coopLobbyName,coopSearchQuery;
+    struct CoopWanHost {
+        bool active=false;int stage=0;uint64_t nextAt=0,startAt=0,punchNonce=0;std::string error;
+    } coopWanHost;
+    struct CoopWanGuest {
+        bool active=false;int stage=0;uint64_t nextAt=0,startAt=0,joinNonce=0;
+        std::string lobbyId,peerId,error;scale::net::Address target{};
+    } coopWanGuest;
+    std::vector<scale::net::DiscoveredHost> coopRows;
     std::vector<std::string> coopMicNames;
     std::optional<scale::net::Address> coopAdvertised;
     uint64_t coopMenuClock=0,coopScanAt=0,coopDiscordAt=0,coopLoopbackAt=0;
@@ -113,6 +124,17 @@ class Game {
     scale::voice::SpatialMixer coopLoopbackMixer;
     scale::radio::Filter coopLoopbackFilter;
     void coopEditField(int);
+    std::string& coopFieldRef(int);
+    unsigned coopFieldCap(int) const;
+    void coopSyncBrowser();
+    void coopRefreshRows();
+    void coopJoinRow(int);
+    void coopUpdateHostInfo();
+    void coopStartWanHost();
+    void coopStopWanHost();
+    void coopStartWanJoin(const scale::net::DiscoveredHost&);
+    void coopCancelWanJoin();
+    void coopWanTick();
     void closeCoopDrawer();
     void stopCoopLoopback();
     bool beginLanScan(scale::net::Address);

@@ -241,6 +241,8 @@ void GeneratorState::advance(double dt,double load) {
 
 Game::Game(Renderer& draw,std::filesystem::path data,std::filesystem::path save,bool read,bool modern)
     :renderer(draw),world(std::move(data)),saveFile(std::move(save)),modernWorld(modern) {
+    coopHostName=identity::defaultHostName();
+    coopLobbyName=identity::defaultLobbyName(coopHostName);
     if(!world.validAssets())throw std::runtime_error("Could not find the complete 1 GiB world. Extract the entire archive.");
     if(!saveFile.empty()){
         std::ifstream input(saveFile.parent_path()/"seed.txt");

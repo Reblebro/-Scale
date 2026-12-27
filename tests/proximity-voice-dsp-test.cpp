@@ -47,6 +47,27 @@ int main(){
     const double hz=crossings/2.;std::cout<<"pitch estimate "<<hz<<" Hz\n";assert(hz>505&&hz<575);
     Key key{};for(unsigned i=0;i<key.size();++i)key[i]=uint8_t(i);
     assert(!parseKey("0000000000000000000000000000000000000000000000000000000000000000"));
+    // Ephemeral X25519 exchange helpers: both peers derive the same secret,
+    // the wrapped in-memory session key opens only with the exact transcript,
+    // and malformed/tampered wraps fail closed.
+    Key hostSecret{},hostPublic{},guestSecret{},guestPublic{},hostShared{},guestShared{};
+    assert(x25519Generate(hostSecret,hostPublic)&&x25519Generate(guestSecret,guestPublic));
+    assert(!hostSecret.empty()&&hostSecret!=guestSecret&&hostPublic!=guestPublic);
+    assert(x25519SharedSecret(hostSecret,guestPublic,hostShared)&&x25519SharedSecret(guestSecret,hostPublic,guestShared));
+    assert(hostShared==guestShared);
+    Bytes transcript{'S','C','A','L','E',1,2,3,4};
+    Key sessionKey{};for(unsigned i=0;i<sessionKey.size();++i)sessionKey[i]=uint8_t(200-i);
+    std::vector<uint8_t> wrapped;
+    assert(wrapSessionKey(sessionKey,hostShared,transcript,wrapped)&&wrapped.size()==48);
+    Key opened{};
+    assert(unwrapSessionKey(wrapped,guestShared,transcript,opened)&&opened==sessionKey);
+    auto wrongTranscript=transcript;wrongTranscript.back()^=1;
+    assert(!unwrapSessionKey(wrapped,guestShared,wrongTranscript,opened));
+    auto tampered=wrapped;tampered[0]^=0x40;assert(!unwrapSessionKey(tampered,guestShared,transcript,opened));
+    auto wrongShared=guestShared;wrongShared[0]^=1;assert(!unwrapSessionKey(wrapped,wrongShared,transcript,opened));
+    Key zeroKey{};assert(!wrapSessionKey(zeroKey,hostShared,transcript,wrapped)&&wrapped.empty());
+    assert(!wrapSessionKey(sessionKey,hostShared,{},wrapped)&&wrapped.empty());
+    wipeKey(hostSecret);wipeKey(guestSecret);wipeKey(hostShared);wipeKey(guestShared);wipeKey(opened);wipeKey(sessionKey);
     SecureVoice sender,receiver,wrong;assert(sender.enable(key)&&receiver.enable(key));
     auto other=key;other[0]=99;assert(wrong.enable(other));
     auto encrypted=sender.seal(1,p);assert(encrypted.size()<MaxPayload&&!wrong.open(encrypted));
@@ -84,11 +105,18 @@ int main(){
     const Invite invite{*host.local(),781};assert(g1.join({0x7f000001,0},invite,21,1)&&g2.join({0x7f000001,0},invite,22,1));
     uint64_t now=1;Avatar s=av,t=av;
     auto pump=[&](unsigned n){for(unsigned i=0;i<n;++i){now+=10;host.tick(now,av);g1.tick(now,s);g2.tick(now,t);if(auto x=g1.takeCorrection())s=*x;if(auto x=g2.takeCorrection())t=*x;std::this_thread::sleep_for(std::chrono::milliseconds(1));}};
-    pump(90);assert(g1.ready()&&g2.ready()&&!host.voiceEnabled()&&!g1.submitVoice(p,now));
-    assert(host.enableVoice(key)&&g1.enableVoice(key)&&g2.enableVoice(key));
+    pump(90);assert(g1.ready()&&g2.ready());
+    // X25519 Channel 0 handshake derives the shared 32-byte in-memory session
+    // key automatically: encrypted proximity voice works without manual keys.
+    assert(host.voiceEnabled()&&host.automaticVoice()&&!host.manualVoice());
+    assert(g1.voiceEnabled()&&g1.automaticVoice()&&g2.voiceEnabled()&&g2.automaticVoice());
     assert(g1.submitVoice(p,now));pump(10);auto h=host.takeVoice(),g=g2.takeVoice();
-    assert(h&&g&&h->slot==g1.localSlot()&&g->slot==g1.localSlot()&&g->pcm==*decoded&&!g1.takeVoice());
+    assert(h&&g&&h->slot==g1.localSlot()&&g->slot==g1.localSlot()&&h->pcm==*decoded&&g->pcm==*decoded&&!g1.takeVoice());
+    assert(g2.submitVoice(p,now));pump(10);auto h2=host.takeVoice(),g2to1=g1.takeVoice();
+    assert(h2&&g2to1&&h2->slot==g2.localSlot()&&g2to1->slot==g2.localSlot()&&g2to1->pcm==*decoded);
+    // Explicit manual override remains available for advanced symmetric key use.
+    assert(g2.enableVoice(key)&&g2.manualVoice()&&!g2.automaticVoice());
     g2.disableVoice();assert(g1.submitVoice(p,now));pump(10);assert(!g2.takeVoice());
-    host.close();g1.close();g2.close();assert(!host.voiceEnabled()&&!g1.voiceEnabled());
+    host.close();g1.close();g2.close();assert(!host.voiceEnabled()&&!g1.voiceEnabled()&&!g2.voiceEnabled());
     std::cout<<"PASS proximity voice DSP: exact scale radius, ADPCM, measured pitch, underwater filter, pan/occlusion/reverb, bounded jitter, XChaCha authentication/replay, three-peer encrypted loopback\n";
 }

@@ -108,6 +108,115 @@ std::optional<SharedScene> getScene(std::span<const uint8_t> b){
     return s;
 }
 bool knownCarrier(uint8_t carrier){return carrier==Unassigned||carrier<4;}
+bool allZero(const voice::Key& key){
+    uint8_t n=0;for(auto b:key)n|=b;return n==0;
+}
+Bytes kexTranscript(uint64_t session,const voice::Key& hostPublic,const voice::Key& clientPublic){
+    Bytes t;t.reserve(72);
+    for(int i=7;i>=0;--i)t.push_back(uint8_t(session>>(i*8)));
+    t.insert(t.end(),hostPublic.begin(),hostPublic.end());
+    t.insert(t.end(),clientPublic.begin(),clientPublic.end());
+    return t;
+}
+}
+bool Session::startHostVoiceKey(){
+    bool nonzero=false;
+    for(unsigned attempt=0;attempt<4&&!nonzero;++attempt){
+        if(!voice::secureRandom(sessionVoiceKey_)){voice::wipeKey(sessionVoiceKey_);return false;}
+        nonzero=!allZero(sessionVoiceKey_);
+    }
+    if(!nonzero){voice::wipeKey(sessionVoiceKey_);return false;}
+    if(!voiceContext_||!secureVoice_.enable(sessionVoiceKey_,voiceContext_)){
+        voice::wipeKey(sessionVoiceKey_);return false;
+    }
+    automaticVoice_=true;return true;
+}
+void Session::resetHostKex(unsigned slot) noexcept{
+    if(slot>=4)return;
+    auto& k=hostKex_[slot];
+    voice::wipeKey(k.secret);voice::wipeKey(k.publicKey);voice::wipeKey(k.clientPublic);
+    k.haveClient=false;
+}
+void Session::resetVoiceExchange() noexcept{
+    voice::wipeKey(sessionVoiceKey_);voice::wipeKey(guestKexSecret_);voice::wipeKey(guestKexPublic_);
+    for(unsigned i=0;i<4;++i)resetHostKex(i);
+    guestKexSent_=guestKexDone_=false;
+    automaticVoice_=false;manualVoiceOverride_=false;
+}
+bool Session::sendGuestKex(uint64_t now){
+    if(host_||guestKexSent_||state()!=LobbyState::Connected||!lobby_.identity(0))return false;
+    if(!voice::x25519Generate(guestKexSecret_,guestKexPublic_))return false;
+    Bytes out{'X',1,1};out.insert(out.end(),guestKexPublic_.begin(),guestKexPublic_.end());
+    if(!lobby_.queue(0,Channel::Control,out,now)){
+        voice::wipeKey(guestKexSecret_);voice::wipeKey(guestKexPublic_);return false;
+    }
+    guestKexSent_=true;return true;
+}
+bool Session::handleKex(uint8_t slot,const Packet& p,uint64_t now){
+    if(p.channel!=Channel::Control||p.payload.size()<3||p.payload[0]!='X'||p.payload[1]!=1)return false;
+    const uint8_t kind=p.payload[2];
+    // Explicit manual key override wins: never answer with the automatic
+    // session key while the host or guest is pinned to an Advanced voice.key.
+    if(manualVoiceOverride_)return true;
+    if(hosting()&&slot>=1&&slot<4){
+        if(kind!=1||p.payload.size()!=35)return true;
+        voice::Key clientPublic{};std::copy_n(p.payload.begin()+3,clientPublic.size(),clientPublic.begin());
+        if(allZero(clientPublic))return true;
+        auto& k=hostKex_[slot];
+        const bool same=k.haveClient&&k.clientPublic==clientPublic;
+        if(!same){
+            resetHostKex(slot);
+            if(!voice::x25519Generate(k.secret,k.publicKey)){resetHostKex(slot);return true;}
+            k.clientPublic=clientPublic;k.haveClient=true;
+        }
+        if(allZero(sessionVoiceKey_))return true;
+        voice::Key shared{};
+        if(!voice::x25519SharedSecret(k.secret,clientPublic,shared))return true;
+        const auto session=lobby_.identity(slot);
+        const auto transcript=kexTranscript(session,k.publicKey,clientPublic);
+        std::vector<uint8_t> wrapped;
+        const bool ok=session&&voice::wrapSessionKey(sessionVoiceKey_,shared,transcript,wrapped);
+        voice::wipeKey(shared);
+        if(!ok)return true;
+        Bytes out{'X',1,2};out.insert(out.end(),k.publicKey.begin(),k.publicKey.end());
+        out.insert(out.end(),wrapped.begin(),wrapped.end());
+        lobby_.queue(slot,Channel::Control,out,now);
+        return true;
+    }
+    if(!host_&&slot==0&&state()==LobbyState::Connected&&kind==2){
+        if(p.payload.size()!=83||!guestKexSent_||guestKexDone_)return true;
+        voice::Key hostPublic{};std::copy_n(p.payload.begin()+3,hostPublic.size(),hostPublic.begin());
+        if(allZero(hostPublic))return true;
+        voice::Key shared{};
+        if(!voice::x25519SharedSecret(guestKexSecret_,hostPublic,shared))return true;
+        const auto session=lobby_.identity(0);
+        const auto transcript=kexTranscript(session,hostPublic,guestKexPublic_);
+        voice::Key sessionKey{};
+        const bool ok=session&&voice::unwrapSessionKey(std::span(p.payload).subspan(35,48),shared,transcript,sessionKey);
+        voice::wipeKey(shared);
+        if(!ok)return true;
+        if(!voiceContext_)voiceContext_=lobby_.invitation();
+        if(!voiceContext_||!session){voice::wipeKey(sessionKey);return true;}
+        voice::wipeKey(sessionVoiceKey_);sessionVoiceKey_=sessionKey;voice::wipeKey(sessionKey);
+        guestKexDone_=true;
+        if(!manualVoiceOverride_){
+            if(secureVoice_.enable(sessionVoiceKey_,voiceContext_))automaticVoice_=true;
+            else automaticVoice_=false;
+        }
+        return true;
+    }
+    return true;
+}
+bool Session::enableVoice(const voice::Key& key){
+    if(!socketOpen()||!(hosting()||state()==LobbyState::Joining||state()==LobbyState::Connected)||!voiceContext_)
+        return false;
+    if(!secureVoice_.enable(key,voiceContext_))return false;
+    manualVoiceOverride_=true;automaticVoice_=false;return true;
+}
+bool Session::voiceKeyReady() const{
+    if(manualVoiceOverride_)return secureVoice_.enabled();
+    if(hosting())return !allZero(sessionVoiceKey_);
+    return guestKexDone_&&!allZero(sessionVoiceKey_);
 }
 bool validAvatar(const Avatar& a){
     return a.slot<4&&position(a.feet)&&std::isfinite(a.yaw)&&std::isfinite(a.pitch)&&
@@ -165,14 +274,21 @@ std::optional<SharedWorld> decodeWorld(std::span<const uint8_t> b){
 }
 bool Session::host(Address bind,uint64_t token,bool lan,bool direct){
     if(!lobby_.host(bind,token,lan,direct))return false;
-    host_=true;voiceContext_=token;return true;
+    host_=true;voiceContext_=token;
+    disableVoice();resetVoiceExchange();
+    if(!startHostVoiceKey()){
+        resetVoiceExchange();voiceContext_=0;host_=false;lobby_.close();return false;
+    }
+    return true;
 }
 bool Session::join(Address bind,Invite invite,uint64_t nonce,uint64_t now){
     if(!lobby_.join(bind,invite,nonce,now))return false;
-    host_=false;voiceContext_=invite.token;return true;
+    host_=false;voiceContext_=invite.token;
+    disableVoice();resetVoiceExchange();
+    return true;
 }
 void Session::close(){
-    disableVoice();voiceContext_=0;lobby_.close();roster_={};tracks_={};receivedAt_={};peerIdentity_={};admitted_={};worldSend_={};worldSent_={};worldRecv_={};
+    disableVoice();resetVoiceExchange();voiceContext_=0;lobby_.close();roster_={};tracks_={};receivedAt_={};peerIdentity_={};admitted_={};worldSend_={};worldSent_={};worldRecv_={};
     scene_={};worldWire_.clear();worldGeneration_=0;lastBroadcast_=remoteClock_=remoteAt_=0;broadcasted_=worldReady_=host_=false;
     correction_.reset();worldPending_.reset();latestWorld_.reset();team_={};life_={};radios_={};lifeTick_=0;rescueSpawn_.reset();
 }
@@ -431,6 +547,7 @@ void Session::ingestGuest(const Packet& p,uint64_t now){
 void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
     lobby_.pump(now);
     if(lobby_.state()==LobbyState::Connected&&!voiceContext_)voiceContext_=lobby_.invitation();
+    if(!host_&&lobby_.state()==LobbyState::Connected&&!guestKexSent_&&!manualVoiceOverride_)sendGuestKex(now);
     if(hosting()){
         Avatar a=local;a.slot=0;a.carrier=Unassigned;
         if(roster_[0]){a.consent=roster_[0]->consent;if(roster_[0]->posture==Posture::Perched||roster_[0]->posture==Posture::Navigator){
@@ -445,7 +562,7 @@ void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
                 // A newly admitted endpoint must never inherit old slot state,
                 // receipts, chest balances, or a previous partner's consent.
                 roster_[i].reset();admitted_[i]=false;worldSent_[i]=0;worldSend_[i]={};receivedAt_[i]=0;
-                peerIdentity_[i]=identity;life_[i]={};
+                resetHostKex(i);peerIdentity_[i]=identity;life_[i]={};
                 auto& radio=radios_.units[i];const auto epoch=radio.epoch+1;
                 if(!radio.dropped)radio=scale::radio::Unit{};
                 radio.echo=false;radio.resin=radio.amber=radio.pearl=0;radio.epoch=epoch;scene_.radios=radios_;
@@ -458,7 +575,10 @@ void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
                 Avatar spawn=*roster_[0];spawn.slot=i;spawn.posture=Posture::Stand;spawn.carrier=Unassigned;spawn.consent=false;
                 if(auto p=safeFeet_(spawn,spawn.feet)){spawn.feet=*p;roster_[i]=spawn;admitted_[i]=true;receivedAt_[i]=now;}
             }
-            while(auto p=lobby_.take(i))if(admitted_[i])ingestHost(i,*p,now);
+            while(auto p=lobby_.take(i)){
+                if(handleKex(uint8_t(i),*p,now))continue;
+                if(admitted_[i])ingestHost(i,*p,now);
+            }
             if(admitted_[i]&&worldGeneration_){
                 if(worldSend_[i].done()&&worldSent_[i]!=worldGeneration_){
                     if(worldSend_[i].begin(worldGeneration_,worldWire_))worldSent_[i]=worldGeneration_;
@@ -478,7 +598,10 @@ void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
             lastBroadcast_=now;broadcasted_=true;
         }
     }else if(lobby_.state()==LobbyState::Connected){
-        while(auto p=lobby_.take(0))ingestGuest(*p,now);
+        while(auto p=lobby_.take(0)){
+            if(handleKex(0,*p,now))continue;
+            ingestGuest(*p,now);
+        }
         if(worldReady_&&(!broadcasted_||now-lastBroadcast_>=33)){
             Avatar a=local;a.slot=uint8_t(lobby_.ownSlot());a.carrier=Unassigned;a.consent=false;
             if(a.posture==Posture::Perched||a.posture==Posture::Navigator||a.posture==Posture::Pilot)a.posture=Posture::Stand;
@@ -491,7 +614,7 @@ void Session::tick(uint64_t now,const Avatar& local,const SharedScene& shared){
         // Timeout is fail-closed: no stale session key, pending world or
         // buffered PCM. Rejoining requires the normal explicit join path.
         worldReady_=false;roster_={};tracks_={};correction_.reset();worldPending_.reset();
-        disableVoice();voiceContext_=0;
+        disableVoice();resetVoiceExchange();voiceContext_=0;
     }
 }
 bool Session::request(CrewAction actionValue,uint64_t now){

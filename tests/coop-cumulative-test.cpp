@@ -62,7 +62,8 @@ int main(){
         }
     };
     pump(100);assert(a.ready()&&b.ready()&&c.ready());
-    assert(h.enableVoice(key)&&a.enableVoice(key)&&b.enableVoice(key)&&c.enableVoice(key));
+    assert(h.voiceEnabled()&&h.automaticVoice()&&a.voiceEnabled()&&a.automaticVoice()&&
+        b.voiceEnabled()&&b.automaticVoice()&&c.voiceEnabled()&&c.automaticVoice());
     auto source=a.localSlot();assert(source<4&&source>0);
     for(unsigned n=0;n<80;++n){assert(a.submitVoice(fixture,now));pump(3);}
     auto drain=[&](Session& s){
@@ -80,8 +81,8 @@ int main(){
     assert(!h.takeVoice()&&!b.takeVoice()&&!c.takeVoice());
     // New identity must not inherit PCM or consent in the old slot.
     assert(a.join({0x7f000001,0},invite,14,now));pump(100);
-    assert(a.ready()&&a.localSlot()==source&&!a.voiceEnabled()&&!a.submitVoice(fixture,now));
-    assert(a.enableVoice(key)&&a.submitVoice(fixture,now));pump(8);
+    assert(a.ready()&&a.localSlot()==source&&a.voiceEnabled()&&a.automaticVoice());
+    assert(a.submitVoice(fixture,now));pump(8);
     for(auto* s:{&h,&b,&c}){auto f=s->takeVoice();assert(f&&f->slot==source&&f->counter==1&&!f->echoAllowed);wipePcm(f->pcm);assert(!s->takeVoice());}
     // Abrupt host loss is not a voice opt-in. All guest keys and queues are cleared.
     h.close();now+=PeerTimeoutMs+500;

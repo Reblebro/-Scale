@@ -67,6 +67,78 @@ bool secureRandom(std::span<uint8_t> out){
 }
 void wipeKey(Key& key) noexcept{crypto_wipe(key.data(),key.size());}
 void wipePcm(Pcm& pcm) noexcept{crypto_wipe(pcm.data(),sizeof(pcm));}
+namespace {
+bool allZero(std::span<const uint8_t> bytes){
+    uint8_t n=0;for(auto b:bytes)n|=b;return n==0;
+}
+void keyedHash(std::span<uint8_t> out,const Key& key,std::span<const uint8_t> message){
+    crypto_blake2b_keyed(out.data(),out.size(),key.data(),key.size(),message.data(),message.size());
+}
+}
+bool x25519Generate(Key& secretKey,Key& publicKey){
+    if(!secureRandom(secretKey)){wipeKey(secretKey);wipeKey(publicKey);return false;}
+    crypto_x25519_public_key(publicKey.data(),secretKey.data());
+    if(allZero(publicKey)){wipeKey(secretKey);wipeKey(publicKey);return false;}
+    return true;
+}
+bool x25519SharedSecret(const Key& secretKey,const Key& peerPublicKey,Key& sharedSecret){
+    crypto_x25519(sharedSecret.data(),secretKey.data(),peerPublicKey.data());
+    if(allZero(sharedSecret)){wipeKey(sharedSecret);return false;}
+    return true;
+}
+bool wrapSessionKey(const Key& sessionKey,const Key& sharedSecret,std::span<const uint8_t> transcript,
+                    std::vector<uint8_t>& wrapped){
+    wrapped.clear();
+    if(allZero(sessionKey)||allZero(sharedSecret)||transcript.empty())return false;
+    // Domain-separated wrap key and deterministic nonce derived from the
+    // ephemeral ECDH secret and full transcript. The same (key,nonce) pair is
+    // only ever used for one transcript because each guest has a fresh
+    // ephemeral key.
+    static constexpr std::string_view wrapDomain="Scale-VoiceKeyWrap-v1",nonceDomain="Scale-VoiceKeyNonce-v1";
+    std::vector<uint8_t> material;material.reserve(wrapDomain.size()+transcript.size());
+    material.insert(material.end(),wrapDomain.begin(),wrapDomain.end());
+    material.insert(material.end(),transcript.begin(),transcript.end());
+    Key wrapKey{};keyedHash(wrapKey,sharedSecret,material);
+    std::array<uint8_t,24> nonce{};
+    material.assign(nonceDomain.begin(),nonceDomain.end());
+    material.insert(material.end(),transcript.begin(),transcript.end());
+    keyedHash(nonce,wrapKey,material);
+    std::vector<uint8_t> ciphertext(sessionKey.size()),tag(Tag);
+    std::array<uint8_t,24> placeNonce{};std::copy(nonce.begin(),nonce.end(),placeNonce.begin());
+    std::vector<uint8_t> ad(transcript.begin(),transcript.end());
+    crypto_aead_lock(ciphertext.data(),tag.data(),wrapKey.data(),placeNonce.data(),ad.data(),ad.size(),
+                     sessionKey.data(),sessionKey.size());
+    wrapped.reserve(ciphertext.size()+tag.size());
+    wrapped.insert(wrapped.end(),ciphertext.begin(),ciphertext.end());
+    wrapped.insert(wrapped.end(),tag.begin(),tag.end());
+    crypto_wipe(wrapKey.data(),wrapKey.size());crypto_wipe(nonce.data(),nonce.size());
+    crypto_wipe(material.data(),material.size());std::fill(ad.begin(),ad.end(),0);std::fill(ciphertext.begin(),ciphertext.end(),0);
+    return wrapped.size()==sessionKey.size()+Tag;
+}
+bool unwrapSessionKey(std::span<const uint8_t> wrapped,const Key& sharedSecret,std::span<const uint8_t> transcript,
+                      Key& sessionKey){
+    wipeKey(sessionKey);
+    if(wrapped.size()!=sessionKey.size()+Tag||allZero(sharedSecret)||transcript.empty())return false;
+    static constexpr std::string_view wrapDomain="Scale-VoiceKeyWrap-v1",nonceDomain="Scale-VoiceKeyNonce-v1";
+    std::vector<uint8_t> material;material.reserve(wrapDomain.size()+transcript.size());
+    material.insert(material.end(),wrapDomain.begin(),wrapDomain.end());
+    material.insert(material.end(),transcript.begin(),transcript.end());
+    Key wrapKey{};keyedHash(wrapKey,sharedSecret,material);
+    std::array<uint8_t,24> nonce{};
+    material.assign(nonceDomain.begin(),nonceDomain.end());
+    material.insert(material.end(),transcript.begin(),transcript.end());
+    keyedHash(nonce,wrapKey,material);
+    std::vector<uint8_t> ad(transcript.begin(),transcript.end());
+    std::array<uint8_t,24> placeNonce{};std::copy(nonce.begin(),nonce.end(),placeNonce.begin());
+    const bool ok=crypto_aead_unlock(sessionKey.data(),wrapped.data()+sessionKey.size(),wrapKey.data(),
+                                     placeNonce.data(),ad.data(),ad.size(),wrapped.data(),sessionKey.size())==0;
+    if(!ok||allZero(sessionKey)){wipeKey(sessionKey);crypto_wipe(wrapKey.data(),wrapKey.size());
+        crypto_wipe(nonce.data(),nonce.size());crypto_wipe(material.data(),material.size());std::fill(ad.begin(),ad.end(),0);
+        return false;}
+    crypto_wipe(wrapKey.data(),wrapKey.size());crypto_wipe(nonce.data(),nonce.size());
+    crypto_wipe(material.data(),material.size());std::fill(ad.begin(),ad.end(),0);
+    return true;
+}
 std::optional<Key> parseKey(std::string_view text){
     if(text.size()!=64)return {};
     auto h=[](char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:c>='A'&&c<='F'?c-'A'+10:-1;};

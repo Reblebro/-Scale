@@ -32,6 +32,9 @@ struct Address {
     friend bool operator==(const Address&,const Address&)=default;
 };
 std::optional<Address> parseAddress(const std::string&);
+// Explicit numeric/host resolution for user-selected signaling/STUN servers.
+// Never called by default constructors or single-player startup.
+std::optional<Address> resolveAddress(std::string_view host,uint16_t port);
 std::string formatAddress(Address);
 struct Datagram {Address source; Bytes bytes;};
 class UdpSocket {

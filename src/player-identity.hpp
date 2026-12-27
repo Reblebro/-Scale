@@ -2,14 +2,52 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <istream>
 #include <ostream>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 
 namespace identity {
+// Local profile display identity used for zero-config lobby names. No account,
+// network query or disk format change is required; the OS profile name is
+// sanitized and can be edited in one click in the CO-OP lobby browser.
+inline std::string cleanDisplayName(std::string_view raw,std::size_t limit=16){
+    std::string out;out.reserve(std::min(raw.size(),limit));
+    bool space=false;
+    for(unsigned char c:raw){
+        if(c<32||c>126)continue;
+        if(c==' '||c=='\t'){
+            if(out.empty()||space)continue;
+            space=true;out.push_back(' ');continue;
+        }
+        space=false;
+        if(out.size()>=limit)break;
+        out.push_back(char(c));
+    }
+    while(!out.empty()&&out.back()==' ')out.pop_back();
+    if(!out.empty()&&out[0]>='a'&&out[0]<='z')out[0]=char(out[0]-'a'+'A');
+    return out;
+}
+inline std::string profilePlayerName(){
+    for(const char* name:{"SCALE_PLAYER_NAME","USER","USERNAME","LOGNAME"}){
+        if(const char* value=std::getenv(name);value&&*value){
+            if(auto cleaned=cleanDisplayName(value);!cleaned.empty())return cleaned;
+        }
+    }
+    return "Player";
+}
+inline std::string defaultLobbyName(std::string_view player={}){
+    auto name=player.empty()?profilePlayerName():cleanDisplayName(player);
+    if(name.empty())name="Player";
+    if(name.size()>24)name.resize(24);
+    return name+"'s World";
+}
+inline std::string defaultHostName(){return profilePlayerName();}
 // Stable slot IDs. Bit zero is always unlocked. All cosmetics are visual only.
 enum Slot { Sleeve, Gloves, SlotCount };
 struct Wardrobe {

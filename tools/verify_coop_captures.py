@@ -15,7 +15,7 @@ def read_ppm(path):
     return w,h,b
 
 def compare(root, suffix=""):
-    names=("macro-control","macro-micro","micro-giant","shoulder-giant","shoulder-pair","dismounted","radio-control","radio-walkie","radio-speaker","radio-deep","radio-relay","ui-lobby","ui-loopback","ui-hud")
+    names=("macro-control","macro-micro","micro-giant","shoulder-giant","shoulder-pair","dismounted","radio-control","radio-walkie","radio-speaker","radio-deep","radio-relay","ui-lobby","ui-loopback","ui-hud","ui-browser","ui-search","ui-host")
     frames={}
     for name in names:
         stem=root/f"frame-coop-{name}.ppm"
@@ -56,8 +56,17 @@ def compare(root, suffix=""):
         w,h,rgb=frames[name]
         patch=Counter(rgb[3*(y*w+x):3*(y*w+x)+3] for y in range(h//4,3*h//4,2) for x in range(w//4,3*w//4,2))
         if len(patch)<50 or max(patch.values())>.95*patch.total(): raise ValueError(f"Invalid UI capture: {name}")
-    if len({frames[n][2] for n in names[11:]})!=3: raise ValueError("UI captures duplicate")
-    print(f"PASS co-op UI {'WARP' if suffix else 'GL'}: three native captures")
+    if len({frames[n][2] for n in names[11:]})!=6: raise ValueError("UI captures duplicate")
+    def ui_changes(a, b):
+        w0,h0,da=frames[a];w1,h1,db=frames[b]
+        if (w0,h0)!=(w1,h1): raise ValueError(f"UI capture dimensions differ: {a} vs {b}")
+        return sum(max(abs(da[i+k]-db[i+k]) for k in range(3))>=20 for i in range(0,len(da),3))
+    browser_search=ui_changes("ui-browser","ui-search")
+    if browser_search<100: raise ValueError(f"Lobby browser search filter not visible: {browser_search} pixels")
+    browser_host=ui_changes("ui-browser","ui-host")
+    if browser_host<100: raise ValueError(f"One-click host state not visible: {browser_host} pixels")
+    print(f"PASS co-op lobby browser {'WARP' if suffix else 'GL'}: live list, instant search ({browser_search} px), one-click host ({browser_host} px)")
+    print(f"PASS co-op UI {'WARP' if suffix else 'GL'}: six native captures")
     print(f"PASS physical radio matched handset: {changes} pixels changed")
     print(f"PASS physical radio {'WARP' if suffix else 'GL'}: four native radio scenes")
     print(f"PASS co-op native {'WARP' if suffix else 'GL'}: six real frames, {changed} control changes >=20 ({center} center)")

@@ -1,0 +1,9 @@
+{
+  "name": "scale-lobby-broker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "mock": "node mock-broker.mjs --port 8787",
+    "deploy": "wrangler deploy"
+  }
+}

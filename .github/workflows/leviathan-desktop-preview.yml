@@ -1,7 +1,7 @@
 name: Leviathan desktop preview
 on:
   push:
-    branches: [release/leviathan-desktop-preview, john/field-journal-water, john/fractal-scale-dimensions, john/dx12-dlss-and-fractal-polish, john/overnight-sss-and-world-depth, john/realism-horror-and-dualsense, john/horror-sss-and-fauna-overhaul, john/coop-multiplayer-proximity-and-radios]
+    branches: [release/leviathan-desktop-preview, john/field-journal-water, john/fractal-scale-dimensions, john/dx12-dlss-and-fractal-polish, john/overnight-sss-and-world-depth, john/realism-horror-and-dualsense, john/horror-sss-and-fauna-overhaul, john/coop-multiplayer-proximity-and-radios, opencode/zero-config-lobby-browser]
   pull_request:
     branches: [release/leviathan-desktop-preview]
     paths: [src/scale-version.hpp]
@@ -73,10 +73,10 @@ jobs:
           ./craftable-radio-test
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/craftable-radio-test.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o craftable-radio-san
           ASAN_OPTIONS=detect_leaks=1 ./craftable-radio-san
-          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/coop-ui-smoke.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o coop-ui-smoke
-          ./coop-ui-smoke
-          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/coop-ui-smoke.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o coop-ui-san
-          ASAN_OPTIONS=detect_leaks=1 ./coop-ui-san
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/coop-ui-smoke.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp src/lobby-browser.cpp src/lobby-signaling.cpp -o coop-ui-smoke
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ./coop-ui-smoke
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/coop-ui-smoke.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp src/lobby-browser.cpp src/lobby-signaling.cpp -o coop-ui-san
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ASAN_OPTIONS=detect_leaks=1 ./coop-ui-san
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -DSCALE_WORLD_RUNTIME_ONLY -pthread -Isrc tests/quest-coop-bridge-test.cpp src/world.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o quest-coop-bridge-test
           ./quest-coop-bridge-test
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -DSCALE_WORLD_RUNTIME_ONLY -pthread -Isrc tests/quest-coop-bridge-test.cpp src/world.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o quest-coop-bridge-san
@@ -85,6 +85,48 @@ jobs:
           ./coop-cumulative-test
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/coop-cumulative-test.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o coop-cumulative-san
           ASAN_OPTIONS=detect_leaks=1 ./coop-cumulative-san
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/stun-client-test.cpp src/net-lobby.cpp src/net-transport.cpp -o stun-client-test
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ./stun-client-test
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/stun-client-test.cpp src/net-lobby.cpp src/net-transport.cpp -o stun-client-test-san
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ASAN_OPTIONS=detect_leaks=1 ./stun-client-test-san
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/hole-punch-test.cpp src/net-lobby.cpp src/net-transport.cpp -o hole-punch-test
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ./hole-punch-test
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/hole-punch-test.cpp src/net-lobby.cpp src/net-transport.cpp -o hole-punch-test-san
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ASAN_OPTIONS=detect_leaks=1 ./hole-punch-test-san
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/ephemeral-key-exchange-test.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o ephemeral-key-exchange-test
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ./ephemeral-key-exchange-test
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/ephemeral-key-exchange-test.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o ephemeral-key-exchange-test-san
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ASAN_OPTIONS=detect_leaks=1 ./ephemeral-key-exchange-test-san
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/lobby-browser-test.cpp src/lobby-browser.cpp src/lobby-signaling.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o lobby-browser-test
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ./lobby-browser-test
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/lobby-browser-test.cpp src/lobby-browser.cpp src/lobby-signaling.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o lobby-browser-test-san
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ASAN_OPTIONS=detect_leaks=1 ./lobby-browser-test-san
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/lobby-signaling-protocol-test.cpp src/lobby-signaling.cpp src/net-lobby.cpp src/net-transport.cpp -o lobby-signaling-protocol-test
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ./lobby-signaling-protocol-test
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/lobby-signaling-protocol-test.cpp src/lobby-signaling.cpp src/net-lobby.cpp src/net-transport.cpp -o lobby-signaling-protocol-test-san
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ASAN_OPTIONS=detect_leaks=1 ./lobby-signaling-protocol-test-san
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/lobby-offline-safety-test.cpp src/lobby-browser.cpp src/lobby-signaling.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o lobby-offline-safety-test
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ./lobby-offline-safety-test
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/lobby-offline-safety-test.cpp src/lobby-browser.cpp src/lobby-signaling.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o lobby-offline-safety-test-san
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ASAN_OPTIONS=detect_leaks=1 ./lobby-offline-safety-test-san
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/lobby-profile-naming-test.cpp src/lobby-signaling.cpp src/net-lobby.cpp src/net-transport.cpp -o lobby-profile-naming-test
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ./lobby-profile-naming-test
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/lobby-profile-naming-test.cpp src/lobby-signaling.cpp src/net-lobby.cpp src/net-transport.cpp -o lobby-profile-naming-test-san
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ASAN_OPTIONS=detect_leaks=1 ./lobby-profile-naming-test-san
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/lobby-ui-controls-test.cpp src/net-transport.cpp -o lobby-ui-controls-test
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ./lobby-ui-controls-test
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/lobby-ui-controls-test.cpp src/net-transport.cpp -o lobby-ui-controls-test-san
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ASAN_OPTIONS=detect_leaks=1 ./lobby-ui-controls-test-san
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/broker-contract-test.cpp -o broker-contract-test
+          ./broker-contract-test
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/nat-holepunch-and-broker-test.cpp src/lobby-browser.cpp src/lobby-signaling.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o nat-holepunch-and-broker-test
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ./nat-holepunch-and-broker-test
+          c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/nat-holepunch-and-broker-test.cpp src/lobby-browser.cpp src/lobby-signaling.cpp src/net-session.cpp src/voice-engine.cpp src/net-lobby.cpp src/net-transport.cpp -o nat-holepunch-and-broker-test-san
+          SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ASAN_OPTIONS=detect_leaks=1 ./nat-holepunch-and-broker-test-san
+          for check in gyro-context-smoke dualsense-gesture-smoke gamepad-bindings-smoke menu-mouse-smoke witness-horror-smoke view-visibility-smoke thin-material-scatter-test ocean-optics-test field-panel-test weapon-pose-smoke pulse-vfx-smoke render-target-policy-smoke graphics-dashboard-smoke field-weather-test; do
+            c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -Isrc "tests/$check.cpp" -o "$check-san"
+            SCALE_DISABLE_TAILSCALE=1 SCALE_LOBBY_BROKER=off ASAN_OPTIONS=detect_leaks=1 "./$check-san"
+          done
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/voice-device-stress-test.cpp src/voice-engine.cpp -Wl,-l:libSDL2-2.0.so.0 -o voice-device-stress-test
           SDL_AUDIODRIVER=dummy ./voice-device-stress-test
           c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread tests/voice-device-stress-test.cpp src/voice-engine.cpp -Wl,-l:libSDL2-2.0.so.0 -o voice-device-stress-san
@@ -323,7 +365,7 @@ jobs:
           test "$(grep -c 'PASS fractal macro clue' fractal-native.txt)" = 3
           python3 ../tools/verify_fractal_captures.py fractal-proof/frame --nested --vault
           mkdir -p coop-proof
-          SDL_AUDIODRIVER=dummy SCALE_DX_CAPTURE_STAGE=coop- timeout 540 xvfb-run -a ./scale-frontier --renderer opengl --no-save --coop-render-proof "$PWD/coop-proof/frame" --render-packet-proof | tee coop-native.txt
+          SDL_AUDIODRIVER=dummy SCALE_DX_CAPTURE_STAGE=coop- SCALE_LOBBY_BROKER=off SCALE_DISABLE_TAILSCALE=1 timeout 540 xvfb-run -a ./scale-frontier --renderer opengl --no-save --coop-render-proof "$PWD/coop-proof/frame" --render-packet-proof | tee coop-native.txt
           grep -Fq 'PASS native co-op guest Game:' coop-native.txt
           grep -Fq 'PASS native co-op boulder:' coop-native.txt
           grep -Fq 'PASS native asymmetric gate:' coop-native.txt
@@ -331,6 +373,7 @@ jobs:
           grep -Fq 'PASS native physical radios:' coop-native.txt
           grep -Fq 'PASS native co-op UI:' coop-native.txt
           grep -Fq 'PASS native co-op lobby actions:' coop-native.txt
+          grep -Fq 'PASS native co-op lobby browser:' coop-native.txt
           grep -Fq 'PASS native Quest co-op bridge:' coop-native.txt
           python3 ../tools/verify_coop_captures.py coop-proof
       - name: Retain co-op world native frames and draw packets
@@ -541,7 +584,7 @@ jobs:
           if errorlevel 1 exit /b 1
           craftable-radio-test.exe
           if errorlevel 1 exit /b 1
-          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\coop-ui-smoke.cpp src\net-session.cpp src\voice-engine.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:coop-ui-smoke.exe /link ws2_32.lib
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\coop-ui-smoke.cpp src\net-session.cpp src\voice-engine.cpp src\net-lobby.cpp src\net-transport.cpp src\lobby-browser.cpp src\lobby-signaling.cpp /Fe:coop-ui-smoke.exe /link ws2_32.lib
           if errorlevel 1 exit /b 1
           coop-ui-smoke.exe
           if errorlevel 1 exit /b 1
@@ -552,6 +595,46 @@ jobs:
           cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\coop-cumulative-test.cpp src\net-session.cpp src\voice-engine.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:coop-cumulative-test.exe /link ws2_32.lib
           if errorlevel 1 exit /b 1
           coop-cumulative-test.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\stun-client-test.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:stun-client-test.exe /link ws2_32.lib
+          if errorlevel 1 exit /b 1
+          stun-client-test.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\hole-punch-test.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:hole-punch-test.exe /link ws2_32.lib
+          if errorlevel 1 exit /b 1
+          hole-punch-test.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\ephemeral-key-exchange-test.cpp src\net-session.cpp src\voice-engine.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:ephemeral-key-exchange-test.exe /link ws2_32.lib
+          if errorlevel 1 exit /b 1
+          ephemeral-key-exchange-test.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\lobby-browser-test.cpp src\lobby-browser.cpp src\lobby-signaling.cpp src\net-session.cpp src\voice-engine.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:lobby-browser-test.exe /link ws2_32.lib
+          if errorlevel 1 exit /b 1
+          lobby-browser-test.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\lobby-signaling-protocol-test.cpp src\lobby-signaling.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:lobby-signaling-protocol-test.exe /link ws2_32.lib
+          if errorlevel 1 exit /b 1
+          lobby-signaling-protocol-test.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\lobby-offline-safety-test.cpp src\lobby-browser.cpp src\lobby-signaling.cpp src\net-session.cpp src\voice-engine.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:lobby-offline-safety-test.exe /link ws2_32.lib
+          if errorlevel 1 exit /b 1
+          lobby-offline-safety-test.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\lobby-profile-naming-test.cpp src\lobby-signaling.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:lobby-profile-naming-test.exe /link ws2_32.lib
+          if errorlevel 1 exit /b 1
+          lobby-profile-naming-test.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\lobby-ui-controls-test.cpp src\net-transport.cpp /Fe:lobby-ui-controls-test.exe /link ws2_32.lib
+          if errorlevel 1 exit /b 1
+          lobby-ui-controls-test.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\broker-contract-test.cpp /Fe:broker-contract-test.exe
+          if errorlevel 1 exit /b 1
+          broker-contract-test.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\nat-holepunch-and-broker-test.cpp src\lobby-browser.cpp src\lobby-signaling.cpp src\net-session.cpp src\voice-engine.cpp src\net-lobby.cpp src\net-transport.cpp /Fe:nat-holepunch-and-broker-test.exe /link ws2_32.lib
+          if errorlevel 1 exit /b 1
+          nat-holepunch-and-broker-test.exe
           if errorlevel 1 exit /b 1
           cl /nologo /std:c++20 /permissive- /utf-8 /O2 /EHsc tests\dx-geometry-bridge-smoke.cpp /Fe:dx-geometry-bridge-smoke.exe
           if errorlevel 1 exit /b 1
@@ -1227,7 +1310,7 @@ jobs:
             $coopPacket=Get-ChildItem '..\coop' -Recurse -Filter 'frame-coop-macro-control.ppm.dxreplay' | Select-Object -First 1
             if (!$coopPacket) { throw 'Missing co-op native draw packet' }
             $coop=$coopPacket.Directory.FullName
-            foreach ($scene in @('macro-control','macro-micro','micro-giant','shoulder-giant','shoulder-pair','dismounted','radio-control','radio-walkie','radio-speaker','radio-deep','radio-relay','ui-lobby','ui-loopback','ui-hud')) {
+            foreach ($scene in @('macro-control','macro-micro','micro-giant','shoulder-giant','shoulder-pair','dismounted','radio-control','radio-walkie','radio-speaker','radio-deep','radio-relay','ui-lobby','ui-loopback','ui-hud','ui-browser','ui-search','ui-host')) {
               $archive=Join-Path $coop "frame-coop-$scene.ppm.dxreplay"
               $capture=Join-Path $coop "frame-coop-$scene-WARP.ppm"
               $out=Run-Exact ('--dx-preview d3d12 --dx-hidden --dx-warp --dx-frames 1 --dx-replay "'+$archive+'" --dx-capture "'+$capture+'"') "coop-$scene"

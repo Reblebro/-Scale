@@ -14,6 +14,7 @@ using SockLen=int;
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <netdb.h>
 #include <sys/socket.h>
 #include <unistd.h>
 using Socket=int;
@@ -71,6 +72,33 @@ std::optional<Address> parseAddress(const std::string& s){
 }
 std::string formatAddress(Address a){
     return std::to_string(a.ip>>24)+"."+std::to_string((a.ip>>16)&255)+"."+std::to_string((a.ip>>8)&255)+"."+std::to_string(a.ip&255)+":"+std::to_string(a.port);
+}
+std::optional<Address> resolveAddress(std::string_view host,uint16_t port){
+    if(!port||host.empty()||host.size()>253)return {};
+    std::string name(host);
+    if(name=="localhost")name="127.0.0.1";
+    if(auto numeric=parseAddress(name+":"+std::to_string(port)))return numeric;
+    for(unsigned char c:name){
+        if(c<=32||c>126||c=='/'||c=='\\')return {};
+    }
+#ifdef _WIN32
+    WSADATA w{};const bool started=WSAStartup(MAKEWORD(2,2),&w)==0;
+#endif
+    addrinfo hints{};hints.ai_family=AF_INET;hints.ai_socktype=SOCK_DGRAM;
+    addrinfo* result=nullptr;
+    const auto portText=std::to_string(port);
+    const int rc=getaddrinfo(name.c_str(),portText.c_str(),&hints,&result);
+    std::optional<Address> out;
+    if(rc==0&&result&&result->ai_family==AF_INET&&result->ai_addr&&result->ai_addrlen>=sizeof(sockaddr_in)){
+        const auto* in=reinterpret_cast<const sockaddr_in*>(result->ai_addr);
+        const uint32_t ip=ntohl(in->sin_addr.s_addr);
+        if(ip&&ip!=0xffffffffu)out=Address{ip,port};
+    }
+    if(result)freeaddrinfo(result);
+#ifdef _WIN32
+    if(started)WSACleanup();
+#endif
+    return out;
 }
 bool UdpSocket::open(Address local,bool broadcast){
     if(active())return false;
